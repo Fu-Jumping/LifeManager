@@ -31,10 +31,16 @@ export const DSAvatar: React.FC<DSAvatarProps> = ({
   className,
   ...rest
 }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   let content: React.ReactNode = null;
-  if (variant === 'image' && src) {
-    content = <img src={src} alt={alt} />;
-  } else if (variant === 'icon') {
+  if (variant === 'image' && src && !imgFailed) {
+    content = <img src={src} alt={alt} onError={() => setImgFailed(true)} />;
+  } else if (variant === 'icon' || (variant === 'image' && !text)) {
     content =
       typeof icon === 'string' ? (
         <FigmaIcon name={icon as FigmaIconName} size={AVATAR_ICON_SIZE[size]} />

@@ -14,6 +14,7 @@ import {
   isPathAllowedByRoots,
   isTrustedMediaSender,
   listMediaFilesRecursive,
+  parseHttpByteRange,
   readAuthorizedMediaRoots,
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
@@ -172,5 +173,36 @@ describe('media access helpers', () => {
       path.join(audioDir, 'rain.mp3'),
       path.join(audioDir, 'wind.flac'),
     ]);
+  });
+
+  it('parses HTTP byte ranges safely and rejects malformed or out-of-range headers', () => {
+    expect(parseHttpByteRange('bytes=0-99', 200)).toEqual({ start: 0, end: 99 });
+    expect(parseHttpByteRange('bytes=50-', 200)).toEqual({ start: 50, end: 199 });
+    expect(parseHttpByteRange('bytes=-40', 200)).toEqual({ start: 160, end: 199 });
+    expect(parseHttpByteRange('bytes=-999', 200)).toEqual({ start: 0, end: 199 });
+    expect(parseHttpByteRange('bytes=150-9999', 200)).toEqual({ start: 150, end: 199 });
+    expect(parseHttpByteRange('bytes=100-500, 600-700', 1000)).toEqual({ start: 100, end: 500 });
+
+    expect(parseHttpByteRange('bytes=0-0', 0)).toBeNull();
+    expect(parseHttpByteRange('bytes=200-250', 200)).toBeNull();
+    expect(parseHttpByteRange('bytes=100-50', 200)).toBeNull();
+    expect(parseHttpByteRange('bytes=-0', 200)).toBeNull();
+    expect(parseHttpByteRange('bytes=abc-def', 200)).toBeNull();
+    expect(parseHttpByteRange('items=0-10', 200)).toBeNull();
+    expect(parseHttpByteRange('bytes=-', 200)).toBeNull();
+  });
+
+  it('creates missing parent dirs and writes authorized media roots atomically without .tmp residue (N-5)', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-atomic-'));
+    tempDirs.push(tempDir);
+    const nestedDir = path.join(tempDir, 'nested', 'cfg');
+    const rootsPath = path.join(nestedDir, 'authorized-media-roots.json');
+    const targetFolder = path.join(tempDir, 'wallpapers');
+    fs.mkdirSync(targetFolder, { recursive: true });
+
+    const saved = addAuthorizedMediaRoots(rootsPath, [targetFolder]);
+    expect(saved).toEqual([path.resolve(targetFolder)]);
+    expect(readAuthorizedMediaRoots(rootsPath)).toEqual([path.resolve(targetFolder)]);
+    expect(fs.readdirSync(nestedDir).filter((name) => name.includes('.tmp'))).toEqual([]);
   });
 });

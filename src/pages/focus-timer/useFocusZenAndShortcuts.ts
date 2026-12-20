@@ -26,6 +26,7 @@ export interface UseFocusZenAndShortcutsResult {
   railWake: boolean;
   zenAuto: boolean;
   toggleLeftRail: () => void;
+  collapseLeftRail: () => void;
   expandRail: () => void;
   handleShellPointerMove: (event: React.PointerEvent) => void;
   handleShellPointerLeave: () => void;
@@ -70,6 +71,26 @@ const isElementHidden = (element: Element): boolean => {
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const computed = window.getComputedStyle(element);
     if (computed.display === 'none' || computed.visibility === 'hidden') {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasVisibleAntdOverlay = (): boolean => {
+  if (typeof document === 'undefined') return false;
+  const candidates = document.querySelectorAll(
+    '.ant-modal-wrap, .ant-modal, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown',
+  );
+  for (const element of candidates) {
+    if (element.closest('[hidden], [aria-hidden="true"], .ant-popover-hidden, .ant-select-dropdown-hidden, .ant-picker-dropdown-hidden')) {
+      continue;
+    }
+    const hiddenModalWrap = element.closest('.ant-modal-wrap');
+    if (hiddenModalWrap && isElementHidden(hiddenModalWrap)) {
+      continue;
+    }
+    if (!isElementHidden(element)) {
       return true;
     }
   }
@@ -169,6 +190,10 @@ export const useFocusZenAndShortcuts = (
     syncCollapse(!stateRef.current.leftOpen, false);
   }, [syncCollapse]);
 
+  const collapseLeftRail = React.useCallback(() => {
+    syncCollapse(false, false);
+  }, [syncCollapse]);
+
   const expandRail = React.useCallback(() => {
     syncCollapse(true, false);
   }, [syncCollapse]);
@@ -226,7 +251,7 @@ export const useFocusZenAndShortcuts = (
           onToggleImmersive();
           return;
         }
-        if (stateRef.current.leftOpen && window.innerWidth < NARROW_COLLAPSE_VIEWPORT) {
+        if (stateRef.current.leftOpen && (shellEl?.current?.clientWidth || window.innerWidth) < NARROW_COLLAPSE_VIEWPORT) {
           syncCollapse(false, false);
         }
         return;
@@ -292,6 +317,7 @@ export const useFocusZenAndShortcuts = (
     railWake,
     zenAuto,
     toggleLeftRail,
+    collapseLeftRail,
     expandRail,
     handleShellPointerMove,
     handleShellPointerLeave,

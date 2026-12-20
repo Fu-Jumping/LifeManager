@@ -112,4 +112,50 @@ describe('WeekView native drag contracts', () => {
 
     expect(onTaskDrop).toHaveBeenCalledExactlyOnceWith('timed-task', '2026-05-06', '09:00');
   });
+
+  it('preserves durations longer than 240 minutes, wraps late-evening drops, highlights all-day targets, and clears ghost on window dragend', () => {
+    const onTaskMove = vi.fn();
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={buildData()}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskMove={onTaskMove}
+      />,
+    );
+
+    const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-07"]')!;
+    lane.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 1248, width: 100, height: 1248,
+      toJSON: () => ({}),
+    });
+
+    // 300 分钟（5 小时）不再截断为 240 分钟
+    dropAt(lane, 520, buildDataTransfer('timed-task', 300));
+    expect(onTaskMove).toHaveBeenLastCalledWith('timed-task', '2026-05-07', '10:00', '15:00');
+
+    // 晚间 22:00 拖入 180 分钟任务 -> 安全跨夜包裹到次日 01:00
+    dropAt(lane, 22 * 52, buildDataTransfer('timed-task', 180));
+    expect(onTaskMove).toHaveBeenLastCalledWith('timed-task', '2026-05-07', '22:00', '01:00');
+
+    // dragover 高亮后由 window dragend 彻底清理
+    const allDayCol = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-07"]')!;
+    fireEvent.dragOver(allDayCol, { dataTransfer: buildDataTransfer('timed-task', 60) });
+    expect(allDayCol).toHaveClass('is-drop-target');
+    const dragOverEvent = new MouseEvent('dragover', { bubbles: true, cancelable: true, clientY: 520 });
+    Object.defineProperty(dragOverEvent, 'dataTransfer', { value: buildDataTransfer('timed-task', 60) });
+    fireEvent(lane, dragOverEvent);
+    expect(lane).toHaveClass('is-drop-target');
+    expect(container.querySelector('.cal-ghost.is-drop')).not.toBeNull();
+
+    fireEvent(window, new Event('dragend'));
+    expect(allDayCol).not.toHaveClass('is-drop-target');
+    expect(lane).not.toHaveClass('is-drop-target');
+    expect(container.querySelector('.cal-ghost.is-drop')).toBeNull();
+  });
 });

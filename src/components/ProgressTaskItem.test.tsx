@@ -80,7 +80,7 @@ describe('ProgressTaskItem', () => {
     await waitFor(() => {
       expect(document.querySelector('.paper-floating')).toBeInTheDocument();
       expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
-      expect(document.querySelector('.paper-floating-panel')).not.toBeInTheDocument();
+      expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
       expect(document.querySelector('.paper-segmented-control')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
@@ -310,5 +310,27 @@ describe('ProgressTaskItem', () => {
     const plusBtn = screen.getByRole('button', { name: '增加Day Habit Project进度' });
     expect(plusBtn).toBeDisabled();
     expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+  });
+
+  it('TASK-18 & TASK-11: 未开始的天数项目显示「项目尚未开始」，无 startDate 时按 createdAt 逻辑日计算上限', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const futureTask: any = {
+      id: 'pc-day-future',
+      title: 'Future Day Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs(today).add(3, 'day').format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started' },
+    };
+
+    render(<ProgressTaskItem task={futureTask} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+    const plusBtn = screen.getByRole('button', { name: '增加Future Day Project进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '项目尚未开始');
   });
 });

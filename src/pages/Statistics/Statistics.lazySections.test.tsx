@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,6 +94,7 @@ describe('Statistics Figma scene sections', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = '';
@@ -118,6 +119,38 @@ describe('Statistics Figma scene sections', () => {
     expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-surface', 'paper');
     expect(screen.getByTestId('statistics-loading-shell')).not.toHaveAttribute('data-background-source');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
+  });
+
+  it('shows a retry state when getDB fails and recovers cleanly on retry', async () => {
+    const db: DBData = {
+      ...buildTestDb(),
+      tasks: [],
+      progressRecords: [],
+    };
+    const dbReadMock = vi.fn()
+      .mockRejectedValueOnce(new Error('sqlite failed'))
+      .mockResolvedValueOnce(db);
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: dbReadMock,
+    };
+
+    const { default: Statistics } = await import('./index');
+
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    const errorState = await screen.findByTestId('statistics-error-state');
+    expect(errorState).toHaveTextContent('读取统计数据失败');
+    fireEvent.click(screen.getByTestId('statistics-retry-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+    });
+    expect(dbReadMock).toHaveBeenCalledTimes(2);
   });
 
   it('renders the prototype workbench shell with topbar, dimension rail and export button', async () => {

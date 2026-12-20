@@ -110,6 +110,11 @@ export function useTaskManagerActions({
     const today = resolveToday();
     const newStatus = destination.droppableId as TaskStatus;
 
+    if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
+      onWarning?.('重复规则任务不支持直接变更状态');
+      return;
+    }
+
     if (isProjectTask(targetTask)) {
       if (newStatus === 'completed') {
         const nextTask = applyManualProjectStatus(targetTask, 'completed', today);

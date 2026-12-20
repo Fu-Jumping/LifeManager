@@ -203,4 +203,70 @@ describe('WeeklySummaryExport', () => {
     expect(cardNode.style.borderLeftColor).toBe('rgb(18, 52, 86)');
     expect(captured.gridProps.at(0)?.stroke).toBe('var(--lm-paper-line)');
   });
+
+  it('does not mutate tagDistribution, renders empty chart fallbacks for zero/empty series, and uses LifeManager footer branding', () => {
+    const originalTags = [
+      { name: '短标签', value: 10 },
+      { name: '长标签', value: 50 },
+    ];
+    const snapshot = originalTags.map((item) => ({ ...item }));
+
+    const { rerender } = render(
+      <WeeklySummaryExport
+        startDate="2026-03-10"
+        endDate="2026-03-16"
+        stats={{ totalFocus: 60, avgFocus: 9, completionRate: '50%' }}
+        dailyFocus={[{ date: '2026-03-10', value: 60, label: '周一' }]}
+        tagDistribution={originalTags}
+        habits={[]}
+        reviewContent=""
+        nextWeekPlan=""
+      />,
+    );
+
+    expect(originalTags).toEqual(snapshot);
+    expect(captured.pieProps[0].data.map((d: any) => d.name)).toEqual(['长标签', '短标签']);
+    expect(screen.getByText('LifeManager')).toBeInTheDocument();
+    expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
+    expect(screen.getByText(/生成于/)).toBeInTheDocument();
+    expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
+    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+
+    captured.pieProps = [];
+    captured.lineProps = [];
+    rerender(
+      <WeeklySummaryExport
+        startDate="2026-03-10"
+        endDate="2026-03-16"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[{ date: '2026-03-10', value: 0, label: '周一' }]}
+        tagDistribution={[{ name: '零值标签', value: 0 }]}
+        habits={[]}
+        reviewContent=""
+        nextWeekPlan=""
+      />,
+    );
+
+    expect(captured.lineProps).toHaveLength(0);
+    expect(captured.pieProps).toHaveLength(0);
+    expect(screen.getByText('暂无趋势数据')).toBeInTheDocument();
+    expect(screen.getByText('暂无数据')).toBeInTheDocument();
+  });
+
+  it('STAT-16: displays both start and end years for cross-year weekly ranges', () => {
+    render(
+      <WeeklySummaryExport
+        startDate="2026-12-28"
+        endDate="2027-01-03"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[]}
+        tagDistribution={[]}
+        habits={[]}
+        reviewContent=""
+        nextWeekPlan=""
+      />,
+    );
+
+    expect(screen.getByText('2026 - 2027')).toBeInTheDocument();
+  });
 });

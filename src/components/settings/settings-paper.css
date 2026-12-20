@@ -110,7 +110,7 @@
 
 .settings-paper.user-options-paper .user-options-paper__section-nav-item.is-active {
   border-color: transparent;
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
   background: var(--lm-paper-accent-soft);
   box-shadow: none;
   font-weight: 600;
@@ -118,6 +118,7 @@
 
 /* 内容滚动区与分区。 */
 .settings-paper.user-options-paper .user-options-paper__page-scroll {
+  position: relative;
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
@@ -176,6 +177,10 @@
   -webkit-backdrop-filter: none;
 }
 
+.settings-paper.user-options-paper .user-options-paper__about-quote {
+  background: var(--lm-paper-surface-subtle);
+}
+
 .settings-paper.user-options-paper .user-options-paper__section-card {
   padding: 16px 18px 18px;
 }
@@ -221,6 +226,21 @@
   flex-wrap: wrap;
   margin-bottom: 0;
   padding: 0;
+}
+
+.settings-paper.user-options-paper .user-options-paper__avatar-trigger {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-paper.user-options-paper .user-options-paper__avatar-trigger:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
 }
 
 .settings-paper.user-options-paper .user-options-paper__avatar-badge {
@@ -315,7 +335,10 @@
 }
 
 .settings-paper.user-options-paper .user-options-paper__mode-card:focus-visible,
-.settings-paper.user-options-paper .user-options-paper__theme-card:focus-visible {
+.settings-paper.user-options-paper .user-options-paper__theme-card:focus-visible,
+.settings-paper.user-options-paper .user-options-paper__zoom-btn:focus-visible,
+.settings-paper.user-options-paper .user-options-paper__zoom-reset-btn:focus-visible,
+.settings-paper.user-options-paper .user-options-paper__daily-card:focus-visible {
   outline: 2px solid var(--lm-paper-accent);
   outline-offset: 2px;
 }
@@ -373,7 +396,7 @@
 .settings-paper.user-options-paper .user-options-paper__mode-swatch--schedule {
   display: block;
   background: linear-gradient(90deg, #fbf9f6 0%, #fbf9f6 50%, #161513 50%, #161513 100%);
-  border: 1px solid rgba(27, 28, 26, 0.18);
+  border: 1px solid var(--lm-paper-line-strong);
 }
 
 .settings-paper.user-options-paper .user-options-paper__mode-swatch--schedule::before {
@@ -401,7 +424,7 @@
 .settings-paper.user-options-paper .user-options-paper__mode-swatch--system {
   display: block;
   background: linear-gradient(135deg, #fbf9f6 0%, #fbf9f6 49.5%, #1e1c1a 50.5%, #1e1c1a 100%);
-  border: 1px solid rgba(27, 28, 26, 0.18);
+  border: 1px solid var(--lm-paper-line-strong);
 }
 
 .settings-paper.user-options-paper .user-options-paper__mode-swatch--system::after {
@@ -841,7 +864,8 @@ html .settings-paper-floating.ant-tooltip .ant-tooltip-inner {
   }
 
   .settings-paper.user-options-paper .user-options-paper__layout {
-    display: block;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
   }
 
@@ -855,7 +879,9 @@ html .settings-paper-floating.ant-tooltip .ant-tooltip-inner {
   }
 
   .settings-paper.user-options-paper .user-options-paper__page-scroll {
-    height: calc(100% - 132px);
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
     padding: 12px 12px 8px;
   }
 }

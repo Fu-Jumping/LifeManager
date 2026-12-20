@@ -1,7 +1,20 @@
 // src/services/notes.ts
 
-import type { FileNode, NotesAPI } from '../global';
+import type { FileNode, NotesAPI, NotesLibraryMeta } from '../global';
 import { isDevRuntime } from './devEnv';
+import {
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+} from './externalAgentLeaseState';
+import { showGlobalToast } from './globalToast';
+
+export const NOTES_CHANGED_EVENT = 'lifemanager:notes-changed';
+
+export const dispatchNotesChanged = (): void => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(NOTES_CHANGED_EVENT));
+  }
+};
 
 export const isFigmaNotesPreview = () =>
   isDevRuntime()
@@ -111,16 +124,104 @@ const browserMockNotesAPI: NotesAPI = {
   writeMeta: async () => ({ success: true }),
 };
 
+const getBlockedNotesWriteResult = (): {
+  success: false;
+  error: string;
+  code: string;
+} | null => {
+  if (!isExternalAgentWriteBlocked()) {
+    return null;
+  }
+
+  const blockedMessage = getExternalAgentWriteBlockedMessage();
+  showGlobalToast({
+    type: 'warning',
+    content: blockedMessage,
+    duration: 2.5,
+    key: 'external-agent-write-blocked',
+  });
+  return {
+    success: false,
+    error: blockedMessage,
+    code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+  };
+};
+
+const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
+  ...api,
+  writeFile: async (path: string, content: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.writeFile(path, content);
+  },
+  create: async (path: string, type: 'file' | 'directory') => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.create(path, type);
+  },
+  rename: async (oldPath: string, newPath: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.rename(oldPath, newPath);
+  },
+  delete: async (path: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.delete(path);
+  },
+  move: async (sourcePath: string, targetPath: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.move(sourcePath, targetPath);
+  },
+  importMarkdown: async (sourcePath: string, targetDir?: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.importMarkdown(sourcePath, targetDir);
+  },
+  setRoot: async (path: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.setRoot(path);
+  },
+  writeMeta: async (meta: NotesLibraryMeta) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return api.writeMeta(meta);
+  },
+  onChanged: (callback: () => void) => {
+    const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;
+    const handleEvent = () => callback();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(NOTES_CHANGED_EVENT, handleEvent);
+    }
+    return () => {
+      disposeNative?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(NOTES_CHANGED_EVENT, handleEvent);
+      }
+    };
+  },
+});
+
 export const getNotesAPI = (): NotesAPI => {
   if (isFigmaNotesPreview()) {
-    return browserMockNotesAPI;
+    return withSpectatorNotesGuard(browserMockNotesAPI);
   }
 
   if (window.notesAPI) {
-    return window.notesAPI;
+    return withSpectatorNotesGuard(window.notesAPI);
   }
-  
+
   // Mock for browser dev (read-only / limited)
   console.warn('Notes API not found, using mock');
-  return browserMockNotesAPI;
+  return withSpectatorNotesGuard(browserMockNotesAPI);
+};
+
+/**
+ * 订阅笔记工作区变更事件（同时桥接主进程 notes:changed 与本地刷新广播）。
+ */
+export const subscribeNotesChanged = (callback: () => void): (() => void) => {
+  const api = getNotesAPI();
+  return api.onChanged ? api.onChanged(callback) : () => undefined;
 };

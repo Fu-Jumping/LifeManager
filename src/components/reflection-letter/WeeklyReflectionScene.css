@@ -21,19 +21,24 @@
 }
 
 .weekly-reflection-letter {
-  --weekly-reflection-paper: rgba(255, 254, 249, 0.94);
-  --weekly-reflection-paper-border: rgba(213, 226, 195, 0.9);
-  --weekly-reflection-ink: #33422f;
-  --weekly-reflection-ink-soft: #55694c;
-  --weekly-reflection-accent: #206236;
+  --weekly-reflection-paper: var(--lm-paper-surface);
+  --weekly-reflection-paper-border: var(--lm-paper-line);
+  --weekly-reflection-ink: var(--lm-paper-text);
+  --weekly-reflection-ink-soft: var(--lm-paper-text-secondary);
+  --weekly-reflection-accent: var(--lm-paper-accent-strong);
   max-width: 760px;
   margin: 0 auto;
   padding: clamp(20px, 3vw, 40px);
   background: var(--weekly-reflection-paper);
   border: 1px solid var(--weekly-reflection-paper-border);
   border-radius: 14px;
-  box-shadow: 0 16px 30px rgba(72, 102, 67, 0.12);
+  box-shadow: var(--lm-paper-shadow-card);
   color: var(--weekly-reflection-ink);
+}
+
+.weekly-reflection-letter.ai-inspector-letter {
+  padding: 14px;
+  box-shadow: none;
 }
 
 .weekly-reflection-letter-header {
@@ -76,10 +81,24 @@
   gap: 12px;
 }
 
+.weekly-reflection-section-title {
+  color: var(--weekly-reflection-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.weekly-reflection-footnote-copy {
+  margin: 0;
+  color: var(--weekly-reflection-ink-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .weekly-reflection-observation {
   padding: 12px 14px;
-  background: rgba(248, 250, 240, 0.72);
-  border: 1px solid rgba(228, 236, 210, 0.9);
+  background: var(--lm-paper-surface-subtle);
+  border: 1px solid var(--lm-paper-line);
   border-radius: 10px;
 }
 
@@ -111,14 +130,15 @@
 
 .weekly-reflection-lastweek {
   padding: 12px 14px;
-  background: rgba(240, 246, 232, 0.6);
+  background: var(--lm-paper-surface-subtle);
+  border: 1px solid var(--lm-paper-line);
   border-radius: 10px;
 }
 
 .weekly-reflection-action {
   padding: 14px;
-  background: rgba(236, 244, 228, 0.75);
-  border: 1px solid rgba(210, 226, 188, 0.9);
+  background: var(--lm-paper-accent-soft);
+  border: 1px solid var(--lm-paper-accent-line);
   border-radius: 10px;
 }
 
@@ -152,8 +172,9 @@
 .weekly-reflection-preview-list {
   margin: 0;
   padding-left: 18px;
-  color: #55694c;
+  color: var(--lm-paper-text-secondary);
   line-height: 1.9;
+  font-variant-numeric: tabular-nums;
 }
 
 .weekly-reflection-preview-check {
@@ -161,7 +182,7 @@
   gap: 8px;
   align-items: flex-start;
   cursor: pointer;
-  color: #33422f;
+  color: var(--lm-paper-text);
   font-size: 13px;
 }
 
@@ -197,16 +218,16 @@
 .weekly-reflection-action-input {
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid rgba(181, 200, 158, 0.9);
+  border: 1px solid var(--lm-paper-line);
   border-radius: 8px;
   font-size: 14px;
-  color: #33422f;
-  background: rgba(255, 254, 249, 0.9);
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-surface);
   resize: vertical;
 }
 
 .weekly-reflection-action-input:focus {
-  outline: 2px solid rgba(32, 98, 54, 0.35);
+  outline: 2px solid var(--lm-paper-accent-line);
   outline-offset: 1px;
 }
 
@@ -215,8 +236,8 @@
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
-  background: rgba(255, 254, 249, 0.9);
-  border: 1px dashed rgba(181, 200, 158, 0.9);
+  background: var(--lm-paper-surface);
+  border: 1px dashed var(--lm-paper-accent-line);
   border-radius: 8px;
 }
 

@@ -5,6 +5,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from 'react';
+import { ArrowDownIcon } from './aiWorkbenchIcons';
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
   LEFT_SIDEBAR_MAX_WIDTH,
@@ -49,6 +50,10 @@ export interface ChatShellProps {
   onHeaderDoubleClick?: () => void;
   /** 滚动跟随信号（如消息数 + 忙碌态组合）：变化时若用户贴近底部则自动滚到底。 */
   scrollSignal?: string | number;
+  /** 当前会话标识：切换会话时重置贴底跟随并隐藏回到底部浮标。 */
+  sessionKey?: string | null;
+  /** 最新用户消息标识：发出新消息时重新启用自动滚到底。 */
+  latestUserMessageId?: string | null;
 }
 
 type ResizeSide = 'left' | 'right';
@@ -74,10 +79,13 @@ export const ChatShell = ({
   surfaceMode = 'workbench',
   onHeaderDoubleClick,
   scrollSignal,
+  sessionKey,
+  latestUserMessageId,
 }: ChatShellProps) => {
   const streamRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
+  const [scrolledUp, setScrolledUp] = useState(false);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readAIChatSidebarWidth());
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => readAIChatInspectorWidth());
@@ -144,8 +152,18 @@ export const ChatShell = ({
       return;
     }
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-    nearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
+    const nextNearBottom = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
+    nearBottomRef.current = nextNearBottom;
+    setScrolledUp(!nextNearBottom && node.scrollHeight > node.clientHeight);
   }, []);
+
+  useEffect(() => {
+    nearBottomRef.current = true;
+    setScrolledUp(false);
+    if (!isEmpty) {
+      scrollToBottom();
+    }
+  }, [sessionKey, latestUserMessageId, isEmpty, scrollToBottom]);
 
   useEffect(() => {
     if (isEmpty) {
@@ -318,15 +336,33 @@ export const ChatShell = ({
             </div>
           ) : (
             <>
-              <main
-                ref={streamRef}
-                className="aiwb-stream aiwb-scroll"
-                aria-label="对话流"
-                data-testid="ai-chat-stream"
-                onScroll={handleStreamScroll}
-              >
-                {stream}
-              </main>
+              <div className="aiwb-stream-wrap">
+                <main
+                  ref={streamRef}
+                  className="aiwb-stream aiwb-scroll"
+                  aria-label="对话流"
+                  data-testid="ai-chat-stream"
+                  onScroll={handleStreamScroll}
+                >
+                  {stream}
+                </main>
+                {scrolledUp ? (
+                  <button
+                    type="button"
+                    className="aiwb-scroll-bottom"
+                    aria-label="回到底部"
+                    data-testid="ai-chat-scroll-bottom"
+                    onClick={() => {
+                      nearBottomRef.current = true;
+                      setScrolledUp(false);
+                      scrollToBottom();
+                    }}
+                  >
+                    <ArrowDownIcon size={14} strokeWidth={2.2} />
+                    <span>回到底部</span>
+                  </button>
+                ) : null}
+              </div>
               <footer
                 className="aiwb-composer-zone"
                 aria-label="输入区"

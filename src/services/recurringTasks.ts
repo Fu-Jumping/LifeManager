@@ -1,11 +1,13 @@
 import dayjs from 'dayjs';
 import type { DBData, Task, TaskOccurrenceRecord, TaskStatus } from '../types';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'>;
 
 type ResolveTasksForDateRangeOptions = {
   startDate: string;
   endDate: string;
+  startOfWeek?: 0 | 1;
 };
 
 type MigrationResult = {
@@ -102,35 +104,62 @@ const compareTaskViews = (left: Task, right: Task): number =>
   || (left.occurrenceMeta?.occurrenceDate ?? '').localeCompare(right.occurrenceMeta?.occurrenceDate ?? '')
   || left.id.localeCompare(right.id);
 
-export const matchesRecurringTaskOnDate = (task: Task, date: string): boolean => {
+const getWeekStart = (date: dayjs.Dayjs, startOfWeek: 0 | 1): dayjs.Dayjs => {
+  const offset = (date.day() - startOfWeek + 7) % 7;
+  return date.subtract(offset, 'day').startOf('day');
+};
+
+export const matchesRecurringTaskOnDate = (
+  task: Task,
+  date: string,
+  options?: { startOfWeek?: 0 | 1 },
+): boolean => {
   const { recurringRule, startDate } = task;
   if (task.deletedAt || task.dateMode !== 'recurring' || !recurringRule || !startDate) {
     return false;
   }
 
-  const target = dayjs(date);
-  const start = dayjs(startDate);
-  if (target.isBefore(start, 'day')) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !isValidCalendarDate(date)) {
+    return false;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(startDate) && !isValidCalendarDate(startDate)) {
     return false;
   }
 
-  if (recurringRule.until && target.isAfter(dayjs(recurringRule.until), 'day')) {
+  const target = dayjs(date).startOf('day');
+  const start = dayjs(startDate).startOf('day');
+  if (!target.isValid() || !start.isValid() || target.isBefore(start, 'day')) {
     return false;
   }
+
+  if (recurringRule.until) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(recurringRule.until) && !isValidCalendarDate(recurringRule.until)) {
+      return false;
+    }
+    const until = dayjs(recurringRule.until).startOf('day');
+    if (until.isValid() && target.isAfter(until, 'day')) {
+      return false;
+    }
+  }
+
+  const interval = Math.max(1, Math.floor(recurringRule.interval || 1));
 
   if (recurringRule.frequency === 'daily') {
-    return target.diff(start, 'day') % recurringRule.interval === 0;
+    return target.diff(start, 'day') % interval === 0;
   }
 
   if (recurringRule.frequency === 'weekly') {
-    const diffDays = target.startOf('day').diff(start.startOf('day'), 'day');
-    const diffWeeks = Math.floor(diffDays / 7);
-    if (diffWeeks % recurringRule.interval !== 0) {
+    const startOfWeek: 0 | 1 = options?.startOfWeek === 0 ? 0 : 1;
+    const diffWeeks = Math.round(
+      getWeekStart(target, startOfWeek).diff(getWeekStart(start, startOfWeek), 'day') / 7,
+    );
+    if (diffWeeks < 0 || diffWeeks % interval !== 0) {
       return false;
     }
 
     if (recurringRule.byDay?.length) {
-      return recurringRule.byDay.includes(target.day());
+      const normalizedDays = recurringRule.byDay.map((day) => (day === 7 ? 0 : day));
+      return normalizedDays.includes(target.day());
     }
 
     return target.day() === start.day();
@@ -139,18 +168,21 @@ export const matchesRecurringTaskOnDate = (task: Task, date: string): boolean =>
   if (recurringRule.frequency === 'monthly') {
     const diffMonths =
       (target.year() - start.year()) * 12 + (target.month() - start.month());
-    if (diffMonths < 0 || diffMonths % recurringRule.interval !== 0) {
+    if (diffMonths < 0 || diffMonths % interval !== 0) {
       return false;
     }
-    return target.date() === start.date();
+    return target.date() === Math.min(start.date(), target.daysInMonth());
   }
 
   if (recurringRule.frequency === 'yearly') {
     const diffYears = target.year() - start.year();
-    if (diffYears < 0 || diffYears % recurringRule.interval !== 0) {
+    if (diffYears < 0 || diffYears % interval !== 0) {
       return false;
     }
-    return target.month() === start.month() && target.date() === start.date();
+    return (
+      target.month() === start.month()
+      && target.date() === Math.min(start.date(), target.daysInMonth())
+    );
   }
 
   return false;
@@ -177,7 +209,7 @@ export const resolveTasksForDateRange = (
       let cursor = start.clone();
       while (cursor.isBefore(end, 'day') || cursor.isSame(end, 'day')) {
         const occurrenceDate = cursor.format('YYYY-MM-DD');
-        if (matchesRecurringTaskOnDate(task, occurrenceDate)) {
+        if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: options.startOfWeek })) {
           const occurrence = occurrencesById.get(
             buildTaskOccurrenceRecordId(task.id, occurrenceDate),
           );
@@ -216,7 +248,7 @@ export const resolveTasksForDateRange = (
       return;
     }
 
-    if (!matchesRecurringTaskOnDate(task, occurrence.occurrenceDate)) {
+    if (!matchesRecurringTaskOnDate(task, occurrence.occurrenceDate, { startOfWeek: options.startOfWeek })) {
       return;
     }
 
@@ -239,12 +271,18 @@ export const resolveTasksForDateRange = (
 export const resolveTasksForDate = (
   snapshot: SnapshotLike,
   date: string,
-): Task[] => resolveTasksForDateRange(snapshot, { startDate: date, endDate: date });
+  options?: { startOfWeek?: 0 | 1 },
+): Task[] => resolveTasksForDateRange(snapshot, {
+  startDate: date,
+  endDate: date,
+  startOfWeek: options?.startOfWeek,
+});
 
 export const resolveRecurringOccurrenceTask = (
   snapshot: SnapshotLike,
   taskId: string,
   occurrenceDate: string,
+  options?: { startOfWeek?: 0 | 1 },
 ): Task | undefined => {
   const task = snapshot.tasks.find(
     (item) =>
@@ -265,7 +303,7 @@ export const resolveRecurringOccurrenceTask = (
     return undefined;
   }
 
-  if (!occurrence && !matchesRecurringTaskOnDate(task, occurrenceDate)) {
+  if (!occurrence && !matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: options?.startOfWeek })) {
     return undefined;
   }
 

@@ -44,11 +44,13 @@ vi.mock('antd', async (importOriginal) => {
     Slider: ({
       value,
       onChange,
+      onChangeComplete,
       onAfterChange,
       ...props
     }: {
       value: number;
       onChange?: (value: number) => void;
+      onChangeComplete?: (value: number) => void;
       onAfterChange?: (value: number) => void;
       [key: string]: unknown;
     }) => (
@@ -58,7 +60,7 @@ vi.mock('antd', async (importOriginal) => {
         role="slider"
         value={value}
         onChange={(event) => onChange?.(Number((event.target as HTMLInputElement).value))}
-        onMouseUp={(event) => onAfterChange?.(Number((event.target as HTMLInputElement).value))}
+        onMouseUp={(event) => (onChangeComplete ?? onAfterChange)?.(Number((event.target as HTMLInputElement).value))}
       />
     ),
   };
@@ -164,7 +166,8 @@ describe('FocusTimer volume settings persistence', () => {
     vi.restoreAllMocks();
   });
 
-  it('persists volume changes through settings command', async () => {
+  it('persists volume changes through settings command on release without committing mid-drag', async () => {
+    updateDeviceSettingsMock.mockClear();
     render(
       <AntdApp>
         <FocusTimer />
@@ -173,6 +176,8 @@ describe('FocusTimer volume settings persistence', () => {
 
     const slider = await openAudioSettings();
     fireEvent.change(slider, { target: { value: '35' } });
+    expect(updateDeviceSettingsMock).not.toHaveBeenCalled();
+
     fireEvent.mouseUp(slider, { target: { value: '35' } });
 
     await waitFor(() => {

@@ -102,7 +102,11 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       onScrollCapture={(event) => {
         if (hidden) return;
         const target = event.target;
-        if (target instanceof HTMLElement && target.scrollHeight > target.clientHeight) {
+        if (
+          target instanceof HTMLElement &&
+          target.matches("[class*='rootContentEditableWrapper']") &&
+          target.scrollHeight > target.clientHeight
+        ) {
           savedScrollTopRef.current = target.scrollTop;
         }
       }}

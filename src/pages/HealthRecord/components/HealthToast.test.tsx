@@ -47,6 +47,14 @@ describe('HealthToast（页内提示条）', () => {
       vi.advanceTimersByTime(3200);
     });
     expect(toast).not.toHaveClass('is-visible');
+    expect(toast).toHaveAttribute('data-visible', 'false');
+    // 退场过渡期保留文字用于平滑淡出
+    expect(toast).toHaveTextContent('已记录饮水');
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(toast).toBeEmptyDOMElement();
   });
 
   it('keeps the toast for 6 seconds when it carries an undo action and runs it once', () => {

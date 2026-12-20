@@ -217,4 +217,31 @@ describe('recordDensity：显式窗口与来源过滤（2026-11-12 D10）', () =
     expect(text).toContain('留下日记');
     expect(text).toContain('日记最多的是 5 月 24 日（2026-05-24）：1 条（日记 1）。');
   });
+
+  it('falls back to lookback window when window is invalid or inverted and avoids NaN days', () => {
+    const invalidWindow = summarizeRecordDensity(createSnapshot(), {
+      activeDate: ACTIVE_DATE,
+      lookbackDays: 7,
+      window: { from: 'invalid', to: '2026-05-24' },
+    });
+    expect(invalidWindow.from).toBe('2026-05-18');
+    expect(invalidWindow.to).toBe('2026-05-24');
+
+    const invertedWindow = summarizeRecordDensity(createSnapshot(), {
+      activeDate: ACTIVE_DATE,
+      lookbackDays: 7,
+      window: { from: '2026-05-30', to: '2026-05-01' },
+    });
+    expect(invertedWindow.from).toBe('2026-05-18');
+    expect(invertedWindow.to).toBe('2026-05-24');
+
+    expect(describeRecordDensity({
+      from: 'invalid',
+      to: '2026-05-24',
+      daysWithRecords: 0,
+      topDays: [],
+      sourceTotals: [],
+      totalRecords: 0,
+    })).not.toContain('NaN');
+  });
 });

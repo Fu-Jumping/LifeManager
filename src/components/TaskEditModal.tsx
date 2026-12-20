@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Form, Select, DatePicker, message, Popconfirm } from 'antd';
+import { App, Form, Select, DatePicker, message as staticMessage, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB } from '../services/db';
@@ -9,6 +9,7 @@ import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import TaskDatePicker from './TaskDatePicker';
 import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
+import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal } from './paper/Paper';
@@ -48,6 +49,7 @@ interface TaskEditModalProps {
   initialDate?: string;
   initialStartTime?: string;
   initialEndTime?: string;
+  dayStartHour?: number;
 }
 
 const resolveTimeRange = (
@@ -80,21 +82,67 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   initialDate,
   initialStartTime,
   initialEndTime,
+  dayStartHour,
 }) => {
+  const { message: appMessage } = App.useApp();
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
   const [description, setDescription] = useState('');
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
+  const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
   const { currentTheme } = useTheme();
   const hasUserChangedColorRef = useRef(false);
+  const hasUserChangedDateRef = useRef(false);
   const initializedKeyRef = useRef<string | null>(null);
   const currentThemeRef = useRef(currentTheme);
   currentThemeRef.current = currentTheme;
+  const resolvedDayStartHour =
+    dayStartHour !== undefined ? normalizeDayStartHour(dayStartHour) : settingsDayStartHour;
+  const resolvedDayStartHourRef = useRef(resolvedDayStartHour);
+  resolvedDayStartHourRef.current = resolvedDayStartHour;
   const isRecurringOccurrence = Boolean(task?.occurrenceMeta?.source === 'resolved-recurring-occurrence');
+
+  useEffect(() => {
+    if (!visible || dayStartHour !== undefined) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const dbData = await getDB();
+        if (!cancelled && dbData?.settings?.schedule?.dayStartHour !== undefined) {
+          setSettingsDayStartHour(normalizeDayStartHour(dbData.settings.schedule.dayStartHour));
+        }
+      } catch {
+        // fallback to 0 when settings cannot be loaded
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dayStartHour, visible]);
+
+  const notifyMessage = (type: 'success' | 'error', text: string) => {
+    const fn = appMessage?.[type];
+    if (typeof fn === 'function') {
+      fn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  };
+
+  const resolveMirroredProjectStatus = (projectStatus?: string) => (
+    projectStatus === 'completed'
+      ? 'completed'
+      : projectStatus === 'paused'
+        ? 'blocked'
+        : 'todo'
+  );
 
   useEffect(() => {
     if (!visible) {
       hasUserChangedColorRef.current = false;
+      hasUserChangedDateRef.current = false;
       initializedKeyRef.current = null;
       return;
     }
@@ -105,6 +153,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     }
     initializedKeyRef.current = initKey;
     hasUserChangedColorRef.current = false;
+    hasUserChangedDateRef.current = false;
     if (task) {
       form.resetFields();
       setDescription(task.description || '');
@@ -113,6 +162,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       setTimeMode(hasTime ? 'time' : 'all_day');
       form.setFieldsValue({
         ...task,
+        status: task.dateMode === 'progress' && task.progressConfig
+          ? resolveMirroredProjectStatus(task.projectMeta?.status)
+          : task.status,
         timeRange: initialRange,
         dateConfig: {
           dateMode: task.dateMode || 'single',
@@ -135,7 +187,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         scene: 'study',
         dateConfig: {
           dateMode: 'single',
-          startDate: initialDate || dayjs().format('YYYY-MM-DD'),
+          startDate: initialDate || formatLogicalDate(undefined, resolvedDayStartHourRef.current),
         },
         timeRange: initialRange,
       });
@@ -143,12 +195,31 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   }, [visible, task, initialDate, initialStartTime, initialEndTime, form]);
 
   useEffect(() => {
+    if (visible && !task && !initialDate && !hasUserChangedDateRef.current) {
+      const currentDateConfig = form.getFieldValue('dateConfig');
+      if (currentDateConfig?.dateMode === 'single') {
+        const nextStartDate = formatLogicalDate(undefined, resolvedDayStartHour);
+        if (currentDateConfig.startDate !== nextStartDate) {
+          form.setFieldValue('dateConfig', {
+            ...currentDateConfig,
+            startDate: nextStartDate,
+          });
+        }
+      }
+    }
+  }, [form, initialDate, resolvedDayStartHour, task, visible]);
+
+  useEffect(() => {
     if (visible && !task && !hasUserChangedColorRef.current) {
       form.setFieldValue('color', getDefaultTaskColorForTheme(currentTheme));
     }
   }, [currentTheme, form, task, visible]);
 
-  const finalizeTaskForSave = (candidate: Task, dateConfig?: any): Task => {
+  const finalizeTaskForSave = (
+    candidate: Task,
+    dateConfig?: any,
+    effectiveDayStartHour = resolvedDayStartHour,
+  ): Task => {
     if (candidate.dateMode !== 'progress' || !candidate.progressConfig) {
       return {
         ...candidate,
@@ -157,13 +228,16 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     }
 
     const status = dateConfig?.projectMeta?.status;
-    const effectiveDate = (candidate.updatedAt || new Date().toISOString()).slice(0, 10);
+    const effectiveDate = formatLocalDateFromIso(
+      candidate.updatedAt || new Date().toISOString(),
+      effectiveDayStartHour,
+    );
     const withManualStatus =
       status && dateConfig?.projectStatusLocked
         ? applyManualProjectStatus(candidate, status, effectiveDate)
         : candidate;
 
-    return syncProjectTask(withManualStatus, effectiveDate).task;
+    return syncProjectTask(withManualStatus, effectiveDate, effectiveDayStartHour).task;
   };
 
   const handleOk = async () => {
@@ -209,6 +283,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
       if (task) {
         const dbData = await getDB();
+        const effectiveDayStartHour =
+          dayStartHour !== undefined
+            ? normalizeDayStartHour(dayStartHour)
+            : normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour ?? resolvedDayStartHour);
         const currentTask = dbData.tasks.find((item) => item.id === task.id) ?? task;
         const nextTask = finalizeTaskForSave(
           {
@@ -217,6 +295,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             updatedAt: new Date().toISOString(),
           },
           dateConfig,
+          effectiveDayStartHour,
         );
         await saveTask(nextTask);
       } else {
@@ -231,15 +310,16 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             ...taskData,
           },
           dateConfig,
+          resolvedDayStartHour,
         );
         await saveTask(newTask);
       }
-      message.success(task ? '任务更新成功' : '任务创建成功');
+      notifyMessage('success', task ? '任务更新成功' : '任务创建成功');
       onSuccess();
     } catch (error: any) {
       if (!error?.errorFields) {
         console.error('Operation failed:', error);
-        message.error('操作失败，请重试');
+        notifyMessage('error', '操作失败，请重试');
       }
     } finally {
       setIsSaving(false);
@@ -252,11 +332,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     try {
       setIsSaving(true);
       await softDeleteTask(task.id);
-      message.success(isRecurringOccurrence ? '已跳过此次重复日程' : '任务已移至回收站');
+      notifyMessage('success', isRecurringOccurrence ? '已跳过此次重复日程' : '任务已移至回收站');
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
-      message.error('删除失败');
+      notifyMessage('error', '删除失败');
     } finally {
       setIsSaving(false);
     }
@@ -277,7 +357,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   return (
     <>
-      <Form form={form} component={false} />
+      {!visible ? <Form form={form} component={false} /> : null}
       <PaperModal
         title={task ? '编辑任务' : '新建任务'}
         open={visible}
@@ -320,6 +400,15 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             if ('color' in changedValues) {
               hasUserChangedColorRef.current = true;
             }
+            if ('dateConfig' in changedValues) {
+              hasUserChangedDateRef.current = true;
+            }
+            if (changedValues.dateConfig?.dateMode === 'progress') {
+              const mirroredStatus = resolveMirroredProjectStatus(changedValues.dateConfig.projectMeta?.status);
+              if (form.getFieldValue('status') !== mirroredStatus) {
+                form.setFieldValue('status', mirroredStatus);
+              }
+            }
           }}
         >
           <div className="task-edit-paper-form__grid">
@@ -327,9 +416,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <Form.Item
                 name="title"
                 label="任务名称"
-                rules={[{ required: true, message: '请输入任务名称' }]}
+                rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]}
               >
-                <DSInput placeholder="请输入任务名称" />
+                <DSInput placeholder="请输入任务名称" onPressEnter={() => void handleOk()} />
               </Form.Item>
 
               <Form.Item label="任务描述" className="task-edit-paper-form__description">
@@ -344,16 +433,41 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
             <section className="task-edit-paper-form__section task-edit-paper-form__side" aria-label="任务属性">
               <div className="task-edit-paper-form__compact-row pc-dlg-grid">
-                <Form.Item name="status" label="任务状态">
-                  <Select>
-                    {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
-                      <Option key={key} value={key}>
-                        <span style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>
-                          <IconLabel name={iconName} label={label} size={14} />
-                        </span>
-                      </Option>
-                    ))}
-                  </Select>
+                <Form.Item
+                  noStyle
+                  shouldUpdate={(prev, curr) => prev.dateConfig !== curr.dateConfig}
+                >
+                  {({ getFieldValue }) => {
+                    const currentDateConfig = getFieldValue('dateConfig');
+                    const projectMode = currentDateConfig?.dateMode === 'progress';
+                    const recurringTemplateMode =
+                      currentDateConfig?.dateMode === 'recurring' && !isRecurringOccurrence;
+                    const statusControlled = projectMode || recurringTemplateMode;
+
+                    return (
+                      <Form.Item
+                        name="status"
+                        label="任务状态"
+                        tooltip={
+                          projectMode
+                            ? '项目状态请在日期设置中调整'
+                            : recurringTemplateMode
+                              ? '重复规则任务不支持直接修改状态'
+                              : undefined
+                        }
+                      >
+                        <Select disabled={statusControlled}>
+                          {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
+                            <Option key={key} value={key}>
+                              <span style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>
+                                <IconLabel name={iconName} label={label} size={14} />
+                              </span>
+                            </Option>
+                          ))}
+                        </Select>
+                      </Form.Item>
+                    );
+                  }}
                 </Form.Item>
                 <Form.Item name="quadrant" label="四象限">
                   <Select>
@@ -386,7 +500,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </div>
 
               <Form.Item name="dateConfig" label="日期设置" className="task-edit-paper-form__date">
-                <TaskDatePicker />
+                <TaskDatePicker
+                  singleDateOnly={isRecurringOccurrence}
+                  dayStartHour={resolvedDayStartHour}
+                />
               </Form.Item>
 
               <Form.Item label="时间安排" className="task-edit-paper-form__time">

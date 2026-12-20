@@ -121,8 +121,16 @@ const hasHabitFrequency = (candidate: Record<string, unknown>): boolean => {
     return false;
   }
 
-  if (frequencyType === 'weekly' || frequencyType === 'monthly') {
-    return Array.isArray(candidate.frequency.days) && candidate.frequency.days.length > 0;
+  if (frequencyType === 'weekly') {
+    return Array.isArray(candidate.frequency.days)
+      && candidate.frequency.days.length > 0
+      && candidate.frequency.days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+  }
+
+  if (frequencyType === 'monthly') {
+    return Array.isArray(candidate.frequency.days)
+      && candidate.frequency.days.length > 0
+      && candidate.frequency.days.every((day) => Number.isInteger(day) && day >= 1 && day <= 31);
   }
 
   if (frequencyType === 'custom') {
@@ -210,6 +218,12 @@ const validateSleepCandidate = (candidate: unknown): AIAssistantCandidateValidat
     return { ok: false, reason: '缺少入睡和起床时间' };
   }
 
+  const bedtimeMinute = parseMinuteOfDay(candidate.bedtime);
+  const wakeMinute = parseMinuteOfDay(candidate.wakeTime);
+  if (bedtimeMinute === null || wakeMinute === null || bedtimeMinute === wakeMinute) {
+    return { ok: false, reason: '入睡和起床时间不能相同' };
+  }
+
   return { ok: true };
 };
 
@@ -220,12 +234,24 @@ const validateFocusCandidate = (candidate: unknown): AIAssistantCandidateValidat
 
   const hasStartTime = isExplicitTime(candidate.startTime);
   const hasEndTime = isExplicitTime(candidate.endTime);
-  const hasDuration = isPositiveNumber(candidate.duration);
+  const hasDuration = isPositiveNumber(candidate.duration) && (candidate.duration as number) < 1440;
 
   if (hasStartTime && hasEndTime) {
-    return isCompleteFocusTimeRange(candidate)
-      ? { ok: true }
-      : { ok: false, reason: '缺少有效时长' };
+    if (!isCompleteFocusTimeRange(candidate)) {
+      return { ok: false, reason: '缺少有效时长' };
+    }
+    if (candidate.duration !== undefined) {
+      if (!hasDuration) {
+        return { ok: false, reason: '缺少有效时长' };
+      }
+      const startMinute = parseMinuteOfDay(candidate.startTime)!;
+      const endMinute = parseMinuteOfDay(candidate.endTime)!;
+      const spanMinutes = endMinute > startMinute ? endMinute - startMinute : endMinute + 1440 - startMinute;
+      if ((candidate.duration as number) > spanMinutes) {
+        return { ok: false, reason: '专注时长不能超过起止时间跨度' };
+      }
+    }
+    return { ok: true };
   }
 
   if (!hasStartTime && !hasEndTime) {

@@ -1,4 +1,5 @@
 @import './styles/paper.css';
+@import './styles/paper-prototype-shared.css';
 @import './styles/figma-tokens.css';
 @import './styles/themes.css';
 @import './styles/shell.css';
@@ -41,48 +42,8 @@ body.focus-floating-window-body #root {
   background: var(--floating-window-chrome-background) !important;
 }
 
-:root {
-  --lm-passive-bubble-bg: var(--lm-paper-accent-soft);
-  --lm-passive-bubble-surface: linear-gradient(135deg, rgba(244, 252, 239, 0.98), rgba(220, 240, 217, 0.96));
-  --lm-passive-bubble-text: var(--lm-paper-accent-strong);
-  --lm-passive-bubble-border: rgba(91, 145, 96, 0.38);
-  --lm-passive-bubble-radius: 14px;
-  --lm-passive-bubble-shadow: 0 16px 34px rgba(35, 89, 56, 0.18), 0 3px 10px rgba(35, 89, 56, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.78);
-  --lm-passive-tooltip-filter: drop-shadow(0 15px 28px rgba(35, 89, 56, 0.2)) drop-shadow(0 3px 8px rgba(35, 89, 56, 0.1));
-  --lm-floating-panel-bg: color-mix(in srgb, var(--lm-paper-surface-elevated), var(--lm-paper-surface) 20%);
-  --lm-floating-panel-border: color-mix(in srgb, var(--lm-paper-line), var(--lm-ds-grey-1) 12%);
-  --lm-floating-panel-text: var(--lm-paper-text);
-  --lm-floating-panel-radius: 20px;
-  --lm-floating-panel-shadow: 0 18px 42px color-mix(in srgb, var(--lm-ds-grey-10), transparent 84%);
-  --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-floating-panel-border);
-  --lm-primary-action-bg: var(--lm-paper-accent);
-  --lm-primary-action-bg-hover: var(--lm-paper-accent-hover);
-  --lm-primary-action-border: rgba(84, 132, 56, 0.84);
-  --lm-primary-action-border-hover: rgba(65, 113, 45, 0.86);
-  --lm-primary-action-text: var(--lm-paper-on-accent);
-  --lm-primary-action-radius: 999px;
-  --lm-primary-action-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.32), 0 6px 14px rgba(70, 95, 44, 0.1);
-  --lm-primary-action-glow: linear-gradient(180deg, rgba(42, 103, 49, 0.18), rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.24));
-  --lm-primary-action-glow-hover: linear-gradient(180deg, rgba(22, 78, 32, 0.2), rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.28));
-  --lm-action-secondary-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 232, 0.58));
-  --lm-action-secondary-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(226, 255, 204, 0.62));
-  --lm-action-secondary-border: rgba(207, 226, 194, 0.88);
-  --lm-action-secondary-border-hover: rgba(111, 151, 63, 0.76);
-  --lm-action-secondary-text: var(--lm-paper-accent-strong);
-  --lm-action-danger-bg: rgba(255, 238, 210, 0.66);
-  --lm-action-danger-bg-hover: rgba(255, 224, 190, 0.74);
-  --lm-action-danger-border: rgba(205, 114, 65, 0.58);
-  --lm-action-danger-text: var(--lm-paper-danger-strong);
-  --lm-action-icon-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 227, 0.58));
-  --lm-action-icon-bg-hover: linear-gradient(145deg, rgba(255, 255, 255, 0.84), rgba(233, 246, 218, 0.68));
-  --lm-action-icon-border: rgba(205, 226, 190, 0.9);
-  --lm-action-icon-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 8px 16px rgba(37, 87, 49, 0.12);
-}
-
-.ant-tooltip,
-.ant-popover:not(.ant-popconfirm) {
+.ant-tooltip {
   --ant-tooltip-arrow-background-color: var(--lm-passive-bubble-bg);
-  --ant-popover-arrow-background-color: var(--lm-passive-bubble-bg);
   --antd-arrow-background-color: var(--lm-passive-bubble-bg);
 }
 
@@ -207,92 +168,6 @@ body.focus-floating-window-body #root {
 
 .ant-tooltip-placement-rightBottom::after {
   bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-inner {
-  background: var(--lm-passive-bubble-surface) !important;
-  background-color: var(--lm-passive-bubble-bg) !important;
-  color: var(--lm-passive-bubble-text) !important;
-  border: 1px solid var(--lm-passive-bubble-border) !important;
-  border-radius: var(--lm-passive-bubble-radius) !important;
-  box-shadow: var(--lm-passive-bubble-shadow) !important;
-  outline: none !important;
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  backdrop-filter: blur(14px) saturate(120%);
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before {
-  background: var(--lm-passive-bubble-surface) !important;
-  background-color: var(--lm-passive-bubble-bg) !important;
-  background-image: var(--lm-passive-bubble-surface) !important;
-  border: none !important;
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-arrow::after {
-  background: transparent !important;
-  box-shadow: 0 3px 8px rgba(35, 89, 56, 0.16) !important;
-  border: none !important;
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-arrow {
-  filter: none !important;
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-title,
-.ant-popover:not(.ant-popconfirm) .ant-popover-inner-content,
-.ant-tooltip .ant-tooltip-container,
-.ant-tooltip .ant-tooltip-inner {
-  color: var(--lm-passive-bubble-text) !important;
-  line-height: 1.4;
-}
-
-.ant-tooltip .ant-tooltip-inner {
-  border: none !important;
-}
-
-.ant-popover:not(.ant-popconfirm) .ant-popover-title {
-  border-bottom: none !important;
-}
-
-.ant-message .ant-message-notice-content {
-  background: var(--lm-passive-bubble-bg) !important;
-  color: var(--lm-passive-bubble-text) !important;
-  border: none !important;
-  border-radius: var(--lm-passive-bubble-radius) !important;
-  box-shadow: var(--lm-passive-bubble-shadow) !important;
-}
-
-.ant-message .ant-message-custom-content,
-.ant-message .anticon {
-  color: var(--lm-passive-bubble-text) !important;
-}
-
-.ant-popconfirm {
-  --antd-arrow-background-color: var(--lm-floating-panel-bg);
-}
-
-.ant-popconfirm .ant-popover-inner {
-  background: var(--lm-floating-panel-bg) !important;
-  color: var(--lm-floating-panel-text) !important;
-  border: 1px solid var(--lm-floating-panel-border) !important;
-  border-radius: var(--lm-floating-panel-radius) !important;
-  box-shadow: var(--lm-floating-panel-shadow), var(--lm-floating-panel-outline-shadow) !important;
-}
-
-.ant-popconfirm .ant-popover-inner-content {
-  padding: 14px 16px 16px !important;
-}
-
-.ant-popconfirm .ant-popconfirm-message {
-  color: var(--lm-floating-panel-text);
-}
-
-.ant-popconfirm .ant-popover-arrow::before {
-  background: var(--lm-floating-panel-bg) !important;
-}
-
-.ant-popconfirm .ant-popover-arrow {
-  filter: drop-shadow(0 0 0 var(--lm-floating-panel-border));
 }
 
 /* Micro-texture Noise Overlay - Moved to App.tsx component for better lifecycle management,
@@ -480,17 +355,6 @@ body.focus-floating-window-body #root {
   place-items: center;
 }
 
-.lm-global-ai-float {
-  transform: translateY(0) scale(1);
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.18);
-  transition: transform 180ms ease, box-shadow 180ms ease;
-}
-
-.lm-global-ai-float:hover {
-  transform: translateY(-4px) scale(1.03);
-  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.24);
-}
-
 .lm-page-transition-layer {
   position: relative;
   z-index: 1;
@@ -578,18 +442,6 @@ body.focus-floating-window-body #root {
   --lm-scrollbar-thumb: var(--lm-paper-ink-strong, var(--lm-paper-line-strong));
 }
 
-/* Botanical Card Style Override */
-.ant-card {
-  border: none !important;
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.15) !important;
-  transition: transform 0.3s ease, box-shadow 0.3s ease !important;
-}
-
-.ant-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.25) !important;
-}
-
 /* Markdown Editor Customization */
 .w-md-editor {
   border: none !important;
@@ -644,43 +496,6 @@ body.focus-floating-window-body #root {
 @keyframes spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
-}
-
-/* Window Control Buttons */
-.window-control-btn:hover {
-  background-color: rgba(235, 243, 205, 0.13) !important;
-}
-
-.window-control-close:hover {
-  background-color: rgba(213, 93, 70, 0.9) !important;
-  color: var(--lm-ds-grey-1) !important;
-}
-
-/* Sidebar Item Styles */
-.sidebar-item {
-  transition: background 0.2s, color 0.2s;
-  color: rgba(255, 255, 255, 0.7);
-}
-
-.sidebar-item:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: white;
-}
-
-.sidebar-item.active {
-  background-color: var(--lm-paper-accent) !important;
-  color: white !important;
-}
-
-.sidebar-item.dragging {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: white;
-  transition: none;
-}
-
-/* Remove focus outline for drag and drop items */
-.sidebar-item:focus {
-  outline: none;
 }
 
 .user-options-tabs {
@@ -763,110 +578,6 @@ svg:focus-visible {
 .ant-btn .anticon {
   overflow: visible;
   flex-shrink: 0;
-}
-
-/* 饮食快捷录入/弹窗中的滑动互斥按钮 */
-.diet-quick-entry-card__feeling {
-  width: 100%;
-}
-
-.diet-quick-entry-card__feeling .paper-segmented-control__button {
-  min-height: 48px;
-  padding-inline: 4px;
-}
-
-.diet-quick-entry-card__feeling-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  line-height: 1.1;
-  font-size: 11px;
-}
-
-/* 统一主操作按钮：以任务管理“新建任务”为基准，高光放在按钮下方 */
-.ant-btn-primary {
-  border-radius: var(--lm-primary-action-radius);
-  border-color: var(--lm-primary-action-border);
-  background:
-    var(--lm-primary-action-glow),
-    var(--lm-primary-action-bg);
-  color: var(--lm-primary-action-text);
-  box-shadow: var(--lm-primary-action-shadow);
-}
-
-.ant-btn-primary:hover,
-.ant-btn-primary:focus-visible {
-  border-color: var(--lm-primary-action-border-hover);
-  background:
-    var(--lm-primary-action-glow-hover),
-    var(--lm-primary-action-bg-hover);
-  color: var(--lm-primary-action-text);
-  box-shadow:
-    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
-    0 8px 18px rgba(70, 95, 44, 0.13);
-}
-
-/* 统一次操作按钮 */
-.ant-btn-default {
-  border-color: var(--lm-action-secondary-border);
-  border-radius: var(--lm-primary-action-radius);
-  background:
-    var(--lm-action-secondary-bg),
-    rgba(255, 253, 237, 0.66);
-  color: var(--lm-action-secondary-text);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    0 6px 14px rgba(70, 95, 44, 0.1);
-}
-
-.ant-btn-default:hover,
-.ant-btn-default:focus-visible {
-  border-color: var(--lm-action-secondary-border-hover);
-  background:
-    var(--lm-action-secondary-bg-hover),
-    rgba(255, 255, 241, 0.66);
-  color: var(--lm-action-secondary-text);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    0 8px 18px rgba(70, 95, 44, 0.13);
-}
-
-/* 统一危险按钮 */
-.ant-btn-dangerous:not(.ant-btn-primary) {
-  border-color: var(--lm-action-danger-border);
-  border-radius: var(--lm-primary-action-radius);
-  background: var(--lm-action-danger-bg);
-  color: var(--lm-action-danger-text);
-}
-
-.ant-btn-dangerous:not(.ant-btn-primary):hover,
-.ant-btn-dangerous:not(.ant-btn-primary):focus-visible {
-  border-color: var(--lm-action-danger-border);
-  background: var(--lm-action-danger-bg-hover);
-  color: var(--lm-action-danger-text);
-}
-
-/* 统一纯图标按钮 */
-.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous) {
-  border-color: var(--lm-action-icon-border);
-  border-radius: 999px;
-  background: var(--lm-action-icon-bg);
-  color: var(--lm-action-secondary-text);
-  box-shadow: var(--lm-action-icon-shadow);
-}
-
-.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):hover,
-.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):focus-visible {
-  border-color: var(--lm-action-secondary-border-hover);
-  background: var(--lm-action-icon-bg-hover);
-  color: var(--lm-action-secondary-text);
-  transform: translateY(-1px);
-}
-
-.ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):active {
-  transform: translateY(1px) scale(0.98);
 }
 
 /* NOTE-09: 打印与导出视图解除 100vh / overflow: hidden 截断 */

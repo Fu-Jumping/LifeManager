@@ -1,4 +1,5 @@
 import { normalizeDailyWaterRecord } from '../commands/waterModel';
+import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 import type {
   Course,
   CourseException,
@@ -13,8 +14,6 @@ import type {
 } from '../types';
 
 const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_PATTERN = /^\d{2}:\d{2}(?::\d{2})?$/;
 
 export const EXPANDED_SYNC_COLLECTION_KEYS = [
   'courses',
@@ -91,7 +90,7 @@ const normalizeSleepNapSession = (
 };
 
 const toDayStartIso = (date: string | undefined): string =>
-  isNonEmptyString(date) && DATE_PATTERN.test(date.trim())
+  isNonEmptyString(date) && isValidCalendarDate(date.trim())
     ? `${date.trim()}T00:00:00.000Z`
     : EPOCH_ISO;
 
@@ -100,16 +99,18 @@ const toDateTimeIso = (
   time: string | undefined,
   fallback: string,
 ): string => {
-  if (!isNonEmptyString(date) || !DATE_PATTERN.test(date.trim())) {
+  if (!isNonEmptyString(date) || !isValidCalendarDate(date.trim())) {
     return fallback;
   }
 
-  const normalizedTime =
-    isNonEmptyString(time) && TIME_PATTERN.test(time.trim())
-      ? time.trim().slice(0, 5)
-      : '00:00';
+  const parsedTime = isNonEmptyString(time)
+    ? parseHourMinute(time.trim(), { allow24: false })
+    : null;
+  const hour = parsedTime?.hour ?? 0;
+  const minute = parsedTime?.minute ?? 0;
+  const [year, month, day] = date.trim().split('-').map(Number);
 
-  return `${date.trim()}T${normalizedTime}:00.000Z`;
+  return new Date(year, month - 1, day, hour, minute, 0, 0).toISOString();
 };
 
 const normalizeCourse = (course: Partial<Course>): Course => {

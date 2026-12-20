@@ -220,4 +220,62 @@ describe('CountdownTimer', () => {
     expect(rows[0].textContent).toContain('1天前');
     expect(rows[1].textContent).toContain('5天前');
   });
+
+  it('auto-switches filter to All when a newly created countdown does not match active category', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 1, 10, 0, 0));
+
+    let currentCountdowns: Countdown[] = [
+      {
+        id: 'c-work-only',
+        title: '工作节点',
+        targetDate: '2026-08-15 00:00:00',
+        category: 'Work',
+        createdAt: '2026-08-01 00:00:00',
+      },
+    ];
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      countdowns: currentCountdowns,
+      settings: defaultSettings,
+    }));
+    (updateDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (key: string, value: unknown) => {
+      if (key === 'countdowns' && Array.isArray(value)) {
+        currentCountdowns = value as Countdown[];
+      }
+      return value;
+    });
+
+    const host = document.createElement('aside');
+    document.body.appendChild(host);
+
+    try {
+      render(
+        <AntdApp>
+          <CountdownTimer railNode={host} railVisible />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('countdown-record-c-work-only');
+      const filterGroup = host.querySelector('[aria-label="重要日子分类筛选"]') as HTMLElement;
+      fireEvent.click(within(filterGroup).getByRole('button', { name: /学习\/工作/ }));
+
+      // 通过页面事件新建默认 Life 分类节点（与当前 Work 筛选不一致）
+      act(() => {
+        window.dispatchEvent(new CustomEvent('lifemanager:project-companion-create', {
+          detail: { section: 'countdowns' },
+        }));
+      });
+
+      const titleInput = await screen.findByPlaceholderText('例如：期末考试、纪念日');
+      fireEvent.change(titleInput, { target: { value: '生活新节点' } });
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+      await waitFor(() => {
+        expect(within(filterGroup).getByRole('button', { name: /全部日子/ })).toHaveAttribute('aria-pressed', 'true');
+        expect(within(screen.getByTestId('countdown-timer-scene-records')).getByText('生活新节点')).toBeInTheDocument();
+      });
+    } finally {
+      document.body.removeChild(host);
+    }
+  });
 });

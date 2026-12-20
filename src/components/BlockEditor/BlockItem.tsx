@@ -6,6 +6,7 @@ interface BlockItemProps {
   block: Block;
   index?: number;
   isFocused: boolean;
+  readOnly?: boolean;
   updateBlock: (id: string, updates: Partial<Block>) => void;
   addBlock: (afterId: string, type?: BlockType, content?: string) => void;
   splitBlock: (id: string, leftContent: string, rightContent: string) => void;
@@ -96,6 +97,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   block,
   index,
   isFocused,
+  readOnly = false,
   updateBlock,
   addBlock,
   splitBlock,
@@ -137,6 +139,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   }, [block.id, block.type, block.content]);
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+    if (readOnly) return;
     // Only update content if it actually changed to avoid cursor jumping
     // (React sometimes triggers onInput for other reasons)
     const newContent = e.currentTarget.innerHTML;
@@ -187,6 +190,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
     if (block.type === 'image') {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -212,6 +216,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
 
     if (e.key === 'Enter') {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       // Split block logic
       const selection = window.getSelection();
@@ -357,11 +362,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
         className="block-item image-block"
         contentEditable={false}
         ref={contentRef}
-        tabIndex={0}
+        tabIndex={readOnly ? undefined : 0}
         data-block-id={block.id}
-        onFocus={() => focusBlock(block.id)}
-        onKeyDown={handleKeyDown}
-        onMouseDown={(e) => {
+        onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+        onKeyDown={readOnly ? undefined : handleKeyDown}
+        onMouseDown={readOnly ? undefined : (e) => {
           e.preventDefault();
           (e.currentTarget as HTMLDivElement).focus();
           focusBlock(block.id);
@@ -371,12 +376,12 @@ const BlockItem: React.FC<BlockItemProps> = ({
           <img 
               src={authorizedImageSrc} 
               alt={block.alt || ''}
-              style={{ maxWidth: '100%', borderRadius: 8, cursor: 'pointer' }}
-              className={isFocused ? 'focused-image' : ''}
+              style={{ maxWidth: '100%', borderRadius: 8, cursor: readOnly ? 'default' : 'pointer' }}
+              className={!readOnly && isFocused ? 'focused-image' : ''}
               draggable={false}
           />
         ) : (
-          <div style={{ padding: 16, borderRadius: 8, border: '1px dashed #d1d5db', color: '#6b7280' }}>
+          <div style={{ padding: 16, borderRadius: 8, border: '1px dashed var(--lm-paper-line-strong)', color: 'var(--lm-paper-text-tertiary)' }}>
             图片未设置地址
           </div>
         )}
@@ -397,7 +402,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
   const commonProps = {
     ref: contentRef,
-    contentEditable: true,
+    contentEditable: !readOnly,
     className: `block-content-editable block-${block.type}`,
     onInput: handleInput,
     onKeyDown: handleKeyDown,
@@ -405,7 +410,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
     'data-placeholder': getPlaceholder(),
     'data-empty': !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '' ? 'true' : 'false',
     'data-block-id': block.id,
-    onFocus: () => focusBlock(block.id),
+    onFocus: readOnly ? undefined : () => focusBlock(block.id),
     spellCheck: false,
     // dangerouslySetInnerHTML removed to prevent cursor jumping
   };
@@ -417,8 +422,11 @@ const BlockItem: React.FC<BlockItemProps> = ({
         <input 
           type="checkbox" 
           aria-label="切换待办状态"
-          checked={block.checked} 
-          onChange={(e) => updateBlock(block.id, { checked: e.target.checked })}
+          disabled={readOnly}
+          checked={Boolean(block.checked)} 
+          onChange={(e) => {
+            if (!readOnly) updateBlock(block.id, { checked: e.target.checked });
+          }}
           style={{ marginRight: 8 }}
         />
         <div {...commonProps} style={{ flex: 1 }} />

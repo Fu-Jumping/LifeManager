@@ -104,17 +104,23 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
   const doneTasks = scopeTasks.filter((task) => task.completed);
 
   const handleQuickSubmit = async (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key !== 'Enter') return;
     event.preventDefault();
     const value = quickValue.trim();
     if (!value) return;
-    setQuickValue('');
 
     if (event.shiftKey) {
+      if (hasStarted) {
+        onToast('计时进行中，请先结束当前专注再切换目标');
+        return;
+      }
+      setQuickValue('');
       setSelection({ type: 'custom', label: value });
       return;
     }
 
+    setQuickValue('');
     const nowIso = new Date().toISOString();
     const result = await saveTask({
       id: uuidv4(),

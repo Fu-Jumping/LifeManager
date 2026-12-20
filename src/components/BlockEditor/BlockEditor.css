@@ -10,6 +10,7 @@
   border-radius: 8px;
   overflow: hidden; /* Ensure border-radius clips content */
   background: var(--lm-ds-bg-secondary, #fff);
+  color: var(--lm-paper-text, #1B1C1A);
 }
 
 .block-editor-content {
@@ -147,10 +148,8 @@
   box-shadow: none !important; /* Remove any shadow/outline */
 }
 
-.block-content-editable:focus,
-.block-content-editable:focus-visible,
-[contenteditable]:focus,
-[contenteditable]:focus-visible {
+.block-editor-container .block-content-editable:focus,
+.block-editor-container .block-content-editable:focus-visible {
   outline: none !important;
   border: none !important;
   -webkit-box-shadow: none !important;
@@ -158,12 +157,10 @@
   background: transparent !important;
 }
 
-/* Placeholder for empty block when it's the only one or focused? 
-   Actually, we might want a placeholder for the very first block if empty.
-*/
-.block-p[data-empty="true"]:before {
+/* Placeholder for empty block */
+.block-editor-container .block-content-editable[data-empty="true"]:before {
   content: attr(data-placeholder);
-  color: var(--lm-ds-label-quaternary, #9ca3af);
+  color: var(--lm-paper-text-tertiary);
   pointer-events: none;
   display: block; /* Ensure it takes space */
 }
@@ -175,6 +172,6 @@
 
 /* Multi-select overlay logic would go here if implemented via absolute overlay */
 
-[data-theme='dark'] .block-editor-content::-webkit-scrollbar-thumb {
+html[data-color-mode='dark'] .block-editor-content::-webkit-scrollbar-thumb {
   background-color: rgba(255, 255, 255, 0.2);
 }

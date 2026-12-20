@@ -582,4 +582,88 @@ describe('WeeklyReviewModal sync semantics', () => {
     expect(screen.getByTestId('weekly-review-export-button')).toHaveTextContent('导出上周总结');
     expect(screen.getByRole('button', { name: /查看下一周/ })).toBeDisabled();
   });
+
+  it('CAL-06: keeps real current week editable and allows returning forward when opened from a future week', async () => {
+    mockNowIso = '2026-03-18T10:00:00.000Z'; // 真实本周 2026-03-16 ~ 2026-03-22
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-23')}
+          endDate={dayjs('2026-03-29')}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('2026-03-23 - 2026-03-29')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+
+    expect(await screen.findByText('2026-03-16 - 2026-03-22')).toBeInTheDocument();
+    expect((await screen.findAllByRole('heading', { name: '本周总结' })).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+    const nextBtn = screen.getByRole('button', { name: /查看下一周/ });
+    expect(nextBtn).toBeEnabled();
+    fireEvent.click(nextBtn);
+    expect(await screen.findByText('2026-03-23 - 2026-03-29')).toBeInTheDocument();
+  });
+
+  it('CAL-22: prefers startDate over stale planDate in next-week plan draft and listing', async () => {
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'task-stale-plan',
+          title: 'Stale planDate task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-16',
+          planDate: '2026-03-10',
+          createdAt: '2026-03-09T00:00:00.000Z',
+          updatedAt: '2026-03-09T00:00:00.000Z',
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined,
+    });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getAllByRole('tab')[1]);
+    expect(await screen.findByText(/2026-03-16/)).toBeInTheDocument();
+    expect(screen.queryByText(/2026-03-10/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nextWeekPlan: '- [03-16] Stale planDate task',
+        }),
+        expect.any(String),
+      );
+    });
+  });
 });

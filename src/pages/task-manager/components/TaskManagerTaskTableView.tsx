@@ -3,11 +3,16 @@ import { Popconfirm } from 'antd';
 import { DSGhostButton, FigmaIcon } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
-import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import { TASK_QUADRANTS } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
+import {
+  getProjectStatusColor,
+  getTaskSceneColor,
+  getTaskStatusColor,
+} from '../taskManagerViewMeta';
 import {
   formatTaskDateTime,
   getTaskQuadrantLabel,
@@ -21,6 +26,7 @@ import {
 type TaskManagerTaskTableViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
+  logicalDate?: string;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -54,6 +60,7 @@ const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
 const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   tasks,
   settings,
+  logicalDate,
   selectedTaskId = null,
   onEdit,
   onView,
@@ -61,6 +68,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   onDelete,
   onAddTask,
 }) => {
+  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
@@ -70,8 +78,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
   const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
   const sortedTasks = useMemo(
-    () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction),
-    [sort.direction, sort.key, tasks],
+    () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate),
+    [effectiveDate, sort.direction, sort.key, tasks],
   );
   const tableMinWidth = useMemo(
     () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 48),
@@ -106,7 +114,9 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       ? Math.max(0.55, (available - horizontalPadding) / Math.max(1, naturalWidth - horizontalPadding))
       : 1;
     const widths = TASK_MANAGER_TABLE_COLUMNS.map((column) => (
-      Math.max(44, Math.round(columnWidths[column.key] * scale))
+      column.key === 'actions'
+        ? Math.max(100, Math.round(columnWidths[column.key] * scale))
+        : Math.max(44, Math.round(columnWidths[column.key] * scale))
     ));
     return {
       template: widths.map((width) => `${width}px`).join(' '),
@@ -214,7 +224,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       return <span className="task-manager-table-row__muted">-</span>;
     }
 
-    const metrics = resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD'));
+    const metrics = resolveTaskProgressMetrics(task, effectiveDate);
     if (!metrics) return <span className="task-manager-table-row__muted">-</span>;
 
     return (
@@ -237,23 +247,25 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   };
 
   const renderStatus = (task: Task) => {
-    const projectStatus = isProjectTask(task) ? getProjectStatus(task) : null;
+    const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate) : null;
     const statusColor = projectStatus
-      ? PROJECT_STATUS_META[projectStatus].color
-      : TASK_STATUSES[task.status]?.color;
-    const statusLabel = projectStatus
-      ? PROJECT_STATUS_META[projectStatus].label
-      : getTaskStatusLabel(task);
+      ? getProjectStatusColor(projectStatus)
+      : getTaskStatusColor(task.status);
+    const statusLabel = getTaskStatusLabel(task, effectiveDate);
 
     return (
-      <span className="task-manager-table-row__pill task-manager-table-row__pill--status" style={{ '--pill-color': statusColor || 'var(--lm-paper-accent)' } as React.CSSProperties}>
+      <span
+        className="task-manager-table-row__pill task-manager-table-row__pill--status"
+        style={{ '--pill-color': statusColor } as React.CSSProperties}
+        title={statusLabel}
+      >
         <i className="task-manager-table-row__status-dot" aria-hidden="true" />
-        {statusLabel}
+        <span className="task-manager-table-row__pill-text">{statusLabel}</span>
       </span>
     );
   };
 
-  const renderActions = (task: Task) => {
+  const renderActions = (task: Task, isCompleted: boolean) => {
     return (
       <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
         {task.dateMode !== 'recurring' ? (
@@ -261,10 +273,12 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             size="sm"
             iconOnly
             icon="check-circle"
-            aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
-            title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+            className={isCompleted ? 'task-manager-action-completed' : undefined}
+            aria-pressed={isCompleted}
+            aria-label={isCompleted ? '标记为未完成' : '标记为完成'}
+            title={isCompleted ? '标记为未完成' : '标记为完成'}
             onClick={() => {
-              const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
+              const nextStatus = isCompleted ? 'todo' : 'completed';
               void onTaskUpdate({ ...task, status: nextStatus });
             }}
           />
@@ -319,28 +333,36 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             data-testid="task-manager-table-header"
             data-column-template={fittedTable.template}
           >
-            {TASK_MANAGER_TABLE_COLUMNS.map((column) => (
-              <div
-                key={column.key}
-                className={`task-manager-table-header__cell${resizingKey === column.key ? ' task-manager-table-header__cell--resizing' : ''}`}
-                data-column-key={column.key}
-              >
-                {renderHeaderCell(column)}
-                {column.resizable !== false ? (
-                  <span
-                    className="task-manager-table-header__resize-handle"
-                    role="separator"
-                    aria-label={`调整${column.label}列宽`}
-                    aria-orientation="vertical"
-                    aria-valuenow={columnWidths[column.key]}
-                    aria-valuemin={column.minWidth}
-                    aria-valuemax={column.maxWidth}
-                    tabIndex={-1}
-                    onPointerDown={(event) => handleResizeStart(column, event)}
-                  />
-                ) : null}
-              </div>
-            ))}
+            {TASK_MANAGER_TABLE_COLUMNS.map((column) => {
+              const isSorted = column.sortable && sort.key === column.key;
+              const ariaSortValue = column.sortable
+                ? (isSorted ? (sort.direction === 'ascend' ? 'ascending' : 'descending') : 'none')
+                : undefined;
+              return (
+                <div
+                  key={column.key}
+                  role="columnheader"
+                  aria-sort={ariaSortValue}
+                  className={`task-manager-table-header__cell${resizingKey === column.key ? ' task-manager-table-header__cell--resizing' : ''}`}
+                  data-column-key={column.key}
+                >
+                  {renderHeaderCell(column)}
+                  {column.resizable !== false ? (
+                    <span
+                      className="task-manager-table-header__resize-handle"
+                      role="separator"
+                      aria-label={`调整${column.label}列宽`}
+                      aria-orientation="vertical"
+                      aria-valuenow={columnWidths[column.key]}
+                      aria-valuemin={column.minWidth}
+                      aria-valuemax={column.maxWidth}
+                      tabIndex={-1}
+                      onPointerDown={(event) => handleResizeStart(column, event)}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         </div>
         <div
@@ -353,14 +375,23 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             <div className="task-manager-table-body">
               {sortedTasks.map((task) => {
                 const dateTime = formatTaskDateTime(task, settings);
-                const sceneColor = task.scene ? TASK_SCENES[task.scene]?.color : 'var(--lm-paper-accent)';
-                const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : 'var(--lm-paper-accent)';
+                const sceneColor = getTaskSceneColor(task.scene);
+                const sceneLabel = getTaskSceneLabel(task);
+                const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : 'var(--lm-paper-line-strong)';
+                const quadrantLabel = getTaskQuadrantLabel(task);
                 const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
+                const isCompleted = isProjectTask(task)
+                  ? getProjectStatus(task, effectiveDate) === 'completed'
+                  : task.status === 'completed';
 
                 return (
                   <article
                     key={task.id}
-                    className={`task-manager-table-row${isSelected ? ' task-manager-table-row--selected' : ''}`}
+                    className={[
+                      'task-manager-table-row',
+                      isSelected ? 'task-manager-table-row--selected' : '',
+                      isCompleted ? 'task-manager-table-row--completed' : '',
+                    ].filter(Boolean).join(' ')}
                     data-testid="task-manager-table-row"
                     data-column-template={fittedTable.template}
                     aria-current={isSelected ? 'true' : undefined}
@@ -390,29 +421,40 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                       </div>
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="time">
-                      <span className="task-manager-table-row__pill">
+                      <span
+                        className="task-manager-table-row__pill task-manager-table-row__pill--time"
+                        title={dateTime.time ? `${dateTime.date} ${dateTime.time}` : dateTime.date}
+                      >
                         <FigmaIcon name="calendar" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        <span>
-                          {dateTime.date}
+                        <span className="task-manager-table-row__pill-stack">
+                          <span className="task-manager-table-row__pill-text">{dateTime.date}</span>
                           {dateTime.time ? <em>{dateTime.time}</em> : null}
                         </span>
                       </span>
                     </div>
                     <div data-column-key="progress">{renderProgress(task)}</div>
                     <div className="task-manager-table-row__cell" data-column-key="scene">
-                      <span className="task-manager-table-row__pill" style={{ '--pill-color': sceneColor || '#3c9fa0' } as React.CSSProperties}>
+                      <span
+                        className="task-manager-table-row__pill"
+                        style={{ '--pill-color': sceneColor } as React.CSSProperties}
+                        title={sceneLabel}
+                      >
                         <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        {getTaskSceneLabel(task)}
+                        <span className="task-manager-table-row__pill-text">{sceneLabel}</span>
                       </span>
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="quadrant">
-                      <span className="task-manager-table-row__pill" style={{ '--pill-color': quadrantColor || '#3383f6' } as React.CSSProperties}>
+                      <span
+                        className="task-manager-table-row__pill"
+                        style={{ '--pill-color': quadrantColor || 'var(--lm-paper-line-strong)' } as React.CSSProperties}
+                        title={quadrantLabel}
+                      >
                         <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        {getTaskQuadrantLabel(task)}
+                        <span className="task-manager-table-row__pill-text">{quadrantLabel}</span>
                       </span>
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="status">{renderStatus(task)}</div>
-                    <div data-column-key="actions">{renderActions(task)}</div>
+                    <div data-column-key="actions">{renderActions(task, isCompleted)}</div>
                   </article>
                 );
               })}

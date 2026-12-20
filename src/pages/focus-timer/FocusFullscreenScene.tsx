@@ -9,7 +9,8 @@ import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import { useFocusToast } from './useFocusToast';
 import { buildFocusIdleClockSub } from './focusClockSub';
 import { FocusIconImmersiveExitHint } from './prototypeIcons';
-import type { FocusTimeDisplayState } from './focusDisplaySettings';
+import { resolveFocusTimeFont, type FocusTimeDisplayState } from './focusDisplaySettings';
+import { useFocusZenAndShortcuts } from './useFocusZenAndShortcuts';
 import './FocusFullscreenScene.css';
 import type {
   UseFocusTimerControllerResult,
@@ -55,6 +56,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   onPomodoroMinutesChange,
   onPomodoroRoundsChange,
   onPomodoroBreakChange,
+  activeSettingsPanel,
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
@@ -73,10 +75,9 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   React.useEffect(() => {
     onPopoverOpenChange?.(timerPopover.open);
   }, [onPopoverOpenChange, timerPopover.open]);
-  const isDarkSurface = Boolean(backgroundUrl);
   const isOnBreak = Boolean(state.cycle && state.cycle.phase !== 'focus');
 
-  const handleCenterControl = () => {
+  const handleCenterControl = React.useCallback(() => {
     if (!state.hasStarted) {
       void controller.start();
       return;
@@ -86,9 +87,9 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       return;
     }
     void controller.resume();
-  };
+  }, [controller, state.hasStarted, state.isActive]);
 
-  const handleMuteToggle = () => {
+  const handleMuteToggle = React.useCallback(() => {
     if (media.isPlayingNoise) {
       media.pauseNoise();
       showToast('已静音背景音');
@@ -100,6 +101,28 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     }
     media.startNoise();
     showToast('已开启背景音');
+  }, [media, showToast]);
+
+  useFocusZenAndShortcuts({
+    hasStarted: state.hasStarted,
+    isActive: state.isActive,
+    mode: state.mode,
+    customMinutes: state.customMinutes,
+    immersive: true,
+    isPopoverOpen: Boolean(activeSettingsPanel) || timerPopover.open,
+    onToggleImmersive: onExitFullscreen,
+    onToggleRun: handleCenterControl,
+    onToggleMute: handleMuteToggle,
+    onCustomMinutesChange: controller.setCustomMinutes,
+    onToast: showToast,
+  });
+
+  const handleRingClick = (event?: { target: EventTarget | null; currentTarget?: EventTarget | null }) => {
+    if (state.hasStarted) {
+      showToast('计时进行中，可在底部查看计时设置');
+      return;
+    }
+    timerPopover.toggle(event);
   };
 
   const handleReset = () => {
@@ -133,8 +156,6 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       style={backgroundUrl ? { backgroundImage: `url("${backgroundUrl}")` } : undefined}
       aria-label="专注沉浸模式"
     >
-      {backgroundUrl ? <div className="focus-fullscreen-scene__shade" aria-hidden="true" /> : null}
-
       <div className="focus-fullscreen-scene__stage">
         <div className="focus-fullscreen-scene__inner">
           <span className="focus-task-pill" data-testid="focus-fullscreen-task-pill">
@@ -163,11 +184,12 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             role="button"
             tabIndex={0}
             aria-label="打开计时设置"
-            onClick={() => timerPopover.show()}
+            aria-expanded={timerPopover.open}
+            onClick={(event) => handleRingClick(event)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                timerPopover.show();
+                handleRingClick();
               }
             }}
           >
@@ -178,12 +200,12 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               timeSeconds={state.timeSeconds}
               status={state.status}
             />
-            <div className="focus-ring-center" aria-hidden="true">
+            <div className="focus-ring-center">
               <div
                 className="focus-digits"
                 data-testid="focus-fullscreen-digits"
                 data-size={timeDisplay.timeSize}
-                data-font={/georgia|times|serif/i.test(timeDisplay.fontFamily) ? 'serif' : /mono/i.test(timeDisplay.fontFamily) ? 'mono' : 'sans'}
+                data-font={resolveFocusTimeFont(timeDisplay.fontFamily)}
               >
                 {timeDisplay.primaryText}
               </div>
@@ -193,7 +215,12 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               <div className="focus-clock-sub">
                 {state.hasStarted || timeDisplay.clockMode !== 'timer'
                   ? timeDisplay.modeStatusText
-                  : buildFocusIdleClockSub(state.mode, state.initialTimeSeconds)}
+                  : buildFocusIdleClockSub(
+                      state.mode,
+                      state.initialTimeSeconds,
+                      undefined,
+                      timeDisplay.clockHourCycle ?? '24h',
+                    )}
               </div>
             </div>
           </div>
@@ -225,6 +252,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         onOpenAudioPanel={onOpenAudioPanel}
         onOpenBackgroundPanel={onOpenBackgroundPanel}
         onOpenDisplayPanel={onOpenDisplayPanel}
+        activeSettingsPanel={activeSettingsPanel}
         onToggleFloating={async () => {
           await controller.toggleFloating();
         }}

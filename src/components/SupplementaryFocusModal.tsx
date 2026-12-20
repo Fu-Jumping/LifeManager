@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { DatePicker, Form, InputNumber, Select, TimePicker, message } from 'antd';
+import React, { useEffect, useRef, useState } from 'react';
+import { App, DatePicker, Form, InputNumber, message as staticMessage, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { addFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
+import { formatLogicalDate, resolveLogicalDate, resolveLogicalDateTime } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
@@ -18,32 +19,49 @@ interface SupplementaryFocusModalProps {
 }
 
 const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visible, onCancel, onSuccess }) => {
+  const { message: messageApi } = App.useApp();
+  const notifyMessage = (type: 'success' | 'error', text: string) => {
+    const fn = messageApi?.[type];
+    if (typeof fn === 'function') {
+      fn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  };
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [manualForm] = Form.useForm();
+  const [selectedDuration, setSelectedDuration] = useState<number | null>(30);
   const [manualContent, setManualContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
   const [existingLogs, setExistingLogs] = useState<FocusLog[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
+  const [dayStartHour, setDayStartHour] = useState(0);
+  const dayStartHourRef = useRef(0);
+  const dateManuallyEditedRef = useRef(false);
   const [tagDirty, setTagDirty] = useState(false);
 
   useEffect(() => {
     if (!visible) {
       manualForm.resetFields();
+      setSelectedDuration(null);
       setManualContent('');
       setLastDurationType('auto');
       setTagDirty(false);
+      dateManuallyEditedRef.current = false;
       return;
     }
 
+    dateManuallyEditedRef.current = false;
     manualForm.resetFields();
     manualForm.setFieldsValue({
-      date: dayjs(),
+      date: resolveLogicalDate(undefined, dayStartHourRef.current),
       duration: 30,
       tag: '自主学习',
       isConcurrent: false,
       allowCrossMidnight: false,
     });
+    setSelectedDuration(30);
     setManualContent('');
     setLastDurationType('auto');
     setTagDirty(false);
@@ -52,6 +70,14 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     const fetchOptions = async () => {
       const dbData = await getDB();
       if (cancelled) return;
+      const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
+      dayStartHourRef.current = nextDayStartHour;
+      setDayStartHour(nextDayStartHour);
+      if (!dateManuallyEditedRef.current) {
+        manualForm.setFieldsValue({
+          date: resolveLogicalDate(undefined, nextDayStartHour),
+        });
+      }
       setExistingLogs(dbData.focusLogs || []);
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
       setHabits((dbData.habits || []).filter(isActiveHabit));
@@ -65,6 +91,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
   const onValuesChange = (changedValues: any, allValues: any) => {
     const { startTime, endTime, duration } = allValues;
+
+    if ('date' in changedValues) {
+      dateManuallyEditedRef.current = true;
+    }
 
     if ('tag' in changedValues) {
       setTagDirty(true);
@@ -82,25 +112,30 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     }
 
     if ('duration' in changedValues) {
+      setSelectedDuration(typeof changedValues.duration === 'number' ? changedValues.duration : null);
       setLastDurationType('manual');
       return;
     }
 
     if ('startTime' in changedValues || 'endTime' in changedValues || 'allowCrossMidnight' in changedValues) {
       if (startTime && endTime) {
-        const startMinutes = startTime.hour() * 60 + startTime.minute();
-        const endMinutes = endTime.hour() * 60 + endTime.minute();
-        let diff = endMinutes - startMinutes;
-        if (diff < 0 && allValues.allowCrossMidnight) {
-          diff += 24 * 60;
-        }
-
-        if (diff > 0) {
-          manualForm.setFieldsValue({ duration: diff });
-          setLastDurationType('auto');
+        const dateStr = allValues.date?.format?.('YYYY-MM-DD') || formatLogicalDate(undefined, dayStartHour);
+        const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
+        let endAt = resolveLogicalDateTime(dateStr, endTime.format('HH:mm'), dayStartHour, 'logical');
+        if (startAt.isValid() && endAt.isValid()) {
+          if (endAt.isBefore(startAt) && allValues.allowCrossMidnight) {
+            endAt = endAt.add(1, 'day');
+          }
+          const diff = endAt.diff(startAt, 'minute');
+          if (diff > 0 && diff <= 1439) {
+            manualForm.setFieldsValue({ duration: diff });
+            setSelectedDuration(diff);
+            setLastDurationType('auto');
+          }
         }
       } else if ((startTime || endTime) && (!duration || lastDurationType === 'auto')) {
         manualForm.setFieldsValue({ duration: 30 });
+        setSelectedDuration(30);
         setLastDurationType('auto');
       }
     }
@@ -113,54 +148,64 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       const date = values.date.format('YYYY-MM-DD');
 
       if (!values.startTime && !values.endTime) {
-        message.error('请至少填写开始时间或结束时间');
+        notifyMessage('error', '请至少填写开始时间或结束时间');
         setConfirmLoading(false);
         return;
       }
 
-      const draft = buildFocusLogDraftFromForm({
-        date,
-        startTime: values.startTime ? values.startTime.format('HH:mm') : null,
-        endTime: values.endTime ? values.endTime.format('HH:mm') : null,
-        duration: values.duration,
-        tag: values.tag,
-        content: manualContent,
-        taskId: values.taskId || undefined,
-        habitId: values.habitId || undefined,
-        isConcurrent: values.isConcurrent,
-        allowCrossMidnight: Boolean(values.allowCrossMidnight),
-      });
+      const draft = buildFocusLogDraftFromForm(
+        {
+          date,
+          startTime: values.startTime ? values.startTime.format('HH:mm') : null,
+          endTime: values.endTime ? values.endTime.format('HH:mm') : null,
+          duration: values.duration,
+          tag: values.tag,
+          content: manualContent,
+          taskId: values.taskId || undefined,
+          habitId: values.habitId || undefined,
+          isConcurrent: values.isConcurrent,
+          allowCrossMidnight: Boolean(values.allowCrossMidnight),
+        },
+        {
+          dayStartHour,
+          dateKind: 'logical',
+        },
+      );
 
-      if (isFocusLogDraftInFuture(draft, dayjs())) {
-        message.error('不能补录未来的记录');
+      if (isFocusLogDraftInFuture(draft, dayjs(), { dayStartHour, dateKind: 'logical' })) {
+        notifyMessage('error', '不能补录未来的记录');
         setConfirmLoading(false);
         return;
       }
 
       if (!values.isConcurrent) {
-        const conflicts = findFocusLogConflicts(draft, existingLogs);
+        const conflicts = findFocusLogConflicts(draft, existingLogs, {
+          dayStartHour,
+          draftDateKind: 'logical',
+        });
         if (conflicts.length > 0) {
-          message.error(`与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
+          notifyMessage('error', `与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
           setConfirmLoading(false);
           return;
         }
       }
 
-      await addFocusSession(draft);
+      await addFocusSession(draft, { dateKind: 'logical' });
 
-      message.success('记录补录成功');
+      notifyMessage('success', '记录补录成功');
       onSuccess();
       manualForm.resetFields();
+      setSelectedDuration(null);
       setManualContent('');
       setLastDurationType('auto');
       setTagDirty(false);
     } catch (error: any) {
       if (error?.errorFields) {
         const firstFieldError = error.errorFields?.[0]?.errors?.[0];
-        message.error(firstFieldError || '请填写完整信息');
+        notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Operation failed:', error);
-        message.error('保存失败，请重试');
+        notifyMessage('error', '保存失败，请重试');
       }
     } finally {
       setConfirmLoading(false);
@@ -172,10 +217,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
   return (
     <>
-      <Form form={manualForm} component={false} />
+      {!visible ? <Form form={manualForm} component={false} /> : null}
       <PaperModal
         className="focus-log-paper-modal"
-        title="补录今日专注记录"
+        title="补录专注记录"
         open={visible}
         onClose={onCancel}
         kind="form"
@@ -210,13 +255,14 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
                 style={{ width: '100%' }}
-                disabledDate={(current) => current && current > dayjs().endOf('day')}
+                disabledDate={(current) => Boolean(current && current > resolveLogicalDate(undefined, dayStartHour).endOf('day'))}
                 classNames={datePickerClassNames}
               />
             </Form.Item>
             <Form.Item
               name="startTime"
               label="开始时间"
+              dependencies={['endTime']}
               rules={[
                 {
                   validator: async (_, value) => {
@@ -244,13 +290,17 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                       return Promise.reject(new Error('开始时间和结束时间至少填写一个'));
                     }
                     if (startTime && value) {
-                      const startStr = startTime.format('HH:mm');
-                      const endStr = value.format('HH:mm');
-                      if (startStr === endStr) {
-                        return Promise.reject(new Error('开始时间与结束时间不能相同'));
-                      }
-                      if (endStr < startStr && !allowCrossMidnight) {
-                        return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
+                      const dateStr = manualForm.getFieldValue('date')?.format?.('YYYY-MM-DD')
+                        || formatLogicalDate(undefined, dayStartHour);
+                      const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
+                      const endAt = resolveLogicalDateTime(dateStr, value.format('HH:mm'), dayStartHour, 'logical');
+                      if (startAt.isValid() && endAt.isValid()) {
+                        if (endAt.isSame(startAt)) {
+                          return Promise.reject(new Error('开始时间与结束时间不能相同'));
+                        }
+                        if (endAt.isBefore(startAt) && !allowCrossMidnight) {
+                          return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
+                        }
                       }
                     }
                     return Promise.resolve();
@@ -274,24 +324,29 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               label="时长(分钟)"
               rules={[{ required: true }]}
             >
-              <InputNumber min={1} max={300} style={{ width: '100%' }} />
+              <InputNumber min={1} max={1439} style={{ width: '100%' }} />
             </Form.Item>
 
             <div className="focus-manual-presets" role="group" aria-label="快捷时长">
-              {[15, 25, 45, 60].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="focus-chip"
-                  data-manual-preset={preset}
-                  onClick={() => {
-                    manualForm.setFieldsValue({ duration: preset });
-                    setLastDurationType('manual');
-                  }}
-                >
-                  {preset} 分钟
-                </button>
-              ))}
+              {[15, 25, 45, 60].map((preset) => {
+                const isActive = selectedDuration === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`focus-chip${isActive ? ' is-active' : ''}`}
+                    aria-pressed={isActive}
+                    data-manual-preset={preset}
+                    onClick={() => {
+                      manualForm.setFieldsValue({ duration: preset });
+                      setSelectedDuration(preset);
+                      setLastDurationType('manual');
+                    }}
+                  >
+                    {preset} 分钟
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -335,7 +390,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           </section>
 
           <section className="paper-section-card">
-            <Form.Item label="记录内容/笔记 (Markdown)" style={{ marginBottom: 0 }}>
+            <Form.Item label="记录内容/笔记" style={{ marginBottom: 0 }}>
               <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={160} />
             </Form.Item>
           </section>

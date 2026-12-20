@@ -179,5 +179,54 @@ describe('RangeSummaryExport', () => {
     const cardNode = titleNode.parentElement?.parentElement?.parentElement as HTMLElement;
     expect(cardNode.style.borderLeftColor).toBe('rgb(18, 52, 86)');
     expect(captured.gridProps.at(0)?.stroke).toBe('var(--lm-paper-line)');
+    expect(screen.getByText('+12.5%').style.color).toBe('var(--lm-paper-accent-strong)');
+    expect(screen.getByText('-8.3%').style.color).toBe('var(--lm-paper-danger)');
+  });
+
+  it('copy-sorts tagDistribution, handles zero/empty series fallbacks, and uses LifeManager footer with crossOrigin', () => {
+    const originalTags = [
+      { name: '短标签', value: 20 },
+      { name: '长标签', value: 80 },
+    ];
+    const snapshot = originalTags.map((item) => ({ ...item }));
+
+    const { rerender } = render(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-10"
+        stats={{ totalFocus: 100, avgFocus: 10, completionRate: '80%' }}
+        dailyFocus={[{ date: '2026-04-01', value: 100, label: '2026-04-01' }]}
+        tagDistribution={originalTags}
+        habits={[]}
+        progressTasks={[]}
+      />,
+    );
+
+    expect(originalTags).toEqual(snapshot);
+    expect(captured.pieProps[0].data.map((d: any) => d.name)).toEqual(['长标签', '短标签']);
+    expect(screen.getByText('LifeManager')).toBeInTheDocument();
+    expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
+    expect(screen.getByText(/生成于/)).toBeInTheDocument();
+    expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
+    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+
+    captured.pieProps = [];
+    captured.lineProps = [];
+    rerender(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-10"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[{ date: '2026-04-01', value: 0, label: '2026-04-01' }]}
+        tagDistribution={[{ name: '零值标签', value: 0 }]}
+        habits={[]}
+        progressTasks={[]}
+      />,
+    );
+
+    expect(captured.lineProps).toHaveLength(0);
+    expect(captured.pieProps).toHaveLength(0);
+    expect(screen.getByText('暂无趋势数据')).toBeInTheDocument();
+    expect(screen.getByText('暂无数据')).toBeInTheDocument();
   });
 });

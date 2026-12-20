@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
 import { DSButton, DSTag, FigmaIcon, type DSTagColor } from '../../../components/design-system';
-import type { Task } from '../../../types';
+import type { AppSettings, Task } from '../../../types';
+import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { TASK_STATUSES } from '../../../utils/constants';
+import { formatTime } from '../../../utils/dateFormatting';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 
 const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
@@ -14,20 +16,28 @@ const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
 
 type TaskManagerDateTaskPopupProps = {
   dateLabel: string;
+  dateKey?: string;
   tasks: Task[];
+  settings?: AppSettings | null;
   onTaskClick: (task: Task) => void;
   onClose?: () => void;
 };
 
-const getTaskTime = (task: Task): string => {
-  if (task.startTime && task.endTime) return `${task.startTime}-${task.endTime}`;
-  if (task.startTime) return task.startTime;
+const getTaskTime = (task: Task, settings?: AppSettings | null): string => {
+  if (task.startTime && task.endTime) {
+    return `${formatTime(task.startTime, settings || undefined)}-${formatTime(task.endTime, settings || undefined)}`;
+  }
+  if (task.startTime) {
+    return formatTime(task.startTime, settings || undefined);
+  }
   return '全天';
 };
 
 const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   dateLabel,
+  dateKey,
   tasks,
+  settings,
   onTaskClick,
   onClose,
 }) => {
@@ -66,7 +76,10 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
         onScroll={scrollbar.handleScroll}
       >
         {tasks.map((task) => {
-          const statusMeta = TASK_STATUSES[task.status] || TASK_STATUSES.todo;
+          const projectStatus = isProjectTask(task) ? getProjectStatus(task, dateKey) : null;
+          const statusMeta = projectStatus
+            ? PROJECT_STATUS_META[projectStatus]
+            : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);
           return (
             <button
               key={task.id}
@@ -77,7 +90,7 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
               <strong>{task.title}</strong>
               <span>
                 <DSTag color={STATUS_TAG_COLOR[statusMeta.color] ?? 'grey'}>{statusMeta.label}</DSTag>
-                {getTaskTime(task)}
+                {getTaskTime(task, settings)}
               </span>
             </button>
           );

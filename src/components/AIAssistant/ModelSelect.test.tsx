@@ -148,14 +148,34 @@ describe('ModelSelect', () => {
     await waitFor(() => expect(handlers.onRefresh).toHaveBeenCalledTimes(2));
   });
 
-  it('shows the not-configured hint without search or refresh', () => {
+  it('shows the not-configured hint without search or refresh and focuses menu for Escape', () => {
     renderModelSelect({ notConfigured: true });
 
-    openMenu();
+    const menu = openMenu();
 
     expect(screen.getByTestId('ai-chat-model-not-configured')).toHaveTextContent('请先在设置中完成 AI 接入配置');
     expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ai-chat-model-refresh')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(menu);
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByTestId('ai-chat-model-menu')).not.toBeInTheDocument();
+  });
+
+  it('supports Home and End keyboard navigation on the menu', () => {
+    const handlers = renderModelSelect();
+    const menu = openMenu();
+
+    fireEvent.keyDown(menu, { key: 'End' });
+    fireEvent.keyDown(menu, { key: 'Enter' });
+    expect(handlers.onChange).toHaveBeenCalledWith('deepseek-ai/DeepSeek-V3');
+
+    openMenu();
+    const nextMenu = screen.getByTestId('ai-chat-model-menu');
+    fireEvent.keyDown(nextMenu, { key: 'End' });
+    fireEvent.keyDown(nextMenu, { key: 'Home' });
+    fireEvent.keyDown(nextMenu, { key: 'Enter' });
+    expect(handlers.onChange).toHaveBeenLastCalledWith('Qwen/Qwen3-8B');
   });
 
   it('disables the refresh button while loading', () => {

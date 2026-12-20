@@ -92,9 +92,16 @@ describe('WeeklyReviewModal task command wiring', () => {
     );
 
     fireEvent.click((await screen.findAllByRole('tab'))[1]);
-    fireEvent.click(await screen.findByTestId('weekly-review-plan-delete-next-week-task'));
+    const taskTitleBtn = await screen.findByRole('button', { name: 'Prepare next sprint' });
+    expect(taskTitleBtn).toHaveClass('calendar-paper-review-task-btn');
 
-    const confirmButton = document.body.querySelector('.ant-popconfirm-buttons .ant-btn-primary');
+    fireEvent.click(screen.getByTestId('weekly-review-plan-delete-next-week-task'));
+
+    const popconfirm = document.body.querySelector('.ant-popconfirm-buttons');
+    expect(popconfirm).toBeTruthy();
+    expect(popconfirm).toHaveTextContent(/取\s*消/);
+    expect(popconfirm).toHaveTextContent(/删\s*除/);
+    const confirmButton = popconfirm!.querySelector('.ant-btn-primary');
     expect(confirmButton).toBeTruthy();
     fireEvent.click(confirmButton as HTMLElement);
 

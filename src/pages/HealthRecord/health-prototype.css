@@ -31,8 +31,36 @@
   block-size: 100%;
   min-block-size: 0;
   inline-size: 100%;
+  box-sizing: border-box;
   background: var(--h-bg);
   container: health-stage / inline-size;
+}
+
+.health-shell *,
+.health-shell *::before,
+.health-shell *::after {
+  box-sizing: border-box;
+}
+
+.health-shell h3,
+.health-shell p {
+  margin: 0;
+}
+
+.health-shell button:not(:disabled) {
+  cursor: pointer;
+}
+
+.health-shell button:focus-visible,
+.health-shell [tabindex]:focus-visible,
+.health-shell input:focus-visible,
+.health-shell select:focus-visible {
+  outline: 2px solid var(--h-accent);
+  outline-offset: 2px;
+}
+
+.health-shell .composer-input:focus-visible {
+  outline: none;
 }
 
 /* ===== 顶栏（原型 13405-13451） ===== */
@@ -56,12 +84,31 @@
 .health-topbar .health-daynav .lm-ds-ghost-btn {
   border: 0;
   background: transparent;
+  block-size: 28px;
   min-block-size: 28px;
 }
 
+.health-topbar .health-daynav .lm-ds-ghost-btn {
+  inline-size: 28px;
+  min-inline-size: 28px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.health-topbar .health-daynav .lm-ds-ghost-btn:hover {
+  background: var(--lm-paper-surface-hover);
+  color: var(--h-text);
+}
+
+.health-topbar .health-daynav .lm-ds-btn:hover {
+  background: var(--lm-paper-surface-hover);
+}
+
 .health-topbar__toggle {
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 32px;
+  min-inline-size: 32px;
+  block-size: 32px;
+  min-block-size: 32px;
   padding: 0;
 }
 
@@ -84,10 +131,18 @@
 }
 
 .health-backtoday {
+  min-block-size: 30px;
+  block-size: 30px;
   border-color: var(--h-accent-line) !important;
   color: var(--h-accent-strong) !important;
   background: var(--h-accent-soft) !important;
   font-size: 12px;
+}
+
+.health-backtoday:hover {
+  border-color: var(--h-accent) !important;
+  background: color-mix(in srgb, var(--h-accent) 16%, var(--h-bg)) !important;
+  color: var(--h-accent-strong) !important;
 }
 
 .health-backtoday[hidden],
@@ -147,6 +202,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+
+.health-rail__list:not(.transient-scrollbars) {
   scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
@@ -446,7 +504,7 @@
 }
 
 .health-btn--primary:hover {
-  background: var(--h-accent-strong);
+  background: var(--lm-paper-accent-hover);
 }
 
 .health-btn--quiet {
@@ -562,6 +620,7 @@ select.chip:focus {
   display: inline-flex;
   align-items: baseline;
   justify-content: flex-start;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -716,6 +775,12 @@ select.chip:focus {
 
 .composer-block-btn {
   inline-size: 100%;
+}
+
+.composer-name-field {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin-block-end: 0;
 }
 
 /* 录入条名称输入：外层包裹壳去边框，保持原型无框单行输入观感 */
@@ -873,6 +938,7 @@ select.chip:focus {
 .tl-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 14px;
   font-weight: 580;
@@ -932,6 +998,7 @@ select.chip:focus {
   border-radius: 6px;
   border: 1px solid var(--h-line);
   object-fit: cover;
+  cursor: zoom-in;
   flex: none;
 }
 
@@ -1033,9 +1100,15 @@ select.chip:focus {
   min-inline-size: 0;
 }
 
+.diet-side-surface > .section-head {
+  flex-wrap: wrap;
+}
+
 .water-head-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -1248,7 +1321,14 @@ select.chip:focus {
   --h-accent-strong: var(--lm-paper-accent-strong);
   --h-accent-soft: var(--lm-paper-accent-soft);
   --h-accent-line: var(--lm-paper-accent-line);
+  box-sizing: border-box;
   inline-size: min(320px, calc(100dvi - 32px));
+}
+
+.fav-manage-popover *,
+.fav-manage-popover *::before,
+.fav-manage-popover *::after {
+  box-sizing: border-box;
 }
 
 .fav-pop-head {
@@ -1318,9 +1398,17 @@ select.chip:focus {
 }
 
 .fav-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
   font-size: 12.5px;
   font-weight: 540;
   color: var(--h-text);
+}
+
+.fav-name__text {
+  min-inline-size: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1539,6 +1627,14 @@ select.chip:focus {
   min-inline-size: 0;
 }
 
+.sleep-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .sleep-save {
   font-size: 11px;
   color: var(--h-text-3);
@@ -1548,6 +1644,10 @@ select.chip:focus {
 
 .sleep-save.is-saving {
   color: var(--h-accent-strong);
+}
+
+.sleep-save.is-error {
+  color: var(--lm-paper-danger);
 }
 
 .sleep-save.is-saving::before {
@@ -1711,6 +1811,7 @@ select.chip:focus {
   border: 2px solid var(--h-bg);
   border-radius: 50%;
   background: var(--h-accent);
+  color: var(--lm-paper-on-accent);
   box-shadow: 0 1px 4px var(--lm-paper-ink-strong);
   transform: translateY(-50%);
   cursor: ew-resize;
@@ -1731,7 +1832,7 @@ select.chip:focus {
   border-radius: 5px;
   background: var(--lm-toast-bg);
   border: 1px solid var(--lm-toast-border);
-  color: #fff;
+  color: var(--lm-toast-text);
   font-style: normal;
   font-size: 10.5px;
   font-weight: 600;
@@ -1763,6 +1864,10 @@ select.chip:focus {
   flex-wrap: wrap;
   gap: 7px;
   margin-block-start: 12px;
+}
+
+.sleep-times .chip {
+  font-variant-numeric: tabular-nums;
 }
 
 .sleep-awake-chip.is-warn {
@@ -2087,6 +2192,7 @@ select.chip:focus {
 
 .chart-col {
   position: relative;
+  border-radius: 6px;
   cursor: pointer;
 }
 
@@ -2103,7 +2209,8 @@ select.chip:focus {
   transition: background-color 140ms var(--lm-ease), transform 140ms var(--lm-ease);
 }
 
-.chart-col:hover .chart-bar {
+.chart-col:hover .chart-bar,
+.chart-col:focus-visible .chart-bar {
   background: color-mix(in srgb, var(--h-accent) 56%, var(--h-bg));
   transform: scaleX(1.1);
 }
@@ -2168,7 +2275,7 @@ select.chip:focus {
   white-space: nowrap;
   pointer-events: none;
   transform: translate(-50%, -118%);
-  box-shadow: 0 8px 20px rgba(20, 26, 22, 0.24);
+  box-shadow: var(--lm-shadow-sm);
 }
 
 .chart-tip b {
@@ -2249,13 +2356,21 @@ select.chip:focus {
 }
 
 .health-toast__action {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--lm-paper-accent-strong);
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--lm-toast-text) 22%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lm-toast-text) 10%, transparent);
+  color: color-mix(in srgb, var(--lm-paper-accent-line) 65%, var(--lm-toast-text));
   font-family: var(--lm-paper-font);
   font-size: 12px;
   font-weight: 650;
+  transition: background-color 140ms var(--lm-ease), border-color 140ms var(--lm-ease), color 140ms var(--lm-ease);
+}
+
+.health-toast__action:hover {
+  background: color-mix(in srgb, var(--lm-toast-text) 18%, transparent);
+  border-color: color-mix(in srgb, var(--lm-toast-text) 36%, transparent);
+  color: var(--lm-toast-text);
 }
 
 /* 触屏设备常驻操作按钮（原型 15469-15475） */
@@ -2268,14 +2383,6 @@ select.chip:focus {
 
 /* ===== 容器自适应（原型 15477-15633） ===== */
 @container health-stage (inline-size < 1040px) {
-  .diet-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "flow"
-      "side"
-      "records";
-  }
-
   .sleep-core {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
@@ -2284,6 +2391,16 @@ select.chip:focus {
   .sleep-pane-left {
     padding-inline-end: 0;
     padding-block-end: 18px;
+  }
+}
+
+@container health-stage (inline-size < 860px) {
+  .diet-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "flow"
+      "side"
+      "records";
   }
 }
 
@@ -2341,6 +2458,11 @@ select.chip:focus {
     background: var(--h-bg);
   }
 
+  .health-side-row.is-selected {
+    background: color-mix(in srgb, var(--h-accent-soft) 72%, var(--lm-rail-selected-bg));
+    border-color: var(--h-accent-line);
+  }
+
   .health-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2363,6 +2485,10 @@ select.chip:focus {
   .tl-row {
     grid-template-columns: 42px 16px minmax(0, 1fr);
     row-gap: 4px;
+  }
+
+  .tl-rail {
+    grid-row: 1 / -1;
   }
 
   .tl-feel {
@@ -2425,7 +2551,7 @@ select.chip:focus {
     flex-wrap: wrap;
   }
 
-  .composer-input-wrap {
+  .composer-name-field {
     flex: 1 1 100%;
     order: -1;
   }
@@ -2680,11 +2806,92 @@ select.chip:focus {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+
+.composer-icon-scroll:not(.transient-scrollbars) {
   scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
+.composer-selected-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer-selected-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 1px solid var(--h-line);
+  border-radius: 50%;
+  background: var(--h-bg);
+  color: var(--h-accent);
+  transition: border-color 140ms var(--lm-ease), background-color 140ms var(--lm-ease), color 140ms var(--lm-ease);
+}
+
+.composer-selected-icon:hover {
+  border-color: color-mix(in srgb, var(--lm-paper-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--lm-paper-danger) 8%, var(--h-bg));
+  color: var(--lm-paper-danger);
+}
+
+.composer-selected-icon__remove {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid var(--h-line-strong);
+  border-radius: 50%;
+  background: var(--h-bg);
+  color: var(--h-text-2);
+  font-size: 10px;
+  line-height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.composer-selected-icon:hover .composer-selected-icon__remove {
+  border-color: color-mix(in srgb, var(--lm-paper-danger) 45%, transparent);
+  color: var(--lm-paper-danger);
+}
+
+.composer-photo-preview {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--h-line);
+  max-inline-size: 260px;
+}
+
+.health-diet-timeline-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.health-diet-timeline-day + .health-diet-timeline-day {
+  margin-block-start: 14px;
+}
+
+.health-diet-timeline-day h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--h-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .fav-name .lm-ds-tag {
-  margin-inline-start: 6px;
+  flex: none;
+  margin-inline-start: 0;
   vertical-align: 1px;
 }
 
@@ -2753,6 +2960,9 @@ select.chip:focus {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+
+.water-intake-scroll:not(.transient-scrollbars) {
   scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
@@ -2837,14 +3047,13 @@ select.chip:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-detail,
-  .diet-composer.is-open .composer-detail,
-  .seg__thumb,
-  .sleep-handle,
-  .water-bar span,
+  .health-shell *,
+  .health-shell *::before,
+  .health-shell *::after,
+  .fav-manage-popover *,
   .health-toast,
   .sleep-save.is-saving::before {
-    transition: none;
-    animation: none;
+    transition: none !important;
+    animation: none !important;
   }
 }

@@ -4,38 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('electron', () => {
-  const electronMock = {
-    ipcMain: {
-      handle: vi.fn(),
-      removeHandler: vi.fn(),
-      on: vi.fn(),
-      removeListener: vi.fn(),
-    },
-    app: {
-      getPath: vi.fn(() => os.tmpdir()),
-    },
-    shell: {
-      trashItem: vi.fn(),
-      showItemInFolder: vi.fn(),
-      openPath: vi.fn(),
-    },
-    BrowserWindow: class {},
-    dialog: {
-      showSaveDialog: vi.fn(),
-    },
-  };
-  return { ...electronMock, default: electronMock };
-});
-
-vi.mock('electron-store', () => ({
-  default: class {
-    get = vi.fn(() => undefined);
-    set = vi.fn();
-  },
-}));
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
@@ -663,5 +632,285 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       makeContext(),
     );
     expect(invalidBoth).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+  });
+
+  it('supports meta_get/meta_set, create_dir, rename, move, soft_delete with FTS5 & note-meta sync and bypassHitlWithSnapshot', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        now: () => '2026-12-18T10:00:00.000Z',
+      }),
+    );
+
+    const bypassCtx = makeContext({ bypassHitlWithSnapshot: true });
+
+    // 1. create_dir requires HITL by default, skips when bypassHitlWithSnapshot=true
+    const dirDraft = await bus.executeToolCall(
+      { id: 'dir-draft', name: 'notes.create_dir', args: { relativePath: 'projects/sub' } },
+      makeContext(),
+    );
+    expect(dirDraft.kind).toBe('needs_approval');
+
+    const dirOk = await bus.executeToolCall(
+      { id: 'dir-ok', name: 'notes.create_dir', args: { relativePath: 'projects/sub' } },
+      bypassCtx,
+    );
+    expect(dirOk.kind).toBe('ok');
+    expect((await fs.stat(path.join(rootDir, 'projects', 'sub'))).isDirectory()).toBe(true);
+
+    // 2. create_note + meta_set + meta_get + FTS5 tags sync
+    const createOk = await bus.executeToolCall(
+      {
+        id: 'create-ok',
+        name: 'notes.create_note',
+        args: { relativePath: 'projects/sub/alpha.md', content: '# Alpha\n初版内容' },
+      },
+      bypassCtx,
+    );
+    expect(createOk.kind).toBe('ok');
+
+    const metaSetOk = await bus.executeToolCall(
+      {
+        id: 'meta-set',
+        name: 'notes.meta_set',
+        args: {
+          relativePath: 'projects/sub/alpha.md',
+          tags: ['重点', '复盘'],
+          starred: true,
+        },
+      },
+      bypassCtx,
+    );
+    expect(metaSetOk).toMatchObject({
+      kind: 'ok',
+      data: {
+        relativePath: 'projects/sub/alpha.md',
+        tags: ['重点', '复盘'],
+        starred: true,
+        previousMeta: { tags: [], starred: false },
+      },
+    });
+
+    const metaGetOk = await bus.executeToolCall(
+      {
+        id: 'meta-get',
+        name: 'notes.meta_get',
+        args: { relativePath: 'projects/sub/alpha.md' },
+      },
+      makeContext(),
+    );
+    expect(metaGetOk).toMatchObject({
+      kind: 'ok',
+      data: {
+        relativePath: 'projects/sub/alpha.md',
+        tags: ['重点', '复盘'],
+        starred: true,
+      },
+    });
+
+    // 3. rename note file updates disk, note-meta.json, and FTS5 index
+    const renameOk = await bus.executeToolCall(
+      {
+        id: 'rename-file',
+        name: 'notes.rename',
+        args: {
+          sourcePath: 'projects/sub/alpha.md',
+          targetPath: 'projects/sub/beta.md',
+        },
+      },
+      bypassCtx,
+    );
+    expect(renameOk.kind).toBe('ok');
+    await expect(fs.access(path.join(rootDir, 'projects', 'sub', 'alpha.md'))).rejects.toThrow();
+    expect(await fs.readFile(path.join(rootDir, 'projects', 'sub', 'beta.md'), 'utf8')).toBe(
+      '# Alpha\n初版内容',
+    );
+    expect(ftsRepo.searchNotes({ query: '初版内容' }).map((r) => r.notePath)).toEqual([
+      'projects/sub/beta.md',
+    ]);
+    const metaAfterRename = await bus.executeToolCall(
+      { id: 'meta-after-rename', name: 'notes.meta_get', args: { relativePath: 'projects/sub/beta.md' } },
+      makeContext(),
+    );
+    expect(metaAfterRename).toMatchObject({
+      kind: 'ok',
+      data: { tags: ['重点', '复盘'], starred: true },
+    });
+
+    // 4. move directory moves nested notes, meta, and FTS5; blocks self-nesting
+    const invalidSelfMove = await bus.executeToolCall(
+      {
+        id: 'move-self',
+        name: 'notes.move',
+        args: { sourcePath: 'projects/sub', targetPath: 'projects/sub/nested' },
+      },
+      bypassCtx,
+    );
+    expect(invalidSelfMove.kind).toBe('blocked');
+
+    const mkdirArchive = await bus.executeToolCall(
+      { id: 'dir-archive', name: 'notes.create_dir', args: { relativePath: 'archive' } },
+      bypassCtx,
+    );
+    expect(mkdirArchive.kind).toBe('ok');
+
+    const moveDirOk = await bus.executeToolCall(
+      {
+        id: 'move-dir',
+        name: 'notes.move',
+        args: { sourcePath: 'projects/sub', targetPath: 'archive/sub' },
+      },
+      bypassCtx,
+    );
+    expect(moveDirOk.kind).toBe('ok');
+    expect(ftsRepo.searchNotes({ query: '初版内容' }).map((r) => r.notePath)).toEqual([
+      'archive/sub/beta.md',
+    ]);
+    const metaAll = await bus.executeToolCall(
+      { id: 'meta-all', name: 'notes.meta_get', args: {} },
+      makeContext(),
+    );
+    expect(metaAll).toMatchObject({
+      kind: 'ok',
+      data: {
+        docs: {
+          'archive/sub/beta.md': { tags: ['重点', '复盘'], starred: true },
+        },
+      },
+    });
+
+    // 5. soft_delete moves into controlled trash, removes FTS5 + meta, returns restore metadata
+    const deleteOk = await bus.executeToolCall(
+      {
+        id: 'soft-delete',
+        name: 'notes.soft_delete',
+        args: { relativePath: 'archive/sub/beta.md' },
+      },
+      bypassCtx,
+    );
+    expect(deleteOk.kind).toBe('ok');
+    if (deleteOk.kind === 'ok') {
+      const data = deleteOk.data as {
+        relativePath: string;
+        trashMethod: string;
+        trashPath: string;
+        deletedNotePaths: string[];
+        previousMetaDocs: Record<string, unknown>;
+      };
+      expect(data.relativePath).toBe('archive/sub/beta.md');
+      expect(data.trashMethod).toBe('controlled_trash');
+      expect(data.deletedNotePaths).toEqual(['archive/sub/beta.md']);
+      expect(data.previousMetaDocs).toHaveProperty('archive/sub/beta.md');
+      expect(await fs.readFile(data.trashPath, 'utf8')).toBe('# Alpha\n初版内容');
+    }
+    await expect(fs.access(path.join(rootDir, 'archive', 'sub', 'beta.md'))).rejects.toThrow();
+    expect(ftsRepo.searchNotes({ query: '初版内容' })).toEqual([]);
+    const metaAfterDelete = await bus.executeToolCall(
+      { id: 'meta-after-del', name: 'notes.meta_get', args: {} },
+      makeContext(),
+    );
+    expect(metaAfterDelete).toMatchObject({
+      kind: 'ok',
+      data: { docs: {} },
+    });
+  });
+
+  it('preserves existing FTS5 note tags on append/update and leaves no .tmp residue (L-4)', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        now: () => '2026-12-18T10:00:00.000Z',
+      }),
+    );
+    const bypassCtx = makeContext({ bypassHitlWithSnapshot: true });
+
+    const createRes = await bus.executeToolCall(
+      {
+        id: 'l4-create',
+        name: 'notes.create_note',
+        args: { relativePath: 'study/math.md', content: '# 高数笔记\n极限定义' },
+      },
+      bypassCtx,
+    );
+    expect(createRes.kind).toBe('ok');
+
+    const metaRes = await bus.executeToolCall(
+      {
+        id: 'l4-meta',
+        name: 'notes.meta_set',
+        args: { relativePath: 'study/math.md', tags: ['考研', '高数'] },
+      },
+      bypassCtx,
+    );
+    expect(metaRes.kind).toBe('ok');
+
+    const beforeSearch = await bus.executeToolCall(
+      { id: 'l4-search-0', name: 'notes.search', args: { query: '考研' } },
+      makeContext(),
+    );
+    expect(beforeSearch).toMatchObject({
+      kind: 'ok',
+      data: {
+        source: 'fts',
+        results: [expect.objectContaining({ relativePath: 'study/math.md', tags: ['考研', '高数'] })],
+      },
+    });
+
+    const appendRes = await bus.executeToolCall(
+      {
+        id: 'l4-append',
+        name: 'notes.append_to_note',
+        args: { relativePath: 'study/math.md', content: '\n泰勒展开' },
+      },
+      bypassCtx,
+    );
+    expect(appendRes.kind).toBe('ok');
+
+    const afterAppendSearch = await bus.executeToolCall(
+      { id: 'l4-search-1', name: 'notes.search', args: { query: '考研' } },
+      makeContext(),
+    );
+    expect(afterAppendSearch).toMatchObject({
+      kind: 'ok',
+      data: {
+        source: 'fts',
+        results: [expect.objectContaining({ relativePath: 'study/math.md', tags: ['考研', '高数'] })],
+      },
+    });
+
+    const updateRes = await bus.executeToolCall(
+      {
+        id: 'l4-update',
+        name: 'notes.update_note',
+        args: {
+          relativePath: 'study/math.md',
+          searchReplace: { oldText: '泰勒展开', newText: '洛必达法则' },
+        },
+      },
+      bypassCtx,
+    );
+    expect(updateRes.kind).toBe('ok');
+
+    const afterUpdateSearch = await bus.executeToolCall(
+      { id: 'l4-search-2', name: 'notes.search', args: { query: '考研' } },
+      makeContext(),
+    );
+    expect(afterUpdateSearch).toMatchObject({
+      kind: 'ok',
+      data: {
+        source: 'fts',
+        results: [expect.objectContaining({ relativePath: 'study/math.md', tags: ['考研', '高数'] })],
+      },
+    });
+    expect(ftsRepo.searchNotes({ query: '洛必达法则' })[0]?.tags).toEqual(['考研', '高数']);
+
+    const studyFiles = await fs.readdir(path.join(rootDir, 'study'));
+    expect(studyFiles.filter((f) => f.includes('.tmp'))).toEqual([]);
+    const metaFiles = await fs.readdir(path.join(rootDir, '.lifemanager'));
+    expect(metaFiles.filter((f) => f.includes('.tmp'))).toEqual([]);
   });
 });

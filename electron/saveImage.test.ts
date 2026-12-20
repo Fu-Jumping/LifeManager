@@ -87,4 +87,33 @@ describe('saveImageToDefaultPath', () => {
     expect(original.equals(Buffer.from('old'))).toBe(true);
     expect(next.equals(Buffer.from('AAAA', 'base64'))).toBe(true);
   });
+
+  it('decodes extended image data-URL subtypes, sanitizes unsafe filenames, and leaves no .tmp residue (N-5)', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-n5-'));
+    tempDirs.push(tempDir);
+    const exportDir = path.join(tempDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+
+    const payload = Buffer.from('png-test-bytes').toString('base64');
+    const result1 = await saveImageToDefaultPath({
+      data: `data:image/x-png;base64,${payload}`,
+      fileName: '../bad:name?.png',
+      defaultPath: exportDir,
+    });
+    expect(result1.canceled).toBe(false);
+    expect(path.dirname(result1.filePath!)).toBe(exportDir);
+    expect(path.basename(result1.filePath!)).toBe('badname.png');
+    expect(
+      (await fs.promises.readFile(result1.filePath!)).equals(Buffer.from('png-test-bytes')),
+    ).toBe(true);
+
+    const result2 = await saveImageToDefaultPath({
+      data: `data:image/svg+xml;base64,${payload}`,
+      fileName: '.png',
+      defaultPath: exportDir,
+    });
+    expect(result2.canceled).toBe(false);
+    expect(path.basename(result2.filePath!)).toBe('image.png');
+    expect(fs.readdirSync(exportDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
 });

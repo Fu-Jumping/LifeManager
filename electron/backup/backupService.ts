@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { atomicWriteFileSafe } from '../external/atomicFile';
+import { normalizeWebSearchConfig } from '../ai/webSearchConfig';
 import type { DBData } from '../../src/types';
 import {
   BACKUP_FORMAT_VERSION,
@@ -104,7 +106,12 @@ export const sanitizeSafeStorePrefs = (raw: unknown): BackupSafeStorePrefs => {
   if (!isPlainObject(raw)) return {};
   const sanitized: BackupSafeStorePrefs = {};
   if (raw.aiWebSearchConfig !== undefined) {
-    sanitized.aiWebSearchConfig = raw.aiWebSearchConfig;
+    const normalized = normalizeWebSearchConfig(raw.aiWebSearchConfig);
+    sanitized.aiWebSearchConfig = {
+      enabled: normalized.enabled,
+      provider: normalized.provider,
+      ...(normalized.endpoint ? { endpoint: normalized.endpoint } : {}),
+    };
   }
   if (raw.focusFloatingWindowDisplay !== undefined) {
     sanitized.focusFloatingWindowDisplay = raw.focusFloatingWindowDisplay;
@@ -187,19 +194,7 @@ const removeDirSafely = async (dirPath: string): Promise<void> => {
 
 const atomicWriteFile = async (targetPath: string, data: Buffer | string): Promise<string> => {
   const resolvedTarget = path.resolve(targetPath);
-  await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
-  const tempTarget = `${resolvedTarget}.tmp`;
-  try {
-    await fs.writeFile(tempTarget, data);
-    await fs.rename(tempTarget, resolvedTarget);
-  } catch (error) {
-    try {
-      await fs.unlink(tempTarget);
-    } catch {
-      // ignore cleanup failure
-    }
-    throw error;
-  }
+  await atomicWriteFileSafe(resolvedTarget, data);
   return resolvedTarget;
 };
 
@@ -1172,9 +1167,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
             if (relPosix === NOTES_META_POSIX_PATH) {
               const converted = transformNoteMetaDocKeys(data.toString('utf-8'), false);
-              await fs.writeFile(destPath, converted, 'utf-8');
+              await atomicWriteFileSafe(destPath, converted);
             } else {
-              await fs.writeFile(destPath, data);
+              await atomicWriteFileSafe(destPath, data);
             }
           }
         }

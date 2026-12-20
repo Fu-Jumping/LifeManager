@@ -191,4 +191,49 @@ describe('MonthlySummaryExport', () => {
     expect(cardNode.style.borderLeftColor).toBe('rgb(18, 52, 86)');
     expect(captured.gridProps.at(0)?.stroke).toBe('var(--lm-paper-line)');
   });
+
+  it('does not mutate tagDistribution, renders empty chart fallbacks for zero/empty series, and sets crossOrigin + Chinese footer', () => {
+    const originalTags = [
+      { name: '短标签', value: 15 },
+      { name: '长标签', value: 45 },
+    ];
+    const snapshot = originalTags.map((item) => ({ ...item }));
+
+    const { rerender } = render(
+      <MonthlySummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        stats={{ totalFocus: 60, avgFocus: 2, completionRate: '50%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 60, label: '03-01' }]}
+        tagDistribution={originalTags}
+        habits={[]}
+      />,
+    );
+
+    expect(originalTags).toEqual(snapshot);
+    expect(captured.pieProps[0].data.map((d: any) => d.name)).toEqual(['长标签', '短标签']);
+    expect(screen.getByText('LifeManager')).toBeInTheDocument();
+    expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
+    expect(screen.getByText(/生成于/)).toBeInTheDocument();
+    expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
+    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+
+    captured.pieProps = [];
+    captured.lineProps = [];
+    rerender(
+      <MonthlySummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 0, label: '03-01' }]}
+        tagDistribution={[{ name: '零值标签', value: 0 }]}
+        habits={[]}
+      />,
+    );
+
+    expect(captured.lineProps).toHaveLength(0);
+    expect(captured.pieProps).toHaveLength(0);
+    expect(screen.getByText('暂无趋势数据')).toBeInTheDocument();
+    expect(screen.getByText('暂无数据')).toBeInTheDocument();
+  });
 });

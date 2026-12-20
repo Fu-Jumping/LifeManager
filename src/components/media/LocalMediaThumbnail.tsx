@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { useAuthorizedLocalMediaThumbnailUrl } from '../../services/mediaAuthorization';
+import { FigmaIcon } from '../design-system';
 
 interface LocalMediaThumbnailProps {
   source?: string | null;
@@ -20,6 +21,7 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
   testId,
 }) => {
   const thumbnailUrl = useAuthorizedLocalMediaThumbnailUrl(source, size);
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [hasError, setHasError] = React.useState(false);
   const [isLoaded, setIsLoaded] = React.useState(false);
   const handleError = React.useCallback(() => {
@@ -29,7 +31,11 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
 
   React.useEffect(() => {
     setHasError(false);
-    setIsLoaded(false);
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setIsLoaded(true);
+    } else {
+      setIsLoaded(false);
+    }
   }, [thumbnailUrl]);
 
   return (
@@ -40,32 +46,31 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
         height,
         position: 'relative',
         overflow: 'hidden',
-        background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.18), rgba(148, 163, 184, 0.2))',
+        background: 'var(--lm-paper-surface-subtle)',
       }}
     >
       <div
-        data-testid={hasError ? `${testId}-fallback` : undefined}
+        data-testid={hasError && testId ? `${testId}-fallback` : undefined}
         style={{
           position: 'absolute',
           inset: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'rgba(15, 23, 42, 0.08)',
-          color: 'rgba(15, 23, 42, 0.5)',
+          background: 'var(--lm-paper-surface-subtle)',
+          color: 'var(--lm-paper-text-tertiary)',
           fontSize: 12,
           opacity: hasError || !isLoaded ? 1 : 0,
           transition: 'opacity 0.2s ease',
           pointerEvents: 'none',
         }}
       >
-        <span aria-hidden="true" style={{ fontSize: 16, lineHeight: 1 }}>
-          +
-        </span>
+        <FigmaIcon name="image" size={16} />
       </div>
 
       {!hasError && thumbnailUrl && (
         <img
+          ref={imgRef}
           src={thumbnailUrl}
           alt={alt}
           loading="lazy"
@@ -73,7 +78,6 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
           draggable={false}
           onLoad={() => setIsLoaded(true)}
           onError={handleError}
-          onErrorCapture={handleError}
           style={{
             width: '100%',
             height: '100%',

@@ -97,4 +97,32 @@ describe('Notes PDF export entry', () => {
       expect(exportPDFMock).toHaveBeenCalledWith({ filePath: 'C:\\notes\\active.md' });
     });
   });
+
+  it('prevents re-entrant PDF export clicks while a previous export is still pending', async () => {
+    let resolveExport!: (value: { success: boolean; filePath?: string }) => void;
+    exportPDFMock.mockImplementationOnce(
+      () => new Promise<{ success: boolean; filePath?: string }>((resolve) => {
+        resolveExport = resolve;
+      }),
+    );
+
+    hookState.activeFile = 'C:\\notes\\active.md';
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('导出为 PDF'));
+
+    await waitFor(() => {
+      expect(exportPDFMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('导出为 PDF'));
+    expect(exportPDFMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveExport({ success: true, filePath: 'C:\\exports\\note.pdf' });
+      await Promise.resolve();
+    });
+  });
 });

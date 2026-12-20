@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { DatePicker, Form, InputNumber, Radio, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
+import { resolveLogicalDate } from '../utils/logicalDate';
 import { PaperModal } from './paper/Paper';
 import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
@@ -73,7 +74,18 @@ const HOUR_UNIT = '小时';
 const MINUTE_UNIT = '分钟';
 const DEFAULT_COUNT_UNIT = '次';
 
-function deriveAutoProjectStatus(value?: TaskDateValue): ProjectStatus {
+function resolveTodayDayjs(logicalToday?: string, dayStartHour?: number): dayjs.Dayjs {
+  if (logicalToday && dayjs(logicalToday).isValid()) {
+    return dayjs(logicalToday).startOf('day');
+  }
+  return resolveLogicalDate(undefined, dayStartHour);
+}
+
+function deriveAutoProjectStatus(
+  value: TaskDateValue | undefined,
+  today: dayjs.Dayjs,
+  dayStartHour?: number,
+): ProjectStatus {
   if (value?.dateMode === 'progress' && value.progressConfig) {
     return getProjectStatus(
       {
@@ -82,26 +94,30 @@ function deriveAutoProjectStatus(value?: TaskDateValue): ProjectStatus {
         status: 'todo',
         isDailyPlan: false,
         timeSpent: 0,
-        createdAt: dayjs().toISOString(),
-        updatedAt: dayjs().toISOString(),
+        createdAt: today.toISOString(),
+        updatedAt: today.toISOString(),
         dateMode: 'progress',
         startDate: value.startDate,
         endDate: value.endDate,
         progressConfig: value.progressConfig,
         projectMeta: value.projectMeta,
       },
-      dayjs().format('YYYY-MM-DD'),
+      today.format('YYYY-MM-DD'),
+      dayStartHour,
     );
   }
 
-  if (value?.startDate && dayjs().isBefore(dayjs(value.startDate), 'day')) {
+  if (value?.startDate && today.isBefore(dayjs(value.startDate), 'day')) {
     return 'not_started';
   }
 
   return 'in_progress';
 }
 
-function deriveProjectStatusFromForm(values: Partial<FormValues>): ProjectStatus {
+function deriveProjectStatusFromForm(
+  values: Partial<FormValues>,
+  today: dayjs.Dayjs,
+): ProjectStatus {
   const progressType = values.progressType || 'count';
   const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
   const progressTotal = values.progressTotal || 0;
@@ -114,19 +130,22 @@ function deriveProjectStatusFromForm(values: Partial<FormValues>): ProjectStatus
     return 'completed';
   }
 
-  if (values.progressStart && dayjs().isBefore(values.progressStart, 'day')) {
+  if (values.progressStart && today.isBefore(values.progressStart, 'day')) {
     return 'not_started';
   }
 
   return 'in_progress';
 }
 
-function toFormValues(value?: TaskDateValue): FormValues {
+function toFormValues(
+  value: TaskDateValue | undefined,
+  today: dayjs.Dayjs,
+  dayStartHour?: number,
+): FormValues {
   const mode: DateMode = value?.dateMode || 'single';
-  const today = dayjs();
   const progress = value?.progressConfig;
   const projectKind = value?.projectMeta?.kind || (value?.endDate ? 'stage' : 'continuous');
-  const projectStatus = value?.projectMeta?.status || deriveAutoProjectStatus(value);
+  const projectStatus = value?.projectMeta?.status || deriveAutoProjectStatus(value, today, dayStartHour);
   const projectStatusLocked =
     value?.projectStatusLocked ?? Boolean(value?.projectMeta?.manualStatus);
   const progressType = progress?.type || 'count';
@@ -136,7 +155,7 @@ function toFormValues(value?: TaskDateValue): FormValues {
       ? rawUnit === MINUTE_UNIT || rawUnit === HOUR_UNIT || rawUnit === DAY_UNIT
         ? rawUnit
         : MINUTE_UNIT
-      : rawUnit && rawUnit !== MINUTE_UNIT && rawUnit !== HOUR_UNIT && rawUnit !== DAY_UNIT
+      : rawUnit && rawUnit !== MINUTE_UNIT && rawUnit !== HOUR_UNIT
         ? rawUnit
         : DEFAULT_COUNT_UNIT;
 
@@ -229,12 +248,34 @@ function fromFormValues(values: FormValues): TaskDateValue {
 type Props = {
   open: boolean;
   value?: TaskDateValue;
+  dayStartHour?: number;
+  logicalToday?: string;
   onCancel: () => void;
   onChange: (value: TaskDateValue) => void;
 };
 
-const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange }) => {
+const HiddenFormValue: React.FC<{ value?: unknown }> = () => null;
+
+const TaskDateConfigModal: React.FC<Props> = ({
+  open,
+  value,
+  dayStartHour,
+  logicalToday,
+  onCancel,
+  onChange,
+}) => {
   const [form] = Form.useForm<FormValues>();
+  const todayDayjs = useMemo(
+    () => resolveTodayDayjs(logicalToday, dayStartHour),
+    [dayStartHour, logicalToday],
+  );
+  const todayDayjsRef = useRef(todayDayjs);
+  const dayStartHourRef = useRef(dayStartHour);
+
+  useEffect(() => {
+    todayDayjsRef.current = todayDayjs;
+    dayStartHourRef.current = dayStartHour;
+  }, [dayStartHour, todayDayjs]);
 
   const handleSave = async () => {
     try {
@@ -247,7 +288,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
   useEffect(() => {
     if (!open) return;
-    form.setFieldsValue(toFormValues(value));
+    form.setFieldsValue(toFormValues(value, todayDayjsRef.current, dayStartHourRef.current));
   }, [
     form,
     open,
@@ -289,23 +330,55 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
       )}
       dataTestId="task-date-config-paper-modal"
       closeLabel="关闭日期与项目设置"
+      stackLevel={2}
       destroyOnHidden
     >
       <Form
         form={form}
         layout="vertical"
-        initialValues={toFormValues(value)}
+        initialValues={toFormValues(value, todayDayjs, dayStartHour)}
         className="task-date-config-paper"
         onValuesChange={(changedValues, allValues) => {
           if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
             return;
           }
 
+          let resolvedUnit = allValues.progressUnit;
           if (changedValues.progressType !== undefined) {
-            form.setFieldValue(
-              'progressUnit',
-              changedValues.progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT,
-            );
+            resolvedUnit = changedValues.progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT;
+            form.setFieldValue('progressUnit', resolvedUnit);
+          }
+
+          let resolvedStart = allValues.progressStart;
+          if (changedValues.dateMode !== undefined) {
+            const seedDate =
+              allValues.singleDate ||
+              allValues.rangeStart ||
+              allValues.recurringStart ||
+              allValues.progressStart ||
+              todayDayjs;
+            if (changedValues.dateMode === 'single' && !allValues.singleDate) {
+              form.setFieldValue('singleDate', seedDate);
+            } else if (changedValues.dateMode === 'range' && !allValues.rangeStart) {
+              form.setFieldValue('rangeStart', seedDate);
+            } else if (changedValues.dateMode === 'recurring') {
+              if (!allValues.recurringStart) form.setFieldValue('recurringStart', seedDate);
+              if (!allValues.recurringFrequency) form.setFieldValue('recurringFrequency', 'daily');
+              if (!allValues.recurringInterval) form.setFieldValue('recurringInterval', 1);
+            } else if (changedValues.dateMode === 'progress') {
+              if (!allValues.progressStart) {
+                resolvedStart = seedDate;
+                form.setFieldValue('progressStart', seedDate);
+              }
+              if (!allValues.projectKind) form.setFieldValue('projectKind', 'stage');
+              if (!allValues.progressType) form.setFieldValue('progressType', 'count');
+              if (allValues.progressTotal === undefined) form.setFieldValue('progressTotal', 10);
+              if (!resolvedUnit) {
+                resolvedUnit = DEFAULT_COUNT_UNIT;
+                form.setFieldValue('progressUnit', resolvedUnit);
+              }
+              if (allValues.progressCurrent === undefined) form.setFieldValue('progressCurrent', 0);
+            }
           }
 
           if (allValues.dateMode !== 'progress' || allValues.projectStatusLocked) {
@@ -320,11 +393,21 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             changedValues.progressType !== undefined ||
             changedValues.progressUnit !== undefined
           ) {
-            form.setFieldValue('projectStatus', deriveProjectStatusFromForm(allValues));
+            form.setFieldValue(
+              'projectStatus',
+              deriveProjectStatusFromForm(
+                {
+                  ...allValues,
+                  progressUnit: resolvedUnit,
+                  progressStart: resolvedStart,
+                },
+                todayDayjs,
+              ),
+            );
           }
         }}
       >
-        <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-paper__mode">
+        <Form.Item name="dateMode" label="类型" rules={[{ required: true, message: '请选择日期类型' }]} className="task-date-config-paper__mode">
           <FormSegmented<DateMode>
             fallbackValue="single"
             options={[
@@ -339,7 +422,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
           />
         </Form.Item>
 
-        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType || prev.recurringFrequency !== curr.recurringFrequency}>
+        <Form.Item noStyle shouldUpdate={(prev, curr) => prev.dateMode !== curr.dateMode || prev.projectKind !== curr.projectKind || prev.progressType !== curr.progressType || prev.progressUnit !== curr.progressUnit || prev.recurringFrequency !== curr.recurringFrequency}>
           {({ getFieldValue, setFieldValue }) => {
             const mode = getFieldValue('dateMode') as DateMode;
 
@@ -395,10 +478,10 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
               return (
                 <div className="task-date-config-paper__section">
                   <div className="task-date-config-paper__field-row task-date-config-paper__field-row--interval">
-                    <Form.Item name="recurringInterval" label="每隔" rules={[{ required: true }]}>
+                    <Form.Item name="recurringInterval" label="每隔" rules={[{ required: true, message: '请输入重复间隔' }]}>
                       <InputNumber min={1} style={{ width: '100%' }} />
                     </Form.Item>
-                    <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true }]}>
+                    <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true, message: '请选择重复单位' }]}>
                       <Select>
                         <Option value="daily">天</Option>
                         <Option value="weekly">周</Option>
@@ -407,7 +490,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       </Select>
                     </Form.Item>
                   </div>
-                  <Form.Item name="recurringStart" label="开始于" rules={[{ required: true }]}>
+                  <Form.Item name="recurringStart" label="开始于" rules={[{ required: true, message: '请选择开始日期' }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   {recurringFrequency === 'weekly' && (
@@ -460,12 +543,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             return (
               <div className="task-date-config-paper__section">
                 <Form.Item name="projectStatusLocked" hidden>
-                  <DSInput />
+                  <HiddenFormValue />
                 </Form.Item>
 
                 <div className="task-date-config-paper__grid task-date-config-paper__grid--project">
                   <div>
-                    <Form.Item name="projectKind" label="项目类型" rules={[{ required: true }]}>
+                    <Form.Item name="projectKind" label="项目类型" rules={[{ required: true, message: '请选择项目类型' }]}>
                       <Radio.Group
                         name="project-kind"
                         onChange={(event) => {
@@ -479,7 +562,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       </Radio.Group>
                     </Form.Item>
 
-                    <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true }]}>
+                    <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true, message: '请选择项目状态' }]}>
                       <Select
                         aria-label="项目状态"
                         data-testid="project-status-select"
@@ -496,7 +579,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                   </div>
 
                   <div>
-                    <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
+                    <Form.Item name="progressType" label="进度类型" rules={[{ required: true, message: '请选择进度类型' }]}>
                       <FormSegmented<'count' | 'time'>
                         fallbackValue="count"
                         options={[
@@ -510,10 +593,10 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     </Form.Item>
 
                     <div className="task-date-config-paper__field-row">
-                      <Form.Item name="progressTotal" label="总目标" rules={[{ required: true }]}>
+                      <Form.Item name="progressTotal" label="总目标" rules={[{ required: true, message: '请输入总目标' }]}>
                         <InputNumber min={1} style={{ width: '100%' }} />
                       </Form.Item>
-                      <Form.Item name="progressUnit" label="单位" rules={[{ required: true }]}>
+                      <Form.Item name="progressUnit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
                         {progressType === 'time' ? (
                           <Select
                             options={[
@@ -531,13 +614,13 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                 </div>
 
                 {(progressType === 'count' || getFieldValue('progressUnit') === DAY_UNIT) && (
-                  <Form.Item name="progressCurrent" label="当前进度" rules={[{ required: true }]}>
+                  <Form.Item name="progressCurrent" label="当前进度" rules={[{ required: true, message: '请输入当前进度' }]}>
                     <InputNumber min={0} style={{ width: '100%' }} />
                   </Form.Item>
                 )}
 
                 <div className="task-date-config-paper__grid">
-                  <Form.Item name="progressStart" label="开始" rules={[{ required: true }]}>
+                  <Form.Item name="progressStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   {projectKind === 'stage' && (

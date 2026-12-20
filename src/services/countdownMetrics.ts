@@ -1,4 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 export interface CountdownMetrics {
   days: number;
@@ -15,6 +16,7 @@ export interface CountdownMetrics {
 
 export interface CountdownProgressOptions {
   now?: Dayjs | string | Date;
+  isAllDay?: boolean;
 }
 
 export interface CountdownProgressSummary {
@@ -24,9 +26,60 @@ export interface CountdownProgressSummary {
   metrics: CountdownMetrics;
 }
 
-const resolveDayjs = (value: Dayjs | string | Date | undefined): Dayjs => (
-  value === undefined ? dayjs() : dayjs(value)
-);
+const PURE_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})$/;
+const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
+
+const parseLocalDateOnly = (ymd: string): Dayjs => {
+  if (!isValidCalendarDate(ymd)) {
+    return dayjs(NaN);
+  }
+  const [year, month, day] = ymd.split('-').map(Number);
+  return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+};
+
+const resolveDayjs = (value: Dayjs | string | Date | undefined): Dayjs => {
+  if (value === undefined) {
+    return dayjs();
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (PURE_DATE_PATTERN.test(trimmed)) {
+      return parseLocalDateOnly(trimmed);
+    }
+    const utcMidnightMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
+    if (utcMidnightMatch) {
+      return parseLocalDateOnly(utcMidnightMatch[1]);
+    }
+    return dayjs(trimmed);
+  }
+  return dayjs(value);
+};
+
+export const isCountdownAllDay = (
+  targetDate: string | Dayjs | Date,
+  explicitIsAllDay?: boolean,
+): boolean => {
+  if (typeof explicitIsAllDay === 'boolean') {
+    return explicitIsAllDay;
+  }
+
+  if (typeof targetDate === 'string') {
+    const trimmed = targetDate.trim();
+    if (PURE_DATE_PATTERN.test(trimmed) || UTC_MIDNIGHT_ISO_PATTERN.test(trimmed)) {
+      return true;
+    }
+  }
+
+  const target = resolveDayjs(targetDate);
+  if (!target.isValid()) {
+    return false;
+  }
+
+  return target.hour() === 0
+    && target.minute() === 0
+    && target.second() === 0
+    && target.millisecond() === 0;
+};
 
 const splitDuration = (durationMs: number) => {
   const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
@@ -59,6 +112,7 @@ const INVALID_COUNTDOWN_METRICS: CountdownMetrics = {
 export const getCountdownMetrics = (
   targetDate: string | Dayjs | Date,
   nowValue?: Dayjs | string | Date,
+  explicitIsAllDay?: boolean,
 ): CountdownMetrics => {
   const parsedNow = resolveDayjs(nowValue);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
@@ -68,10 +122,7 @@ export const getCountdownMetrics = (
     return INVALID_COUNTDOWN_METRICS;
   }
 
-  const isAllDay = target.hour() === 0
-    && target.minute() === 0
-    && target.second() === 0
-    && target.millisecond() === 0;
+  const isAllDay = isCountdownAllDay(targetDate, explicitIsAllDay);
   const isToday = target.isSame(now, 'day');
 
   if (isAllDay) {
@@ -147,10 +198,12 @@ export const getCountdownProgressSummary = (
   createdAt: string | Dayjs | Date,
   targetDate: string | Dayjs | Date,
   options?: CountdownProgressOptions,
+  explicitIsAllDay?: boolean,
 ): CountdownProgressSummary => {
   const parsedNow = resolveDayjs(options?.now);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
-  const metrics = getCountdownMetrics(targetDate, now);
+  const resolvedIsAllDay = explicitIsAllDay ?? options?.isAllDay;
+  const metrics = getCountdownMetrics(targetDate, now, resolvedIsAllDay);
 
   if (!metrics.isValid) {
     return {

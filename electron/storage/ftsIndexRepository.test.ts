@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../src/types';
 import { ensureSchema } from './schema';
 import { SqliteStore } from './sqliteStore';
@@ -358,5 +358,84 @@ describe('ftsIndexRepository', () => {
     expect(repo2.removeNoteIndex('daily/plan.md')).toBe(false);
     expect(repo2.searchNotes({ query: '考研' })).toEqual([]);
     reopened.close();
+  });
+
+  it('uses local date instead of UTC slice(0, 10) when indexing undated tasks (FOC-16)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    const localCreated = new Date(2026, 3, 11, 1, 30, 0); // 本地 2026-04-11 01:30
+    const expectedDate = `${localCreated.getFullYear()}-${String(localCreated.getMonth() + 1).padStart(2, '0')}-${String(localCreated.getDate()).padStart(2, '0')}`;
+    const snapshot = buildEmptyDbData();
+    snapshot.tasks.push({
+      id: 'task-local-date',
+      title: '凌晨无日期任务',
+      status: 'todo',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: localCreated.toISOString(),
+      updatedAt: localCreated.toISOString(),
+    });
+
+    repo.syncRecordsFromSnapshot(snapshot);
+    const hits = repo.searchRecords({
+      query: '凌晨无日期',
+      startDate: expectedDate,
+      endDate: expectedDate,
+    });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.recordDate).toBe(expectedDate);
+    db.close();
+  });
+
+  it('sanitizes NUL/oversized queries and falls back to LIKE when FTS5 MATCH throws (K-4)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    const snapshot = buildSampleSnapshot();
+    repo.syncRecordsFromSnapshot(snapshot);
+    repo.upsertNoteIndex({
+      notePath: 'math/review.md',
+      title: '高数复习',
+      content: '今天复习图书馆错题与睡眠质量复盘笔记',
+      tags: ['高数'],
+    });
+
+    // NUL bytes, symbol storms, and huge queries must not throw.
+    expect(() => repo.searchRecords({ query: '高数\0复习' })).not.toThrow();
+    expect(() => repo.searchRecords({ query: '"*():-^' })).not.toThrow();
+    const oversized = `图书馆 ${'x'.repeat(10_000)}`;
+    expect(() => repo.searchRecords({ query: oversized })).not.toThrow();
+    expect(repo.searchRecords({ query: oversized }).some((r) => r.recordKey === 'journal:2026-10-10')).toBe(true);
+
+    // Simulate FTS5 MATCH error while delegating LIKE fallback normally.
+    const originalPrepare = db.prepare.bind(db);
+    const prepareSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (/\bMATCH\b/i.test(sql)) {
+        return {
+          all: () => {
+            throw new Error('fts5: syntax error');
+          },
+        } as unknown as ReturnType<Database.Database['prepare']>;
+      }
+      return originalPrepare(sql);
+    });
+
+    try {
+      // 3+ terms query forces fallbackTerms.length > 2 so fallback only triggers via ftsFailed.
+      const recordHits = repo.searchRecords({ query: '图书馆 睡眠 复盘' });
+      expect(recordHits.length).toBeGreaterThan(0);
+      expect(recordHits.every((r) => r.matchSource === 'like')).toBe(true);
+
+      const noteHits = repo.searchNotes({ query: '图书馆 错题 复盘' });
+      expect(noteHits.length).toBeGreaterThan(0);
+      expect(noteHits.every((r) => r.matchSource === 'like')).toBe(true);
+    } finally {
+      prepareSpy.mockRestore();
+      db.close();
+    }
   });
 });

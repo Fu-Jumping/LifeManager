@@ -166,6 +166,7 @@ export class SqliteStore implements StoreHandle {
   static open(filePath: string): SqliteStore {
     const db = new Database(filePath);
     try {
+      db.pragma('busy_timeout = 5000');
       // 显式钉住 DELETE journal 模式：默认虽是 DELETE，但若文件曾被外部置为 WAL 会持续生效，
       // 破坏「单文件自洽、复制即备份」口径，故每次打开都归位。
       db.pragma('journal_mode = DELETE');

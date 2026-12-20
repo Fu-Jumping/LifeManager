@@ -137,4 +137,63 @@ describe('splitFocusSpanAcrossMidnight', () => {
       duration: 60,
     });
   });
+
+  it('keeps logical date idempotent when dateKind is logical for early-morning logs', () => {
+    const logs = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-04-10',
+        startTime: '01:00',
+        endTime: '01:30',
+        duration: 30,
+        tag: 'Late Edit',
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      date: '2026-04-10',
+      startTime: '01:00',
+      endTime: '01:30',
+      duration: 30,
+    });
+  });
+
+  it('drops zero-minute ghost slices while preserving total duration', () => {
+    const logs = splitFocusSpanAcrossMidnight({
+      date: '2026-03-19',
+      startTime: '23:59',
+      endTime: '00:01',
+      duration: 1,
+      tag: 'Short Cross Midnight',
+    });
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      date: '2026-03-19',
+      duration: 1,
+    });
+  });
+
+  it('falls back safely to one record when date/time is invalid or duration is NaN', () => {
+    const invalidTime = splitFocusSpanAcrossMidnight({
+      date: '2026-04-10',
+      startTime: 'bad',
+      endTime: '10:00',
+      duration: 30,
+      tag: 'Bad Time',
+    });
+    expect(invalidTime).toHaveLength(1);
+    expect(invalidTime[0]).toMatchObject({ date: '2026-04-10', duration: 30 });
+
+    const nanDuration = splitFocusSpanAcrossMidnight({
+      date: '2026-04-10',
+      startTime: '09:00',
+      endTime: '09:30',
+      duration: Number.NaN,
+      tag: 'NaN Duration',
+    });
+    expect(nanDuration).toHaveLength(1);
+    expect(nanDuration[0]).toMatchObject({ date: '2026-04-10', duration: 0 });
+  });
 });

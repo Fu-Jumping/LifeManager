@@ -1801,4 +1801,33 @@ describe('context pack range overview and quota sampling（2.1.41 A）', () => {
       expect.objectContaining({ sourceType: 'dietRecord', summary: expect.stringContaining('披萨') }),
     ]));
   });
+
+  it('AI-11：跨月周回顾按区间重叠保留在明细中，不被单点裁剪误删', () => {
+    const base = createOverviewSnapshot();
+    const pack = buildAIAssistantContextPack({
+      ...base,
+      weeklyReviews: [
+        {
+          id: 'wr-cross',
+          startDate: '2026-09-28',
+          endDate: '2026-10-04',
+          content: '跨月周回顾内容',
+          nextWeekPlan: '十月第一周计划',
+          createdAt: '2026-10-04T12:00:00.000Z',
+          updatedAt: '2026-10-04T12:00:00.000Z',
+        },
+      ],
+    }, {
+      source: 'ai-assistant',
+      activeDate: '2026-11-05',
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '跨月周回顾内容', {
+      dateRange: { label: '上月', start: '2026-10-01', end: '2026-10-31' },
+    });
+    expect(result.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceType: 'weeklyReview', sourceId: 'wr-cross' }),
+    ]));
+  });
 });

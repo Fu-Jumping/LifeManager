@@ -1,4 +1,5 @@
-import React, { useRef, useEffect } from 'react';
+import React from 'react';
+import { useTheme } from '../context/ThemeContext';
 import BlockEditor from './BlockEditor/BlockEditor';
 
 interface MarkdownEditorProps {
@@ -20,7 +21,6 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   height = 400,
   preview = 'live',
   placeholder,
-  focusToEndOnContainerClick = false,
   hideToolbar = false,
   readOnly: propsReadOnly,
   collapsibleToolbar = false,
@@ -29,30 +29,11 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   // If preview is 'preview', we set readOnly to true
   // Note: 'live' and 'edit' both mean editable in our WYSIWYG editor
   const readOnly = propsReadOnly || preview === 'preview';
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { resolvedColorMode } = useTheme();
 
   const handleChange = (newValue: string) => {
     onChange(newValue);
   };
-
-  const handleMouseDownCapture = (e: React.MouseEvent) => {
-    // Logic removed to allow default cursor behavior
-    // The BlockEditor component now handles click-to-focus at the bottom area properly
-  };
-
-  // Auto-resize logic for 'edit' mode (used in task modals)
-  useEffect(() => {
-    if (preview === 'edit' && containerRef.current) {
-        // Find the editable div inside BlockEditor
-        const editableDiv = containerRef.current.querySelector('.ProseMirror') as HTMLElement;
-        if (editableDiv) {
-            // Initial style
-            editableDiv.style.minHeight = '24px'; // 1 line approx
-            editableDiv.style.maxHeight = '144px'; // 6 lines approx (24 * 6)
-            editableDiv.style.overflowY = 'auto';
-        }
-    }
-  }, [preview, value]); // Re-run when value changes to check height
 
   const containerStyle: React.CSSProperties = {
       height: typeof height === 'number' ? `${height}px` : height,
@@ -68,21 +49,10 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   return (
     <div 
-      ref={containerRef}
       className="markdown-editor-container" 
-      data-color-mode="light"
+      data-color-mode={resolvedColorMode}
       style={containerStyle}
-      onMouseDownCapture={handleMouseDownCapture}
     >
-      <style>
-        {`
-          .markdown-editor-container input, 
-          .markdown-editor-container textarea, 
-          .markdown-editor-container [contenteditable] {
-            spellcheck: false;
-          }
-        `}
-      </style>
       <BlockEditor
         value={value || ''}
         onChange={handleChange}

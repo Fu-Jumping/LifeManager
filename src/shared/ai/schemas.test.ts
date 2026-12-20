@@ -1783,4 +1783,19 @@ describe('睡眠质量与晨间精力新档位别名', () => {
     });
     expect(midEnergy.sleepCandidate?.wakeEnergy).toBe(4);
   });
+
+  it('AI-10：时长字段识别小时/h/hr 乘 60 并支持 1小时30分钟 / 半小时', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      tasks: [{ title: '写报告', estimatedMinutes: '1.5h' }],
+      taskUpdates: [{ targetHint: '写报告', estimatedMinutes: '2小时' }],
+      focusCandidates: [
+        { duration: '1小时30分钟' },
+        { durationMinutes: '半小时' },
+      ],
+    });
+    expect(normalized.tasks[0]?.estimatedMinutes).toBe(90);
+    expect(normalized.taskUpdates[0]?.estimatedMinutes).toBe(120);
+    expect(normalized.focusCandidates[0]?.duration).toBe(90);
+    expect(normalized.focusCandidates[1]?.duration).toBe(30);
+  });
 });

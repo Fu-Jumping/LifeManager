@@ -12,10 +12,13 @@ import {
 } from '../src/shared/settings';
 import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNormalization';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
+import { formatLogicalDate } from '../src/utils/logicalDate';
 import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
 import { createFtsIndexRepository } from './storage/ftsIndexRepository';
 import { DB_COLLECTIONS, SCHEMA_VERSION, readSchemaVersion } from './storage/schema';
+import { isSqliteBusyOrLockedError, isSqliteCorruptError } from './storage/sqliteErrors';
 import { SqliteStore } from './storage/sqliteStore';
+import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import {
   createChatCollectionsStore,
   createSerialWriteQueue,
@@ -193,7 +196,38 @@ const createInitialData = (): DBData => ({
 const isJournalMap = (value: unknown): value is DBData['journals'] =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const applyTaskMigrations = (tasks: Task[]): { tasks: Task[]; changed: boolean } => {
+const RECYCLE_BIN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const purgeExpiredDeletedTasks = (
+  tasks: Task[],
+  nowMs = Date.now(),
+  retentionMs = RECYCLE_BIN_RETENTION_MS,
+): { tasks: Task[]; purgedCount: number } => {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    return { tasks, purgedCount: 0 };
+  }
+  let purgedCount = 0;
+  const kept = tasks.filter((task) => {
+    if (!task || typeof task.deletedAt !== 'string' || !task.deletedAt.trim()) {
+      return true;
+    }
+    const deletedAtMs = Date.parse(task.deletedAt);
+    if (!Number.isFinite(deletedAtMs)) {
+      return true;
+    }
+    if (nowMs - deletedAtMs > retentionMs) {
+      purgedCount += 1;
+      return false;
+    }
+    return true;
+  });
+  return purgedCount > 0 ? { tasks: kept, purgedCount } : { tasks, purgedCount: 0 };
+};
+
+const applyTaskMigrations = (
+  tasks: Task[],
+  dayStartHour?: number,
+): { tasks: Task[]; changed: boolean } => {
   let changed = false;
 
   let nextTasks = tasks.map((task) => {
@@ -217,13 +251,14 @@ const applyTaskMigrations = (tasks: Task[]): { tasks: Task[]; changed: boolean }
     return updated;
   });
 
-  const migratedProjects = migrateTasksToProjectModel(nextTasks as any);
+  const logicalToday = formatLogicalDate(undefined, dayStartHour);
+  const migratedProjects = migrateTasksToProjectModel(nextTasks as any, logicalToday);
   if (migratedProjects.changed) {
     nextTasks = migratedProjects.tasks as Task[];
     changed = true;
   }
 
-  const syncedProjects = syncProjectTasks(nextTasks as any);
+  const syncedProjects = syncProjectTasks(nextTasks as any, logicalToday);
   if (syncedProjects.changed) {
     nextTasks = syncedProjects.tasks as Task[];
     changed = true;
@@ -237,9 +272,12 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
     throw new Error('Invalid data format');
   }
 
-  const migratedTasks = applyTaskMigrations(Array.isArray(snapshot.tasks) ? (snapshot.tasks as Task[]) : []);
   const metadataFallbackIso = new Date().toISOString();
   const settings = mergeSettings(snapshot.settings);
+  const migratedTasks = applyTaskMigrations(
+    Array.isArray(snapshot.tasks) ? (snapshot.tasks as Task[]) : [],
+    settings.schedule?.dayStartHour,
+  );
   const expandedCollections = normalizeExpandedSyncCollections(
     snapshot,
     settings.diet.dailyWaterGoal,
@@ -286,6 +324,15 @@ export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =
 
 let db: Pick<Low<DBData>, 'data' | 'write'>;
 let enqueueDBWrite = createSerialWriteQueue();
+let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+
+export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
+  externalWriteLeaseGuard = guard;
+};
+
+const assertNoExternalWriteLease = (channel: string): void => {
+  externalWriteLeaseGuard?.(channel);
+};
 
 export const enqueueMainDBWrite = <T>(task: () => Promise<T>): Promise<T> =>
   enqueueDBWrite(task);
@@ -359,23 +406,20 @@ export const updateMainDBUiZoomFactor = async (
     if (!db) {
       return null;
     }
+    const nextSettings = mergeSettingsPatch(db.data.settings ?? mergeSettings(), {
+      interface: { uiZoomFactor },
+    });
     db.data = normalizeStoredDBSnapshot({
       ...db.data,
-      settings: {
-        ...db.data.settings,
-        interface: {
-          ...db.data.settings?.interface,
-          uiZoomFactor,
-        },
-      },
+      settings: nextSettings,
     });
     await db.write();
-    const nextSettings = cloneDBValue(db.data.settings);
-    broadcastDBUpdated(null, 'settings', nextSettings);
-    return nextSettings;
+    const persistedSettings = db.data.settings ? cloneDBValue(db.data.settings) : null;
+    broadcastDBUpdated(null, 'settings', persistedSettings);
+    return persistedSettings;
   });
 
-const broadcastAllDBCollections = (sender: ElectronWebContents | null = null) => {
+export const broadcastAllDBCollections = (sender: ElectronWebContents | null = null) => {
   if (!db) return;
   for (const key of DB_COLLECTIONS) {
     broadcastDBUpdated(sender, key, cloneDBValue(db.data[key]));
@@ -442,6 +486,49 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   }
 };
 
+const RETRYABLE_FS_LOCK_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const FS_LOCK_RETRY_DELAYS_MS = [25, 50, 100] as const;
+
+const sleepSyncMs = (delayMs: number): void => {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  } catch {
+    const deadline = Date.now() + delayMs;
+    while (Date.now() < deadline) {
+      // Fallback only when Atomics.wait is unavailable.
+    }
+  }
+};
+
+const runFsOpWithTransientRetrySync = (op: () => void): void => {
+  for (let attempt = 0; attempt <= FS_LOCK_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      op();
+      return;
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '')
+          : '';
+      if (attempt < FS_LOCK_RETRY_DELAYS_MS.length && RETRYABLE_FS_LOCK_CODES.has(code)) {
+        sleepSyncMs(FS_LOCK_RETRY_DELAYS_MS[attempt]!);
+        continue;
+      }
+      throw error;
+    }
+  }
+};
+
+const removeSqliteSidecarsSafely = (sqlitePath: string): void => {
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    try {
+      fs.rmSync(`${sqlitePath}${suffix}`, { force: true });
+    } catch {
+      // Best-effort stale sidecar cleanup before swapping snapshot in.
+    }
+  }
+};
+
 /**
  * 在串行写入队列中校验并用外部 SQLite 快照原子替换当前主库文件，失败时自动恢复原库。
  */
@@ -469,11 +556,13 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
 
     const hadPreviousFile = fs.existsSync(sqlitePath);
     if (hadPreviousFile) {
-      fs.renameSync(sqlitePath, prevBackupPath);
+      runFsOpWithTransientRetrySync(() => fs.renameSync(sqlitePath, prevBackupPath));
     }
 
+    removeSqliteSidecarsSafely(sqlitePath);
+
     try {
-      fs.copyFileSync(sourceDbPath, sqlitePath);
+      runFsOpWithTransientRetrySync(() => fs.copyFileSync(sourceDbPath, sqlitePath));
       const nextStore = SqliteStore.open(sqlitePath);
       const normalized = normalizeStoredDBSnapshot(nextStore.data);
       if (JSON.stringify(normalized) !== JSON.stringify(nextStore.data)) {
@@ -486,11 +575,12 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
       }
     } catch (error) {
       try {
+        removeSqliteSidecarsSafely(sqlitePath);
         if (fs.existsSync(sqlitePath)) {
           fs.unlinkSync(sqlitePath);
         }
         if (hadPreviousFile && fs.existsSync(prevBackupPath)) {
-          fs.renameSync(prevBackupPath, sqlitePath);
+          runFsOpWithTransientRetrySync(() => fs.renameSync(prevBackupPath, sqlitePath));
           db = SqliteStore.open(sqlitePath);
         }
       } catch (rollbackError) {
@@ -504,17 +594,38 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
 };
 
 const SQLITE_DB_FILE_NAME = 'lifemanager.db';
+const BUSY_RETRY_DELAYS_MS = [150, 300, 600] as const;
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+export const openSqliteWithBusyRetry = async (
+  sqlitePath: string,
+  openStore: (targetPath: string) => SqliteStore = SqliteStore.open,
+  retryDelaysMs: readonly number[] = BUSY_RETRY_DELAYS_MS,
+): Promise<SqliteStore> => {
+  let attempt = 0;
+  while (true) {
+    try {
+      return openStore(sqlitePath);
+    } catch (error) {
+      if (!isSqliteBusyOrLockedError(error) || attempt >= retryDelaysMs.length) {
+        throw error;
+      }
+      const delayMs = retryDelaysMs[attempt] ?? 600;
+      attempt += 1;
+      await sleepMs(delayMs);
+    }
+  }
+};
 
 /**
  * backend 选择（SQLite 迁移计划 §6 三分支，docs/plans/2026-10-18-storage-sqlite-migration-plan.md）：
- * ① lifemanager.db 存在 → SqliteStore.open；打开失败（损坏/占用）→ 归档 .corrupt-<ts> 后
- *    建新空库继续启动并 console.error 明确提示（含归档路径与从 db.json.pre-sqlite-<ts> 恢复的指引）。
- *    此路径不静默、不主动回退 JSON——迁移完成后已无 JSON 源，静默回退会被误读为数据丢失。
+ * ① lifemanager.db 存在 → openSqliteWithBusyRetry；若为锁占用直接抛错走回退不归档；
+ *    仅真实损坏（isSqliteCorruptError）归档 .corrupt-<ts> 后建新空库继续启动并 console.error 明确提示。
  * ② db.json 存在 → migrateJsonToSqlite 首启自动迁移（内部自带备份/校验/回滚，见 jsonMigrator）。
- * ③ 两者都不存在（全新安装）→ 新建库并种入 createInitialData()（26 键空库 + 三个 starter habits，
- *    对齐旧 JSON 路径 JSONFilePreset 第二参数，否则全新安装会静默丢失 starter habits）。
- * 三分支中任何 SqliteStore.open 或迁移失败（含全新分支在不存在的父目录上报 SQLITE_CANTOPEN）
- * 一律经下方同一 try/catch 回退 legacy JSONFilePreset 路径，应用始终可用、不丢数据。
+ * ③ 两者都不存在（全新安装）→ 新建库并种入 createInitialData()（26 键空库 + 三个 starter habits）。
+ * 三分支中任何 SqliteStore.open 或迁移失败一律经下方同一 try/catch 回退 legacy JSONFilePreset 路径。
  */
 const selectBackend = async (
   jsonPath: string,
@@ -523,11 +634,20 @@ const selectBackend = async (
   try {
     if (fs.existsSync(sqlitePath)) {
       try {
-        return SqliteStore.open(sqlitePath);
+        return await openSqliteWithBusyRetry(sqlitePath);
       } catch (openError) {
+        if (isSqliteBusyOrLockedError(openError)) {
+          console.error(
+            `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); skipping .corrupt archive and falling back.`,
+          );
+          throw openError;
+        }
+        if (!isSqliteCorruptError(openError)) {
+          throw openError;
+        }
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
         console.error(
-          `[DB Backend] Existing SQLite database failed to open (corrupted or locked): ${(openError as Error).message}. ` +
+          `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
             `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
             'To recover previous data, close the app, then restore the newest db.json.pre-sqlite-<timestamp> backup in this folder (rename it to db.json and delete lifemanager.db).',
         );
@@ -558,10 +678,18 @@ export const setupDB = async () => {
   console.log('Database path:', sqlitePath, '(SQLite；打开/迁移失败时自动回退 legacy JSON)');
 
   const normalized = normalizeStoredDBSnapshot(db.data);
-  if (JSON.stringify(normalized) !== JSON.stringify(db.data)) {
-    db.data = normalized;
+  const purged = purgeExpiredDeletedTasks(normalized.tasks);
+  const startupData = purged.purgedCount > 0
+    ? { ...normalized, tasks: purged.tasks }
+    : normalized;
+  if (JSON.stringify(startupData) !== JSON.stringify(db.data)) {
+    db.data = startupData;
     await db.write();
-    console.log('[DB Migration] Normalized stored database collections.');
+    console.log(
+      purged.purgedCount > 0
+        ? `[DB Migration] Normalized stored database collections and purged ${purged.purgedCount} expired deleted task(s).`
+        : '[DB Migration] Normalized stored database collections.',
+    );
   }
 
   const chatCollections = createChatCollectionsStore({
@@ -576,6 +704,7 @@ export const setupDB = async () => {
   );
 
   ipcMain.handle('db:chat-mutate', async (event, mutation: ChatCollectionMutation) => {
+    assertNoExternalWriteLease('db:chat-mutate');
     const result = await chatCollections.mutate(mutation);
     for (const key of result.changedKeys) {
       broadcastDBUpdated(event?.sender ?? null, key, result.collections[key]);
@@ -591,16 +720,18 @@ export const setupDB = async () => {
     } satisfies ChatCollectionMutateResult;
   });
 
-  ipcMain.handle('db:write', async (_, data: Partial<DBData>) =>
-    enqueueDBWrite(async () => {
+  ipcMain.handle('db:write', async (_, data: Partial<DBData>) => {
+    assertNoExternalWriteLease('db:write');
+    return enqueueDBWrite(async () => {
       db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
       await db.write();
       return cloneDBData(db.data);
-    }),
-  );
+    });
+  });
 
-  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) =>
-    enqueueDBWrite(async () => {
+  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
+    assertNoExternalWriteLease('db:update');
+    return enqueueDBWrite(async () => {
       db.data = normalizeStoredDBSnapshot({
         ...db.data,
         [key]:
@@ -612,19 +743,21 @@ export const setupDB = async () => {
       const nextSnapshot = cloneDBData(db.data);
       broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
       return nextSnapshot;
-    }),
-  );
+    });
+  });
 
-  ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) =>
-    enqueueDBWrite(async () => {
+  ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
+    assertNoExternalWriteLease('db:replace-all');
+    return enqueueDBWrite(async () => {
       const next = await replaceAllDBData(db, snapshot);
       broadcastAllDBCollections(event?.sender ?? null);
       return next;
-    }),
-  );
+    });
+  });
 
-  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) =>
-    enqueueDBWrite(async () => {
+  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
+    assertNoExternalWriteLease('db:clear-all');
+    return enqueueDBWrite(async () => {
       const keepSettings = opts?.keepSettings !== false;
       const currentSettings = db.data.settings;
       const nextData = createEmptyData();
@@ -638,6 +771,6 @@ export const setupDB = async () => {
       db.data = nextData;
       await db.write();
       return cloneDBData(db.data);
-    }),
-  );
+    });
+  });
 };

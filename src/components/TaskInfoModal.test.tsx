@@ -132,4 +132,40 @@ describe('TaskInfoModal', () => {
     expect(screen.queryByRole('button', { name: '删除任务' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
   });
+
+  it('detects recurring occurrences via occurrenceMeta, hides postpone when completed, and renders compact empty description', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const completedOccurrence: any = {
+      id: 'rec-1:today',
+      title: '已完成重复日程',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single',
+      startDate: today,
+      planDate: today,
+      occurrenceMeta: {
+        taskId: 'rec-1',
+        occurrenceDate: today,
+        effectiveDate: today,
+        source: 'resolved-recurring-occurrence',
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    render(
+      <TaskInfoModal
+        open
+        task={completedOccurrence}
+        todayDate={today}
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('重复日程')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '推迟到明天' })).not.toBeInTheDocument();
+    expect(screen.getByText('暂无描述')).toBeInTheDocument();
+  });
 });

@@ -183,6 +183,11 @@
   color: var(--lm-paper-text) !important;
 }
 
+.lm-app-shell .sidebar-item:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: -2px;
+}
+
 .lm-app-shell .sidebar-item.active {
   border-color: transparent !important;
   background: color-mix(in srgb, var(--lm-paper-accent) 10%, var(--lm-paper-surface)) !important;
@@ -191,7 +196,8 @@
   box-shadow: none !important;
 }
 
-:root[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
+:root[data-color-mode='dark'] .lm-app-shell .sidebar-item.active,
+body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
   background: color-mix(in srgb, var(--lm-paper-accent) 16%, var(--lm-paper-surface)) !important;
 }
 
@@ -262,6 +268,17 @@
   align-items: center;
   padding: 0;
   margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  border-radius: 8px;
+}
+
+.lm-sidebar-user-hitarea:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
 }
 
 .lm-sidebar-user-entry {
@@ -484,7 +501,9 @@
 }
 
 .window-control-btn img,
-.window-control-close img {
+.window-control-close img,
+.window-control-btn svg,
+.window-control-close svg {
   display: block;
   width: 14px;
   height: 14px;
@@ -493,12 +512,19 @@
   transition: opacity 140ms ease, filter 140ms ease;
 }
 
+.window-control-btn:focus-visible,
+.window-control-close:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: -2px;
+}
+
 .window-control-btn:hover {
   background-color: var(--lm-paper-surface-hover) !important;
   color: var(--lm-paper-text) !important;
 }
 
-.window-control-btn:hover img {
+.window-control-btn:hover img,
+.window-control-btn:hover svg {
   opacity: 1;
 }
 
@@ -507,23 +533,40 @@
   color: #ffffff !important;
 }
 
-.window-control-close:hover img {
+.window-control-close:hover img,
+.window-control-close:hover svg {
   filter: brightness(0) invert(1);
   opacity: 1;
 }
 
 html[data-color-mode='dark'] .window-control-btn img,
-html[data-color-mode='dark'] .window-control-close img {
+html[data-color-mode='dark'] .window-control-close img,
+body[data-color-mode='dark'] .window-control-btn img,
+body[data-color-mode='dark'] .window-control-close img {
   filter: brightness(0) invert(1);
   opacity: 0.82;
 }
 
+html[data-color-mode='dark'] .window-control-btn svg,
+html[data-color-mode='dark'] .window-control-close svg,
+body[data-color-mode='dark'] .window-control-btn svg,
+body[data-color-mode='dark'] .window-control-close svg {
+  opacity: 0.82;
+}
+
 html[data-color-mode='dark'] .window-control-btn:hover img,
-html[data-color-mode='dark'] .window-control-close:hover img {
+html[data-color-mode='dark'] .window-control-close:hover img,
+html[data-color-mode='dark'] .window-control-btn:hover svg,
+html[data-color-mode='dark'] .window-control-close:hover svg,
+body[data-color-mode='dark'] .window-control-btn:hover img,
+body[data-color-mode='dark'] .window-control-close:hover img,
+body[data-color-mode='dark'] .window-control-btn:hover svg,
+body[data-color-mode='dark'] .window-control-close:hover svg {
   opacity: 1;
 }
 
-html[data-color-mode='dark'] .window-control-btn:hover {
+html[data-color-mode='dark'] .window-control-btn:hover,
+body[data-color-mode='dark'] .window-control-btn:hover {
   background-color: rgba(255, 255, 255, 0.09) !important;
 }
 

@@ -1,0 +1,741 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { DBData } from '../../src/types';
+import {
+  NOTES_META_DIR,
+  NOTES_META_FILE,
+  readNotesMetaFromRoot,
+} from '../shared/notesFsCore';
+import {
+  createFtsIndexRepository,
+  type FtsIndexRepository,
+  type FtsNoteIndexInput,
+} from '../storage/ftsIndexRepository';
+import { V2_ENTITY_TABLE_NAMES } from '../storage/schema';
+import type {
+  PreOpSnapshotHook,
+  PreOpSnapshotHookInput,
+  PreOpSnapshotResult,
+} from './bridgeContract';
+import { atomicWriteFileSafe } from './atomicFile';
+
+export interface ExternalSnapshotServiceDeps {
+  getUserDataDir: () => string;
+  getSqliteDatabase?: () => Database.Database | null;
+  getDBData?: () => DBData;
+  setDBData?: (snapshot: DBData) => Promise<void> | void;
+  swapMainSqliteFile?: (sourceDbPath: string) => Promise<void>;
+  getNotesRoot?: () => Promise<string> | string;
+  getJournalRoot?: () => Promise<string> | string;
+  reconcileJournalMirror?: (
+    root: string,
+    journals: DBData['journals'],
+  ) => Promise<unknown>;
+  getFtsRepo?: () => FtsIndexRepository | null;
+  ftsRepo?: FtsIndexRepository | null;
+  syncFtsRecords?: (snapshot: DBData) => void;
+  maxSnapshots?: number;
+  now?: () => string;
+}
+
+export interface FtsRepoResolverDeps {
+  getFtsRepo?: () => FtsIndexRepository | null;
+  getSqliteDatabase?: () => Database.Database | null;
+  ftsRepo?: FtsIndexRepository | null;
+}
+
+/**
+ * 动态解析当前活跃 SQLite 连接对应的 FTS5 仓库，避免 swapMainSqliteFile 替换主库并关闭旧连接后继续持有失效句柄。
+ */
+export const createFtsRepoResolver = (
+  deps: FtsRepoResolverDeps,
+): (() => FtsIndexRepository | null) => {
+  const initialSqliteDb = deps.ftsRepo ? (deps.getSqliteDatabase?.() ?? null) : null;
+  let cachedSqliteDb: Database.Database | null = null;
+  let cachedFtsRepo: FtsIndexRepository | null = null;
+
+  return () => {
+    if (deps.getFtsRepo) {
+      return deps.getFtsRepo();
+    }
+
+    if (deps.getSqliteDatabase) {
+      const liveSqlite = deps.getSqliteDatabase() ?? null;
+      if (!liveSqlite || !liveSqlite.open) {
+        cachedSqliteDb = null;
+        cachedFtsRepo = null;
+        return null;
+      }
+
+      if (deps.ftsRepo && liveSqlite === initialSqliteDb) {
+        return deps.ftsRepo;
+      }
+
+      if (cachedSqliteDb !== liveSqlite || !cachedFtsRepo) {
+        cachedSqliteDb = liveSqlite;
+        cachedFtsRepo = createFtsIndexRepository(liveSqlite);
+      }
+      return cachedFtsRepo;
+    }
+
+    return deps.ftsRepo ?? null;
+  };
+};
+
+export interface CaptureExternalSnapshotInput {
+  batchId: string;
+  clientId?: string;
+  capturedAt?: string;
+}
+
+export interface SnapshotManifest {
+  batchId: string;
+  clientId?: string;
+  capturedAt: string;
+  hasSqliteBackup: boolean;
+  hasJsonSnapshot: boolean;
+  hasNotesSnapshot: boolean;
+  hasJournalsBackup: boolean;
+}
+
+interface NotesManifest {
+  files: string[];
+  hasNoteMeta: boolean;
+}
+
+export interface RestoreSnapshotResult {
+  ok: boolean;
+  batchId: string;
+  restoredDb: boolean;
+  restoredNotes: boolean;
+  reconciledJournals: boolean;
+  syncedFts: boolean;
+  errorMessage?: string;
+}
+
+export interface ExternalSnapshotService {
+  getSnapshotsRootDir: () => string;
+  getSnapshotDir: (batchId: string) => string;
+  hasSnapshot: (batchId: string) => Promise<boolean>;
+  captureSnapshot: (input: CaptureExternalSnapshotInput) => Promise<PreOpSnapshotResult>;
+  restoreSnapshot: (batchId: string) => Promise<RestoreSnapshotResult>;
+  createPreOpHook: () => PreOpSnapshotHook;
+}
+
+const SNAPSHOT_ROOT_FOLDER = 'bridge-undo';
+const SQLITE_BACKUP_FILE = 'lifemanager.db';
+const DB_JSON_SNAPSHOT_FILE = 'db-snapshot.json';
+const SNAPSHOT_META_FILE = 'snapshot-meta.json';
+const NOTES_MANIFEST_FILE = 'notes-manifest.json';
+const DEFAULT_MAX_SNAPSHOTS = 20;
+const SKIPPED_NOTE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
+
+const assertSafeBatchId = (batchId: string): string => {
+  const trimmed = batchId.trim();
+  if (!trimmed || !/^[A-Za-z0-9._-]+$/.test(trimmed) || trimmed === '.' || trimmed === '..') {
+    throw new Error(`非法的批次标识：${batchId}`);
+  }
+  return trimmed;
+};
+
+const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+
+const hasControlChars = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const resolveSafeSnapshotNotePath = (baseDir: string, relPosix: string): string => {
+  if (typeof relPosix !== 'string' || !relPosix) {
+    throw new Error('快照笔记清单包含空路径条目');
+  }
+  const normalized = relPosix.replace(/\\/g, '/');
+  if (
+    hasControlChars(normalized)
+    || normalized.startsWith('/')
+    || normalized.endsWith('/')
+    || WINDOWS_DRIVE_PREFIX_RE.test(normalized)
+  ) {
+    throw new Error(`快照笔记清单包含非法路径：${relPosix}`);
+  }
+  const segments = normalized.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error(`快照笔记清单包含越界路径段：${relPosix}`);
+    }
+  }
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, ...segments);
+  const relCheck = path.relative(resolvedBase, resolvedTarget);
+  if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    throw new Error(`快照笔记路径超出目标目录范围：${relPosix}`);
+  }
+  return resolvedTarget;
+};
+
+const pathExists = async (targetPath: string): Promise<boolean> => {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const atomicWriteFile = async (targetPath: string, content: string | Buffer): Promise<void> => {
+  await atomicWriteFileSafe(targetPath, content);
+};
+
+const collectNoteFilesForSnapshot = async (
+  notesRoot: string,
+): Promise<{ files: string[]; hasNoteMeta: boolean }> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return { files: [], hasNoteMeta: false };
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return { files: [], hasNoteMeta: false };
+  }
+
+  const files: string[] = [];
+  let hasNoteMeta = false;
+
+  const walk = async (dirPath: string): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    names.sort((left, right) => left.localeCompare(right));
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        if (name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          try {
+            const metaStat = await fs.lstat(metaPath);
+            if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              hasNoteMeta = true;
+            }
+          } catch {
+            // note-meta.json not present
+          }
+          continue;
+        }
+        if (name.startsWith('.')) continue;
+        await walk(fullPath);
+        continue;
+      }
+      if (stat.isFile()) {
+        const relPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
+        files.push(relPosix);
+      }
+    }
+  };
+
+  await walk(notesRoot);
+  return { files, hasNoteMeta };
+};
+
+const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return;
+  }
+
+  const walkClean = async (dirPath: string, isRoot: boolean): Promise<boolean> => {
+    const names = await fs.readdir(dirPath);
+    let hasRemaining = false;
+
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) {
+        hasRemaining = true;
+        continue;
+      }
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) {
+        hasRemaining = true;
+        continue;
+      }
+      if (stat.isDirectory()) {
+        if (name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          if (await pathExists(metaPath)) {
+            await fs.unlink(metaPath);
+          }
+          const remainingMeta = await fs.readdir(fullPath);
+          if (remainingMeta.length === 0) {
+            await fs.rmdir(fullPath);
+          } else {
+            hasRemaining = true;
+          }
+          continue;
+        }
+        if (name.startsWith('.')) {
+          hasRemaining = true;
+          continue;
+        }
+        const subHasRemaining = await walkClean(fullPath, false);
+        if (subHasRemaining) {
+          hasRemaining = true;
+        }
+        continue;
+      }
+      if (stat.isFile()) {
+        await fs.unlink(fullPath);
+      }
+    }
+
+    if (!isRoot && !hasRemaining) {
+      try {
+        await fs.rmdir(dirPath);
+        return false;
+      } catch {
+        return true;
+      }
+    }
+    return hasRemaining;
+  };
+
+  await walkClean(notesRoot, true);
+};
+
+const tableExists = (db: Database.Database, tableName: string): boolean => {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { cnt: number } | undefined;
+  return (row?.cnt ?? 0) > 0;
+};
+
+const restoreV2TablesFromSqliteBackup = (
+  liveDb: Database.Database,
+  backupPath: string,
+): void => {
+  const backupDb = new Database(backupPath, { readonly: true });
+  try {
+    const deleteOrder = [
+      'memory_provenance',
+      'memory_items',
+      'memory_audit_log',
+      'user_profile_fields',
+      'profile_revision_proposals',
+      'agent_pending_runs',
+    ].filter((name) => V2_ENTITY_TABLE_NAMES.includes(name as (typeof V2_ENTITY_TABLE_NAMES)[number]));
+
+    const restoreTx = liveDb.transaction(() => {
+      liveDb.pragma('foreign_keys = OFF');
+      try {
+        for (const table of deleteOrder) {
+          if (tableExists(liveDb, table)) {
+            liveDb.prepare(`DELETE FROM "${table}"`).run();
+          }
+        }
+        if (tableExists(liveDb, 'memory_items_fts')) {
+          liveDb.prepare('DELETE FROM "memory_items_fts"').run();
+        }
+
+        const insertOrder = [...deleteOrder].reverse();
+        for (const table of insertOrder) {
+          if (!tableExists(liveDb, table) || !tableExists(backupDb, table)) {
+            continue;
+          }
+          const rows = backupDb.prepare(`SELECT * FROM "${table}"`).all() as Array<
+            Record<string, unknown>
+          >;
+          if (rows.length === 0) continue;
+          const cols = Object.keys(rows[0]!);
+          const quotedCols = cols.map((col) => `"${col}"`).join(', ');
+          const placeholders = cols.map(() => '?').join(', ');
+          const insertStmt = liveDb.prepare(
+            `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders})`,
+          );
+          for (const row of rows) {
+            insertStmt.run(...cols.map((col) => row[col]));
+          }
+        }
+
+        if (
+          tableExists(liveDb, 'memory_items_fts')
+          && tableExists(backupDb, 'memory_items_fts')
+        ) {
+          const ftsRows = backupDb
+            .prepare('SELECT memory_id, segmented_text, tags_text FROM "memory_items_fts"')
+            .all() as Array<{
+              memory_id: string;
+              segmented_text: string;
+              tags_text: string;
+            }>;
+          const insertFts = liveDb.prepare(
+            'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+          );
+          for (const row of ftsRows) {
+            insertFts.run(row.memory_id, row.segmented_text, row.tags_text);
+          }
+        }
+      } finally {
+        liveDb.pragma('foreign_keys = ON');
+      }
+    });
+
+    restoreTx();
+  } finally {
+    backupDb.close();
+  }
+};
+
+const deriveNoteTitle = (relPosix: string): string => {
+  const base = path.posix.basename(relPosix);
+  return base.toLowerCase().endsWith('.md') ? base.slice(0, -3) : base;
+};
+
+const buildNoteFtsInputs = async (notesRoot: string): Promise<FtsNoteIndexInput[]> => {
+  const { files } = await collectNoteFilesForSnapshot(notesRoot);
+  const meta = await readNotesMetaFromRoot(notesRoot);
+  const inputs: FtsNoteIndexInput[] = [];
+
+  for (const relPosix of files) {
+    if (!relPosix.toLowerCase().endsWith('.md')) continue;
+    const fullPath = path.join(notesRoot, ...relPosix.split('/'));
+    const content = await fs.readFile(fullPath, 'utf-8');
+    const metaEntry = meta.docs[relPosix] ?? meta.docs[relPosix.replace(/\//g, path.sep)];
+    inputs.push({
+      notePath: relPosix,
+      title: deriveNoteTitle(relPosix),
+      content,
+      tags: metaEntry?.tags ?? [],
+    });
+  }
+
+  return inputs;
+};
+
+export const createExternalSnapshotService = (
+  deps: ExternalSnapshotServiceDeps,
+): ExternalSnapshotService => {
+  const maxSnapshots = Math.max(1, deps.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS);
+  const now = deps.now ?? (() => new Date().toISOString());
+  const resolveFtsRepo = createFtsRepoResolver(deps);
+
+  const getSnapshotsRootDir = (): string =>
+    path.join(path.resolve(deps.getUserDataDir()), SNAPSHOT_ROOT_FOLDER);
+
+  const getSnapshotDir = (batchId: string): string =>
+    path.join(getSnapshotsRootDir(), assertSafeBatchId(batchId));
+
+  const hasSnapshot = async (batchId: string): Promise<boolean> => {
+    const dir = getSnapshotDir(batchId);
+    return pathExists(path.join(dir, SNAPSHOT_META_FILE));
+  };
+
+  const pruneExpiredSnapshots = async (keepBatchId: string): Promise<void> => {
+    const rootDir = getSnapshotsRootDir();
+    if (!(await pathExists(rootDir))) return;
+
+    const entries = await fs.readdir(rootDir, { withFileTypes: true });
+    const candidates: Array<{ name: string; dirPath: string; capturedAt: string }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dirPath = path.join(rootDir, entry.name);
+      const metaPath = path.join(dirPath, SNAPSHOT_META_FILE);
+      let capturedAt = '';
+      try {
+        const raw = await fs.readFile(metaPath, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<SnapshotManifest>;
+        if (typeof parsed.capturedAt === 'string') {
+          capturedAt = parsed.capturedAt;
+        }
+      } catch {
+        // Fallback to stat mtime
+      }
+      if (!capturedAt) {
+        const stat = await fs.stat(dirPath);
+        capturedAt = new Date(stat.mtimeMs).toISOString();
+      }
+      candidates.push({ name: entry.name, dirPath, capturedAt });
+    }
+
+    if (candidates.length <= maxSnapshots) {
+      return;
+    }
+
+    candidates.sort((left, right) => right.capturedAt.localeCompare(left.capturedAt));
+    const toRemove = candidates
+      .slice(maxSnapshots)
+      .filter((item) => item.name !== keepBatchId);
+
+    for (const item of toRemove) {
+      await fs.rm(item.dirPath, { recursive: true, force: true });
+    }
+  };
+
+  const captureSnapshot = async (
+    input: CaptureExternalSnapshotInput,
+  ): Promise<PreOpSnapshotResult> => {
+    const safeBatchId = assertSafeBatchId(input.batchId);
+    const capturedAt = input.capturedAt ?? now();
+    const snapshotDir = getSnapshotDir(safeBatchId);
+    await fs.mkdir(snapshotDir, { recursive: true });
+
+    let hasSqliteBackup = false;
+    let hasJsonSnapshot = false;
+    let hasNotesSnapshot = false;
+    let hasJournalsBackup = false;
+
+    const sqliteDb = deps.getSqliteDatabase?.() ?? null;
+    if (sqliteDb && sqliteDb.open) {
+      const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
+      await sqliteDb.backup(backupPath);
+      hasSqliteBackup = true;
+    }
+
+    if (deps.getDBData) {
+      const dbData = deps.getDBData();
+      await atomicWriteFile(
+        path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE),
+        JSON.stringify(dbData, null, 2),
+      );
+      hasJsonSnapshot = true;
+    }
+
+    if (deps.getNotesRoot) {
+      const notesRoot = path.resolve(await deps.getNotesRoot());
+      const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(notesRoot);
+      const notesBackupDir = path.join(snapshotDir, 'notes');
+      await fs.mkdir(notesBackupDir, { recursive: true });
+
+      for (const relPosix of files) {
+        const src = path.join(notesRoot, ...relPosix.split('/'));
+        const dest = path.join(notesBackupDir, ...relPosix.split('/'));
+        await fs.mkdir(path.dirname(dest), { recursive: true });
+        await fs.copyFile(src, dest);
+      }
+
+      if (hasNoteMeta) {
+        const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+        const metaDest = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
+        await fs.mkdir(path.dirname(metaDest), { recursive: true });
+        await fs.copyFile(metaSrc, metaDest);
+      }
+
+      const notesManifest: NotesManifest = { files, hasNoteMeta };
+      await atomicWriteFile(
+        path.join(snapshotDir, NOTES_MANIFEST_FILE),
+        JSON.stringify(notesManifest, null, 2),
+      );
+      hasNotesSnapshot = true;
+    }
+
+    if (deps.getJournalRoot) {
+      const journalRoot = path.resolve(await deps.getJournalRoot());
+      if (await pathExists(journalRoot)) {
+        const journalsBackupDir = path.join(snapshotDir, 'journals');
+        await fs.mkdir(journalsBackupDir, { recursive: true });
+        await fs.cp(journalRoot, journalsBackupDir, { recursive: true });
+        hasJournalsBackup = true;
+      }
+    }
+
+    const manifest: SnapshotManifest = {
+      batchId: safeBatchId,
+      clientId: input.clientId,
+      capturedAt,
+      hasSqliteBackup,
+      hasJsonSnapshot,
+      hasNotesSnapshot,
+      hasJournalsBackup,
+    };
+
+    await atomicWriteFile(
+      path.join(snapshotDir, SNAPSHOT_META_FILE),
+      JSON.stringify(manifest, null, 2),
+    );
+
+    await pruneExpiredSnapshots(safeBatchId);
+
+    return {
+      snapshotDir,
+      capturedAt,
+      hasFullSnapshot: hasSqliteBackup || hasJsonSnapshot,
+    };
+  };
+
+  const restoreSnapshot = async (batchId: string): Promise<RestoreSnapshotResult> => {
+    const safeBatchId = assertSafeBatchId(batchId);
+    const snapshotDir = getSnapshotDir(safeBatchId);
+    const manifestPath = path.join(snapshotDir, SNAPSHOT_META_FILE);
+
+    if (!(await pathExists(manifestPath))) {
+      return {
+        ok: false,
+        batchId: safeBatchId,
+        restoredDb: false,
+        restoredNotes: false,
+        reconciledJournals: false,
+        syncedFts: false,
+        errorMessage: `未找到批次 ${safeBatchId} 的操作前快照`,
+      };
+    }
+
+    const manifest = JSON.parse(
+      await fs.readFile(manifestPath, 'utf-8'),
+    ) as SnapshotManifest;
+
+    let restoredDb = false;
+    let restoredNotes = false;
+    let reconciledJournals = false;
+    let syncedFts = false;
+
+    const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
+    const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
+
+    if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
+      if (deps.swapMainSqliteFile) {
+        await deps.swapMainSqliteFile(sqliteBackupPath);
+        restoredDb = true;
+      } else {
+        if (manifest.hasJsonSnapshot && deps.setDBData && (await pathExists(jsonSnapshotPath))) {
+          const parsedDb = JSON.parse(await fs.readFile(jsonSnapshotPath, 'utf-8')) as DBData;
+          await deps.setDBData(parsedDb);
+          restoredDb = true;
+        }
+        const liveSqlite = deps.getSqliteDatabase?.() ?? null;
+        if (liveSqlite && liveSqlite.open) {
+          restoreV2TablesFromSqliteBackup(liveSqlite, sqliteBackupPath);
+          restoredDb = true;
+        }
+      }
+    } else if (manifest.hasJsonSnapshot && deps.setDBData && (await pathExists(jsonSnapshotPath))) {
+      const parsedDb = JSON.parse(await fs.readFile(jsonSnapshotPath, 'utf-8')) as DBData;
+      await deps.setDBData(parsedDb);
+      restoredDb = true;
+    }
+
+    if (manifest.hasNotesSnapshot && deps.getNotesRoot) {
+      const notesRoot = path.resolve(await deps.getNotesRoot());
+      const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
+      if (await pathExists(notesManifestPath)) {
+        const notesManifest = JSON.parse(
+          await fs.readFile(notesManifestPath, 'utf-8'),
+        ) as NotesManifest;
+        const manifestFiles = Array.isArray(notesManifest.files) ? notesManifest.files : [];
+        const notesBackupDir = path.join(snapshotDir, 'notes');
+
+        const validatedPairs: Array<{ src: string; dest: string }> = [];
+        try {
+          for (const relPosix of manifestFiles) {
+            validatedPairs.push({
+              src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
+              dest: resolveSafeSnapshotNotePath(notesRoot, relPosix),
+            });
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            batchId: safeBatchId,
+            restoredDb,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
+          };
+        }
+
+        await fs.mkdir(notesRoot, { recursive: true });
+        await cleanNotesDirectory(notesRoot);
+
+        for (const { src, dest } of validatedPairs) {
+          if (await pathExists(src)) {
+            const content = await fs.readFile(src);
+            await atomicWriteFile(dest, content);
+          }
+        }
+
+        if (notesManifest.hasNoteMeta) {
+          const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
+          const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+          if (await pathExists(metaSrc)) {
+            const metaContent = await fs.readFile(metaSrc);
+            await atomicWriteFile(metaDest, metaContent);
+          }
+        }
+        restoredNotes = true;
+      }
+    }
+
+    const restoredData = deps.getDBData?.();
+    if (deps.getJournalRoot && deps.reconcileJournalMirror && restoredData) {
+      const journalRoot = path.resolve(await deps.getJournalRoot());
+      await deps.reconcileJournalMirror(journalRoot, restoredData.journals ?? {});
+      reconciledJournals = true;
+    }
+
+    const ftsRepo = resolveFtsRepo();
+
+    if (restoredData) {
+      if (deps.syncFtsRecords) {
+        deps.syncFtsRecords(restoredData);
+        syncedFts = true;
+      } else if (ftsRepo) {
+        ftsRepo.syncRecordsFromSnapshot(restoredData);
+        syncedFts = true;
+      }
+    }
+
+    if (ftsRepo && deps.getNotesRoot) {
+      const notesRoot = path.resolve(await deps.getNotesRoot());
+      const noteInputs = await buildNoteFtsInputs(notesRoot);
+      ftsRepo.syncNotesBatch(noteInputs);
+      syncedFts = true;
+    }
+
+    return {
+      ok: true,
+      batchId: safeBatchId,
+      restoredDb,
+      restoredNotes,
+      reconciledJournals,
+      syncedFts,
+    };
+  };
+
+  const createPreOpHook = (): PreOpSnapshotHook => async (
+    input: PreOpSnapshotHookInput,
+  ): Promise<PreOpSnapshotResult> =>
+    captureSnapshot({
+      batchId: input.batchId,
+      clientId: input.clientId,
+    });
+
+  return {
+    getSnapshotsRootDir,
+    getSnapshotDir,
+    hasSnapshot,
+    captureSnapshot,
+    restoreSnapshot,
+    createPreOpHook,
+  };
+};

@@ -1,16 +1,17 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import {
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
   FileTextIcon,
   LeafIcon,
   LightbulbIcon,
-  RetryIcon,
-  CopyIcon,
   PenLineIcon,
+  RetryIcon,
   SparkleIcon,
   UserIcon,
   WrenchIcon,
-  ChevronDownIcon,
 } from './aiWorkbenchIcons';
 import { ActionProposalCards } from './ActionProposalCards';
 import {
@@ -505,7 +506,7 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
         <WrenchIcon size={12} strokeWidth={2.1} />
         <span className="aiwb-trace__summary">{`工作过程 · ${steps.length} 步`}</span>
         <span className="aiwb-trace__chevron" data-open={open || undefined} aria-hidden="true">
-          <ChevronDownIcon size={11} strokeWidth={2.6} />
+          <ChevronDownIcon size={12} strokeWidth={2.4} />
         </span>
       </button>
       <div id={traceRevealId} className="aiwb-trace__reveal" data-open={open || undefined}>
@@ -525,7 +526,7 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
                   ) : null}
                 </span>
                 <span className="aiwb-trace__stepchevron" aria-hidden="true">
-                  <ChevronDownIcon size={11} strokeWidth={2.6} />
+                  <ChevronDownIcon size={12} strokeWidth={2.4} />
                 </span>
               </>
             );
@@ -617,7 +618,7 @@ const CopyButton = ({
       data-copied={copied || undefined}
       onClick={() => void handleCopy()}
     >
-      <CopyIcon size={13} strokeWidth={2.1} />
+      {copied ? <CheckIcon size={13} strokeWidth={2.2} /> : <CopyIcon size={13} strokeWidth={2.1} />}
       <span>{copied ? '已复制' : '复制'}</span>
     </button>
   );
@@ -890,7 +891,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     </article>
   ) : (
     <article
-      className={`aiwb-msg--assistant${message.contextExcluded ? ' aiwb-msg--context-excluded' : ''}`}
+      className={`aiwb-msg--assistant${message.status === 'streaming' ? ' aiwb-msg--pending' : ''}${message.contextExcluded ? ' aiwb-msg--context-excluded' : ''}`}
       aria-label="AI 助手 消息"
       data-message-id={message.id}
       data-context-excluded={message.contextExcluded ? 'true' : undefined}
@@ -938,17 +939,13 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             {getStatusMetaText(message.status, shared.runtimeMode)}
           </span>
           <span className="aiwb-msg__actions">
-            <CopyButton text={message.text ?? ''} />
+            {savableText.trim().length > 0 ? <CopyButton text={savableText} /> : null}
             {canSaveToNote ? (
               <button
                 type="button"
-                className="aiwb-msg__action aiwb-btn--outline"
+                className="aiwb-msg__action aiwb-msg__action--save aiwb-btn--outline"
                 aria-label="存入笔记"
                 data-testid="ai-msg-save-to-note"
-                style={{
-                  border: '1px solid var(--awb-accent-line)',
-                  padding: '2px 8px',
-                }}
                 onClick={() =>
                   shared.onSaveToNote?.({
                     messageId: message.id,

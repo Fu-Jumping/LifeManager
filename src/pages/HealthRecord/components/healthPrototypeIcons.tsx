@@ -55,17 +55,17 @@ export const MealPeriodIcon: React.FC<{ period: '早' | '午' | '晚' | '加'; s
 /** 睡眠手柄内白色月亮（原型 32775）。 */
 export const ProtoMoonSolidIcon: React.FC<{ size?: number }> = ({ size = 11 }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable={false} data-proto-icon="moon-solid">
-    <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z" fill="#fff" />
+    <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z" fill="currentColor" />
   </svg>
 );
 
 /** 睡眠手柄内白色太阳（原型 32776）。 */
 export const ProtoSunSolidIcon: React.FC<{ size?: number }> = ({ size = 12 }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable={false} data-proto-icon="sun-solid">
-    <circle cx="12" cy="12" r="4.5" fill="#fff" />
+    <circle cx="12" cy="12" r="4.5" fill="currentColor" />
     <path
       d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"
-      stroke="#fff"
+      stroke="currentColor"
       strokeWidth={2}
       strokeLinecap="round"
     />

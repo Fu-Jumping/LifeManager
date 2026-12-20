@@ -29,6 +29,7 @@ const settingsCardCopyStyle: React.CSSProperties = {
 
 interface UserOptionsDataTabProps {
   form: FormInstance;
+  backupBusy?: boolean;
   onSelectExportPath: () => void | Promise<void>;
   onExport: () => void | Promise<void>;
   onExportJson?: () => void | Promise<void>;
@@ -40,6 +41,7 @@ interface UserOptionsDataTabProps {
 
 const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   form,
+  backupBusy = false,
   onSelectExportPath,
   onExport,
   onExportJson,
@@ -77,7 +79,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               <DSButton
                 intent="danger"
                 mode="outlined"
-                onClick={() => form.setFieldValue('exportPath', '')}
+                onClick={() => form.setFields([{ name: 'exportPath', value: '', touched: true }])}
               >
                 清除
               </DSButton>
@@ -96,11 +98,25 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <DSButton intent="solid" mode="outlined" icon="download" onClick={() => void onExport()}>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  icon="download"
+                  loading={backupBusy}
+                  disabled={backupBusy}
+                  onClick={() => void onExport()}
+                >
                   导出完整备份
                 </DSButton>
                 {onExportJson && (
-                  <DSButton intent="solid" mode="outlined" icon="file-text" onClick={() => void onExportJson()}>
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    icon="file-text"
+                    loading={backupBusy}
+                    disabled={backupBusy}
+                    onClick={() => void onExportJson()}
+                  >
                     导出 JSON
                   </DSButton>
                 )}
@@ -117,12 +133,21 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
                 </div>
               </div>
               {useNativeImport && onPickAndImport ? (
-                <DSButton intent="solid" mode="outlined" icon="upload" onClick={() => void onPickAndImport()}>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  icon="upload"
+                  loading={backupBusy}
+                  disabled={backupBusy}
+                  onClick={() => void onPickAndImport()}
+                >
                   选择备份文件
                 </DSButton>
               ) : (
-                <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
-                  <DSButton intent="solid" mode="outlined" icon="upload">选择文件</DSButton>
+                <Upload beforeUpload={onImport} showUploadList={false} accept=".json" disabled={backupBusy}>
+                  <DSButton intent="solid" mode="outlined" icon="upload" disabled={backupBusy}>
+                    选择文件
+                  </DSButton>
                 </Upload>
               )}
             </div>
@@ -134,7 +159,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
             level={5}
             style={{
               marginTop: 0,
-              color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 72%, var(--lm-ds-label-primary, var(--lm-paper-text)))',
+              color: 'color-mix(in srgb, var(--lm-paper-danger-strong, var(--lm-paper-danger)) 82%, var(--lm-paper-text))',
             }}
           >
             危险区域
@@ -142,8 +167,8 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           <div style={settingsCardStyle}>
             <div style={settingsCardRowStyle}>
               <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 72%, var(--lm-ds-label-primary, var(--lm-paper-text)))' }}>清除本地数据</div>
-                <div style={{ fontSize: 12, color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 56%, var(--lm-ds-label-secondary, var(--lm-paper-text-secondary)))' }}>清除所有本地数据，但保留设置项。</div>
+                <div style={{ fontWeight: 600, color: 'color-mix(in srgb, var(--lm-paper-danger-strong, var(--lm-paper-danger)) 82%, var(--lm-paper-text))' }}>清除本地数据</div>
+                <div style={{ fontSize: 12, color: 'color-mix(in srgb, var(--lm-paper-danger) 76%, var(--lm-paper-text-secondary))' }}>清除所有本地数据，但保留设置项。</div>
               </div>
               <DSButton intent="danger" mode="secondary" icon="trash" onClick={onClearData}>
                 清除所有数据

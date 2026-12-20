@@ -167,4 +167,30 @@ describe('expandedSyncNormalization optional field stability', () => {
     expect(normalized.courses[1]).not.toHaveProperty('note');
     expect(normalized.courses[1]).not.toHaveProperty('linkedTaskIds');
   });
+
+  it('rejects invalid calendar dates and converts diet fallback time in local timezone', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      dietRecords: [
+        {
+          id: 'diet-invalid-date',
+          date: '2026-99-99',
+          time: '99:99',
+          type: 'lunch',
+          name: 'Invalid',
+          tags: [],
+        },
+        {
+          id: 'diet-local-fallback',
+          date: '2026-04-10',
+          time: '20:00',
+          type: 'dinner',
+          name: 'Dinner',
+          tags: [],
+        },
+      ],
+    } as any);
+
+    expect(normalized.dietRecords[0].createdAt).toBe('1970-01-01T00:00:00.000Z');
+    expect(normalized.dietRecords[1].createdAt).toBe(new Date(2026, 3, 10, 20, 0, 0, 0).toISOString());
+  });
 });

@@ -340,4 +340,37 @@ describe('db.getDB expanded sync backfill', () => {
       }),
     ]);
   });
+
+  it('TASK-04: passes logicalToday and dayStartHour when migrating and syncing project tasks in getDB()', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 11, 2, 0, 0));
+    try {
+      (window as any).electronAPI.dbRead.mockResolvedValue({
+        ...baseDb,
+        tasks: [
+          {
+            id: 'proj-1',
+            title: '熬夜项目',
+            status: 'todo',
+            dateMode: 'progress',
+            startDate: '2026-05-11',
+            progressConfig: { type: 'count', total: 5, unit: '项', currentCount: 0 },
+            createdAt: '2026-05-10T10:00:00.000Z',
+            updatedAt: '2026-05-10T10:00:00.000Z',
+          },
+        ],
+        settings: mergeSettings({
+          schedule: {
+            dayStartHour: 4,
+          },
+        }),
+      });
+
+      const db = await getDB();
+      // 物理时间 2026-05-11 02:00、dayStartHour = 4 => 逻辑今天 2026-05-10，startDate 2026-05-11 的项目尚未开始
+      expect(db.tasks[0]?.projectMeta?.status).toBe('not_started');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

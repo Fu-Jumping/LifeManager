@@ -184,6 +184,7 @@ export interface UseFocusTimerMediaResult {
   setCurrentBg: (id: string | null) => void;
   setCurrentNoise: (id: string | null) => void;
   setVolume: (volume: number) => void;
+  commitVolume: (volume: number) => void;
   setAudioMode: (mode: 'sequence' | 'random' | 'single') => void;
   setBgMode: (mode: 'static' | 'random_timer') => void;
   setBgTimerInterval: (minutes: number) => void;

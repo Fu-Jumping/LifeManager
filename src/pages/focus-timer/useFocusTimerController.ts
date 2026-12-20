@@ -117,9 +117,9 @@ export const useFocusTimerController = (
   }), [customMinutes, idleInitialTimeSeconds, mode, options.selection]);
 
   React.useEffect(() => {
-    if (snapshot.status !== 'idle') return;
+    if (!bridge.hydrated || snapshot.status !== 'idle') return;
     void window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
-  }, [buildIdlePreviewPayload, snapshot.status]);
+  }, [bridge.hydrated, buildIdlePreviewPayload, snapshot.status]);
 
   const reset = React.useCallback(() => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -229,11 +229,14 @@ export const useFocusTimerController = (
         options.playSfx('end');
         const latestBeforeStop = latestSnapshotRef.current;
         const stoppedSnapshot = await bridge.stop({ save: true });
+        if (stoppedSnapshot.lastStopSaved === true) {
+          return;
+        }
         const resolvedCycle = stoppedSnapshot.cycle ?? latestBeforeStop.cycle;
         const resolvedIsOnBreak = Boolean(resolvedCycle && resolvedCycle.phase !== 'focus');
-        const resolvedElapsedMs = stoppedSnapshot.elapsedMs > 0
-          ? stoppedSnapshot.elapsedMs
-          : latestBeforeStop.elapsedMs;
+        const resolvedElapsedMs = typeof stoppedSnapshot.lastStoppedElapsedMs === 'number'
+          ? stoppedSnapshot.lastStoppedElapsedMs
+          : (stoppedSnapshot.elapsedMs > 0 ? stoppedSnapshot.elapsedMs : latestBeforeStop.elapsedMs);
         if (!resolvedIsOnBreak && resolvedElapsedMs < 60_000) {
           options.onInfo('时间太短，不保存记录');
         }

@@ -74,4 +74,68 @@ describe('taskScheduler command wiring', () => {
       }),
     ]);
   });
+
+  it('ignores soft-deleted/archived recurring tasks and delegates to logical day rules', async () => {
+    vi.setSystemTime(new Date(2026, 3, 11, 2, 0, 0));
+    (getDB as any).mockResolvedValue({
+      tasks: [
+        {
+          id: 'deleted-recurring',
+          title: 'Deleted',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring',
+          startDate: '2026-04-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          deletedAt: '2026-04-05T00:00:00.000Z',
+          createdAt: '2026-04-01T00:00:00.000Z',
+          updatedAt: '2026-04-05T00:00:00.000Z',
+        },
+        {
+          id: 'active-recurring',
+          title: 'Active',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring',
+          startDate: '2026-04-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          createdAt: '2026-04-01T00:00:00.000Z',
+          updatedAt: '2026-04-01T00:00:00.000Z',
+        },
+      ],
+      settings: { schedule: { dayStartHour: 4, startOfWeek: 1 } },
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+    });
+
+    await checkRecurringTasks();
+
+    expect(saveTasksMock).toHaveBeenCalledTimes(1);
+    expect(saveTasksMock).toHaveBeenCalledWith([
+      expect.objectContaining({
+        parentTaskId: 'active-recurring',
+        startDate: '2026-04-10',
+        isDailyPlan: true,
+      }),
+      expect.objectContaining({
+        parentTaskId: 'active-recurring',
+        startDate: '2026-04-11',
+        isDailyPlan: false,
+      }),
+    ]);
+  });
 });

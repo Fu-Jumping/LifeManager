@@ -16,6 +16,11 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
   const columnCount = useHomeColumnCount(stageRef);
   const visibleKeys = HOME_CARD_ORDER.filter((key) => Boolean(cards[key]));
   const columns = buildHomeCardColumns(visibleKeys, columnCount);
+  const hasLeadJournal = (
+    columns.length > 1
+    && columns[0]?.length === 1
+    && columns[0]?.[0] === 'journal'
+  );
 
   return (
     <div
@@ -33,19 +38,27 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
       <div className="lm-home-hero-slot">{hero}</div>
 
       <div className="lm-home-stage" ref={stageRef} data-testid="home-summary-stage">
-        <div
-          className="lm-home-columns"
-          data-testid="home-summary-columns"
-          style={{ '--lm-home-columns': Math.max(columns.length, 1) } as React.CSSProperties}
-        >
-          {columns.map((keys, index) => (
-            <div className="lm-home-column" key={index} data-column-index={index}>
-              {keys.map((key) => (
-                cards[key] ? <Fragment key={key}>{cards[key]}</Fragment> : null
-              ))}
-            </div>
-          ))}
-        </div>
+        {visibleKeys.length > 0 ? (
+          <div
+            className="lm-home-columns"
+            data-testid="home-summary-columns"
+            data-rendered-columns={columns.length}
+            data-lead-journal={hasLeadJournal ? 'true' : 'false'}
+            style={{ '--lm-home-columns': Math.max(columns.length, 1) } as React.CSSProperties}
+          >
+            {columns.map((keys, index) => (
+              <div className="lm-home-column" key={index} data-column-index={index}>
+                {keys.map((key) => (
+                  cards[key] ? <Fragment key={key}>{cards[key]}</Fragment> : null
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="lm-home-stage-empty" data-testid="home-summary-empty">
+            当前已隐藏全部卡片，可在设置中开启
+          </div>
+        )}
       </div>
     </div>
   );

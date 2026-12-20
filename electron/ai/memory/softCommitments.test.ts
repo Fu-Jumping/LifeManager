@@ -432,4 +432,58 @@ describe('softCommitments', () => {
     expect(doneSummary?.statusLabel).toBe('recently_met');
     expect(doneSummary?.followUpHint).toContain('高数第三章作业');
   });
+
+  it('converts evening 7..11 clock bedtime targets to 19..23 instead of next-day morning (AI-05)', () => {
+    const { store, memoryRepo } = createMemoryTestHarness();
+    memoryRepo.addMemoryItem({
+      id: 'sc-sleep-11pm',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '晚上 11 点前睡觉',
+      content: '每天晚上 11 点前睡觉，不熬夜',
+      validFrom: '2026-12-06T08:00:00.000Z',
+      createdAt: '2026-12-06T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-06T08:00:00.000Z',
+    });
+
+    const lateDb: DBData = {
+      ...store.data,
+      sleepRecords: [
+        {
+          id: 'sl-4am',
+          date: '2026-12-11',
+          bedTime: '04:00',
+          wakeTime: '11:00',
+          duration: 420,
+          quality: 2,
+          tags: [],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+
+    const lateSummaries = listSoftCommitmentSummaries({ memoryRepo, dbData: lateDb, nowIso: NOW_ISO });
+    expect(lateSummaries[0]?.statusLabel).not.toBe('recently_met');
+
+    const earlyDb: DBData = {
+      ...store.data,
+      sleepRecords: [
+        {
+          id: 'sl-2250',
+          date: '2026-12-11',
+          bedTime: '22:50',
+          wakeTime: '06:50',
+          duration: 480,
+          quality: 4,
+          tags: [],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+
+    const earlySummaries = listSoftCommitmentSummaries({ memoryRepo, dbData: earlyDb, nowIso: NOW_ISO });
+    expect(earlySummaries[0]?.statusLabel).toBe('recently_met');
+  });
 });

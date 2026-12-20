@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { message } from 'antd';
+import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import SupplementaryFocusModal from './SupplementaryFocusModal';
 import { getDB } from '../services/db';
 import { addFocusSession } from '../commands/focus';
@@ -63,15 +64,23 @@ describe('SupplementaryFocusModal', () => {
   };
 
   it('requires explicit cross-midnight opt-in when endTime < startTime, rejects equal start/end times, and allows saving when checked', async () => {
-    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => undefined) as any);
+    const errorSpy = vi.fn();
+    const successSpy = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: errorSpy, success: successSpy } as any,
+      modal: {} as any,
+      notification: {} as any,
+    });
     const onSuccess = vi.fn();
 
     render(
-      <SupplementaryFocusModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={onSuccess}
-      />,
+      <AntdApp>
+        <SupplementaryFocusModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+        />
+      </AntdApp>,
     );
 
     const modal = await screen.findByRole('dialog');
@@ -106,15 +115,100 @@ describe('SupplementaryFocusModal', () => {
     fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
 
     await waitFor(() => {
-      expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
-        startTime: '23:30',
-        endTime: '00:15',
-        duration: 45,
-      }));
+      expect(addFocusSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startTime: '23:30',
+          endTime: '00:15',
+          duration: 45,
+        }),
+        { dateKind: 'logical' },
+      );
     });
     expect(onSuccess).toHaveBeenCalledTimes(1);
 
-    errorSpy.mockRestore();
+    useAppSpy.mockRestore();
+  }, 60000);
+
+  it('uses unified title/labels, highlights active duration preset, and supports 1439m max duration', async () => {
+    render(
+      <AntdApp>
+        <SupplementaryFocusModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('补录专注记录')).toBeInTheDocument();
+    expect(within(modal).getByText('记录内容/笔记')).toBeInTheDocument();
+    const durationInput = within(modal).getByRole('spinbutton');
+    expect(durationInput).toHaveAttribute('aria-valuemax', '1439');
+    const preset25 = within(modal).getByRole('button', { name: '25 分钟' });
+    fireEvent.click(preset25);
+    expect(preset25).toHaveClass('is-active');
+    expect(preset25).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('FOC-01/FOC-02: defaults to logical date and passes dayStartHour + logical dateKind on submit', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 3, 11, 1, 30, 0));
+    const futureSpy = vi.mocked(isFocusLogDraftInFuture);
+    const conflictSpy = vi.mocked(findFocusLogConflicts);
+    (getDB as any).mockResolvedValue({
+      tasks: [{ id: 'task-1', title: '数学刷题', deletedAt: undefined }],
+      habits: [{ id: 'habit-1', title: '晨读', archived: false }],
+      focusLogs: [],
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+
+    try {
+      render(
+        <AntdApp>
+          <SupplementaryFocusModal
+            visible
+            onCancel={vi.fn()}
+            onSuccess={vi.fn()}
+          />
+        </AntdApp>,
+      );
+
+      const modal = await screen.findByRole('dialog');
+      await waitFor(() => {
+        const dateInput = modal.querySelector('.ant-picker input') as HTMLInputElement | null;
+        expect(dateInput?.value).toBe('2026-04-10');
+      });
+
+      const timeInputs = within(modal).getAllByPlaceholderText('选择时间');
+      setTimeInput(timeInputs[0], '00:30');
+      setTimeInput(timeInputs[1], '01:00');
+      fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
+
+      await waitFor(() => {
+        expect(addFocusSession).toHaveBeenCalledWith(
+          expect.objectContaining({
+            date: '2026-04-10',
+            startTime: '00:30',
+            endTime: '01:00',
+            duration: 30,
+          }),
+          { dateKind: 'logical' },
+        );
+      });
+      expect(futureSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        { dayStartHour: 4, dateKind: 'logical' },
+      );
+      expect(conflictSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        [],
+        { dayStartHour: 4, draftDateKind: 'logical' },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   }, 60000);
 
   it('resets form fields, markdown content, tagDirty, lastDurationType, and cross-midnight on visible close/reopen', async () => {

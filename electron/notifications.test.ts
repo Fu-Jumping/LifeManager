@@ -248,4 +248,116 @@ describe('notification manager', () => {
 
     expect(openPage).toHaveBeenCalledWith('focus-timer');
   });
+
+  it('catches up daily summary after sleep, supports unpadded H:mm, and allows re-trigger when time moves later on same day (FOC-07)', async () => {
+    const { createNotificationManager } = await import('./notifications');
+    let current = new Date('2026-03-22T09:05:00');
+    let targetTime = '9:05';
+
+    const manager = createNotificationManager({
+      getSettings: () => ({
+        notifications: {
+          dailySummary: { enabled: true, time: targetTime },
+        },
+      }),
+      openPage: vi.fn(),
+      now: () => current,
+    });
+
+    // 非补零时间 "9:05" 应正常触发
+    manager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    // 同一时间不重复触发
+    manager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    // 同日改晚到 21:00，休眠到 21:02:10 唤醒后应补发
+    targetTime = '21:00';
+    current = new Date('2026-03-22T20:59:00');
+    manager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    current = new Date('2026-03-22T21:02:10');
+    manager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(2);
+
+    // 非法时间格式安全跳过
+    targetTime = '25:99';
+    manager.tickDailySummaryReminder();
+    expect(notificationShow).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips sedentary focus reminder during pomodoro breaks and tracks cumulative focus across rounds (FOC-08, D-12)', async () => {
+    const { createNotificationManager } = await import('./notifications');
+    const manager = createNotificationManager({
+      getSettings: () => ({
+        notifications: {
+          dailySummary: { enabled: false },
+          focusReminder: { enabled: true, interval: 20 },
+        },
+      }),
+      openPage: vi.fn(),
+      now: () => new Date('2026-03-22T10:00:00'),
+    });
+
+    const baseCycle = {
+      roundInSet: 1,
+      setIndex: 1,
+      roundsPerSet: 4,
+      totalSets: 1,
+      completedFocusRounds: 0,
+      plannedFocusRounds: 4,
+    };
+
+    // 长休息阶段即使 elapsedMs 达标也不应弹窗
+    manager.syncFocusSessionSnapshot({
+      status: 'running',
+      startedAtMs: 1_000,
+      elapsedMs: 25 * 60_000,
+      cycle: { ...baseCycle, phase: 'longBreak' },
+      cumulativeFocusMs: 0,
+    });
+    expect(notificationShow).toHaveBeenCalledTimes(0);
+
+    // 第 1 轮专注满 20 分钟触发第 1 次提醒
+    manager.syncFocusSessionSnapshot({
+      status: 'running',
+      startedAtMs: 1_000,
+      elapsedMs: 20 * 60_000,
+      cycle: { ...baseCycle, phase: 'focus' },
+      cumulativeFocusMs: 20 * 60_000,
+    });
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    // 短休息跳过
+    manager.syncFocusSessionSnapshot({
+      status: 'running',
+      startedAtMs: 2_000,
+      elapsedMs: 5 * 60_000,
+      cycle: { ...baseCycle, phase: 'shortBreak', completedFocusRounds: 1 },
+      cumulativeFocusMs: 25 * 60_000,
+    });
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    // 第 2 轮刚开启（startedAtMs 变化、cumulative=25m 仍属于第 1 档）不得重复提醒
+    manager.syncFocusSessionSnapshot({
+      status: 'running',
+      startedAtMs: 3_000,
+      elapsedMs: 1_000,
+      cycle: { ...baseCycle, phase: 'focus', roundInSet: 2, completedFocusRounds: 1 },
+      cumulativeFocusMs: 25 * 60_000 + 1_000,
+    });
+    expect(notificationShow).toHaveBeenCalledTimes(1);
+
+    // 第 2 轮达到累计 40 分钟触发第 2 次提醒
+    manager.syncFocusSessionSnapshot({
+      status: 'running',
+      startedAtMs: 3_000,
+      elapsedMs: 15 * 60_000,
+      cycle: { ...baseCycle, phase: 'focus', roundInSet: 2, completedFocusRounds: 1 },
+      cumulativeFocusMs: 40 * 60_000,
+    });
+    expect(notificationShow).toHaveBeenCalledTimes(2);
+  });
 });

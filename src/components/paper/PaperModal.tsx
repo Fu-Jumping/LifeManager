@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Modal, Tooltip } from 'antd';
-import type { ButtonProps } from 'antd';
-import { FigmaIcon } from '../design-system';
+import { Modal, Tooltip } from 'antd';
+import { DSGhostButton, FigmaIcon, type DSGhostButtonProps } from '../design-system';
 import { paperFloatingPanelClassNames } from './paperFloatingPanel';
 import './PaperModal.css';
 
@@ -19,7 +18,7 @@ export interface PaperModalAction {
   loading?: boolean;
   tooltip?: string;
   ariaLabel?: string;
-  buttonProps?: Omit<ButtonProps, 'children' | 'icon' | 'onClick' | 'danger' | 'disabled' | 'loading' | 'aria-label'>;
+  buttonProps?: Omit<DSGhostButtonProps, 'children' | 'icon' | 'onClick' | 'intent' | 'disabled' | 'aria-label'>;
 }
 
 export interface PaperModalProps {
@@ -102,6 +101,8 @@ const measureWithShellHeightUnlocked = <T,>(shell: HTMLElement, body: HTMLElemen
   const previousMeasuredHeight = shell.style.getPropertyValue('--paper-modal-measured-height');
   const previousTransition = shell.style.transition;
   const previousBodyOverflow = body.style.overflow;
+  const previousScrollTop = body.scrollTop;
+  const previousScrollLeft = body.scrollLeft;
 
   shell.style.transition = 'none';
   shell.style.height = 'auto';
@@ -119,6 +120,8 @@ const measureWithShellHeightUnlocked = <T,>(shell: HTMLElement, body: HTMLElemen
     }
     shell.style.transition = previousTransition;
     body.style.overflow = previousBodyOverflow;
+    body.scrollTop = previousScrollTop;
+    body.scrollLeft = previousScrollLeft;
   }
 };
 
@@ -127,15 +130,16 @@ const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
 
 const renderHeaderAction = (action: PaperModalAction) => {
   const button = (
-    <Button
+    <DSGhostButton
       key={action.key}
+      size="md"
+      shape="rounded"
+      iconOnly
+      intent={action.danger ? 'danger' : 'solid'}
       {...action.buttonProps}
-      type="text"
-      shape="circle"
-      icon={action.icon}
-      danger={action.danger}
-      disabled={action.disabled}
-      loading={action.loading}
+      icon={action.loading ? <FigmaIcon name="loader" size={14} spin /> : action.icon}
+      disabled={action.disabled || action.loading}
+      aria-busy={action.loading || undefined}
       onClick={action.onClick}
       aria-label={action.ariaLabel || action.label}
       className={mergeClassNames(
@@ -432,7 +436,6 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     };
     const observeBodyContents = () => {
       observeElement(headerRef.current);
-      observeElement(bodyRef.current);
       observeElement(footerRef.current);
       bodyRef.current?.childNodes.forEach((node) => {
         if (node instanceof Element) {
@@ -447,8 +450,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
     observeBodyContents();
     if (bodyRef.current) {
-      mutationObserver.observe(bodyRef.current, { childList: true, subtree: true });
+      mutationObserver.observe(bodyRef.current, { childList: true });
     }
+    window.addEventListener('resize', scheduleMeasure);
     clearHeightTransitionReadyTimer();
     setIsHeightTransitionReady(false);
     heightTransitionReadyTimerRef.current = setTimeout(() => {
@@ -458,6 +462,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     scheduleMeasure();
 
     return () => {
+      window.removeEventListener('resize', scheduleMeasure);
       mutationObserver.disconnect();
       observer.disconnect();
       clearMeasureFrame();
@@ -469,7 +474,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     if (!isPresented || isClosing || typeof window === 'undefined') return;
 
     measureShellHeight();
-  });
+  }, [isPresented, isClosing, open, measureShellHeight]);
 
   useEffect(() => {
     if (open) return undefined;
@@ -547,9 +552,10 @@ export const PaperModal: React.FC<PaperModalProps> = ({
               placement="bottom"
               classNames={{ root: paperFloatingPanelClassNames.tooltip }}
             >
-              <Button
-                type="text"
-                shape="circle"
+              <DSGhostButton
+                size="md"
+                shape="rounded"
+                iconOnly
                 icon={<FigmaIcon name="close" size={14} />}
                 onClick={requestClose}
                 aria-label={closeLabel}

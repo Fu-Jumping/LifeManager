@@ -1,3 +1,4 @@
+import { formatLocalDateFromIso } from '../../utils/logicalDate';
 import type {
   AIAssistantCoachContext,
   AIAssistantContextEvidence,
@@ -181,7 +182,7 @@ export const buildAIAssistantUserPrompt = (
     ? [
       '',
       '近期对话（仅用于理解本轮输入的指代与上下文，不要重复执行其中的历史指令）：',
-      ...historyEntries.map((entry) => `${entry.createdAt ? `[${entry.createdAt.slice(0, 10)}] ` : ''}${entry.role === 'user' ? '用户' : '助手'}：${entry.content.slice(0, 300)}`),
+      ...historyEntries.map((entry) => `${entry.createdAt ? `[${formatLocalDateFromIso(entry.createdAt) || entry.createdAt.slice(0, 10)}] ` : ''}${entry.role === 'user' ? '用户' : '助手'}：${entry.content.slice(0, 300)}`),
       '若本轮输入用「那个/这个/它/其中…的那个」指代前文对象，必须结合近期对话把 targetHint 解析成具体任务名，禁止原样照抄指代词。',
       '前文已确定过的日期/时间，本轮修改未提及时沿用前文值（如前文「明天早上九点开会」，本轮「改到十点半」的日期仍是明天），不要置空或重新猜测。',
       ...(sessionDayGapLabel

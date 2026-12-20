@@ -12,6 +12,11 @@ import type {
   SoftCommitmentFollowUpState,
   SoftCommitmentSummary,
 } from '../../../src/types/aiMemory';
+import {
+  formatLocalDateFromIso,
+  formatLogicalDate,
+  isValidCalendarDate,
+} from '../../../src/utils/logicalDate';
 import type {
   AgentMemoryRepository,
   MemoryItemWithProvenance,
@@ -75,38 +80,38 @@ const parseIsoMs = (value: string | null | undefined): number | null => {
   }
   const trimmed = value.trim();
   if (ISO_DATE_PATTERN.test(trimmed)) {
+    if (!isValidCalendarDate(trimmed)) {
+      return null;
+    }
     const [year, month, day] = trimmed.split('-').map(Number);
-    return Date.UTC(year, month - 1, day, 23, 59, 59, 999);
+    // AI-05：纯日期 validTo 按本地当天 23:59:59.999 解析，避免 UTC 偏移导致次日早上才过期。
+    return new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
   }
   const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const extractIsoDate = (value: string | null | undefined): string | null => {
+const extractIsoDate = (
+  value: string | null | undefined,
+  dayStartHour?: number,
+): string | null => {
   if (typeof value !== 'string') {
     return null;
   }
-  const candidate = value.trim().slice(0, 10);
-  if (!ISO_DATE_PATTERN.test(candidate)) {
+  const trimmed = value.trim();
+  if (!trimmed) {
     return null;
   }
-  const [year, month, day] = candidate.split('-').map(Number);
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year
-    && dt.getUTCMonth() === month - 1
-    && dt.getUTCDate() === day
-  )
-    ? candidate
-    : null;
+  const formatted = formatLocalDateFromIso(trimmed, dayStartHour);
+  return formatted || null;
 };
 
-const resolveTodayIsoDate = (nowIso?: string): string => {
-  const fromArg = extractIsoDate(nowIso);
+const resolveTodayIsoDate = (nowIso?: string, dayStartHour?: number): string => {
+  const fromArg = extractIsoDate(nowIso, dayStartHour);
   if (fromArg) {
     return fromArg;
   }
-  return new Date().toISOString().slice(0, 10);
+  return formatLogicalDate(undefined, dayStartHour);
 };
 
 const diffCalendarDays = (fromDate: string, toDate: string): number => {
@@ -228,24 +233,41 @@ const toEveningAdjustedMinutes = (clockTime: string): number | null => {
   return hour < 12 ? total + 24 * 60 : total;
 };
 
+const normalizeEveningHour = (hour: number, text: string): number => {
+  // AI-05：夜间/睡前语境下的 7..11 点转为 19..23 点，修复「晚上 11 点前睡觉」被算成次日上午 11 点。
+  const hasExplicitMorning = /(?:早上|早晨|清晨|上午|凌晨|半夜)/u.test(text);
+  const hasEveningContext = /(?:晚上?|夜间?|晚间?|睡前|傍晚|入睡|睡觉|早睡|躺下|放下手机)/u.test(text);
+  if (!hasExplicitMorning && hasEveningContext && hour >= 7 && hour <= 11) {
+    return hour + 12;
+  }
+  return hour;
+};
+
 const extractBedtimeTargetMinutes = (text: string): number | null => {
-  const colonMatch = text.match(/(\d{1,2}:\d{2})\s*(?:前|之前|以前)?\s*(?:入睡|睡觉|睡|躺下|放下手机)?/u);
+  const colonMatch = text.match(/(\d{1,2}):(\d{2})\s*(?:前|之前|以前)?\s*(?:入睡|睡觉|睡|躺下|放下手机)?/u);
   if (colonMatch) {
-    const minutes = toEveningAdjustedMinutes(colonMatch[1]);
-    if (minutes !== null) {
-      return minutes;
+    const rawHour = Number.parseInt(colonMatch[1], 10);
+    const rawMinute = Number.parseInt(colonMatch[2], 10);
+    if (rawHour >= 0 && rawHour <= 23 && rawMinute >= 0 && rawMinute <= 59) {
+      const hour = normalizeEveningHour(rawHour, text);
+      const normalizedClock = `${String(hour).padStart(2, '0')}:${String(rawMinute).padStart(2, '0')}`;
+      const minutes = toEveningAdjustedMinutes(normalizedClock);
+      if (minutes !== null) {
+        return minutes;
+      }
     }
   }
 
   const cnMatch = text.match(/(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:前|之前|以前)/u);
   if (cnMatch) {
-    const hour = Number.parseInt(cnMatch[1], 10);
+    const rawHour = Number.parseInt(cnMatch[1], 10);
     const minute = cnMatch[2] === '半'
       ? 30
       : cnMatch[2]
         ? Number.parseInt(cnMatch[2], 10)
         : 0;
-    if (hour >= 0 && hour <= 23) {
+    if (rawHour >= 0 && rawHour <= 23) {
+      const hour = normalizeEveningHour(rawHour, text);
       const normalizedClock = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
       return toEveningAdjustedMinutes(normalizedClock);
     }
@@ -568,7 +590,8 @@ export const listSoftCommitmentSummaries = (input: {
   nowIso?: string;
   includeLocalOnly?: boolean;
 }): SoftCommitmentSummary[] => {
-  const todayDate = resolveTodayIsoDate(input.nowIso);
+  const dayStartHour = input.dbData?.settings?.schedule?.dayStartHour;
+  const todayDate = resolveTodayIsoDate(input.nowIso, dayStartHour);
   const nowMs = parseIsoMs(input.nowIso) ?? Date.now();
 
   const candidates = input.memoryRepo.searchMemories({

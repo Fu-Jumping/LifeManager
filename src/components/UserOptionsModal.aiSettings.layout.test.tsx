@@ -82,21 +82,29 @@ describe('UserOptionsModal AI settings - 弹窗外壳与滚动分区布局', () 
     expect(screen.getByText('界面')).toBeInTheDocument();
   });
 
-  it('keeps side navigation clickable while all option sections stay in one scroll flow', async () => {
+  it('keeps side navigation clickable and supports vertical keyboard navigation', async () => {
     renderUserOptionsModal('profile');
 
     const shell = await screen.findByTestId('user-options-paper-shell');
+    const tablist = within(shell).getByRole('tablist', { name: '用户选项分区' });
     const aiTab = within(shell).getByRole('tab', { name: /AI 助手/ });
+    const profileTab = within(shell).getByRole('tab', { name: /基础设置/ });
     const scrollArea = screen.getByTestId('user-options-continuous-scroll');
 
+    expect(tablist).toHaveAttribute('aria-orientation', 'vertical');
     expect(aiTab).toHaveAttribute('aria-selected', 'false');
     fireEvent.click(aiTab);
 
     expect(aiTab).toHaveAttribute('aria-selected', 'true');
     expect(scrollArea.querySelector('[data-user-options-section="ai"]')).toBeInTheDocument();
+
+    fireEvent.keyDown(tablist, { key: 'Home' });
+    expect(profileTab).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(within(shell).getByRole('tab', { name: /显示设置/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('groups AI connection fields and validation controls into two greenhouse cards', async () => {
+  it('groups AI connection fields, validation controls, external agent panel, and web search into four paper cards', async () => {
     await renderAiSettingsModal();
 
     const shell = screen.getByTestId('user-options-paper-shell');
@@ -104,8 +112,12 @@ describe('UserOptionsModal AI settings - 弹窗外壳与滚动分区布局', () 
     const cards = Array.from(aiSection?.querySelectorAll('.user-options-paper__section-card') ?? []);
     const connectionCard = screen.getByText('接入信息').closest('.user-options-paper__section-card');
     const validationCard = screen.getByText('连接与权限').closest('.user-options-paper__section-card');
+    const externalAgentCard = screen.getByTestId('external-agent-status-panel');
+    const webSearchCard = screen.getByTestId('ai-web-search-settings');
 
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(4);
+    expect(cards[2]).toBe(externalAgentCard);
+    expect(cards[3]).toBe(webSearchCard);
     expect(connectionCard).toContainElement(screen.getByLabelText('AI Base URL'));
     expect(connectionCard).toContainElement(screen.getByLabelText('AI Model'));
     expect(connectionCard).toContainElement(screen.getByLabelText('API Key'));

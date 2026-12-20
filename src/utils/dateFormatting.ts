@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import type { AppSettings } from '../types';
+import { parseHourMinute } from './logicalDate';
 
 type DateInput = string | Date | dayjs.Dayjs;
 
@@ -15,17 +16,51 @@ export const formatIsoDateLocal = (date: Date): string => {
   return `${year}-${month}-${day}`;
 };
 
+export const formatClockTimeByHourCycle = (
+  date: dayjs.Dayjs | Date,
+  hourCycle: '12h' | '24h',
+  showSeconds = false,
+): string => {
+  const d = dayjs(date);
+  if (!d.isValid()) {
+    return '';
+  }
+
+  const hour = d.hour();
+  const minute = String(d.minute()).padStart(2, '0');
+  const secondsPart = showSeconds ? `:${String(d.second()).padStart(2, '0')}` : '';
+
+  if (hourCycle === '12h') {
+    const period = hour >= 12 ? 'PM' : 'AM';
+    const hour12 = hour % 12 === 0 ? 12 : hour % 12;
+    return `${String(hour12).padStart(2, '0')}:${minute}${secondsPart} ${period}`;
+  }
+
+  return `${String(hour).padStart(2, '0')}:${minute}${secondsPart}`;
+};
+
 export const formatTime = (timeStr: string, settings?: AppSettings): string => {
   if (!timeStr) return '';
 
-  const [h, m] = timeStr.split(':');
-  const date = dayjs().hour(parseInt(h)).minute(parseInt(m));
-
-  if (settings?.schedule?.timeFormat === '12h') {
-    return date.format('hh:mm A');
+  const parsed = parseHourMinute(timeStr, { allow24: true });
+  if (!parsed) {
+    return timeStr;
   }
 
-  return timeStr;
+  if (settings?.schedule?.timeFormat === '12h') {
+    if (parsed.hour === 24) {
+      return '次日 12:00 AM';
+    }
+    const period = parsed.hour >= 12 ? 'PM' : 'AM';
+    const hour12 = parsed.hour % 12 === 0 ? 12 : parsed.hour % 12;
+    return `${String(hour12).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')} ${period}`;
+  }
+
+  if (parsed.hour === 24) {
+    return '24:00';
+  }
+
+  return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`;
 };
 
 export const formatDate = (input: DateInput, settings?: AppSettings): string => {
@@ -75,6 +110,7 @@ export const formatMonthDay = (input: DateInput, settings?: AppSettings): string
   const separator = settings?.schedule?.dateSeparator || '-';
 
   if (format === 'YYYY年MM月DD日') return date.format('MM月DD日');
+  if (format === 'DD.MM.YYYY') return date.format(`DD${separator}MM`);
 
   return date.format(`MM${separator}DD`);
 };

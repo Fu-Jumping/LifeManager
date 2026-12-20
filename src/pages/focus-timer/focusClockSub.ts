@@ -1,4 +1,6 @@
 import dayjs from 'dayjs';
+import type { FocusClockHourCycle } from '../../types';
+import { formatClockTimeByHourCycle } from '../../utils/dateFormatting';
 import type { FocusTimerMode } from './types';
 
 /**
@@ -9,10 +11,10 @@ export const buildFocusIdleClockSub = (
   mode: FocusTimerMode,
   initialTimeSeconds: number,
   now: Date = new Date(),
+  clockHourCycle: FocusClockHourCycle = '24h',
 ): string => {
   if (mode === 'stopwatch') return '自由计时 · 不计入轮次';
   const finish = dayjs(now.getTime() + Math.max(0, initialTimeSeconds) * 1000);
-  const pad = (value: number): string => value.toString().padStart(2, '0');
-  const finishText = `${pad(finish.hour())}:${pad(finish.minute())}`;
+  const finishText = formatClockTimeByHourCycle(finish, clockHourCycle, false);
   return mode === 'pomodoro' ? `预计 ${finishText} 完成本轮` : `预计 ${finishText} 结束`;
 };

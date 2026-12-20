@@ -692,10 +692,15 @@ export const createAgentMemoryRepository = (
     'SELECT * FROM "profile_revision_proposals" WHERE id = ?',
   );
 
+  const normalizeUtcIso = (input: string): string => {
+    const ms = Date.parse(input);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : input;
+  };
+
   const proposeProfileRevision = (
     input: ProposeProfileRevisionInput,
   ): ProposeProfileRevisionResult => {
-    const nowIso = input.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(input.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): ProposeProfileRevisionResult => {
       const coolingRow = db
@@ -796,7 +801,7 @@ export const createAgentMemoryRepository = (
     decision: 'accepted' | 'rejected',
     options?: ResolveProfileProposalOptions,
   ): ResolveProfileProposalResult => {
-    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const nowIso = normalizeUtcIso(options?.nowIso ?? new Date().toISOString());
 
     const execute = db.transaction((): ResolveProfileProposalResult => {
       const existingRow = selectProposalByIdStmt.get(id) as RawProposalRow | undefined;

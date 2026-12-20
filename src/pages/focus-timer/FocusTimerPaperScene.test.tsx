@@ -318,6 +318,8 @@ describe('FocusTimer paper scene（原型 24090-24387 重建）', () => {
     expect(css).toContain('.focus-shell button,');
     expect(css).toContain('progress.focus-progress-ring');
     expect(css).toContain('clamp(220px, 31cqw, 312px)');
+    expect(css).toContain('.focus-canvas.has-photo-bg');
+    expect(css).not.toContain('.focus-log-paper-modal');
     expect(css).not.toContain('condensation');
   });
 
@@ -740,6 +742,85 @@ describe('FocusTimer paper scene（原型 24090-24387 重建）', () => {
     expect(onStartUnavailable).toHaveBeenCalledTimes(1);
     expect(controller.start).not.toHaveBeenCalled();
   });
+
+  it('resolves system sans-serif font, supports ring second-click toggle, keeps checkbox click from selecting row, and toggles dock mute aria-label', () => {
+    const actions = createTargetActions();
+    const targets = createTargetsResult(actions);
+    const controller = createController();
+    const media = createMedia({ isPlayingNoise: false });
+    const { rerender } = render(
+      <FocusTimerPaperScene
+        controller={controller}
+        media={media}
+        timeDisplay={createTimeDisplay({
+          fontFamily: "'Inter', 'Helvetica Neue', Arial, sans-serif",
+        })}
+        targets={targets}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
+        onManualEntry={vi.fn()}
+        onOpenRecord={vi.fn()}
+        onFullscreen={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        activeSettingsPanel="audio"
+      />,
+    );
+
+    expect(screen.getByTestId('focus-digits')).toHaveAttribute('data-font', 'sans');
+    expect(screen.getByTestId('focus-dock-audio')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('focus-dock-audio')).toHaveClass('is-active');
+    expect(screen.getByTestId('focus-mute-btn')).toHaveAttribute('aria-label', '开启背景音');
+
+    // Ring second-click toggle
+    const ring = screen.getByTestId('focus-ring-wrapper');
+    fireEvent.click(ring);
+    expect(screen.getByTestId('focus-timer-pop')).toHaveAttribute('data-open', 'true');
+    fireEvent.click(ring);
+    expect(screen.getByTestId('focus-timer-pop')).not.toHaveAttribute('data-open', 'true');
+
+    // Checkbox click stops propagation and does not select row
+    const row = screen.getByTestId('focus-target-task');
+    fireEvent.click(within(row).getByRole('checkbox', { name: '完成任务' }));
+    expect(actions.completeTask).toHaveBeenCalledTimes(1);
+    expect(controller.setSelection).not.toHaveBeenCalled();
+
+    // Keyboard select on row copy
+    fireEvent.keyDown(within(row).getByRole('button', { name: '选择写计划' }), { key: 'Enter' });
+    expect(controller.setSelection).toHaveBeenCalledWith({ type: 'task', taskId: 'task-1', label: '写计划' });
+
+    // Playing state flips mute aria-label
+    rerender(
+      <FocusTimerPaperScene
+        controller={controller}
+        media={createMedia({ isPlayingNoise: true })}
+        timeDisplay={createTimeDisplay()}
+        targets={targets}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
+        onManualEntry={vi.fn()}
+        onOpenRecord={vi.fn()}
+        onFullscreen={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-mute-btn')).toHaveAttribute('aria-label', '静音背景音');
+  });
 });
 
 describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承接全部入口）', () => {
@@ -850,6 +931,50 @@ describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承�
     expect(scene).toHaveClass('is-dark-surface');
     expect(scene).toHaveClass('has-photo-bg');
   });
+
+  it('handles Space, M, F, ArrowUp/ArrowDown, and Esc shortcuts in fullscreen mode', () => {
+    const controller = createController({
+      mode: 'custom',
+      customMinutes: 25,
+      selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+      canStart: true,
+    });
+    const media = createMedia({ noises: [{ id: 'n1', name: 'rain.mp3', path: '/rain.mp3', isCustom: true }] });
+    const onExitFullscreen = vi.fn();
+
+    render(
+      <FocusFullscreenScene
+        controller={controller}
+        media={media}
+        timeDisplay={createTimeDisplay({ fontFamily: "'Inter', 'Helvetica Neue', Arial, sans-serif" })}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={onExitFullscreen}
+      />,
+    );
+
+    expect(screen.getByTestId('focus-fullscreen-digits')).toHaveAttribute('data-font', 'sans');
+
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' });
+    expect(controller.start).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: 'm' });
+    expect(media.startNoise).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: 'ArrowUp' });
+    expect(controller.setCustomMinutes).toHaveBeenCalledWith(30);
+
+    fireEvent.keyDown(document, { key: 'f' });
+    expect(onExitFullscreen).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onExitFullscreen).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
@@ -913,6 +1038,8 @@ describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
 
     fireEvent.click(within(pomoSection).getByRole('button', { name: '自定义' }));
     expect(pomoStepper).not.toHaveAttribute('hidden');
+    expect(within(pomoSection).getByRole('button', { name: '自定义' })).toHaveClass('is-active');
+    expect(within(pomoSection).getByRole('button', { name: '25m' })).not.toHaveClass('is-active');
 
     fireEvent.click(within(pomoStepper).getByLabelText('增加五分钟'));
     expect(onPomodoroMinutesChange).toHaveBeenCalledWith(30);

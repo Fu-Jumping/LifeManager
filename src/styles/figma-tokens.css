@@ -154,6 +154,7 @@
   --lm-ds-warning-base: var(--lm-ds-warning-6);
   --lm-ds-warning-base-hover: var(--lm-ds-warning-5);
   --lm-ds-warning-base-active: var(--lm-ds-warning-7);
+  --lm-ds-warning-on-base: #120E08;
   --lm-ds-warning-bg: var(--lm-ds-warning-1);
   --lm-ds-warning-bg-hover: var(--lm-ds-warning-2);
   --lm-ds-warning-bg-active: var(--lm-ds-warning-3);
@@ -172,6 +173,7 @@
   --lm-ds-error-base: var(--lm-ds-error-6);
   --lm-ds-error-base-hover: var(--lm-ds-error-5);
   --lm-ds-error-base-active: var(--lm-ds-error-7);
+  --lm-ds-error-on-base: #FFFFFF;
   --lm-ds-error-base-disabled: var(--lm-ds-error-3);
   --lm-ds-error-bg: var(--lm-ds-error-1);
   --lm-ds-error-bg-hover: var(--lm-ds-error-2);
@@ -242,7 +244,8 @@
 }
 
 /* 深色暖炭模式（统一适配全部 6 套主题与全部 18 个组件） */
-html[data-color-mode='dark'] {
+html[data-color-mode='dark'],
+body[data-color-mode='dark'] {
   --lm-ds-bg-primary: var(--lm-paper-bg, #161513);
   --lm-ds-bg-secondary: var(--lm-paper-surface, #1E1C1A);
   --lm-ds-bg-tertiary: #252320;
@@ -251,7 +254,7 @@ html[data-color-mode='dark'] {
   --lm-ds-label-secondary: rgba(236, 234, 230, 0.73);
   --lm-ds-label-tertiary: rgba(236, 234, 230, 0.48);
   --lm-ds-label-quaternary: rgba(236, 234, 230, 0.29);
-  --lm-ds-label-on-base: var(--lm-paper-on-accent, #FFFFFF);
+  --lm-ds-label-on-base: #FFFFFF;
   --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.48);
 
   --lm-ds-fill-1: rgba(244, 240, 234, 0.06);
@@ -275,7 +278,7 @@ html[data-color-mode='dark'] {
 
   --lm-ds-theme-base: var(--lm-paper-accent);
   --lm-ds-theme-base-hover: var(--lm-paper-accent-hover);
-  --lm-ds-theme-base-active: var(--lm-paper-accent-strong);
+  --lm-ds-theme-base-active: color-mix(in srgb, var(--lm-paper-accent) 88%, #000000);
   --lm-ds-theme-base-disabled: color-mix(in srgb, var(--lm-paper-accent) 42%, transparent);
   --lm-ds-theme-bg: var(--lm-paper-accent-soft);
   --lm-ds-theme-bg-hover: color-mix(in srgb, var(--lm-paper-accent) 26%, transparent);
@@ -297,7 +300,8 @@ html[data-color-mode='dark'] {
 
   --lm-ds-warning-base: #D98D1A;
   --lm-ds-warning-base-hover: #E59C2A;
-  --lm-ds-warning-base-active: #F2BF66;
+  --lm-ds-warning-base-active: #C57D12;
+  --lm-ds-warning-on-base: #1A140C;
   --lm-ds-warning-bg: rgba(240, 167, 55, 0.15);
   --lm-ds-warning-bg-hover: rgba(240, 167, 55, 0.22);
   --lm-ds-warning-bg-active: rgba(240, 167, 55, 0.28);
@@ -308,7 +312,8 @@ html[data-color-mode='dark'] {
 
   --lm-ds-error-base: #D94E43;
   --lm-ds-error-base-hover: #E85E53;
-  --lm-ds-error-base-active: #F58B82;
+  --lm-ds-error-base-active: #B8372D;
+  --lm-ds-error-on-base: #FFFFFF;
   --lm-ds-error-base-disabled: rgba(240, 106, 96, 0.40);
   --lm-ds-error-bg: rgba(240, 106, 96, 0.14);
   --lm-ds-error-bg-hover: rgba(240, 106, 96, 0.22);

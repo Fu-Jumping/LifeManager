@@ -1,31 +1,11 @@
 import { memo, useMemo, useState } from 'react';
-import {
-  Archive,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Clock,
-  EyeOff,
-  Layers,
-  Loader2,
-  Lock,
-  Pencil,
-  Pin,
-  PinOff,
-  Plus,
-  RefreshCw,
-  Search,
-  Shield,
-  Sparkles,
-  Trash2,
-  Unlock,
-  X,
-} from 'lucide-react';
-import { DSButton, DSCheckbox, DSInput, DSTag, type DSTagColor } from '../design-system';
+import { DSButton, DSCheckbox, DSInput, DSTag, FigmaIcon, type DSTagColor } from '../design-system';
+import { PinIcon, PinOffIcon, ShieldIcon } from './aiWorkbenchIcons';
 import {
   formatProfileCategoryLabel,
   formatProfileFieldLabel,
 } from '../../shared/ai/userFacingCopy';
+import { formatLocalDateFromIso } from '../../utils/logicalDate';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryItemForgetRequest,
@@ -137,23 +117,11 @@ const MEMORY_FILTER_OPTIONS: ReadonlyArray<{ value: MemoryStatusFilter; label: s
   { value: 'archived', label: '已归档' },
 ];
 
-const SELECT_STYLE: React.CSSProperties = {
-  height: 26,
-  border: '1px solid var(--awb-border-strong)',
-  borderRadius: 'var(--awb-radius-btn)',
-  background: 'var(--awb-surface)',
-  color: 'var(--awb-text)',
-  fontSize: 12,
-  lineHeight: '18px',
-  padding: '0 8px',
-  fontFamily: 'inherit',
-  cursor: 'pointer',
-};
-
 const formatDisplayDate = (isoOrDate: string): string => {
   const trimmed = isoOrDate.trim();
-  if (trimmed.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
-    return trimmed.slice(0, 10);
+  const localDate = formatLocalDateFromIso(trimmed);
+  if (localDate) {
+    return localDate;
   }
   return trimmed;
 };
@@ -391,7 +359,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
           <DSTag
             color="yellow"
             size="md"
-            icon={<EyeOff size={12} aria-hidden="true" />}
+            icon={<FigmaIcon name="eye-off" size={12} />}
             data-testid="ai-memory-incognito-badge"
           >
             无痕模式
@@ -404,7 +372,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             size="sm"
             intent="solid"
             mode="outlined"
-            icon={<RefreshCw size={13} aria-hidden="true" />}
+            icon={<FigmaIcon name="refresh" size={13} />}
             disabled={controlsBusy}
             onClick={() => runAction('refresh', onRefresh)}
           >
@@ -417,7 +385,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             intent="themed"
             mode="outlined"
             loading={consolidating}
-            icon={<Sparkles size={13} aria-hidden="true" />}
+            icon={<FigmaIcon name="sparkle" size={13} />}
             disabled={controlsBusy}
             onClick={() => runAction('consolidate', onConsolidate)}
           >
@@ -436,7 +404,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         data-testid="ai-memory-incognito-banner"
         style={{ marginBottom: 0 }}
       >
-        <EyeOff size={15} strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+        <FigmaIcon name="eye-off" size={15} style={{ flexShrink: 0, marginTop: 2 }} />
         <div className="aiwb-candidate-alert__text">
           <span className="aiwb-candidate-alert__title">当前处于无痕对话模式</span>
           <div className="aiwb-candidate-alert__desc">本轮对话不会沉淀或修改你的长期记忆与个人画像。</div>
@@ -455,7 +423,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
           data-testid="ai-memory-loading"
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 20 }}
         >
-          <Loader2 size={15} className="lm-ds-icon--spin" aria-hidden="true" />
+          <FigmaIcon name="loader" size={15} spin />
           <span>正在加载个人画像与记忆...</span>
         </div>
       </div>
@@ -569,7 +537,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       size="sm"
                       intent="themed"
                       mode="primary"
-                      icon={<Check size={12} aria-hidden="true" />}
+                      icon={<FigmaIcon name="check" size={12} />}
                       disabled={controlsBusy || !onResolveProposal}
                       onClick={() => handleResolveProposal(proposal, 'accepted', 'accept')}
                     >
@@ -579,7 +547,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       size="sm"
                       intent="themed"
                       mode="outlined"
-                      icon={<Pencil size={12} aria-hidden="true" />}
+                      icon={<FigmaIcon name="edit" size={12} />}
                       disabled={controlsBusy || !onResolveProposal || !draftValue.trim()}
                       onClick={() => handleResolveProposal(proposal, 'accepted', 'edit')}
                     >
@@ -589,7 +557,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       size="sm"
                       intent="solid"
                       mode="secondary"
-                      icon={<Clock size={12} aria-hidden="true" />}
+                      icon={<FigmaIcon name="clock" size={12} />}
                       disabled={controlsBusy || !onResolveProposal}
                       onClick={() => handleResolveProposal(proposal, 'rejected', 'reject')}
                     >
@@ -617,7 +585,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               size="sm"
               intent="themed"
               mode="outlined"
-              icon={<Plus size={12} aria-hidden="true" />}
+              icon={<FigmaIcon name="plus" size={12} />}
               disabled={controlsBusy || !onUpsertProfile}
               data-testid="ai-profile-add-toggle"
               onClick={() => setIsAddFormOpen((open) => !open)}
@@ -646,7 +614,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 }}>
                 <select
                   aria-label="偏好分类"
-                  style={SELECT_STYLE}
+                  className="aiwb-select"
                   value={newProfileDraft.category}
                   disabled={controlsBusy}
                   onChange={(event) =>
@@ -661,7 +629,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                 </select>
                 <select
                   aria-label="隐私范围"
-                  style={SELECT_STYLE}
+                  className="aiwb-select"
                   value={newProfileDraft.privacyLevel}
                   disabled={controlsBusy}
                   onChange={(event) =>
@@ -721,7 +689,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     size="sm"
                     intent="themed"
                     mode="primary"
-                    icon={<Check size={12} aria-hidden="true" />}
+                    icon={<FigmaIcon name="check" size={12} />}
                     disabled={
                       controlsBusy
                       || !newProfileDraft.label.trim()
@@ -735,7 +703,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     size="sm"
                     intent="solid"
                     mode="secondary"
-                    icon={<X size={12} aria-hidden="true" />}
+                    icon={<FigmaIcon name="close" size={12} />}
                     disabled={controlsBusy}
                     onClick={() => {
                       setIsAddFormOpen(false);
@@ -825,7 +793,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         <select
                           aria-label={`隐私等级 ${field.label}`}
                           data-testid={`ai-profile-edit-privacy-${field.fieldKey}`}
-                          style={SELECT_STYLE}
+                          className="aiwb-select"
                           value={editingField.privacyLevel}
                           disabled={controlsBusy}
                           onChange={(event) =>
@@ -847,7 +815,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                             size="sm"
                             intent="themed"
                             mode="primary"
-                            icon={<Check size={12} aria-hidden="true" />}
+                            icon={<FigmaIcon name="check" size={12} />}
                             disabled={
                               controlsBusy || !onUpsertProfile || !editingField.valueText.trim()
                             }
@@ -859,7 +827,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                             size="sm"
                             intent="solid"
                             mode="secondary"
-                            icon={<X size={12} aria-hidden="true" />}
+                            icon={<FigmaIcon name="close" size={12} />}
                             disabled={controlsBusy}
                             onClick={() => setEditingField(null)}
                           >
@@ -895,9 +863,9 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           mode={isLocked ? 'secondary' : 'outlined'}
                           icon={
                             isLocked ? (
-                              <Unlock size={12} aria-hidden="true" />
+                              <FigmaIcon name="unlock" size={12} />
                             ) : (
-                              <Lock size={12} aria-hidden="true" />
+                              <FigmaIcon name="lock" size={12} />
                             )
                           }
                           disabled={controlsBusy || !onSetProfileLock}
@@ -916,7 +884,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           size="sm"
                           intent="solid"
                           mode="outlined"
-                          icon={<Pencil size={12} aria-hidden="true" />}
+                          icon={<FigmaIcon name="edit" size={12} />}
                           disabled={controlsBusy || !onUpsertProfile}
                           onClick={() =>
                             setEditingField({
@@ -1013,7 +981,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       size="sm"
                       intent="themed"
                       mode="secondary"
-                      icon={<CheckCircle2 size={12} aria-hidden="true" />}
+                      icon={<FigmaIcon name="check-circle" size={12} />}
                       disabled={controlsBusy || !onUpdateMemory}
                       onClick={() =>
                         runAction(`commitment:${commitment.memoryId}`, () =>
@@ -1058,7 +1026,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             allowClear
             aria-label="按标题、内容或标签筛选"
             placeholder="按标题、内容或标签筛选"
-            prefix={<Search size={13} aria-hidden="true" />}
+            prefix={<FigmaIcon name="search" size={13} />}
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             onClear={() => setSearchQuery('')}
@@ -1081,11 +1049,11 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                   aria-pressed={selected}
                   icon={
                     option.value === 'all' ? (
-                      <Layers size={12} aria-hidden="true" />
+                      <FigmaIcon name="memory-stack" size={12} />
                     ) : option.value === 'active' ? (
-                      <CheckCircle2 size={12} aria-hidden="true" />
+                      <FigmaIcon name="check-circle" size={12} />
                     ) : (
-                      <Archive size={12} aria-hidden="true" />
+                      <FigmaIcon name="inbox" size={12} />
                     )
                   }
                   onClick={() => setStatusFilter(option.value)}
@@ -1128,7 +1096,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                   >
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       {memory.pinned ? (
-                        <DSTag size="sm" color="purple" icon={<Pin size={10} aria-hidden="true" />}>
+                        <DSTag size="sm" color="purple" icon={<PinIcon size={12} />}>
                           已置顶
                         </DSTag>
                       ) : null}
@@ -1146,10 +1114,11 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           alignItems: 'center',
                           gap: 3,
                           fontSize: 12,
+                          fontVariantNumeric: 'tabular-nums',
                           color: 'var(--awb-text-faint)',
                         }}
                       >
-                        <Calendar size={11} aria-hidden="true" />
+                        <FigmaIcon name="calendar" size={12} />
                         <span>{formatDisplayDate(memory.validFrom)}</span>
                       </span>
                     </div>
@@ -1221,9 +1190,9 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         mode={memory.pinned ? 'secondary' : 'outlined'}
                         icon={
                           memory.pinned ? (
-                            <PinOff size={12} aria-hidden="true" />
+                            <PinOffIcon size={12} />
                           ) : (
-                            <Pin size={12} aria-hidden="true" />
+                            <PinIcon size={12} />
                           )
                         }
                         disabled={controlsBusy || !onUpdateMemory}
@@ -1240,11 +1209,11 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       </DSButton>
 
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <Shield size={12} aria-hidden="true" style={{ color: 'var(--awb-text-muted)' }} />
+                        <ShieldIcon size={12} style={{ color: 'var(--awb-text-muted)' }} />
                         <select
                           aria-label={`记忆隐私 ${memory.title}`}
                           data-testid={`ai-memory-privacy-${memory.id}`}
-                          style={SELECT_STYLE}
+                          className="aiwb-select"
                           value={memory.privacyLevel}
                           disabled={controlsBusy || !onUpdateMemory}
                           onChange={(event) => {
@@ -1271,7 +1240,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         size="sm"
                         intent="danger"
                         mode="outlined"
-                        icon={<Trash2 size={12} aria-hidden="true" />}
+                        icon={<FigmaIcon name="trash" size={12} />}
                         disabled={controlsBusy || !onForgetMemory}
                         onClick={() => setConfirmingForgetId(memory.id)}
                       >
@@ -1297,7 +1266,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         size="sm"
                         intent="danger"
                         mode="primary"
-                        icon={<Trash2 size={12} aria-hidden="true" />}
+                        icon={<FigmaIcon name="trash" size={12} />}
                         disabled={controlsBusy || !onForgetMemory}
                         onClick={() => {
                           setConfirmingForgetId(null);
@@ -1312,7 +1281,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         size="sm"
                         intent="solid"
                         mode="secondary"
-                        icon={<X size={12} aria-hidden="true" />}
+                        icon={<FigmaIcon name="close" size={12} />}
                         disabled={controlsBusy}
                         onClick={() => setConfirmingForgetId(null)}
                       >

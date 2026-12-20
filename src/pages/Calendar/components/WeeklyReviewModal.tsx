@@ -62,7 +62,12 @@ interface SavedNextWeekTaskDraft {
 
 const buildNextWeekTaskDraft = (tasks: Task[]): string =>
     tasks
-        .map((task) => `- [${dayjs(task.planDate || task.startDate).format('MM-DD')}] ${task.title}`)
+        .map((task) => {
+            const taskDate = task.startDate || task.planDate;
+            const parsed = taskDate ? dayjs(taskDate) : dayjs(NaN);
+            const label = parsed.isValid() ? parsed.format('MM-DD') : '待定';
+            return `- [${label}] ${task.title}`;
+        })
         .join('\n');
 
 const parseNextWeekPlanNotes = (value?: string): string => {
@@ -168,10 +173,15 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const realCurrentWeekRange = getWeekRange(logicalToday, resolvedStartOfWeek);
     const realCurrentWeekStart = realCurrentWeekRange.start;
     const realCurrentWeekEnd = realCurrentWeekRange.end;
-    const isReadOnly = currentViewStart.isBefore(startDate, 'day');
+    const isReadOnly = currentViewStart.isBefore(
+        startDate.isBefore(realCurrentWeekStart, 'day') ? startDate : realCurrentWeekStart,
+        'day',
+    );
     const isCurrentWeek = currentViewStart.isSame(realCurrentWeekStart, 'day');
     const isEndOfWeek = logicalToday.isSame(realCurrentWeekEnd, 'day');
-    const isAtOrAfterCurrentWeek = !currentViewStart.isBefore(realCurrentWeekStart, 'day');
+    const canNavigateForward =
+        currentViewStart.isBefore(realCurrentWeekStart, 'day')
+        || currentViewStart.isBefore(startDate, 'day');
     const weeklyProjects = useMemo(
         () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr) : []),
         [data, endStr, startStr],
@@ -376,10 +386,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             startDate: nextWeekStart.format('YYYY-MM-DD'),
             endDate: nextWeekEnd.format('YYYY-MM-DD'),
         }).filter((task) => !task.deletedAt).sort((a, b) => {
-            const dateA = a.planDate || a.startDate || '';
-            const dateB = b.planDate || b.startDate || '';
+            const dateA = a.startDate || a.planDate || '';
+            const dateB = b.startDate || b.planDate || '';
             if (dateA !== dateB) return dateA.localeCompare(dateB);
-            return a.status === 'completed' ? 1 : -1;
+            const completedA = a.status === 'completed' ? 1 : 0;
+            const completedB = b.status === 'completed' ? 1 : 0;
+            return completedA - completedB;
         });
     }, [data, nextWeekEnd, nextWeekStart]);
 
@@ -714,7 +726,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             closeLabel="关闭弹窗"
             destroyOnHidden
             title={(
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                     <DSGhostButton
                         size="sm"
                         iconOnly
@@ -732,7 +744,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         icon="chevron-right"
                         aria-label="查看下一周"
                         onClick={() => navigateWeek(currentViewStart.add(1, 'week'))}
-                        disabled={isAtOrAfterCurrentWeek}
+                        disabled={!canNavigateForward}
                     />
                 </div>
             )}
@@ -790,7 +802,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 label: '下周计划',
                                 children: (
                                     <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                                        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                                             <Text style={{ color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
                                                 下周 ({nextWeekStart.format('MM.DD')} - {nextWeekEnd.format('MM.DD')}) 的待办事项。
                                             </Text>
@@ -863,15 +875,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     />
                                                                 </div>
                                                                 <div style={{ flex: 1, minWidth: 0 }}>
-                                                                    <Text
-                                                                        delete={item.status === 'completed'}
-                                                                        style={{ cursor: 'pointer' }}
+                                                                    <button
+                                                                        type="button"
+                                                                        className={`calendar-paper-review-task-btn${item.status === 'completed' ? ' is-completed' : ''}`}
                                                                         onClick={() => setViewingTask(item)}
                                                                     >
                                                                         {item.title}
-                                                                    </Text>
+                                                                    </button>
                                                                     <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)' }}>
-                                                                        {item.planDate || item.startDate} ({dayjs(item.planDate || item.startDate).format('dddd')})
+                                                                        {(() => {
+                                                                            const displayDate = item.startDate || item.planDate;
+                                                                            if (!displayDate) return '未排期';
+                                                                            const parsed = dayjs(displayDate);
+                                                                            return parsed.isValid() ? `${displayDate} (${parsed.format('dddd')})` : displayDate;
+                                                                        })()}
                                                                     </div>
                                                                 </div>
                                                             </div>
@@ -888,6 +905,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                 />
                                                                 <Popconfirm
                                                                     title="确定删除吗？"
+                                                                    okText="删除"
+                                                                    cancelText="取消"
+                                                                    okButtonProps={{ danger: true }}
                                                                     onConfirm={() => handleTaskDelete(item.id)}
                                                                     classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
                                                                 >
@@ -1120,6 +1140,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         <ProgressTaskInfoModal
                             open={!!viewingTask}
                             task={viewingTask}
+                            todayDate={logicalToday.format('YYYY-MM-DD')}
                             onClose={() => setViewingTask(null)}
                             onEdit={(t) => {
                                 setViewingTask(null);
@@ -1136,6 +1157,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         <TaskInfoModal
                             open={!!viewingTask}
                             task={viewingTask}
+                            todayDate={logicalToday.format('YYYY-MM-DD')}
                             onClose={() => setViewingTask(null)}
                             onEdit={(t) => {
                                 setViewingTask(null);

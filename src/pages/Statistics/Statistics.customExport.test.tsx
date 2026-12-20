@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Statistics from './index';
 
-const { runExportWithDefaultPathMock, captureElementToPngDataUrlMock } = vi.hoisted(() => ({
+const { runExportWithDefaultPathMock, captureElementToPngDataUrlMock, capturedWeeklyProps } = vi.hoisted(() => ({
   runExportWithDefaultPathMock: vi.fn(async () => undefined),
   captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
+  capturedWeeklyProps: [] as Record<string, any>[],
 }));
 
 vi.mock('../../utils/defaultExportPathFlow', () => ({
@@ -40,7 +41,10 @@ vi.mock('../../components/DailySummaryExport', () => ({
 }));
 
 vi.mock('../../components/WeeklySummaryExport', () => ({
-  default: () => <div data-testid="weekly-summary-export">本周总结</div>,
+  default: (props: Record<string, any>) => {
+    capturedWeeklyProps.push(props);
+    return <div data-testid="weekly-summary-export">本周总结</div>;
+  },
 }));
 
 vi.mock('../../components/MonthlySummaryExport', () => ({
@@ -99,6 +103,8 @@ Object.defineProperty(window, 'matchMedia', {
 describe('Statistics custom export', () => {
   beforeEach(() => {
     runExportWithDefaultPathMock.mockClear();
+    captureElementToPngDataUrlMock.mockClear();
+    capturedWeeklyProps.length = 0;
 
     const db: any = {
       tasks: [],
@@ -192,5 +198,52 @@ describe('Statistics custom export', () => {
     await waitFor(() => {
       expect(document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)')).toBeInTheDocument();
     });
+  });
+
+  it('passes matching weeklyReviews content and nextWeekPlan to WeeklySummaryExport', async () => {
+    const RealDate = Date;
+    const fixed = new RealDate('2026-04-12T12:00:00');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixed);
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.weeklyReviews = [
+        {
+          id: 'wr-1',
+          startDate: '2026-04-06',
+          endDate: '2026-04-12',
+          content: '本周深度复盘内容',
+          nextWeekPlan: '下周核心计划',
+          createdAt: '',
+          updatedAt: '',
+        },
+      ];
+
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(capturedWeeklyProps.at(-1)).toEqual(
+          expect.objectContaining({
+            reviewContent: '本周深度复盘内容',
+            nextWeekPlan: '下周核心计划',
+          }),
+        );
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

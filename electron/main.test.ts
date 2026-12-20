@@ -1,9 +1,18 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const browserWindowInstances: BrowserWindowMock[] = [];
-let capturedSecondInstanceHandler: (() => void) | null = null;
+let capturedSecondInstanceHandler: ((commandLine?: string[], workingDirectory?: string) => void) | null = null;
 let capturedTrayRestoreMainWindow: (() => void) | null = null;
+let capturedTrayGetCloseAction: (() => unknown) | null = null;
+let capturedTraySaveCloseAction: ((action: 'hide' | 'quit') => Promise<void> | void) | null = null;
+let currentUserDataDir = '';
+let capturedDbWriteGuard: ((channel: string) => void) | null = null;
+let capturedNotesWriteGuard: ((channel: string) => void) | null = null;
+let capturedJournalWriteGuard: ((channel: string) => void) | null = null;
 
 const trayManagerInstance = {
   attachWindow: vi.fn(),
@@ -13,15 +22,25 @@ const trayManagerInstance = {
   }),
   markQuitting: vi.fn(),
   cancelQuit: vi.fn(),
+  setExternalAgentNotice: vi.fn(),
   dispose: vi.fn(),
 };
 
-const createTrayManagerMock = vi.fn((options: { restoreMainWindow?: () => void }) => {
+const createTrayManagerMock = vi.fn((options: {
+  restoreMainWindow?: () => void;
+  getCloseAction?: () => unknown;
+  saveCloseAction?: (action: 'hide' | 'quit') => Promise<void> | void;
+}) => {
   capturedTrayRestoreMainWindow = options.restoreMainWindow ?? null;
+  capturedTrayGetCloseAction = options.getCloseAction ?? null;
+  capturedTraySaveCloseAction = options.saveCloseAction ?? null;
   return trayManagerInstance;
 });
-const registerSingleInstanceGuardMock = vi.fn((_app: unknown, restoreMainWindow: () => void) => {
-  capturedSecondInstanceHandler = restoreMainWindow;
+const registerSingleInstanceGuardMock = vi.fn((
+  _app: unknown,
+  onSecondInstance: (commandLine?: string[], workingDirectory?: string) => void,
+) => {
+  capturedSecondInstanceHandler = onSecondInstance;
   return true;
 });
 
@@ -29,11 +48,12 @@ const appMock = {
   whenReady: vi.fn(() => Promise.resolve()),
   on: vi.fn(),
   quit: vi.fn(),
+  setPath: vi.fn(),
   setAppUserModelId: vi.fn(),
   requestSingleInstanceLock: vi.fn(() => true),
   getPath: vi.fn((name: string) => {
-    if (name === 'userData') return 'C:\\UserData';
-    return 'C:\\Documents';
+    if (name === 'userData') return currentUserDataDir || 'C:\\UserData';
+    return currentUserDataDir ? path.join(currentUserDataDir, 'Documents') : 'C:\\Documents';
   }),
   getVersion: vi.fn(() => '2.3.0'),
   isPackaged: false,
@@ -156,6 +176,12 @@ class BrowserWindowMock {
   }
 }
 
+const powerMonitorMock = {
+  on: vi.fn(),
+  off: vi.fn(),
+  removeListener: vi.fn(),
+};
+
 vi.mock('electron', () => {
   const electronMock = {
     app: appMock,
@@ -168,6 +194,7 @@ vi.mock('electron', () => {
     },
     dialog: dialogMock,
     screen: screenMock,
+    powerMonitor: powerMonitorMock,
   };
 
   return {
@@ -236,40 +263,99 @@ vi.mock('./ai/providerValidation', () => ({
 
 vi.mock('./ai/agentIpc', () => ({
   setupAIAgent: setupAIAgentMock,
+  setExternalWriteLeaseGuard: vi.fn(),
 }));
 
 vi.mock('./ai/memoryIpc', () => ({
   setupAIMemory: setupAIMemoryMock,
+  setExternalWriteLeaseGuard: vi.fn(),
 }));
 
+const createDefaultMainDbData = () => ({
+  tasks: [] as unknown[],
+  habits: [] as unknown[],
+  habitRecords: [] as unknown[],
+  focusLogs: [] as unknown[],
+  progressRecords: [] as unknown[],
+  countdowns: [] as unknown[],
+  journals: {} as Record<string, unknown>,
+  dailyStats: [] as unknown[],
+  courses: [] as unknown[],
+  courseExceptions: [] as unknown[],
+  semesters: [] as unknown[],
+  weeklyReviews: [] as unknown[],
+  sleepRecords: [] as unknown[],
+  dietRecords: [] as unknown[],
+  waterRecords: [] as unknown[],
+  aiChatSessions: [] as unknown[],
+  aiChatMessages: [] as unknown[],
+  aiActionProposals: [] as unknown[],
+  aiActionExecutions: [] as unknown[],
+  aiAssistantProfiles: [] as unknown[],
+  aiExternalToolConfigs: [] as unknown[],
+  reflectionLetters: [] as unknown[],
+  settings: {
+    general: {},
+    interface: {},
+    diet: { dailyWaterGoal: 2000 },
+    schedule: { dayStartHour: 0 },
+  },
+});
+
+const defaultMainDb = {
+  data: createDefaultMainDbData(),
+  write: vi.fn(async () => {}),
+};
+
+const broadcastAllDBCollectionsMock = vi.fn();
+const broadcastDBUpdatedMock = vi.fn();
+const mutateMainDBMock = vi.fn(async <T>(
+  mutator: (draft: typeof defaultMainDb.data) => { changedKeys: Array<keyof typeof defaultMainDb.data>; result: T },
+): Promise<T> => {
+  const draft = structuredClone(defaultMainDb.data);
+  const { result } = mutator(draft);
+  defaultMainDb.data = draft;
+  await defaultMainDb.write();
+  return result;
+});
+
 vi.mock('./db', () => ({
-  getMainDB: vi.fn(() => ({
-    data: {
-      journals: {},
-      settings: {
-        general: {},
-        interface: {},
-      },
-    },
-    write: vi.fn(async () => {}),
-  })),
+  getMainDB: vi.fn(() => defaultMainDb),
   getMainSqliteDatabase: vi.fn(() => null),
+  mutateMainDB: mutateMainDBMock,
+  broadcastDBUpdated: broadcastDBUpdatedMock,
+  broadcastAllDBCollections: broadcastAllDBCollectionsMock,
+  setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
+    capturedDbWriteGuard = guard;
+  }),
   normalizeImportedDBSnapshot: vi.fn((raw: unknown) => raw),
-  replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => snapshot),
+  normalizeStoredDBSnapshot: vi.fn((raw: unknown) => raw),
+  replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => {
+    defaultMainDb.data = snapshot as typeof defaultMainDb.data;
+    return snapshot;
+  }),
   setupDB: vi.fn(async () => {}),
   swapMainSqliteFile: vi.fn(async () => {}),
   updateMainDBUiZoomFactor: vi.fn(async () => null),
 }));
 
 vi.mock('./journalLibrary', () => ({
-  getJournalRoot: vi.fn(() => 'C:\\Documents\\LifeManager\\Journals'),
+  getJournalRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Journals') : 'C:\\Documents\\LifeManager\\Journals')),
   reconcileJournalLibraryMirror: vi.fn(async () => ({ removedFiles: 0, writtenFiles: 0 })),
+  syncJournalMirror: vi.fn(async () => ''),
+  setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
+    capturedJournalWriteGuard = guard;
+  }),
   setupJournalLibraryHandlers: vi.fn(),
 }));
 
 vi.mock('./notes', () => ({
-  getNotesRoot: vi.fn(() => 'C:\\Documents\\LifeManager\\Notes'),
+  collectNotesForFts: vi.fn(async () => []),
+  getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\LifeManager\\Notes')),
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
+  setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
+    capturedNotesWriteGuard = guard;
+  }),
   setupNotesHandlers: vi.fn(),
 }));
 
@@ -289,9 +375,12 @@ vi.mock('./zoom', () => ({
   nextZoomFactor: vi.fn((_current: number) => 1.1),
 }));
 
+const tickDailySummaryReminderMock = vi.fn();
+
 vi.mock('./notifications', () => ({
   createNotificationManager: vi.fn(() => ({
     startDailySummaryScheduler: vi.fn(),
+    tickDailySummaryReminder: tickDailySummaryReminderMock,
     syncFocusReminderState: vi.fn(),
     syncFocusSessionSnapshot: vi.fn(),
     dispose: vi.fn(),
@@ -310,43 +399,47 @@ vi.mock('./singleInstance', () => ({
   registerSingleInstanceGuard: registerSingleInstanceGuardMock,
 }));
 
-vi.mock('../src/shared/startupTheme', () => ({
-  buildStartupThemeSnapshot: vi.fn(() => ({
-    backgroundColor: '#ffffff',
-  })),
-  buildStartupSnapshot: vi.fn((_value: unknown, showSplashScreen: boolean) => ({
-    backgroundColor: '#ffffff',
-    showSplashScreen,
-  })),
-  resolveStartupAppearance: vi.fn((
-    settingsLike?: {
-      general?: { theme?: string | null } | null;
-      interface?: { colorModePref?: string | null; themeAccent?: string | null } | null;
-    } | null,
-    _now?: Date,
-    systemPrefersDark = false,
-  ) => {
-    const colorModePref = settingsLike?.interface?.colorModePref
-      ?? (settingsLike?.general?.theme === 'dark'
+vi.mock('../src/shared/startupTheme', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/shared/startupTheme')>();
+  return {
+    ...actual,
+    buildStartupThemeSnapshot: vi.fn(() => ({
+      backgroundColor: '#ffffff',
+    })),
+    buildStartupSnapshot: vi.fn((_value: unknown, showSplashScreen: boolean) => ({
+      backgroundColor: '#ffffff',
+      showSplashScreen,
+    })),
+    resolveStartupAppearance: vi.fn((
+      settingsLike?: {
+        general?: { theme?: string | null } | null;
+        interface?: { colorModePref?: string | null; themeAccent?: string | null } | null;
+      } | null,
+      _now?: Date,
+      systemPrefersDark = false,
+    ) => {
+      const colorModePref = settingsLike?.interface?.colorModePref
+        ?? (settingsLike?.general?.theme === 'dark'
+          ? 'dark'
+          : (settingsLike?.general?.theme === 'system' ? 'system' : 'light'));
+      const colorMode = colorModePref === 'dark' || (colorModePref === 'system' && systemPrefersDark)
         ? 'dark'
-        : (settingsLike?.general?.theme === 'system' ? 'system' : 'light'));
-    const colorMode = colorModePref === 'dark' || (colorModePref === 'system' && systemPrefersDark)
-      ? 'dark'
-      : 'light';
-    const theme = settingsLike?.interface?.themeAccent || 'emerald';
-    return {
-      userTheme: theme,
-      theme,
-      backgroundColor: colorMode === 'dark' ? '#161513' : '#ffffff',
-      colorScheme: colorMode,
-      colorMode,
-      colorModePref,
-      themePref: 'manual',
-      themeTimeAuto: false,
-      themeAccent: theme,
-    };
-  }),
-}));
+        : 'light';
+      const theme = settingsLike?.interface?.themeAccent || 'emerald';
+      return {
+        userTheme: theme,
+        theme,
+        backgroundColor: colorMode === 'dark' ? '#161513' : '#ffffff',
+        colorScheme: colorMode,
+        colorMode,
+        colorModePref,
+        themePref: 'manual',
+        themeTimeAuto: false,
+        themeAccent: theme,
+      };
+    }),
+  };
+});
 
 vi.mock('./mediaAccess', () => ({
   addAuthorizedMediaRoots: vi.fn(() => []),
@@ -358,6 +451,7 @@ vi.mock('./mediaAccess', () => ({
   listMediaFilesRecursive: vi.fn(async () => []),
   isTrustedMediaSender: vi.fn(() => true),
   MEDIA_THUMBNAIL_FAILURE_TTL_MS: 1000,
+  parseHttpByteRange: vi.fn(() => null),
   readAuthorizedMediaRoots: vi.fn(() => []),
   resolveLifemanagerRequestPath: vi.fn(() => 'C:\\file.png'),
 }));
@@ -367,6 +461,8 @@ vi.mock('./saveImage', () => ({
   writeBase64ImageFile: vi.fn(),
 }));
 
+const originalArgv = [...process.argv];
+
 describe('main window bootstrap', () => {
   beforeEach(() => {
     browserWindowInstances.length = 0;
@@ -374,7 +470,36 @@ describe('main window bootstrap', () => {
     vi.resetModules();
     capturedSecondInstanceHandler = null;
     capturedTrayRestoreMainWindow = null;
+    capturedTrayGetCloseAction = null;
+    capturedTraySaveCloseAction = null;
+    capturedDbWriteGuard = null;
+    capturedNotesWriteGuard = null;
+    capturedJournalWriteGuard = null;
+    defaultMainDb.data = createDefaultMainDbData();
+    currentUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-main-test-'));
+    process.argv = [...originalArgv];
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173';
+  });
+
+  afterEach(async () => {
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
+      | ((event: unknown, options: { save: boolean }) => Promise<unknown>)
+      | undefined;
+    if (stopHandler) {
+      await stopHandler({}, { save: false }).catch(() => {});
+    }
+    const beforeQuitCalls = appMock.on.mock.calls.filter(([eventName]) => eventName === 'before-quit');
+    for (const [, listener] of beforeQuitCalls) {
+      if (typeof listener === 'function') {
+        (listener as (event: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    process.argv = [...originalArgv];
+    if (currentUserDataDir) {
+      fs.rmSync(currentUserDataDir, { recursive: true, force: true });
+      currentUserDataDir = '';
+    }
   });
 
   it('creates the main window with global minimum size constraints', async () => {
@@ -1191,5 +1316,507 @@ describe('main window bootstrap', () => {
       silent: true,
     });
     expect(updateZoomMock).toHaveBeenCalledWith(1.2);
+  });
+
+  it('skips GUI window creation in --headless-bridge mode and promotes cleanly on GUI second-instance launch', async () => {
+    process.argv = [...originalArgv, '--headless-bridge'];
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(browserWindowInstances).toHaveLength(0);
+    expect(createTrayManagerMock).not.toHaveBeenCalled();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+
+    const headlessDiscovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      mode: string;
+      port: number;
+      token: string;
+    };
+    expect(headlessDiscovery.mode).toBe('headless');
+    expect(headlessDiscovery.port).toBeGreaterThan(0);
+
+    // A second --headless-bridge invocation keeps headless mode
+    capturedSecondInstanceHandler?.(['LifeManager.exe', '--headless-bridge'], 'D:\\work');
+    await Promise.resolve();
+    expect(browserWindowInstances).toHaveLength(0);
+
+    // A normal GUI invocation promotes headless -> gui
+    capturedSecondInstanceHandler?.(['LifeManager.exe'], 'D:\\work');
+    await vi.waitFor(() => {
+      expect(browserWindowInstances).toHaveLength(1);
+    });
+
+    expect(createTrayManagerMock).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.attachWindow).toHaveBeenCalledWith(browserWindowInstances[0]);
+    const promotedDiscovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      mode: string;
+    };
+    expect(promotedDiscovery.mode).toBe('gui');
+  });
+
+  it('registers external-agent IPC handlers, enforces write lease guard on human writes, and broadcasts refresh on force abort', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ipcMainMock.handle.mock.calls.map(([channel]) => channel)).toEqual(expect.arrayContaining([
+      'external-agent:get-status',
+      'external-agent:get-lease-state',
+      'external-agent:force-abort-lease',
+      'external-agent:report-dirty-state',
+      'external-agent:approve-deferred-write',
+      'external-agent:generate-client-config',
+      'external-agent:list-audit-batches',
+      'external-agent:undo-batch',
+      'external-agent:update-client-policy',
+      'external-agent:flush-focus-tray',
+    ]));
+
+    expect(capturedDbWriteGuard).toBeTypeOf('function');
+    expect(capturedNotesWriteGuard).toBeTypeOf('function');
+    expect(capturedJournalWriteGuard).toBeTypeOf('function');
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const getStatusHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-status')?.[1] as
+      | (() => Promise<{ running: boolean; port: number | null }>)
+      | undefined;
+    const genConfigHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:generate-client-config')?.[1] as
+      | ((_e: unknown, opts: { clientId: string; transport?: string }) => { clientId: string; content: string })
+      | undefined;
+    const forceAbortHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:force-abort-lease')?.[1] as
+      | (() => Promise<{ ok: boolean; restored: boolean }>)
+      | undefined;
+
+    const status = await getStatusHandler?.();
+    expect(status?.running).toBe(true);
+    expect(status?.port).toBe(discovery.port);
+
+    const snippet = genConfigHandler?.({}, { clientId: 'codex', transport: 'http' });
+    expect(snippet?.clientId).toBe('codex');
+    expect(snippet?.content).toContain(String(discovery.port));
+
+    // Before lease, human edit guard passes
+    expect(() => capturedDbWriteGuard?.('db:update')).not.toThrow();
+
+    // Acquire write lease via bridge HTTP /v1/batch/begin
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'codex',
+      },
+      body: JSON.stringify({ summary: '测试协同写入' }),
+    });
+    const beginJson = (await beginRes.json()) as { ok: boolean; batchId: string };
+    expect(beginRes.status).toBe(200);
+    expect(beginJson.ok).toBe(true);
+
+    // Active write lease blocks human writes across db / notes / journalLibrary
+    expect(() => capturedDbWriteGuard?.('db:update')).toThrow(/观战模式/);
+    expect(() => capturedNotesWriteGuard?.('notes:write-file')).toThrow(/观战模式/);
+    expect(() => capturedJournalWriteGuard?.('journal-library:write-file')).toThrow(/观战模式/);
+    expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenCalledWith('AI 正在协同整理记录');
+    expect(browserWindowInstances[0]?.webContents.send).toHaveBeenCalledWith(
+      'external-agent:lease-changed',
+      expect.objectContaining({ mode: 'active_write_lease', batchId: beginJson.batchId }),
+    );
+
+    // Force abort restores snapshot, broadcasts full DB/Notes/Journal refresh, and unblocks human writes
+    broadcastAllDBCollectionsMock.mockClear();
+    browserWindowInstances[0]?.webContents.send.mockClear();
+    const abortRes = await forceAbortHandler?.();
+    expect(abortRes).toEqual(expect.objectContaining({ ok: true, restored: true }));
+    expect(() => capturedDbWriteGuard?.('db:update')).not.toThrow();
+    expect(broadcastAllDBCollectionsMock).toHaveBeenCalledWith(null);
+    expect(browserWindowInstances[0]?.webContents.send).toHaveBeenCalledWith('notes:changed');
+    expect(browserWindowInstances[0]?.webContents.send).toHaveBeenCalledWith('journal-library:changed');
+    expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenLastCalledWith(null);
+  });
+
+  it('defers focus completion into Pending Tray during active write lease and flushes upon commit', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
+      | ((_e: unknown, opts: unknown) => Promise<unknown>)
+      | undefined;
+    const getLeaseHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-lease-state')?.[1] as
+      | (() => { mode: string; deferredFocusCount: number })
+      | undefined;
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '阅读技术书' },
+      soundsEnabled: false,
+    });
+
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '整理今日任务' }),
+    });
+    const beginJson = (await beginRes.json()) as { ok: boolean; batchId: string };
+    expect(beginJson.ok).toBe(true);
+
+    mutateMainDBMock.mockClear();
+    await stopHandler?.({}, { save: true, completed: true });
+
+    // Buffered into Pending Tray instead of racing main DB
+    expect(mutateMainDBMock).not.toHaveBeenCalled();
+    expect(defaultMainDb.data.focusLogs).toHaveLength(0);
+    expect(getLeaseHandler?.()?.deferredFocusCount).toBe(1);
+    expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenCalledWith(
+      'AI 正在协同整理记录 · 专注完成已暂存待入库',
+    );
+
+    // Committing batch releases lease and automatically flushes Pending Tray
+    const commitRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ batchId: beginJson.batchId }),
+    });
+    expect(commitRes.status).toBe(200);
+
+    await vi.waitFor(() => {
+      expect(getLeaseHandler?.()?.mode).toBe('idle');
+      expect(getLeaseHandler?.()?.deferredFocusCount).toBe(0);
+    });
+    expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+    expect(defaultMainDb.data.dailyStats).toHaveLength(1);
+    expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenLastCalledWith(null);
+  });
+
+  it('stops the external bridge server and cleans bridge-discovery.json during before-quit', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
+
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(false);
+    });
+  });
+
+  it('triggers daily summary reminder check on powerMonitor resume and cleans up listener on before-quit (FOC-07)', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const resumeCall = powerMonitorMock.on.mock.calls.find(([eventName]) => eventName === 'resume');
+    expect(resumeCall).toBeTruthy();
+    const resumeHandler = resumeCall?.[1] as (() => void) | undefined;
+
+    resumeHandler?.();
+    expect(tickDailySummaryReminderMock).toHaveBeenCalledTimes(1);
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
+    expect(powerMonitorMock.off).toHaveBeenCalledWith('resume', resumeHandler);
+  });
+
+  it('reclaims active write lease and flushes deferred focus tray before quitting on before-quit', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
+      | ((_e: unknown, opts: unknown) => Promise<unknown>)
+      | undefined;
+    const getLeaseHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-lease-state')?.[1] as
+      | (() => { mode: string; deferredFocusCount: number })
+      | undefined;
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '退出前专注' },
+      soundsEnabled: false,
+    });
+
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '退出前活跃租约' }),
+    });
+    expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
+
+    await stopHandler?.({}, { save: true, completed: true });
+    expect(getLeaseHandler?.()?.deferredFocusCount).toBe(1);
+    expect(defaultMainDb.data.focusLogs).toHaveLength(0);
+
+    appMock.quit.mockClear();
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    const preventDefaultSpy = vi.fn();
+    beforeQuitListener?.({ preventDefault: preventDefaultSpy });
+
+    expect(preventDefaultSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+    expect(getLeaseHandler?.()?.mode).toBe('idle');
+  });
+
+  it('does not quit on window-all-closed when running in headless bridge mode', async () => {
+    const originalArgv = process.argv;
+    process.argv = [...originalArgv, '--headless-bridge'];
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+      await vi.waitFor(() => {
+        expect(fs.existsSync(discoveryPath)).toBe(true);
+      });
+
+      appMock.quit.mockClear();
+      const allClosedListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'window-all-closed')?.[1] as
+        | (() => void)
+        | undefined;
+      allClosedListener?.();
+      expect(appMock.quit).not.toHaveBeenCalled();
+
+      const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+      beforeQuitListener?.({ preventDefault: vi.fn() });
+    } finally {
+      process.argv = originalArgv;
+    }
+  });
+
+  it('blocks backup export/restore IPC channels while an external write lease is active (K-2)', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '备份拦截测试租约' }),
+    });
+    expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
+
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((_e: unknown, opts?: unknown) => Promise<unknown>)
+      | undefined;
+    const exportJsonHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-json')?.[1] as
+      | ((_e: unknown, opts?: unknown) => Promise<unknown>)
+      | undefined;
+    const restorePkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:restore-package')?.[1] as
+      | ((_e: unknown, payload: { filePath: string }) => Promise<unknown>)
+      | undefined;
+
+    dialogMock.showSaveDialog.mockClear();
+    await expect(exportPkgHandler?.({}, {})).rejects.toThrow(/只读观战模式/);
+    await expect(exportJsonHandler?.({}, {})).rejects.toThrow(/只读观战模式/);
+    await expect(restorePkgHandler?.({}, { filePath: path.join(currentUserDataDir, 'fake.zip') })).rejects.toThrow(/只读观战模式/);
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
+  });
+
+  it('safely falls back to ask when settings.interface is missing in tray getCloseAction', async () => {
+    const dbMod = await import('./db');
+    const getMainDbMock = vi.mocked(dbMod.getMainDB);
+    getMainDbMock.mockReturnValue({
+      data: { ...createDefaultMainDbData(), settings: undefined as unknown as ReturnType<typeof createDefaultMainDbData>['settings'] },
+      write: vi.fn(async () => {}),
+    } as never);
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(capturedTrayGetCloseAction).toBeTypeOf('function');
+      expect(capturedTrayGetCloseAction?.()).toBe('ask');
+    } finally {
+      getMainDbMock.mockImplementation(() => defaultMainDb);
+    }
+  });
+
+  it('persists tray closeAction through mutateMainDB while preserving sibling interface settings', async () => {
+    defaultMainDb.data.settings = {
+      ...defaultMainDb.data.settings,
+      interface: { themeAccent: 'soil', showSplashScreen: false } as never,
+    };
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    mutateMainDBMock.mockClear();
+    await capturedTraySaveCloseAction?.('hide');
+
+    expect(mutateMainDBMock).toHaveBeenCalledTimes(1);
+    expect((defaultMainDb.data.settings.interface as Record<string, unknown>).closeAction).toBe('hide');
+    expect((defaultMainDb.data.settings.interface as Record<string, unknown>).themeAccent).toBe('soil');
+    expect((defaultMainDb.data.settings.interface as Record<string, unknown>).showSplashScreen).toBe(false);
+  });
+
+  it('skips persisting tray closeAction without throwing while an external write lease is active', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '托盘关闭偏好避让测试' }),
+    });
+    expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
+
+    mutateMainDBMock.mockClear();
+    await expect(capturedTraySaveCloseAction?.('hide')).resolves.toBeUndefined();
+    expect(mutateMainDBMock).not.toHaveBeenCalled();
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
+  });
+
+  it('applies window zoom visually but skips DB write while an external write lease is active (N-4)', async () => {
+    const dbMod = await import('./db');
+    const updateZoomMock = vi.mocked(dbMod.updateMainDBUiZoomFactor);
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
+      },
+      body: JSON.stringify({ summary: '观战期缩放避让写库测试' }),
+    });
+    expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
+
+    const setZoomHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'app:set-zoom-factor')?.[1] as
+      | ((_e: unknown, factor: number) => Promise<number>)
+      | undefined;
+    expect(setZoomHandler).toBeTypeOf('function');
+
+    updateZoomMock.mockClear();
+    const win = browserWindowInstances[0];
+    win.webContents.setZoomFactor.mockClear();
+    await setZoomHandler?.({}, 1.25);
+
+    expect(win.webContents.setZoomFactor).toHaveBeenCalled();
+    expect(updateZoomMock).not.toHaveBeenCalled();
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
   });
 });

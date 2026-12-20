@@ -714,6 +714,47 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
   return normalized;
 };
 
+/** 时长字段专用归一化（AI-10）：识别小时/h/hr 乘 60 并支持「1小时30分钟」「半小时」。 */
+const normalizeDurationMinutes = (value: unknown): number | undefined => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const compact = normalizeWideCharacters(normalized).replace(/,/g, '').replace(/\s+/gu, '');
+  if (/^半个?(?:小时|钟头)$/u.test(compact)) {
+    return 30;
+  }
+
+  const hourMinuteMatch = /^(\d+(?:\.\d+)?)(?:个小时|小时|钟头|hours?|hrs?|h)(?:(半)|(\d+(?:\.\d+)?)(?:分钟|分|minutes?|mins?|min)?)?$/iu.exec(compact);
+  if (hourMinuteMatch) {
+    const hours = Number.parseFloat(hourMinuteMatch[1]);
+    if (!Number.isFinite(hours) || hours < 0) {
+      return undefined;
+    }
+    const minutes = hourMinuteMatch[2]
+      ? 30
+      : (hourMinuteMatch[3] ? Number.parseFloat(hourMinuteMatch[3]) : 0);
+    if (!Number.isFinite(minutes) || minutes < 0) {
+      return undefined;
+    }
+    const total = Math.round((hours * 60 + minutes) * 100) / 100;
+    return total > 0 ? total : undefined;
+  }
+
+  const minuteMatch = /^(\d+(?:\.\d+)?)(?:minutes?|mins?|min|分钟|分)?$/iu.exec(compact);
+  if (!minuteMatch) {
+    return undefined;
+  }
+
+  const parsed = Number.parseFloat(minuteMatch[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
 const normalizePositiveInteger = (value: unknown): number | undefined => {
   const normalized = normalizePositiveNumber(value);
   if (normalized === undefined || !Number.isInteger(normalized)) {
@@ -1505,7 +1546,7 @@ const normalizeTask = (
 
   const description = normalizeOptionalString(value.description);
   const planDate = normalizeOptionalDateString(value.planDate);
-  const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
+  const estimatedMinutes = normalizeDurationMinutes(value.estimatedMinutes);
   const startTime = normalizeOptionalTimeString(value.startTime);
   const endTime = normalizeOptionalTimeString(value.endTime);
   const color = normalizeOptionalString(value.color);
@@ -1558,7 +1599,7 @@ const normalizeTaskUpdate = (value: unknown): AIAssistantTaskUpdateCandidate | n
   const title = normalizeOptionalString(value.title);
   const description = normalizeOptionalString(value.description);
   const planDate = normalizeOptionalDateString(value.planDate);
-  const estimatedMinutes = normalizePositiveNumber(value.estimatedMinutes);
+  const estimatedMinutes = normalizeDurationMinutes(value.estimatedMinutes);
   const startTime = normalizeOptionalTimeString(value.startTime);
   const endTime = normalizeOptionalTimeString(value.endTime);
   const color = normalizeOptionalString(value.color);
@@ -1780,8 +1821,8 @@ const normalizeFocusCandidate = (value: unknown): AIAssistantFocusCandidate | nu
   const startTime = normalizeOptionalTimeString(value.startTime);
   const endTime = normalizeOptionalTimeString(value.endTime);
   // 模型偶发把时长写成 durationMinutes（如「图书馆专注2小时」），别名到 duration。
-  const duration = normalizePositiveNumber(value.duration)
-    ?? normalizePositiveNumber(value.durationMinutes);
+  const duration = normalizeDurationMinutes(value.duration)
+    ?? normalizeDurationMinutes(value.durationMinutes);
   const tag = normalizeOptionalString(value.tag);
   const content = normalizeOptionalString(value.content);
   const taskTargetHint = normalizeOptionalString(value.taskTargetHint);

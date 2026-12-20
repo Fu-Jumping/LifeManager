@@ -323,4 +323,164 @@ describe('TaskEditModal project mode', () => {
     }, { timeout: 3000 });
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('rejects whitespace-only titles, disables regular status in project mode, and restricts recurring occurrences to single-day picker', async () => {
+    render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
+
+    const titleInput = screen.getByRole('textbox', { name: /任务名称/ });
+    fireEvent.change(titleInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    expect(await screen.findByText('请输入任务名称', {}, { timeout: 5000 })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-set-continuous-project' }));
+    const statusSelect = document.querySelector('.task-edit-paper-form__side .ant-select') as HTMLElement;
+    expect(statusSelect).toHaveClass('ant-select-disabled');
+
+    cleanup();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        task={{
+          id: 'rec-occ-1',
+          title: '单次日程',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          occurrenceMeta: {
+            taskId: 'rec-1',
+            occurrenceDate: '2026-05-07',
+            effectiveDate: '2026-05-07',
+            source: 'resolved-recurring-occurrence',
+          },
+          createdAt: '2026-05-07T08:00:00.000Z',
+          updatedAt: '2026-05-07T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '打开日期配置' })).not.toBeInTheDocument();
+  });
+
+  it('uses stackLevel=2 and updates current progress visibility when switching time unit to day in TaskDateConfigModal', async () => {
+    render(
+      <TaskDateConfigModal
+        open
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-05-01',
+          endDate: '2026-05-10',
+          progressConfig: { type: 'time', total: 60, unit: '分钟', currentCount: 0 },
+          projectMeta: { kind: 'stage', status: 'in_progress' },
+        }}
+        onCancel={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('.paper-modal--stack-top')).toBeInTheDocument();
+    expect(screen.queryByText('当前进度')).not.toBeInTheDocument();
+
+    const comboboxes = screen.getAllByRole('combobox');
+    fireEvent.mouseDown(comboboxes[1]);
+    const dayOption = await screen.findByText('天');
+    fireEvent.click(dayOption);
+
+    await waitFor(() => {
+      expect(screen.getByText('当前进度')).toBeInTheDocument();
+    });
+  });
+
+  it('preserves count+天 progressConfig when saving TaskDateConfigModal (TASK-08)', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-05-01',
+          progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 3 },
+          projectMeta: { kind: 'continuous', status: 'in_progress' },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    await screen.findByText('当前进度');
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].progressConfig).toEqual({
+      type: 'count',
+      total: 21,
+      unit: '天',
+      currentCount: 3,
+    });
+  });
+
+  it('uses logicalToday/dayStartHour for TaskDateConfigModal defaults and project status (TASK-10)', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-05-09"
+        dayStartHour={4}
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-05-10',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    await screen.findByText('当前进度');
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('not_started');
+  });
+
+  it('uses local/logical effectiveDate instead of UTC slice when saving project in TaskEditModal (TASK-03)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 2, 0, 0));
+    try {
+      render(
+        <TaskEditModal
+          visible
+          dayStartHour={4}
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+        />,
+      );
+
+      fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
+        target: { value: '凌晨新建任务' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+      await waitFor(() => {
+        expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('tasks', expect.any(Array));
+      });
+
+      const savedTask = (window as any).__test_db__.tasks[0];
+      expect(savedTask.startDate).toBe('2026-05-09');
+      expect(savedTask.planDate).toBe('2026-05-09');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

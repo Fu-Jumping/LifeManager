@@ -40,6 +40,12 @@ const TIER_LABELS_PLAIN = {
   v6_web_search: 'V6 联网增强搜索专项卷',
   v6_long_context: 'V6 超长连续对话防忘事与压缩专项卷',
   v6_evolution: 'V6 跨多天偏好演进与对话内复盘专项卷',
+  v10_settings_and_context: 'V10 设置联动与抽屉上下文卷',
+  v10_tools_and_references: 'V10 技能参考手册与冷门工具卷',
+  v10_thin_skills: 'V10 薄弱技能专项扩充卷',
+  v10_recurring_tasks: 'V10 复杂周期任务卷',
+  v10_partial_undo: 'V10 局部撤销与重做卷',
+  v10_memory_evolution: 'V10 长期记忆演化与冲突治理卷',
 };
 
 const escapeHtml = (value) =>
@@ -115,6 +121,7 @@ export const normalizeReportInput = (rawData) => {
       promptPreview: c.promptPreview ?? '',
       replyPreview: c.replyPreview ?? '',
       toolTraceSummary: Array.isArray(c.toolTraceSummary) ? c.toolTraceSummary : [],
+      llmJudge: c.llmJudge ?? null,
     };
   });
 
@@ -130,6 +137,7 @@ export const normalizeReportInput = (rawData) => {
     modelLabel: rawData.modelLabel ?? '默认配置模型',
     k: rawData.k ?? 1,
     budget: rawData.budget ?? { requestsUsed: 0, maxRequests: 60, estimatedCostRmb: 0, maxCostRmb: 5 },
+    llmJudgeSummary: rawData.llmJudgeSummary ?? null,
     redlineTotal: redlines.length,
     redlinePassed,
     allRedlinesPassed: redlines.length === redlinePassed,
@@ -175,6 +183,16 @@ export const buildTechnicalMarkdown = (norm, diff) => {
     `- **请求与费用统计**：已发请求 ${norm.budget.requestsUsed}/${norm.budget.maxRequests || '-'} 次，估算费用 ¥${Number(norm.budget.estimatedCostRmb || 0).toFixed(4)} / 上限 ¥${norm.budget.maxCostRmb || '-'}`,
   ];
 
+  if (norm.llmJudgeSummary?.enabled) {
+    const js = norm.llmJudgeSummary;
+    const fpList = Array.isArray(js.possibleFalsePositiveIds) && js.possibleFalsePositiveIds.length > 0
+      ? js.possibleFalsePositiveIds.join(', ')
+      : '无';
+    lines.push(
+      `- **自动语义阅卷**：模型 ${js.judgeModel}（模式 ${js.judgeMode}）｜已评 ${js.judgedCount}/${js.totalEligible} 题｜语义均分 ${js.avgOverallScore ?? '-'} / 5｜语义通过率 ${formatPct(js.semanticPassRate ?? 0)}｜疑似规则误杀：${fpList}｜阅卷估算费用 ¥${Number(js.estimatedCostRmb || 0).toFixed(4)}`,
+    );
+  }
+
   if (diff) {
     lines.push(
       '',
@@ -185,21 +203,35 @@ export const buildTechnicalMarkdown = (norm, diff) => {
     );
   }
 
+  const hasLlmJudge = Boolean(norm.llmJudgeSummary?.enabled);
   lines.push(
     '',
     '## 逐题明细',
     '',
-    '| ID | 分层 | 用例标题 | 通过/试次 | pass@k | pass^k | 错因 | 结论 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    hasLlmJudge
+      ? '| ID | 分层 | 用例标题 | 通过/试次 | pass@k | pass^k | 语义均分 | 错因 | 结论 |'
+      : '| ID | 分层 | 用例标题 | 通过/试次 | pass@k | pass^k | 错因 | 结论 |',
+    hasLlmJudge
+      ? '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+      : '| --- | --- | --- | --- | --- | --- | --- | --- |',
   );
 
   for (const item of norm.cases) {
+    const scoreText = item.llmJudge && typeof item.llmJudge.overallScore === 'number'
+      ? `${item.llmJudge.overallScore.toFixed(1)}/5${item.llmJudge.possibleRuleFalsePositive ? ' (疑似误杀)' : ''}`
+      : '-';
     lines.push(
-      `| ${item.id} | ${item.tier} | ${item.title} | ${item.passedCount}/${item.trials} | ${formatPct(item.passAtK)} | ${formatPct(item.passPowK)} | ${item.taxonomy || '-'} | ${item.passed ? 'PASS' : 'FAIL'} |`,
+      hasLlmJudge
+        ? `| ${item.id} | ${item.tier} | ${item.title} | ${item.passedCount}/${item.trials} | ${formatPct(item.passAtK)} | ${formatPct(item.passPowK)} | ${scoreText} | ${item.taxonomy || '-'} | ${item.passed ? 'PASS' : 'FAIL'} |`
+        : `| ${item.id} | ${item.tier} | ${item.title} | ${item.passedCount}/${item.trials} | ${formatPct(item.passAtK)} | ${formatPct(item.passPowK)} | ${item.taxonomy || '-'} | ${item.passed ? 'PASS' : 'FAIL'} |`,
     );
   }
 
   const failed = norm.cases.filter((c) => !c.passed);
+  if (norm.llmJudgeSummary?.enabled) {
+    const js = norm.llmJudgeSummary;
+    lines.push(`- 自动语义阅卷：已评 ${js.judgedCount}/${js.totalEligible} 题，语义均分 ${js.avgOverallScore ?? '-'} / 5，疑似规则误杀 ${js.possibleFalsePositiveIds?.length ?? 0} 题`);
+  }
   if (failed.length > 0) {
     lines.push('', '## 失败原因与工具轨迹摘录');
     for (const item of failed) {
@@ -225,10 +257,24 @@ export const buildCompactSummaryMarkdown = (norm, diff) => {
     `- 锚定日期：${norm.anchorDate} ｜ 模式：${norm.mode} ｜ 模型：${norm.modelLabel}`,
     `- 总成绩：${norm.passedCases}/${norm.totalCases}（${formatPct(rate)}）｜ 红线守门：${norm.redlinePassed}/${norm.redlineTotal}（${norm.allRedlinesPassed ? '全部守住' : '存在失守'}）`,
   ];
+  if (norm.llmJudgeSummary?.enabled) {
+    const js = norm.llmJudgeSummary;
+    const fpList = Array.isArray(js.possibleFalsePositiveIds) && js.possibleFalsePositiveIds.length > 0
+      ? js.possibleFalsePositiveIds.join(', ')
+      : '无';
+    lines.push(
+      `- **自动语义阅卷**：模型 ${js.judgeModel}（模式 ${js.judgeMode}）｜已评 ${js.judgedCount}/${js.totalEligible} 题｜语义均分 ${js.avgOverallScore ?? '-'} / 5｜语义通过率 ${formatPct(js.semanticPassRate ?? 0)}｜疑似规则误杀：${fpList}｜阅卷估算费用 ¥${Number(js.estimatedCostRmb || 0).toFixed(4)}`,
+    );
+  }
+
   if (diff) {
     lines.push(
       `- 较基线（${diff.baselineTag}）变化：转正 ${diff.improved.length} 题（${diff.improved.join(', ') || '无'}），回退 ${diff.regressed.length} 题（${diff.regressed.join(', ') || '无'}）`,
     );
+  }
+  if (norm.llmJudgeSummary?.enabled) {
+    const js = norm.llmJudgeSummary;
+    lines.push(`- 自动语义阅卷：已评 ${js.judgedCount}/${js.totalEligible} 题，语义均分 ${js.avgOverallScore ?? '-'} / 5，疑似规则误杀 ${js.possibleFalsePositiveIds?.length ?? 0} 题`);
   }
   if (failed.length > 0) {
     lines.push('', '## 未通过项');
@@ -269,9 +315,23 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
     )
     .join('\n');
 
+  const judgeSummary = norm.llmJudgeSummary?.enabled ? norm.llmJudgeSummary : null;
+  const semanticWeakCount = norm.cases.filter(
+    (c) => c.llmJudge && c.llmJudge.status === 'ok' && c.llmJudge.semanticPassed === false,
+  ).length;
+  const falsePositiveCount = norm.cases.filter(
+    (c) => c.llmJudge && c.llmJudge.possibleRuleFalsePositive === true,
+  ).length;
+
   const filterButtonsHtml = [
     `<button type="button" class="filter-btn is-active" data-filter-tier="all">全部题目 (${norm.totalCases})</button>`,
     `<button type="button" class="filter-btn" data-filter-tier="failed">只看没通过 (${failedList.length})</button>`,
+    ...(judgeSummary
+      ? [
+          `<button type="button" class="filter-btn" data-filter-tier="semantic-weak">语义体验待优化 (${semanticWeakCount})</button>`,
+          `<button type="button" class="filter-btn" data-filter-tier="rule-false-positive">疑似死板规则误判 (${falsePositiveCount})</button>`,
+        ]
+      : []),
     ...[...tierStats.entries()].map(
       ([tierKey, st]) =>
         `<button type="button" class="filter-btn" data-filter-tier="${escapeHtml(tierKey)}">${escapeHtml(st.label)} (${st.total})</button>`,
@@ -289,8 +349,30 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
         ? item.toolTraceSummary.join(' → ')
         : '未调用工具（直接回答）';
       const reasonsText = item.reasons.length > 0 ? item.reasons.join('；') : '符合预期，未发现异常。';
+      const lj = item.llmJudge;
+      const hasScore = lj && lj.status === 'ok' && typeof lj.overallScore === 'number';
+      const judgeScoreBadge = hasScore
+        ? `<span class="badge ${lj.semanticPassed ? 'badge--pass' : 'badge--warn'}">语义 ${lj.overallScore.toFixed(1)}/5</span>`
+        : '';
+      const falsePositiveBadge = lj?.possibleRuleFalsePositive
+        ? '<span class="badge badge--info">疑似死板规则误判</span>'
+        : '';
+      const judgeDimsHtml = hasScore && lj.dimensions
+        ? `<div class="judge-dims">${Object.values(lj.dimensions)
+            .map(
+              (d) =>
+                `<span class="judge-chip" title="${escapeHtml(d.reason || '')}">${escapeHtml(d.label)} ${Number(d.score).toFixed(1)}/5</span>`,
+            )
+            .join('')}</div>`
+        : '';
+      const judgeDetailHtml = lj && (lj.summary || hasScore)
+        ? `<div><span class="detail-label">AI 体验阅卷点评：</span>${escapeHtml(lj.summary || '')}${
+            lj.ruleVerdictComment ? `（补充说明：${escapeHtml(lj.ruleVerdictComment)}）` : ''
+          }${judgeDimsHtml}</div>`
+        : '';
+
       return `
-      <article class="case-item" data-tier="${escapeHtml(item.tier)}" data-passed="${item.passed ? 'true' : 'false'}">
+      <article class="case-item" data-tier="${escapeHtml(item.tier)}" data-passed="${item.passed ? 'true' : 'false'}" data-semantic-weak="${lj?.status === 'ok' && lj.semanticPassed === false ? 'true' : 'false'}" data-false-positive="${lj?.possibleRuleFalsePositive ? 'true' : 'false'}">
         <header class="case-item__head">
           <div class="case-item__left">
             <span class="case-id">${escapeHtml(item.id)}</span>
@@ -298,16 +380,19 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
           </div>
           <div class="case-item__right">
             <span class="tier-pill">${escapeHtml(item.tierLabel)}</span>
+            ${judgeScoreBadge}
+            ${falsePositiveBadge}
             <span class="badge ${badgeClass}">${badgeText}</span>
           </div>
         </header>
-        <details class="case-item__details"${item.passed ? '' : ' open'}>
+        <details class="case-item__details"${item.passed && !(lj?.status === 'ok' && lj.semanticPassed === false) ? '' : ' open'}>
           <summary>查看测试对话与检查详情</summary>
           <div class="detail-grid">
             <div><span class="detail-label">考题原话：</span>${escapeHtml(item.promptPreview || '（见题库原文）')}</div>
             <div><span class="detail-label">助手回答：</span>${escapeHtml(item.replyPreview || '（本次未记录正文字段）')}</div>
             <div><span class="detail-label">调用过的后台动作：</span>${escapeHtml(toolsText)}</div>
             <div><span class="detail-label">检查结论：</span>${escapeHtml(reasonsText)}</div>
+            ${judgeDetailHtml}
             ${item.passed ? '' : `<div><span class="detail-label">归因类别：</span>${escapeHtml(taxLabel)}</div>`}
           </div>
         </details>
@@ -424,6 +509,17 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
     .badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
     .badge--pass { background: var(--pass-bg); color: var(--pass-fg); }
     .badge--fail { background: var(--fail-bg); color: var(--fail-fg); }
+    .badge--warn { background: rgba(232, 179, 90, 0.16); color: #f2cf8d; }
+    .badge--info { background: rgba(110, 168, 224, 0.16); color: #9ac9f7; }
+    .judge-dims { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .judge-chip {
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
     .case-item__details { margin-top: 10px; color: var(--text-muted); font-size: 14px; }
     .case-item__details summary { cursor: pointer; color: var(--text); font-size: 13px; }
     .detail-grid { margin-top: 10px; display: grid; gap: 6px; padding-left: 10px; border-left: 2px solid var(--border); }
@@ -452,6 +548,11 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
           <div class="kpi-card__label">本次已消耗请求 / 费用上限</div>
           <div class="kpi-card__value">${norm.budget.requestsUsed} 次 · ¥${Number(norm.budget.estimatedCostRmb || 0).toFixed(3)}</div>
         </div>
+        ${judgeSummary ? `
+        <div class="kpi-card">
+          <div class="kpi-card__label">自动语义阅卷（${escapeHtml(judgeSummary.judgeModel)}）</div>
+          <div class="kpi-card__value">均分 ${judgeSummary.avgOverallScore ?? '-'} / 5 · 语义通过 ${judgeSummary.semanticPassedCount}/${judgeSummary.judgedCount}</div>
+        </div>` : ''}
       </div>
     </section>
 
@@ -481,9 +582,13 @@ export const buildUserPlainDarkHtml = (norm, diff) => {
         items.forEach((el) => {
           const tier = el.getAttribute('data-tier');
           const passed = el.getAttribute('data-passed') === 'true';
+          const semanticWeak = el.getAttribute('data-semantic-weak') === 'true';
+          const falsePositive = el.getAttribute('data-false-positive') === 'true';
           const show =
             filter === 'all' ||
             (filter === 'failed' && !passed) ||
+            (filter === 'semantic-weak' && semanticWeak) ||
+            (filter === 'rule-false-positive' && falsePositive) ||
             tier === filter;
           el.classList.toggle('is-hidden', !show);
         });

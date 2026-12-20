@@ -66,6 +66,7 @@ export interface TaskCommands {
   restoreDeletedTask: (taskId: string, nowIso?: string) => Promise<UpdateTaskResult>;
   permanentlyDeleteTask: (taskId: string) => Promise<DeleteTasksResult>;
   clearDeletedTasks: () => Promise<DeleteTasksResult>;
+  purgeExpiredDeletedTasks: (retentionDays?: number, now?: Date | string | number) => Promise<DeleteTasksResult>;
 }
 
 export const createTaskCommands = (
@@ -578,13 +579,9 @@ export const createTaskCommands = (
         }
 
         const isSingleDayTask = task.dateMode === undefined || task.dateMode === 'single';
-        const shouldClearStartDate =
-          planDate === undefined &&
-          isSingleDayTask &&
-          task.startDate !== undefined &&
-          task.startDate === task.planDate;
+        const shouldSyncStartDate = isSingleDayTask && task.startDate !== planDate;
 
-        const needsUpdate = task.planDate !== planDate || shouldClearStartDate;
+        const needsUpdate = task.planDate !== planDate || shouldSyncStartDate;
         if (!needsUpdate) {
           updatedTask = task;
           return task;
@@ -594,7 +591,7 @@ export const createTaskCommands = (
         updatedTask = {
           ...task,
           planDate,
-          ...(shouldClearStartDate ? { startDate: undefined } : {}),
+          ...(isSingleDayTask ? { startDate: planDate } : {}),
           updatedAt: nowIso,
         };
         return updatedTask;
@@ -687,6 +684,57 @@ export const createTaskCommands = (
     };
   });
 
+  const purgeExpiredDeletedTasks = (
+    retentionDays = 7,
+    now: Date | string | number = Date.now(),
+  ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+    const tasks = await taskRepo.readAll();
+    const safeDays =
+      typeof retentionDays === 'number' && Number.isFinite(retentionDays) && retentionDays >= 0
+        ? retentionDays
+        : 7;
+    const nowMs =
+      now instanceof Date
+        ? now.getTime()
+        : typeof now === 'number'
+          ? now
+          : Date.parse(now);
+
+    if (!Number.isFinite(nowMs)) {
+      return {
+        changed: false,
+        tasks,
+        removedCount: 0,
+      };
+    }
+
+    const cutoffMs = nowMs - safeDays * 86_400_000;
+    const nextTasks = tasks.filter((task) => {
+      if (!task.deletedAt) {
+        return true;
+      }
+      const deletedAtMs = Date.parse(task.deletedAt);
+      if (!Number.isFinite(deletedAtMs)) {
+        return true;
+      }
+      return deletedAtMs >= cutoffMs;
+    });
+
+    const removedCount = tasks.length - nextTasks.length;
+    const changed = removedCount > 0;
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
+    }
+
+    return {
+      changed,
+      tasks: changed ? nextTasks : tasks,
+      removedCount,
+    };
+  });
+
   return {
     setTaskCompleted,
     completeTask: (taskId, nowIso) => setTaskCompleted(taskId, true, nowIso),
@@ -699,6 +747,7 @@ export const createTaskCommands = (
     restoreDeletedTask,
     permanentlyDeleteTask,
     clearDeletedTasks,
+    purgeExpiredDeletedTasks,
   };
 };
 
@@ -715,3 +764,4 @@ export const setTaskPlanDate = defaultTaskCommands.setTaskPlanDate;
 export const restoreDeletedTask = defaultTaskCommands.restoreDeletedTask;
 export const permanentlyDeleteTask = defaultTaskCommands.permanentlyDeleteTask;
 export const clearDeletedTasks = defaultTaskCommands.clearDeletedTasks;
+export const purgeExpiredDeletedTasks = defaultTaskCommands.purgeExpiredDeletedTasks;

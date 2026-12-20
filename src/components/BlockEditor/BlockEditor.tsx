@@ -373,7 +373,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     if (currentBlock && currentBlock.type === type) {
       updateBlock(targetId, { type: 'p' });
     } else {
-      updateBlock(targetId, { type });
+      updateBlock(targetId, type === 'checkbox' ? { type, checked: false } : { type });
     }
   };
 
@@ -403,12 +403,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
     if (window.electronAPI?.selectMedia) {
       const res = await window.electronAPI.selectMedia({ kind: 'background', mode: 'files' });
-      if (!res.canceled && res.filePaths.length > 0) {
-        urls = res.filePaths.map(toLifeManagerFileUrl);
+      if (res.canceled || res.filePaths.length === 0) {
+        return;
       }
-    }
-
-    if (urls.length === 0) {
+      urls = res.filePaths.map(toLifeManagerFileUrl);
+    } else {
       const url = prompt('请输入图片链接：');
       if (url) urls = [url];
     }
@@ -835,7 +834,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   return (
-    <div className="block-editor-container" style={{ cursor: 'text' }}>
+    <div className="block-editor-container" style={{ cursor: readOnly ? 'default' : 'text' }}>
       {!readOnly && !hideToolbar && (
         <div style={{ position: 'sticky', top: 0, zIndex: 10, background: toolbarBackground, borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           {!isToolbarCollapsed ? (
@@ -906,6 +905,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
               block={block}
               index={index}
               isFocused={focusedBlockId === block.id}
+              readOnly={readOnly}
               updateBlock={updateBlock}
               addBlock={addBlock}
               splitBlock={splitBlock}

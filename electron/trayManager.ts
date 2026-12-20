@@ -33,6 +33,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   let attachedWindow: BrowserWindowLike | null = null;
   let isQuitting = false;
   let shouldRestoreTrayOnCancel = false;
+  let externalAgentNotice: string | null = null;
 
   const disposeTray = () => {
     tray?.destroy();
@@ -51,22 +52,43 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     options.quitApp();
   };
 
+  const syncTrayMetadata = (targetTray: ElectronTray) => {
+    const tooltip = externalAgentNotice
+      ? `LifeManager · ${externalAgentNotice}`
+      : 'LifeManager';
+    targetTray.setToolTip(tooltip);
+
+    const template: electron.MenuItemConstructorOptions[] = [];
+    if (externalAgentNotice) {
+      template.push(
+        {
+          label: externalAgentNotice,
+          enabled: false,
+        },
+        {
+          type: 'separator',
+        },
+      );
+    }
+    template.push(
+      {
+        label: '打开 LifeManager',
+        click: () => restoreAndDisposeTray(),
+      },
+      {
+        label: '退出',
+        click: () => quitApp(),
+      },
+    );
+    targetTray.setContextMenu(Menu.buildFromTemplate(template));
+  };
+
   const ensureTray = (): ElectronTray | null => {
     if (tray) return tray;
 
     try {
       tray = new Tray(options.iconPath);
-      tray.setToolTip('LifeManager');
-      tray.setContextMenu(Menu.buildFromTemplate([
-        {
-          label: '打开 LifeManager',
-          click: () => restoreAndDisposeTray(),
-        },
-        {
-          label: '退出',
-          click: () => quitApp(),
-        },
-      ]));
+      syncTrayMetadata(tray);
       tray.on('double-click', () => restoreAndDisposeTray());
       return tray;
     } catch {
@@ -141,6 +163,19 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     }
   };
 
+  const setExternalAgentNotice = (notice: string | null) => {
+    const normalized = typeof notice === 'string' && notice.trim().length > 0
+      ? notice.trim()
+      : null;
+    if (externalAgentNotice === normalized) {
+      return;
+    }
+    externalAgentNotice = normalized;
+    if (tray) {
+      syncTrayMetadata(tray);
+    }
+  };
+
   const dispose = () => {
     shouldRestoreTrayOnCancel = false;
     disposeTray();
@@ -154,6 +189,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     quitApp,
     markQuitting,
     cancelQuit,
+    setExternalAgentNotice,
     dispose,
     isQuitting: () => isQuitting,
   };

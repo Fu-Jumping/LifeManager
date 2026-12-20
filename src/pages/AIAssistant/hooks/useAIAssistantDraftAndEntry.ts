@@ -15,6 +15,7 @@ import type {
   AIAssistantParseResult,
   AIAssistantRecallResult,
 } from '../../../types/ai';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import {
   buildCrossDayDraftNotice,
   cloneEntryContext,
@@ -65,6 +66,8 @@ export interface UseAIAssistantDraftAndEntryOptions {
   }) => void;
   setChatComposerText: (text: string) => void;
   startWeeklyReflectionConversation: () => Promise<void>;
+  dayStartHour?: number;
+  logicalToday?: string;
   isDrawerSurface?: boolean;
   incognito?: boolean;
 }
@@ -99,6 +102,8 @@ export function useAIAssistantDraftAndEntry({
   chatHydrate,
   setChatComposerText,
   startWeeklyReflectionConversation,
+  dayStartHour = 0,
+  logicalToday,
   isDrawerSurface = false,
   incognito = false,
 }: UseAIAssistantDraftAndEntryOptions) {
@@ -116,16 +121,20 @@ export function useAIAssistantDraftAndEntry({
   const activeDraftScopeKey = getLocalAIAssistantDraftScopeKey(activeEntryContext);
   const incomingEntryDraftScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
 
-  // 包3 G6 跨天翻日：无入口日期时跟随真实「今天」（定时 + 窗口可见性双触发），
-  // 带入口日期保持冻结（评测锚点合同「以注入 activeDate 为唯一锚点」不变）。
+  // 包3 G6 跨天翻日 + AI-02/AI-16：无入口日期时跟随逻辑「今天」（dayStartHour + 定时 +
+  // 窗口可见性），带入口日期保持冻结（评测锚点合同「以注入 activeDate 为唯一锚点」不变）。
   useEffect(() => {
     const entryDate = activeEntryContext?.activeDate;
     if (entryDate) {
-      setResolvedActiveDate(resolveWellnessActiveDate(entryDate, formatDate(new Date())));
+      setResolvedActiveDate(resolveWellnessActiveDate(entryDate, formatLogicalDate(new Date(), dayStartHour)));
+      return undefined;
+    }
+    if (logicalToday) {
+      setResolvedActiveDate((current) => (current === logicalToday ? current : logicalToday));
       return undefined;
     }
     const syncToToday = () => {
-      const today = formatDate(new Date());
+      const today = formatLogicalDate(new Date(), dayStartHour);
       setResolvedActiveDate((current) => (current === today ? current : today));
     };
     syncToToday();
@@ -140,14 +149,14 @@ export function useAIAssistantDraftAndEntry({
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [activeEntryContext?.activeDate, setResolvedActiveDate]);
+  }, [activeEntryContext?.activeDate, dayStartHour, logicalToday, setResolvedActiveDate]);
 
-  // 2026-11-12 跨日草稿提示（D5）：单一写入点，随候选镜像与生效日期（含跨零点翻日）变化主动提示/清除。
+  // 2026-11-12 跨日草稿提示（D5）：单一写入点，随候选镜像与生效日期（含跨换日点翻日）变化主动提示/清除。
   useEffect(() => {
     setRestoredDraftDateNotice(
-      buildCrossDayDraftNotice(parseResult?.parsedAt ?? null, parseResult, effectiveActiveDate),
+      buildCrossDayDraftNotice(parseResult?.parsedAt ?? null, parseResult, effectiveActiveDate, dayStartHour),
     );
-  }, [parseResult, effectiveActiveDate]);
+  }, [parseResult, effectiveActiveDate, dayStartHour]);
 
   // 自动恢复未发送的对话草稿与详情栏状态（仅执行一次；旧解析字段不经此恢复）。
   useEffect(() => {

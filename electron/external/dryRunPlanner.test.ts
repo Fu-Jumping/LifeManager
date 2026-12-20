@@ -1,0 +1,341 @@
+// @vitest-environment node
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { DBData } from '../../src/types';
+import { DryRunBlockedError, executeDryRunPreview, runDryRunPreview } from './dryRunPlanner';
+
+const NOW_ISO = '2026-12-18T09:30:00.000Z';
+
+const createSeedDb = (): DBData => ({
+  tasks: [
+    {
+      id: 'task-1',
+      title: '整理期末复习大纲',
+      description: '线性代数重点章节',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      planDate: '2026-12-18',
+      startDate: '2026-12-18',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 60,
+      timeSpent: 0,
+      createdAt: '2026-12-17T08:00:00.000Z',
+      updatedAt: '2026-12-18T08:00:00.000Z',
+    },
+    {
+      id: 'task-2',
+      title: '核对实验报告格式',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q2',
+      planDate: '2026-12-18',
+      startDate: '2026-12-18',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-17T09:00:00.000Z',
+      updatedAt: '2026-12-18T08:15:00.000Z',
+    },
+  ],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  countdowns: [],
+  journals: {
+    '2026-12-18': {
+      date: '2026-12-18',
+      lifeLog: '上午先梳理数学框架。',
+      showInLibrary: true,
+      updatedAt: '2026-12-18T08:30:00.000Z',
+    },
+  },
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+});
+
+const tempDirs: string[] = [];
+
+const makeTempNotesRoot = async (): Promise<string> => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-dryrun-test-notes-'));
+  tempDirs.push(dir);
+  await fs.mkdir(path.join(dir, 'study'), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, 'study', 'plan.md'),
+    '# 学习计划\n\n第一阶段：完成高数复习。\n',
+    'utf8',
+  );
+  await fs.mkdir(path.join(dir, '.lifemanager'), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, '.lifemanager', 'note-meta.json'),
+    JSON.stringify({ version: 1, docs: { 'study/plan.md': { tags: ['math'], starred: true } } }, null, 2),
+    'utf8',
+  );
+  return dir;
+};
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('dryRunPlanner', () => {
+  it('previews task.create (R1) with exact field diffs and zero mutation on real DBData', async () => {
+    const liveDb = createSeedDb();
+    const beforeSnapshotJson = JSON.stringify(liveDb);
+
+    let seq = 0;
+    const diffSummary = await executeDryRunPreview({
+      toolName: 'task.create',
+      args: {
+        title: '补充英语听力练习',
+        planDate: '2026-12-19',
+        quadrant: 'q2',
+        scene: 'study',
+        isDailyPlan: true,
+        estimatedTime: 45,
+      },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+      createId: () => `dry-task-${++seq}`,
+    });
+
+    expect(diffSummary.dryRun).toBe(true);
+    expect(diffSummary.toolName).toBe('task.create');
+    expect(diffSummary.riskLevel).toBe('R1');
+    expect(diffSummary.willRequireLease).toBe(true);
+    expect(diffSummary.summary.startsWith('【预演·未落盘】')).toBe(true);
+    expect(diffSummary.summary).not.toContain('已创建');
+    expect(diffSummary.summary).toContain('将创建');
+    expect(diffSummary.affectedCollections).toEqual(['tasks']);
+    expect(diffSummary.affectedPaths).toEqual([]);
+    expect(diffSummary.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'tasks',
+          entityId: 'dry-task-1',
+          changeType: 'added',
+          before: null,
+          after: expect.objectContaining({
+            id: 'dry-task-1',
+            title: '补充英语听力练习',
+            planDate: '2026-12-19',
+          }),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(liveDb)).toBe(beforeSnapshotJson);
+  });
+
+  it('previews tasks.batch_reschedule (R2) with field-level before/after diffs for every task and zero DB mutation', async () => {
+    const liveDb = createSeedDb();
+    const beforeSnapshotJson = JSON.stringify(liveDb);
+
+    const diffSummary = await executeDryRunPreview({
+      toolName: 'tasks.batch_reschedule',
+      args: {
+        items: [
+          { taskId: 'task-1', planDate: '2026-12-20', startTime: '09:00', endTime: '10:30' },
+          { taskId: 'task-2', planDate: '2026-12-21' },
+        ],
+      },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+
+    expect(diffSummary.dryRun).toBe(true);
+    expect(diffSummary.riskLevel).toBe('R2');
+    expect(diffSummary.willRequireLease).toBe(true);
+    expect(diffSummary.affectedCollections).toEqual(['tasks']);
+    expect(diffSummary.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'tasks',
+          entityId: 'task-1',
+          field: 'planDate',
+          changeType: 'modified',
+          before: '2026-12-18',
+          after: '2026-12-20',
+        }),
+        expect.objectContaining({
+          collection: 'tasks',
+          entityId: 'task-1',
+          field: 'startTime',
+          changeType: 'added',
+          before: undefined,
+          after: '09:00',
+        }),
+        expect.objectContaining({
+          collection: 'tasks',
+          entityId: 'task-2',
+          field: 'planDate',
+          changeType: 'modified',
+          before: '2026-12-18',
+          after: '2026-12-21',
+        }),
+      ]),
+    );
+    expect(JSON.stringify(liveDb)).toBe(beforeSnapshotJson);
+  });
+
+  it('previews journal.replaceDay (R2) with before/after lifeLog diff and zero DB mutation', async () => {
+    const liveDb = createSeedDb();
+    const beforeSnapshotJson = JSON.stringify(liveDb);
+
+    const diffSummary = await executeDryRunPreview({
+      toolName: 'journal.replaceDay',
+      args: {
+        date: '2026-12-18',
+        content: '全天专注数学与实验报告，晚上复盘总结。',
+      },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+
+    expect(diffSummary.dryRun).toBe(true);
+    expect(diffSummary.riskLevel).toBe('R2');
+    expect(diffSummary.willRequireLease).toBe(true);
+    expect(diffSummary.affectedCollections).toEqual(['journals']);
+    expect(diffSummary.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'journals',
+          entityId: '2026-12-18',
+          field: 'lifeLog',
+          changeType: 'modified',
+          before: '上午先梳理数学框架。',
+          after: '全天专注数学与实验报告，晚上复盘总结。',
+        }),
+      ]),
+    );
+    expect(JSON.stringify(liveDb)).toBe(beforeSnapshotJson);
+  });
+
+  it('previews notes.update_note (R2) inside sandboxed notes clone with byte-identical real files on disk', async () => {
+    const notesRoot = await makeTempNotesRoot();
+    const targetFile = path.join(notesRoot, 'study', 'plan.md');
+    const beforeDiskBytes = await fs.readFile(targetFile);
+    const liveDb = createSeedDb();
+
+    const diffSummary = await executeDryRunPreview({
+      toolName: 'notes.update_note',
+      args: {
+        relativePath: 'study/plan.md',
+        searchReplace: {
+          oldText: '第一阶段：完成高数复习。',
+          newText: '第一阶段：完成高数与线代全部真题演练。',
+        },
+      },
+      getSnapshot: () => liveDb,
+      getNotesRoot: () => notesRoot,
+      nowIso: NOW_ISO,
+    });
+
+    expect(diffSummary.dryRun).toBe(true);
+    expect(diffSummary.riskLevel).toBe('R2');
+    expect(diffSummary.willRequireLease).toBe(true);
+    expect(diffSummary.affectedCollections).toContain('notes');
+    expect(diffSummary.affectedPaths).toEqual(['study/plan.md']);
+    expect(diffSummary.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'notes',
+          path: 'study/plan.md',
+          changeType: 'modified',
+          before: '# 学习计划\n\n第一阶段：完成高数复习。\n',
+          after: '# 学习计划\n\n第一阶段：完成高数与线代全部真题演练。\n',
+        }),
+      ]),
+    );
+
+    const afterDiskBytes = await fs.readFile(targetFile);
+    expect(afterDiskBytes.equals(beforeDiskBytes)).toBe(true);
+  });
+
+  it('reports R0 read-only tools with willRequireLease=false and blocks R3 forbidden tools', async () => {
+    const liveDb = createSeedDb();
+    const readSummary = await executeDryRunPreview({
+      toolName: 'context.get_daily_snapshot',
+      args: { date: '2026-12-18' },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+
+    expect(readSummary.riskLevel).toBe('R0');
+    expect(readSummary.willRequireLease).toBe(false);
+    expect(readSummary.diffs).toEqual([]);
+
+    await expect(
+      executeDryRunPreview({
+        toolName: 'system.clear_all',
+        args: {},
+        getSnapshot: () => liveDb,
+        nowIso: NOW_ISO,
+      }),
+    ).rejects.toBeInstanceOf(DryRunBlockedError);
+
+    const r3Outcome = await runDryRunPreview({
+      toolName: 'task.create',
+      args: { title: '危险操作', hardDelete: true },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(r3Outcome.ok).toBe(false);
+    expect(r3Outcome.riskLevel).toBe('R3');
+    expect(r3Outcome.errorCode).toBe('tier_c_forbidden');
+  });
+
+  it('skips notes sandbox cloning for non-notes tools and ignores .git, node_modules, and binary files for notes previews', async () => {
+    const liveDb = createSeedDb();
+    const getNotesRootSpy = vi.fn(() => {
+      throw new Error('getNotesRoot should not be called for task.create');
+    });
+
+    const taskDiff = await executeDryRunPreview({
+      toolName: 'task.create',
+      args: { title: '纯数据库任务预演', planDate: '2026-12-19' },
+      getSnapshot: () => liveDb,
+      getNotesRoot: getNotesRootSpy,
+      nowIso: NOW_ISO,
+    });
+    expect(taskDiff.affectedCollections).toEqual(['tasks']);
+    expect(getNotesRootSpy).not.toHaveBeenCalled();
+
+    const notesRoot = await makeTempNotesRoot();
+    await fs.mkdir(path.join(notesRoot, '.git'), { recursive: true });
+    await fs.writeFile(path.join(notesRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await fs.mkdir(path.join(notesRoot, 'node_modules', 'pkg'), { recursive: true });
+    await fs.writeFile(path.join(notesRoot, 'node_modules', 'pkg', 'index.js'), 'export {};\n', 'utf8');
+    await fs.writeFile(path.join(notesRoot, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]));
+
+    const notesDiff = await executeDryRunPreview({
+      toolName: 'notes.update_note',
+      args: {
+        relativePath: 'study/plan.md',
+        searchReplace: {
+          oldText: '第一阶段：完成高数复习。',
+          newText: '第一阶段：完成高数强化训练。',
+        },
+      },
+      getSnapshot: () => liveDb,
+      getNotesRoot: () => notesRoot,
+      nowIso: NOW_ISO,
+    });
+    expect(notesDiff.affectedPaths).toEqual(['study/plan.md']);
+    expect(notesDiff.diffs.every((d) => !d.path?.includes('.git') && !d.path?.includes('node_modules') && !d.path?.endsWith('.png'))).toBe(true);
+  });
+});

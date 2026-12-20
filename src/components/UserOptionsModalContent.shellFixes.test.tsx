@@ -176,9 +176,8 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     });
   });
 
-  it('SHELL-05: resets web search key state on close, warns on unsaved web search draft, and persists draft on save', async () => {
+  it('SHELL-05: resets web search key state on close, warns via paper confirm on unsaved web search draft, and persists draft on save', async () => {
     const onClose = vi.fn();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     const { rerender } = render(
       <AntdApp>
@@ -191,9 +190,11 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     fireEvent.click(screen.getByLabelText('显示 Tavily API Key'));
     expect(webKeyInput).toHaveAttribute('type', 'text');
 
-    // 关闭时应检查到未保存联网搜索密钥草稿
+    // 关闭时应弹出纸面二次确认弹窗
     fireEvent.click(screen.getByRole('button', { name: /关闭$/ }));
-    expect(confirmSpy).toHaveBeenCalledWith('尚未保存修改，是否直接关闭？');
+    expect(await screen.findByRole('button', { name: '继续编辑' })).toBeInTheDocument();
+    expect(screen.getAllByText('尚未保存修改，是否直接关闭？').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
     expect(onClose).not.toHaveBeenCalled();
 
     // 直接保存设置时应一并提交联网搜索密钥草稿
@@ -282,5 +283,64 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     expect(screen.getByTestId('mock-focus-tab')).toBeInTheDocument();
     expect(screen.getByTestId('mock-about-tab')).toBeInTheDocument();
     expect(await screen.findByLabelText('API Key')).toBeInTheDocument();
+  });
+
+  it('CORE-15: never saves "Invalid Date" for dailySummary time and renders "未知时间" for malformed backup exportedAt', async () => {
+    const dbData = await getDBMock();
+    getDBMock.mockResolvedValueOnce({
+      ...dbData,
+      settings: {
+        ...dbData.settings,
+        notifications: {
+          ...dbData.settings.notifications,
+          dailySummary: {
+            enabled: true,
+            time: 'bad-time',
+          },
+        },
+      },
+    });
+
+    const backupPickAndInspect = vi.fn(async () => ({
+      valid: true,
+      kind: 'zip',
+      filePath: 'C:\\bad-date.zip',
+      exportedAt: 'not-a-valid-date',
+      warnings: [],
+      summary: { tasks: 0, habits: 0, journals: 0, focusLogs: 0, memoryItems: 0, notesFiles: 0 },
+    }));
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...(window as { electronAPI?: Record<string, unknown> }).electronAPI,
+      backupPickAndInspect,
+      backupRestorePackage: vi.fn(async () => ({ ok: true })),
+    };
+
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    fireEvent.change(usernameInput, { target: { value: 'SafeUser' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          notifications: expect.objectContaining({
+            dailySummary: expect.objectContaining({
+              time: expect.not.stringMatching(/Invalid Date/),
+            }),
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /数据设置/ }));
+    const restoreBtn = await screen.findByRole('button', { name: /选择备份文件/ });
+    fireEvent.click(restoreBtn);
+
+    expect(await screen.findByText('导出时间：未知时间')).toBeInTheDocument();
   });
 });

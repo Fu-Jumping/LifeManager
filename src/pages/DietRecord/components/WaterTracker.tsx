@@ -71,7 +71,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   ));
   const [isHydrated, setIsHydrated] = useState(() => waterRecordCacheByDate.has(date));
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
-  const [targetGoal, setTargetGoal] = useState(FALLBACK_WATER_GOAL);
+  const [targetGoal, setTargetGoal] = useState<number | null>(FALLBACK_WATER_GOAL);
+  const [savingGoal, setSavingGoal] = useState(false);
   const [feelingCounts, setFeelingCounts] = useState<Array<[string, number]>>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
   const { showToast } = useHealthToast();
@@ -209,7 +210,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     showToast(label ?? `已记录 +${nextAmount} mL`);
 
     if (currentSnapshot.amount < defaultGoal && record.amount >= defaultGoal) {
-      showToast('当日饮水已达标 🎉');
+      showToast(isLogicalToday(targetDate, dayStartHour) ? '今日饮水已达标' : '当日饮水已达标');
     }
   };
 
@@ -227,7 +228,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
   const applyWaterGoal = (nextGoal: number, viaPreset: boolean) => {
     const targetDate = date;
-    const safeGoal = resolvePositiveWaterGoal(nextGoal, goal);
+    if (!viaPreset && (!Number.isFinite(nextGoal) || nextGoal < 500 || nextGoal > 5000)) {
+      showToast('请输入 500 ~ 5000 mL 之间的饮水目标');
+      return Promise.resolve();
+    }
+    const safeGoal = resolvePositiveWaterGoal(Math.round(nextGoal), goal);
+    if (!viaPreset) {
+      setSavingGoal(true);
+    }
     return enqueueWaterMutation(async () => {
       try {
         const db = await getDB();
@@ -278,10 +286,20 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         showToast('更新失败');
       } finally {
         if (!viaPreset) {
+          setSavingGoal(false);
           setIsGoalModalVisible(false);
         }
       }
     });
+  };
+
+  const handleSaveCustomGoal = () => {
+    if (savingGoal) return;
+    if (targetGoal === null || !Number.isFinite(targetGoal) || targetGoal < 500 || targetGoal > 5000) {
+      showToast('请输入 500 ~ 5000 mL 之间的饮水目标');
+      return;
+    }
+    void applyWaterGoal(targetGoal, false);
   };
 
   const cycleWaterGoal = () => {
@@ -290,7 +308,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     void applyWaterGoal(nextGoal, true);
   };
 
-  /** 水杯点击置量（原型 JS 32471-32477）：第 N 杯置到 N×200；已高于该量时逐笔回退软删最近 intake。 */
+  /** 水杯点击置量（原型 JS 32471-32477）：第 N 杯置到 N×200；已达当前杯时回退一杯（含第 1 杯归零），超额时智能补差对齐。 */
   const setCupAmount = (targetMl: number) => {
     const targetDate = date;
     return enqueueWaterMutation(async () => {
@@ -300,21 +318,40 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             ? latestWaterRecordRef.current
             : (waterRecordCacheByDate.get(targetDate) ?? buildEmptyWaterRecord(targetDate, FALLBACK_WATER_GOAL));
         const currentAmount = Math.max(0, Number.isFinite(current.amount) ? current.amount : 0);
+        const effectiveTarget = currentAmount === targetMl
+          ? Math.max(0, targetMl - WATER_CUP_ML)
+          : targetMl;
 
-        if (currentAmount < targetMl) {
-          await performAddWater(targetDate, targetMl - currentAmount, `已置水量到 ${targetMl} mL`);
+        if (currentAmount < effectiveTarget) {
+          await performAddWater(targetDate, effectiveTarget - currentAmount, `已置水量到 ${effectiveTarget} mL`);
           return;
         }
-        if (currentAmount === targetMl) return;
+        if (currentAmount === effectiveTarget) return;
 
         let guard = 0;
-        while (current.amount > targetMl && guard < 50) {
+        while (current.amount > effectiveTarget && guard < 50) {
           const newestIntake = sortActiveIntakesDesc(current)[0];
           if (!newestIntake) break;
           const { changed, record } = await softDeleteWaterIntake({ date: targetDate, intakeId: newestIntake.intakeId });
           if (!changed) break;
           current = record;
           guard += 1;
+        }
+        if (current.amount < effectiveTarget) {
+          const db = await getDB();
+          const defaultGoal = resolvePositiveWaterGoal(
+            current.goal,
+            resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal),
+          );
+          const { record } = await addWaterIntake(
+            {
+              date: targetDate,
+              amount: effectiveTarget - current.amount,
+              time: dayjs().format('HH:mm'),
+            },
+            { defaultGoal },
+          );
+          current = record;
         }
         latestFetchSeqRef.current += 1;
         commitWaterRecord(targetDate, current);
@@ -404,7 +441,15 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           <span className="water-figure__cups">{filledCups} / {cupCount} 杯</span>
         </div>
 
-        <div className="water-bar" role="img" aria-label={`饮水进度 ${rawPercent}%`}>
+        <div
+          className="water-bar"
+          role="progressbar"
+          aria-label="饮水进度"
+          aria-valuemin={0}
+          aria-valuemax={goal}
+          aria-valuenow={amount}
+          aria-valuetext={`${amount} / ${goal} mL（${rawPercent}%）`}
+        >
           <span style={{ inlineSize: `${Math.min(100, Math.max(0, rawPercent))}%` }} />
         </div>
 
@@ -531,8 +576,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         className="water-goal-paper-modal"
         title="设置每日饮水目标"
         open={isGoalModalVisible}
-        subtitle={`${date} · 当前目标 ${goal} ml`}
-        onClose={() => setIsGoalModalVisible(false)}
+        subtitle={`${date} · 当前目标 ${goal} mL`}
+        onClose={() => {
+          if (!savingGoal) setIsGoalModalVisible(false);
+        }}
         kind="form"
         size="compact"
         width={560}
@@ -540,10 +587,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         closeLabel="关闭饮水目标设置"
         dataTestId="water-goal-paper-modal"
         footer={[
-          <DSButton key="cancel" mode="outlined" intent="solid" onClick={() => setIsGoalModalVisible(false)}>
+          <DSButton key="cancel" mode="outlined" intent="solid" disabled={savingGoal} onClick={() => setIsGoalModalVisible(false)}>
             取消
           </DSButton>,
-          <DSButton key="save" onClick={() => void applyWaterGoal(targetGoal, false)}>
+          <DSButton key="save" loading={savingGoal} onClick={handleSaveCustomGoal}>
             保存
           </DSButton>,
         ]}
@@ -556,7 +603,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                   min={500}
                   max={5000}
                   step={100}
-                  value={targetGoal}
+                  value={targetGoal ?? goal}
                   onChange={(value) => setTargetGoal(value)}
                   marks={{ 1000: '1L', 2000: '2L', 3000: '3L', 4000: '4L' }}
                 />
@@ -567,21 +614,22 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     min={500}
                     max={5000}
                     step={100}
+                    precision={0}
+                    aria-label="每日饮水目标（mL）"
                     value={targetGoal}
                     onChange={(value) => {
-                      if (typeof value === 'number') {
-                        setTargetGoal(value);
-                      }
+                      setTargetGoal(typeof value === 'number' && Number.isFinite(value) ? value : null);
                     }}
+                    onPressEnter={handleSaveCustomGoal}
                     style={{ width: '100%' }}
                   />
-                  <span className="water-goal-number__unit">ml</span>
+                  <span className="water-goal-number__unit">mL</span>
                 </div>
               </Col>
             </Row>
           </section>
           <section className="paper-section-card">
-            <p className="water-goal-modal__hint">建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
+            <p className="water-goal-modal__hint">建议成年人的每日饮水量在 2000 mL 到 2500 mL 之间。</p>
           </section>
         </div>
       </PaperModal>

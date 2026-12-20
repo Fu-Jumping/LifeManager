@@ -15,6 +15,7 @@ allowed-tools:
   - profile.get
   - weeklyReview.append
   - weeklyReview.replace
+  - weeklyReview.softDelete
   - task.create
   - notes.create_note
   - notes.append_to_note

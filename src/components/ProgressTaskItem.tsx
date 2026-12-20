@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { InputNumber, Progress, Space, Typography, message } from 'antd';
+import { App, InputNumber, Progress, Space, Typography } from 'antd';
 import dayjs from 'dayjs';
 import type { ProgressRecord, Task } from '../types';
 import { applyTaskProgress } from '../commands/taskProgress';
@@ -8,6 +8,7 @@ import {
   PROJECT_STATUS_META,
   getProjectKind,
   getProjectStatus,
+  resolveProjectStartDate,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
@@ -52,6 +53,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   compact = false,
   dayStartHour,
 }) => {
+  const { message } = App.useApp();
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editValue, setEditValue] = useState<number | null>(0);
   const [editMode, setEditMode] = useState<'absolute' | 'delta'>('absolute');
@@ -60,7 +62,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const config = task.progressConfig;
   const today = formatLogicalDate(undefined, dayStartHour);
   const metrics = resolveTaskProgressMetrics(task, today);
-  const projectStatus = getProjectStatus(task, today);
+  const projectStatus = getProjectStatus(task, today, dayStartHour);
   const projectKind = getProjectKind(task);
   const unit = metrics?.unit || (config?.type === 'time' ? '\u5206\u949f' : '\u6b21');
   const totalDisplay = metrics?.totalDisplay ?? config?.total ?? 100;
@@ -68,9 +70,13 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const currentDisplay = metrics?.currentDisplay ?? 0;
   const percent = metrics?.percent ?? 0;
   const isCompleted = projectStatus === 'completed';
-  const startDate = task.startDate || task.planDate || task.createdAt?.slice(0, 10);
+  const startDate = resolveProjectStartDate(task, dayStartHour);
   const isDayProgress = metrics?.isDayProgress ?? config?.unit === '\u5929';
-  const reachedDayLimit = isDayProgress && currentBase >= maxDaysInclusive(startDate, today);
+  const maxDays = isDayProgress ? maxDaysInclusive(startDate, today) : Infinity;
+  const isBeforeStart = isDayProgress && maxDays === 0;
+  const reachedDayLimit = isDayProgress && maxDays > 0 && currentBase >= maxDays;
+  const isDayBlocked = isBeforeStart || reachedDayLimit;
+  const dayBlockedMessage = isBeforeStart ? '项目尚未开始' : '今日天数已记录';
   const isOverdue =
     projectKind === 'stage' &&
     !!task.endDate &&
@@ -93,32 +99,50 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   }, [isOverdue, projectKind, task.endDate, task.startDate]);
 
   const handleUpdateProgress = async (opts: { mode: 'absolute' | 'delta'; value: number }) => {
-    const result = await applyTaskProgress({
-      taskId: task.id,
-      date: today,
-      mode: opts.mode,
-      value: opts.value,
-      source: progressSource,
-      absoluteNote: TEXT.editAbsolute,
-      deltaNote: TEXT.editDelta,
-    });
-    if (!result.changed) {
-      if (isDayProgress && reachedDayLimit && (opts.mode === 'delta' ? opts.value > 0 : opts.value > currentBase)) {
-        message.info('今日天数已记录');
+    try {
+      const result = await applyTaskProgress({
+        taskId: task.id,
+        date: today,
+        mode: opts.mode,
+        value: opts.value,
+        source: progressSource,
+        absoluteNote: TEXT.editAbsolute,
+        deltaNote: TEXT.editDelta,
+      });
+      if (!result.changed) {
+        if (isDayProgress && isDayBlocked && (opts.mode === 'delta' ? opts.value > 0 : opts.value > currentBase)) {
+          message.info(dayBlockedMessage);
+        }
+        return;
       }
-      return;
-    }
 
-    if (result.reopened) {
-      message.info('\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb');
+      if (result.reopened) {
+        message.info('\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb');
+      }
+      onUpdate();
+    } catch (error) {
+      console.error('Failed to update task progress:', error);
+      message.error('更新进度失败，请重试');
     }
-    onUpdate();
   };
 
   const openEditor = () => {
     setEditMode('absolute');
     setEditValue(currentDisplay);
     setIsEditOpen(true);
+  };
+
+  const handleEditModeChange = (nextMode: 'absolute' | 'delta') => {
+    setEditMode(nextMode);
+    setEditValue(nextMode === 'absolute' ? currentDisplay : null);
+  };
+
+  const handleConfirmInlineEdit = async () => {
+    const submittedValue = editValue ?? 0;
+    const submittedMode = editMode;
+    setIsEditOpen(false);
+    setEditValue(submittedMode === 'delta' ? null : currentDisplay);
+    await handleUpdateProgress({ mode: submittedMode, value: submittedValue });
   };
 
   return (
@@ -190,7 +214,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       size="sm"
                       options={modeOptions}
                       value={editMode}
-                      onChange={setEditMode}
+                      onChange={handleEditModeChange}
                       aria-label="补录方式"
                     />
                   </div>
@@ -198,6 +222,8 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     <InputNumber
                       value={editValue}
                       min={editMode === 'absolute' ? 0 : undefined}
+                      placeholder={editMode === 'delta' ? '请输入增量' : undefined}
+                      aria-label={editMode === 'absolute' ? TEXT.editAbsolute : TEXT.editDelta}
                       onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                       style={{ width: '100%' }}
                     />
@@ -207,10 +233,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     mode="primary"
                     size="sm"
                     className={`${editorClassName}__actions`}
-                    onClick={() => {
-                      void handleUpdateProgress({ mode: editMode, value: editValue ?? 0 });
-                      setIsEditOpen(false);
-                    }}
+                    onClick={() => void handleConfirmInlineEdit()}
                   >
                     {TEXT.confirm}
                   </DSButton>
@@ -224,7 +247,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                 else setIsEditOpen(false);
               }}
             >
-              <DSButton size="sm" intent="solid" mode="outlined" icon="clock-circle" aria-label="project-supplement-trigger" onClick={openEditor}>
+              <DSButton size="sm" intent="solid" mode="outlined" icon="clock-circle" aria-label="project-supplement-trigger">
                 {TEXT.supplement}
               </DSButton>
             </PaperPopover>
@@ -239,6 +262,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     <InputNumber
                       min={0}
                       precision={0}
+                      aria-label={`修改${task.title}进度数值`}
                       value={editValue}
                       onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                     />
@@ -247,10 +271,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       mode="primary"
                       size="sm"
                       className={`${editorClassName}__actions`}
-                      onClick={() => {
-                        void handleUpdateProgress({ mode: editMode, value: editValue ?? 0 });
-                        setIsEditOpen(false);
-                      }}
+                      onClick={() => void handleConfirmInlineEdit()}
                     >
                       {TEXT.confirm}
                     </DSButton>
@@ -273,8 +294,8 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               mode="outlined"
               iconOnly
               aria-label={`增加${task.title}进度`}
-              title={reachedDayLimit ? '今日天数已记录' : undefined}
-              disabled={reachedDayLimit}
+              title={isDayBlocked ? dayBlockedMessage : undefined}
+              disabled={isDayBlocked}
               icon="plus"
               onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })}
             />

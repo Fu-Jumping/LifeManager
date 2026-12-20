@@ -300,9 +300,15 @@ export const buildWeeklyReflectionPack = (
     }))
     .sort((left, right) => left.date.localeCompare(right.date));
 
-  const sleepSummary = summarizeSleepTrend(snapshot.sleepRecords ?? [], weekEnd);
-  const waterSummary = summarizeWaterTrend(snapshot.waterRecords ?? [], weekEnd);
-  const dietSummary = summarizeDietTrend(snapshot.dietRecords ?? [], weekEnd);
+  const trendOptions = {
+    startDate: weekStart,
+    ...(snapshot.settings?.schedule?.dayStartHour !== undefined
+      ? { dayStartHour: snapshot.settings.schedule.dayStartHour }
+      : {}),
+  };
+  const sleepSummary = summarizeSleepTrend(snapshot.sleepRecords ?? [], weekEnd, undefined, trendOptions);
+  const waterSummary = summarizeWaterTrend(snapshot.waterRecords ?? [], weekEnd, undefined, trendOptions);
+  const dietSummary = summarizeDietTrend(snapshot.dietRecords ?? [], weekEnd, undefined, trendOptions);
 
   const memoryCardTitles = (snapshot.aiMemoryCards ?? [])
     .filter((card) => card.status === 'active' && !card.deletedAt)

@@ -308,4 +308,151 @@ describe('HabitTracker paper scene', () => {
     expect(within(weeklyStrip).getByText((_, node) => node?.textContent === '7%')).toBeInTheDocument();
     expect(within(weeklyStrip).getByText((_, node) => node?.textContent === '2次')).toBeInTheDocument();
   });
+
+  it('shows numeric progress, quick +1 / popover input, Popconfirm delete, past-date 当日 copy, and rail dueHabits sync', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 7, 18, 10, 0, 0));
+
+    const onCheckIn = vi.fn();
+    const onDeleteHabit = vi.fn();
+    const onTabChange = vi.fn();
+    const host = document.createElement('aside');
+    document.body.appendChild(host);
+
+    let rerenderScene!: (ui: React.ReactElement) => void;
+    try {
+      const rendered = render(
+        <HabitTrackerScene
+          habits={[habit2, { ...habit, id: 'habit-not-due', title: '非今日习惯' }]}
+          records={[{ id: 'r-num', habitId: habit2.id, date: '2026-08-17', value: 1, completed: false }]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="manage"
+          onTabChange={onTabChange}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={onDeleteHabit}
+          getRecord={(id, date) => (id === habit2.id && date.isSame(dayjs('2026-08-17'), 'day')
+            ? { id: 'r-num', habitId: habit2.id, date: '2026-08-17', value: 1, completed: false }
+            : undefined)}
+          calculateStreak={() => 0}
+          isHabitDue={(item) => item.id === habit2.id}
+          focusActive={false}
+          railNode={host}
+          railVisible
+        />,
+      );
+      rerenderScene = rendered.rerender;
+
+      // 左栏徽标对齐 dueHabits.length (1 项) 并显示过去日期「当日」文案
+      expect(host.textContent).toContain('1 项');
+      expect(host.textContent).toContain('当日待打卡');
+      expect(host.textContent).toContain('当日已完成');
+
+      // 在管理页签点击左栏筛选，切回 dashboard
+      fireEvent.click(within(host).getByRole('button', { name: /全部习惯/ }));
+      expect(onTabChange).toHaveBeenCalledWith('dashboard');
+    } finally {
+      document.body.removeChild(host);
+    }
+
+    // dashboard 渲染数值进度、+1、数值弹窗及 Popconfirm 删除确认
+    rerenderScene(
+      <HabitTrackerScene
+        habits={[habit2]}
+        records={[{ id: 'r-num', habitId: habit2.id, date: '2026-08-17', value: 1, completed: false }]}
+        selectedDate={dayjs('2026-08-17')}
+        activeTab="dashboard"
+        onTabChange={vi.fn()}
+        onDateChange={vi.fn()}
+        onCheckIn={onCheckIn}
+        onViewStats={vi.fn()}
+        onStartFocus={vi.fn()}
+        onAddHabit={vi.fn()}
+        onEditHabit={vi.fn()}
+        onDeleteHabit={onDeleteHabit}
+        getRecord={() => ({ id: 'r-num', habitId: habit2.id, date: '2026-08-17', value: 1, completed: false })}
+        calculateStreak={() => 0}
+        isHabitDue={() => true}
+        focusActive={false}
+      />,
+    );
+
+    const card = screen.getByTestId('habit-scene-card-habit-2');
+    expect(card.textContent).toContain('当日 1 / 2 次');
+    expect(card.querySelector('.pc-habit-daycol__val')).toBeNull();
+    expect(screen.getByRole('button', { name: /完成晚间复盘打卡/ })).toHaveTextContent('当日打卡');
+    expect(screen.getByRole('button', { name: /完成晚间复盘打卡/ })).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '增加晚间复盘进度' }));
+    expect(onCheckIn).toHaveBeenCalledWith(habit2, 2);
+
+    // Popconfirm 删除保护
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: '删除 晚间复盘' }));
+    expect(onDeleteHabit).not.toHaveBeenCalled();
+    const confirmDeleteBtn = await screen.findByRole('button', { name: /^删\s*除$/ });
+    fireEvent.click(confirmDeleteBtn);
+    expect(onDeleteHabit).toHaveBeenCalledWith(habit2);
+  });
+
+  it('HLTH-15 & HLTH-16 (D-08): respects startOfWeek=0 for calendar headers and disables non-due rest day dots', () => {
+    vi.useFakeTimers();
+    // 2026-08-23 为周日 (day=0)
+    vi.setSystemTime(new Date(2026, 7, 23, 10, 0, 0));
+
+    const weeklyHabit: Habit = {
+      id: 'h-mwf',
+      title: '周一三五训练',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'weekly', days: [1, 3, 5] },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    const onCheckIn = vi.fn();
+
+    render(
+      <HabitTrackerScene
+        habits={[weeklyHabit]}
+        records={[]}
+        selectedDate={dayjs('2026-08-21')}
+        startOfWeek={0}
+        activeTab="dashboard"
+        onTabChange={vi.fn()}
+        onDateChange={vi.fn()}
+        onCheckIn={onCheckIn}
+        onViewStats={vi.fn()}
+        onStartFocus={vi.fn()}
+        onAddHabit={vi.fn()}
+        onEditHabit={vi.fn()}
+        onDeleteHabit={vi.fn()}
+        getRecord={() => undefined}
+        calculateStreak={() => 0}
+        isHabitDue={(_h, date) => [1, 3, 5].includes(date.day())}
+        focusActive={false}
+      />,
+    );
+
+    // 周日起始表头应为 日 一 二 三 四 五 六
+    const headers = Array.from(document.querySelectorAll('.pc-habit-cal-weekday')).map((el) => el.textContent);
+    expect(headers).toEqual(['日', '一', '二', '三', '四', '五', '六']);
+
+    // 近 7 天点阵中非排期日（周四 8月20日）应置灰标为休息日并禁用点击
+    const restDot = screen.getByRole('button', { name: /8月20日 休息日/ });
+    expect(restDot).toHaveClass('is-rest');
+    expect(restDot).toBeDisabled();
+    fireEvent.click(restDot);
+    expect(onCheckIn).not.toHaveBeenCalled();
+
+    // 排期日（周五 8月21日）可正常点击打卡
+    const dueDot = screen.getByRole('button', { name: /8月21日 未打卡/ });
+    expect(dueDot).not.toBeDisabled();
+    fireEvent.click(dueDot);
+    expect(onCheckIn).toHaveBeenCalledTimes(1);
+  });
 });

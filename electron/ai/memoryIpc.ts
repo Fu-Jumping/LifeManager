@@ -339,6 +339,18 @@ export const createAIMemoryService = (
 
 let activeMemoryService: AIMemoryService | null = null;
 
+export type ExternalWriteLeaseGuard = (channel: string) => void;
+
+let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+
+export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
+  externalWriteLeaseGuard = guard;
+};
+
+const assertNoExternalWriteLease = (channel: string): void => {
+  externalWriteLeaseGuard?.(channel);
+};
+
 export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService => {
   activeMemoryService = createAIMemoryService(deps);
 
@@ -352,28 +364,45 @@ export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.profileUpsert,
-    (_event, req: ProfileFieldUpsertRequest) => activeMemoryService!.upsertProfileField(req),
+    (_event, req: ProfileFieldUpsertRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileUpsert);
+      return activeMemoryService!.upsertProfileField(req);
+    },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.profileSetLock,
-    (_event, req: ProfileSetLockRequest) => activeMemoryService!.setProfileLock(req),
+    (_event, req: ProfileSetLockRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileSetLock);
+      return activeMemoryService!.setProfileLock(req);
+    },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
-    (_event, req: ProfileResolveProposalRequest) =>
-      activeMemoryService!.resolveProfileProposal(req),
+    (_event, req: ProfileResolveProposalRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileResolveProposal);
+      return activeMemoryService!.resolveProfileProposal(req);
+    },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryUpdate,
-    (_event, req: MemoryItemUpdateRequest) => activeMemoryService!.updateMemoryItem(req),
+    (_event, req: MemoryItemUpdateRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryUpdate);
+      return activeMemoryService!.updateMemoryItem(req);
+    },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryForget,
-    (_event, req: MemoryItemForgetRequest) => activeMemoryService!.forgetMemoryItem(req),
+    (_event, req: MemoryItemForgetRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryForget);
+      return activeMemoryService!.forgetMemoryItem(req);
+    },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
-    (_event, req?: MemoryConsolidateRequest) => activeMemoryService!.consolidate(req),
+    (_event, req?: MemoryConsolidateRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryConsolidate);
+      return activeMemoryService!.consolidate(req);
+    },
   );
 
   return activeMemoryService;

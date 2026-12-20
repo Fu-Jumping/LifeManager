@@ -1,0 +1,619 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { DBData } from '../../src/types';
+import { normalizeStoredDBSnapshot } from '../db';
+import { reconcileJournalLibraryMirror, syncJournalMirror } from '../journalLibrary';
+import { readNotesMetaFromRoot, writeNotesMetaToRoot } from '../shared/notesFsCore';
+import { createAgentMemoryRepository } from '../storage/agentMemoryRepository';
+import { createFtsIndexRepository } from '../storage/ftsIndexRepository';
+import { SqliteStore } from '../storage/sqliteStore';
+import { createExternalAuditStore } from './auditStore';
+import { createBatchUndoManager } from './batchUndoManager';
+import { createExternalSnapshotService } from './snapshotService';
+
+const tempDirs: string[] = [];
+
+const createTempWorkspace = async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-batch-undo-'));
+  tempDirs.push(root);
+  const userDataDir = path.join(root, 'userData');
+  const notesRoot = path.join(root, 'notes');
+  const journalRoot = path.join(root, 'journals');
+  await fs.mkdir(userDataDir, { recursive: true });
+  await fs.mkdir(notesRoot, { recursive: true });
+  await fs.mkdir(journalRoot, { recursive: true });
+  return { root, userDataDir, notesRoot, journalRoot };
+};
+
+const buildSeedSnapshot = (): DBData =>
+  normalizeStoredDBSnapshot({
+    tasks: [
+      {
+        id: 'task-seed-1',
+        title: '初始任务：整理周计划',
+        status: 'todo',
+        quadrant: 'q1',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T08:00:00.000Z',
+        updatedAt: '2026-12-18T08:00:00.000Z',
+      },
+    ],
+    journals: {
+      '2026-12-18': {
+        date: '2026-12-18',
+        lifeLog: '初始日记内容：早起完成晨读',
+        showInLibrary: true,
+        mood: '平静',
+        updatedAt: '2026-12-18T08:30:00.000Z',
+      },
+    },
+  });
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('external batchUndoManager + snapshotService + auditStore', () => {
+  it('restores DB collections, Journals/*.md, Notes/*.md + note-meta.json, memory_items, and FTS5 indexes on undoBatch', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    const sqliteDb = store.getDatabase();
+    const ftsRepo = createFtsIndexRepository(sqliteDb);
+    const memoryRepo = createAgentMemoryRepository(sqliteDb);
+
+    // Seed initial disk mirrors & notes & FTS5
+    await reconcileJournalLibraryMirror(journalRoot, store.data.journals);
+    await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n原始内容\n', 'utf-8');
+    await writeNotesMetaToRoot(notesRoot, {
+      version: 1,
+      docs: {
+        'note-a.md': { tags: ['初始标签'], starred: false },
+      },
+    });
+    ftsRepo.syncRecordsFromSnapshot(store.data);
+    ftsRepo.upsertNoteIndex({
+      notePath: 'note-a.md',
+      title: 'Note A',
+      content: '原始内容',
+      tags: ['初始标签'],
+    });
+    try {
+      memoryRepo.addMemoryItem({
+        id: 'mem-seed-1',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '初始记忆',
+        content: '每天早上 8 点学习效率最高',
+      });
+
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (nextData) => {
+          store.data = normalizeStoredDBSnapshot(nextData);
+          await store.write();
+        },
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        ftsRepo,
+      });
+
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+        mutateDB: async (mutator) => {
+          const { result } = mutator(store.data);
+          store.data = normalizeStoredDBSnapshot(store.data);
+          await store.write();
+          return result;
+        },
+        getDBData: () => store.data,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        ftsRepo,
+      });
+
+      const batchId = 'batch-mixed-1';
+      await batchUndoManager.beginBatch({
+        batchId,
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '混合批操作：新建任务、替换日记、改笔记、存记忆',
+      });
+
+      // 1. task.create
+      store.data.tasks.push({
+        id: 'task-added-2',
+        title: 'AI 新增任务：夜间复盘',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'task.create',
+        riskLevel: 'R1',
+        summary: '新建任务：AI 新增任务：夜间复盘',
+        mutatedCollections: ['tasks'],
+        executedAt: '2026-12-18T10:00:00.000Z',
+      });
+
+      // 2. journal.replaceDay (+ new day mirror)
+      store.data.journals['2026-12-18'] = {
+        date: '2026-12-18',
+        lifeLog: 'AI 改写后的日记内容',
+        showInLibrary: true,
+        mood: '专注',
+        updatedAt: '2026-12-18T10:01:00.000Z',
+      };
+      store.data.journals['2026-12-19'] = {
+        date: '2026-12-19',
+        lifeLog: '新增的一天日记',
+        showInLibrary: true,
+        updatedAt: '2026-12-18T10:01:00.000Z',
+      };
+      await store.write();
+      await syncJournalMirror(journalRoot, '2026-12-18', 'AI 改写后的日记内容', { showInLibrary: true });
+      await syncJournalMirror(journalRoot, '2026-12-19', '新增的一天日记', { showInLibrary: true });
+      ftsRepo.syncRecordsFromSnapshot(store.data);
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'journal.replaceDay',
+        riskLevel: 'R2',
+        summary: '替换 2026-12-18 日记',
+        mutatedCollections: ['journals'],
+        executedAt: '2026-12-18T10:01:00.000Z',
+      });
+
+      // 3. notes.update_note + new nested note + meta_set
+      await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n被 AI 改写的内容\n', 'utf-8');
+      await fs.mkdir(path.join(notesRoot, 'sub'), { recursive: true });
+      await fs.writeFile(path.join(notesRoot, 'sub', 'note-b.md'), '# Note B\n新建的嵌套笔记\n', 'utf-8');
+      await writeNotesMetaToRoot(notesRoot, {
+        version: 1,
+        docs: {
+          'note-a.md': { tags: ['AI标签'], starred: true },
+          'sub/note-b.md': { tags: ['新增'], starred: false },
+        },
+      });
+      ftsRepo.upsertNoteIndex({
+        notePath: 'note-a.md',
+        title: 'Note A',
+        content: '被 AI 改写的内容',
+        tags: ['AI标签'],
+      });
+      ftsRepo.upsertNoteIndex({
+        notePath: 'sub/note-b.md',
+        title: 'Note B',
+        content: '新建的嵌套笔记',
+        tags: ['新增'],
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.update_note',
+        riskLevel: 'R2',
+        summary: '更新笔记并新增嵌套笔记',
+        affectedPaths: ['note-a.md', 'sub/note-b.md'],
+        executedAt: '2026-12-18T10:02:00.000Z',
+      });
+
+      // 4. memory.save_fact
+      memoryRepo.addMemoryItem({
+        id: 'mem-added-2',
+        memoryType: 'semantic',
+        domain: 'diet',
+        title: '新增饮水偏好',
+        content: '用户下午三点习惯喝温水',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'memory.save_fact',
+        riskLevel: 'R1',
+        summary: '保存长期记忆：新增饮水偏好',
+        executedAt: '2026-12-18T10:03:00.000Z',
+      });
+
+      const committed = await batchUndoManager.commitBatch(batchId);
+      expect(committed.ok).toBe(true);
+      expect(committed.record?.status).toBe('committed');
+      expect(committed.record?.hasFullSnapshot).toBe(true);
+      expect(committed.record?.undoAvailable).toBe(true);
+      expect(committed.record?.entries).toHaveLength(4);
+
+      // Verify audit file persisted and readable by a fresh auditStore
+      const reloadedAuditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const persistedBatch = await reloadedAuditStore.getBatchRecord(batchId);
+      expect(persistedBatch?.status).toBe('committed');
+
+      // Execute 1-click batch undo!
+      const undoResult = await batchUndoManager.undoBatch(batchId);
+      expect(undoResult.ok).toBe(true);
+      expect(undoResult.record?.status).toBe('undone');
+      expect(undoResult.record?.undoAvailable).toBe(false);
+
+      // Verify DB collections restored 100%
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['task-seed-1']);
+      expect(store.data.journals['2026-12-18']?.lifeLog).toBe('初始日记内容：早起完成晨读');
+      expect(store.data.journals['2026-12-19']).toBeUndefined();
+
+      // Verify Journals/*.md restored 100%
+      const journal18Text = await fs.readFile(
+        path.join(journalRoot, '2026', '2026-12', '2026-12-18.md'),
+        'utf-8',
+      );
+      expect(journal18Text).toBe('初始日记内容：早起完成晨读');
+      await expect(
+        fs.access(path.join(journalRoot, '2026', '2026-12', '2026-12-19.md')),
+      ).rejects.toThrow();
+
+      // Verify Notes/*.md and .lifemanager/note-meta.json restored 100%
+      const noteAText = await fs.readFile(path.join(notesRoot, 'note-a.md'), 'utf-8');
+      expect(noteAText).toBe('# Note A\n原始内容\n');
+      await expect(fs.access(path.join(notesRoot, 'sub', 'note-b.md'))).rejects.toThrow();
+      const restoredMeta = await readNotesMetaFromRoot(notesRoot);
+      expect(restoredMeta.docs).toEqual({
+        'note-a.md': { tags: ['初始标签'] },
+      });
+
+      // Verify memory_items restored 100%
+      expect(memoryRepo.getMemoryItem('mem-seed-1')?.title).toBe('初始记忆');
+      expect(memoryRepo.getMemoryItem('mem-added-2')).toBeNull();
+
+      // Verify FTS5 indexes refreshed
+      const ftsAddedTask = ftsRepo.searchRecords({ query: '夜间复盘' });
+      expect(ftsAddedTask).toHaveLength(0);
+      const ftsOriginalJournal = ftsRepo.searchRecords({ query: '早起完成晨读' });
+      expect(ftsOriginalJournal.some((r) => r.recordKey === 'journal:2026-12-18')).toBe(true);
+      const ftsRemovedNote = ftsRepo.searchNotes({ query: '嵌套笔记' });
+      expect(ftsRemovedNote).toHaveLength(0);
+      const ftsOriginalNote = ftsRepo.searchNotes({ query: '原始内容' });
+      expect(ftsOriginalNote.some((n) => n.notePath === 'note-a.md')).toBe(true);
+
+      // Second undo is rejected
+      const secondUndo = await batchUndoManager.undoBatch(batchId);
+      expect(secondUndo.ok).toBe(false);
+      expect(secondUndo.errorCode).toBe('BATCH_ALREADY_UNDONE');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('prunes older snapshots beyond maxSnapshots and removes note-meta.json if absent at capture time', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    let memoryDbData = buildSeedSnapshot();
+
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => userDataDir,
+      getDBData: () => memoryDbData,
+      setDBData: async (next) => {
+        memoryDbData = next;
+      },
+      getNotesRoot: () => notesRoot,
+      maxSnapshots: 3,
+    });
+
+    await snapshotService.captureSnapshot({ batchId: 'b1', clientId: 'claude', capturedAt: '2026-12-18T01:00:00.000Z' });
+    // Create note-meta.json after b1
+    await writeNotesMetaToRoot(notesRoot, {
+      version: 1,
+      docs: { 'new.md': { tags: ['tag'], starred: true } },
+    });
+    await snapshotService.restoreSnapshot('b1');
+    await expect(fs.access(path.join(notesRoot, '.lifemanager', 'note-meta.json'))).rejects.toThrow();
+
+    await snapshotService.captureSnapshot({ batchId: 'b2', clientId: 'claude', capturedAt: '2026-12-18T02:00:00.000Z' });
+    await snapshotService.captureSnapshot({ batchId: 'b3', clientId: 'claude', capturedAt: '2026-12-18T03:00:00.000Z' });
+    await snapshotService.captureSnapshot({ batchId: 'b4', clientId: 'claude', capturedAt: '2026-12-18T04:00:00.000Z' });
+    await snapshotService.captureSnapshot({ batchId: 'b5', clientId: 'claude', capturedAt: '2026-12-18T05:00:00.000Z' });
+
+    const remainingDirs = await fs.readdir(path.join(userDataDir, 'bridge-undo'));
+    expect(remainingDirs.sort()).toEqual(['b3', 'b4', 'b5']);
+  });
+
+  it('survives multiple rounds of swapMainSqliteFile closing old connections during undoBatch and subsequent writes', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+
+    let store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    await reconcileJournalLibraryMirror(journalRoot, store.data.journals);
+    await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n原始内容\n', 'utf-8');
+    await writeNotesMetaToRoot(notesRoot, {
+      version: 1,
+      docs: { 'note-a.md': { tags: ['初始标签'], starred: false } },
+    });
+
+    let cachedDb: ReturnType<typeof store.getDatabase> | null = null;
+    let cachedFts: ReturnType<typeof createFtsIndexRepository> | null = null;
+    const getLiveFtsRepo = () => {
+      const db = store.getDatabase();
+      if (!db || !db.open) {
+        cachedDb = null;
+        cachedFts = null;
+        return null;
+      }
+      if (cachedDb !== db || !cachedFts) {
+        cachedDb = db;
+        cachedFts = createFtsIndexRepository(db);
+      }
+      return cachedFts;
+    };
+
+    getLiveFtsRepo()?.syncRecordsFromSnapshot(store.data);
+    getLiveFtsRepo()?.upsertNoteIndex({
+      notePath: 'note-a.md',
+      title: 'Note A',
+      content: '原始内容',
+      tags: ['初始标签'],
+    });
+
+    const swapMainSqliteFile = async (sourceDbPath: string) => {
+      store.close();
+      await fs.copyFile(sourceDbPath, dbPath);
+      store = SqliteStore.open(dbPath);
+    };
+
+    try {
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (nextData) => {
+          store.data = normalizeStoredDBSnapshot(nextData);
+          await store.write();
+        },
+        swapMainSqliteFile,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        getFtsRepo: getLiveFtsRepo,
+      });
+
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+        mutateDB: async (mutator) => {
+          const { result } = mutator(store.data);
+          store.data = normalizeStoredDBSnapshot(store.data);
+          await store.write();
+          return result;
+        },
+        getDBData: () => store.data,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        getSqliteDatabase: () => store.getDatabase(),
+        getFtsRepo: getLiveFtsRepo,
+      });
+
+      // Round 1: write -> commit -> undo (swaps SQLite file and closes db1)
+      const db1 = store.getDatabase();
+      await batchUndoManager.beginBatch({
+        batchId: 'swap-r1',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '第一轮混合写入',
+      });
+      store.data.tasks.push({
+        id: 'task-r1',
+        title: '星海夜航复盘',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await store.write();
+      await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n星海夜航改写\n', 'utf-8');
+      getLiveFtsRepo()?.syncRecordsFromSnapshot(store.data);
+      getLiveFtsRepo()?.upsertNoteIndex({
+        notePath: 'note-a.md',
+        title: 'Note A',
+        content: '星海夜航改写',
+        tags: ['初始标签'],
+      });
+      await batchUndoManager.commitBatch('swap-r1');
+
+      const undo1 = await batchUndoManager.undoBatch('swap-r1');
+      expect(undo1.ok).toBe(true);
+      expect(db1.open).toBe(false);
+      const db2 = store.getDatabase();
+      expect(db2).not.toBe(db1);
+      expect(db2.open).toBe(true);
+      expect(getLiveFtsRepo()?.searchRecords({ query: '星海夜航复盘' })).toHaveLength(0);
+      expect(
+        getLiveFtsRepo()?.searchNotes({ query: '原始内容' }).some((n) => n.notePath === 'note-a.md'),
+      ).toBe(true);
+
+      // Round 2: write -> commit -> undo again (closes db2 and opens db3)
+      await batchUndoManager.beginBatch({
+        batchId: 'swap-r2',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '第二轮混合写入',
+      });
+      store.data.journals['2026-12-18'] = {
+        date: '2026-12-18',
+        lifeLog: '极光晨练覆盖',
+        showInLibrary: true,
+        updatedAt: '2026-12-18T11:00:00.000Z',
+      };
+      await store.write();
+      await syncJournalMirror(journalRoot, '2026-12-18', '极光晨练覆盖', { showInLibrary: true });
+      getLiveFtsRepo()?.syncRecordsFromSnapshot(store.data);
+      await batchUndoManager.commitBatch('swap-r2');
+
+      const undo2 = await batchUndoManager.undoBatch('swap-r2');
+      expect(undo2.ok).toBe(true);
+      expect(db2.open).toBe(false);
+      const db3 = store.getDatabase();
+      expect(db3).not.toBe(db2);
+      expect(db3.open).toBe(true);
+      expect(getLiveFtsRepo()?.searchRecords({ query: '极光晨练覆盖' })).toHaveLength(0);
+      expect(
+        getLiveFtsRepo()?.searchRecords({ query: '早起完成晨读' }).some((r) => r.recordKey === 'journal:2026-12-18'),
+      ).toBe(true);
+
+      // Round 3: write -> commit -> verify new connection works smoothly
+      await batchUndoManager.beginBatch({
+        batchId: 'swap-r3',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '第三轮提交保留',
+      });
+      store.data.tasks.push({
+        id: 'task-r3',
+        title: '深蓝潜航保留',
+        status: 'todo',
+        quadrant: 'q1',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T12:00:00.000Z',
+        updatedAt: '2026-12-18T12:00:00.000Z',
+      });
+      await store.write();
+      getLiveFtsRepo()?.syncRecordsFromSnapshot(store.data);
+      const commit3 = await batchUndoManager.commitBatch('swap-r3');
+      expect(commit3.ok).toBe(true);
+      expect(getLiveFtsRepo()?.searchRecords({ query: '深蓝潜航保留' })).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('ignores stale static ftsRepo after swapMainSqliteFile when getSqliteDatabase returns the new open connection', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+
+    let store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+    const staleStaticFtsRepo = createFtsIndexRepository(store.getDatabase());
+    staleStaticFtsRepo.syncRecordsFromSnapshot(store.data);
+    await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n静态兼容原始内容\n', 'utf-8');
+
+    const swapMainSqliteFile = async (sourceDbPath: string) => {
+      store.close();
+      await fs.copyFile(sourceDbPath, dbPath);
+      store = SqliteStore.open(dbPath);
+    };
+
+    try {
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (nextData) => {
+          store.data = normalizeStoredDBSnapshot(nextData);
+          await store.write();
+        },
+        swapMainSqliteFile,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        ftsRepo: staleStaticFtsRepo,
+      });
+
+      const oldDb = store.getDatabase();
+      await snapshotService.captureSnapshot({
+        batchId: 'compat-1',
+        clientId: 'claude',
+      });
+
+      store.data.tasks.push({
+        id: 'task-compat',
+        title: '琥珀星辰清除项',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await store.write();
+      await fs.writeFile(path.join(notesRoot, 'note-a.md'), '# Note A\n将被覆盖的笔记\n', 'utf-8');
+
+      const restoreRes = await snapshotService.restoreSnapshot('compat-1');
+      expect(restoreRes.ok).toBe(true);
+      expect(restoreRes.syncedFts).toBe(true);
+      expect(oldDb.open).toBe(false);
+      expect(store.getDatabase().open).toBe(true);
+
+      const liveFtsRepo = createFtsIndexRepository(store.getDatabase());
+      expect(liveFtsRepo.searchRecords({ query: '琥珀星辰清除项' })).toHaveLength(0);
+      expect(
+        liveFtsRepo.searchNotes({ query: '静态兼容原始内容' }).some((n) => n.notePath === 'note-a.md'),
+      ).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rejects path-traversal entries in notes-manifest.json before cleaning notesRoot (N-2)', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    const outsideEscape = path.join(path.dirname(notesRoot), 'escape.md');
+    await fs.writeFile(path.join(notesRoot, 'keep.md'), '# 必须完好保留', 'utf-8');
+
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => notesRoot,
+      getDBData: () => buildSeedSnapshot(),
+      setDBData: async () => {},
+    });
+
+    await snapshotService.captureSnapshot({
+      batchId: 'traversal-test',
+      clientId: 'antigravity',
+    });
+
+    const manifestPath = path.join(
+      snapshotService.getSnapshotDir('traversal-test'),
+      'notes-manifest.json',
+    );
+    await fs.writeFile(
+      manifestPath,
+      JSON.stringify({ files: ['../escape.md'], hasNoteMeta: false }, null, 2),
+      'utf-8',
+    );
+
+    const restoreRes = await snapshotService.restoreSnapshot('traversal-test');
+    expect(restoreRes.ok).toBe(false);
+    expect(await fs.readFile(path.join(notesRoot, 'keep.md'), 'utf-8')).toBe('# 必须完好保留');
+    await expect(fs.access(outsideEscape)).rejects.toThrow();
+  });
+});

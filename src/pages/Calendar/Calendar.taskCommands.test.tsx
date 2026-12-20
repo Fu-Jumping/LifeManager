@@ -43,6 +43,34 @@ vi.mock('./components/WeekView', () => ({
         data-testid="calendar-drop-overnight-late"
         onClick={() => props.onTaskDrop('overnight-task', '2026-03-16', '23:00')}
       />
+      <button
+        data-testid="calendar-start-focus-range"
+        onClick={() => props.onStartFocus?.({
+          id: 'range-focus-task',
+          title: '跨日区间任务',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'range',
+          startDate: '2026-03-14',
+          endDate: '2026-03-18',
+        })}
+      />
+      <button
+        data-testid="calendar-start-focus-overnight-prev"
+        onClick={() => props.onStartFocus?.({
+          id: 'overnight-prev-task',
+          title: '昨晚跨夜任务',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-15',
+          planDate: '2026-03-15',
+          startTime: '23:00',
+          endTime: '02:00',
+        })}
+      />
     </div>
   ),
 }));
@@ -418,7 +446,132 @@ describe('CalendarPage task command wiring', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '快捷排入空档' }));
 
-    expect(await screen.findByText('今天已经排满，请手动换一天或调整时间')).toBeInTheDocument();
+    expect(await screen.findByText('该日已排满，请手动换一天或调整时间')).toBeInTheDocument();
     expect(saveTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('CAL-07 & CAL-09 (D-07): loads prev-day overnight conflict even when a range task overlaps the week, skips past slots, and warns when remaining today is full', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // 2026-03-16（周一）08:30：上午 08:00-09:30 被上周日 23:00-09:30 跨夜任务占用，且上周日同时有跨周 range 任务
+      vi.setSystemTime(new Date(2026, 2, 16, 8, 10, 0));
+      const baseDb = await (window as any).electronAPI.dbRead();
+      (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+        ...baseDb,
+        tasks: [
+          {
+            id: 'backlog-1',
+            title: '待排学习任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            estimatedTime: 45,
+            dateMode: 'single',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'prev-range',
+            title: '跨周范围任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'range',
+            startDate: '2026-03-15',
+            endDate: '2026-03-17',
+            startTime: '14:00',
+            endTime: '15:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'prev-overnight-blocker',
+            title: '周日跨周一通宵',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'single',
+            startDate: '2026-03-15',
+            planDate: '2026-03-15',
+            startTime: '23:00',
+            endTime: '09:30',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+        ],
+      });
+
+      const { unmount } = render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: '快捷排入空档' }));
+      await waitFor(() => {
+        expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
+          id: 'backlog-1',
+          startDate: '2026-03-16',
+          startTime: '09:30',
+          endTime: '10:15',
+        }));
+      });
+      unmount();
+
+      // D-07：晚上 21:45 时上午空着但剩余时段不足 45 分钟，提示「今日剩余时段已排满」且不写入
+      saveTaskMock.mockClear();
+      vi.setSystemTime(new Date(2026, 2, 16, 21, 45, 0));
+      (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+        ...baseDb,
+        tasks: [
+          {
+            id: 'backlog-2',
+            title: '晚间待排任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            estimatedTime: 45,
+            dateMode: 'single',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+        ],
+      });
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: '快捷排入空档' }));
+      expect(await screen.findByText('今日剩余时段已排满，请手动换一天或调整时间')).toBeInTheDocument();
+      expect(saveTaskMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('CAL-12: allows starting focus on active range tasks and prior-night overnight tasks', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+    try {
+      vi.setSystemTime(new Date(2026, 2, 16, 10, 0, 0));
+      localStorage.removeItem('focus_active');
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByTestId('calendar-start-focus-range'));
+      fireEvent.click(screen.getByTestId('calendar-start-focus-overnight-prev'));
+
+      const focusEvents = dispatchSpy.mock.calls.filter(
+        ([event]) => event.type === 'start-focus-task',
+      );
+      expect(focusEvents).toHaveLength(2);
+    } finally {
+      dispatchSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

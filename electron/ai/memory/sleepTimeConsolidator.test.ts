@@ -422,4 +422,158 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('reads canonical AIChatMessage.text, skips clearedAt/contextExcluded, and marks superseded memories invalidated with supersededBy (L-2)', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+
+    const phase1 = createEmptyDBData({
+      journals: {
+        '2026-11-18': { date: '2026-11-18', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-11-20': { date: '2026-11-20', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-11-22': { date: '2026-11-22', lifeLog: '晚上 23:00 睡觉。' },
+      },
+    });
+    const r1 = consolidateOfflineMemories({
+      dbData: phase1,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 45,
+      nowIso: '2026-11-23T10:00:00.000Z',
+    });
+    expect(r1.promotedSemantic).toBe(1);
+    const oldSleep = repo.searchMemories({
+      memoryTypes: ['semantic'],
+      includeExcluded: true,
+      limit: 10,
+      nowIso: '2026-11-23T10:00:00.000Z',
+    })[0]!;
+
+    const nowIso = '2026-12-11T10:00:00.000Z';
+    const dbData = createEmptyDBData({
+      journals: {
+        '2026-12-05': { date: '2026-12-05', lifeLog: '最近改到 00:30 睡觉。' },
+        '2026-12-07': { date: '2026-12-07', lifeLog: '晚上 00:30 睡觉。' },
+        '2026-12-09': { date: '2026-12-09', lifeLog: '连续几天都是 00:30 睡觉。' },
+      },
+      aiChatMessages: [
+        {
+          id: 'txt-1',
+          sessionId: 's1',
+          role: 'user',
+          text: '我每周二晚 18:30 去泳池游泳 40 分钟。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-05T18:30:00.000Z',
+        },
+        {
+          id: 'txt-2',
+          sessionId: 's1',
+          role: 'user',
+          text: '周四晚 18:30 又去泳池游泳 40 分钟，感觉轻松。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-07T18:30:00.000Z',
+        },
+        {
+          id: 'txt-3',
+          sessionId: 's1',
+          role: 'user',
+          text: '周六晚 18:30 继续去泳池游泳 40 分钟。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-09T18:30:00.000Z',
+        },
+        {
+          id: 'clr-1',
+          sessionId: 's1',
+          role: 'user',
+          text: '每晚 21:00 弹吉他 30 分钟。',
+          blocks: [],
+          status: 'complete',
+          clearedAt: '2026-12-10T00:00:00.000Z',
+          createdAt: '2026-12-05T21:00:00.000Z',
+        },
+        {
+          id: 'clr-2',
+          sessionId: 's1',
+          role: 'user',
+          text: '每晚 21:00 弹吉他 30 分钟，坚持练习。',
+          blocks: [],
+          status: 'complete',
+          clearedAt: '2026-12-10T00:00:00.000Z',
+          createdAt: '2026-12-07T21:00:00.000Z',
+        },
+        {
+          id: 'clr-3',
+          sessionId: 's1',
+          role: 'user',
+          text: '每晚 21:00 弹吉他 30 分钟，很放松。',
+          blocks: [],
+          status: 'complete',
+          clearedAt: '2026-12-10T00:00:00.000Z',
+          createdAt: '2026-12-09T21:00:00.000Z',
+        },
+        {
+          id: 'exc-1',
+          sessionId: 's1',
+          role: 'user',
+          text: '每天早上 07:00 练毛笔字 20 分钟。',
+          blocks: [],
+          status: 'complete',
+          contextExcluded: true,
+          createdAt: '2026-12-05T07:00:00.000Z',
+        },
+        {
+          id: 'exc-2',
+          sessionId: 's1',
+          role: 'user',
+          text: '每天早上 07:00 练毛笔字 20 分钟，修身养性。',
+          blocks: [],
+          status: 'complete',
+          contextExcluded: true,
+          createdAt: '2026-12-07T07:00:00.000Z',
+        },
+        {
+          id: 'exc-3',
+          sessionId: 's1',
+          role: 'user',
+          text: '每天早上 07:00 练毛笔字 20 分钟，心静。',
+          blocks: [],
+          status: 'complete',
+          contextExcluded: true,
+          createdAt: '2026-12-09T07:00:00.000Z',
+        },
+      ],
+    });
+
+    const result = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 45,
+      nowIso,
+    });
+    expect(result.promotedSemantic).toBeGreaterThanOrEqual(2);
+
+    const activeSemantics = repo.searchMemories({
+      memoryTypes: ['semantic'],
+      includeExcluded: true,
+      limit: 20,
+      nowIso,
+    });
+    expect(activeSemantics.some((m) => m.content.includes('游泳'))).toBe(true);
+    expect(activeSemantics.some((m) => m.content.includes('吉他'))).toBe(false);
+    expect(activeSemantics.some((m) => m.content.includes('毛笔字'))).toBe(false);
+
+    const newSleep = activeSemantics.find((m) => m.content.includes('00:30'));
+    expect(newSleep).toBeTruthy();
+
+    const refreshedOld = repo.getMemoryItem(oldSleep.id);
+    expect(refreshedOld?.status).toBe('invalidated');
+    expect(refreshedOld?.invalidAt).toBe(nowIso);
+    expect(refreshedOld?.supersededBy).toBe(newSleep?.id);
+
+    store.close();
+  });
 });

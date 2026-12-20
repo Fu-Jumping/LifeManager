@@ -38,10 +38,13 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
     ].filter(Boolean).join(' · ')
     : undefined;
   const subtitle = task
-    ? (sceneMeta || task.timeLabel)
+    ? sceneMeta
     : habit?.type === 'count'
       ? `${habit.currentValue}/${habit.goal ?? 1} ${habit.unit ?? ''}`.trim()
       : habit?.unit;
+  const fullTaskSubtitle = task
+    ? [task.timeLabel, sceneMeta].filter(Boolean).join(' · ')
+    : subtitle;
   const startTitle = habit?.type === 'time' ? `开始${title}专注` : '开始专注';
 
   return (
@@ -55,9 +58,33 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
         style={{ background: task?.sourceTask.color || 'var(--lm-paper-accent)' }}
         aria-hidden="true"
       />
-      <span className="focus-target-flat-row__copy">
-        <strong>{title}</strong>
-        {subtitle ? <span>{subtitle}</span> : null}
+      <span
+        className="focus-target-flat-row__copy"
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        aria-label={`选择${title}`}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onSelect();
+          }
+        }}
+      >
+        <strong title={title}>{title}</strong>
+        {fullTaskSubtitle ? (
+          <span className="focus-target-flat-row__meta" title={fullTaskSubtitle}>
+            {task?.timeLabel && sceneMeta ? (
+              <>
+                <span>{task.timeLabel}</span>
+                <span aria-hidden="true"> · </span>
+                <span>{sceneMeta}</span>
+              </>
+            ) : (
+              fullTaskSubtitle
+            )}
+          </span>
+        ) : null}
       </span>
       <span className="focus-target-flat-row__actions">
         {onOpenDetail ? (
@@ -102,14 +129,16 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
         </button>
       </span>
       {task || habit?.type === 'boolean' ? (
-        <DSTodoCheck
-          finished={completed}
-          size="sm"
-          aria-label={completed ? '标记为未完成' : '完成任务'}
-          onToggle={() => {
-            if (onComplete) onComplete();
-          }}
-        />
+        <span onClick={(event) => event.stopPropagation()}>
+          <DSTodoCheck
+            finished={completed}
+            size="sm"
+            aria-label={completed ? '标记为未完成' : '完成任务'}
+            onToggle={() => {
+              if (onComplete) onComplete();
+            }}
+          />
+        </span>
       ) : habit?.type === 'count' ? (
         <span className="focus-target-flat-row__count">
           {habit.currentValue}/{habit.goal ?? 1}

@@ -57,6 +57,7 @@ describe('AgentPendingApprovalCard', () => {
     );
 
     expect(screen.getByText('待确认执行')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-agent-pending-count-run-pending-1')).toHaveTextContent('已选 2/2 项');
     const firstCheckbox = screen.getByRole('checkbox', { name: '新建复习任务' });
     const secondCheckbox = screen.getByRole('checkbox', { name: '创建复盘笔记' });
     expect(firstCheckbox).toBeChecked();
@@ -97,8 +98,11 @@ describe('AgentPendingApprovalCard', () => {
       target: { value: '补充后的复盘内容' },
     });
 
-    // 取消勾选第二项后，仅第一项进入审批和修改映射
+    // 取消勾选第二项后，仅第一项进入审批和修改映射，且未勾选项置灰提示
+    const secondRow = screen.getByTestId('ai-agent-pending-action-tc-note-2');
     fireEvent.click(screen.getByRole('checkbox', { name: '创建复盘笔记' }));
+    expect(secondRow).toHaveClass('aiwb-fieldcard--dimmed');
+    expect(screen.getByTestId('ai-agent-pending-count-run-pending-1')).toHaveTextContent('已选 1/2 项');
     fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
 
     expect(onApprove).toHaveBeenCalledWith({

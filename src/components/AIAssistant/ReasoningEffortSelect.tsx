@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { AIModelReasoningEffort } from '../../types/ai';
 import { CheckIcon, ChevronDownIcon, LightbulbIcon } from './aiWorkbenchIcons';
@@ -22,8 +22,10 @@ export const ReasoningEffortSelect = ({
 }: ReasoningEffortSelectProps) => {
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [alignEnd, setAlignEnd] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
 
@@ -32,6 +34,23 @@ export const ReasoningEffortSelect = ({
   useEffect(() => {
     if (open) {
       setHighlightIndex(currentIndex >= 0 ? currentIndex : 0);
+      menuRef.current?.focus();
+    } else {
+      setAlignEnd(false);
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) {
+      return;
+    }
+    const menuRect = menuRef.current.getBoundingClientRect();
+    const boundaryEl = rootRef.current?.closest('.aiwb-workspace__main') as HTMLElement | null;
+    const rightLimit = boundaryEl
+      ? boundaryEl.getBoundingClientRect().right - 8
+      : window.innerWidth - 8;
+    if (menuRect.right > rightLimit && menuRect.width > 0) {
+      setAlignEnd(true);
     }
   }, [open]);
 
@@ -71,7 +90,7 @@ export const ReasoningEffortSelect = ({
   };
 
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
       event.preventDefault();
       setOpen(true);
     }
@@ -83,7 +102,11 @@ export const ReasoningEffortSelect = ({
       closeMenu();
       return;
     }
-    if (event.nativeEvent.isComposing) {
+    if (
+      event.nativeEvent.isComposing
+      || event.keyCode === 229
+      || event.key === 'Process'
+    ) {
       return;
     }
     if (event.key === 'ArrowDown') {
@@ -92,7 +115,13 @@ export const ReasoningEffortSelect = ({
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setHighlightIndex((index) => Math.max(index - 1, 0));
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setHighlightIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setHighlightIndex(REASONING_EFFORT_OPTIONS.length - 1);
+    } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       const highlighted = REASONING_EFFORT_OPTIONS[highlightIndex];
       if (highlighted) {
@@ -121,12 +150,15 @@ export const ReasoningEffortSelect = ({
         <span className="aiwb-chip-effort__label">
           思考 · {currentOption?.label ?? '默认'}
         </span>
-        <ChevronDownIcon size={10} strokeWidth={2.6} />
+        <ChevronDownIcon size={12} strokeWidth={2.4} />
       </button>
       {open && (
         <div
+          ref={menuRef}
+          tabIndex={-1}
           className="aiwb-effort-menu"
           data-testid="ai-chat-effort-menu"
+          data-align={alignEnd ? 'end' : undefined}
           role="dialog"
           aria-label="选择思考强度"
           onKeyDown={handleMenuKeyDown}

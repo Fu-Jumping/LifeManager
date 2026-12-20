@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
@@ -181,6 +181,84 @@ describe('TaskManagerDateTaskPopup', () => {
     expect(await screen.findByRole('dialog', { name: '6月15日任务' })).toBeInTheDocument();
     fireEvent.mouseDown(screen.getByTestId('outside-area'));
     fireEvent.click(screen.getByTestId('outside-area'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows project status and 12h time in popup, renders year-mode month badges, and closes popup on scroll (P2-1)', async () => {
+    const projectTask: Task = {
+      id: 'proj-cal',
+      title: '日历项目',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-15',
+      endDate: '2026-06-16',
+      startTime: '14:00',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+
+    render(
+      <TaskManagerDateTaskPopup
+        dateLabel="6月15日"
+        dateKey="2026-06-15"
+        tasks={[projectTask]}
+        settings={{
+          general: {},
+          schedule: { timeFormat: '12h' },
+          focus: {},
+          notifications: {},
+          interface: {},
+          diet: {},
+        } as any}
+        onTaskClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('搁置')).toBeInTheDocument();
+    expect(screen.getByText('02:00 PM')).toBeInTheDocument();
+
+    cleanup();
+
+    const { rerender } = render(
+      <TaskManagerCalendarView
+        tasks={[projectTask]}
+        panelDate="2026-06-15"
+        panelMode="year"
+        onView={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('task-manager-calendar-month-count-2026-06')).toHaveTextContent('1 项任务');
+
+    const denseTasks: Task[] = Array.from({ length: 5 }, (_, idx) => ({
+      id: `scroll-task-${idx + 1}`,
+      title: `滚动任务-${idx + 1}`,
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single',
+      planDate: '2026-06-15',
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    }));
+
+    rerender(
+      <TaskManagerCalendarView
+        tasks={denseTasks}
+        panelDate="2026-06-15"
+        panelMode="month"
+        onView={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /更多/ }));
+    expect(await screen.findByRole('dialog', { name: '6月15日任务' })).toBeInTheDocument();
+    fireEvent.scroll(screen.getByTestId('task-manager-calendar-scroll'), { target: { scrollTop: 40 } });
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
     });

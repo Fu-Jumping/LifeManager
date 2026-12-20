@@ -1100,9 +1100,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { planDate: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="计划日期 YYYY-MM-DD"
+                            placeholder="计划日期，如 2026-05-10"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                           <InputNumber
                             data-testid={`ai-task-estimated-minutes-${index}`}
@@ -1118,7 +1118,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             placeholder="预计分钟"
                             disabled={busy}
                             min={0}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-start-time-${index}`}
@@ -1127,9 +1127,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { startTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="开始时间 HH:mm"
+                            placeholder="开始时间，如 09:00"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-end-time-${index}`}
@@ -1138,9 +1138,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { endTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="结束时间 HH:mm"
+                            placeholder="结束时间，如 10:30"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-color-${index}`}
@@ -1149,9 +1149,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { color: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="颜色 #1677ff"
+                            placeholder="主题色值，如 #2A8851"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 156, maxWidth: '100%' }}
                           />
                           <Select
                             classNames={aiCandidateSelectClassNames}
@@ -1161,7 +1161,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="任务场景"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_SCENE_OPTIONS}
                           />
                           <Select
@@ -1172,7 +1172,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="四象限"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_QUADRANT_OPTIONS}
                           />
                           <Select
@@ -1183,7 +1183,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="任务状态"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_STATUS_OPTIONS}
                           />
                         </Space>
@@ -1358,9 +1358,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { planDate: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="新计划日期 YYYY-MM-DD"
+                            placeholder="新计划日期，如 2026-05-10"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                           <InputNumber
                             data-testid={`ai-task-update-estimated-minutes-${index}`}
@@ -1376,7 +1376,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             placeholder="新预估分钟"
                             disabled={busy}
                             min={0}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-update-start-time-${index}`}
@@ -1385,9 +1385,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { startTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="新开始时间 HH:mm"
+                            placeholder="新开始时间，如 09:00"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-update-end-time-${index}`}
@@ -1396,9 +1396,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { endTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="新结束时间 HH:mm"
+                            placeholder="新结束时间，如 10:30"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             data-testid={`ai-task-update-color-${index}`}
@@ -1407,9 +1407,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { color: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="新颜色 #1677ff"
+                            placeholder="主题色值，如 #2A8851"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 156, maxWidth: '100%' }}
                           />
                           <Select
                             classNames={aiCandidateSelectClassNames}
@@ -1419,7 +1419,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="新任务场景"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_SCENE_OPTIONS}
                           />
                           <Select
@@ -1430,7 +1430,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="新四象限"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_QUADRANT_OPTIONS}
                           />
                           <Select
@@ -1441,7 +1441,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="新任务状态"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={TASK_STATUS_OPTIONS}
                           />
                         </Space>
@@ -1608,7 +1608,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               },
                             )}
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                             options={PROJECT_PROGRESS_MODE_OPTIONS}
                           />
                           {requiresValue ? (
@@ -1625,7 +1625,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               )}
                               placeholder={candidate.mode === 'delta' ? '进度增量' : '当前进度值'}
                               disabled={busy}
-                              style={{ width: 180 }}
+                              style={{ width: 180, maxWidth: '100%' }}
                             />
                           ) : null}
                         </Space>
@@ -1721,9 +1721,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { date: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="日期 YYYY-MM-DD"
+                            placeholder="日期，如 2026-05-10"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                           <Input
                             value={candidate.startTime ?? ''}
@@ -1731,9 +1731,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { startTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="开始 HH:mm"
+                            placeholder="开始时间，如 09:00"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             value={candidate.endTime ?? ''}
@@ -1741,9 +1741,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { endTime: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="结束 HH:mm"
+                            placeholder="结束时间，如 10:30"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <InputNumber
                             value={candidate.duration}
@@ -1756,7 +1756,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             placeholder="分钟"
                             disabled={busy}
                             min={1}
-                            style={{ width: 120 }}
+                            style={{ width: 120, maxWidth: '100%' }}
                           />
                         </Space>
                         <Input
@@ -1965,9 +1965,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { date: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="日期 YYYY-MM-DD"
+                            placeholder="日期，如 2026-05-10"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                           <InputNumber
                             value={candidate.value}
@@ -1980,7 +1980,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             placeholder="打卡值"
                             disabled={busy}
                             min={0}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                         </Space>
                         <TextArea
@@ -2085,7 +2085,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             value={candidate.type}
                             onChange={(value) => onHabitChange?.(index, { type: value })}
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                             options={HABIT_TYPE_OPTIONS}
                           />
                           <InputNumber
@@ -2098,14 +2098,14 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             )}
                             min={1}
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                           <Input
                             value={candidate.unit}
                             onChange={(event) => onHabitChange?.(index, { unit: event.target.value })}
                             placeholder="单位"
                             disabled={busy}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                         </Space>
                         <Space wrap>
@@ -2127,7 +2127,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               },
                             )}
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={HABIT_FREQUENCY_OPTIONS}
                           />
                           <Select
@@ -2137,7 +2137,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             disabled={busy}
                             placeholder="建议时段"
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={HABIT_TIME_OF_DAY_OPTIONS}
                           />
                         </Space>
@@ -2175,7 +2175,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             placeholder="每隔几天"
                             disabled={busy}
                             min={1}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                         ) : null}
                         <Checkbox
@@ -2201,9 +2201,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                                   index,
                                   { date: event.target.value.trim() ? event.target.value : undefined },
                                 )}
-                                placeholder="首条打卡日期 YYYY-MM-DD"
+                                placeholder="首条打卡日期，如 2026-05-10"
                                 disabled={busy}
-                                style={{ width: 220 }}
+                                style={{ width: 220, maxWidth: '100%' }}
                               />
                               <InputNumber
                                 value={candidate.initialRecord.value}
@@ -2216,7 +2216,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                                 placeholder="首条打卡值"
                                 disabled={busy}
                                 min={0}
-                                style={{ width: 160 }}
+                                style={{ width: 160, maxWidth: '100%' }}
                               />
                             </Space>
                             <TextArea
@@ -2485,7 +2485,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   onChange={(event) => onSleepChange?.(
                     { date: event.target.value.trim() ? event.target.value : undefined },
                   )}
-                  placeholder="日期 YYYY-MM-DD"
+                  placeholder="日期，如 2026-05-10"
                   disabled={busy}
                 />
                 <Space wrap>
@@ -2495,9 +2495,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     onChange={(event) => onSleepChange?.(
                       { bedtime: event.target.value.trim() ? event.target.value : undefined },
                     )}
-                    placeholder="入睡时间 HH:mm"
+                    placeholder="入睡时间，如 23:30"
                     disabled={busy}
-                    style={{ width: 180 }}
+                    style={{ width: 180, maxWidth: '100%' }}
                   />
                   <Input
                     data-testid="ai-sleep-waketime-edit"
@@ -2505,9 +2505,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     onChange={(event) => onSleepChange?.(
                       { wakeTime: event.target.value.trim() ? event.target.value : undefined },
                     )}
-                    placeholder="起床时间 HH:mm"
+                    placeholder="起床时间，如 07:30"
                     disabled={busy}
-                    style={{ width: 180 }}
+                    style={{ width: 180, maxWidth: '100%' }}
                   />
                 </Space>
                 <TextArea
@@ -2534,7 +2534,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   disabled={busy}
                   min={1}
                   max={5}
-                  style={{ width: 180 }}
+                  style={{ width: 180, maxWidth: '100%' }}
                 />
                 <Space wrap>
                   <InputNumber
@@ -2550,7 +2550,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     placeholder="入睡耗时(分钟)"
                     disabled={busy}
                     min={0}
-                    style={{ width: 180 }}
+                    style={{ width: 180, maxWidth: '100%' }}
                   />
                   <InputNumber
                     data-testid="ai-sleep-awakenings-edit"
@@ -2565,7 +2565,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     placeholder="夜醒次数"
                     disabled={busy}
                     min={0}
-                    style={{ width: 160 }}
+                    style={{ width: 160, maxWidth: '100%' }}
                   />
                   <Select
                     classNames={aiCandidateSelectClassNames}
@@ -2582,7 +2582,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                     placeholder="起床精力"
                     disabled={busy}
                     allowClear
-                    style={{ width: 200 }}
+                    style={{ width: 200, maxWidth: '100%' }}
                   />
                 </Space>
                 <Input
@@ -2611,9 +2611,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             startTime: event.target.value.trim() ? event.target.value : undefined,
                           },
                         )}
-                        placeholder="开始 HH:mm"
+                        placeholder="开始时间，如 13:00"
                         disabled={busy}
-                        style={{ width: 140 }}
+                        style={{ width: 140, maxWidth: '100%' }}
                       />
                       <Input
                         data-testid={`ai-sleep-nap-end-${index}`}
@@ -2624,9 +2624,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             endTime: event.target.value.trim() ? event.target.value : undefined,
                           },
                         )}
-                        placeholder="结束 HH:mm"
+                        placeholder="结束时间，如 13:30"
                         disabled={busy}
-                        style={{ width: 140 }}
+                        style={{ width: 140, maxWidth: '100%' }}
                       />
                       <InputNumber
                         data-testid={`ai-sleep-nap-duration-${index}`}
@@ -2642,7 +2642,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         placeholder="时长(分钟)"
                         disabled={busy}
                         min={1}
-                        style={{ width: 140 }}
+                        style={{ width: 140, maxWidth: '100%' }}
                       />
                       <Input
                         data-testid={`ai-sleep-nap-note-${index}`}
@@ -2655,7 +2655,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         )}
                         placeholder="午睡备注"
                         disabled={busy}
-                        style={{ width: 220 }}
+                        style={{ width: 220, maxWidth: '100%' }}
                       />
                       <Button
                         data-testid={`ai-sleep-remove-nap-${index}`}
@@ -2772,7 +2772,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             index,
                             { date: event.target.value.trim() ? event.target.value : undefined },
                           )}
-                          placeholder="日期 YYYY-MM-DD"
+                          placeholder="日期，如 2026-05-10"
                           disabled={busy}
                         />
                         <Space wrap>
@@ -2783,9 +2783,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                               index,
                               { time: event.target.value.trim() ? event.target.value : undefined },
                             )}
-                            placeholder="时间 HH:mm"
+                            placeholder="时间，如 12:30"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                           />
                           <Select
                             classNames={aiCandidateSelectClassNames}
@@ -2795,7 +2795,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="餐次"
                             disabled={busy}
-                            style={{ width: 160 }}
+                            style={{ width: 160, maxWidth: '100%' }}
                             options={MEAL_TYPE_OPTIONS}
                           />
                         </Space>
@@ -2854,7 +2854,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             allowClear
                             placeholder="吃完感觉"
                             disabled={busy}
-                            style={{ width: 180 }}
+                            style={{ width: 180, maxWidth: '100%' }}
                             options={DIET_FEELING_OPTIONS}
                           />
                           <InputNumber
@@ -2870,7 +2870,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                             disabled={busy}
                             min={0}
                             precision={2}
-                            style={{ width: 140 }}
+                            style={{ width: 140, maxWidth: '100%' }}
                           />
                         </Space>
                       </Space>
@@ -2956,7 +2956,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   onChange={(event) => onWaterChange?.(
                     { date: event.target.value.trim() ? event.target.value : undefined },
                   )}
-                  placeholder="日期 YYYY-MM-DD"
+                  placeholder="日期，如 2026-05-10"
                   disabled={busy}
                 />
                 <InputNumber
@@ -2972,7 +2972,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                   placeholder="目标饮水量 ml"
                   disabled={busy}
                   min={0}
-                  style={{ width: 220 }}
+                  style={{ width: 220, maxWidth: '100%' }}
                 />
                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                   {parsed.waterCandidate.intakes.map((intake, index) => (
@@ -2993,7 +2993,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                         placeholder="饮水量 ml"
                         disabled={busy}
                         min={0}
-                        style={{ width: 160 }}
+                        style={{ width: 160, maxWidth: '100%' }}
                       />
                       <Input
                         data-testid={`ai-water-intake-time-${index}`}
@@ -3002,9 +3002,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           index,
                           { time: event.target.value.trim() ? event.target.value : undefined },
                         )}
-                        placeholder="时间 HH:mm"
+                        placeholder="时间，如 14:30"
                         disabled={busy}
-                        style={{ width: 160 }}
+                        style={{ width: 160, maxWidth: '100%' }}
                       />
                       {onRemoveWaterIntake ? (
                         <Button

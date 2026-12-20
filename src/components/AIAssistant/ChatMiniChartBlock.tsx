@@ -254,12 +254,29 @@ export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
       />
       <Tooltip
         contentStyle={TOOLTIP_CONTENT_STYLE}
+        labelStyle={{
+          color: 'var(--awb-text-muted, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)))',
+          marginBottom: 4,
+        }}
         itemStyle={{
           color: 'var(--awb-text, var(--lm-paper-text, #1b1c1a))',
         }}
+        cursor={
+          spec.kind === 'bar'
+            ? { fill: 'var(--lm-paper-fill, rgba(27, 28, 26, 0.06))' }
+            : {
+                stroke: 'var(--awb-border-strong, var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18)))',
+                strokeDasharray: '3 3',
+              }
+        }
         formatter={formatTooltipValue}
       />
-      <Legend wrapperStyle={{ fontSize: 12 }} />
+      <Legend
+        wrapperStyle={{
+          fontSize: 12,
+          color: 'var(--awb-text-muted, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)))',
+        }}
+      />
     </>
   );
 

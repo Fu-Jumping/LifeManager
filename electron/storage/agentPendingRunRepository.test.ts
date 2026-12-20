@@ -134,4 +134,30 @@ describe('agentPendingRunRepository', () => {
 
     db.close();
   });
+
+  it('normalizes offset ISO timestamps to UTC Z on write and expireStaleRuns comparison (FOC-16)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    // 2026-10-18T15:00:00+08:00 === 2026-10-18T07:00:00.000Z
+    const saved = repo.savePendingRun({
+      runId: 'run-tz',
+      sessionId: 'sess-tz',
+      assistantMessageId: 'm-tz',
+      stateJson: '{}',
+      createdAt: '2026-10-18T14:00:00+08:00',
+      expiresAt: '2026-10-18T15:00:00+08:00',
+    });
+    expect(saved.createdAt).toBe('2026-10-18T06:00:00.000Z');
+    expect(saved.expiresAt).toBe('2026-10-18T07:00:00.000Z');
+
+    // 早 1 小时：2026-10-18T06:00:00Z 不得误判过期
+    expect(repo.expireStaleRuns('2026-10-18T14:00:00+08:00')).toBe(0);
+    // 到点：2026-10-18T07:00:00Z 准确过期
+    expect(repo.expireStaleRuns('2026-10-18T07:00:00.000Z')).toBe(1);
+    expect(repo.getPendingRun('run-tz')?.status).toBe('expired');
+
+    db.close();
+  });
 });

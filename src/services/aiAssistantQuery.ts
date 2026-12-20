@@ -12,6 +12,7 @@ import { summarizeSleepTrend } from './wellnessTrends';
 import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 export interface AIAssistantQueryInput {
   text: string;
@@ -41,7 +42,7 @@ export interface AIAssistantQueryResult {
 
 const WEEKDAY_CHARS = '([一二三四五六日天])';
 
-const resolveQueryDate = (
+export const resolveQueryDate = (
   text: string,
   activeDate: string,
 ): string => {
@@ -75,25 +76,47 @@ const resolveQueryDate = (
   if (offsetDate) {
     return offsetDate;
   }
-  const explicit = text.match(/(?<date>\d{4}-\d{2}-\d{2})/u);
-  if (explicit?.groups?.date) {
+  // 四位年份规则置顶（AI-12），防止「2024年3月10日」吞年。
+  const explicitChinese = text.match(/(?<!\d)(?<year>\d{4})年(?<month>\d{1,2})月(?<day>\d{1,2})[日号]/u);
+  if (explicitChinese?.groups?.year && explicitChinese.groups.month && explicitChinese.groups.day) {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const candidate = `${explicitChinese.groups.year}-${pad(Number(explicitChinese.groups.month))}-${pad(Number(explicitChinese.groups.day))}`;
+    if (isValidCalendarDate(candidate)) {
+      return candidate;
+    }
+  }
+  const explicit = text.match(/(?<!\d)(?<date>\d{4}-\d{2}-\d{2})(?!\d)/u);
+  if (explicit?.groups?.date && isValidCalendarDate(explicit.groups.date)) {
     return explicit.groups.date;
   }
-  // 「M月D日/号」：就近年份（过去/未来两个候选取距锚点近者，平距取过去），
-  // 「10月1日」@10-12 落当年 10-01，「12月1日」@10-12 落当年 12-01。
-  const monthDay = text.match(/(?<month>\d{1,2})月(?<day>\d{1,2})[日号]/u);
+  // 「M月D日/号」：就近年份（过去/未来两个有效候选取距锚点近者，平距取过去；拦截 2月30日并支持跨闰年 2月29日）。
+  const monthDay = text.match(/(?<!\d)(?<!\d年)(?<month>\d{1,2})月(?<day>\d{1,2})[日号]/u);
   if (monthDay?.groups?.month && monthDay.groups.day) {
     const month = Number(monthDay.groups.month);
     const day = Number(monthDay.groups.day);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      const year = Number(activeDate.slice(0, 4));
+      const anchorYear = Number(activeDate.slice(0, 4));
       const pad = (value: number) => String(value).padStart(2, '0');
-      const thisYear = `${year}-${pad(month)}-${pad(day)}`;
-      const past = thisYear <= activeDate ? thisYear : `${year - 1}-${pad(month)}-${pad(day)}`;
-      const future = thisYear >= activeDate ? thisYear : `${year + 1}-${pad(month)}-${pad(day)}`;
-      const pastDistance = Math.abs(Date.parse(`${past}T00:00:00.000Z`) - Date.parse(`${activeDate}T00:00:00.000Z`));
-      const futureDistance = Math.abs(Date.parse(`${future}T00:00:00.000Z`) - Date.parse(`${activeDate}T00:00:00.000Z`));
-      return pastDistance <= futureDistance ? past : future;
+      const anchorMs = Date.parse(`${activeDate}T00:00:00.000Z`);
+      const candidates: string[] = [];
+      for (let yearOffset = -8; yearOffset <= 8; yearOffset += 1) {
+        const key = `${anchorYear + yearOffset}-${pad(month)}-${pad(day)}`;
+        if (isValidCalendarDate(key)) {
+          candidates.push(key);
+        }
+      }
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => {
+          const distanceA = Math.abs(Date.parse(`${a}T00:00:00.000Z`) - anchorMs);
+          const distanceB = Math.abs(Date.parse(`${b}T00:00:00.000Z`) - anchorMs);
+          if (distanceA !== distanceB) {
+            return distanceA - distanceB;
+          }
+          return a < b ? -1 : 1;
+        });
+        return candidates[0];
+      }
+      return activeDate;
     }
   }
   // 裸「D号」：就近取最近的该日（当月/前月/次月中合法者，平距取过去），
@@ -146,9 +169,31 @@ const resolveQueryDate = (
     const offset = (WEEKDAY_INDEX[bareWeekday[1]] - currentWeekday + 7) % 7;
     return addDays(activeDate, offset);
   }
-  const short = text.match(/(?<short>\d{2}-\d{2})/u);
-  if (short?.groups?.short) {
-    return `${activeDate.slice(0, 4)}-${short.groups.short}`;
+  const short = text.match(/(?<!\d)(?<!\d-)(?<month>\d{1,2})-(?<day>\d{1,2})(?!\d|-\d|\s*(?:分钟|分|小时|天|章|个|条|页|项|次|点))/u);
+  if (short?.groups?.month && short.groups.day) {
+    const month = Number(short.groups.month);
+    const day = Number(short.groups.day);
+    const anchorYear = Number(activeDate.slice(0, 4));
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const anchorMs = Date.parse(`${activeDate}T00:00:00.000Z`);
+    const candidates: string[] = [];
+    for (let yearOffset = -8; yearOffset <= 8; yearOffset += 1) {
+      const key = `${anchorYear + yearOffset}-${pad(month)}-${pad(day)}`;
+      if (isValidCalendarDate(key)) {
+        candidates.push(key);
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => {
+        const distanceA = Math.abs(Date.parse(`${a}T00:00:00.000Z`) - anchorMs);
+        const distanceB = Math.abs(Date.parse(`${b}T00:00:00.000Z`) - anchorMs);
+        if (distanceA !== distanceB) {
+          return distanceA - distanceB;
+        }
+        return a < b ? -1 : 1;
+      });
+      return candidates[0];
+    }
   }
   return activeDate;
 };
@@ -635,11 +680,14 @@ const resolveMonthSleepQuery = (
 
 const isCourseScheduleActiveInWeek = (
   schedule: AIAssistantQueryInput['snapshot']['courses'][number]['schedule'][number],
-  weekNumber: number,
+  weekNumber: number | null,
 ): boolean => {
-  // 无学期上下文（week 0）时按全周有效处理，与 contextPack 口径一致。
-  if (weekNumber <= 0) {
+  // 无学期上下文（null）时放行；开课前（0）返回 false，避免误报整学期课表（AI-12）。
+  if (weekNumber === null) {
     return true;
+  }
+  if (weekNumber <= 0) {
+    return false;
   }
 
   if (weekNumber < schedule.startWeek || weekNumber > schedule.endWeek) {
@@ -716,18 +764,21 @@ const resolveCourseQuery = (
     .filter((course) => !course.deletedAt)
     .forEach((course) => {
       const semester = semesterById.get(course.semesterId);
-      let weekNumber = 0;
+      let weekNumber: number | null = null;
       if (semester) {
         const dateValue = Date.parse(`${date}T00:00:00.000Z`);
         const startValue = Date.parse(`${semester.startDate}T00:00:00.000Z`);
-        if (!Number.isNaN(dateValue) && !Number.isNaN(startValue) && dateValue >= startValue) {
-          weekNumber = Math.floor((dateValue - startValue) / (24 * 60 * 60 * 1000) / 7) + 1;
+        if (!Number.isNaN(dateValue) && !Number.isNaN(startValue)) {
+          weekNumber = dateValue < startValue
+            ? 0
+            : Math.floor((dateValue - startValue) / (24 * 60 * 60 * 1000) / 7) + 1;
         }
       }
 
       const exceptions = exceptionsByCourse.get(course.id) ?? [];
       course.schedule.forEach((schedule) => {
-        if (schedule.dayOfWeek !== weekday || !isCourseScheduleActiveInWeek(schedule, weekNumber)) {
+        const normalizedDayOfWeek = schedule.dayOfWeek === 0 ? 7 : schedule.dayOfWeek;
+        if (normalizedDayOfWeek !== weekday || !isCourseScheduleActiveInWeek(schedule, weekNumber)) {
           return;
         }
 
@@ -830,9 +881,12 @@ const resolveSleepQualityQuery = (
   text: string,
   activeDate: string,
 ): string => {
-  const hasDateAnchor = /昨天|昨晚|昨夜|前天|上周|上上周|\d{4}-\d{2}-\d{2}|\d{2}-\d{2}/u.test(text);
+  const resolvedDate = resolveQueryDate(text, activeDate);
+  const hasDateAnchor = resolvedDate !== activeDate
+    || /今天|今日|昨晚|昨夜|当天/u.test(text)
+    || text.includes(activeDate);
   if (hasDateAnchor) {
-    return resolveSleepQuery(snapshot, resolveQueryDate(text, activeDate));
+    return resolveSleepQuery(snapshot, resolvedDate);
   }
 
   const trend = summarizeSleepTrend(snapshot.sleepRecords, activeDate);

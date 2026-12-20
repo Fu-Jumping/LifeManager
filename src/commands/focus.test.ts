@@ -473,4 +473,88 @@ describe('focus commands', () => {
       }),
     ]);
   });
+
+  it('keeps early-morning logical date idempotent on replace, supports count+天 day progress, and ignores 0-minute logs', async () => {
+    const countDayTask: Task = {
+      id: 'task-count-day',
+      title: 'Count Day Task',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-04-10T00:00:00.000Z',
+      updatedAt: '2026-04-10T00:00:00.000Z',
+      dateMode: 'progress',
+      startDate: '2026-04-10',
+      progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 0 },
+    } as Task;
+    const snapshot: DBData = {
+      tasks: [countDayTask],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [
+        {
+          id: 'focus-early',
+          date: '2026-04-10',
+          startTime: '01:00',
+          endTime: '01:30',
+          duration: 30,
+          tag: 'Night',
+          taskId: 'task-count-day',
+          createdAt: '2026-04-11T01:00:00.000Z',
+          updatedAt: '2026-04-11T01:30:00.000Z',
+        },
+        {
+          id: 'focus-zero',
+          date: '2026-04-12',
+          startTime: '09:00',
+          endTime: '09:00',
+          duration: 0,
+          tag: 'Zero',
+          taskId: 'task-count-day',
+        },
+      ],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+    };
+    const deps = createBaseDeps(snapshot);
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => 'new-id',
+      now: () => '2026-04-12T12:00:00.000Z',
+    });
+
+    await commands.replaceFocusSession('focus-early', {
+      date: '2026-04-10',
+      startTime: '01:00',
+      endTime: '01:30',
+      duration: 30,
+      tag: 'Edited Night',
+      taskId: 'task-count-day',
+    });
+
+    const writtenLogs = (deps.focusRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as FocusLog[];
+    expect(writtenLogs.find((item) => item.id === 'focus-early')?.date).toBe('2026-04-10');
+    expect(deps.appRepo.writeCollection).toHaveBeenCalledWith('dailyStats', [
+      { date: '2026-04-10', focusDuration: 30 },
+    ]);
+    expect(deps.progressRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'task-count-day:2026-04-10:focus-day',
+        taskId: 'task-count-day',
+        date: '2026-04-10',
+        unitType: 'day',
+        delta: 1,
+      }),
+    ]);
+  });
 });

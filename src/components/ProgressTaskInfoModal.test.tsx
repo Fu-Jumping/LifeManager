@@ -164,7 +164,7 @@ describe('ProgressTaskInfoModal', () => {
       </App>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'project-detail-supplement-trigger' }));
+    fireEvent.click(screen.getByTestId('project-detail-supplement-trigger'));
 
     expect(await screen.findByTestId('progress-task-supplement-paper-modal')).toBeInTheDocument();
     expect(screen.getByTestId('progress-task-paper-modal')).toBeInTheDocument();
@@ -178,7 +178,7 @@ describe('ProgressTaskInfoModal', () => {
     fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
     expect(screen.getByRole('tab', { name: '添加增量' })).toHaveAttribute('aria-selected', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
+    fireEvent.click(screen.getByTestId('progress-task-supplement-cancel'));
 
     await waitFor(() => {
       expect(screen.getByTestId('progress-task-supplement-paper-modal')).toHaveClass('paper-modal__shell--closing');
@@ -294,5 +294,90 @@ describe('ProgressTaskInfoModal', () => {
     const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
     expect(plusBtn).toBeDisabled();
     expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+  });
+
+  it('TASK-18: 未开始的天数坚持项目提示「项目尚未开始」而非「今日天数已记录」', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const futureDayTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-day-future',
+      startDate: dayjs(today).add(5, 'day').format('YYYY-MM-DD'),
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 0 },
+      projectMeta: { kind: 'continuous', status: 'not_started' },
+    };
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={futureDayTask}
+          todayDate={today}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '项目尚未开始');
+  });
+
+  it('后台 task 刷新不关闭已打开的补录弹窗，切换模式会重置输入，空描述不渲染空白描述区', async () => {
+    const timeTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-time-refresh',
+      title: 'Time Refresh Project',
+      timeSpent: 30,
+      description: '   ',
+      progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    const { rerender } = render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={timeTask}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    // 去除重复标题与空白描述区域
+    expect(screen.getAllByText('Time Refresh Project')).toHaveLength(1);
+    expect(document.querySelector('.progress-task-paper__description')).toBeNull();
+
+    // 打开补录弹窗并输入内容
+    fireEvent.click(screen.getByTestId('project-detail-supplement-trigger'));
+    const supplementInput = (await screen.findByLabelText('新的累计')) as HTMLInputElement;
+    expect(supplementInput.value).toBe('30');
+
+    // 切换增量模式后输入清空重置
+    fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
+    const deltaInput = (await screen.findByLabelText('增加')) as HTMLInputElement;
+    expect(deltaInput.value).toBe('');
+    fireEvent.change(deltaInput, { target: { value: '15' } });
+    expect(deltaInput.value).toBe('15');
+
+    // 后台 task 对象刷新（同 id）不应关闭补录弹窗或清空输入
+    rerender(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={{ ...timeTask, timeSpent: 40 }}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+    expect(screen.getByTestId('progress-task-supplement-paper-modal')).toBeInTheDocument();
+    expect((screen.getByLabelText('增加') as HTMLInputElement).value).toBe('15');
   });
 });

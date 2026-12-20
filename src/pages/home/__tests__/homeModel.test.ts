@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 
 import { buildHomeV1FixtureDb } from '../../../test/homeV1Fixture';
+import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 import { buildHomeDuration, buildHomeSummaryModel, buildTaskDateLabel, isHabitDueOnDate } from '../homeModel';
 
 const today = () => dayjs().format('YYYY-MM-DD');
@@ -184,5 +185,212 @@ describe('homeModel', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('excludes archived and project tasks from tomorrow plan count and resolves companion custom name', () => {
+    const data = buildHomeV1FixtureDb();
+    const tomorrowStr = dayjs('2026-03-18').add(1, 'day').format('YYYY-MM-DD');
+    data.tasks = [
+      {
+        id: 't-valid',
+        title: 'Valid tomorrow',
+        status: 'todo',
+        isDailyPlan: true,
+        planDate: tomorrowStr,
+        timeSpent: 0,
+        createdAt: '2026-03-18T00:00:00.000Z',
+        updatedAt: '2026-03-18T00:00:00.000Z',
+      },
+      {
+        id: 't-archived',
+        title: 'Archived tomorrow',
+        status: 'todo',
+        isDailyPlan: true,
+        planDate: tomorrowStr,
+        archived: true,
+        timeSpent: 0,
+        createdAt: '2026-03-18T00:00:00.000Z',
+        updatedAt: '2026-03-18T00:00:00.000Z',
+      },
+      {
+        id: 't-project',
+        title: 'Project tomorrow',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'progress',
+        planDate: tomorrowStr,
+        progressConfig: { type: 'count', total: 10, current: 1, unit: '章' },
+        timeSpent: 0,
+        createdAt: '2026-03-18T00:00:00.000Z',
+        updatedAt: '2026-03-18T00:00:00.000Z',
+      },
+    ];
+    data.settings = {
+      ...data.settings!,
+      general: { ...data.settings!.general, username: 'AccountName' },
+      companion: {
+        ...data.settings!.companion,
+        useCustomName: true,
+        customName: '阿晴',
+      },
+    };
+
+    const model = buildHomeSummaryModel(data, '2026-03-18');
+    expect(model.metrics.planCount).toBe(1);
+    expect(model.username).toBe('阿晴');
+    expect(model.focus.segments.every((seg) => Boolean(seg.label))).toBe(true);
+  });
+
+  it('CORE-11 & STAT-05: sorts pre-dawn entries after daytime under dayStartHour, skips zero-length spans, splits cross-midnight spans and uses nowMs', () => {
+    const data = buildHomeV1FixtureDb();
+    data.settings = {
+      ...data.settings!,
+      schedule: {
+        ...data.settings!.schedule,
+        dayStartHour: 4,
+      },
+    };
+    data.dietRecords = [
+      {
+        id: 'd-dawn-snack',
+        date: '2026-04-10',
+        time: '01:00',
+        type: 'snack',
+        name: '夜宵',
+        createdAt: '2026-04-11T01:00:00',
+        updatedAt: '2026-04-11T01:00:00',
+      },
+      {
+        id: 'd-morning',
+        date: '2026-04-10',
+        time: '09:00',
+        type: 'breakfast',
+        name: '早餐',
+        createdAt: '2026-04-10T09:00:00',
+        updatedAt: '2026-04-10T09:00:00',
+      },
+    ];
+    data.focusLogs = [
+      {
+        id: 'f-zero',
+        date: '2026-04-10',
+        startTime: '09:00',
+        endTime: '09:00',
+        duration: 0,
+        tag: '零长',
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'f-cross',
+        date: '2026-04-10',
+        startTime: '23:30',
+        endTime: '01:30',
+        duration: 120,
+        tag: '夜读',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    const nowMs = new Date(2026, 3, 11, 2, 30, 0).getTime();
+    const model = buildHomeSummaryModel(data, '2026-04-10', nowMs);
+
+    expect(model.diet.meals.map((meal) => meal.time)).toEqual(['09:00', '01:00']);
+    expect(model.diet.meals[1].icons[0]).toBe(homeV1Assets.foodTea);
+    expect(model.focus.segments.map((seg) => seg.label)).toEqual([
+      '00:00-01:30 · 1h30min',
+      '23:30-24:00 · 30min',
+    ]);
+    expect(model.focus.nowPct).toBeCloseTo((2 * 60 + 30) / (24 * 60) * 100, 3);
+  });
+
+  it('STAT-07 & STAT-12 & STAT-14: keeps weekly habit streak across rest days, unifies tomorrow count and respects startOfWeek=0', () => {
+    const data = buildHomeV1FixtureDb();
+    data.settings = {
+      ...data.settings!,
+      schedule: {
+        ...data.settings!.schedule,
+        startOfWeek: 0,
+        dayStartHour: 4,
+      },
+    };
+    data.habits = [
+      {
+        id: 'h-mwf',
+        title: '健身',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'weekly', days: [1, 3, 5] },
+        archived: false,
+        createdAt: '2026-03-01T00:00:00.000Z',
+      },
+      {
+        id: 'h-custom-dawn',
+        title: '隔日写作',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'custom', interval: 2 },
+        archived: false,
+        createdAt: new Date(2026, 3, 11, 2, 0, 0).toISOString(),
+      },
+    ];
+    // 2026-04-12 is Sunday; logical creation date of h-custom-dawn is 2026-04-10.
+    // Due dates for h-mwf: Mon 04-06, Wed 04-08, Fri 04-10 (3 consecutive scheduled days).
+    data.habitRecords = [
+      { id: 'r1', habitId: 'h-mwf', date: '2026-04-06', value: 1, completed: true, createdAt: '', updatedAt: '' },
+      { id: 'r2', habitId: 'h-mwf', date: '2026-04-08', value: 1, completed: true, createdAt: '', updatedAt: '' },
+      { id: 'r3', habitId: 'h-mwf', date: '2026-04-10', value: 1, completed: true, createdAt: '', updatedAt: '' },
+    ];
+    data.tasks = [
+      {
+        id: 't-done',
+        title: '已完成明日任务',
+        status: 'completed',
+        isDailyPlan: true,
+        planDate: '2026-04-13',
+        timeSpent: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 't-range',
+        title: '跨明日区间任务',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'range',
+        startDate: '2026-04-12',
+        endDate: '2026-04-14',
+        timeSpent: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 't-rec',
+        title: '明日重复任务',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'recurring',
+        startDate: '2026-04-10',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        timeSpent: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    expect(isHabitDueOnDate(data.habits[1], '2026-04-10', 4)).toBe(true);
+    expect(isHabitDueOnDate(data.habits[1], '2026-04-12', 4)).toBe(true);
+    expect(isHabitDueOnDate(data.habits[1], '2026-04-11', 4)).toBe(false);
+
+    const sundayModel = buildHomeSummaryModel(data, '2026-04-12');
+    // startOfWeek=0: 2026-04-12 (Sunday) starts week 16 (ISO Monday-start week is 15)
+    expect(sundayModel.weekLabel).toBe('第 16 周');
+    expect(sundayModel.metrics.planCount).toBe(2);
+
+    const fridayModel = buildHomeSummaryModel(data, '2026-04-10');
+    expect(fridayModel.habits.find((h) => h.id === 'h-mwf')?.streak).toBe(3);
   });
 });

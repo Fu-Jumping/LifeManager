@@ -42,6 +42,9 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
       : delta < 0
         ? '比昨天少睡'
         : '比昨天多睡';
+  const weekDiff = view.weekAverageMinutes !== null
+    ? view.duration.minutes - view.weekAverageMinutes
+    : 0;
 
   return (
     <HomeCardShell
@@ -69,7 +72,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
               end={view.wakeTime}
               size={12}
               className="lm-home-sleep__range"
-              aria-label="入睡与起床时刻"
+              aria-label={`入睡 ${view.bedTime}，起床 ${view.wakeTime}`}
               data-testid="home-sleep-range"
             />
           ) : (
@@ -99,12 +102,18 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
           )}
         </div>
         <div className="lm-home-sleep__compare-cell">
-          <span className="lm-home-sleep__compare-label">本周平均</span>
+          <span className="lm-home-sleep__compare-label">近 7 天平均</span>
           <span className="lm-home-sleep__average">
             {view.weekAverageDuration ? (
               <>
                 <HomeDuration value={view.weekAverageDuration} size="sm" />
-                <img src={homeV1Assets.trendUpSmallIcon} alt="" />
+                {weekDiff !== 0 ? (
+                  <img
+                    src={weekDiff > 0 ? homeV1Assets.trendUpSmallIcon : homeV1Assets.trendDownIcon}
+                    alt=""
+                    className="lm-home-sleep__week-trend"
+                  />
+                ) : null}
               </>
             ) : (
               <span className="lm-home-delta__fallback">—</span>

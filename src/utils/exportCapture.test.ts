@@ -273,5 +273,84 @@ describe('captureElementToPngDataUrl', () => {
     expect(options.height).toBe(3200);
     expect(options.useCORS).toBe(true);
     expect(options.scale).toBe(2);
+    expect(options.backgroundColor).toBe('#ffffff');
+  });
+
+  it('buildExportHtml2CanvasOptions resolves computed backgroundColor and neutralizes color(srgb ...)', () => {
+    const element = document.createElement('div');
+    const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      backgroundColor: 'color(srgb 0.117647 0.109804 0.101961 / 1)',
+    } as CSSStyleDeclaration);
+
+    const options = buildExportHtml2CanvasOptions(element);
+    expect(options.backgroundColor).toBe('rgba(30, 28, 26, 1)');
+
+    getComputedStyleSpy.mockRestore();
+  });
+
+  it('inlines computed RGB colors onto SVG attributes and styles inside onclone', async () => {
+    const element = document.createElement('div');
+    element.innerHTML = `
+      <svg stroke="currentColor" style="color: var(--lm-paper-accent)">
+        <path d="M0 0 L10 10" stroke="var(--lm-paper-accent)" fill="var(--lm-paper-accent-soft)" />
+        <line x1="0" y1="0" x2="10" y2="0" style="stroke: currentColor" />
+      </svg>
+    `;
+
+    html2canvasMock.mockImplementation(async (_el: HTMLElement, options?: { onclone?: (doc: Document, clonedEl?: HTMLElement) => void | Promise<void> }) => {
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = element.outerHTML;
+      const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+
+      Object.defineProperty(clonedDocument, 'defaultView', {
+        configurable: true,
+        value: {
+          getComputedStyle: (node: Element) => {
+            if (node.tagName.toLowerCase() === 'svg') {
+              return {
+                color: 'rgb(42, 136, 81)',
+                fill: '',
+                stroke: 'rgb(42, 136, 81)',
+                getPropertyValue: (prop: string) => (prop === 'color' || prop === 'stroke' ? 'rgb(42, 136, 81)' : ''),
+              } as unknown as CSSStyleDeclaration;
+            }
+            if (node.tagName.toLowerCase() === 'path') {
+              return {
+                color: 'rgb(42, 136, 81)',
+                fill: 'color(srgb 0.917647 0.964706 0.933333 / 1)',
+                stroke: 'rgb(42, 136, 81)',
+                getPropertyValue: (prop: string) => {
+                  if (prop === 'stroke') return 'rgb(42, 136, 81)';
+                  if (prop === 'fill') return 'color(srgb 0.917647 0.964706 0.933333 / 1)';
+                  return '';
+                },
+              } as unknown as CSSStyleDeclaration;
+            }
+            return {
+              color: 'rgb(42, 136, 81)',
+              fill: '',
+              stroke: 'rgb(42, 136, 81)',
+              getPropertyValue: (prop: string) => (prop === 'stroke' || prop === 'color' ? 'rgb(42, 136, 81)' : ''),
+            } as unknown as CSSStyleDeclaration;
+          },
+        },
+      });
+
+      await options?.onclone?.(clonedDocument, clonedEl);
+
+      const svg = clonedEl.querySelector('svg')!;
+      const path = clonedEl.querySelector('path')!;
+      const line = clonedEl.querySelector('line') as SVGLineElement;
+
+      expect(svg.getAttribute('stroke')).toBe('rgb(42, 136, 81)');
+      expect(svg.style.color).toBe('rgb(42, 136, 81)');
+      expect(path.getAttribute('stroke')).toBe('rgb(42, 136, 81)');
+      expect(path.getAttribute('fill')).toBe('rgba(234, 246, 238, 1)');
+      expect(line.style.stroke).toBe('rgb(42, 136, 81)');
+
+      return { toDataURL: () => 'data:image/png;base64,svg-inlined' };
+    });
+
+    await expect(captureElementToPngDataUrl(element)).resolves.toBe('data:image/png;base64,svg-inlined');
   });
 });

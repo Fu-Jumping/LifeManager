@@ -1,15 +1,23 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Form, Space, Empty, Select, DatePicker, message } from 'antd';
-import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { App, Form, Space, Empty, Select, DatePicker } from 'antd';
+import {
+  DragDropContext,
+  Droppable,
+  Draggable,
+  type DraggableProvided,
+  type DraggableStateSnapshot,
+  type DropResult,
+} from '@hello-pangea/dnd';
 import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
-import type { Task } from '../types';
+import type { DBData, Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
-import { resolveLogicalDate } from '../utils/logicalDate';
+import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import { saveTask, setTaskPlanDate } from '../commands/tasks';
-import TaskDatePicker from './TaskDatePicker';
+import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
@@ -17,6 +25,24 @@ import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { IconLabel } from './generated-icons/IconLabel';
 import { DSButton, DSGhostButton, DSInput, DSTag, DSTextarea, FigmaIcon, type DSTagColor } from './design-system';
+
+const formatTaskTimeLabel = (startTime?: string, endTime?: string): string | null => {
+  if (startTime && endTime) {
+    return `${startTime} - ${endTime}`;
+  }
+  if (startTime) {
+    return `${startTime} 开始`;
+  }
+  if (endTime) {
+    return `${endTime} 结束`;
+  }
+  return null;
+};
+
+const isMultiDayRangeTask = (task: Task): boolean => Boolean(
+  task.dateMode === 'range'
+  || (task.startDate && task.endDate && task.startDate !== task.endDate),
+);
 
 const TAG_COLOR_MAP: Record<string, DSTagColor> = {
   green: 'green',
@@ -43,62 +69,152 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   onSuccess,
   targetDate,
 }) => {
+  const { message } = App.useApp();
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
+  const [isSavingTask, setIsSavingTask] = useState(false);
   const [addTaskForm] = Form.useForm();
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const poolScrollbar = useTransientScrollbar();
+  const tomorrowScrollbar = useTransientScrollbar();
   const { currentTheme } = useTheme();
+  const logicalToday = useLogicalToday(dayStartHour);
   
   const tomorrow = useMemo(() => {
     if (targetDate && dayjs(targetDate).isValid()) {
       return dayjs(targetDate).format('YYYY-MM-DD');
     }
-    return resolveLogicalDate(undefined, dayStartHour).add(1, 'day').format('YYYY-MM-DD');
-  }, [dayStartHour, targetDate]);
+    return dayjs(logicalToday).add(1, 'day').format('YYYY-MM-DD');
+  }, [logicalToday, targetDate]);
+
+  const planAnchorDate = useMemo(
+    () => dayjs(tomorrow).subtract(1, 'day').format('YYYY-MM-DD'),
+    [tomorrow],
+  );
 
   const fetchTasks = async () => {
-    const dbData = await getDB();
-    if (dbData) {
-      setTasks(dbData.tasks ?? []);
-      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    try {
+      const dbData = await getDB();
+      if (dbData) {
+        setTasks(dbData.tasks ?? []);
+        setTaskOccurrences(dbData.taskOccurrences ?? []);
+        setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+      }
+    } catch (error) {
+      console.error('Failed to fetch tomorrow planning tasks:', error);
+      message.error?.('加载任务失败，请重试');
     }
   };
 
   useEffect(() => {
     if (visible) {
-      fetchTasks();
+      void fetchTasks();
     }
   }, [visible]);
 
   useEffect(() => {
-    addTaskForm.setFieldValue('dateConfig', { dateMode: 'single', startDate: tomorrow });
-  }, [addTaskForm, tomorrow, isAddTaskModalVisible]);
+    if (isAddTaskModalVisible) {
+      const timer = window.setTimeout(() => {
+        titleInputRef.current?.focus();
+      }, 0);
+      const renderReadonlyTomorrowTaskCard = (task: Task) => {
+    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
+    const isRecurring = Boolean(task.occurrenceMeta);
+    const badgeLabel = isRecurring ? '重复任务' : '跨天任务';
+    const badgeColor: DSTagColor = isRecurring ? 'purple' : 'blue';
+    return (
+      <div
+        key={task.id}
+        data-testid={`tomorrow-plan-readonly-${task.id}`}
+        style={{
+          marginBottom: 8,
+          padding: '10px 12px',
+          border: '1px dashed var(--lm-ds-border-separator)',
+          borderRadius: 8,
+          borderLeft: '3px solid var(--lm-ds-label-tertiary)',
+          background: 'var(--lm-ds-bg-tertiary)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+            <span
+              title={task.title}
+              style={{
+                color: 'var(--lm-ds-label-primary)',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {task.title}
+            </span>
+            {timeLabel && (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: 'var(--lm-ds-label-secondary)',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {timeLabel}
+              </span>
+            )}
+          </div>
+          <DSTag color={badgeColor} size="sm" style={{ flexShrink: 0 }}>
+            {badgeLabel}
+          </DSTag>
+        </div>
+      </div>
+    );
+  };
 
-  const { poolTasks, tomorrowTasks } = useMemo(() => {
+  return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [isAddTaskModalVisible]);
+
+  const { poolTasks, editableTomorrowTasks, readonlyTomorrowTasks, tomorrowCount } = useMemo(() => {
+    const unifiedTomorrow = getTomorrowPlanTasks({ tasks, taskOccurrences }, planAnchorDate);
+    const editableList: Task[] = [];
+    const readonlyList: Task[] = [];
+
+    unifiedTomorrow.forEach((task) => {
+      if (task.occurrenceMeta || isMultiDayRangeTask(task)) {
+        readonlyList.push(task);
+      } else {
+        editableList.push(task);
+      }
+    });
+
     const pool: Task[] = [];
-    const tomorrowList: Task[] = [];
-    
-    tasks.forEach(task => {
+    tasks.forEach((task) => {
       if (
         task.deletedAt
         || task.archived
         || isProjectTask(task)
         || task.dateMode === 'recurring'
+        || isMultiDayRangeTask(task)
         || task.status === 'completed'
       ) {
         return;
       }
-      
-      if (task.planDate === tomorrow) {
-        tomorrowList.push(task);
-      } else {
+
+      if ((task.planDate || task.startDate) !== tomorrow) {
         pool.push(task);
       }
     });
-    
-    return { poolTasks: pool, tomorrowTasks: tomorrowList };
-  }, [tasks, tomorrow]);
+
+    return {
+      poolTasks: pool,
+      editableTomorrowTasks: editableList,
+      readonlyTomorrowTasks: readonlyList,
+      tomorrowCount: unifiedTomorrow.length,
+    };
+  }, [planAnchorDate, taskOccurrences, tasks, tomorrow]);
 
   const handleDragEnd = async (result: DropResult) => {
     const { source, destination, draggableId } = result;
@@ -109,87 +225,104 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       return;
     }
 
-    // Moving between lists
     const task = tasks.find(t => t.id === draggableId);
-    if (!task) return;
+    if (!task || task.occurrenceMeta || task.dateMode === 'recurring' || isMultiDayRangeTask(task)) return;
 
     const nextPlanDate = destination.droppableId === 'tomorrow' ? tomorrow : undefined;
-    const commandResult = await setTaskPlanDate(draggableId, nextPlanDate);
-    setTasks(commandResult.tasks ?? tasks);
+    try {
+      const commandResult = await setTaskPlanDate(draggableId, nextPlanDate);
+      setTasks((prev) => commandResult.tasks ?? prev);
+    } catch (error) {
+      console.error('Failed to move task in tomorrow planning:', error);
+      message.error?.('更新计划失败，请重试');
+    }
   };
 
   const handleAddTask = async () => {
+    if (isSavingTask) return;
+
+    let values: {
+      title: string;
+      description?: string;
+      status: Task['status'];
+      scene?: Task['scene'];
+      quadrant?: Task['quadrant'];
+      color?: string;
+      timeRange?: [dayjs.Dayjs | null, dayjs.Dayjs | null];
+    };
     try {
-        const values = await addTaskForm.validateFields();
-        
-        let startTime: string | undefined;
-        let endTime: string | undefined;
-        
-        if (values.timeRange) {
-            startTime = values.timeRange[0].format('HH:mm');
-            endTime = values.timeRange[1].format('HH:mm');
-        }
+      values = await addTaskForm.validateFields();
+    } catch {
+      return;
+    }
 
-        const { timeRange, dateConfig, ...restValues } = values;
+    const trimmedTitle = values.title.trim();
+    if (!trimmedTitle) {
+      return;
+    }
 
-        // Map dateConfig to task fields
-        const dateProps: Partial<Task> = {};
-        if (dateConfig) {
-            dateProps.dateMode = dateConfig.dateMode;
-            dateProps.startDate = dateConfig.startDate;
-            dateProps.endDate = dateConfig.endDate;
-            dateProps.recurringRule = dateConfig.recurringRule;
-            
-            // Backward compatibility
-            if (dateConfig.dateMode === 'single') {
-                dateProps.planDate = dateConfig.startDate;
-            } else {
-                dateProps.planDate = dateConfig.startDate;
-            }
-        } else {
-            // Fallback if no dateConfig (shouldn't happen with initialValue)
-            dateProps.planDate = tomorrow;
-            dateProps.startDate = tomorrow;
-            dateProps.dateMode = 'single';
-        }
+    setIsSavingTask(true);
+    try {
+      let startTime: string | undefined;
+      let endTime: string | undefined;
 
-        const newTask: Task = {
-            id: uuidv4(),
-            title: values.title,
-            description: values.description,
-            status: values.status,
-            scene: values.scene,
-            quadrant: values.quadrant,
-            isDailyPlan: true,
-            // planDate: tomorrow, // Handled by dateConfig
-            startTime,
-            endTime,
-            timeSpent: 0,
-            color: values.color,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            ...dateProps
-        };
+      if (values.timeRange?.[0] && values.timeRange?.[1]) {
+        startTime = values.timeRange[0].format('HH:mm');
+        endTime = values.timeRange[1].format('HH:mm');
+      }
 
-        const saveResult = await saveTask(newTask);
-        setTasks(saveResult.tasks);
-        
-        setIsAddTaskModalVisible(false);
-        addTaskForm.resetFields();
-        message.success('任务添加成功');
+      const nowIso = new Date().toISOString();
+      const newTask: Task = {
+        id: uuidv4(),
+        title: trimmedTitle,
+        description: values.description?.trim() || undefined,
+        status: values.status,
+        scene: values.scene,
+        quadrant: values.quadrant,
+        isDailyPlan: true,
+        dateMode: 'single',
+        startDate: tomorrow,
+        planDate: tomorrow,
+        startTime,
+        endTime,
+        timeSpent: 0,
+        color: values.color,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const saveResult = await saveTask(newTask);
+      setTasks((prev) => saveResult.tasks ?? [...prev, saveResult.task]);
+
+      setIsAddTaskModalVisible(false);
+      addTaskForm.resetFields();
+      message.success?.('任务添加成功');
     } catch (error) {
-        console.error('Validation failed:', error);
+      console.error('Failed to save tomorrow task:', error);
+      message.error?.('保存任务失败，请重试');
+    } finally {
+      setIsSavingTask(false);
     }
   };
 
   const handleRemoveFromPlan = async (taskId: string) => {
-    const commandResult = await setTaskPlanDate(taskId, undefined);
-    setTasks(commandResult.tasks ?? tasks);
+    try {
+      const commandResult = await setTaskPlanDate(taskId, undefined);
+      setTasks((prev) => commandResult.tasks ?? prev);
+    } catch (error) {
+      console.error('Failed to remove task from tomorrow plan:', error);
+      message.error?.('移出明日计划失败，请重试');
+    }
   };
 
   const handleAddToPlan = async (taskId: string) => {
-    const commandResult = await setTaskPlanDate(taskId, tomorrow);
-    setTasks(commandResult.tasks ?? tasks);
+    try {
+      const commandResult = await setTaskPlanDate(taskId, tomorrow);
+      setTasks((prev) => commandResult.tasks ?? prev);
+    } catch (error) {
+      console.error('Failed to add task to tomorrow plan:', error);
+      message.error?.('添加到明日计划失败，请重试');
+    }
   };
 
     // 任务颜色预设属于用户可选调色板，保留固定色值，不随主题令牌切换。
@@ -208,9 +341,228 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
     const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
+  const renderPoolTaskCard = (
+    task: Task,
+    provided: DraggableProvided,
+    snapshot: DraggableStateSnapshot,
+  ) => (
+    <div
+      ref={provided.innerRef}
+      {...provided.draggableProps}
+      {...provided.dragHandleProps}
+      style={{
+        marginBottom: 8,
+        padding: '10px 12px',
+        border: '1px solid var(--lm-ds-border-separator)',
+        borderRadius: 8,
+        cursor: snapshot.isDragging ? 'grabbing' : 'grab',
+        boxShadow: snapshot.isDragging ? 'var(--lm-ds-shadow-overlay)' : 'var(--lm-ds-shadow-comp-sm)',
+        opacity: snapshot.isDragging ? 0.94 : 1,
+        background: 'var(--lm-ds-bg-secondary)',
+        ...provided.draggableProps.style,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <span
+          title={task.title}
+          style={{
+            color: 'var(--lm-ds-label-primary)',
+            minWidth: 0,
+            flex: 1,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {task.title}
+        </span>
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon="plus"
+          style={{ flexShrink: 0 }}
+          aria-label={`添加 ${task.title} 到明日计划`}
+          data-testid={`tomorrow-plan-add-${task.id}`}
+          onClick={() => { void handleAddToPlan(task.id); }}
+        />
+      </div>
+    </div>
+  );
+
+  const renderTomorrowTaskCard = (
+    task: Task,
+    provided: DraggableProvided,
+    snapshot: DraggableStateSnapshot,
+  ) => {
+    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
+    const renderReadonlyTomorrowTaskCard = (task: Task) => {
+    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
+    const isRecurring = Boolean(task.occurrenceMeta);
+    const badgeLabel = isRecurring ? '重复任务' : '跨天任务';
+    const badgeColor: DSTagColor = isRecurring ? 'purple' : 'blue';
+    return (
+      <div
+        key={task.id}
+        data-testid={`tomorrow-plan-readonly-${task.id}`}
+        style={{
+          marginBottom: 8,
+          padding: '10px 12px',
+          border: '1px dashed var(--lm-ds-border-separator)',
+          borderRadius: 8,
+          borderLeft: '3px solid var(--lm-ds-label-tertiary)',
+          background: 'var(--lm-ds-bg-tertiary)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+            <span
+              title={task.title}
+              style={{
+                color: 'var(--lm-ds-label-primary)',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {task.title}
+            </span>
+            {timeLabel && (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: 'var(--lm-ds-label-secondary)',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {timeLabel}
+              </span>
+            )}
+          </div>
+          <DSTag color={badgeColor} size="sm" style={{ flexShrink: 0 }}>
+            {badgeLabel}
+          </DSTag>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+      <div
+        ref={provided.innerRef}
+        {...provided.draggableProps}
+        {...provided.dragHandleProps}
+        style={{
+          marginBottom: 8,
+          padding: '10px 12px',
+          border: '1px solid var(--lm-ds-border-separator)',
+          borderRadius: 8,
+          cursor: snapshot.isDragging ? 'grabbing' : 'grab',
+          borderLeft: '3px solid var(--lm-ds-theme-base)',
+          boxShadow: snapshot.isDragging ? 'var(--lm-ds-shadow-overlay)' : 'var(--lm-ds-shadow-comp-sm)',
+          opacity: snapshot.isDragging ? 0.94 : 1,
+          background: 'var(--lm-ds-bg-secondary)',
+          ...provided.draggableProps.style,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+            <FigmaIcon name="drag" size={14} style={{ color: 'var(--lm-ds-label-tertiary)', flexShrink: 0 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+              <span
+                title={task.title}
+                style={{
+                  color: 'var(--lm-ds-label-primary)',
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {task.title}
+              </span>
+              {timeLabel && (
+                <span
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--lm-ds-label-secondary)',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {timeLabel}
+                </span>
+              )}
+            </div>
+          </div>
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            intent="danger"
+            icon="trash"
+            style={{ flexShrink: 0 }}
+            aria-label={`从明日计划移除 ${task.title}`}
+            data-testid={`tomorrow-plan-remove-${task.id}`}
+            onClick={() => { void handleRemoveFromPlan(task.id); }}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const renderReadonlyTomorrowTaskCard = (task: Task) => {
+    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
+    const isRecurring = Boolean(task.occurrenceMeta);
+    const badgeLabel = isRecurring ? '重复任务' : '跨天任务';
+    const badgeColor: DSTagColor = isRecurring ? 'purple' : 'blue';
+    return (
+      <div
+        key={task.id}
+        data-testid={`tomorrow-plan-readonly-${task.id}`}
+        style={{
+          marginBottom: 8,
+          padding: '10px 12px',
+          border: '1px dashed var(--lm-ds-border-separator)',
+          borderRadius: 8,
+          borderLeft: '3px solid var(--lm-ds-label-tertiary)',
+          background: 'var(--lm-ds-bg-tertiary)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+            <span
+              title={task.title}
+              style={{
+                color: 'var(--lm-ds-label-primary)',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {task.title}
+            </span>
+            {timeLabel && (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: 'var(--lm-ds-label-secondary)',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {timeLabel}
+              </span>
+            )}
+          </div>
+          <DSTag color={badgeColor} size="sm" style={{ flexShrink: 0 }}>
+            {badgeLabel}
+          </DSTag>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
-        <Form form={addTaskForm} component={false} />
         <PaperModal
         title={`明日计划 (${tomorrow})`}
         open={visible}
@@ -226,18 +578,36 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         closeLabel="关闭明日计划"
         dataTestId="tomorrow-planning-paper-modal"
         >
-        <div style={{ height: '60vh', overflow: 'hidden' }}>
+        <div
+          style={{
+            height: '60vh',
+            overflow: 'hidden',
+            border: '1px solid var(--lm-paper-line, var(--lm-ds-border-separator))',
+            borderRadius: 10,
+          }}
+        >
         <DragDropContext onDragEnd={handleDragEnd}>
             <div style={{ display: 'flex', height: '100%' }}>
                 {/* Left Column: Task Pool */}
                 {showTaskPool && (
-                    <div style={{ flex: 1, borderRight: '1px solid var(--lm-ds-border-separator)', display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-tertiary)' }}>
+                    <div style={{ flex: 1, minWidth: 0, borderRight: '1px solid var(--lm-ds-border-separator)', display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-tertiary)' }}>
                         <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)' }}>任务池 ({poolTasks.length})</span>
+                            <span style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)', fontVariantNumeric: 'tabular-nums' }}>任务池 ({poolTasks.length})</span>
                             <DSGhostButton size="sm" onClick={() => setShowTaskPool(false)}>收起</DSGhostButton>
                         </div>
-                        <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
-                            <Droppable droppableId="pool">
+                        <div
+                          className={poolScrollbar.scrollbarClassName}
+                          onScroll={poolScrollbar.handleScroll}
+                          style={{ flex: 1, overflowY: 'auto', padding: 12 }}
+                        >
+                            <Droppable
+                              droppableId="pool"
+                              getContainerForClone={() => document.body}
+                              renderClone={(provided, snapshot, rubric) => {
+                                const task = poolTasks[rubric.source.index];
+                                return task ? renderPoolTaskCard(task, provided, snapshot) : <div ref={provided.innerRef} {...provided.draggableProps} {...provided.dragHandleProps} />;
+                              }}
+                            >
                                 {(provided, snapshot) => (
                                     <div 
                                         ref={provided.innerRef} 
@@ -251,36 +621,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                                     >
                                         {poolTasks.map((task, index) => (
                                             <Draggable key={task.id} draggableId={task.id} index={index}>
-                                                {(provided, snapshot) => (
-                                                    <div
-                                                        ref={provided.innerRef}
-                                                        {...provided.draggableProps}
-                                                        {...provided.dragHandleProps}
-                                                        style={{ 
-                                                            marginBottom: 8, 
-                                                            padding: '10px 12px',
-                                                            border: '1px solid var(--lm-ds-border-separator)',
-                                                            borderRadius: 8,
-                                                            cursor: 'grab',
-                                                            boxShadow: snapshot.isDragging ? 'var(--lm-ds-shadow-overlay)' : 'var(--lm-ds-shadow-comp-sm)',
-                                                            opacity: snapshot.isDragging ? 0.9 : 1,
-                                                            transform: snapshot.isDragging ? provided.draggableProps.style?.transform : 'none',
-                                                            background: 'var(--lm-ds-bg-secondary)'
-                                                        }}
-                                                    >
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                            <span style={{ color: 'var(--lm-ds-label-primary)' }}>{task.title}</span>
-                                                            <DSGhostButton
-                                                                size="sm"
-                                                                iconOnly
-                                                                icon="plus"
-                                                                aria-label={`添加 ${task.title} 到明日计划`}
-                                                                data-testid={`tomorrow-plan-add-${task.id}`}
-                                                                onClick={() => handleAddToPlan(task.id)}
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                )}
+                                                {(dragProvided, dragSnapshot) => renderPoolTaskCard(task, dragProvided, dragSnapshot)}
                                             </Draggable>
                                         ))}
                                         {provided.placeholder}
@@ -293,9 +634,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 )}
 
                 {/* Right Column: Tomorrow Plan */}
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-secondary)' }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-secondary)' }}>
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontWeight: 600, color: 'var(--lm-ds-theme-on-bg)' }}>明日计划 ({tomorrowTasks.length})</span>
+                        <span style={{ fontWeight: 600, color: 'var(--lm-ds-theme-on-bg)', fontVariantNumeric: 'tabular-nums' }}>明日计划 ({tomorrowCount})</span>
                         {!showTaskPool && (
                             <DSButton intent="solid" mode="outlined" size="sm" data-testid="tomorrow-plan-open-pool" icon="list-unordered" onClick={() => setShowTaskPool(true)}>
                                 打开任务池
@@ -307,8 +648,19 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                         <DSButton intent="themed" mode="primary" icon="plus" style={{ width: '100%' }} onClick={() => setIsAddTaskModalVisible(true)}>添加新任务</DSButton>
                     </div>
 
-                    <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
-                        <Droppable droppableId="tomorrow">
+                    <div
+                      className={tomorrowScrollbar.scrollbarClassName}
+                      onScroll={tomorrowScrollbar.handleScroll}
+                      style={{ flex: 1, overflowY: 'auto', padding: 12 }}
+                    >
+                        <Droppable
+                          droppableId="tomorrow"
+                          getContainerForClone={() => document.body}
+                          renderClone={(provided, snapshot, rubric) => {
+                            const task = editableTomorrowTasks[rubric.source.index];
+                            return task ? renderTomorrowTaskCard(task, provided, snapshot) : <div ref={provided.innerRef} {...provided.draggableProps} {...provided.dragHandleProps} />;
+                          }}
+                        >
                             {(provided, snapshot) => (
                                 <div 
                                     ref={provided.innerRef} 
@@ -320,53 +672,18 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                                         borderRadius: 8
                                     }}
                                 >
-                                    {tomorrowTasks.map((task, index) => (
+                                    {editableTomorrowTasks.map((task, index) => (
                                         <Draggable key={task.id} draggableId={task.id} index={index}>
-                                            {(provided, snapshot) => (
-                                                <div
-                                                    ref={provided.innerRef}
-                                                    {...provided.draggableProps}
-                                                    {...provided.dragHandleProps}
-                                                    style={{ 
-                                                        marginBottom: 8, 
-                                                        padding: '10px 12px',
-                                                        border: '1px solid var(--lm-ds-border-separator)',
-                                                        borderRadius: 8,
-                                                        cursor: 'grab',
-                                                        borderLeft: '3px solid var(--lm-ds-theme-base)',
-                                                        boxShadow: snapshot.isDragging ? 'var(--lm-ds-shadow-overlay)' : 'var(--lm-ds-shadow-comp-sm)',
-                                                        opacity: snapshot.isDragging ? 0.9 : 1,
-                                                        background: 'var(--lm-ds-bg-secondary)'
-                                                    }}
-                                                >
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                            <FigmaIcon name="drag" size={14} style={{ color: 'var(--lm-ds-label-tertiary)' }} />
-                                                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                                                <span style={{ color: 'var(--lm-ds-label-primary)' }}>{task.title}</span>
-                                                                {(task.startTime || task.endTime) && (
-                                                                    <span style={{ fontSize: 10, color: 'var(--lm-ds-label-secondary)' }}>
-                                                                        {task.startTime || '?'} - {task.endTime || '?'}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                        <DSGhostButton
-                                                            size="sm"
-                                                            iconOnly
-                                                            intent="danger"
-                                                            icon="trash"
-                                                            aria-label={`从明日计划移除 ${task.title}`}
-                                                            data-testid={`tomorrow-plan-remove-${task.id}`}
-                                                            onClick={() => handleRemoveFromPlan(task.id)}
-                                                        />
-                                                    </div>
-                                                </div>
-                                            )}
+                                            {(dragProvided, dragSnapshot) => renderTomorrowTaskCard(task, dragProvided, dragSnapshot)}
                                         </Draggable>
                                     ))}
                                     {provided.placeholder}
-                                    {tomorrowTasks.length === 0 && (
+                                    {readonlyTomorrowTasks.length > 0 && (
+                                      <div style={{ marginTop: editableTomorrowTasks.length > 0 ? 12 : 0 }}>
+                                        {readonlyTomorrowTasks.map(renderReadonlyTomorrowTaskCard)}
+                                      </div>
+                                    )}
+                                    {tomorrowCount === 0 && (
                                         <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--lm-ds-label-tertiary)' }}>
                                             <p>明日暂无计划</p>
                                             <p style={{ fontSize: 12 }}>从任务池拖拽或直接添加</p>
@@ -387,12 +704,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             open={isAddTaskModalVisible}
             subtitle={tomorrow}
             onClose={() => {
+                if (isSavingTask) return;
                 setIsAddTaskModalVisible(false);
                 addTaskForm.resetFields();
             }}
             kind="form"
             size="standard"
             fixedFooter
+            destroyOnHidden
             closeLabel="关闭添加新任务"
             dataTestId="tomorrow-add-task-paper-modal"
             stackLevel={2}
@@ -401,6 +720,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                     key="cancel"
                     intent="solid"
                     mode="secondary"
+                    disabled={isSavingTask}
                     onClick={() => {
                         setIsAddTaskModalVisible(false);
                         addTaskForm.resetFields();
@@ -408,7 +728,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 >
                     取消
                 </DSButton>,
-                <DSButton key="submit" intent="themed" mode="primary" onClick={handleAddTask}>
+                <DSButton
+                    key="submit"
+                    intent="themed"
+                    mode="primary"
+                    loading={isSavingTask}
+                    disabled={isSavingTask}
+                    onClick={() => { void handleAddTask(); }}
+                >
                     保存
                 </DSButton>,
             ]}
@@ -416,8 +743,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             <Form form={addTaskForm} layout="vertical" className="paper-form-stack tomorrow-add-task-paper-form" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
                 <section className="paper-section-card">
                 <div className="paper-form-row">
-                    <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
-                        <DSInput placeholder="请输入任务名称" />
+                    <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
+                        <DSInput ref={titleInputRef} placeholder="请输入任务名称" autoFocus onPressEnter={() => { void handleAddTask(); }} />
                     </Form.Item>
                     <Form.Item name="color" label="颜色">
                         <Select style={{ width: 120 }} popupMatchSelectWidth={false} classNames={selectClassNames}>
@@ -473,10 +800,6 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                             </Option>
                         ))}
                     </Select>
-                </Form.Item>
-                
-                <Form.Item name="dateConfig" label="日期设置" initialValue={{ dateMode: 'single', startDate: tomorrow }} hidden>
-                    <TaskDatePicker />
                 </Form.Item>
 
                 <Form.Item name="timeRange" label="任务时间">

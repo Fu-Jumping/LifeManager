@@ -50,6 +50,14 @@ const CardCheckIcon: React.FC = () => (
   <FigmaIcon name="check" size={14} className="user-options-paper__card-check" aria-hidden={true} />
 );
 
+const ControlledHiddenField: React.FC<{ value?: string | number }> = ({ value }) => (
+  <input type="hidden" value={value ?? ''} readOnly />
+);
+
+const ControlledHiddenCheckbox: React.FC<{ checked?: boolean }> = ({ checked }) => (
+  <input type="checkbox" checked={Boolean(checked)} readOnly />
+);
+
 const dailySummaryBoardStyle: React.CSSProperties = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
@@ -68,9 +76,10 @@ const dailySummaryCardStyle: React.CSSProperties = {
   padding: '14px 16px',
   display: 'flex',
   alignItems: 'center',
+  justifyContent: 'space-between',
   gap: 12,
   color: 'var(--lm-ds-label-primary, var(--lm-paper-text))',
-  cursor: 'grab',
+  cursor: 'pointer',
 };
 
 const dailySummaryEmptyStateStyle: React.CSSProperties = {
@@ -164,6 +173,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     void api?.setZoomFactor?.(normalized, { silent: true });
   };
 
+  const toggleDailySummarySection = (item: DailySummarySectionItem, nextVisible: boolean) => {
+    form.setFields([{ name: item.fieldName, value: nextVisible, touched: true }]);
+  };
+
   const handleDailySummaryDragEnd = (result: DropResult) => {
     const { destination, source, draggableId } = result;
     if (!destination || destination.droppableId === source.droppableId) {
@@ -175,7 +188,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
       return;
     }
 
-    form.setFieldValue(targetSection.fieldName, destination.droppableId === 'visible');
+    toggleDailySummarySection(targetSection, destination.droppableId === 'visible');
   };
 
   const renderDailySummaryColumn = (
@@ -208,6 +221,24 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                     {...dragProvided.dragHandleProps}
                     data-testid={`daily-summary-section-card-${item.key}`}
                     aria-label={`每日总结板块 ${item.label}`}
+                    title={`点击或按回车${droppableId === 'visible' ? '隐藏' : '显示'}，也可拖拽调整`}
+                    onClick={() => {
+                      if (!dragSnapshot.isDragging) {
+                        toggleDailySummarySection(item, droppableId !== 'visible');
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      const handleKeyDown = (
+                        dragProvided.dragHandleProps as {
+                          onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+                        } | null
+                      )?.onKeyDown;
+                      handleKeyDown?.(event);
+                      if (!event.defaultPrevented && event.key === 'Enter') {
+                        event.preventDefault();
+                        toggleDailySummarySection(item, droppableId !== 'visible');
+                      }
+                    }}
                     className="user-options-paper__daily-card"
                     style={{
                       ...dailySummaryCardStyle,
@@ -215,19 +246,27 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                       ...dragProvided.draggableProps.style,
                     }}
                   >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        background: droppableId === 'visible'
-                          ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
-                          : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
-                        flexShrink: 0,
-                      }}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          background: droppableId === 'visible'
+                            ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
+                            : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
+                    </span>
+                    <FigmaIcon
+                      name={droppableId === 'visible' ? 'eye' : 'eye-off'}
+                      size={14}
+                      aria-hidden={true}
+                      style={{ color: 'var(--lm-paper-text-tertiary)', flexShrink: 0 }}
                     />
-                    <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
                   </div>
                 )}
               </Draggable>
@@ -266,24 +305,41 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         {items.map((item) => (
           <div
             key={item.key}
+            role="button"
+            tabIndex={0}
             data-testid={`daily-summary-section-card-${item.key}`}
             aria-label={`每日总结板块 ${item.label}`}
+            onClick={() => toggleDailySummarySection(item, droppableId !== 'visible')}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                toggleDailySummarySection(item, droppableId !== 'visible');
+              }
+            }}
             className="user-options-paper__daily-card"
             style={dailySummaryCardStyle}
           >
-            <span
-              aria-hidden="true"
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                background: droppableId === 'visible'
-                  ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
-                  : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
-                flexShrink: 0,
-              }}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: droppableId === 'visible'
+                    ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
+                    : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
+                  flexShrink: 0,
+                }}
+              />
+              <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
+            </span>
+            <FigmaIcon
+              name={droppableId === 'visible' ? 'eye' : 'eye-off'}
+              size={14}
+              aria-hidden={true}
+              style={{ color: 'var(--lm-paper-text-tertiary)', flexShrink: 0 }}
             />
-            <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
           </div>
         ))}
         {items.length === 0 ? (
@@ -305,16 +361,16 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>主题与外观</Title>
           <Form.Item name="colorModePref" hidden>
-            <input type="hidden" />
+            <ControlledHiddenField />
           </Form.Item>
           <Form.Item name="themeAccent" hidden>
-            <input type="hidden" />
+            <ControlledHiddenField />
           </Form.Item>
           <Form.Item name="themeTimeAuto" valuePropName="checked" hidden>
-            <input type="checkbox" readOnly />
+            <ControlledHiddenCheckbox />
           </Form.Item>
           <Form.Item name="uiZoomFactor" hidden>
-            <input type="hidden" />
+            <ControlledHiddenField />
           </Form.Item>
 
           <Form.Item shouldUpdate noStyle>

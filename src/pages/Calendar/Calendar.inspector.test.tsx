@@ -345,7 +345,19 @@ describe('CalendarInspector', () => {
       weekTasks: [fullDayTask, backlogTask],
       allTasks: [fullDayTask, backlogTask],
     })} />);
-    expect(screen.getByRole('button', { name: '今日已排满' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '当日已排满' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /排入 05\/04/ })).not.toBeInTheDocument();
+
+    // 当目标日为逻辑今天且剩余时段已排满时，按 D-07 显示「今日剩余时段已排满」
+    const lateEveningNow = dayjs('2026-05-04 21:45');
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'task-2' },
+      logicalToday: dayjs('2026-05-04'),
+      now: lateEveningNow,
+      weekTasks: [backlogTask],
+      allTasks: [backlogTask],
+    })} />);
+    expect(screen.getByRole('button', { name: '今日剩余时段已排满' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /排入 05\/04/ })).not.toBeInTheDocument();
   });
 
@@ -362,5 +374,155 @@ describe('CalendarInspector', () => {
 
     expect(screen.getByText('有效关联任务')).toBeInTheDocument();
     expect(screen.queryByText('已删关联任务')).not.toBeInTheDocument();
+  });
+
+  it('resolves course exceptions, formats unconfigured week label, guards IME/Escape, matches club scene chip, gates cal-insp-kind, and includes prior-day overnight recurring summary', () => {
+    const onTaskRename = vi.fn();
+    const overnightPrevRecurring = {
+      id: 'prev-rec-overnight',
+      title: '跨周日通宵例行',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-03',
+      startTime: '22:00',
+      endTime: '02:00',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      scene: 'club',
+    } as unknown as Task;
+
+    const { rerender } = renderInspector({
+      selected: { type: 'course', id: 'course-1' },
+      weekNum: 0,
+      currentSemester: undefined,
+      courseExceptions: [
+        {
+          id: 'exc-mod',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          type: 'modify',
+          newStartTime: '15:00',
+          newEndTime: '17:00',
+          newLocation: 'C303',
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-note',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          type: 'note',
+          note: '带实验报告',
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    expect(screen.getByText('本周')).toBeInTheDocument();
+    expect(screen.queryByText('第 0 周')).not.toBeInTheDocument();
+    expect(screen.getByText('已调课（15:00–17:00）')).toBeInTheDocument();
+    expect(screen.getByText('C303')).toBeInTheDocument();
+    expect(screen.getByText('课程长期备注')).toBeInTheDocument();
+    expect(screen.getByText('本节课堂备注')).toBeInTheDocument();
+    expect(screen.getByText('带实验报告')).toBeInTheDocument();
+
+    // 已删除课程时 cal-insp-kind 回退为「本周概览」
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'course', id: 'missing-course' },
+      weekTasks: [],
+      allTasks: [overnightPrevRecurring],
+      courses: [],
+    })} />);
+    expect(document.querySelector('#cal-insp-kind')).toHaveTextContent('本周概览');
+    // 上周日 22:00-02:00 跨夜循环任务在周一截出 00:00-02:00 = 2.0h
+    expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('2.0h');
+
+    // club 场景匹配工作 chip，Escape preventDefault，IME Enter 不触发 rename
+    const clubTask = { ...task, id: 'club-1', scene: 'club' as const };
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'club-1' },
+      weekTasks: [clubTask],
+      allTasks: [clubTask],
+      onTaskRename,
+    })} />);
+    expect(screen.getByRole('button', { name: '工作' })).toHaveClass('is-on');
+    const titleInput = screen.getByLabelText('日程标题');
+    fireEvent.change(titleInput, { target: { value: '临时修改' } });
+    fireEvent.keyDown(titleInput, { key: 'Enter', keyCode: 229, isComposing: true });
+    expect(onTaskRename).not.toHaveBeenCalled();
+
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    fireEvent(titleInput, escEvent);
+    expect(escEvent.defaultPrevented).toBe(true);
+    expect(titleInput).toHaveValue('完成课程作业');
+  });
+
+  it('CAL-13: opens prior-day overnight recurring task detail and counts it in overview completion total', () => {
+    const overnightPrevRecurring = {
+      id: 'prev-rec-overnight',
+      title: '跨周日通宵例行',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-05-03',
+      startTime: '22:00',
+      endTime: '02:00',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      scene: 'club',
+    } as unknown as Task;
+
+    const { rerender } = renderInspector({
+      selected: { type: 'summary' },
+      weekTasks: [],
+      allTasks: [overnightPrevRecurring],
+      courses: [],
+    });
+    expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('0/1日程完成');
+    expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('2.0h总排期');
+
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'prev-rec-overnight:2026-05-03' },
+      weekTasks: [],
+      allTasks: [overnightPrevRecurring],
+      courses: [],
+    })} />);
+    expect(screen.getByDisplayValue('跨周日通宵例行')).toBeInTheDocument();
+  });
+
+  it('CAL-15 & CAL-18: formats times in 12h AM/PM and disables skip button on inactive course week', () => {
+    const oddCourse = {
+      ...course,
+      schedule: [{ ...schedule, weekType: 'odd' as const, startWeek: 1, endWeek: 16 }],
+    } as Course;
+    const semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-04-27',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+
+    const { rerender } = renderInspector({
+      selected: { type: 'course', id: 'course-1' },
+      courses: [oddCourse],
+      currentSemester: semester,
+      weekNum: 2,
+      timeFormat: '12h',
+    });
+    expect(screen.getByText('本周无课')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本周调休' })).toBeDisabled();
+    expect(screen.getAllByText(/08:00 AM/).length).toBeGreaterThanOrEqual(2);
+
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'task-1' },
+      timeFormat: '12h',
+    })} />);
+    const taskTime = screen.getByTestId('cal-insp-task-time');
+    expect(taskTime).toHaveTextContent(/02:00 PM/);
+    expect(taskTime).toHaveTextContent(/03:00 PM/);
   });
 });

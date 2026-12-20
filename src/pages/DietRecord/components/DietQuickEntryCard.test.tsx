@@ -2,7 +2,7 @@ import React from 'react';
 import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import type { DietFavorite, DietRecord } from '../../../types';
 import DietQuickEntryCard from './DietQuickEntryCard';
@@ -61,6 +61,10 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     vi.clearAllMocks();
     getDBMock.mockResolvedValue({ dietFavorites: [] });
     authorizedMediaUrlMock.mockReturnValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('keeps editing data loading and submits updates through saveDietRecord after persistence', async () => {
@@ -392,7 +396,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
         deletedAt: null,
       };
       const firstView = renderCard({ editingRecord: editingWithImage });
-      const imgEl = await screen.findByAltText('diet-entry');
+      const imgEl = await screen.findByAltText('餐食照片预览');
       expect(imgEl.getAttribute('src')).not.toBe('');
 
       // 真实加载失败触发 fallback
@@ -422,7 +426,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       const file1 = new File(['a'], 'a.png', { type: 'image/png' });
       Object.defineProperty(fileInput!, 'files', { value: [file1], configurable: true });
       fireEvent.change(fileInput!);
-      await screen.findByAltText('diet-entry');
+      await screen.findByAltText('餐食照片预览');
       expect(createUrlSpy).toHaveBeenCalledTimes(1);
 
       // 移除照片 → revoke
@@ -436,7 +440,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       const file2 = new File(['b'], 'b.png', { type: 'image/png' });
       Object.defineProperty(fileInput!, 'files', { value: [file2], configurable: true });
       fireEvent.change(fileInput!);
-      await screen.findByAltText('diet-entry');
+      await screen.findByAltText('餐食照片预览');
 
       view.unmount();
       expect(revokeUrlSpy).toHaveBeenCalledWith('blob:diet-2');
@@ -487,5 +491,128 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => {
       expect(screen.getByTestId('health-toast').textContent).toContain('已记入');
     });
+  });
+
+  it('keeps user edits (cost/feeling) when saving as favorite, keeps composer open with icon picker, and guards meal type time override while editing', async () => {
+    const firstView = renderCard();
+
+    const composer = screen.getByTestId('diet-quick-entry-card');
+    fireEvent.click(screen.getByTestId('diet-icon-picker-toggle'));
+    expect(composer).toHaveClass('is-open');
+
+    // 选择一个食物图标，验证可点击移除按钮存在
+    const riceTile = screen.getByText('米饭/杂粮饭').closest('button') as HTMLElement;
+    fireEvent.click(riceTile);
+    expect(screen.getByRole('button', { name: '移除食物图标 米饭/杂粮饭' })).toBeInTheDocument();
+
+    // 填写名称与花费并清除感受，再点击「☆ 存为常吃」不应清空花费或重置感受
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '自定义常吃套餐' } });
+    fireEvent.change(screen.getByLabelText('花费'), { target: { value: '26' } });
+    fireEvent.click(screen.getByTestId('diet-feeling-chip-perfect')); // 取消选中 → undefined
+    expect(screen.getByTestId('diet-feeling-chip-perfect')).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByLabelText('花费')).toHaveValue('26.00');
+    expect(screen.getByTestId('diet-feeling-chip-perfect')).toHaveAttribute('aria-pressed', 'false');
+    firstView.unmount();
+
+    // 编辑态点击餐次芯片不覆写记录原时间，且保留 feeling: undefined
+    const editingRecord: DietRecord = {
+      id: 'diet-edit-keep-time',
+      date: '2026-03-01',
+      time: '13:45',
+      type: 'lunch',
+      name: '午后轻食',
+      icons: [],
+      tags: [],
+      feeling: undefined,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const editView = renderCard({ editingRecord });
+    await screen.findByDisplayValue('午后轻食');
+    expect(screen.getByTestId('diet-feeling-chip-perfect')).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(screen.getByTestId('diet-type-chip-breakfast'));
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'diet-edit-keep-time', type: 'breakfast', time: '13:45' }),
+      );
+    });
+    editView.unmount();
+  });
+
+  it('HLTH-14: uses live clock on submit for untouched today form, keeps prefilled slot when applying favorite, and infers meal type by hour instead of dinner', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 2, 1, 8, 30, 0));
+
+    const fav: DietFavorite = {
+      id: 'fav-morning',
+      name: '豆浆油条',
+      icons: [],
+      tags: [],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
+
+    // 1. 早上打开挂到中午 12:30 直接回车提交，使用实时钟点 12:30 与餐次 lunch
+    const view1 = renderCard({ date: '2026-03-01' });
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '快捷午餐' } });
+    vi.setSystemTime(new Date(2026, 2, 1, 12, 30, 0));
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ time: '12:30', type: 'lunch', name: '快捷午餐' }),
+      );
+    });
+    view1.unmount();
+
+    // 2. 早上 08:30 直接套用无历史的常吃 → 推断为 breakfast，而非 dinner
+    vi.setSystemTime(new Date(2026, 2, 1, 8, 30, 0));
+    const view2 = renderCard({ date: '2026-03-01', activeFavorite: fav });
+    expect(await screen.findByDisplayValue('豆浆油条')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-type-chip-breakfast')).toHaveClass('is-on');
+    view2.unmount();
+
+    // 3. 预填早餐 08:00 后再套用常吃 → 保留 08:00 与 breakfast，不被当前时间 21:30 覆盖
+    vi.setSystemTime(new Date(2026, 2, 1, 21, 30, 0));
+    const view3 = render(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-01"
+            prefilledSlot={{ mealType: 'breakfast', time: '08:00', nonce: 1 }}
+            activeFavorite={null}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitFor(() => {
+      expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:00');
+    });
+    view3.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-01"
+            prefilledSlot={{ mealType: 'breakfast', time: '08:00', nonce: 1 }}
+            activeFavorite={fav}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('豆浆油条')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('diet-type-chip-breakfast')).toHaveClass('is-on');
+    expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:00');
+    view3.unmount();
   });
 });

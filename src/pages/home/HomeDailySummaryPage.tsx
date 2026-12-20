@@ -20,6 +20,7 @@ import { buildHomeSummaryModel } from './homeModel';
 type HomeDailySummaryPageProps = {
   data: DBData;
   currentDate: string;
+  nowMs?: number;
   viewMode: 'today' | 'yesterday' | 'past';
   pastDate: string;
   greetingTitle: string;
@@ -47,6 +48,7 @@ type HomeDailySummaryPageProps = {
 const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   data,
   currentDate,
+  nowMs,
   viewMode,
   pastDate,
   greetingTitle,
@@ -74,8 +76,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const [journalSaving, setJournalSaving] = useState(false);
 
   const model = useMemo(
-    () => buildHomeSummaryModel(data, currentDate),
-    [currentDate, data],
+    () => buildHomeSummaryModel(data, currentDate, nowMs),
+    [currentDate, data, nowMs],
   );
 
   const openHealth = () => onNavigate?.('8');
@@ -90,6 +92,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     try {
       await onFlushJournalSave();
       setJournalModalOpen(false);
+    } catch {
+      // 错误提示已由 onFlushJournalSave 弹出，保留弹窗供用户重试
     } finally {
       setJournalSaving(false);
     }
@@ -110,10 +114,12 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             username={model.username}
             quote={quote}
             metrics={model.metrics}
+            showTomorrowPlan={sectionVisibility.tomorrowTasks}
             onSelectToday={onSelectToday}
             onSelectYesterday={onSelectYesterday}
             onSelectPast={onSelectPast}
             onOpenWeek={() => onNavigate?.('7')}
+            onOpenTomorrowPlan={onOpenTomorrowPlan}
           />
         )}
         cards={{
@@ -139,6 +145,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               onToggle={handleHabitToggle}
               onIncrement={(habit, value, recordId) => onSetHabitValue(habit, value, recordId)}
               onStartFocus={onStartHabitFocus}
+              onManageHabits={onNavigate ? () => onNavigate('12') : undefined}
             />
           ) : null,
           focus: sectionVisibility.focus ? (

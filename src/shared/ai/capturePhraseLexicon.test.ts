@@ -131,6 +131,22 @@ describe('capturePhraseLexicon', () => {
     );
     expect(result.tasks[0].dateRange).toBeUndefined();
   });
+
+  it('AI-06：纯时长短语与显式 planDate 共存时以 planDate 重算区间而非丢弃', () => {
+    const tasks = [{ title: '赶毕设', planDate: '2026-11-12' }];
+    const result = applyCapturePhraseFallback(
+      tasks,
+      [],
+      '从明天起连续四天赶毕设',
+      { anchorDate: '2026-11-11' },
+    );
+    expect(result.tasks[0].dateRangePhrase).toBe('连续四天');
+    expect(result.tasks[0].dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+  });
 });
 
 // 2.1.34 观察处理③：空日记草稿噪音守卫。空文本 + 显式 showInLibrary:false 且

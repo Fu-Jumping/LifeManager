@@ -65,7 +65,6 @@ describe('JournalLibrary prototype workbench scene', () => {
   });
 
   it('uses the 1:1 Notes workbench while preserving journal actions and toast delete notice', async () => {
-    const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
     const { container } = render(
       <AntdApp>
         <JournalLibraryWorkspace />
@@ -96,9 +95,9 @@ describe('JournalLibrary prototype workbench scene', () => {
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
     expect(await screen.findByText('打开日记主文件夹')).toBeInTheDocument();
     fireEvent.click(await screen.findByText('删除'));
-    expect(infoSpy).toHaveBeenCalledWith(
-      '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。',
-    );
+    expect(
+      await screen.findByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+    ).toBeInTheDocument();
 
     for (const testId of [
       'notes-figma-topbar-plant',

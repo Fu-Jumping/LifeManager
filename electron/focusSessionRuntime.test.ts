@@ -212,4 +212,232 @@ describe('focus session runtime', () => {
     expect(ignored.mode).toBe('pomodoro');
     expect(emitSnapshot).not.toHaveBeenCalled();
   });
+
+  it('uses monotonicNow for elapsed time so wall-clock NTP rollback does not lose progress (FOC-05)', async () => {
+    let wallMs = new Date('2026-06-05T14:00:00').getTime();
+    let monoMs = 1_000;
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '专注防回拨' },
+      soundsEnabled: false,
+    });
+
+    // 专注 10 分钟后系统墙钟回拨 15 分钟到 13:55
+    monoMs += 10 * 60_000;
+    wallMs -= 5 * 60_000;
+
+    const paused = runtime.pause();
+    expect(paused.elapsedMs).toBe(10 * 60_000);
+    expect(paused.displayTime).toBe('15:00');
+
+    const stopped = await runtime.stop({ save: true });
+    expect(stopped.lastStoppedElapsedMs).toBe(10 * 60_000);
+    expect(stopped.lastStopSaved).toBe(true);
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-06-05',
+      startTime: '14:00',
+      endTime: '14:10',
+      duration: 10,
+    }));
+  });
+
+  it('caps countdown endTime at theoretical end after sleep and uses last active endTime after long pause (FOC-04, D-12)', async () => {
+    let wallMs = new Date('2026-06-05T10:00:00').getTime();
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    // 场景 A：10:00 开始 25 分钟倒计时，休眠至 13:00 醒来，应封顶结算在 10:25
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '休眠封顶' },
+      soundsEnabled: false,
+    });
+    wallMs += 3 * 60 * 60_000;
+    vi.advanceTimersByTime(1_000);
+    await Promise.resolve();
+    expect(addFocusSession).toHaveBeenLastCalledWith(expect.objectContaining({
+      date: '2026-06-05',
+      startTime: '10:00',
+      endTime: '10:25',
+      duration: 25,
+    }));
+
+    // 场景 B：13:00 开始 25 分钟，13:20 暂停，18:00 点停止保存，endTime 应为 13:20 而非 18:00
+    addFocusSession.mockClear();
+    const rt2 = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rt2.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '久停结束' },
+      soundsEnabled: false,
+    });
+    wallMs += 20 * 60_000;
+    rt2.pause();
+    wallMs += 5 * 60 * 60_000;
+    await rt2.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(addFocusSession).toHaveBeenLastCalledWith(expect.objectContaining({
+      startTime: '13:00',
+      endTime: '13:20',
+      duration: 20,
+    }));
+    expect((addFocusSession.mock.calls[0]?.[0] as Record<string, unknown> | undefined)?.segments).toBeUndefined();
+  });
+
+  it('attaches active segments when pause crosses a day or single span reaches 24h (FOC-04)', async () => {
+    let wallMs = new Date('2026-04-10T23:45:00').getTime();
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '跨天暂停' },
+      soundsEnabled: false,
+    });
+    const seg1Start = wallMs;
+    wallMs += 10 * 60_000;
+    const seg1End = wallMs;
+    runtime.pause();
+
+    wallMs = new Date('2026-04-11T09:00:00').getTime();
+    const seg2Start = wallMs;
+    runtime.resume();
+    wallMs += 20 * 60_000;
+    const seg2End = wallMs;
+    await runtime.stop({ save: true });
+
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-04-10',
+      startTime: '23:45',
+      endTime: '09:20',
+      duration: 30,
+      segments: [
+        { startMs: seg1Start, endMs: seg1End },
+        { startMs: seg2Start, endMs: seg2End },
+      ],
+    }));
+
+    // 跨 >= 24h 单段也应附带 segments
+    addFocusSession.mockClear();
+    wallMs = new Date('2026-04-10T10:00:00').getTime();
+    const longStart = wallMs;
+    const rtLong = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await rtLong.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '超长专注' },
+      soundsEnabled: false,
+    });
+    wallMs = new Date('2026-04-11T11:20:00').getTime();
+    await rtLong.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      duration: 1520,
+      segments: [{ startMs: longStart, endMs: wallMs }],
+    }));
+  });
+
+  it('reports lastStoppedElapsedMs and lastStopSaved accurately on stop (FOC-17)', async () => {
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '边界停止' },
+      soundsEnabled: false,
+    });
+    vi.advanceTimersByTime(55_000);
+    const shortStop = await runtime.stop({ save: true });
+    expect(shortStop.lastStoppedElapsedMs).toBe(55_000);
+    expect(shortStop.lastStopSaved).toBe(false);
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '满一分钟停止' },
+      soundsEnabled: false,
+    });
+    vi.advanceTimersByTime(63_000);
+    const savedStop = await runtime.stop({ save: true });
+    expect(savedStop.lastStoppedElapsedMs).toBe(63_000);
+    expect(savedStop.lastStopSaved).toBe(true);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects non-stopwatch start with initialTimeSeconds <= 0 and clears interval on pause (FOC-18, FOC-20)', async () => {
+    const setIntervalSpy = vi.fn(global.setInterval);
+    const clearIntervalSpy = vi.fn(global.clearInterval);
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      now: () => Date.now(),
+      setInterval: setIntervalSpy,
+      clearInterval: clearIntervalSpy,
+    });
+
+    await expect(
+      runtime.start({
+        mode: 'custom',
+        customMinutes: 1,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom', label: '零秒非法' },
+        soundsEnabled: false,
+      }),
+    ).rejects.toThrow();
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '暂停清定时器' },
+      soundsEnabled: false,
+    });
+    const clearsBeforePause = clearIntervalSpy.mock.calls.length;
+    runtime.pause();
+    expect(clearIntervalSpy.mock.calls.length).toBeGreaterThan(clearsBeforePause);
+  });
 });

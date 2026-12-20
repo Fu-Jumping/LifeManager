@@ -45,17 +45,14 @@
 
 /* ===== 页面根（原型 17039-17047） ===== */
 .stat-shell {
-  --stat-c1: var(--chart-c1);
-  --stat-c2: var(--chart-c2);
-  --stat-c3: var(--chart-c3);
-  --stat-c4: var(--chart-c4);
-  --stat-c5: var(--chart-c5);
-  --stat-c6: var(--chart-c6);
-  background: var(--lm-paper-surface);
-}
-
-.stat-shell {
+  --stat-pie-1: var(--lm-paper-accent);
+  --stat-pie-2: color-mix(in oklab, var(--lm-paper-accent) 68%, var(--lm-paper-surface));
+  --stat-pie-3: color-mix(in oklab, var(--lm-paper-accent) 52%, var(--lm-paper-text));
+  --stat-pie-4: color-mix(in oklab, var(--lm-paper-accent) 36%, var(--lm-paper-surface));
+  --stat-pie-5: color-mix(in oklab, var(--lm-paper-text-secondary) 62%, var(--lm-paper-surface));
+  --stat-pie-6: color-mix(in oklab, var(--lm-paper-text-tertiary) 58%, var(--lm-paper-surface));
   position: relative;
+  box-sizing: border-box;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   block-size: 100%;
@@ -64,6 +61,25 @@
   background: var(--lm-paper-surface);
   container-name: stat-stage;
   container-type: inline-size;
+}
+.stat-shell *,
+.stat-shell *::before,
+.stat-shell *::after {
+  box-sizing: border-box;
+}
+.stat-shell h2,
+.stat-shell p,
+.stat-shell dl,
+.stat-shell dd {
+  margin: 0;
+}
+[data-color-mode="dark"] .stat-shell {
+  --stat-pie-1: var(--lm-paper-accent);
+  --stat-pie-2: color-mix(in oklab, var(--lm-paper-accent) 72%, var(--lm-paper-text));
+  --stat-pie-3: color-mix(in oklab, var(--lm-paper-accent) 54%, var(--lm-paper-surface));
+  --stat-pie-4: color-mix(in oklab, var(--lm-paper-accent) 38%, var(--lm-paper-text));
+  --stat-pie-5: color-mix(in oklab, var(--lm-paper-text-secondary) 52%, var(--lm-paper-surface));
+  --stat-pie-6: color-mix(in oklab, var(--lm-paper-text-tertiary) 64%, var(--lm-paper-surface));
 }
 
 /* ===== 共享工作台类（页作用域；原型 5777-5838 + 十四轮覆盖） ===== */
@@ -105,13 +121,22 @@
 .stat-shell .tm-tablist .tm-tab {
   border: 0;
   background: transparent;
-  color: var(--lm-paper-text-tertiary);
   cursor: pointer;
   font-family: var(--lm-paper-font);
 }
-.stat-shell .tm-tablist .tm-tab:hover {
+.stat-shell .tm-tablist .tm-tab:not([aria-pressed="true"]) {
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-shell .tm-tablist .tm-tab:not([aria-pressed="true"]):hover {
   background: transparent;
   color: var(--lm-paper-text);
+}
+.stat-shell .tm-tablist .tm-tab[aria-pressed="true"] {
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+}
+.stat-shell .cal-semester-note {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 柱区自适应：卡片被同行更高卡片拉伸时柱区吃满剩余高度，对齐原型「柱区几乎充满卡片」。 */
@@ -174,6 +199,8 @@
   border: 1px solid var(--lm-paper-line);
 }
 .stat-shell .wb-topbar .tm-tablist > .seg-thumb {
+  inset-block: 2px;
+  inset-inline-start: 2px;
   border-radius: 7px !important;
 }
 .stat-shell .wb-topbar .tm-tablist > .seg-thumb[hidden] {
@@ -327,7 +354,6 @@
   inset: 0;
   z-index: 7;
   background: var(--lm-rail-backdrop);
-  backdrop-filter: blur(1px);
   border: 0;
   padding: 0;
   cursor: pointer;
@@ -529,6 +555,35 @@
 .stat-shell .stat-bar-col:hover {
   background: color-mix(in oklab, var(--lm-paper-accent) 8%, transparent);
 }
+.stat-shell .stat-bar-col:focus-visible,
+.stat-shell .stat-rank-row:focus-visible,
+.stat-shell .stat-pie-legend-row:focus-visible,
+.stat-shell .stat-hour-cell:focus-visible,
+.stat-shell .stat-stack span:focus-visible,
+.stat-shell .tm-rail-item:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+.stat-shell .stat-bars.stat-bars--dense {
+  gap: 4px;
+}
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-col {
+  padding-inline: 1px;
+  min-inline-size: 0;
+}
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-fill {
+  max-inline-size: 20px;
+}
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-val {
+  font-size: 9.5px;
+  padding-inline: 2px;
+}
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-label {
+  font-size: 10px;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .stat-bar-fill {
   inline-size: 100%;
   max-inline-size: 32px;
@@ -545,6 +600,10 @@
 }
 .stat-shell .stat-bar-fill.is-muted {
   background: color-mix(in oklab, var(--lm-paper-accent) 44%, var(--lm-paper-surface));
+}
+.stat-shell .stat-bar-fill.is-zero {
+  min-block-size: 0;
+  border-radius: 0;
 }
 .stat-shell .stat-bar-col:hover .stat-bar-fill {
   filter: brightness(0.92);
@@ -631,10 +690,18 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+  overflow: hidden;
   color: var(--lm-paper-text-secondary);
+}
+.stat-pie-legend-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .stat-pie-legend-row dd {
   margin: 0;
+  flex: none;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -651,7 +718,7 @@
 /* ===== 排行条（第二轮 7116-7122 + 十四轮 17451-17460） ===== */
 .stat-rank-list { display: flex; flex-direction: column; gap: 10px; }
 .stat-rank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; font-size: 12px; align-items: baseline; }
-.stat-rank-row > span:first-child { color: var(--lm-paper-text-secondary); }
+.stat-rank-row > span:first-child { color: var(--lm-paper-text-secondary); min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-rank-row > span:nth-child(2) { color: var(--lm-paper-text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .stat-rank-row__bar { grid-column: 1 / -1; block-size: 5px; border-radius: 999px; background: var(--lm-paper-line); overflow: hidden; }
 .stat-rank-row__bar span { display: block; block-size: 100%; border-radius: 999px; background: var(--lm-paper-accent); }
@@ -680,7 +747,20 @@
 .stat-habit-block { display: flex; flex-direction: column; gap: 8px; }
 .stat-habit-row { display: grid; grid-template-columns: 92px repeat(7, minmax(0, 1fr)); gap: 5px; align-items: center; font-size: 11px; }
 .stat-habit-row > span:first-child { color: var(--lm-paper-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stat-habit-cell { aspect-ratio: 1; border-radius: 4px; background: var(--lm-paper-line); }
+.stat-habit-cell {
+  aspect-ratio: 1;
+  inline-size: 100%;
+  max-block-size: 28px;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: var(--lm-paper-line);
+  cursor: pointer;
+}
+.stat-habit-cell:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 1px;
+}
 .stat-habit-cell.is-on { background: var(--lm-paper-accent); }
 .stat-habit-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--lm-paper-text-tertiary); }
 
@@ -688,14 +768,15 @@
 .stat-mini-list { display: flex; flex-direction: column; gap: 2px; }
 .stat-mini-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 8px; margin-inline: -8px; border-radius: 7px; font-size: 12px; transition: background-color 120ms ease; }
 .stat-mini-row:hover { background: var(--lm-paper-surface-hover); }
-.stat-mini-row strong { font-weight: 550; }
-.stat-mini-row span { color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; text-align: end; }
+.stat-mini-row strong { font-weight: 550; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-mini-row span { flex: none; color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; text-align: end; }
 
 /* ===== 进度条列表（第二轮 7138-7141 + tm-progress-meter 3802-3815） ===== */
 .stat-progress-list { display: flex; flex-direction: column; gap: 12px; }
 .stat-progress-row { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 .stat-progress-row__top { display: flex; justify-content: space-between; gap: 10px; }
-.stat-progress-row__top span { color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; }
+.stat-progress-row__top strong { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-progress-row__top span { flex: none; color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; }
 .tm-progress-meter {
   inline-size: 68px;
   block-size: 4px;
@@ -710,46 +791,6 @@
   border-radius: 999px;
 }
 
-/* ===== 洞察带（无右栏段 7749-7784） ===== */
-.stat-insight-list { display: flex; flex-direction: column; gap: 10px; }
-.stat-insight-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding-block-end: 6px; }
-.stat-insight-item:last-child { padding-block-end: 0; }
-.stat-insight-index { font-size: 11px; font-weight: 700; color: var(--lm-paper-accent); font-variant-numeric: tabular-nums; padding-block-start: 1px; }
-.stat-insight-item strong { display: block; font-size: 12px; margin-block-end: 2px; }
-.stat-insight-item p { font-size: 12px; line-height: 1.6; color: var(--lm-paper-text-secondary); }
-.stat-insight-advice { padding: 10px 12px; border-inline-start: 2px solid var(--lm-paper-accent); background: var(--lm-paper-accent-soft); border-radius: 0 6px 6px 0; }
-.stat-insight-advice strong { display: block; font-size: 12px; margin-block-end: 3px; }
-.stat-insight-advice p { font-size: 12px; line-height: 1.6; color: var(--lm-paper-text-secondary); }
-.stat-footnote { font-size: 11px; line-height: 1.6; color: var(--lm-paper-text-tertiary); }
-.stat-insight-band {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 14px 22px;
-  padding: 16px 18px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 12px;
-  background: var(--lm-paper-surface);
-}
-.stat-insight-band > .wb-section-heading {
-  grid-column: 1 / -1;
-  justify-content: flex-start;
-  color: var(--lm-paper-text);
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0;
-}
-.stat-insight-band .cal-review-box { grid-column: 1; }
-.stat-insight-band .stat-insight-list {
-  grid-column: 2;
-  grid-row: 2 / span 2;
-  flex-direction: column;
-  gap: 10px;
-}
-.stat-insight-band .stat-insight-item { padding-block-end: 6px; }
-.stat-insight-band .stat-insight-item:last-child { padding-block-end: 0; }
-.stat-insight-band .stat-insight-advice { grid-column: 1; align-self: start; }
-.stat-insight-band .stat-footnote { grid-column: 1 / -1; }
-
 /* ===== 时段分布与堆叠条（7961-8009 + 十四轮 17462-17502） ===== */
 .stat-hour-strip {
   display: grid;
@@ -761,11 +802,18 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  min-inline-size: 0;
   padding: 8px 4px;
   border-radius: 8px;
   background: var(--lm-paper-surface-subtle);
   font-size: 10px;
   color: var(--lm-paper-text-tertiary);
+}
+.stat-hour-cell > span {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .stat-hour-cell strong { font-size: 12px; color: var(--lm-paper-text); font-variant-numeric: tabular-nums; }
 .stat-hour-bar {
@@ -820,6 +868,7 @@
   background: transparent;
 }
 .stat-shell .stat-stack span {
+  min-inline-size: 4px;
   border-radius: 4px;
   cursor: pointer;
   transition: opacity 140ms ease;
@@ -888,7 +937,8 @@
 .stat-shell .stat-heat-cell[data-lvl="3"] { background: color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface)); }
 .stat-shell .stat-heat-cell[data-lvl="4"] { background: var(--lm-paper-accent); }
 .stat-shell .stat-heat-cell:hover,
-.stat-shell .stat-heat-cell.is-selected {
+.stat-shell .stat-heat-cell.is-selected,
+.stat-shell .stat-heat-cell:focus-visible {
   outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 1px;
   transform: scale(1.06);
@@ -943,6 +993,9 @@
   font-size: 12px;
   font-weight: 600;
   margin-block-end: 2px;
+}
+.stat-shell .stat-tooltip span {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== 空态卡内文（原型 emptyChartCard 内联样式落为类） ===== */
@@ -1002,21 +1055,38 @@
   min-width: 820px;
   padding: 12px 12px 8px;
 }
-.stat-heatmap-grid--long span {
+.stat-heatmap-grid--long .stat-heat-cell-long {
   aspect-ratio: auto;
   min-height: 20px;
+  border: 0;
+  padding: 0;
   border-radius: 4px;
+  cursor: pointer;
   background: color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface));
+  transition: transform 120ms ease;
 }
-.stat-heatmap-grid--long span[data-level='1'] { background: color-mix(in srgb, var(--lm-paper-accent) 24%, var(--lm-paper-surface)); }
-.stat-heatmap-grid--long span[data-level='2'] { background: color-mix(in srgb, var(--lm-paper-accent) 48%, var(--lm-paper-surface)); }
-.stat-heatmap-grid--long span[data-level='3'] { background: color-mix(in srgb, var(--lm-paper-accent) 74%, var(--lm-paper-surface)); }
-.stat-heatmap-grid--long span[data-level='4'] { background: var(--lm-paper-accent); }
+.stat-heatmap-grid--long .stat-heat-cell-long[data-level='1'] { background: color-mix(in oklab, var(--lm-paper-accent) 24%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long .stat-heat-cell-long[data-level='2'] { background: color-mix(in oklab, var(--lm-paper-accent) 48%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long .stat-heat-cell-long[data-level='3'] { background: color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long .stat-heat-cell-long[data-level='4'] { background: var(--lm-paper-accent); }
+.stat-heatmap-grid--long .stat-heat-cell-long:hover,
+.stat-heatmap-grid--long .stat-heat-cell-long.is-selected,
+.stat-heatmap-grid--long .stat-heat-cell-long:focus-visible {
+  outline: 2px solid var(--lm-paper-accent-strong);
+  outline-offset: 1px;
+  transform: scale(1.06);
+  z-index: 2;
+}
 
 /* ===== 容器响应式（原型 17606-17630） ===== */
 /* 分界由原型的 980 上移到 1100：原型的 980 是在它自己的宽导航栏之外量的，应用左侧是窄图标栏，
    同一窗口下统计区比原型宽约 220px；上移后 1180 宽窗口与原型同尺寸截图一样切窄版、1440 保持宽版。
    StatisticsScene.tsx 的 STAT_NARROW_SHELL_WIDTH 须同步。 */
+@container stat-stage (inline-size < 1320px) {
+  .stat-shell .stat-chart-section:not(.is-wide) .stat-hour-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 @container stat-stage (inline-size < 1100px) {
   .stat-shell .wb-workbench {
     grid-template-columns: minmax(0, 1fr);
@@ -1037,6 +1107,9 @@
   .stat-shell .stat-chart-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .stat-shell .stat-chart-section:not(.is-wide) .stat-hour-strip {
+    grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  }
 }
 
 /* ===== 深色贴图滤镜（原型 758-763） ===== */
@@ -1049,12 +1122,6 @@
    ================================================================ */
 
 /* 自定义区间日历钮（决策 S-2）：原型顶栏无此元素，用纸面图标钮形态 */
-.stat-shell .stat-range-picker-btn.ant-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
 .stat-shell .stat-range-picker-host {
   inline-size: 0;
   block-size: 0;
@@ -1063,6 +1130,7 @@
   position: absolute;
   pointer-events: none;
   opacity: 0;
+  visibility: hidden;
 }
 
 /* AntD RangePicker 浮层纸面化（挂 paper-floating-panel，宽度兜底） */
@@ -1074,7 +1142,6 @@
    原型弹窗紧凑（总高约 208px），收紧 PaperModal 的头/体/脚内距与标题字号，
    关闭钮为无边框纯 ×（原型形态），遮罩按原型加深。 */
 .paper-modal.stat-export-modal .paper-modal__header {
-  min-height: 0;
   padding: 14px 18px 12px;
 }
 .paper-modal.stat-export-modal .paper-modal__title {
@@ -1122,9 +1189,37 @@
   gap: 6px;
 }
 
-/* 加载壳（statistics-loading-shell 合同保留：aria-busy / data-surface） */
+/* 加载壳与读取失败重试态（statistics-loading-shell 合同保留：aria-busy / data-surface） */
 .statistics-figma-scene--loading {
   pointer-events: none;
+}
+.stat-error-state {
+  display: grid;
+  place-items: center;
+  block-size: 100%;
+  padding: 24px;
+}
+.stat-error-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-inline-size: 360px;
+  padding: 24px 28px;
+  border-radius: 10px;
+  background: var(--lm-paper-bg);
+  border: 1px solid var(--lm-paper-line);
+  text-align: center;
+}
+.stat-error-card h2 {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--lm-paper-text);
+}
+.stat-error-card p {
+  font-size: 13px;
+  color: var(--lm-paper-text-secondary);
+  line-height: 1.5;
 }
 .stat-loading-shell {
   display: flex;
@@ -1160,8 +1255,19 @@
     animation: none;
   }
   .stat-shell .tm-tablist > .seg-thumb,
+  .stat-shell .tm-rail-item,
+  .stat-shell .tm-rail-item::before,
+  .stat-shell .stat-bar-col,
   .stat-shell .stat-bar-fill,
-  .stat-shell .stat-heat-cell {
+  .stat-shell .stat-pie-legend-row,
+  .stat-shell .stat-mini-row,
+  .stat-shell .stat-hour-cell,
+  .stat-shell .stat-stack span,
+  .stat-shell .stat-heat-cell,
+  .stat-shell .stat-heat-cell-long,
+  .stat-shell .stat-tooltip,
+  .statistics-heatmap-scroll::before,
+  .statistics-heatmap-scroll::after {
     transition: none;
   }
 }

@@ -60,6 +60,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
+  block-size: 32px;
   min-block-size: 32px;
   padding-inline: 11px;
   border: 1px solid var(--lm-paper-line);
@@ -73,6 +75,9 @@
 }
 
 .water-goal-number .ant-input-number {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: 32px;
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
@@ -116,6 +121,11 @@
   border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, var(--lm-paper-line));
 }
 
+.sleep-csv-filepick:focus-within {
+  border-color: var(--lm-paper-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lm-paper-accent) 22%, transparent);
+}
+
 .sleep-csv-filepick__btn {
   flex: 0 0 auto;
   padding: 5px 11px;
@@ -146,6 +156,17 @@
 }
 
 /* CSV 弹窗映射区与预览表在弹窗体内的滚动。 */
+.sleep-csv-mapping {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sleep-csv-mapping .sleep-csv-mapping-grid {
+  inline-size: 100%;
+}
+
 .sleep-csv-mapping-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -161,7 +182,15 @@
 .sleep-csv-preview {
   max-height: 280px;
   overflow-y: auto;
+  overflow-x: auto;
   overscroll-behavior: contain;
+}
+
+.sleep-csv-preview .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--lm-paper-surface-subtle);
 }
 
 .sleep-csv-preview .ant-table-wrapper,
@@ -175,14 +204,16 @@
    2026-12-06 截图对比 #2/#9/#10/#24/#27），本段按页面分段条同一纸面语言补齐。 ---- */
 
 .sleep-csv-paper-modal .paper-form-stack,
-.sleep-record-paper-modal .paper-form-stack {
+.sleep-record-paper-modal .paper-form-stack,
+.water-goal-paper-modal .paper-form-stack {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .sleep-csv-paper-modal .paper-section-card,
-.sleep-record-paper-modal .paper-section-card {
+.sleep-record-paper-modal .paper-section-card,
+.water-goal-paper-modal .paper-section-card {
   padding: 12px 14px;
   border: 1px solid var(--lm-paper-line);
   border-radius: 10px;
@@ -244,7 +275,8 @@
 }
 
 .sleep-record-paper-form__duration .ant-typography-strong {
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
+  font-variant-numeric: tabular-nums;
 }
 
 .sleep-record-paper-form__quality-grid {
@@ -277,14 +309,29 @@
   color: var(--lm-paper-text);
 }
 
+.sleep-record-paper-form__quality-option:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+
 .sleep-record-paper-form__quality-option.is-selected {
   font-weight: 600;
+}
+
+.sleep-record-paper-form__quality-label {
+  font-size: 12px;
 }
 
 .sleep-record-paper-form__metric-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+  align-items: end;
+}
+
+.sleep-record-paper-form__metric-grid .ant-input-number,
+.sleep-record-paper-form__metric-grid .ant-select {
+  inline-size: 100%;
 }
 
 @media (max-width: 640px) {
@@ -295,6 +342,9 @@
 
 .sleep-record-paper-form__tag-group {
   padding: 10px 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
 }
 
 .sleep-record-paper-form__tag-group + .sleep-record-paper-form__tag-group {
@@ -317,17 +367,20 @@
 /* 影响因素可点标签（原 Tag.CheckableTag 内联配色，改用标准幽灵按钮 + 语义底色） */
 .sleep-factor-tag {
   padding-inline: 12px;
+  border: 1px solid var(--lm-paper-line);
   border-radius: 6px;
   font-size: 12px;
 }
 
-.sleep-factor-tag--negative.lm-ds-ghost-btn--active {
+.sleep-factor-tag--negative.lm-ds-ghost-btn--active,
+.sleep-factor-tag--negative.lm-ds-ghost-btn--active:not(:disabled):not([aria-disabled='true']):hover {
   border-color: var(--lm-ds-error-border, #FEBCAB);
   background: var(--lm-ds-error-bg, #FFF3EF);
   color: var(--lm-ds-error-on-bg, #D92E22);
 }
 
-.sleep-factor-tag--positive.lm-ds-ghost-btn--active {
+.sleep-factor-tag--positive.lm-ds-ghost-btn--active,
+.sleep-factor-tag--positive.lm-ds-ghost-btn--active:not(:disabled):not([aria-disabled='true']):hover {
   border-color: var(--lm-ds-theme-border, #9FDAB3);
   background: var(--lm-ds-theme-bg, #EAF6EE);
   color: var(--lm-ds-theme-on-bg, #2A8851);
@@ -339,6 +392,9 @@
 
 .sleep-record-paper-form__nap-card {
   padding: 10px 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
 }
 
 .sleep-record-paper-form__nap-grid {
@@ -357,4 +413,12 @@
 .sleep-record-paper-form__memo textarea {
   font-family: var(--lm-paper-font);
   font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .health-record-figma-scene,
+  .sleep-record-paper-form__quality-option {
+    animation: none;
+    transition: none;
+  }
 }

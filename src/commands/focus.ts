@@ -20,9 +20,15 @@ import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
 import { syncProjectTask } from '../services/projectRules';
 
+export interface FocusSessionWriteOptions {
+  dateKind?: 'physical' | 'logical';
+  startAtMs?: number;
+  endAtMs?: number;
+}
+
 export interface FocusCommands {
-  addFocusSession: (log: Omit<FocusLog, 'id'>) => Promise<void>;
-  replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>) => Promise<void>;
+  addFocusSession: (log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<void>;
+  replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<void>;
   deleteFocusSession: (recordId: string) => Promise<void>;
   restoreFocusSessions: (logs: FocusLog[]) => Promise<void>;
 }
@@ -41,13 +47,12 @@ const DAY_UNIT = '天';
 
 const isFocusDayProgressTask = (task: Task) =>
   task.dateMode === 'progress' &&
-  task.progressConfig?.type === 'time' &&
-  task.progressConfig.unit === DAY_UNIT;
+  task.progressConfig?.unit === DAY_UNIT;
 
 const buildTaskDurationMap = (logs: FocusLog[]) => {
   const byTask = new Map<string, number>();
   logs.filter(isActiveFocusLog).forEach((log) => {
-    if (!log.taskId) {
+    if (!log.taskId || Number(log.duration) <= 0) {
       return;
     }
 
@@ -84,7 +89,7 @@ const buildFocusDayRecords = (
 
   const byTaskDate = new Map<string, { taskId: string; date: string }>();
   logs.filter(isActiveFocusLog).forEach((log) => {
-    if (!log.taskId) {
+    if (!log.taskId || Number(log.duration) <= 0) {
       return;
     }
 
@@ -120,9 +125,21 @@ const materializeLogs = (
   input: Omit<FocusLog, 'id'>,
   nowIso: string,
   createId: () => string,
-  opts?: { preserveFirstId?: string; preserveCreatedAt?: string; dayStartHour?: number },
+  opts?: {
+    preserveFirstId?: string;
+    preserveCreatedAt?: string;
+    dayStartHour?: number;
+    dateKind?: 'physical' | 'logical';
+    startAtMs?: number;
+    endAtMs?: number;
+  },
 ): FocusLog[] =>
-  splitFocusSpanAcrossMidnight(input, { dayStartHour: opts?.dayStartHour }).map((item, index) => ({
+  splitFocusSpanAcrossMidnight(input, {
+    dayStartHour: opts?.dayStartHour,
+    dateKind: opts?.dateKind,
+    startAtMs: opts?.startAtMs,
+    endAtMs: opts?.endAtMs,
+  }).map((item, index) => ({
     ...item,
     id: index === 0 && opts?.preserveFirstId ? opts.preserveFirstId : createId(),
     createdAt: index === 0 && opts?.preserveCreatedAt ? opts.preserveCreatedAt : nowIso,
@@ -360,15 +377,20 @@ export const createFocusCommands = (
   };
 
   return {
-    addFocusSession: (log) => enqueueCollectionOp('focusLogs', async () => {
+    addFocusSession: (log, options) => enqueueCollectionOp('focusLogs', async () => {
       const snapshot = await appRepo.readSnapshot();
       const nowIso = now();
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
-      const logsToInsert = materializeLogs(log, nowIso, createId, { dayStartHour });
+      const logsToInsert = materializeLogs(log, nowIso, createId, {
+        dayStartHour,
+        dateKind: options?.dateKind ?? 'physical',
+        startAtMs: options?.startAtMs,
+        endAtMs: options?.endAtMs,
+      });
       const updatedLogs = [...snapshot.focusLogs, ...logsToInsert];
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
     }),
-    replaceFocusSession: (recordId, log) => enqueueCollectionOp('focusLogs', async () => {
+    replaceFocusSession: (recordId, log, options) => enqueueCollectionOp('focusLogs', async () => {
       const snapshot = await appRepo.readSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       const nowIso = now();
@@ -384,6 +406,9 @@ export const createFocusCommands = (
           preserveFirstId: recordId,
           preserveCreatedAt: existingRecord?.createdAt,
           dayStartHour,
+          dateKind: options?.dateKind ?? 'logical',
+          startAtMs: options?.startAtMs,
+          endAtMs: options?.endAtMs,
         },
       );
       const updatedLogs = replaceFocusSessionLogs(snapshot.focusLogs, recordId, logsToInsert);

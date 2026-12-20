@@ -44,9 +44,50 @@ const numberFromToken = (token: string): number | null => {
   return value !== null && value >= 1 && value <= 365 ? value : null;
 };
 
+const extractContextualWeekdays = (compact: string): number[] | undefined => {
+  const enumerated = new Set<number>();
+  // 仅匹配带「周/星期/礼拜」前缀的星期表达，避免误扫整句里的「一篇」「日记」等汉字。
+  const contextualPattern = /(?:周|星期|礼拜)([一二三四五六日天]+(?:\s*[、,，和与及/]\s*(?:周|星期|礼拜)?[一二三四五六日天]+)*)/gu;
+  for (const match of compact.matchAll(contextualPattern)) {
+    const segment = match[1];
+    for (const charMatch of segment.matchAll(/[一二三四五六日天]/gu)) {
+      const day = WEEKDAY_BY_CHAR[charMatch[0]];
+      if (day !== undefined) {
+        enumerated.add(day);
+      }
+    }
+  }
+  if (enumerated.size === 0) {
+    return undefined;
+  }
+  return [...enumerated].sort((a, b) => a - b);
+};
+
+const extractWeekRangeByDay = (compact: string): number[] | undefined => {
+  const weekRange = compact.match(/(?:周|星期|礼拜)([一二三四五六日天])[至到](?:周|星期|礼拜)?([一二三四五六日天])/u);
+  if (!weekRange?.[1] || !weekRange?.[2]) {
+    return undefined;
+  }
+  const from = WEEKDAY_BY_CHAR[weekRange[1]];
+  const toRaw = WEEKDAY_BY_CHAR[weekRange[2]];
+  if (from === undefined || toRaw === undefined) {
+    return undefined;
+  }
+  // 周日编码 0 在区间终点时映射为 7（如「周一到周日」→ [1,2,3,4,5,6,0]）。
+  const to = toRaw === 0 && from >= 1 ? 7 : toRaw;
+  if (from > to) {
+    return undefined;
+  }
+  const byDay: number[] = [];
+  for (let day = from; day <= to; day += 1) {
+    byDay.push(day === 7 ? 0 : day);
+  }
+  return byDay;
+};
+
 /**
  * 解析周期短语为结构化规则；词表外返回 null（调用方保留原短语、recurring 置空）。
- * 优先级：工作日 > 隔天/每隔一天 > 每N天 > 每周区间 > 每两周 > 每N周 > 每周列举 > 每周X > 每月 > 每周 > 每天。
+ * 优先级：工作日 > 隔天/每隔N天/每N天 > 每两周/每N周（保留 byDay）> 每周区间 > 每周列举/每周X > 每月 > 每周 > 每天。
  */
 export const parseRecurringPhrase = (phrase: string): AIAssistantRecurringRule | null => {
   const compact = phrase.replace(/\s+/gu, '');
@@ -55,71 +96,52 @@ export const parseRecurringPhrase = (phrase: string): AIAssistantRecurringRule |
     return { frequency: 'weekly', interval: 1, byDay: [...WORKDAY_BY_DAY] };
   }
 
-  if (/隔天|隔日|每隔一天|每隔一日/u.test(compact)) {
+  if (/隔天|隔日|每隔一天|每隔一日|每隔1天|每隔1日/u.test(compact)) {
     return { frequency: 'daily', interval: 2 };
   }
-  const nDays = compact.match(new RegExp(`(?:每隔|每)(${CN_NUM_PATTERN})天`, 'u'));
-  if (nDays?.[1]) {
-    const interval = numberFromToken(nDays[1]);
-    if (interval && interval >= 2) {
-      return { frequency: 'daily', interval };
-    }
-  }
-
-  // 每周一至周五 / 每周一到周五：区间展开。
-  const weekRange = compact.match(/每周([一二三四五六日天])[至到]周?([一二三四五六日天])/u);
-  if (weekRange?.[1] && weekRange[2]) {
-    const from = WEEKDAY_BY_CHAR[weekRange[1]];
-    const to = WEEKDAY_BY_CHAR[weekRange[2]];
-    if (from !== undefined && to !== undefined && from <= to) {
-      const byDay: number[] = [];
-      for (let day = from; day <= to; day += 1) {
-        byDay.push(day);
-      }
-      return { frequency: 'weekly', interval: 1, byDay };
-    }
-  }
-
-  const nWeeks = compact.match(new RegExp(`每两(?:周|星期|个星期)|每隔一(?:周|星期)|(?:每隔|每)(${CN_NUM_PATTERN})周`, 'u'));
-  if (/每两(?:周|星期|个星期)|每隔一(?:周|星期)/u.test(compact)) {
-    return { frequency: 'weekly', interval: 2 };
-  }
-  const nWeeksMatch = compact.match(new RegExp(`(?:每隔|每)(${CN_NUM_PATTERN})(?:周|星期|个星期)`, 'u'));
-  if (nWeeksMatch?.[1]) {
-    const interval = numberFromToken(nWeeksMatch[1]);
-    if (interval && interval >= 2) {
-      return { frequency: 'weekly', interval };
-    }
-  }
-
-  // 每周多天列举（每周一、周三 / 每周一和周五 / 每周一三五）：收集全部星期字
-  // 去重排序。探索测试 TF28 实证单日每周X分支只抓第一个星期字会丢列举天。
-  // 置于每两周/每N周之后：「每两周的周一和周四」的 interval=2 语义不被抢走。
-  if (/每(?:周|星期)/u.test(compact)) {
-    const enumerated = new Set<number>();
-    for (const match of compact.matchAll(/[一二三四五六日天]/gu)) {
-      const day = WEEKDAY_BY_CHAR[match[0]];
-      if (day !== undefined) {
-        enumerated.add(day);
+  // AI-09 统一「每隔 N 天」语义：隔 N 天 = 间隔 N+1 天（「每隔两天」→ interval 3）；「每 N 天」= interval N。
+  const nDays = compact.match(new RegExp(`(每隔|每)(${CN_NUM_PATTERN})天`, 'u'));
+  if (nDays?.[1] && nDays?.[2]) {
+    const rawCount = numberFromToken(nDays[2]);
+    if (rawCount !== null) {
+      const interval = nDays[1] === '每隔' ? rawCount + 1 : rawCount;
+      if (interval >= 2 && interval <= 365) {
+        return { frequency: 'daily', interval };
       }
     }
-    if (enumerated.size >= 2) {
-      return { frequency: 'weekly', interval: 1, byDay: [...enumerated].sort((a, b) => a - b) };
+  }
+
+  // 每两周 / 每隔一周 / 每隔N周 / 每N周：保留后续带前缀的星期列举或区间（AI-09）。
+  const rangeByDay = extractWeekRangeByDay(compact);
+  const contextualByDay = rangeByDay ?? extractContextualWeekdays(compact);
+  const byDayPatch = contextualByDay ? { byDay: contextualByDay } : {};
+
+  if (/每两(?:周|星期|礼拜|个星期|个礼拜)|每隔一(?:周|星期|礼拜)|每隔1(?:周|星期|礼拜)/u.test(compact)) {
+    return { frequency: 'weekly', interval: 2, ...byDayPatch };
+  }
+  const nWeeksMatch = compact.match(new RegExp(`(每隔|每)(${CN_NUM_PATTERN})(?:周|星期|礼拜|个星期|个礼拜)`, 'u'));
+  if (nWeeksMatch?.[1] && nWeeksMatch?.[2]) {
+    const rawCount = numberFromToken(nWeeksMatch[2]);
+    if (rawCount !== null) {
+      const interval = nWeeksMatch[1] === '每隔' ? rawCount + 1 : rawCount;
+      if (interval >= 2 && interval <= 365) {
+        return { frequency: 'weekly', interval, ...byDayPatch };
+      }
     }
   }
 
-  // 每周X：先抓显式星期字（每周三），抓不到再落裸「每周」（跟随 startDate 的星期）。
-  const weeklyDayMatch = compact.match(/每(?:周|星期)([一二三四五六日天])/u);
-  if (weeklyDayMatch?.[1] && WEEKDAY_BY_CHAR[weeklyDayMatch[1]] !== undefined) {
-    return { frequency: 'weekly', interval: 1, byDay: [WEEKDAY_BY_CHAR[weeklyDayMatch[1]]] };
+  if (/每(?:周|星期|礼拜)/u.test(compact)) {
+    if (rangeByDay) {
+      return { frequency: 'weekly', interval: 1, byDay: rangeByDay };
+    }
+    if (contextualByDay) {
+      return { frequency: 'weekly', interval: 1, byDay: contextualByDay };
+    }
+    return { frequency: 'weekly', interval: 1 };
   }
 
   if (/每月|每个月/u.test(compact)) {
     return { frequency: 'monthly', interval: 1 };
-  }
-
-  if (/每周|每星期/u.test(compact)) {
-    return { frequency: 'weekly', interval: 1 };
   }
 
   if (/每天|每日/u.test(compact)) {

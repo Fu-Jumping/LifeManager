@@ -213,4 +213,22 @@ describe('ClarificationDock', () => {
     rerender(<ClarificationDock states={[reAsked]} onAnswer={vi.fn()} />);
     expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'false');
   });
+
+  it('submits freeform on Enter unless IME is composing', () => {
+    const onAnswer = vi.fn();
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+
+    const input = getFreeformInput() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '补充说明' } });
+
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'question-single',
+      text: '补充说明',
+    });
+  });
 });

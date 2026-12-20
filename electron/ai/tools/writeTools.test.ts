@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../../src/types';
+import { resolveTasksForDateRange } from '../../../src/services/recurringTasks';
+import { mergeSettings } from '../../../src/shared/settings';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
 import { createWriteTools } from './writeTools';
 
@@ -462,7 +464,7 @@ describe('writeTools', () => {
 
       const focusRes = await getTool('focusLog.create').execute(
         {
-          date: '2026-12-11',
+          date: '2026-12-10',
           startTime: '23:15',
           endTime: '00:30',
           tag: '论文精读',
@@ -478,6 +480,61 @@ describe('writeTools', () => {
         deletedAt: null,
       });
       expect(getDb().tasks.find((t) => t.id === 'task-1')?.timeSpent).toBe(75);
+    });
+
+    it('rejects inverted focus time (15:00-14:00), same-clock sleep (00:00-00:00), invalid habit days, and supports habit.update frequency object + courseException.originalDate (AI-14/AI-15)', async () => {
+      const { getTool, getDb } = setupHarness();
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+
+      const invertedFocus = await getTool('focusLog.create').execute(
+        { date: '2026-12-10', startTime: '15:00', endTime: '14:00', tag: '倒挂测试' },
+        bypassCtx,
+      );
+      expect(invertedFocus.kind).toBe('blocked');
+
+      const zeroSleep = await getTool('sleep.upsert').execute(
+        { date: '2026-12-10', bedTime: '23:00', wakeTime: '23:00' },
+        bypassCtx,
+      );
+      expect(zeroSleep.kind).toBe('blocked');
+
+      const badHabit = await getTool('habit.create').execute(
+        { title: '非法习惯', frequency: { type: 'weekly', days: [99] } },
+        bypassCtx,
+      );
+      expect(badHabit.kind).toBe('blocked');
+
+      const habitUpdateRes = await getTool('habit.update').execute(
+        {
+          habitId: 'habit-1',
+          goal: 45,
+          frequency: { type: 'weekly', days: [1, 3, 5] },
+        },
+        bypassCtx,
+      );
+      expect(habitUpdateRes.kind).toBe('ok');
+      expect(getDb().habits.find((h) => h.id === 'habit-1')).toMatchObject({
+        goal: 45,
+        frequency: { type: 'weekly', days: [1, 3, 5] },
+      });
+
+      const badRangeTask = await getTool('task.updateFields').execute(
+        { taskId: 'task-1', changes: { endDate: '2026-12-01' } },
+        bypassCtx,
+      );
+      expect(badRangeTask.kind).toBe('blocked');
+
+      const normalizedRecurring = await getTool('task.create').execute(
+        {
+          title: '周日复盘',
+          dateMode: 'recurring',
+          planDate: '2026-12-13',
+          recurringRule: { frequency: 'weekly', interval: 1, byDay: [7] },
+        },
+        bypassCtx,
+      );
+      expect(normalizedRecurring.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.title === '周日复盘')?.recurringRule?.byDay).toEqual([0]);
     });
 
     it('handles habit.create, habit.checkIn completion threshold, countdown.upsert, course.upsert, and progress.log', async () => {
@@ -1384,6 +1441,544 @@ describe('writeTools', () => {
       );
       expect(confirmedDupRes.kind).toBe('ok');
       expect(getDb().dietRecords).toHaveLength(2);
+    });
+
+    it('resolves logical date via dayStartHour when activeViewContext is omitted and triggers onJournalMutated', async () => {
+      const seed = createSeedSnapshot();
+      seed.settings = {
+        schedule: {
+          startHour: 8,
+          endHour: 22,
+          startOfWeek: 1,
+          dayStartHour: 5,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+      } as unknown as DBData['settings'];
+
+      const onJournalMutated = vi.fn();
+      let liveDb = structuredClone(seed);
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => 'gen-logical-1',
+        now: () => '2026-12-18T03:00:00',
+        onJournalMutated,
+      });
+      const getTool = (name: string) => tools.find((t) => t.definition.name === name)!;
+
+      const lateNightCtx = createCtx({
+        nowIso: '2026-12-18T03:00:00',
+        activeViewContext: undefined,
+        bypassHitlWithSnapshot: true,
+      });
+
+      const waterRes = await getTool('water.setAmount').execute({ amount: 250 }, lateNightCtx);
+      expect(waterRes.kind).toBe('ok');
+      expect(liveDb.waterRecords.some((r) => r.date === '2026-12-17')).toBe(true);
+
+      const journalMetaRes = await getTool('journal.update_meta').execute(
+        { mood: 'calm', starred: true, showInLibrary: true },
+        lateNightCtx,
+      );
+      expect(journalMetaRes.kind).toBe('ok');
+      expect(liveDb.journals['2026-12-17']).toMatchObject({
+        date: '2026-12-17',
+        mood: 'calm',
+        starred: true,
+        showInLibrary: true,
+      });
+      expect(onJournalMutated).toHaveBeenCalledWith(
+        '2026-12-17',
+        expect.objectContaining({ date: '2026-12-17', mood: 'calm' }),
+      );
+    });
+
+    it('supports all 20 parity write tools and bypassHitlWithSnapshot while keeping Tier C blocked', async () => {
+      const seed = createSeedSnapshot();
+      seed.tasks.push(
+        {
+          id: 'task-deleted',
+          title: '已删除任务',
+          status: 'todo',
+          dateMode: 'single',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: '2026-12-10T12:00:00.000Z',
+        },
+        {
+          id: 'task-rec',
+          title: '每周复盘',
+          status: 'todo',
+          dateMode: 'recurring',
+          recurringRule: { frequency: 'weekly', interval: 1 },
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+        {
+          id: 'task-proj',
+          title: '毕业设计',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+          isDailyPlan: false,
+          timeSpent: 0,
+          progressConfig: {
+            type: 'count',
+            total: 10,
+            currentCount: 2,
+            unit: '章',
+            logs: [],
+          },
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      );
+      seed.progressRecords = [
+        {
+          id: 'pr-1',
+          taskId: 'task-proj',
+          date: '2026-12-10',
+          unitType: 'count',
+          delta: 2,
+          source: 'manual',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+      seed.focusLogs = [
+        {
+          id: 'fl-1',
+          sessionId: 'fs-1',
+          date: '2026-12-11',
+          startTime: '09:00',
+          endTime: '09:30',
+          duration: 30,
+          tag: '学习',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+        {
+          id: 'fl-del',
+          sessionId: 'fs-del',
+          date: '2026-12-10',
+          startTime: '15:00',
+          endTime: '15:25',
+          duration: 25,
+          tag: '阅读',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: '2026-12-10T16:00:00.000Z',
+        },
+      ];
+      seed.habitRecords = [
+        {
+          id: 'hr-1',
+          habitId: 'habit-1',
+          date: '2026-12-11',
+          value: 1,
+          completed: true,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+      seed.waterRecords = [
+        {
+          id: 'w-2026-12-11',
+          date: '2026-12-11',
+          amount: 200,
+          goal: 2000,
+          goalUpdatedAt: NOW_ISO,
+          intakes: [
+            {
+              intakeId: 'int-del',
+              time: '09:00',
+              amount: 300,
+              createdAt: NOW_ISO,
+              updatedAt: NOW_ISO,
+              deletedAt: NOW_ISO,
+            },
+          ],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ];
+      seed.semesters = [
+        {
+          id: 'sem-1',
+          name: '2026秋',
+          startDate: '2026-09-01',
+          totalWeeks: 20,
+          isCurrent: true,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ];
+      seed.courseExceptions = [
+        {
+          id: 'ce-1',
+          courseId: 'course-1',
+          date: '2026-12-11',
+          action: 'cancel',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+
+      const generateReflectionLetter = vi.fn(async () => ({
+        weekStart: '2026-12-07',
+        weekEnd: '2026-12-13',
+        observations: [{ dimension: 'focus', text: '本周专注连贯' }],
+        suggestedAction: { title: '保持每日 2 个番茄', note: '从早上开始' },
+        encouragement: '稳步推进中',
+        derivedFrom: ['focus'],
+      }));
+
+      let liveDb = structuredClone(seed);
+      let seq = 0;
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => `parity-${++seq}`,
+        now: () => NOW_ISO,
+        generateReflectionLetter,
+      });
+      const getTool = (name: string) => {
+        const found = tools.find((t) => t.definition.name === name);
+        if (!found) throw new Error(`Missing parity tool: ${name}`);
+        return found;
+      };
+
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+
+      // Tier B tool pauses without bypass, executes & returns undoToken with bypass
+      const tierBDraft = await getTool('taskProgress.soft_delete').execute(
+        { recordId: 'pr-1' },
+        createCtx(),
+      );
+      expect(tierBDraft.kind).toBe('needs_approval');
+
+      const tierCStillBlocked = await getTool('records.hard_delete').execute({}, bypassCtx);
+      expect(tierCStillBlocked).toMatchObject({ kind: 'blocked', code: 'tier_c_forbidden' });
+
+      const calls: Array<{ name: string; args: Record<string, unknown> }> = [
+        { name: 'task.restore', args: { taskId: 'task-deleted' } },
+        { name: 'taskOccurrence.upsert', args: { taskId: 'task-rec', date: '2026-12-11', status: 'completed' } },
+        { name: 'taskProgress.set_status', args: { taskId: 'task-proj', status: 'paused', date: '2026-12-11' } },
+        { name: 'taskProgress.soft_delete', args: { recordId: 'pr-1' } },
+        { name: 'focusLog.replace', args: { recordId: 'fl-1', startTime: '09:00', endTime: '09:45', tag: '高数' } },
+        { name: 'focusLog.restore', args: { recordId: 'fl-del' } },
+        { name: 'habit.update', args: { habitId: 'habit-1', title: '每日喝水 2L', target: 2 } },
+        { name: 'habitRecord.soft_delete', args: { recordId: 'hr-1' } },
+        { name: 'dietFavorite.upsert', args: { name: '燕麦牛奶', icons: ['🥣'], tags: ['healthy'] } },
+        { name: 'water.set_goal', args: { date: '2026-12-11', goal: 2200 } },
+        { name: 'water.restore_intake', args: { date: '2026-12-11', intakeId: 'int-del' } },
+        {
+          name: 'sleep.batch_upsert',
+          args: {
+            records: [
+              { date: '2026-12-09', bedTime: '23:30', wakeTime: '07:00', quality: 4 },
+              { date: '2026-12-10', bedTime: '23:45', wakeTime: '07:15', quality: 4 },
+            ],
+          },
+        },
+        { name: 'semester.soft_delete', args: { semesterId: 'sem-1' } },
+        { name: 'courseException.soft_delete', args: { exceptionId: 'ce-1' } },
+        { name: 'reflectionLetter.generate_or_save', args: { weekStart: '2026-12-07' } },
+      ];
+
+      for (const item of calls) {
+        const res = await getTool(item.name).execute(item.args, bypassCtx);
+        expect(res.kind, `${item.name} should succeed`).toBe('ok');
+        if (res.kind === 'ok') {
+          expect(typeof res.undoToken, `${item.name} should emit undoToken`).toBe('string');
+        }
+      }
+
+      const favId = liveDb.dietFavorites?.[0]?.id;
+      expect(favId).toBeTruthy();
+      const favDel = await getTool('dietFavorite.soft_delete').execute(
+        { favoriteId: favId! },
+        bypassCtx,
+      );
+      expect(favDel.kind).toBe('ok');
+
+      const letterId = liveDb.reflectionLetters?.[0]?.id;
+      expect(letterId).toBeTruthy();
+      const letterAct = await getTool('reflectionLetter.act').execute(
+        { letterId: letterId!, action: 'confirm', createTask: true },
+        bypassCtx,
+      );
+      expect(letterAct.kind).toBe('ok');
+      expect(liveDb.reflectionLetters?.[0]?.suggestedAction.status).toBe('confirmed');
+
+      const letterDel = await getTool('reflectionLetter.soft_delete').execute(
+        { letterId: letterId! },
+        bypassCtx,
+      );
+      expect(letterDel.kind).toBe('ok');
+
+      const sensitiveReject = await getTool('settings.update_public').execute(
+        { patch: { ai: { apiKey: 'sk-123456' } } },
+        bypassCtx,
+      );
+      expect(sensitiveReject).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      const publicSettingsOk = await getTool('settings.update_public').execute(
+        { patch: { general: { username: '阿满' }, schedule: { dayStartHour: 18 } } },
+        bypassCtx,
+      );
+      expect(publicSettingsOk.kind).toBe('ok');
+      expect(liveDb.settings?.general.username).toBe('阿满');
+      expect(liveDb.settings?.schedule.dayStartHour).toBe(12);
+    });
+
+    it('preserves untouched settings, redacts private fields in response, rejects non-finite numbers and expanded sensitive keys (K-1)', async () => {
+      const seed = createSeedSnapshot();
+      const baseSettings = mergeSettings(seed.settings);
+      let liveDb: DBData = {
+        ...structuredClone(seed),
+        settings: {
+          ...baseSettings,
+          general: {
+            ...baseSettings.general,
+            username: '原昵称',
+            avatar: 'data:image/png;base64,AAA',
+            exportPath: 'D:\\secret\\export',
+          },
+          schedule: {
+            ...baseSettings.schedule,
+            dayStartHour: 2,
+          },
+          diet: {
+            dailyWaterGoal: 2600,
+          },
+          ai: {
+            ...baseSettings.ai,
+            providerPreset: 'deepseek',
+            baseUrl: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            enableStreaming: true,
+            allowWellnessWrites: true,
+            lastValidatedAt: '2026-12-10T00:00:00.000Z',
+            lastValidation: {
+              ok: true,
+              readiness: 'green',
+              testedAt: '2026-12-10T00:00:00.000Z',
+              message: 'ok',
+              warnings: [],
+            },
+          },
+        },
+      };
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => 'k1-id',
+        now: () => NOW_ISO,
+      });
+      const getTool = (name: string) => {
+        const found = tools.find((t) => t.definition.name === name);
+        if (!found) throw new Error(`Missing tool: ${name}`);
+        return found;
+      };
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+
+      const partialRes = await getTool('settings.update_public').execute(
+        { patch: { schedule: { dayStartHour: 4 } } },
+        bypassCtx,
+      );
+      expect(partialRes.kind).toBe('ok');
+      expect(liveDb.settings!.schedule.dayStartHour).toBe(4);
+      expect(liveDb.settings!.general.username).toBe('原昵称');
+      expect(liveDb.settings!.general.avatar).toBe('data:image/png;base64,AAA');
+      expect(liveDb.settings!.general.exportPath).toBe('D:\\secret\\export');
+      expect(liveDb.settings!.diet.dailyWaterGoal).toBe(2600);
+      expect(liveDb.settings!.ai.providerPreset).toBe('deepseek');
+      expect(liveDb.settings!.ai.baseUrl).toBe('https://api.deepseek.com/v1');
+      expect(liveDb.settings!.ai.model).toBe('deepseek-chat');
+
+      if (partialRes.kind !== 'ok') throw new Error('expected ok');
+      const returnedSettings = (partialRes.data as { settings: Record<string, Record<string, unknown>> }).settings;
+      expect('exportPath' in returnedSettings.general).toBe(false);
+      expect('avatar' in returnedSettings.general).toBe(false);
+      expect('baseUrl' in returnedSettings.ai).toBe(false);
+      expect('providerPreset' in returnedSettings.ai).toBe(false);
+      expect('model' in returnedSettings.ai).toBe(false);
+      expect('lastValidatedAt' in returnedSettings.ai).toBe(false);
+      expect('lastValidation' in returnedSettings.ai).toBe(false);
+
+      const nanWater = await getTool('settings.update_public').execute(
+        { patch: { diet: { dailyWaterGoal: Number.NaN } } },
+        bypassCtx,
+      );
+      expect(nanWater).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const infWater = await getTool('settings.update_public').execute(
+        { patch: { diet: { dailyWaterGoal: Number.POSITIVE_INFINITY } } },
+        bypassCtx,
+      );
+      expect(infWater).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const badHour = await getTool('settings.update_public').execute(
+        { patch: { schedule: { dayStartHour: 'not-a-number' } } },
+        bypassCtx,
+      );
+      expect(badHour).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      expect(liveDb.settings!.diet.dailyWaterGoal).toBe(2600);
+      expect(liveDb.settings!.schedule.dayStartHour).toBe(4);
+
+      const avatarReject = await getTool('settings.update_public').execute(
+        { patch: { general: { avatar: 'file:///tmp/x.png' } } },
+        bypassCtx,
+      );
+      expect(avatarReject).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+      const webSearchReject = await getTool('settings.update_public').execute(
+        { patch: { webSearch: { tavilyApiKey: 'tvly-123' } } },
+        bypassCtx,
+      );
+      expect(webSearchReject).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    });
+
+    it('taskOccurrence.upsert writes canonical *Override fields compatible with resolveTasksForDateRange (L-1)', async () => {
+      const seed = createSeedSnapshot();
+      seed.tasks.push({
+        id: 'task-rec-l1',
+        title: '每日复盘',
+        status: 'todo',
+        dateMode: 'recurring',
+        startDate: '2026-12-10',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        isDailyPlan: true,
+        timeSpent: 0,
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+      });
+      let liveDb = structuredClone(seed);
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => 'l1-id',
+        now: () => NOW_ISO,
+      });
+      const upsertTool = tools.find((t) => t.definition.name === 'taskOccurrence.upsert');
+      if (!upsertTool) throw new Error('Missing taskOccurrence.upsert');
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+
+      const skipRes = await upsertTool.execute(
+        {
+          taskId: 'task-rec-l1',
+          date: '2026-12-11',
+          effectiveDate: '2026-12-12',
+          status: 'skipped',
+          title: '单日跳过标题',
+          startTime: '14:00',
+          endTime: '15:00',
+        },
+        bypassCtx,
+      );
+      expect(skipRes.kind).toBe('ok');
+
+      const doneRes = await upsertTool.execute(
+        {
+          taskId: 'task-rec-l1',
+          date: '2026-12-10',
+          status: 'completed',
+          title: '已完成定制复盘',
+          startTime: '09:30',
+          endTime: '10:00',
+        },
+        bypassCtx,
+      );
+      expect(doneRes.kind).toBe('ok');
+
+      const skipRec = (liveDb.taskOccurrences ?? []).find((o) => o.id === 'task-rec-l1:2026-12-11') as Record<string, unknown> | undefined;
+      expect(skipRec).toBeDefined();
+      expect(skipRec?.occurrenceDate).toBe('2026-12-11');
+      expect(skipRec?.effectiveDate).toBe('2026-12-12');
+      expect(skipRec?.statusOverride).toBe('skipped');
+      expect(skipRec?.titleOverride).toBe('单日跳过标题');
+      expect(skipRec?.startTimeOverride).toBe('14:00');
+      expect(skipRec?.endTimeOverride).toBe('15:00');
+      expect('date' in skipRec!).toBe(false);
+      expect('status' in skipRec!).toBe(false);
+      expect('title' in skipRec!).toBe(false);
+
+      const resolved = resolveTasksForDateRange(liveDb, {
+        startDate: '2026-12-10',
+        endDate: '2026-12-12',
+      });
+      const recViews = resolved.filter((t) => t.occurrenceMeta?.taskId === 'task-rec-l1');
+      expect(recViews.map((t) => t.occurrenceMeta?.occurrenceDate)).toEqual(['2026-12-10', '2026-12-12']);
+      expect(recViews[0]).toMatchObject({
+        status: 'completed',
+        title: '已完成定制复盘',
+        startTime: '09:30',
+        endTime: '10:00',
+      });
+    });
+
+    it('returns blocked code conflict when focusLog.create overlaps an existing non-concurrent focus log', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seededDb = structuredClone(getDb());
+      seededDb.focusLogs = [
+        {
+          id: 'focus-existing-1',
+          date: '2026-12-11',
+          startTime: '09:00',
+          endTime: '10:00',
+          duration: 60,
+          tag: '深度写作',
+        },
+      ];
+      setDb(seededDb);
+
+      const focusCreate = getTool('focusLog.create');
+      const res = await focusCreate.execute(
+        {
+          date: '2026-12-11',
+          startTime: '09:30',
+          endTime: '10:30',
+          duration: 60,
+          tag: '会议冲突测试',
+        },
+        createCtx({ bypassHitlWithSnapshot: true }),
+      );
+      expect(res).toMatchObject({ kind: 'blocked', code: 'conflict', recoverable: true });
     });
   });
 });

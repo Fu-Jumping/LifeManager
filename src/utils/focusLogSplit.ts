@@ -3,32 +3,86 @@ import { v4 as uuidv4 } from 'uuid';
 import type { FocusLog } from '../types';
 import {
   formatLogicalDate,
+  isValidCalendarDate,
   normalizeDayStartHour,
+  parseHourMinute,
   resolveLogicalDate,
+  resolveLogicalDateTime,
 } from './logicalDate';
 
 export type FocusSpanInput = Omit<FocusLog, 'id'>;
 
+export interface SplitFocusSpanOptions {
+  dayStartHour?: number;
+  dateKind?: 'physical' | 'logical';
+  startAtMs?: number;
+  endAtMs?: number;
+}
+
 export function splitFocusSpanAcrossMidnight(
   input: FocusSpanInput,
-  options?: { dayStartHour?: number },
+  options?: SplitFocusSpanOptions,
 ): Omit<FocusLog, 'id'>[] {
   const dayStartHour = normalizeDayStartHour(options?.dayStartHour);
-  const start = dayjs(`${input.date}T${input.startTime}:00`);
-  let end = dayjs(`${input.date}T${input.endTime}:00`);
-  if (end.isBefore(start)) {
-    end = end.add(1, 'day');
+  const dateKind = options?.dateKind ?? 'physical';
+  const sessionId = input.sessionId || uuidv4();
+  const hasValidDuration = typeof input.duration === 'number' && Number.isFinite(input.duration);
+  const totalMinutes = hasValidDuration ? Math.max(0, input.duration) : 0;
+
+  const hasMsBounds = (
+    typeof options?.startAtMs === 'number'
+    && Number.isFinite(options.startAtMs)
+    && typeof options?.endAtMs === 'number'
+    && Number.isFinite(options.endAtMs)
+    && options.endAtMs >= options.startAtMs
+  );
+
+  let start: dayjs.Dayjs;
+  let end: dayjs.Dayjs;
+
+  if (hasMsBounds) {
+    start = dayjs(options!.startAtMs!);
+    end = dayjs(options!.endAtMs!);
+  } else {
+    const validDate = isValidCalendarDate(input.date);
+    const parsedStart = parseHourMinute(input.startTime, { allow24: false });
+    const parsedEnd = parseHourMinute(input.endTime, { allow24: true });
+    if (!validDate || !parsedStart || !parsedEnd) {
+      return [
+        {
+          ...input,
+          duration: totalMinutes,
+          sessionId,
+        },
+      ];
+    }
+
+    start = resolveLogicalDateTime(input.date, input.startTime, dayStartHour, dateKind);
+    const startPhysicalDate = start.format('YYYY-MM-DD');
+    end = resolveLogicalDateTime(startPhysicalDate, input.endTime, dayStartHour, 'physical');
+    if (end.isBefore(start)) {
+      end = end.add(1, 'day');
+    }
   }
 
-  const sessionId = input.sessionId || uuidv4();
-  const totalMinutes = Math.max(0, input.duration);
-  const actualMinutes = Math.max(0, end.diff(start, 'minute'));
-
-  if (actualMinutes === 0 || totalMinutes === 0) {
+  if (!start.isValid() || !end.isValid()) {
     return [
       {
         ...input,
-        date: start.isValid() ? formatLogicalDate(start, dayStartHour) : input.date,
+        duration: totalMinutes,
+        sessionId,
+      },
+    ];
+  }
+
+  const actualMinutes = Math.max(0, end.diff(start, 'minute'));
+
+  if (!hasValidDuration || actualMinutes === 0 || totalMinutes === 0) {
+    return [
+      {
+        ...input,
+        date: formatLogicalDate(start, dayStartHour),
+        duration: totalMinutes,
         sessionId,
       },
     ];
@@ -48,13 +102,13 @@ export function splitFocusSpanAcrossMidnight(
     slices.push({
       start: cursor,
       end: sliceEnd,
-      actualMinutes: sliceEnd.diff(cursor, 'minute'),
+      actualMinutes: Math.max(0, sliceEnd.diff(cursor, 'minute')),
     });
     cursor = sliceEnd;
   }
 
   let assigned = 0;
-  return slices.map((slice, index) => {
+  const allocated = slices.map((slice, index) => {
     const duration =
       index === slices.length - 1
         ? totalMinutes - assigned
@@ -70,4 +124,32 @@ export function splitFocusSpanAcrossMidnight(
       duration,
     };
   });
+
+  const nonZeroSlices = allocated.filter((slice) => slice.duration > 0);
+  if (nonZeroSlices.length === 0) {
+    const fallbackSlice = allocated[0];
+    return [
+      {
+        ...fallbackSlice,
+        duration: totalMinutes,
+      },
+    ];
+  }
+
+  const sumDuration = nonZeroSlices.reduce((sum, slice) => sum + slice.duration, 0);
+  const diff = totalMinutes - sumDuration;
+  if (diff !== 0) {
+    let targetIndex = 0;
+    for (let index = 1; index < nonZeroSlices.length; index += 1) {
+      if (nonZeroSlices[index].duration > nonZeroSlices[targetIndex].duration) {
+        targetIndex = index;
+      }
+    }
+    nonZeroSlices[targetIndex] = {
+      ...nonZeroSlices[targetIndex],
+      duration: Math.max(1, nonZeroSlices[targetIndex].duration + diff),
+    };
+  }
+
+  return nonZeroSlices;
 }

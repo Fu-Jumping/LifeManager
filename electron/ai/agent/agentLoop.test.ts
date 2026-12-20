@@ -2066,5 +2066,99 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('preserves webSearchEnabled=false across HITL pause and resume checkpoint (L-5)', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const webSearchTool: AgentRegisteredTool = {
+        definition: {
+          name: 'web.search',
+          description: '联网搜索公开网页',
+          parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => ({ kind: 'ok', summary: 'searched', data: { hits: [] } }),
+      };
+      const tierBTool: AgentRegisteredTool = {
+        definition: {
+          name: 'task.soft_delete',
+          description: '软删除任务',
+          parameters: { type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async (_args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'tc-del';
+          if (ctx.approvedToolCallIds?.has(callId)) {
+            return { kind: 'ok', summary: 'deleted', mutatedCollections: ['tasks'], data: { deleted: true } };
+          }
+          return {
+            kind: 'needs_approval',
+            draft: {
+              toolCallId: callId,
+              toolName: 'task.soft_delete',
+              riskTier: 'tier_b',
+              label: '删除任务',
+              summary: '删除任务 t-1',
+              args: { taskId: 't-1' },
+              expectedVersions: [],
+              idempotencyKey: 'idem-l5',
+            },
+          };
+        },
+      };
+
+      const seenTools: string[][] = [];
+      let callCount = 0;
+      const registry = createTestRegistry(async (req) => {
+        callCount += 1;
+        seenTools.push((req.tools ?? []).map((t) => t.name));
+        if (callCount === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'pause-step',
+            text: '',
+            toolCalls: [{ id: 'tc-l5', name: 'task.soft_delete', argumentsRaw: JSON.stringify({ taskId: 't-1' }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'done-step',
+          text: '已删除任务 t-1。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const toolBus = createMockToolBus([webSearchTool, tierBTool]);
+      const paused = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-l5-web-search',
+          input: '删掉任务 t-1',
+          webSearchEnabled: false,
+          nowIso: '2026-12-11T10:00:00.000Z',
+        }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      expect(paused.status).toBe('awaiting_approval');
+      expect(seenTools[0]).not.toContain('web.search');
+
+      const resumed = await resumeAgentLoop(
+        {
+          runId: 'run-l5-web-search',
+          approvedToolCallIds: ['tc-l5'],
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T10:01:00.000Z',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      expect(resumed.status, JSON.stringify(resumed.error)).toBe('completed');
+      expect(seenTools[1]).not.toContain('web.search');
+
+      db.close();
+    });
   });
 });

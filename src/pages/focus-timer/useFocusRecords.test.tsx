@@ -161,4 +161,28 @@ describe('useFocusRecords', () => {
     unmount();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
+
+  it('FOC-14: sorts recent records by physical end timestamp with dayStartHour and cross-midnight handling', async () => {
+    const logs = [
+      createFocusLog(1, { date: '2026-04-10', startTime: '09:00', endTime: '10:00', tag: '上午专注' }),
+      createFocusLog(2, { date: '2026-04-10', startTime: '23:50', endTime: '00:00', tag: '跨零点首片' }),
+      createFocusLog(3, { date: '2026-04-10', startTime: '01:00', endTime: '01:30', tag: '凌晨专注', createdAt: '2026-04-11T01:30:00.000Z' }),
+      createFocusLog(4, { date: '2026-04-10', startTime: '01:00', endTime: '01:30', tag: '凌晨较新同刻', createdAt: '2026-04-11T01:31:00.000Z' }),
+    ];
+
+    getDBMock.mockResolvedValue({
+      ...createDb(logs),
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+    const { result } = renderHook(() => useFocusRecords());
+
+    await waitFor(() => expect(result.current.recentRecords).toHaveLength(4));
+
+    expect(result.current.recentRecords.map((record) => record.label)).toEqual([
+      '凌晨较新同刻',
+      '凌晨专注',
+      '跨零点首片',
+      '上午专注',
+    ]);
+  });
 });

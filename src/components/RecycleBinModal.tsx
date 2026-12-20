@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Empty, Popconfirm, Tooltip, Typography, message } from 'antd';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { App, Empty, Popconfirm, Spin, Tooltip, Typography, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/zh-cn';
@@ -7,10 +7,13 @@ import { getDB } from '../services/db';
 import {
   clearDeletedTasks,
   permanentlyDeleteTask,
+  purgeExpiredDeletedTasks,
   restoreDeletedTask,
 } from '../commands/tasks';
 import type { Task } from '../types';
 import { isProjectTask } from '../services/projectRules';
+import { normalizeDayStartHour } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import TaskInfoModal from './TaskInfoModal';
 import ProgressTaskInfoModal from './ProgressTaskInfoModal';
 import { PaperModal } from './paper/Paper';
@@ -25,6 +28,7 @@ interface RecycleBinModalProps {
   visible: boolean;
   onCancel: () => void;
   onSuccess: () => void;
+  dayStartHour?: number;
 }
 
 const sortDeletedTasks = (tasks: Task[]) =>
@@ -32,32 +36,81 @@ const sortDeletedTasks = (tasks: Task[]) =>
     .filter((task) => task.deletedAt)
     .sort((a, b) => dayjs(b.deletedAt).diff(dayjs(a.deletedAt)));
 
+const RECYCLE_RETENTION_DAYS = 7;
+const MS_PER_DAY = 86_400_000;
+
+const getTaskTypeLabel = (task: Task): string => {
+  if (isProjectTask(task)) return '项目';
+  if (task.dateMode === 'recurring') return '重复规则';
+  return '普通任务';
+};
+
+const getRemainingDaysLabel = (deletedAt?: string, now = dayjs()): string => {
+  if (!deletedAt) return `${RECYCLE_RETENTION_DAYS} 天后过期`;
+  const deletedAtTime = dayjs(deletedAt);
+  if (!deletedAtTime.isValid()) return `${RECYCLE_RETENTION_DAYS} 天后过期`;
+  const expiresAt = deletedAtTime.add(RECYCLE_RETENTION_DAYS, 'day');
+  if (now.isAfter(expiresAt)) return '已过期';
+  const diffMs = expiresAt.diff(now, 'millisecond');
+  if (diffMs < MS_PER_DAY) return '今日过期';
+  return `剩余 ${Math.ceil(diffMs / MS_PER_DAY)} 天`;
+};
+
 const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   visible,
   onCancel,
   onSuccess,
+  dayStartHour,
 }) => {
+  const { message: appMessage } = App.useApp();
   const [deletedTasks, setDeletedTasks] = useState<Task[]>([]);
+  const [initialLoading, setInitialLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [previewTask, setPreviewTask] = useState<Task | null>(null);
   const [openConfirmKey, setOpenConfirmKey] = useState<string | null>(null);
   const [confirmResetKey, setConfirmResetKey] = useState(0);
+  const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
+  const resolvedDayStartHour =
+    dayStartHour !== undefined ? normalizeDayStartHour(dayStartHour) : settingsDayStartHour;
+  const logicalToday = useLogicalToday(resolvedDayStartHour);
+
+  const notifyMessage = useCallback((type: 'success' | 'error', text: string) => {
+    const fn = appMessage?.[type];
+    if (typeof fn === 'function') {
+      fn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  }, [appMessage]);
 
   const taskCountText = useMemo(() => `共 ${deletedTasks.length} 个任务`, [deletedTasks.length]);
 
-  const fetchDeletedTasks = async () => {
-    const dbData = await getDB();
-    setDeletedTasks(sortDeletedTasks(dbData.tasks));
-  };
+  const fetchDeletedTasks = useCallback(async (options?: { purgeExpired?: boolean }) => {
+    try {
+      setInitialLoading(true);
+      if (options?.purgeExpired) {
+        await purgeExpiredDeletedTasks(RECYCLE_RETENTION_DAYS);
+      }
+      const dbData = await getDB();
+      setDeletedTasks(sortDeletedTasks(dbData.tasks));
+      if (dbData.settings?.schedule?.dayStartHour !== undefined) {
+        setSettingsDayStartHour(normalizeDayStartHour(dbData.settings.schedule.dayStartHour));
+      }
+    } catch {
+      notifyMessage('error', '加载回收站失败');
+    } finally {
+      setInitialLoading(false);
+    }
+  }, [notifyMessage]);
 
   useEffect(() => {
     if (visible) {
-      void fetchDeletedTasks();
+      void fetchDeletedTasks({ purgeExpired: true });
     } else {
       setPreviewTask(null);
       setOpenConfirmKey(null);
     }
-  }, [visible]);
+  }, [fetchDeletedTasks, visible]);
 
   useEffect(() => {
     if (!previewTask) return;
@@ -90,10 +143,10 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       const commandResult = await restoreDeletedTask(task.id);
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      message.success('任务已恢复');
+      notifyMessage('success', '任务已恢复');
       onSuccess();
-    } catch (error) {
-      message.error('操作失败');
+    } catch {
+      notifyMessage('error', '操作失败');
     } finally {
       setLoading(false);
     }
@@ -106,10 +159,10 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       const commandResult = await permanentlyDeleteTask(taskId);
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      message.success('任务已彻底删除');
+      notifyMessage('success', '任务已彻底删除');
       onSuccess();
-    } catch (error) {
-      message.error('操作失败');
+    } catch {
+      notifyMessage('error', '操作失败');
     } finally {
       setLoading(false);
     }
@@ -122,10 +175,10 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
       const commandResult = await clearDeletedTasks();
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      message.success('回收站已清空');
+      notifyMessage('success', '回收站已清空');
       onSuccess();
-    } catch (error) {
-      message.error('操作失败');
+    } catch {
+      notifyMessage('error', '操作失败');
     } finally {
       setLoading(false);
     }
@@ -178,7 +231,12 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             <Text type="secondary">{taskCountText}</Text>
           </div>
 
-          {deletedTasks.length === 0 ? (
+          {initialLoading ? (
+            <div className="recycle-bin-paper__empty">
+              <Spin />
+              <Text type="secondary">加载回收站...</Text>
+            </div>
+          ) : deletedTasks.length === 0 ? (
             <div className="recycle-bin-paper__empty">
               <Empty
                 description="回收站为空"
@@ -196,9 +254,22 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                     <div className="recycle-bin-paper__deleted-time">
                       删除时间：{dayjs(item.deletedAt).format('YYYY-MM-DD HH:mm:ss')}
                     </div>
-                    <DSTag size="sm" color="grey" className="recycle-bin-paper__relative-time">
-                      {dayjs(item.deletedAt).fromNow()}
-                    </DSTag>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <DSTag size="sm" color={isProjectTask(item) ? 'blue' : item.dateMode === 'recurring' ? 'purple' : 'grey'}>
+                        {getTaskTypeLabel(item)}
+                      </DSTag>
+                      <DSTag size="sm" color="grey" className="recycle-bin-paper__relative-time">
+                        {dayjs(item.deletedAt).fromNow()}
+                      </DSTag>
+                      {(() => {
+                        const expiryLabel = getRemainingDaysLabel(item.deletedAt);
+                        return (
+                          <DSTag size="sm" color={expiryLabel === '已过期' ? 'red' : 'yellow'}>
+                            {expiryLabel}
+                          </DSTag>
+                        );
+                      })()}
+                    </div>
                   </div>
 
                   <div className="recycle-bin-paper__card-actions">
@@ -279,6 +350,8 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             readonly
             stackLevel={2}
             task={previewTask}
+            todayDate={logicalToday}
+            dayStartHour={resolvedDayStartHour}
             onClose={() => setPreviewTask(null)}
             onEdit={() => undefined}
             onChanged={() => {
@@ -292,6 +365,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             readonly
             stackLevel={2}
             task={previewTask}
+            todayDate={logicalToday}
             onClose={() => setPreviewTask(null)}
             onEdit={() => undefined}
             onChanged={() => {

@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import { clampDaysCount } from '../utils/dayCountProgress';
+import { formatLocalDateFromIso } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
 import type {
   ProjectKind,
@@ -39,16 +40,26 @@ function normalizeManualStatus(status?: ProjectManualStatus | null): ProjectManu
   return status === 'not_started' || status === 'paused' ? status : null;
 }
 
-function hasUpdatedSince(task: Task, pivot?: string): boolean {
+function hasUpdatedSince(task: Task, pivot?: string, dayStartHour = 0): boolean {
   if (!pivot || !task.updatedAt) return false;
-  return dayjs(task.updatedAt).isAfter(dayjs(pivot), 'day');
+  const updatedLogicalDate = formatLocalDateFromIso(task.updatedAt, dayStartHour);
+  if (!updatedLogicalDate) return false;
+  return updatedLogicalDate > pivot;
 }
 
-function getProjectStartDate(task: Task): string | undefined {
-  return task.startDate || task.planDate || task.createdAt?.slice(0, 10);
+export function resolveProjectStartDate(task: Task, dayStartHour = 0): string | undefined {
+  if (task.startDate) return task.startDate;
+  if (task.planDate) return task.planDate;
+  if (!task.createdAt) return undefined;
+  const resolved = formatLocalDateFromIso(task.createdAt, dayStartHour);
+  return resolved || undefined;
 }
 
-function getProjectTargetSnapshot(task: Task, date: string) {
+function getProjectStartDate(task: Task, dayStartHour = 0): string | undefined {
+  return resolveProjectStartDate(task, dayStartHour);
+}
+
+function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
   const cfg = task.progressConfig;
   if (!cfg) {
     return {
@@ -60,7 +71,7 @@ function getProjectTargetSnapshot(task: Task, date: string) {
 
   if (cfg.type === 'time') {
     if (cfg.unit === DAY_UNIT) {
-      const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task), date);
+      const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task, dayStartHour), date);
       return {
         currentBase,
         totalBase: cfg.total || 0,
@@ -76,7 +87,7 @@ function getProjectTargetSnapshot(task: Task, date: string) {
   }
 
   if (cfg.unit === DAY_UNIT) {
-    const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task), date);
+    const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task, dayStartHour), date);
     return {
       currentBase,
       totalBase: cfg.total || 0,
@@ -102,11 +113,15 @@ export function getProjectKind(task: Task): ProjectKind {
   return task.endDate ? 'stage' : 'continuous';
 }
 
-export function getProjectStatus(task: Task, date = dayjs().format('YYYY-MM-DD')): ProjectStatus {
+export function getProjectStatus(
+  task: Task,
+  date = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
+): ProjectStatus {
   if (!isProjectTask(task)) return 'not_started';
 
   const projectMeta = task.projectMeta;
-  const { currentBase, totalBase } = getProjectTargetSnapshot(task, date);
+  const { currentBase, totalBase } = getProjectTargetSnapshot(task, date, dayStartHour);
   const reachedTarget = totalBase > 0 && currentBase >= totalBase;
 
   if (reachedTarget) return 'completed';
@@ -115,7 +130,7 @@ export function getProjectStatus(task: Task, date = dayjs().format('YYYY-MM-DD')
     projectMeta?.status === 'completed' &&
     projectMeta.completedAt &&
     projectMeta.completionSource !== 'auto' &&
-    !hasUpdatedSince(task, projectMeta.completedAt)
+    !hasUpdatedSince(task, projectMeta.completedAt, dayStartHour)
   ) {
     return 'completed';
   }
@@ -123,7 +138,7 @@ export function getProjectStatus(task: Task, date = dayjs().format('YYYY-MM-DD')
   const manualStatus = normalizeManualStatus(projectMeta?.manualStatus);
   if (manualStatus) return manualStatus;
 
-  const startDate = getProjectStartDate(task);
+  const startDate = getProjectStartDate(task, dayStartHour);
   if (startDate && dayjs(date).isBefore(dayjs(startDate), 'day')) {
     return 'not_started';
   }
@@ -131,7 +146,11 @@ export function getProjectStatus(task: Task, date = dayjs().format('YYYY-MM-DD')
   return 'in_progress';
 }
 
-export function syncProjectTask(task: Task, date = dayjs().format('YYYY-MM-DD')): {
+export function syncProjectTask(
+  task: Task,
+  date = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
+): {
   task: Task;
   changed: boolean;
   reopened: boolean;
@@ -143,14 +162,14 @@ export function syncProjectTask(task: Task, date = dayjs().format('YYYY-MM-DD'))
 
   const prevMeta = task.projectMeta;
   const prevStatus = prevMeta?.status ?? (task.status === 'completed' ? 'completed' : 'not_started');
-  const nextStatus = getProjectStatus(task, date);
+  const nextStatus = getProjectStatus(task, date, dayStartHour);
   const nextKind = getProjectKind(task);
-  const { normalizedCurrentCount, currentBase, totalBase } = getProjectTargetSnapshot(task, date);
+  const { normalizedCurrentCount, currentBase, totalBase } = getProjectTargetSnapshot(task, date, dayStartHour);
   const reachedTarget = totalBase > 0 && currentBase >= totalBase;
   const reopened =
     prevStatus === 'completed' &&
     nextStatus === 'in_progress' &&
-    (prevMeta?.completionSource === 'auto' || hasUpdatedSince(task, prevMeta?.completedAt));
+    (prevMeta?.completionSource === 'auto' || hasUpdatedSince(task, prevMeta?.completedAt, dayStartHour));
   const autoCompleted = prevStatus !== 'completed' && nextStatus === 'completed' && reachedTarget;
 
   const nextMeta: ProjectMeta = {
@@ -251,10 +270,11 @@ export function applyManualProjectStatus(
 export function getProjectEffectiveRange(
   task: Task,
   contextDate = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
 ): { startDate?: string; endDate?: string } {
   if (!isProjectTask(task)) return {};
 
-  const startDate = getProjectStartDate(task);
+  const startDate = getProjectStartDate(task, dayStartHour);
   if (getProjectKind(task) === 'stage') {
     return {
       startDate,
@@ -262,26 +282,34 @@ export function getProjectEffectiveRange(
     };
   }
 
-  const status = getProjectStatus(task, contextDate);
+  const status = getProjectStatus(task, contextDate, dayStartHour);
+  const rawEndDate = status === 'completed' ? task.projectMeta?.completedAt : contextDate;
+  const clampedEndDate = startDate && rawEndDate && rawEndDate < startDate
+    ? startDate
+    : rawEndDate;
   return {
     startDate,
-    endDate: status === 'completed' ? task.projectMeta?.completedAt : contextDate,
+    endDate: clampedEndDate,
   };
 }
 
-export function getProjectDateSummary(task: Task, contextDate = dayjs().format('YYYY-MM-DD')): string {
+export function getProjectDateSummary(
+  task: Task,
+  contextDate = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
+): string {
   if (!isProjectTask(task)) return '';
 
-  const startDate = getProjectStartDate(task);
+  const startDate = getProjectStartDate(task, dayStartHour);
 
   if (getProjectKind(task) === 'stage') {
     if (startDate && task.endDate) return `${startDate} ~ ${task.endDate}`;
     return startDate || task.endDate || '';
   }
 
-  const status = getProjectStatus(task, contextDate);
+  const status = getProjectStatus(task, contextDate, dayStartHour);
   if (status === 'completed') {
-    const endDate = task.projectMeta?.completedAt || getProjectEffectiveRange(task, contextDate).endDate;
+    const endDate = task.projectMeta?.completedAt || getProjectEffectiveRange(task, contextDate, dayStartHour).endDate;
     if (startDate && endDate) return `${startDate} ~ ${endDate}`;
     return startDate || endDate || '';
   }
@@ -295,16 +323,26 @@ function hasRangeOverlap(
   windowEnd: string,
 ): boolean {
   if (!range.startDate) return false;
-  const start = dayjs(range.startDate);
-  const end = dayjs(range.endDate || windowEnd);
-  const winStart = dayjs(windowStart);
-  const winEnd = dayjs(windowEnd);
+  const rawStart = dayjs(range.startDate);
+  const rawEnd = dayjs(range.endDate || windowEnd);
+  if (!rawStart.isValid() || !rawEnd.isValid()) return false;
+  const [start, end] = rawEnd.isBefore(rawStart, 'day') ? [rawEnd, rawStart] : [rawStart, rawEnd];
+  const rawWinStart = dayjs(windowStart);
+  const rawWinEnd = dayjs(windowEnd);
+  if (!rawWinStart.isValid() || !rawWinEnd.isValid()) return false;
+  const [winStart, winEnd] = rawWinEnd.isBefore(rawWinStart, 'day')
+    ? [rawWinEnd, rawWinStart]
+    : [rawWinStart, rawWinEnd];
   return !end.isBefore(winStart, 'day') && !start.isAfter(winEnd, 'day');
 }
 
-export function shouldShowProjectInDailySummary(task: Task, date = dayjs().format('YYYY-MM-DD')): boolean {
+export function shouldShowProjectInDailySummary(
+  task: Task,
+  date = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
+): boolean {
   if (!shouldShowProjectInStats(task)) return false;
-  const status = getProjectStatus(task, date);
+  const status = getProjectStatus(task, date, dayStartHour);
   if (status === 'in_progress') return true;
   return status === 'completed' && task.projectMeta?.completedAt === date;
 }
@@ -313,11 +351,12 @@ export function shouldShowProjectInWeeklySummary(
   task: Task,
   weekStart: string,
   weekEnd: string,
+  dayStartHour = 0,
 ): boolean {
   if (!shouldShowProjectInStats(task)) return false;
-  const status = getProjectStatus(task, weekEnd);
+  const status = getProjectStatus(task, weekEnd, dayStartHour);
   if (status !== 'in_progress' && status !== 'completed') return false;
-  return hasRangeOverlap(getProjectEffectiveRange(task, weekEnd), weekStart, weekEnd);
+  return hasRangeOverlap(getProjectEffectiveRange(task, weekEnd, dayStartHour), weekStart, weekEnd);
 }
 
 export function shouldShowProjectInMonthExport(task: Task): boolean {

@@ -25,14 +25,6 @@ const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style }) => {
           animation: 'spin 1s linear infinite',
         }} 
       />
-      <style>
-        {`
-          @keyframes spin {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-          }
-        `}
-      </style>
     </div>
   );
 };

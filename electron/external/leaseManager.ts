@@ -1,0 +1,1355 @@
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
+import { normalizeDailyWaterRecord } from '../../src/commands/waterModel';
+import {
+  EXTERNAL_CLIENT_IDS,
+  EXTERNAL_CLIENT_META,
+  type BatchUndoRecord,
+  type BridgeClientPolicy,
+  type BridgeScope,
+  type DirtyRendererStateReport,
+  type DryRunDiffSummary,
+  type ExternalAgentLeaseState,
+  type ExternalAuditEntry,
+  type ExternalBridgeMode,
+  type ExternalBridgeStatusSnapshot,
+  type ExternalClientId,
+  type ExternalRiskLevel,
+} from '../../src/shared/externalAgentTypes';
+import type { DBData } from '../../src/types';
+import type {
+  AgentToolContext,
+  AgentToolExecutionOutcome,
+} from '../ai/tools/toolContract';
+import { normalizeStoredDBSnapshot } from '../db';
+import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
+import type { ExternalAuditStore } from './auditStore';
+import type { BatchOperationOutcome, BatchUndoManager } from './batchUndoManager';
+import {
+  matchToolDomainGroup,
+  type BridgeBatchOperationResult,
+  type BridgeBeginBatchRequest,
+  type BridgeExecuteToolRequest,
+  type BridgeExecuteToolResponse,
+  type ExternalBridgeExecutor,
+  type ExternalWriteLeaseGuard,
+} from './bridgeContract';
+import type { FocusDeferralTray } from './focusDeferralTray';
+import { DryRunBlockedError } from './dryRunPlanner';
+import {
+  assertScopeAllowsExecution,
+  classifyExternalRisk,
+  ExternalRiskError,
+} from './riskEngine';
+import {
+  createFtsRepoResolver,
+  type ExternalSnapshotService,
+} from './snapshotService';
+
+export interface ExternalToolMeta {
+  readOnly?: boolean;
+  overwritesExisting?: boolean;
+  targetCount?: number;
+}
+
+export type FocusDeferralPolicy = 'auto' | 'prompt';
+
+export interface LeaseManagerDeps {
+  auditStore: ExternalAuditStore;
+  snapshotService: ExternalSnapshotService;
+  batchUndoManager: BatchUndoManager;
+  focusDeferralTray: FocusDeferralTray;
+  executeToolCall: (
+    call: { id: string; name: string; args: Record<string, unknown> },
+    ctx: AgentToolContext,
+  ) => Promise<AgentToolExecutionOutcome>;
+  getToolMeta?: (toolName: string) => ExternalToolMeta | undefined;
+  executeDryRun?: (request: BridgeExecuteToolRequest) => Promise<DryRunDiffSummary>;
+  mutateDB?: <T>(
+    mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+  ) => Promise<T>;
+  getDBData?: () => DBData;
+  getJournalRoot?: () => Promise<string> | string;
+  reconcileJournalMirror?: (
+    root: string,
+    journals: DBData['journals'],
+  ) => Promise<unknown>;
+  getSqliteDatabase?: () => Database.Database | null;
+  getFtsRepo?: () => FtsIndexRepository | null;
+  ftsRepo?: FtsIndexRepository | null;
+  getFocusSnapshot?: () => { status: string };
+  focusDeferralPolicy?: FocusDeferralPolicy;
+  getFocusDeferralPolicy?: () => FocusDeferralPolicy;
+  cleanSlateSettleMs?: number;
+  heartbeatTtlMs?: number;
+  idleTtlMs?: number;
+  getBridgeRuntimeInfo?: () => {
+    running: boolean;
+    mode: ExternalBridgeMode;
+    host: string;
+    port: number | null;
+    protocolVersion: string;
+    startedAt: string | null;
+    idleTimeoutMs: number;
+    clientPolicies?: Record<ExternalClientId, BridgeClientPolicy>;
+  };
+  broadcastAllRefresh?: () => Promise<void> | void;
+  onLeaseChanged?: (state: ExternalAgentLeaseState) => void;
+  onHubUpdated?: () => void;
+  now?: () => string;
+  nowMs?: () => number;
+  createId?: () => string;
+}
+
+export interface CleanSlateCheckResult {
+  ok: boolean;
+  errorCode?: 'DIRTY_RENDERER_STATE';
+  dirtySourceIds: string[];
+}
+
+export interface ForceAbortResult {
+  ok: boolean;
+  restored: boolean;
+  batchId?: string | null;
+  errorMessage?: string;
+}
+
+export interface ExternalAgentLeaseManager extends ExternalBridgeExecutor {
+  assertCanHumanEdit: ExternalWriteLeaseGuard;
+  isWriteLeaseActive: () => boolean;
+  checkCleanSlate: () => Promise<CleanSlateCheckResult>;
+  reportDirtyState: (report: DirtyRendererStateReport) => void;
+  approveDeferredWrite: (options?: { clientId?: string }) => Promise<BridgeBatchOperationResult>;
+  rejectDeferredWrite: () => ExternalAgentLeaseState;
+  heartbeat: (batchIdOrLeaseId?: string) => boolean;
+  forceAbortAndRestore: (reason?: string) => Promise<ForceAbortResult>;
+  listBatches: (limit?: number) => Promise<BatchUndoRecord[]>;
+  listAuditEntries: (limit?: number) => Promise<ExternalAuditEntry[]>;
+  subscribeLeaseState: (listener: (state: ExternalAgentLeaseState) => void) => () => void;
+  dispose: () => void;
+}
+
+interface PendingDeferredRequest {
+  batchId: string;
+  clientId: ExternalClientId | string;
+  scope: BridgeScope;
+  summary: string;
+}
+
+const DEFAULT_HEARTBEAT_TTL_MS = 30_000;
+const DEFAULT_IDLE_TTL_MS = 120_000;
+
+const createIdleLeaseState = (pendingCount = 0, dirtyIds: string[] = []): ExternalAgentLeaseState => ({
+  mode: 'idle',
+  leaseId: null,
+  batchId: null,
+  clientId: null,
+  clientDisplayName: null,
+  currentActionSummary: null,
+  startedAt: null,
+  lastHeartbeatAt: null,
+  expiresAt: null,
+  readCountActive: 0,
+  deferredFocusCount: pendingCount,
+  deferredFocusItems: [],
+  dirtySourceIds: [...dirtyIds],
+  lastError: null,
+});
+
+const resolveClientDisplayName = (clientId: string | null): string | null => {
+  if (!clientId) return null;
+  const meta = EXTERNAL_CLIENT_META[clientId as ExternalClientId];
+  return meta ? meta.displayName : clientId;
+};
+
+const buildDefaultClientPolicies = (
+  nowIso: string,
+): Record<ExternalClientId, BridgeClientPolicy> => {
+  const entries = EXTERNAL_CLIENT_IDS.map((clientId) => [
+    clientId,
+    {
+      clientId,
+      enabled: true,
+      scope: 'write_r2_trusted_snapshot' as BridgeScope,
+      updatedAt: nowIso,
+    },
+  ]);
+  return Object.fromEntries(entries) as Record<ExternalClientId, BridgeClientPolicy>;
+};
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const inferTargetCount = (
+  args: Record<string, unknown>,
+  meta?: ExternalToolMeta,
+): number | undefined => {
+  if (typeof meta?.targetCount === 'number') {
+    return meta.targetCount;
+  }
+  if (typeof args.targetCount === 'number') {
+    return args.targetCount;
+  }
+  if (Array.isArray(args.taskIds)) {
+    return args.taskIds.length;
+  }
+  if (Array.isArray(args.items)) {
+    return args.items.length;
+  }
+  if (Array.isArray(args.records)) {
+    return args.records.length;
+  }
+  return undefined;
+};
+
+export const createExternalAgentLeaseManager = (
+  deps: LeaseManagerDeps,
+): ExternalAgentLeaseManager => {
+  const now = deps.now ?? (() => new Date().toISOString());
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const createId = deps.createId ?? (() => randomUUID());
+  const heartbeatTtlMs = Math.max(50, deps.heartbeatTtlMs ?? DEFAULT_HEARTBEAT_TTL_MS);
+  const idleTtlMs = Math.max(50, deps.idleTtlMs ?? DEFAULT_IDLE_TTL_MS);
+  const cleanSlateSettleMs = Math.max(0, deps.cleanSlateSettleMs ?? 0);
+  const resolveFtsRepo = createFtsRepoResolver(deps);
+
+  let dirtySourceIds: string[] = [];
+  let leaseState: ExternalAgentLeaseState = createIdleLeaseState(
+    deps.focusDeferralTray.getPendingCount(),
+    dirtySourceIds,
+  );
+  let pendingDeferred: PendingDeferredRequest | null = null;
+  let activeScope: BridgeScope | null = null;
+  let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let deferredTimer: ReturnType<typeof setTimeout> | null = null;
+  let heartbeatGeneration = 0;
+  let idleGeneration = 0;
+  let deferredGeneration = 0;
+  let heartbeatDeadlineMs: number | null = null;
+  let idleDeadlineMs: number | null = null;
+  let deferredDeadlineMs: number | null = null;
+  let disposed = false;
+  let transitionQueue: Promise<unknown> = Promise.resolve();
+  const listeners = new Set<(state: ExternalAgentLeaseState) => void>();
+
+  const serializeTransition = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = transitionQueue.then(task, task);
+    transitionQueue = run.catch(() => undefined);
+    return run;
+  };
+
+  const snapshotLeaseState = (): ExternalAgentLeaseState => ({
+    ...leaseState,
+    deferredFocusCount: deps.focusDeferralTray.getPendingCount(),
+    deferredFocusItems: deps.focusDeferralTray.getPendingItems(),
+    dirtySourceIds: [...dirtySourceIds],
+  });
+
+  const emitLeaseChanged = () => {
+    const snap = snapshotLeaseState();
+    leaseState = snap;
+    deps.onLeaseChanged?.(snap);
+    for (const listener of listeners) {
+      listener(snap);
+    }
+  };
+
+  const clearHeartbeatTimerOnly = () => {
+    heartbeatGeneration += 1;
+    if (heartbeatTimer !== null) {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    heartbeatDeadlineMs = null;
+  };
+
+  const clearIdleTimerOnly = () => {
+    idleGeneration += 1;
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    idleDeadlineMs = null;
+  };
+
+  const clearWatchdogs = () => {
+    clearHeartbeatTimerOnly();
+    clearIdleTimerOnly();
+  };
+
+  const clearDeferredTimer = () => {
+    deferredGeneration += 1;
+    if (deferredTimer !== null) {
+      clearTimeout(deferredTimer);
+      deferredTimer = null;
+    }
+    deferredDeadlineMs = null;
+  };
+
+  const computeActiveExpiresAtIso = (): string | null => {
+    const candidates = [heartbeatDeadlineMs, idleDeadlineMs].filter(
+      (value): value is number => typeof value === 'number' && Number.isFinite(value),
+    );
+    if (candidates.length === 0) return null;
+    return new Date(Math.min(...candidates)).toISOString();
+  };
+
+  const scheduleHeartbeatWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
+    clearHeartbeatTimerOnly();
+    if (disposed) return;
+
+    const gen = heartbeatGeneration;
+    const deadlineMs = nowMs() + heartbeatTtlMs;
+    heartbeatDeadlineMs = deadlineMs;
+    heartbeatTimer = setTimeout(() => {
+      void serializeTransition(async () => {
+        if (
+          disposed
+          || gen !== heartbeatGeneration
+          || leaseState.mode !== 'active_write_lease'
+          || leaseState.leaseId !== expectedLeaseId
+          || leaseState.batchId !== expectedBatchId
+        ) {
+          return;
+        }
+        if (heartbeatDeadlineMs !== null && nowMs() < heartbeatDeadlineMs) {
+          return;
+        }
+        await rollbackActiveLeaseInternal('租约心跳超时，已自动收回并回滚未提交变更');
+      });
+    }, heartbeatTtlMs);
+    heartbeatTimer.unref?.();
+  };
+
+  const scheduleIdleWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
+    clearIdleTimerOnly();
+    if (disposed) return;
+
+    const gen = idleGeneration;
+    const deadlineMs = nowMs() + idleTtlMs;
+    idleDeadlineMs = deadlineMs;
+    idleTimer = setTimeout(() => {
+      void serializeTransition(async () => {
+        if (
+          disposed
+          || gen !== idleGeneration
+          || leaseState.mode !== 'active_write_lease'
+          || leaseState.leaseId !== expectedLeaseId
+          || leaseState.batchId !== expectedBatchId
+        ) {
+          return;
+        }
+        if (idleDeadlineMs !== null && nowMs() < idleDeadlineMs) {
+          return;
+        }
+        await rollbackActiveLeaseInternal('租约空闲超时，已自动收回并回滚未提交变更');
+      });
+    }, idleTtlMs);
+    idleTimer.unref?.();
+  };
+
+  const scheduleWatchdogs = (expectedLeaseId: string, expectedBatchId: string) => {
+    scheduleHeartbeatWatchdog(expectedLeaseId, expectedBatchId);
+    scheduleIdleWatchdog(expectedLeaseId, expectedBatchId);
+  };
+
+  const scheduleDeferredTimeout = (expectedBatchId: string, deadlineMs: number) => {
+    clearDeferredTimer();
+    if (disposed) return;
+
+    const gen = deferredGeneration;
+    deferredDeadlineMs = deadlineMs;
+    const delayMs = Math.max(0, deadlineMs - nowMs());
+    deferredTimer = setTimeout(() => {
+      void serializeTransition(async () => {
+        if (
+          disposed
+          || gen !== deferredGeneration
+          || leaseState.mode !== 'deferred_focus_active'
+          || pendingDeferred?.batchId !== expectedBatchId
+          || leaseState.batchId !== expectedBatchId
+        ) {
+          return;
+        }
+        if (deferredDeadlineMs !== null && nowMs() < deferredDeadlineMs) {
+          return;
+        }
+        resetToIdle('专注期外部写入等待确认超时，已自动释放');
+        await flushTraySafely();
+        deps.onHubUpdated?.();
+      });
+    }, delayMs);
+    deferredTimer.unref?.();
+  };
+
+  const touchToolActivity = (expectedBatchId: string): void => {
+    if (
+      leaseState.mode !== 'active_write_lease'
+      || leaseState.batchId !== expectedBatchId
+      || !leaseState.leaseId
+    ) {
+      return;
+    }
+    const nowIso = now();
+    scheduleWatchdogs(leaseState.leaseId, expectedBatchId);
+    leaseState = {
+      ...leaseState,
+      lastHeartbeatAt: nowIso,
+      expiresAt: computeActiveExpiresAtIso(),
+    };
+    emitLeaseChanged();
+  };
+
+  const resetToIdle = (lastError: string | null = null) => {
+    clearWatchdogs();
+    clearDeferredTimer();
+    pendingDeferred = null;
+    activeScope = null;
+    leaseState = {
+      ...createIdleLeaseState(deps.focusDeferralTray.getPendingCount(), dirtySourceIds),
+      readCountActive: leaseState.readCountActive,
+      lastError,
+    };
+    emitLeaseChanged();
+  };
+
+  const expireDeferredIfStale = async (): Promise<boolean> => {
+    if (leaseState.mode !== 'deferred_focus_active') {
+      return false;
+    }
+    const expiresMs = deferredDeadlineMs ?? (leaseState.expiresAt ? Date.parse(leaseState.expiresAt) : Number.NaN);
+    if (Number.isFinite(expiresMs) && nowMs() >= expiresMs) {
+      resetToIdle('专注期外部写入等待确认已过期，已自动释放');
+      await flushTraySafely();
+      deps.onHubUpdated?.();
+      return true;
+    }
+    return false;
+  };
+
+  const runPostBatchReconciliation = async (): Promise<void> => {
+    if (deps.mutateDB) {
+      await deps.mutateDB((draft) => {
+        const defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
+        const normalizedWater = (draft.waterRecords ?? []).map((record) =>
+          normalizeDailyWaterRecord(record, defaultGoal),
+        );
+        const nextStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
+        draft.waterRecords = normalizedWater;
+        draft.dailyStats = nextStats;
+        const normalized = normalizeStoredDBSnapshot(draft);
+        Object.assign(draft, normalized);
+        return {
+          changedKeys: ['waterRecords', 'dailyStats'],
+          result: undefined,
+        };
+      });
+    }
+
+    const dbData = deps.getDBData?.();
+    if (dbData) {
+      resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
+      if (deps.getJournalRoot && deps.reconcileJournalMirror) {
+        const journalRoot = await deps.getJournalRoot();
+        await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
+      }
+    }
+  };
+
+  const flushTraySafely = async () => {
+    try {
+      await deps.focusDeferralTray.flushPendingFocusCompletions();
+    } catch {
+      // Tray retains failed items; avoid breaking lease recovery
+    }
+  };
+
+  const rollbackActiveLeaseInternal = async (
+    reason: string,
+  ): Promise<ForceAbortResult> => {
+    if (leaseState.mode === 'deferred_focus_active') {
+      resetToIdle(reason);
+      await flushTraySafely();
+      deps.onHubUpdated?.();
+      return { ok: true, restored: false, batchId: null };
+    }
+
+    if (leaseState.mode !== 'active_write_lease' || !leaseState.batchId) {
+      return { ok: true, restored: false, batchId: null };
+    }
+
+    const targetBatchId = leaseState.batchId;
+    const targetClientId = leaseState.clientId ?? 'unknown';
+    const targetScope = activeScope ?? 'write_r2_trusted_snapshot';
+    clearWatchdogs();
+
+    leaseState = {
+      ...leaseState,
+      mode: 'rolling_back',
+      currentActionSummary: reason,
+    };
+    emitLeaseChanged();
+
+    let revertRes: BatchOperationOutcome = {
+      ok: false,
+      batchId: targetBatchId,
+      errorCode: 'ROLLBACK_FAILED',
+      errorMessage: '回滚执行异常',
+    };
+    let finalError: string | null = reason;
+
+    try {
+      revertRes = await deps.batchUndoManager.rollbackBatch(targetBatchId);
+      await deps.broadcastAllRefresh?.();
+      await deps.auditStore.recordAuditEntry({
+        id: createId(),
+        timestamp: now(),
+        clientId: targetClientId,
+        toolName: 'lease.rollback',
+        riskLevel: 'R2',
+        scope: targetScope,
+        batchId: targetBatchId,
+        outcome: revertRes.ok ? 'ok' : 'failed',
+        summary: reason,
+        durationMs: 0,
+        ...(revertRes.ok ? {} : { errorCode: revertRes.errorCode }),
+      });
+      finalError = revertRes.ok ? null : (revertRes.errorMessage ?? reason);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      revertRes = {
+        ok: false,
+        batchId: targetBatchId,
+        errorCode: 'ROLLBACK_FAILED',
+        errorMessage: message,
+      };
+      finalError = message;
+    } finally {
+      resetToIdle(finalError);
+      await flushTraySafely();
+      deps.onHubUpdated?.();
+    }
+
+    return {
+      ok: revertRes.ok,
+      restored: revertRes.ok,
+      batchId: targetBatchId,
+      ...(revertRes.ok ? {} : { errorMessage: revertRes.errorMessage }),
+    };
+  };
+
+  const checkCleanSlate = async (): Promise<CleanSlateCheckResult> => {
+    if (dirtySourceIds.length > 0) {
+      return {
+        ok: false,
+        errorCode: 'DIRTY_RENDERER_STATE',
+        dirtySourceIds: [...dirtySourceIds],
+      };
+    }
+
+    if (cleanSlateSettleMs > 0) {
+      await sleepMs(cleanSlateSettleMs);
+      if (dirtySourceIds.length > 0) {
+        return {
+          ok: false,
+          errorCode: 'DIRTY_RENDERER_STATE',
+          dirtySourceIds: [...dirtySourceIds],
+        };
+      }
+    }
+
+    return { ok: true, dirtySourceIds: [] };
+  };
+
+  const acquireWriteLeaseInternal = async (
+    request: {
+      batchId: string;
+      clientId: ExternalClientId | string;
+      scope: BridgeScope;
+      summary: string;
+    },
+    options?: { skipFocusPromptCheck?: boolean },
+  ): Promise<BridgeBatchOperationResult> => {
+    await expireDeferredIfStale();
+
+    if (
+      leaseState.mode === 'active_write_lease'
+      || leaseState.mode === 'rolling_back'
+      || (leaseState.mode === 'deferred_focus_active' && !options?.skipFocusPromptCheck)
+    ) {
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '已有其他外部智能体持有写租约或正在恢复中，请稍后重试',
+      };
+    }
+
+    const cleanSlate = await checkCleanSlate();
+    if (!cleanSlate.ok) {
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'DIRTY_RENDERER_STATE',
+        errorMessage: `界面存在未保存草稿（${cleanSlate.dirtySourceIds.join('、')}），已拒绝外部写入接管`,
+      };
+    }
+
+    const focusPolicy = deps.getFocusDeferralPolicy?.() ?? deps.focusDeferralPolicy ?? 'auto';
+    const focusStatus = deps.getFocusSnapshot?.()?.status ?? 'idle';
+    if (
+      !options?.skipFocusPromptCheck
+      && focusPolicy === 'prompt'
+      && (focusStatus === 'running' || focusStatus === 'paused')
+    ) {
+      const startedIso = now();
+      const deferredExpiresMs = nowMs() + idleTtlMs;
+      pendingDeferred = {
+        batchId: request.batchId,
+        clientId: request.clientId,
+        scope: request.scope,
+        summary: request.summary,
+      };
+      activeScope = request.scope;
+      leaseState = {
+        ...leaseState,
+        mode: 'deferred_focus_active',
+        leaseId: null,
+        batchId: request.batchId,
+        clientId: request.clientId,
+        clientDisplayName: resolveClientDisplayName(String(request.clientId)),
+        currentActionSummary: request.summary,
+        startedAt: startedIso,
+        lastHeartbeatAt: startedIso,
+        expiresAt: new Date(deferredExpiresMs).toISOString(),
+        lastError: null,
+      };
+      emitLeaseChanged();
+      scheduleDeferredTimeout(request.batchId, deferredExpiresMs);
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED',
+        errorMessage: '当前正在专注计时，等待用户确认是否放行外部写入（专注完成事件将延后入库）',
+      };
+    }
+
+    const startedIso = now();
+    const snapshotResult = await deps.snapshotService.captureSnapshot({
+      batchId: request.batchId,
+      clientId: String(request.clientId),
+      capturedAt: startedIso,
+    });
+
+    const beginRes: BatchOperationOutcome = await deps.batchUndoManager.beginBatch({
+      batchId: request.batchId,
+      clientId: request.clientId,
+      scope: request.scope,
+      summary: request.summary,
+      startedAt: startedIso,
+      snapshotResult,
+    });
+    if (!beginRes.ok) {
+      return beginRes;
+    }
+
+    const leaseId = createId();
+    clearDeferredTimer();
+    pendingDeferred = null;
+    activeScope = request.scope;
+    leaseState = {
+      ...leaseState,
+      mode: 'active_write_lease',
+      leaseId,
+      batchId: request.batchId,
+      clientId: request.clientId,
+      clientDisplayName: resolveClientDisplayName(String(request.clientId)),
+      currentActionSummary: request.summary,
+      startedAt: startedIso,
+      lastHeartbeatAt: startedIso,
+      expiresAt: null,
+      lastError: null,
+    };
+    scheduleWatchdogs(leaseId, request.batchId);
+    leaseState = {
+      ...leaseState,
+      expiresAt: computeActiveExpiresAtIso(),
+    };
+    emitLeaseChanged();
+    deps.onHubUpdated?.();
+
+    return {
+      ok: true,
+      batchId: request.batchId,
+      record: beginRes.record,
+    };
+  };
+
+  const beginBatch = (
+    request: BridgeBeginBatchRequest,
+  ): Promise<BridgeBatchOperationResult> =>
+    serializeTransition(async () => {
+      if (request.scope === 'read') {
+        return {
+          ok: false,
+          batchId: '',
+          errorCode: 'SCOPE_INSUFFICIENT',
+          errorMessage: 'read 作用域不允许开启写批处理租约',
+        };
+      }
+      const batchId = createId();
+      return acquireWriteLeaseInternal({
+        batchId,
+        clientId: request.clientId,
+        scope: request.scope,
+        summary: request.summary?.trim() || '外部智能体协同写入',
+      });
+    });
+
+  const commitBatchInternal = async (
+    batchId: string,
+  ): Promise<BridgeBatchOperationResult> => {
+    if (leaseState.mode !== 'active_write_lease' || leaseState.batchId !== batchId) {
+      return {
+        ok: false,
+        batchId,
+        errorCode: 'LEASE_NOT_ACTIVE',
+        errorMessage: `当前没有与批次 ${batchId} 匹配的活跃写租约`,
+      };
+    }
+
+    clearWatchdogs();
+    try {
+      const existingRecord = await deps.batchUndoManager.getBatch(batchId);
+      // 0 变更空批次跳过冗余的全量 DB/FTS5/日记镜像重刷，加快租约释放。
+      if (!existingRecord || existingRecord.entries.length > 0) {
+        await runPostBatchReconciliation();
+      }
+      const commitRes = await deps.batchUndoManager.commitBatch(batchId);
+      resetToIdle(null);
+      await flushTraySafely();
+      deps.onHubUpdated?.();
+      return commitRes;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await rollbackActiveLeaseInternal(`批次提交校准失败，已自动恢复：${message}`).catch(() => {
+        resetToIdle(message);
+      });
+      await flushTraySafely();
+      deps.onHubUpdated?.();
+      return {
+        ok: false,
+        batchId,
+        errorCode: 'COMMIT_FAILED',
+        errorMessage: `批次提交失败：${message}`,
+      };
+    }
+  };
+
+  const commitBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
+    serializeTransition(() => commitBatchInternal(batchId));
+
+  const undoBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
+    serializeTransition(async () => {
+      await expireDeferredIfStale();
+      if (leaseState.mode === 'active_write_lease' && leaseState.batchId === batchId) {
+        const abortRes = await rollbackActiveLeaseInternal('用户撤销当前未提交写批次');
+        const record = (await deps.batchUndoManager.getBatch(batchId)) ?? undefined;
+        return {
+          ok: abortRes.ok,
+          batchId,
+          record,
+          ...(abortRes.ok ? {} : { errorCode: 'ROLLBACK_FAILED', errorMessage: abortRes.errorMessage }),
+        };
+      }
+
+      if (leaseState.mode !== 'idle') {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'LEASE_BUSY',
+          errorMessage: '当前有正在进行的写入或回滚，请先完成后再撤销历史批次',
+        };
+      }
+
+      // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入。
+      leaseState = {
+        ...leaseState,
+        mode: 'rolling_back',
+        batchId,
+        currentActionSummary: '正在整批撤销并还原历史快照',
+      };
+      emitLeaseChanged();
+
+      try {
+        const undoRes = await deps.batchUndoManager.undoBatch(batchId);
+        if (undoRes.ok) {
+          await deps.broadcastAllRefresh?.();
+        }
+        resetToIdle(undoRes.ok ? null : (undoRes.errorMessage ?? null));
+        await flushTraySafely();
+        if (undoRes.ok) {
+          deps.onHubUpdated?.();
+        }
+        return undoRes;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        resetToIdle(message);
+        await flushTraySafely();
+        deps.onHubUpdated?.();
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'UNDO_FAILED',
+          errorMessage: message,
+        };
+      }
+    });
+
+  const approveDeferredWrite = (options?: {
+    clientId?: string;
+  }): Promise<BridgeBatchOperationResult> =>
+    serializeTransition(async () => {
+      if (await expireDeferredIfStale()) {
+        return {
+          ok: false,
+          batchId: '',
+          errorCode: 'DEFERRED_WRITE_EXPIRED',
+          errorMessage: '专注期外部写入等待确认已过期，请重新发起写入请求',
+        };
+      }
+      if (leaseState.mode !== 'deferred_focus_active' || !pendingDeferred) {
+        return {
+          ok: false,
+          batchId: '',
+          errorCode: 'NO_DEFERRED_WRITE_PENDING',
+          errorMessage: '当前没有等待专注延后放行的外部写入请求',
+        };
+      }
+
+      if (options?.clientId && options.clientId !== pendingDeferred.clientId) {
+        return {
+          ok: false,
+          batchId: pendingDeferred.batchId,
+          errorCode: 'CLIENT_MISMATCH',
+          errorMessage: '请求放行的客户端与当前挂起请求不匹配',
+        };
+      }
+
+      const req = pendingDeferred;
+      const acquired = await acquireWriteLeaseInternal(req, { skipFocusPromptCheck: true });
+      if (!acquired.ok && leaseState.mode === 'deferred_focus_active') {
+        resetToIdle(acquired.errorMessage ?? null);
+      }
+      return acquired;
+    });
+
+  const rejectDeferredWrite = (): ExternalAgentLeaseState => {
+    if (leaseState.mode === 'deferred_focus_active') {
+      resetToIdle('用户暂缓了本次专注期外部写入');
+      deps.onHubUpdated?.();
+    }
+    return snapshotLeaseState();
+  };
+
+  const heartbeat = (batchIdOrLeaseId?: string): boolean => {
+    if (leaseState.mode !== 'active_write_lease') {
+      return false;
+    }
+    if (
+      batchIdOrLeaseId
+      && batchIdOrLeaseId !== leaseState.batchId
+      && batchIdOrLeaseId !== leaseState.leaseId
+    ) {
+      return false;
+    }
+    if (idleDeadlineMs !== null && nowMs() >= idleDeadlineMs) {
+      return false;
+    }
+    const nowIso = now();
+    if (leaseState.leaseId && leaseState.batchId) {
+      // FOC-10: 心跳仅续期 heartbeatTimer，绝不重置 idleTimer，防止空心跳无限霸占写租约。
+      scheduleHeartbeatWatchdog(leaseState.leaseId, leaseState.batchId);
+    }
+    leaseState = {
+      ...leaseState,
+      lastHeartbeatAt: nowIso,
+      expiresAt: computeActiveExpiresAtIso(),
+    };
+    emitLeaseChanged();
+    return true;
+  };
+
+  const forceAbortAndRestore = (reason = '用户一键强制收回并还原'): Promise<ForceAbortResult> =>
+    serializeTransition(() => rollbackActiveLeaseInternal(reason));
+
+  const recordAuditSafe = async (entry: ExternalAuditEntry): Promise<void> => {
+    try {
+      await deps.auditStore.recordAuditEntry(entry);
+    } catch {
+      // Never block tool response on audit write error
+    }
+  };
+
+  const executeTool = async (
+    request: BridgeExecuteToolRequest,
+  ): Promise<BridgeExecuteToolResponse> => {
+    const startMs = nowMs();
+    const meta = deps.getToolMeta?.(request.toolName);
+    const riskLevel: ExternalRiskLevel = classifyExternalRisk({
+      toolName: request.toolName,
+      args: request.args,
+      readOnly: meta?.readOnly,
+      overwritesExisting: meta?.overwritesExisting,
+      targetCount: inferTargetCount(request.args, meta),
+    });
+
+    if (request.context.group && !matchToolDomainGroup(request.toolName, request.context.group)) {
+      const errorMessage = `工具 ${request.toolName} 不在允许的领域分组（${request.context.group}）内`;
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: request.context.batchId ?? null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, nowMs() - startMs),
+        errorCode: 'GROUP_FORBIDDEN',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'GROUP_FORBIDDEN',
+        errorMessage,
+      };
+    }
+
+    try {
+      assertScopeAllowsExecution(riskLevel, request.context.scope);
+    } catch (error) {
+      const riskErr = error instanceof ExternalRiskError ? error : null;
+      const errorCode = riskErr?.code ?? 'SCOPE_INSUFFICIENT';
+      const errorMessage = riskErr?.message ?? (error instanceof Error ? error.message : String(error));
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: request.context.batchId ?? null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, nowMs() - startMs),
+        errorCode,
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode,
+        errorMessage,
+      };
+    }
+
+    if (request.context.dryRun === true) {
+      if (!deps.executeDryRun) {
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'DRY_RUN_UNAVAILABLE',
+          errorMessage: '当前桥接实例未配置 Dry-Run 沙箱预演器',
+        };
+      }
+      let dryRunSummary: DryRunDiffSummary;
+      try {
+        dryRunSummary = await deps.executeDryRun(request);
+      } catch (error) {
+        const isBlocked = error instanceof DryRunBlockedError;
+        const errorCode = isBlocked ? error.code : 'DRY_RUN_FAILED';
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel: isBlocked ? error.riskLevel : riskLevel,
+          scope: request.context.scope,
+          batchId: request.context.batchId ?? null,
+          outcome: isBlocked ? 'blocked' : 'failed',
+          summary: errorMessage,
+          durationMs: Math.max(0, nowMs() - startMs),
+          errorCode,
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel: isBlocked ? error.riskLevel : riskLevel,
+          ...(isBlocked ? { outcome: error.outcome } : {}),
+          undoAvailable: false,
+          errorCode,
+          errorMessage,
+        };
+      }
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: request.context.batchId ?? null,
+        outcome: 'dry_run',
+        summary: dryRunSummary.summary,
+        durationMs: Math.max(0, nowMs() - startMs),
+      });
+      return {
+        ok: true,
+        toolName: request.toolName,
+        riskLevel,
+        dryRunSummary,
+        undoAvailable: false,
+      };
+    }
+
+    // R0 只读调用：无锁直通，不阻断 UI 也不触发 Clean-Slate
+    if (riskLevel === 'R0') {
+      leaseState = {
+        ...leaseState,
+        readCountActive: leaseState.readCountActive + 1,
+      };
+      try {
+        const toolCtx: AgentToolContext = {
+          runId: request.context.requestId ?? createId(),
+          sessionId: `external:${request.context.clientId}`,
+          nowIso: request.context.nowIso ?? now(),
+          userInput: request.toolName,
+          activeViewContext: request.context.activeViewContext,
+          externalClientId: String(request.context.clientId),
+        };
+        const outcome = await deps.executeToolCall(
+          {
+            id: request.context.requestId ?? createId(),
+            name: request.toolName,
+            args: request.args,
+          },
+          toolCtx,
+        );
+        const ok = outcome.kind === 'ok';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          outcome: ok ? 'ok' : 'failed',
+          summary: ok ? outcome.summary : (outcome.kind === 'blocked' ? outcome.message : '只读执行失败'),
+          durationMs: Math.max(0, nowMs() - startMs),
+          ...(ok ? {} : { errorCode: outcome.kind === 'blocked' ? outcome.code : 'TOOL_FAILED' }),
+        });
+        return {
+          ok,
+          toolName: request.toolName,
+          riskLevel,
+          outcome,
+          undoAvailable: false,
+          ...(ok
+            ? {}
+            : {
+                errorCode: outcome.kind === 'blocked' ? outcome.code : 'TOOL_FAILED',
+                errorMessage:
+                  outcome.kind === 'blocked' ? outcome.message : '工具需要审批或无法只读完成',
+              }),
+        };
+      } finally {
+        leaseState = {
+          ...leaseState,
+          readCountActive: Math.max(0, leaseState.readCountActive - 1),
+        };
+      }
+    }
+
+    // R1 / R2 写入调用：走独占写租约 + 操作前快照 + 批封装
+    return serializeTransition(async () => {
+      const explicitBatchId = request.context.batchId?.trim();
+      let managedAutoBatch = false;
+      let targetBatchId = explicitBatchId ?? '';
+
+      if (explicitBatchId) {
+        if (
+          leaseState.mode !== 'active_write_lease'
+          || leaseState.batchId !== explicitBatchId
+        ) {
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            undoAvailable: false,
+            errorCode: 'LEASE_NOT_ACTIVE',
+            errorMessage: `批次 ${explicitBatchId} 未持有活跃写租约`,
+          };
+        }
+        touchToolActivity(explicitBatchId);
+      } else {
+        targetBatchId = createId();
+        const acquired = await acquireWriteLeaseInternal({
+          batchId: targetBatchId,
+          clientId: request.context.clientId,
+          scope: request.context.scope,
+          summary: `执行 ${request.toolName}`,
+        });
+        if (!acquired.ok) {
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            undoAvailable: false,
+            errorCode: acquired.errorCode,
+            errorMessage: acquired.errorMessage,
+          };
+        }
+        managedAutoBatch = true;
+      }
+
+      const toolCtx: AgentToolContext = {
+        runId: request.context.requestId ?? targetBatchId,
+        sessionId: `external:${request.context.clientId}`,
+        nowIso: request.context.nowIso ?? now(),
+        userInput: request.toolName,
+        activeViewContext: request.context.activeViewContext,
+        bypassHitlWithSnapshot: true,
+        externalClientId: String(request.context.clientId),
+        externalBatchId: targetBatchId,
+      };
+
+      let outcome: AgentToolExecutionOutcome;
+      try {
+        outcome = await deps.executeToolCall(
+          {
+            id: request.context.requestId ?? createId(),
+            name: request.toolName,
+            args: request.args,
+          },
+          toolCtx,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (managedAutoBatch) {
+          await rollbackActiveLeaseInternal(`单步写入异常回滚：${message}`);
+        }
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: targetBatchId,
+          outcome: 'failed',
+          summary: message,
+          durationMs: Math.max(0, nowMs() - startMs),
+          errorCode: 'TOOL_EXCEPTION',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          batchId: targetBatchId,
+          undoAvailable: false,
+          errorCode: 'TOOL_EXCEPTION',
+          errorMessage: message,
+        };
+      }
+
+      if (outcome.kind !== 'ok') {
+        const errorCode = outcome.kind === 'blocked' ? outcome.code : 'NEEDS_APPROVAL';
+        const errorMessage =
+          outcome.kind === 'blocked'
+            ? outcome.message
+            : '工具意外请求交互式审批，已取消本次写入';
+        if (managedAutoBatch) {
+          await rollbackActiveLeaseInternal(`单步写入未完成：${errorMessage}`);
+        }
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: targetBatchId,
+          outcome: outcome.kind === 'blocked' ? 'blocked' : 'failed',
+          summary: errorMessage,
+          durationMs: Math.max(0, nowMs() - startMs),
+          errorCode,
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          outcome,
+          batchId: targetBatchId,
+          undoAvailable: false,
+          errorCode,
+          errorMessage,
+        };
+      }
+
+      leaseState = {
+        ...leaseState,
+        currentActionSummary: outcome.summary,
+      };
+      emitLeaseChanged();
+
+      const affectedPaths =
+        typeof request.args.path === 'string'
+          ? [request.args.path]
+          : typeof request.args.relativePath === 'string'
+            ? [request.args.relativePath]
+            : undefined;
+
+      await deps.batchUndoManager.recordMutation(targetBatchId, {
+        toolName: request.toolName,
+        riskLevel,
+        summary: outcome.summary,
+        undoToken: outcome.undoToken,
+        mutatedCollections: outcome.mutatedCollections,
+        affectedPaths,
+        executedAt: now(),
+      });
+
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: targetBatchId,
+        outcome: 'ok',
+        summary: outcome.summary,
+        durationMs: Math.max(0, nowMs() - startMs),
+      });
+
+      if (managedAutoBatch) {
+        await commitBatchInternal(targetBatchId);
+      } else {
+        touchToolActivity(targetBatchId);
+      }
+
+      return {
+        ok: true,
+        toolName: request.toolName,
+        riskLevel,
+        outcome,
+        batchId: targetBatchId,
+        undoToken: outcome.undoToken,
+        undoAvailable: true,
+      };
+    });
+  };
+
+  const assertCanHumanEdit: ExternalWriteLeaseGuard = (_channel: string): void => {
+    if (leaseState.mode === 'active_write_lease' || leaseState.mode === 'rolling_back') {
+      const error = new Error(
+        '当前处于 AI 协同只读观战模式，暂不支持本地编辑（可点击顶部横幅「一键强制收回并还原」）',
+      ) as Error & { code?: string };
+      error.code = 'EXTERNAL_WRITE_LEASE_ACTIVE';
+      throw error;
+    }
+  };
+
+  const isWriteLeaseActive = (): boolean =>
+    leaseState.mode === 'active_write_lease' || leaseState.mode === 'rolling_back';
+
+  const reportDirtyState = (report: DirtyRendererStateReport): void => {
+    dirtySourceIds = report.isDirty
+      ? [...new Set(report.dirtySourceIds.filter((id) => typeof id === 'string' && id.trim().length > 0))]
+      : [];
+    leaseState = {
+      ...leaseState,
+      dirtySourceIds: [...dirtySourceIds],
+    };
+    emitLeaseChanged();
+  };
+
+  const getLeaseState = (): ExternalAgentLeaseState => snapshotLeaseState();
+
+  const getStatus = async (): Promise<ExternalBridgeStatusSnapshot> => {
+    const runtime = deps.getBridgeRuntimeInfo?.();
+    const cached = deps.auditStore.getCachedSnapshot();
+    const recentBatches =
+      cached.batches.length > 0
+        ? cached.batches.slice(0, 20)
+        : await deps.auditStore.listBatchRecords(20);
+    const recentAuditEntries =
+      cached.auditEntries.length > 0
+        ? cached.auditEntries.slice(0, 50)
+        : await deps.auditStore.listAuditEntries(50);
+
+    return {
+      running: runtime?.running ?? true,
+      mode: runtime?.mode ?? 'gui',
+      host: runtime?.host ?? '127.0.0.1',
+      port: runtime?.port ?? null,
+      protocolVersion: runtime?.protocolVersion ?? '2025-11-25',
+      startedAt: runtime?.startedAt ?? null,
+      idleTimeoutMs: runtime?.idleTimeoutMs ?? 300_000,
+      leaseState: snapshotLeaseState(),
+      clientPolicies: runtime?.clientPolicies ?? buildDefaultClientPolicies(now()),
+      recentBatches,
+      recentAuditEntries,
+    };
+  };
+
+  const listBatches = (limit?: number) => deps.batchUndoManager.listBatches(limit);
+  const listAuditEntries = (limit?: number) => deps.auditStore.listAuditEntries(limit);
+
+  const subscribeLeaseState = (
+    listener: (state: ExternalAgentLeaseState) => void,
+  ): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  const dispose = (): void => {
+    disposed = true;
+    clearWatchdogs();
+    clearDeferredTimer();
+    listeners.clear();
+  };
+
+  return {
+    executeTool,
+    beginBatch,
+    commitBatch,
+    undoBatch,
+    getStatus,
+    getLeaseState,
+    assertCanHumanEdit,
+    isWriteLeaseActive,
+    checkCleanSlate,
+    reportDirtyState,
+    approveDeferredWrite,
+    rejectDeferredWrite,
+    heartbeat,
+    forceAbortAndRestore,
+    listBatches,
+    listAuditEntries,
+    subscribeLeaseState,
+    dispose,
+  };
+};

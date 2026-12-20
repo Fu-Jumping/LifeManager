@@ -213,4 +213,26 @@ describe('NotesOutlineRail', () => {
 
     expect(screen.getByText('第二节')).not.toHaveClass('is-active');
   });
+
+  it('prefers exact heading matches over earlier prefix-matching headings', () => {
+    const surfaceRoot = document.createElement('div');
+    const prefixHeading = document.createElement('h2');
+    prefixHeading.textContent = '总结报告';
+    const prefixScrollSpy = vi.fn();
+    prefixHeading.scrollIntoView = prefixScrollSpy;
+
+    const exactHeading = document.createElement('h2');
+    exactHeading.textContent = '总结';
+    const exactScrollSpy = vi.fn();
+    exactHeading.scrollIntoView = exactScrollSpy;
+
+    surfaceRoot.append(prefixHeading, exactHeading);
+    document.body.appendChild(surfaceRoot);
+
+    expect(scrollToOutlineHeading(surfaceRoot, { level: 2, text: '总结', occurrenceIndex: 0 })).toBe(true);
+    expect(exactScrollSpy).toHaveBeenCalledTimes(1);
+    expect(prefixScrollSpy).not.toHaveBeenCalled();
+
+    surfaceRoot.remove();
+  });
 });

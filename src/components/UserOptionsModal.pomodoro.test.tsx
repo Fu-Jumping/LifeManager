@@ -217,4 +217,27 @@ describe('UserOptionsModal 番茄钟循环设置', () => {
       );
     });
   }, USER_OPTIONS_POMODORO_TIMEOUT_MS);
+
+  it('打开回填与关闭重置时不应产生 React 受控/非受控切换警告 (K-5)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="display" />
+      </AntdApp>,
+    );
+    expect(await screen.findByText('主题与外观', undefined, {
+      timeout: USER_OPTIONS_POMODORO_TIMEOUT_MS,
+    })).toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={() => undefined} initialTab="display" />
+      </AntdApp>,
+    );
+
+    const controlledWarnings = errorSpy.mock.calls
+      .map((args) => args.map(String).join(' '))
+      .filter((msg) => /uncontrolled input to be controlled|controlled input to be uncontrolled/i.test(msg));
+    expect(controlledWarnings).toEqual([]);
+  }, USER_OPTIONS_POMODORO_TIMEOUT_MS);
 });

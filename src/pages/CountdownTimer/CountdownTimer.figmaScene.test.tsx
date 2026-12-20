@@ -316,4 +316,95 @@ describe('CountdownTimer paper scene', () => {
       document.body.removeChild(host);
     }
   });
+
+  it('shows 即将开始 for <1000ms remaining, supports keyboard row focus, and uses semantic danger tag for invalid date', () => {
+    vi.setSystemTime(new Date(2026, 7, 4, 10, 0, 0, 500));
+
+    const imminentItem: Countdown = {
+      id: 'imminent',
+      title: '即将到来节点',
+      targetDate: '2026-08-04 10:00:00.900',
+      category: 'Work',
+      createdAt: '2026-08-04 09:00:00',
+    };
+    const invalidItem: Countdown = {
+      id: 'invalid-2',
+      title: '坏日期节点',
+      targetDate: 'bad-date',
+      category: 'Other',
+      createdAt: '2026-08-01 00:00:00',
+    };
+
+    render(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[imminentItem, invalidItem]}
+          filteredCountdowns={[imminentItem, invalidItem]}
+          settings={null}
+          selectedCategory="All"
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const focusCard = screen.getByTestId('countdown-feature-card');
+    expect(focusCard.textContent).toContain('即将开始');
+    expect(focusCard.textContent).not.toContain('距离目标还剩 刚刚');
+
+    const invalidRow = screen.getByTestId('countdown-record-invalid-2');
+    expect(invalidRow).toHaveAttribute('tabindex', '0');
+    expect(invalidRow.querySelector('.pc-cd-tag.is-danger')).toHaveTextContent('日期无效');
+
+    fireEvent.keyDown(invalidRow, { key: 'Enter' });
+    expect(invalidRow).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByTestId('countdown-feature-card').querySelector('.pc-cd-tag.is-danger')).toHaveTextContent('日期无效');
+  });
+
+  it('HLTH-19 & HLTH-20: passes explicit isAllDay=false for 00:00 timed events and shows 进度 XX% for >1-day timed events within 24h', () => {
+    vi.setSystemTime(new Date(2026, 7, 5, 8, 0, 0));
+
+    const multiDaySoon: Countdown = {
+      id: 'multi-day-soon',
+      title: '多日前建今晚截止',
+      targetDate: '2026-08-05 22:00:00',
+      isAllDay: false,
+      category: 'Work',
+      createdAt: '2026-08-01 10:00:00',
+    };
+    const explicitMidnightTimed: Countdown = {
+      id: 'midnight-timed',
+      title: '零点定时上线',
+      targetDate: '2026-08-06 00:00:00',
+      isAllDay: false,
+      category: 'Work',
+      createdAt: '2026-08-01 00:00:00',
+    };
+
+    render(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[multiDaySoon, explicitMidnightTimed]}
+          filteredCountdowns={[multiDaySoon, explicitMidnightTimed]}
+          settings={null}
+          selectedCategory="All"
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const soonRow = screen.getByTestId('countdown-record-multi-day-soon');
+    expect(soonRow.textContent).toContain('14 小时 0 分后');
+    expect(soonRow.textContent).toMatch(/进度 \d+%/);
+    expect(soonRow.textContent).not.toContain('已过 4 / 4 天');
+
+    const midnightRow = screen.getByTestId('countdown-record-midnight-timed');
+    expect(midnightRow.textContent).toContain('16 小时 0 分后');
+    expect(midnightRow.textContent).toMatch(/进度 \d+%/);
+  });
 });

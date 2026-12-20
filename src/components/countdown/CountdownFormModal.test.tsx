@@ -63,7 +63,8 @@ describe('CountdownFormModal', () => {
     expect(onSave).toHaveBeenCalledWith({
       id: 'cd-1',
       title: '返校报到',
-      targetDate: '2026-09-10 00:00:00',
+      targetDate: '2026-09-10',
+      isAllDay: true,
       category: 'Other',
       motto: '提前整理行李',
     });
@@ -140,7 +141,7 @@ describe('CountdownFormModal', () => {
       </AntdApp>,
     );
 
-    const expectedDate = dayjs().add(1, 'day').startOf('day').format('YYYY-MM-DD HH:mm:ss');
+    const expectedDate = dayjs().add(1, 'day').format('YYYY-MM-DD');
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => {
@@ -148,6 +149,106 @@ describe('CountdownFormModal', () => {
         id: 'cd-broken',
         title: '异常日期节点',
         targetDate: expectedDate,
+        isAllDay: true,
+      }));
+    });
+  });
+
+  it('preserves edit title during close animation, defaults 09:00 when unchecking 全天, and enforces customCategory maxLength 16', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const editing: Countdown = {
+      id: 'cd-close-test',
+      title: '测试保留标题',
+      targetDate: '2026-09-10 00:00:00',
+      category: 'Life',
+      createdAt: '2026-08-01 00:00:00',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CountdownFormModal open countdown={editing} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByText('编辑重要日子')).toBeInTheDocument();
+
+    // 取消勾选全天时，若原时间为 00:00 则自动默认设为 09:00
+    const allDayCheckbox = screen.getByRole('checkbox', { name: /全天/ });
+    fireEvent.click(allDayCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+        targetDate: '2026-09-10 09:00:00',
+        isAllDay: false,
+      }));
+    });
+
+    // 关闭动画期间（open=false 且 countdown 置为 null）保持编辑标题不闪变
+    rerender(
+      <AntdApp>
+        <CountdownFormModal open={false} countdown={null} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+    expect(screen.getByText('编辑重要日子')).toBeInTheDocument();
+
+    // 新建态下选择 Other 后自定义分类输入框限制 maxLength=16
+    rerender(
+      <AntdApp>
+        <CountdownFormModal open countdown={null} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+    expect(screen.getByText('新建重要日子')).toBeInTheDocument();
+  });
+
+  it('HLTH-19 & HLTH-21: preserves UTC midnight ISO as local all-day, keeps explicit 00:00 timed flag, and strips seconds to 00', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const utcAllDay: Countdown = {
+      id: 'cd-utc',
+      title: '历史全天节点',
+      targetDate: '2026-08-29T00:00:00.000Z',
+      category: 'Life',
+      createdAt: '2026-08-01 00:00:00',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CountdownFormModal open countdown={utcAllDay} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByRole('checkbox', { name: /全天/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({
+        id: 'cd-utc',
+        targetDate: '2026-08-29',
+        isAllDay: true,
+      }));
+    });
+
+    // 显式 isAllDay=false 的 00:00:47 定时节点回显仍为非全天，且保存清零秒数
+    const timedMidnight: Countdown = {
+      id: 'cd-midnight-timed',
+      title: '跨年零点倒计时',
+      targetDate: '2027-01-01 00:00:47',
+      isAllDay: false,
+      category: 'Festival',
+      createdAt: '2026-12-01 00:00:00',
+    };
+    rerender(
+      <AntdApp>
+        <CountdownFormModal open countdown={timedMidnight} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByRole('checkbox', { name: /全天/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({
+        id: 'cd-midnight-timed',
+        targetDate: '2027-01-01 00:00:00',
+        isAllDay: false,
       }));
     });
   });

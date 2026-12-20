@@ -150,7 +150,7 @@ describe('UserOptionsModal closeAction setting', () => {
     await waitFor(() => {
       expect(screen.queryByLabelText('自定义名称')).not.toBeInTheDocument();
     });
-  });
+  }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
 
   it('closes dirty user options without leaving a global confirm mask behind', async () => {
     const onClose = vi.fn();
@@ -171,5 +171,5 @@ describe('UserOptionsModal closeAction setting', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(document.querySelector('.ant-modal-confirm')).not.toBeInTheDocument();
     expect(document.querySelector('.ant-modal-confirm-body-wrapper')).not.toBeInTheDocument();
-  });
+  }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
 });

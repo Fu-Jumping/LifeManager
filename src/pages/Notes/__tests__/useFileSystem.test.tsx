@@ -437,4 +437,74 @@ describe('useFileSystem', () => {
 
     expect(writeFileMock).toHaveBeenLastCalledWith('C:\\notes\\a.md', 'v2-newer');
   });
+
+  it('STAT-13: updates only the saved node mtimeMs in fileTree and refreshes from disk truth', async () => {
+    vi.useRealTimers();
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\old.md', title: 'old.md', isLeaf: true, type: 'file', mtimeMs: 1000 },
+        { key: 'C:\\notes\\new.md', title: 'new.md', isLeaf: true, type: 'file', mtimeMs: 5000 },
+      ],
+    });
+    readFileMock.mockImplementation(async (path: string) => ({
+      success: true,
+      content: path.endsWith('old.md') ? 'old-content' : 'new-content',
+    }));
+    writeFileMock.mockResolvedValueOnce({ success: true, mtimeMs: 9000 } as { success: boolean });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.loadTree();
+    });
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\old.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\old.md', 'old-edited');
+    });
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\new.md');
+    });
+
+    expect(result.current.activeFile).toBe('C:\\notes\\new.md');
+    expect(result.current.fileTree.find((n) => n.key === 'C:\\notes\\old.md')?.mtimeMs).toBe(9000);
+    expect(result.current.fileTree.find((n) => n.key === 'C:\\notes\\new.md')?.mtimeMs).toBe(5000);
+
+    // Refresh tree uses real disk mtimeMs (e.g. external edit updated old.md to 14000)
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\old.md', title: 'old.md', isLeaf: true, type: 'file', mtimeMs: 14000 },
+        { key: 'C:\\notes\\new.md', title: 'new.md', isLeaf: true, type: 'file', mtimeMs: 5000 },
+      ],
+    });
+
+    await act(async () => {
+      await result.current.loadTree();
+    });
+
+    expect(result.current.fileTree.find((n) => n.key === 'C:\\notes\\old.md')?.mtimeMs).toBe(14000);
+
+    // Fallback to Date.now() when writeFile returns { success: true } without mtimeMs
+    const beforeSave = Date.now();
+    writeFileMock.mockResolvedValueOnce({ success: true });
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\new.md');
+    });
+    act(() => {
+      result.current.updateDraft('C:\\notes\\new.md', 'new-edited');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    const updatedNewMtime = result.current.fileTree.find((n) => n.key === 'C:\\notes\\new.md')?.mtimeMs ?? 0;
+    expect(updatedNewMtime).toBeGreaterThanOrEqual(beforeSave);
+  });
 });

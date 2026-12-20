@@ -61,23 +61,44 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
     (activeView === 'kanban' && kanbanGroupBy === 'scene');
 
   useEffect(() => {
-    if (!showCompleted && regularStatusFilter === 'completed') {
+    if (showCompletedApplies && !showCompleted && regularStatusFilter === 'completed') {
       onRegularStatusFilterChange(null);
     }
-  }, [onRegularStatusFilterChange, regularStatusFilter, showCompleted]);
+  }, [onRegularStatusFilterChange, regularStatusFilter, showCompleted, showCompletedApplies]);
+
+  const handleClearAll = () => {
+    onSceneFilterChange(null);
+    onQuadrantFilterChange(null);
+    onRegularStatusFilterChange(null);
+    onObjectTypeFilterChange('all');
+    onProjectKindFilterChange(null);
+    onProjectStatusFilterChange(null);
+  };
 
   return (
     <div className="task-manager-filter-panel">
       <header className="task-manager-filter-panel__header">
         <strong>筛选</strong>
-        <span>{enabledFilterCount}</span>
+        <div className="task-manager-filter-panel__header-actions">
+          {enabledFilterCount > 0 ? (
+            <button
+              type="button"
+              className="task-manager-filter-panel__clear"
+              data-testid="task-manager-filter-clear"
+              onClick={handleClearAll}
+            >
+              清空
+            </button>
+          ) : null}
+          <span className="task-manager-filter-panel__count">{enabledFilterCount}</span>
+        </div>
       </header>
       <div
         data-testid="task-manager-filter-panel-scroll"
         className={`task-manager-filter-panel__body task-manager-scroll-fade-y ${scrollbar.scrollbarClassName}`}
         onScroll={scrollbar.handleScroll}
       >
-        <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
+        <div className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
           <span>完成任务</span>
           <DSSegmented
             className="task-manager-filter-panel__radio"
@@ -89,7 +110,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             onChange={(value) => {
               const nextShowCompleted = value === 'true';
               onShowCompletedChange(nextShowCompleted);
-              if (!nextShowCompleted && regularStatusFilter === 'completed') {
+              if (showCompletedApplies && !nextShowCompleted && regularStatusFilter === 'completed') {
                 onRegularStatusFilterChange(null);
               }
             }}
@@ -97,9 +118,9 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             disabled={!showCompletedApplies}
             data-testid="task-manager-filter-show-completed-switch"
           />
-        </label>
+        </div>
         {activeView === 'kanban' ? (
-          <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
+          <div className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
             <span>看板分组</span>
             <DSSegmented
               className="task-manager-filter-panel__radio"
@@ -112,12 +133,13 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               aria-label="看板分组"
               data-testid="task-manager-filter-kanban-group-switch"
             />
-          </label>
+          </div>
         ) : null}
-        <label className="task-manager-filter-panel__field">
+        <div className="task-manager-filter-panel__field">
           <span>场景分类</span>
           <Select
             allowClear
+            aria-label="场景分类"
             placeholder="全部"
             value={sceneFilter}
             onChange={(value) => onSceneFilterChange(value ?? null)}
@@ -126,11 +148,12 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               label: <IconLabel name={info.iconName} label={info.label} size={14} />,
             }))}
           />
-        </label>
-        <label className="task-manager-filter-panel__field">
+        </div>
+        <div className="task-manager-filter-panel__field">
           <span>优先级</span>
           <Select
             allowClear
+            aria-label="优先级"
             placeholder="全部"
             value={quadrantFilter}
             onChange={(value) => onQuadrantFilterChange(value ?? null)}
@@ -139,25 +162,27 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               label: <IconLabel name={info.iconName} label={info.label} size={14} />,
             }))}
           />
-        </label>
-        <label className="task-manager-filter-panel__field">
+        </div>
+        <div className="task-manager-filter-panel__field">
           <span>状态</span>
           <Select
             allowClear
+            aria-label="状态"
             placeholder="全部"
-            value={!showCompleted && regularStatusFilter === 'completed' ? null : regularStatusFilter}
+            value={showCompletedApplies && !showCompleted && regularStatusFilter === 'completed' ? null : regularStatusFilter}
             onChange={(value) => onRegularStatusFilterChange(value ?? null)}
             options={Object.entries(TASK_STATUSES)
-              .filter(([key]) => (showCompleted ? true : ['todo', 'blocked', 'in_review'].includes(key)))
+              .filter(([key]) => (showCompleted || !showCompletedApplies ? true : ['todo', 'blocked', 'in_review'].includes(key)))
               .map(([key, info]) => ({
                 value: key,
                 label: <IconLabel name={info.iconName} label={info.label} size={14} />,
               }))}
           />
-        </label>
-        <label className="task-manager-filter-panel__field">
+        </div>
+        <div className="task-manager-filter-panel__field">
           <span>任务类型</span>
           <Select
+            aria-label="任务类型"
             value={objectTypeFilter}
             onChange={onObjectTypeFilterChange}
             options={[
@@ -166,41 +191,43 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               { value: 'project', label: '项目' },
             ]}
           />
-        </label>
-        <label
+        </div>
+        <div
           className="task-manager-filter-panel__field"
           title={projectDisabled ? '暂无项目任务' : undefined}
         >
-            <span>项目类型</span>
-            <Select
-              allowClear
-              disabled={projectDisabled}
-              placeholder="全部"
-              value={projectKindFilter}
-              onChange={(value) => onProjectKindFilterChange(value ?? null)}
-                options={[
-                { value: 'stage', label: PROJECT_KIND_META.stage.label },
-                { value: 'continuous', label: PROJECT_KIND_META.continuous.label },
-              ]}
-            />
-          </label>
-        <label
+          <span>项目类型</span>
+          <Select
+            allowClear
+            aria-label="项目类型"
+            disabled={projectDisabled}
+            placeholder="全部"
+            value={projectKindFilter}
+            onChange={(value) => onProjectKindFilterChange(value ?? null)}
+            options={[
+              { value: 'stage', label: PROJECT_KIND_META.stage.label },
+              { value: 'continuous', label: PROJECT_KIND_META.continuous.label },
+            ]}
+          />
+        </div>
+        <div
           className="task-manager-filter-panel__field"
           title={projectDisabled ? '暂无项目任务' : undefined}
         >
-            <span>项目状态</span>
-            <Select
-              allowClear
-              disabled={projectDisabled}
-              placeholder="全部"
-              value={projectStatusFilter}
-              onChange={(value) => onProjectStatusFilterChange(value ?? null)}
-                options={Object.entries(PROJECT_STATUS_META).map(([key, info]) => ({
-                value: key,
-                label: info.label,
-              }))}
-            />
-          </label>
+          <span>项目状态</span>
+          <Select
+            allowClear
+            aria-label="项目状态"
+            disabled={projectDisabled}
+            placeholder="全部"
+            value={projectStatusFilter}
+            onChange={(value) => onProjectStatusFilterChange(value ?? null)}
+            options={Object.entries(PROJECT_STATUS_META).map(([key, info]) => ({
+              value: key,
+              label: info.label,
+            }))}
+          />
+        </div>
       </div>
     </div>
   );

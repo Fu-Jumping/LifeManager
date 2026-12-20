@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import {
+  assertScopeAllowsExecution,
+  classifyExternalRisk,
+  ExternalRiskError,
+} from './riskEngine';
+
+describe('external riskEngine', () => {
+  describe('classifyExternalRisk', () => {
+    it('always classifies exact tier_c tools as R3 even when readOnly is true', () => {
+      const exactTierCTools = [
+        'system.clear_all',
+        'db.clear_all',
+        'settings.api_key',
+        'settings.privacy',
+        'records.hard_delete',
+        'tasks.hard_delete',
+      ];
+
+      for (const toolName of exactTierCTools) {
+        expect(classifyExternalRisk({ toolName })).toBe('R3');
+        expect(classifyExternalRisk({ toolName, readOnly: true })).toBe('R3');
+      }
+    });
+
+    it('always classifies tier_c keyword patterns and dangerous arg flags as R3 even when readOnly is true', () => {
+      expect(classifyExternalRisk({ toolName: 'notes.hard_delete', readOnly: true })).toBe('R3');
+      expect(classifyExternalRisk({ toolName: 'custom.permanently_delete', readOnly: true })).toBe('R3');
+      expect(classifyExternalRisk({ toolName: 'vault.clear_all', readOnly: true })).toBe('R3');
+      expect(classifyExternalRisk({ toolName: 'config.modify_secrets', readOnly: true })).toBe('R3');
+      expect(classifyExternalRisk({ toolName: 'blocked.anything', readOnly: true })).toBe('R3');
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'tasks.list',
+          readOnly: true,
+          args: { hardDelete: true },
+        }),
+      ).toBe('R3');
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'settings.get_public',
+          readOnly: true,
+          args: { clearAll: true },
+        }),
+      ).toBe('R3');
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'settings.update_public',
+          args: { changes: { modifySecrets: true } },
+        }),
+      ).toBe('R3');
+    });
+
+    it('classifies non-R3 read-only tools as R0', () => {
+      expect(classifyExternalRisk({ toolName: 'tasks.list', readOnly: true })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'notes.read_note', readOnly: true })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'focus.get_live_snapshot', readOnly: true })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'settings.get_public', readOnly: true })).toBe('R0');
+    });
+
+    it('maps tier_a tools to R1 and tier_b tools to R2 via hitlGate.classifyWriteRisk', () => {
+      expect(classifyExternalRisk({ toolName: 'task.create' })).toBe('R1');
+      expect(classifyExternalRisk({ toolName: 'diet.create' })).toBe('R1');
+      expect(classifyExternalRisk({ toolName: 'water.setAmount' })).toBe('R1');
+      expect(classifyExternalRisk({ toolName: 'focusLog.create' })).toBe('R1');
+      expect(
+        classifyExternalRisk({
+          toolName: 'task.updateFields',
+          args: { taskId: 't1', quadrant: 'q1' },
+        }),
+      ).toBe('R1');
+
+      expect(classifyExternalRisk({ toolName: 'journal.replaceDay' })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'weeklyReview.replace' })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'tasks.batch_reschedule', targetCount: 3 })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'notes.update_note' })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'notes.soft_delete' })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'task.softDelete' })).toBe('R2');
+      expect(
+        classifyExternalRisk({
+          toolName: 'task.updateFields',
+          args: { taskId: 't1', planDate: '2026-12-19' },
+        }),
+      ).toBe('R2');
+      expect(
+        classifyExternalRisk({
+          toolName: 'sleep.upsert',
+          overwritesExisting: true,
+        }),
+      ).toBe('R2');
+    });
+  });
+
+  describe('assertScopeAllowsExecution', () => {
+    it('permanently rejects R3 regardless of scope', () => {
+      for (const scope of ['read', 'write_r1', 'write_r2_trusted_snapshot'] as const) {
+        expect(() => assertScopeAllowsExecution('R3', scope)).toThrow(ExternalRiskError);
+        try {
+          assertScopeAllowsExecution('R3', scope);
+        } catch (error) {
+          expect(error).toBeInstanceOf(ExternalRiskError);
+          expect((error as ExternalRiskError).code).toBe('R3_FORBIDDEN');
+        }
+      }
+    });
+
+    it('enforces read / write_r1 / write_r2_trusted_snapshot boundaries', () => {
+      expect(() => assertScopeAllowsExecution('R0', 'read')).not.toThrow();
+      expect(() => assertScopeAllowsExecution('R1', 'read')).toThrow(ExternalRiskError);
+      expect(() => assertScopeAllowsExecution('R2', 'read')).toThrow(ExternalRiskError);
+
+      expect(() => assertScopeAllowsExecution('R0', 'write_r1')).not.toThrow();
+      expect(() => assertScopeAllowsExecution('R1', 'write_r1')).not.toThrow();
+      expect(() => assertScopeAllowsExecution('R2', 'write_r1')).toThrow(ExternalRiskError);
+
+      expect(() => assertScopeAllowsExecution('R0', 'write_r2_trusted_snapshot')).not.toThrow();
+      expect(() => assertScopeAllowsExecution('R1', 'write_r2_trusted_snapshot')).not.toThrow();
+      expect(() => assertScopeAllowsExecution('R2', 'write_r2_trusted_snapshot')).not.toThrow();
+
+      try {
+        assertScopeAllowsExecution('R2', 'write_r1');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ExternalRiskError);
+        expect((error as ExternalRiskError).code).toBe('SCOPE_INSUFFICIENT');
+      }
+    });
+  });
+});

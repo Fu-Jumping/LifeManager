@@ -19,6 +19,7 @@ const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
 
 const MAX_QUERY_TERMS = 24;
+const MAX_RAW_QUERY_LENGTH = 2048;
 
 const isHanziRun = (text: string): boolean => {
   if (text.length === 0) return false;
@@ -116,6 +117,8 @@ export const segmentForFtsIndex = (text: string): string => {
 
 const stripReservedFromRaw = (rawQuery: string): string =>
   rawQuery
+    .slice(0, MAX_RAW_QUERY_LENGTH)
+    .replaceAll('\0', ' ')
     .replace(FTS5_RESERVED_SYMBOLS_REGEX, ' ')
     .split(/\s+/)
     .filter((chunk) => chunk.length > 0 && !FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk))

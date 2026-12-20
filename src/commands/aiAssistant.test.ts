@@ -2537,12 +2537,16 @@ describe('ai assistant commands', () => {
         nowIso: '2026-04-17T12:00:00.000Z',
       }),
     );
+    const expectedLocalClock = (() => {
+      const d = new Date('2026-04-17T12:00:00.000Z');
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    })();
     expect(addWaterIntake).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
         date: '2026-04-17',
         amount: 500,
-        time: '12:00',
+        time: expectedLocalClock,
       }),
       expect.objectContaining({
         defaultGoal: 2200,

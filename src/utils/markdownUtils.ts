@@ -23,7 +23,7 @@ const sanitizeInlineHtml = (html: string): string => {
 export const parseMarkdown = (markdown: string): Block[] => {
   if (!markdown) return [{ id: uuidv4(), type: 'p', content: '' }];
 
-  const lines = markdown.split('\n');
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
 
   // Regex patterns
@@ -33,7 +33,7 @@ export const parseMarkdown = (markdown: string): Block[] => {
     h3: /^###\s+(.*)$/,
     ul: /^[-*]\s+(.*)$/,
     ol: /^\d+\.\s+(.*)$/,
-    checkbox: /^- \[([ x])\]\s+(.*)$/,
+    checkbox: /^- \[([ xX])\]\s+(.*)$/,
     image: /^!\[(.*?)\]\((.*?)\)$/
   };
 
@@ -89,7 +89,7 @@ export const parseMarkdown = (markdown: string): Block[] => {
         id: uuidv4(), 
         type: 'checkbox', 
         content: processInline(match[2]), 
-        checked: match[1] === 'x' 
+        checked: match[1].toLowerCase() === 'x' 
       });
       continue;
     }

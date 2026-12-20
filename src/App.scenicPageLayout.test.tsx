@@ -428,8 +428,7 @@ describe('App full-bleed page layout', () => {
     expect(appSource).not.toContain('lm-sidebar-logo');
     expect(appSource).not.toMatch(/\{!collapsed && \(\s*<span className="lm-sidebar-brand-text">/);
     expect(appSource).toContain('FigmaIcon');
-    expect(appSource).toContain('sidebar-open');
-    expect(appSource).toContain('sidebar-close');
+    expect(appSource).toContain('sidebar-left');
     expect(appSource).not.toContain("{collapsed ? '›' : '‹'}");
 
     const brandTextBlock = getCssBlock(

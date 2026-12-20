@@ -45,6 +45,7 @@ import type {
   AIMemoryCard,
   AIModelRuntimeSettings,
 } from '../../../types/ai';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { formatIsoDateLocal } from '../../../utils/dateFormatting';
 import { isActiveHabit } from '../../../utils/syncFilters';
 
@@ -287,6 +288,7 @@ export const buildCrossDayDraftNotice = (
   parsedAt: string | null | undefined,
   parsedResult: AIAssistantParseResult | null,
   targetDate: string,
+  dayStartHour = 0,
 ): string | null => {
   const draft = parsedResult?.parsed.dailySummaryDraft;
   if (!draft || !parsedAt || !targetDate) {
@@ -302,7 +304,7 @@ export const buildCrossDayDraftNotice = (
   if (!Number.isFinite(parsedTime)) {
     return null;
   }
-  const parsedDate = formatDate(new Date(parsedTime));
+  const parsedDate = formatLogicalDate(new Date(parsedTime), dayStartHour);
   if (parsedDate === targetDate) {
     return null;
   }
@@ -310,7 +312,7 @@ export const buildCrossDayDraftNotice = (
     const [, month, day] = isoDate.split('-');
     return `${Number(month)} 月 ${Number(day)} 日`;
   };
-  const targetIsToday = targetDate === formatDate(new Date());
+  const targetIsToday = targetDate === formatLogicalDate(new Date(), dayStartHour);
   return targetIsToday
     ? `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入今天（${formatChineseDate(targetDate)}）的每日总结`
     : `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入 ${formatChineseDate(targetDate)} 的每日总结`;
@@ -345,6 +347,15 @@ export const formatDateTimeLabel = (value?: string | null): string | null => {
   }
 
   const normalized = value.trim();
+  // AI-16：含时区后缀的 ISO 串转为本地 YYYY-MM-DD HH:mm 展示，消除慢 8 小时。
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
+    const parsedMs = Date.parse(normalized);
+    if (Number.isFinite(parsedMs)) {
+      const localDate = new Date(parsedMs);
+      const pad2 = (n: number): string => String(n).padStart(2, '0');
+      return `${localDate.getFullYear()}-${pad2(localDate.getMonth() + 1)}-${pad2(localDate.getDate())} ${pad2(localDate.getHours())}:${pad2(localDate.getMinutes())}`;
+    }
+  }
   const match = normalized.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
   if (match) {
     return `${match[1]} ${match[2]}`;
@@ -357,10 +368,13 @@ export const formatDateTimeLabel = (value?: string | null): string | null => {
   return normalized;
 };
 
-export const getWeekRange = (date: Date): { start: string; end: string } => {
+export const getWeekRange = (
+  date: Date,
+  startOfWeek: 0 | 1 = 1,
+): { start: string; end: string } => {
   const start = new Date(date);
   const end = new Date(date);
-  const dayIndex = (date.getDay() + 6) % 7;
+  const dayIndex = (date.getDay() - startOfWeek + 7) % 7;
 
   start.setDate(date.getDate() - dayIndex);
   end.setDate(start.getDate() + 6);

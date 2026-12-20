@@ -12,6 +12,7 @@ export type AgentToolBlockedCode =
   | 'tool_not_allowed'
   | 'invalid_args'
   | 'version_conflict'
+  | 'conflict'
   | 'duplicate_idempotency'
   | 'path_denied'
   | 'permission_denied'
@@ -33,6 +34,9 @@ export interface AgentToolContext {
   incognito?: boolean;
   /** 供当前调用内工具关联当前 toolCallId 生成确定性幂等键或审批草稿。 */
   currentToolCallId?: string;
+  bypassHitlWithSnapshot?: boolean;
+  externalClientId?: string;
+  externalBatchId?: string;
 }
 
 export type AgentToolExecutionOutcome =

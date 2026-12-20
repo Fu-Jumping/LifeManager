@@ -1,16 +1,20 @@
 import React, { useMemo } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import type { Task, TaskStatus } from '../../../types';
+import dayjs from 'dayjs';
+import type { Task, TaskScene, TaskStatus } from '../../../types';
+import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { FigmaIcon } from '../../../components/design-system';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
+import { getTaskSceneColor, getTaskStatusColor } from '../taskManagerViewMeta';
 import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerKanbanViewProps = {
   tasks: Task[];
   groupBy: 'status' | 'scene';
+  logicalDate?: string;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -22,6 +26,8 @@ type TaskManagerKanbanViewProps = {
 
 type TaskManagerKanbanColumnProps = {
   column: { id: string; title: React.ReactNode; color: string };
+  groupBy: 'status' | 'scene';
+  logicalDate?: string;
   tasks: Task[];
   selectedTaskId?: string | null;
   showInlineEmpty: boolean;
@@ -35,6 +41,8 @@ const getDragCloneContainer = () => document.body;
 
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
+  groupBy,
+  logicalDate,
   tasks,
   selectedTaskId = null,
   showInlineEmpty,
@@ -59,6 +67,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
             task={task}
             variant="kanban"
             accentColor={column.color}
+            logicalDate={logicalDate}
             draggableProps={dragProvided.draggableProps}
             dragHandleProps={dragProvided.dragHandleProps}
             isDragging={snapshot.isDragging}
@@ -91,26 +100,36 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
             className={`task-manager-kanban__column-scroll task-manager-scroll-fade-y ${columnScrollbar.scrollbarClassName}`}
             onScroll={columnScrollbar.handleScroll}
           >
-            {tasks.map((task, index) => (
-              <Draggable key={task.id} draggableId={task.id} index={index}>
-                {(dragProvided, dragSnapshot) => (
-                  <TaskManagerDraggableTaskCard
-                    ref={dragProvided.innerRef}
-                    task={task}
-                    variant="kanban"
-                    accentColor={column.color}
-                    draggableProps={dragProvided.draggableProps}
-                    dragHandleProps={dragProvided.dragHandleProps}
-                    isDragging={dragSnapshot.isDragging}
-                    isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
-                    onEdit={onEdit}
-                    onView={onView}
-                    onTaskUpdate={onTaskUpdate}
-                    onDelete={onDelete}
-                  />
-                )}
-              </Draggable>
-            ))}
+            {tasks.map((task, index) => {
+              const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
+              const isDragDisabled = groupBy === 'status' && isRecurringTemplate;
+              return (
+                <Draggable
+                  key={task.id}
+                  draggableId={task.id}
+                  index={index}
+                  isDragDisabled={isDragDisabled}
+                >
+                  {(dragProvided, dragSnapshot) => (
+                    <TaskManagerDraggableTaskCard
+                      ref={dragProvided.innerRef}
+                      task={task}
+                      variant="kanban"
+                      accentColor={column.color}
+                      logicalDate={logicalDate}
+                      draggableProps={dragProvided.draggableProps}
+                      dragHandleProps={dragProvided.dragHandleProps}
+                      isDragging={dragSnapshot.isDragging}
+                      isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
+                      onEdit={onEdit}
+                      onView={onView}
+                      onTaskUpdate={onTaskUpdate}
+                      onDelete={onDelete}
+                    />
+                  )}
+                </Draggable>
+              );
+            })}
             {tasks.length === 0 && showInlineEmpty ? (
               <TaskManagerEmptyState
                 view="kanban"
@@ -127,9 +146,20 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   );
 };
 
+const resolveKanbanStatusColumn = (task: Task, logicalDate: string): TaskStatus => {
+  if (isProjectTask(task)) {
+    const projectStatus = getProjectStatus(task, logicalDate);
+    if (projectStatus === 'completed') return 'completed';
+    if (projectStatus === 'paused') return 'blocked';
+    return 'todo';
+  }
+  return TASK_STATUSES[task.status] ? task.status : 'todo';
+};
+
 const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   tasks,
   groupBy,
+  logicalDate,
   selectedTaskId = null,
   onEdit,
   onView,
@@ -138,6 +168,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   onDelete,
   onAddTask,
 }) => {
+  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
   const boardScrollbar = useTransientScrollbar();
   const columns = useMemo(() => {
     if (groupBy === 'status') {
@@ -151,15 +182,15 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
             size={18}
           />
         ),
-        color: TASK_STATUSES[key].color,
+        color: getTaskStatusColor(key),
       }));
     }
 
     return [
-      ...Object.entries(TASK_SCENES).map(([key, { label, color, iconName }]) => ({
+      ...Object.entries(TASK_SCENES).map(([key, { label, iconName }]) => ({
         id: key,
         title: <IconLabel name={iconName} label={label} size={18} />,
-        color,
+        color: getTaskSceneColor(key as TaskScene),
       })),
       {
         id: 'other',
@@ -182,12 +213,12 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
 
     tasks.forEach((task) => {
       const key = groupBy === 'status'
-        ? (map[task.status] ? task.status : 'todo')
+        ? resolveKanbanStatusColumn(task, effectiveDate)
         : (task.scene && map[task.scene] ? task.scene : 'other');
-      map[key].push(task);
+      (map[key] ?? map.todo ?? []).push(task);
     });
     return map;
-  }, [columns, groupBy, tasks]);
+  }, [columns, effectiveDate, groupBy, tasks]);
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
@@ -201,6 +232,8 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
             <TaskManagerKanbanColumn
               key={col.id}
               column={col}
+              groupBy={groupBy}
+              logicalDate={effectiveDate}
               tasks={tasksByGroup[col.id] ?? []}
               selectedTaskId={selectedTaskId}
               showInlineEmpty={tasks.length > 0}

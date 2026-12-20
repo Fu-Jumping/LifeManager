@@ -1,8 +1,10 @@
 // src/pages/Calendar/components/SemesterConfigModal.tsx
 import React, { useEffect, useState } from 'react';
-import { DatePicker, Form, InputNumber, message } from 'antd';
+import { App, DatePicker, Form, InputNumber } from 'antd';
 import dayjs from 'dayjs';
 import { saveSemesterConfig } from '../../../commands/calendar';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
+import { getWeekRange } from '../utils';
 import type { Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
 import { DSButton, DSInput } from '../../../components/design-system';
@@ -14,6 +16,8 @@ interface SemesterConfigModalProps {
   onCancel: () => void;
   onSuccess: () => void;
   currentSemester?: Semester;
+  startOfWeek?: 0 | 1;
+  dayStartHour?: number;
 }
 
 const DEFAULT_SEMESTER_TOTAL_WEEKS = 16;
@@ -23,7 +27,10 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
   onCancel,
   onSuccess,
   currentSemester,
+  startOfWeek = 1,
+  dayStartHour,
 }) => {
+  const { message } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
 
@@ -44,10 +51,10 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     form.resetFields();
     form.setFieldsValue({
       name: '2025-2026 第一学期',
-      startDate: dayjs().startOf('week'),
+      startDate: getWeekRange(resolveLogicalDate(undefined, dayStartHour), startOfWeek).start,
       totalWeeks: DEFAULT_SEMESTER_TOTAL_WEEKS,
     });
-  }, [visible, currentSemester, form]);
+  }, [visible, currentSemester, form, startOfWeek, dayStartHour]);
 
   const handleOk = async () => {
     try {
@@ -56,7 +63,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
 
       await saveSemesterConfig({
         id: currentSemester?.id,
-        name: values.name,
+        name: values.name.trim(),
         startDate: values.startDate.format('YYYY-MM-DD'),
         totalWeeks: values.totalWeeks,
         isCurrent: true,
@@ -103,18 +110,30 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       >
         <Form form={form} layout="vertical" className="paper-form-stack semester-config-paper-form">
           <section className="paper-section-card">
-          <Form.Item name="name" label="学期名称" rules={[{ required: true }]}>
+          <Form.Item
+            name="name"
+            label="学期名称"
+            rules={[{ required: true, whitespace: true, message: '请输入学期名称' }]}
+          >
             <DSInput placeholder="例如：2025-2026 第一学期" />
           </Form.Item>
           <Form.Item
             name="startDate"
             label="开始日期（该周按第 1 周计算）"
-            rules={[{ required: true }]}
+            rules={[{ required: true, message: '请选择开始日期' }]}
           >
-            <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+            <DatePicker
+              style={{ width: '100%' }}
+              placeholder="请选择开始日期"
+              classNames={datePickerClassNames}
+            />
           </Form.Item>
-          <Form.Item name="totalWeeks" label="总周数" rules={[{ required: true }]}>
-            <InputNumber min={1} max={52} style={{ width: '100%' }} />
+          <Form.Item
+            name="totalWeeks"
+            label="总周数"
+            rules={[{ required: true, message: '请输入总周数' }]}
+          >
+            <InputNumber min={1} max={52} placeholder="1–52" style={{ width: '100%' }} />
           </Form.Item>
           </section>
         </Form>

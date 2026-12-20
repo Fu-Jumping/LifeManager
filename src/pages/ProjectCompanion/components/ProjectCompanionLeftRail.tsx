@@ -37,6 +37,7 @@ export const PcRailItem: React.FC<{
     className="pc-rail__item"
     aria-pressed={pressed}
     aria-label={ariaLabel}
+    title={label}
     data-testid={testId}
     onClick={onSelect}
   >
@@ -54,21 +55,23 @@ export const PcFeedRow: React.FC<{
   date?: string;
   title: string;
   value?: string;
+  negative?: boolean;
   selected?: boolean;
   onSelect: () => void;
   ariaLabel?: string;
   testId?: string;
-}> = ({ date, title, value, selected, onSelect, ariaLabel, testId }) => (
+}> = ({ date, title, value, negative = false, selected, onSelect, ariaLabel, testId }) => (
   <button
     type="button"
     className={`pc-feed-row${selected ? ' is-selected' : ''}`}
     aria-label={ariaLabel}
+    title={value ? `${title} · ${value}` : title}
     data-testid={testId}
     onClick={onSelect}
   >
     {date ? <span className="pc-feed-row__date">{date}</span> : null}
     <span className="pc-feed-row__title">{title}</span>
-    {value !== undefined ? <span className="pc-feed-row__val">{value}</span> : null}
+    {value !== undefined ? <span className={`pc-feed-row__val${negative ? ' is-negative' : ''}`}>{value}</span> : null}
   </button>
 );
 

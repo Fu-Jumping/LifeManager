@@ -79,3 +79,147 @@ export const MemoryStackIcon = makeFigmaWorkbenchIcon('memory-stack');
 export const PlusIcon = makeFigmaWorkbenchIcon('plus');
 export const ChevronsLeftIcon = makeFigmaWorkbenchIcon('chevron-left');
 export const ChevronsRightIcon = makeFigmaWorkbenchIcon('chevron-right');
+export const ExpandIcon = makeFigmaWorkbenchIcon('expand');
+export const EyeOffIcon = makeFigmaWorkbenchIcon('eye-off');
+export const InboxIcon = makeFigmaWorkbenchIcon('inbox');
+export const CheckCircleIcon = makeFigmaWorkbenchIcon('check-circle');
+export const LockIcon = makeFigmaWorkbenchIcon('lock');
+export const UnlockIcon = makeFigmaWorkbenchIcon('unlock');
+export const TrashIcon = makeFigmaWorkbenchIcon('trash');
+
+export const LoaderIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 15,
+  style,
+  className,
+}) => (
+  <FigmaIcon
+    name="loader"
+    size={size}
+    spin
+    style={style}
+    className={className}
+    aria-hidden={true}
+  />
+);
+
+export const AlignLeftIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 14,
+  strokeWidth = 1.9,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M2.5 4h11" />
+    <path d="M2.5 8h7.5" />
+    <path d="M2.5 12h9.5" />
+  </svg>
+);
+
+export const ShieldIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 14,
+  strokeWidth = 1.7,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M8 1.75L13 3.75V7.5C13 10.75 10.85 13.3 8 14.25C5.15 13.3 3 10.75 3 7.5V3.75L8 1.75Z" />
+  </svg>
+);
+
+export const ShieldAlertIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 16,
+  strokeWidth = 1.8,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M8 1.75L13 3.75V7.5C13 10.75 10.85 13.3 8 14.25C5.15 13.3 3 10.75 3 7.5V3.75L8 1.75Z" />
+    <path d="M8 5.25V8.25" />
+    <circle cx="8" cy="10.75" r="0.6" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const PinIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 12,
+  strokeWidth = 1.7,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M5.5 2.5H10.5L9.75 6.25L12 8.5V9.75H4V8.5L6.25 6.25L5.5 2.5Z" />
+    <path d="M8 9.75V14" />
+  </svg>
+);
+
+export const PinOffIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 12,
+  strokeWidth = 1.7,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M5.5 2.5H10.5L9.75 6.25L12 8.5V9.75H9.75" />
+    <path d="M6.25 6.25L4 8.5V9.75H7.25" />
+    <path d="M8 9.75V14" />
+    <path d="M2.5 2.5L13.5 13.5" />
+  </svg>
+);

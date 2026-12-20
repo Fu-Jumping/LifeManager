@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { DatePicker } from 'antd';
+import { DatePicker, InputNumber, Popconfirm } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import { createPortal } from 'react-dom';
 import { type Dayjs } from 'dayjs';
+import 'dayjs/locale/zh-cn';
 import { DSButton, DSSegmented, FigmaIcon, type DSSegmentedOption } from '../../components/design-system';
+import { PaperPopover, paperFloatingPanelClassNames } from '../../components/paper';
 import type { Habit, HabitRecord } from '../../types';
 import { resolveLogicalDate } from '../../utils/logicalDate';
 import { isActiveHabit } from '../../utils/syncFilters';
@@ -15,7 +18,6 @@ import {
   PcRailGroup,
   PcRailItem,
 } from '../ProjectCompanion/components/ProjectCompanionLeftRail';
-import { useProjectCompanionToast } from '../ProjectCompanion/pcToastContext';
 import taskGlyph from '../../assets/decarding/task.png';
 
 export type HabitSceneTab = 'dashboard' | 'manage';
@@ -25,7 +27,9 @@ interface HabitTrackerSceneProps {
   records: HabitRecord[];
   selectedDate: Dayjs;
   dayStartHour?: number;
+  startOfWeek?: 0 | 1;
   pendingCheckInKeys?: ReadonlySet<string>;
+  deletingHabitIds?: ReadonlySet<string>;
   activeTab: HabitSceneTab;
   onTabChange: (tab: HabitSceneTab) => void;
   onDateChange: (date: Dayjs) => void;
@@ -43,7 +47,6 @@ interface HabitTrackerSceneProps {
   railVisible?: boolean;
 }
 
-const weekdayLabels = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const weekdayShortLabels = ['日', '一', '二', '三', '四', '五', '六'];
 
 const habitTypeLabel: Record<Habit['type'], string> = {
@@ -66,7 +69,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   records,
   selectedDate,
   dayStartHour = 0,
+  startOfWeek = 1,
   pendingCheckInKeys,
+  deletingHabitIds,
   activeTab,
   onTabChange,
   onDateChange,
@@ -83,16 +88,26 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   railNode = null,
   railVisible = false,
 }) => {
-  const showPcToast = useProjectCompanionToast();
   const listScrollbar = useTransientScrollbar();
   const manageScrollbar = useTransientScrollbar();
   const [habitFilter, setHabitFilter] = useState<'all' | 'todo' | 'done'>('all');
+  const [valuePopoverHabitId, setValuePopoverHabitId] = useState<string | null>(null);
+  const [valuePopoverInput, setValuePopoverInput] = useState<number | null>(null);
   const logicalToday = resolveLogicalDate(undefined, dayStartHour);
+  const isSelectedToday = selectedDate.isSame(logicalToday, 'day');
+  const dayLabel = isSelectedToday ? '今日' : '当日';
   const isSelectedFuture = selectedDate.startOf('day').isAfter(logicalToday, 'day');
 
-  // 本周（周一至周日，以选中日所在周为准）。
-  const weekStart = useMemo(() => selectedDate.startOf('day').subtract((selectedDate.day() + 6) % 7, 'day'), [selectedDate]);
+  // 本周（遵循 startOfWeek，以选中日所在周为准）。
+  const weekStart = useMemo(() => {
+    const day = selectedDate.startOf('day');
+    const offset = (day.day() - startOfWeek + 7) % 7;
+    return day.subtract(offset, 'day');
+  }, [selectedDate, startOfWeek]);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
+  const calendarWeekHeaders = startOfWeek === 0
+    ? ['日', '一', '二', '三', '四', '五', '六']
+    : ['一', '二', '三', '四', '五', '六', '日'];
 
   const tabOptions: Array<DSSegmentedOption<HabitSceneTab>> = [
     {
@@ -131,7 +146,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   }, [records, activeHabitIds]);
   const monthStart = selectedDate.startOf('month');
   const calendarDays = Array.from({ length: monthStart.daysInMonth() }, (_, index) => monthStart.add(index, 'day'));
-  const firstWeekday = monthStart.day() === 0 ? 6 : monthStart.day() - 1;
+  const firstWeekday = (monthStart.day() - startOfWeek + 7) % 7;
   const canGoNextMonth = monthStart.isBefore(logicalToday.startOf('month'), 'month');
 
   const visibleHabits = useMemo(() => {
@@ -169,7 +184,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     const weekDueCount = weekDays.filter((date) => isHabitDue(habit, date)).length;
     const selectedDateStr = selectedDate.format('YYYY-MM-DD');
     const isMainPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${selectedDateStr}`));
-    const isMainDisabled = isSelectedFuture || isMainPending;
+    const isDeleting = Boolean(deletingHabitIds?.has(habit.id));
+    const isMainDisabled = isSelectedFuture || isMainPending || isDeleting;
+    const isNumericHabit = habit.type === 'count' || habit.type === 'time';
+    const currentValue = record?.value ?? 0;
+    const isValuePopoverOpen = valuePopoverHabitId === habit.id;
     // 近 7 天打卡点（LOCATIONS 4.0.3 合同）：以选中日（且不越过逻辑今天）收尾的滚动 7 天，读取真实 HabitRecord。
     const recentEndDate = isSelectedFuture ? logicalToday : selectedDate.startOf('day');
     const recentDays = Array.from({ length: 7 }, (_, index) => recentEndDate.subtract(6 - index, 'day'));
@@ -190,6 +209,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             <span className="pc-habit-row__tag">{habitTypeLabel[habit.type]}</span>
           </div>
           <div className="pc-habit-row__meta">
+            {isNumericHabit ? (
+              <span>{dayLabel} <strong>{formatRecordValue(currentValue)}</strong> / {formatRecordValue(habit.goal)} {habit.unit}</span>
+            ) : null}
             <span>本周 {weekDoneCount} / {weekDueCount}</span>
             <span>连续 <strong>{streak}</strong> 天</span>
           </div>
@@ -202,20 +224,34 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             const partial = Boolean(dayRecord && !dayRecord.completed && dayRecord.value > 0);
             const isToday = date.isSame(logicalToday, 'day');
             const isFuture = date.isAfter(logicalToday, 'day');
+            const isDue = isHabitDue(habit, date);
+            const isRestDay = !isDue;
             const dotPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${dateStr}`));
-            const dotDisabled = isFuture || dotPending;
-            // 当日数值只进入无障碍名（原型格子下方无小字，原型行 33729-33749）。
+            const dotDisabled = isFuture || dotPending || isRestDay;
+            // 当日数值只进入无障碍名与 tooltip（原型格子下方无小字，原型行 33729-33749）。
             const valueLabel = dayRecord ? formatRecordValue(dayRecord.value) : '—';
+            const dotTooltip = isRestDay
+              ? (dayRecord
+                ? `${date.format('M月D日')} 休息日（历史记录：${dayCompleted ? '已完成' : partial ? '部分完成' : '未完成'} · ${valueLabel}${habit.unit}，不可打卡）`
+                : `${date.format('M月D日')} 休息日（非排期日，不可打卡）`)
+              : `${date.format('M月D日')} ${dayCompleted ? '已完成' : partial ? '部分完成' : '未打卡'}${dayRecord ? `（${valueLabel}${habit.unit}）` : ''}${isFuture ? ' · 未到打卡日期' : ''}`;
+            const dotAriaLabel = isRestDay
+              ? (dayRecord
+                ? `${date.format('M月D日')} 休息日（历史记录 ${valueLabel}${habit.unit}，不可打卡）`
+                : `${date.format('M月D日')} 休息日（非排期日）`)
+              : `${date.format('M月D日')} ${dayCompleted ? '已完成' : partial ? '部分完成' : '未打卡'}${dayRecord ? `，记录 ${valueLabel}${habit.unit}` : ''}${isFuture ? '（未到打卡日期）' : ''}`;
             return (
               <div className="pc-habit-daycol" key={dateStr}>
                 <span className={`pc-habit-daycol__dow${isToday ? ' is-today' : ''}`}>{weekdayShortLabels[date.day()]}</span>
                 <button
                   type="button"
-                  className={`pc-habit-dot${dayCompleted ? ' is-done' : ''}${partial ? ' is-partial' : ''}${isToday ? ' is-today' : ''}`}
-                  disabled={dotPending}
+                  className={`pc-habit-dot${dayCompleted ? ' is-done' : ''}${partial ? ' is-partial' : ''}${isToday ? ' is-today' : ''}${isRestDay ? ' is-rest' : ''}`}
+                  style={isRestDay ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                  disabled={dotDisabled}
                   aria-pressed={dayCompleted}
                   aria-disabled={dotDisabled || undefined}
-                  aria-label={`${date.format('M月D日')} ${dayCompleted ? '已完成' : partial ? '部分完成' : '未打卡'}${dayRecord ? `，记录 ${valueLabel}${habit.unit}` : ''}${isFuture ? '（未到打卡日期）' : ''}`}
+                  title={dotTooltip}
+                  aria-label={dotAriaLabel}
                   onClick={() => {
                     if (dotDisabled) return;
                     void onCheckIn(habit, undefined, date);
@@ -232,6 +268,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             type="button"
             className={`pc-habit-check-btn${completed ? ' is-done' : ''}`}
             disabled={isMainDisabled}
+            aria-pressed={completed}
             aria-disabled={isMainDisabled || undefined}
             title={isSelectedFuture ? '未到打卡日期' : undefined}
             aria-label={`${completed ? `取消${habit.title}打卡` : `完成${habit.title}打卡`}${isSelectedFuture ? '（未到打卡日期）' : ''}`}
@@ -241,8 +278,77 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             }}
           >
             <FigmaIcon name="check" size={13} aria-hidden />
-            <span>{isMainPending ? '保存中...' : completed ? '已完成' : '今日打卡'}</span>
+            <span>{isMainPending ? '保存中...' : completed ? '已完成' : `${dayLabel}打卡`}</span>
           </button>
+          {isNumericHabit ? (
+            <>
+              <button
+                type="button"
+                className="pc-habit-quick-btn"
+                disabled={isMainDisabled}
+                title={isSelectedFuture ? '未到打卡日期' : `+1 ${habit.unit}`}
+                aria-label={`增加${habit.title}进度`}
+                onClick={() => {
+                  if (isMainDisabled) return;
+                  void onCheckIn(habit, currentValue + 1);
+                }}
+              >
+                +1
+              </button>
+              <PaperPopover
+                title={`记录${habit.title}`}
+                trigger="click"
+                open={isValuePopoverOpen && !isMainDisabled}
+                onOpenChange={(nextOpen) => {
+                  if (nextOpen && !isMainDisabled) {
+                    setValuePopoverHabitId(habit.id);
+                    setValuePopoverInput(currentValue);
+                  } else {
+                    setValuePopoverHabitId(null);
+                  }
+                }}
+                content={(
+                  <div className="progress-task-inline-editor-paper progress-task-inline-editor-paper--count">
+                    <div className="progress-task-inline-editor-paper__row">
+                      <InputNumber
+                        min={0}
+                        step={habit.type === 'time' ? 5 : 1}
+                        aria-label={`${habit.title}数值`}
+                        value={valuePopoverInput}
+                        onChange={(val) => setValuePopoverInput(typeof val === 'number' && Number.isFinite(val) ? val : null)}
+                        onPressEnter={() => {
+                          setValuePopoverHabitId(null);
+                          void onCheckIn(habit, valuePopoverInput ?? 0);
+                        }}
+                      />
+                      <DSButton
+                        intent="themed"
+                        mode="primary"
+                        size="sm"
+                        className="progress-task-inline-editor-paper__actions"
+                        onClick={() => {
+                          setValuePopoverHabitId(null);
+                          void onCheckIn(habit, valuePopoverInput ?? 0);
+                        }}
+                      >
+                        确定
+                      </DSButton>
+                    </div>
+                  </div>
+                )}
+              >
+                <button
+                  type="button"
+                  className="pc-icon-btn"
+                  disabled={isMainDisabled}
+                  title={isSelectedFuture ? '未到打卡日期' : '输入打卡数值'}
+                  aria-label={`修改${habit.title}进度`}
+                >
+                  <FigmaIcon name="tweaks" size={13} aria-hidden />
+                </button>
+              </PaperPopover>
+            </>
+          ) : null}
           {habit.type === 'time' ? (
             <button
               type="button"
@@ -273,15 +379,25 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           >
             <FigmaIcon name="edit" size={13} aria-hidden />
           </button>
-          <button
-            type="button"
-            className="pc-icon-btn pc-icon-btn--danger"
+          <Popconfirm
             title="删除习惯"
-            aria-label={`删除 ${habit.title}`}
-            onClick={() => onDeleteHabit(habit)}
+            description="删除后将停止该习惯提醒，历史记录保留。"
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true, loading: isDeleting }}
+            classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+            onConfirm={() => onDeleteHabit(habit)}
           >
-            <FigmaIcon name="trash" size={13} aria-hidden />
-          </button>
+            <button
+              type="button"
+              className="pc-icon-btn pc-icon-btn--danger"
+              title="删除习惯"
+              aria-label={`删除 ${habit.title}`}
+              disabled={isDeleting}
+            >
+              <FigmaIcon name="trash" size={13} aria-hidden />
+            </button>
+          </Popconfirm>
         </div>
       </article>
     );
@@ -289,18 +405,24 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
 
   const renderRail = () => {
     if (!railNode || !railVisible) return null;
-    const totalHabits = activeHabits.length;
+    const dueCount = dueHabits.length;
     const doneToday = dueHabits.filter((habit) => getRecord(habit.id, selectedDate)?.completed).length;
-    const todoToday = dueHabits.length - doneToday;
+    const todoToday = dueCount - doneToday;
     const ranked = activeHabits
       .map((habit) => ({ habit, streak: calculateStreak(habit.id) }))
       .sort((a, b) => b.streak - a.streak);
+    const selectRailFilter = (nextFilter: 'all' | 'todo' | 'done') => {
+      setHabitFilter(nextFilter);
+      if (activeTab !== 'dashboard') {
+        onTabChange('dashboard');
+      }
+    };
     return createPortal(
       <>
-        <PcRailGroup label="习惯状态" count={`${totalHabits} 项`} ariaLabel="习惯筛选">
-          <PcRailItem icon="pc-all" label="全部习惯" count={totalHabits} pressed={habitFilter === 'all'} onSelect={() => setHabitFilter('all')} />
-          <PcRailItem icon="clock" label="今日待打卡" count={todoToday} pressed={habitFilter === 'todo'} onSelect={() => setHabitFilter('todo')} />
-          <PcRailItem icon="check" label="今日已完成" count={doneToday} pressed={habitFilter === 'done'} onSelect={() => setHabitFilter('done')} />
+        <PcRailGroup label="习惯状态" count={`${dueCount} 项`} ariaLabel="习惯筛选">
+          <PcRailItem icon="pc-all" label="全部习惯" count={dueCount} pressed={habitFilter === 'all'} onSelect={() => selectRailFilter('all')} />
+          <PcRailItem icon="clock" label={`${dayLabel}待打卡`} count={todoToday} pressed={habitFilter === 'todo'} onSelect={() => selectRailFilter('todo')} />
+          <PcRailItem icon="check" label={`${dayLabel}已完成`} count={doneToday} pressed={habitFilter === 'done'} onSelect={() => selectRailFilter('done')} />
         </PcRailGroup>
         <PcRailGroup label="连续坚持排行" count="天">
           <div className="pc-rail__feed" data-testid="habit-tracker-rail-ranking">
@@ -338,7 +460,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           description="添加一个习惯，或在习惯管理里调整频率。"
           action={(
             <DSButton
-              icon={<FigmaIcon name="plus" size={14} aria-hidden />}
+              icon="plus"
               onClick={onAddHabit}
               data-testid="habit-scene-create-button"
             >
@@ -390,10 +512,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             </div>
           </div>
           <div className="pc-habit-cal-grid">
-            {['一', '二', '三', '四', '五', '六', '日'].map((day) => <span className="pc-habit-cal-weekday" key={day}>{day}</span>)}
+            {calendarWeekHeaders.map((day) => <span className="pc-habit-cal-weekday" key={day}>{day}</span>)}
             {Array.from({ length: firstWeekday }, (_, index) => <span key={`blank-${index}`} />)}
             {calendarDays.map((date) => {
               const active = date.isSame(selectedDate, 'day');
+              const isToday = date.isSame(logicalToday, 'day');
               const isFutureDay = date.isAfter(logicalToday, 'day');
               const dayRecords = activeHabits
                 .map((habit) => getRecord(habit.id, date))
@@ -403,10 +526,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               return (
                 <button
                   type="button"
-                  className={`pc-habit-cal-day${active ? ' is-active' : ''}${hasRecord ? ' has-record' : ''}${partial ? ' is-partial' : ''}`}
+                  className={`pc-habit-cal-day${active ? ' is-active' : ''}${isToday ? ' is-today' : ''}${hasRecord ? ' has-record' : ''}${partial ? ' is-partial' : ''}`}
                   key={date.format('YYYY-MM-DD')}
                   disabled={isFutureDay}
                   aria-disabled={isFutureDay || undefined}
+                  title={`${date.format('M月D日')}${isToday ? '（今天）' : ''}${hasRecord ? ' · 已完成' : partial ? ' · 部分完成' : ''}`}
                   aria-label={`${date.format('M月D日')}${isFutureDay ? '（未到打卡日期）' : ''}`}
                   onClick={() => {
                     if (isFutureDay) return;
@@ -418,14 +542,19 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               );
             })}
           </div>
-          <div className="pc-habit-cal-legend"><span>● 完成</span><span>● 部分完成</span><span>○ 未完成</span><span>— 未打卡</span></div>
+          <div className="pc-habit-cal-legend">
+            <span className="pc-habit-cal-legend__item"><span className="pc-habit-cal-legend__dot pc-habit-cal-legend__dot--done" aria-hidden="true" />完成</span>
+            <span className="pc-habit-cal-legend__item"><span className="pc-habit-cal-legend__dot pc-habit-cal-legend__dot--partial" aria-hidden="true" />部分完成</span>
+            <span className="pc-habit-cal-legend__item"><span className="pc-habit-cal-legend__dot pc-habit-cal-legend__dot--today" aria-hidden="true" />今天</span>
+            <span className="pc-habit-cal-legend__item"><span className="pc-habit-cal-legend__dot pc-habit-cal-legend__dot--empty" aria-hidden="true" />未打卡</span>
+          </div>
 
           <div className="pc-subhead">
             <span className="pc-subhead__title"><FigmaIcon name="chart-pie" size={14} aria-hidden />本周概览</span>
           </div>
           <div className="pc-kpi-strip" style={{ '--kpi-cols': '3' } as React.CSSProperties} aria-label="本周概览">
             <div className="pc-kpi-cell"><span>本周完成</span><strong>{stats.doneCells} / {stats.totalCells}</strong></div>
-            <div className="pc-kpi-cell"><span>本周打卡率</span><strong>{stats.weekRate}<em>%</em></strong></div>
+            <div className="pc-kpi-cell"><span>本周完成率</span><strong>{stats.weekRate}<em>%</em></strong></div>
             <div className="pc-kpi-cell"><span>总打卡次数</span><strong>{completedRecordKeys.size}<em>次</em></strong></div>
           </div>
         </>
@@ -473,15 +602,25 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 >
                   <FigmaIcon name="edit" size={13} aria-hidden />
                 </button>
-                <button
-                  type="button"
-                  className="pc-icon-btn pc-icon-btn--danger"
-                  title="删除"
-                  aria-label={`删除 ${habit.title}`}
-                  onClick={() => onDeleteHabit(habit)}
+                <Popconfirm
+                  title="删除习惯"
+                  description="删除后将停止该习惯提醒，历史记录保留。"
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true, loading: Boolean(deletingHabitIds?.has(habit.id)) }}
+                  classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+                  onConfirm={() => onDeleteHabit(habit)}
                 >
-                  <FigmaIcon name="trash" size={13} aria-hidden />
-                </button>
+                  <button
+                    type="button"
+                    className="pc-icon-btn pc-icon-btn--danger"
+                    title="删除"
+                    aria-label={`删除 ${habit.title}`}
+                    disabled={Boolean(deletingHabitIds?.has(habit.id))}
+                  >
+                    <FigmaIcon name="trash" size={13} aria-hidden />
+                  </button>
+                </Popconfirm>
               </div>
             </div>
           ))}
@@ -496,7 +635,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           description="创建第一个习惯后，这里会保留目标、频率和统计入口。"
           action={(
             <DSButton
-              icon={<FigmaIcon name="plus" size={14} aria-hidden />}
+              icon="plus"
               onClick={onAddHabit}
               data-testid="habit-scene-create-button"
             >
@@ -533,7 +672,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             <DSButton
               size="sm"
               mode="outlined"
-              icon={<FigmaIcon name="calendar" size={13} aria-hidden />}
+              intent="solid"
+              icon="calendar"
               onClick={() => onDateChange(resolveLogicalDate(undefined, dayStartHour))}
             >
               今天
@@ -541,6 +681,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             <DatePicker
               aria-label="选择日期"
               allowClear={false}
+              showToday={false}
+              locale={zhCN.DatePicker}
+              classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
               className="habit-tracker-scene__date-picker"
               format="YYYY年M月D日"
               value={selectedDate}
@@ -556,9 +699,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
 
       <div className="pc-kpi-strip" style={{ '--kpi-cols': '3' } as React.CSSProperties} aria-label="习惯打卡核心指标">
         <div className="pc-kpi-cell is-accent">
-          <span>今日打卡</span>
+          <span>{dayLabel}打卡</span>
           <strong data-testid="habit-tracker-today-count">{completedCount}<em>/ {dueHabits.length}</em></strong>
-          <small>{dueHabits.length > 0 && completedCount === dueHabits.length ? '今日全部达成' : `还差 ${Math.max(0, dueHabits.length - completedCount)} 项`}</small>
+          <small>{dueHabits.length > 0 && completedCount === dueHabits.length ? `${dayLabel}全部达成` : `还差 ${Math.max(0, dueHabits.length - completedCount)} 项`}</small>
         </div>
         <div className="pc-kpi-cell">
           <span>当前最长连续</span>

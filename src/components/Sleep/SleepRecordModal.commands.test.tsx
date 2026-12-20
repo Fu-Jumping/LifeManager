@@ -1,3 +1,4 @@
+import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -59,16 +60,21 @@ describe('SleepRecordModal command wiring', () => {
     });
   };
 
-  it('submits the default sleep draft without requiring a quality click', async () => {
-    const onSuccess = vi.fn();
-    render(
+  const renderModal = (props: Partial<React.ComponentProps<typeof SleepRecordModal>> = {}) => render(
+    <App>
       <SleepRecordModal
         visible
         onCancel={vi.fn()}
-        onSuccess={onSuccess}
+        onSuccess={vi.fn()}
         currentDate="2026-03-01"
-      />,
-    );
+        {...props}
+      />
+    </App>,
+  );
+
+  it('submits the default sleep draft without requiring a quality click', async () => {
+    const onSuccess = vi.fn();
+    renderModal({ onSuccess });
 
     await screen.findByText('8h 0m');
     const modalShell = screen.getByTestId('sleep-record-paper-modal');
@@ -121,12 +127,14 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     render(
-      <SleepRecordModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={vi.fn()}
-        currentDate="2026-03-01"
-      />,
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-01"
+        />
+      </App>,
     );
 
     expect(await screen.findByText('8h 0m')).toBeInTheDocument();
@@ -172,12 +180,14 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     render(
-      <SleepRecordModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={onSuccess}
-        currentDate="2026-03-01"
-      />,
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          currentDate="2026-03-01"
+        />
+      </App>,
     );
 
     await screen.findByRole('button', { name: '删除记录' });
@@ -209,12 +219,14 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     render(
-      <SleepRecordModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={vi.fn()}
-        currentDate="2026-03-01"
-      />,
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-01"
+        />
+      </App>,
     );
 
     await screen.findByText('0h 0m');
@@ -249,12 +261,14 @@ describe('SleepRecordModal command wiring', () => {
     });
 
     render(
-      <SleepRecordModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={onSuccess}
-        currentDate="2026-03-01"
-      />,
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          currentDate="2026-03-01"
+        />
+      </App>,
     );
 
     await screen.findByText('8h 0m');
@@ -285,5 +299,100 @@ describe('SleepRecordModal command wiring', () => {
     expect(savedPayload.nightAwakenings).toBeUndefined();
     expect(savedPayload.wakeEnergy).toBeUndefined();
     expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports radiogroup keyboard navigation on sleep quality options and dirty-check on close', async () => {
+    const onCancel = vi.fn();
+    renderModal({ onCancel });
+
+    await screen.findByText('8h 0m');
+    await waitForSystemValues();
+
+    const radiogroup = screen.getByRole('radiogroup', { name: '睡眠质量' });
+    expect(radiogroup).toBeInTheDocument();
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(5);
+    expect(radios[2]).toHaveAttribute('aria-checked', 'true');
+
+    // 未修改直接关闭不弹确认
+    await clickWithAct(screen.getByRole('button', { name: /取\s*消/i }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // 方向键切换睡眠质量 -> 表单变脏，关闭触发二次确认
+    fireEvent.keyDown(radios[2], { key: 'ArrowRight' });
+    expect(radios[3]).toHaveAttribute('aria-checked', 'true');
+
+    await clickWithAct(screen.getByRole('button', { name: /取\s*消/i }));
+    expect((await screen.findAllByText('放弃未保存的修改？')).length).toBeGreaterThan(0);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(document.querySelector('.ant-modal-confirm-btns .ant-btn-dangerous') as HTMLElement);
+    await waitFor(() => {
+      expect(onCancel).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('shows load error fallback with retry button and rejects incomplete/0-min naps', async () => {
+    getDBMock.mockRejectedValueOnce(new Error('disk read failed'));
+    renderModal();
+
+    const alert = await screen.findByTestId('sleep-record-load-error');
+    expect(alert.textContent).toContain('加载睡眠记录失败');
+    expect(screen.getByRole('button', { name: /保\s*存|OK/i })).toBeDisabled();
+
+    getDBMock.mockResolvedValueOnce({ sleepRecords: [] });
+    await clickWithAct(screen.getByRole('button', { name: /重\s*试/i }));
+    await screen.findByText('8h 0m');
+
+    // 新增空白午睡项并校验删除按钮 aria-label 与不完整校验拦截保存
+    await clickWithAct(screen.getByRole('button', { name: /新增午睡/ }));
+    expect(screen.getByRole('button', { name: '删除第 1 条午睡记录' })).toBeInTheDocument();
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await clickWithAct(saveButton);
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+  });
+
+  it('HLTH-04 & HLTH-06: rejects latency >= in-bed duration, previews net sleep and nap duration, and rejects inverted or >8h naps', async () => {
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-latency-nap',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '01:00',
+          duration: 120,
+          quality: 4,
+          sleepLatencyMinutes: 20,
+          naps: [
+            { id: 'nap-1', startTime: '14:00', endTime: '13:30', duration: 1410 },
+          ],
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T01:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal();
+    await screen.findByText('2h 0m');
+    expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('净睡眠 1h 40m');
+    expect(screen.getByTestId('sleep-nap-duration-0')).toHaveTextContent('时间无效');
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitForSystemValues();
+    await clickWithAct(saveButton);
+    expect(await screen.findByText('午睡结束时间必须晚于开始时间')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+
+    // 校验入睡耗时 >= 在床总时长（120 分钟）
+    const modalRoot = screen.getByTestId('sleep-record-paper-modal');
+    const numberInputs = modalRoot.querySelectorAll<HTMLInputElement>('.ant-input-number-input');
+    fireEvent.change(numberInputs[0], { target: { value: '120' } });
+    expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('入睡耗时须小于在床总时长');
+    await clickWithAct(saveButton);
+    expect(await screen.findByText('入睡耗时必须小于在床总时长')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
   });
 });

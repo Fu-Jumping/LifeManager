@@ -58,6 +58,11 @@ interface RawPendingRunRow {
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 
+const normalizeUtcIso = (input: string): string => {
+  const ms = Date.parse(input);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : input;
+};
+
 const computeDefaultExpiresAt = (createdAt: string): string => {
   const baseMs = Date.parse(createdAt);
   return new Date((Number.isFinite(baseMs) ? baseMs : Date.now()) + DEFAULT_TTL_MS).toISOString();
@@ -148,9 +153,9 @@ export const createAgentPendingRunRepository = (
   };
 
   const savePendingRun = (input: SavePendingRunInput): AgentPendingRun => {
-    const createdAt = input.createdAt ?? new Date().toISOString();
-    const updatedAt = input.updatedAt ?? createdAt;
-    const expiresAt = input.expiresAt ?? computeDefaultExpiresAt(createdAt);
+    const createdAt = normalizeUtcIso(input.createdAt ?? new Date().toISOString());
+    const updatedAt = normalizeUtcIso(input.updatedAt ?? createdAt);
+    const expiresAt = normalizeUtcIso(input.expiresAt ?? computeDefaultExpiresAt(createdAt));
     const serializedState =
       typeof input.stateJson === 'string' ? input.stateJson : JSON.stringify(input.stateJson);
     const expectedVersionsJson = JSON.stringify(input.expectedVersions ?? []);
@@ -190,8 +195,9 @@ export const createAgentPendingRunRepository = (
     nextStatus: PendingRunStatus,
     updatedAt = new Date().toISOString(),
   ): TransitionRunStatusResult => {
+    const normalizedUpdatedAt = normalizeUtcIso(updatedAt);
     const execute = db.transaction((): TransitionRunStatusResult => {
-      const result = transitionStmt.run(nextStatus, updatedAt, runId, expectedStatus);
+      const result = transitionStmt.run(nextStatus, normalizedUpdatedAt, runId, expectedStatus);
       const current = getPendingRun(runId);
 
       if (result.changes === 1) {
@@ -214,7 +220,8 @@ export const createAgentPendingRunRepository = (
   };
 
   const expireStaleRuns = (nowIso = new Date().toISOString()): number => {
-    const result = expireStmt.run(nowIso, nowIso);
+    const normalizedNowIso = normalizeUtcIso(nowIso);
+    const result = expireStmt.run(normalizedNowIso, normalizedNowIso);
     return result.changes;
   };
 

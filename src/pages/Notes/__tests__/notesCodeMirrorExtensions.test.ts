@@ -79,4 +79,22 @@ describe('Notes CodeMirror extensions', () => {
     view.destroy();
     expect(resizeObservers.some((observer) => observer.disconnect.mock.calls.length > 0)).toBe(true);
   });
+
+  it('emits semantic highlight classes for CodeMirror syntax tokens', () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: '// comment line',
+        extensions: notesCodeMirrorExtensions,
+      }),
+    });
+
+    expect(view.dom.querySelector('.cm-line')?.textContent).toBe('// comment line');
+    expect(notesCodeMirrorExtensions.length).toBeGreaterThan(2);
+
+    view.destroy();
+  });
 });

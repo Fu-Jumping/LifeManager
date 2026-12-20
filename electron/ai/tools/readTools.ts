@@ -1,4 +1,6 @@
 import type {
+  AppSettings,
+  AppSettingsPatch,
   Countdown,
   Course,
   CourseException,
@@ -13,6 +15,7 @@ import type {
   ReflectionLetter,
   Semester,
   Task,
+  TaskOccurrenceRecord,
   WeeklyReview,
 } from '../../../src/types';
 import type {
@@ -26,16 +29,67 @@ import type {
 } from '../../storage/ftsIndexRepository';
 import type { AIWebSearchService } from '../webSearch';
 import { formatCollectionDisplayName, WEB_SEARCH_STATUS_LABELS } from '../../../src/shared/ai/userFacingCopy';
+import { mergeSettings } from '../../../src/shared/settings';
+import {
+  formatLocalDateFromIso,
+  formatLogicalDate,
+  normalizeDayStartHour,
+} from '../../../src/utils/logicalDate';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
 } from './toolContract';
+
+export const projectPublicSettings = (rawSettings?: AppSettingsPatch | AppSettings) => {
+  const merged = mergeSettings(rawSettings);
+  return {
+    general: {
+      username: merged.general.username,
+      theme: merged.general.theme,
+      ...(merged.general.signature !== undefined ? { signature: merged.general.signature } : {}),
+      ...(merged.general.greetings !== undefined ? { greetings: merged.general.greetings } : {}),
+    },
+    companion: merged.companion,
+    schedule: {
+      ...merged.schedule,
+      dayStartHour: normalizeDayStartHour(merged.schedule.dayStartHour),
+    },
+    focus: {
+      defaultDuration: merged.focus.defaultDuration,
+      allowManualEntry: merged.focus.allowManualEntry,
+      pomodoro: merged.focus.pomodoro,
+      sounds: merged.focus.sounds,
+      display: merged.focus.display,
+    },
+    notifications: merged.notifications,
+    interface: {
+      showSplashScreen: merged.interface.showSplashScreen,
+      buttonSfxEnabled: merged.interface.buttonSfxEnabled,
+      closeAction: merged.interface.closeAction,
+      colorModePref: merged.interface.colorModePref,
+      themeAccent: merged.interface.themeAccent,
+      themeTimeAuto: merged.interface.themeTimeAuto,
+      uiZoomFactor: merged.interface.uiZoomFactor,
+    },
+    diet: merged.diet,
+    dailySummary: merged.dailySummary,
+    ai: {
+      enableStreaming: merged.ai.enableStreaming,
+      allowWellnessWrites: merged.ai.allowWellnessWrites,
+      replyLength: merged.ai.replyLength,
+      ...(merged.ai.weeklyReflectionSchedule !== undefined
+        ? { weeklyReflectionSchedule: merged.ai.weeklyReflectionSchedule }
+        : {}),
+    },
+  };
+};
 
 export interface ReadToolsDeps {
   getSnapshot: () => DBData;
   ftsRepo?: FtsIndexRepository | null;
   memoryRepo?: AgentMemoryRepository | null;
   webSearch?: AIWebSearchService | null;
+  getLiveFocusSnapshot?: () => unknown;
   now?: () => string;
 }
 
@@ -97,13 +151,6 @@ const isValidIsoDate = (value: unknown): value is string => {
   );
 };
 
-const formatLocalIsoDate = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
 const addDays = (isoDate: string, deltaDays: number): string => {
   const [year, month, day] = isoDate.split('-').map(Number);
   const utcMs = Date.UTC(year, month - 1, day) + deltaDays * MS_PER_DAY;
@@ -116,15 +163,25 @@ const diffDays = (fromDate: string, toDate: string): number => {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / MS_PER_DAY);
 };
 
-const resolveTodayDate = (depsNow?: () => string, ctxNowIso?: string): string => {
-  const depValue = depsNow?.();
-  if (typeof depValue === 'string' && isValidIsoDate(depValue.slice(0, 10))) {
-    return depValue.slice(0, 10);
+export const resolveLogicalTodayDate = (
+  primaryNowIso?: string,
+  secondaryNowIso?: string,
+  dayStartHour?: number,
+): string => {
+  const normalizedHour = normalizeDayStartHour(dayStartHour);
+  if (typeof primaryNowIso === 'string') {
+    const formatted = formatLocalDateFromIso(primaryNowIso, normalizedHour);
+    if (formatted) {
+      return formatted;
+    }
   }
-  if (typeof ctxNowIso === 'string' && isValidIsoDate(ctxNowIso.slice(0, 10))) {
-    return ctxNowIso.slice(0, 10);
+  if (typeof secondaryNowIso === 'string') {
+    const formatted = formatLocalDateFromIso(secondaryNowIso, normalizedHour);
+    if (formatted) {
+      return formatted;
+    }
   }
-  return formatLocalIsoDate(new Date());
+  return formatLogicalDate(undefined, normalizedHour);
 };
 
 const clampInt = (
@@ -171,6 +228,13 @@ const validateDateRangeArg = (
   };
 };
 
+const hasMeaningfulJournalEntry = (entry: DailyJournal | null | undefined): boolean => {
+  if (!entry) return false;
+  const text = typeof entry.lifeLog === 'string' ? entry.lifeLog.trim() : '';
+  const mood = typeof entry.mood === 'string' ? entry.mood.trim() : '';
+  return text.length > 0 || mood.length > 0 || Boolean(entry.starred);
+};
+
 const isNotDeleted = (item: unknown): boolean => {
   if (!item || typeof item !== 'object') {
     return false;
@@ -197,6 +261,7 @@ const matchesDateRange = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
   range?: { start?: string; end?: string },
+  dayStartHour?: number,
 ): boolean => {
   if (!range || (!range.start && !range.end)) {
     return true;
@@ -259,7 +324,11 @@ const matchesDateRange = (
       return inSpan(sem.startDate, semEnd);
     }
     case 'habits':
-      return inSingleDate(typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : '');
+      return inSingleDate(
+        typeof item.createdAt === 'string'
+          ? formatLocalDateFromIso(item.createdAt, dayStartHour)
+          : '',
+      );
     case 'courses': {
       // 课程实际匹配由 records.query 中的课程排课展开完成；此处保留全量放行兜底。
       return true;
@@ -386,7 +455,10 @@ const courseMatchesDateSpan = (
   const start = range.start ?? range.end!;
   const end = range.end ?? range.start!;
   if (!Array.isArray(course.schedule) || course.schedule.length === 0) {
-    const createdDate = typeof course.createdAt === 'string' ? course.createdAt.slice(0, 10) : '';
+    const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+    const createdDate = typeof course.createdAt === 'string'
+      ? formatLocalDateFromIso(course.createdAt, dayStartHour)
+      : '';
     return Boolean(createdDate && createdDate >= start && createdDate <= end);
   }
   const spanDays = Math.min(62, Math.max(0, diffDays(start, end)) + 1);
@@ -485,11 +557,14 @@ const collectSearchableText = (
 const getPrimaryDateKey = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
+  dayStartHour?: number,
 ): string => {
   switch (collection) {
     case 'tasks': {
       const task = item as unknown as Task;
-      return task.planDate || task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : '');
+      return task.planDate
+        || task.startDate
+        || (task.createdAt ? formatLocalDateFromIso(task.createdAt, dayStartHour) : '');
     }
     case 'habitRecords':
     case 'focusLogs':
@@ -507,7 +582,9 @@ const getPrimaryDateKey = (
       return typeof item.originalDate === 'string' ? item.originalDate : '';
     case 'habits':
     case 'courses':
-      return typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : '';
+      return typeof item.createdAt === 'string'
+        ? formatLocalDateFromIso(item.createdAt, dayStartHour)
+        : '';
   }
 };
 
@@ -762,7 +839,9 @@ const fallbackSearchSnapshotRecords = (
       if (!task || !isNotDeleted(task)) continue;
       const rawText = [task.title ?? '', task.description ?? ''].filter((s) => s.trim()).join('\n');
       if (!rawText) continue;
-      const recordDate = task.planDate || task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : '');
+      const recordDate = task.planDate
+        || task.startDate
+        || (task.createdAt ? formatLocalDateFromIso(task.createdAt, snapshot.settings?.schedule?.dayStartHour) : '');
       docs.push({
         recordKey: `task:${task.id}`,
         sourceType: 'task',
@@ -987,13 +1066,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const offset = args.offset as number;
       const aggregate = (args.aggregate as string) ?? 'none';
 
+      const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const rawList = (snapshot[collection] ?? []) as unknown[];
       const filtered = rawList
         .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
         .filter((item) => (
           collection === 'courses'
             ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
-            : matchesDateRange(collection, item, dateRange)
+            : matchesDateRange(collection, item, dateRange, dayStartHour)
         ))
         .filter((item) => matchesStatusFilter(collection, item, status))
         .filter((item) => {
@@ -1014,8 +1094,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           const r = String(right.createdAt ?? '');
           cmp = l.localeCompare(r);
         } else {
-          const l = getPrimaryDateKey(collection, left);
-          const r = getPrimaryDateKey(collection, right);
+          const l = getPrimaryDateKey(collection, left, dayStartHour);
+          const r = getPrimaryDateKey(collection, right, dayStartHour);
           cmp = l.localeCompare(r);
         }
         if (cmp === 0) {
@@ -1249,7 +1329,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const entriesRaw: DailyJournal[] = [];
       for (const [dateKey, entry] of Object.entries(snapshot.journals ?? {})) {
-        if (!entry) continue;
+        if (!hasMeaningfulJournalEntry(entry)) continue;
         const resolvedDate = entry.date || dateKey;
         if (!resolvedDate) continue;
         if (startDate && resolvedDate < startDate) continue;
@@ -1331,7 +1411,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     },
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
-      const date = (args.date as string | undefined) ?? resolveTodayDate(deps.now, ctx.nowIso);
+      const date = (args.date as string | undefined)
+        ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
 
       const allTasks = (snapshot.tasks ?? []).filter((task) => isNotDeleted(task));
       const plannedTasks = allTasks.filter((task) => isTaskPlannedOnDate(task, date));
@@ -1410,9 +1491,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const journal = snapshot.journals?.[date];
       const journalText = journal?.lifeLog ?? '';
-      const journalExists = Boolean(
-        journal && (journalText.trim().length > 0 || journal.mood || journal.starred),
-      );
+      const journalExists = hasMeaningfulJournalEntry(journal);
 
       const scheduledCourses = resolveScheduledCoursesForDate(snapshot, date);
 
@@ -1779,6 +1858,529 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     },
   };
 
+  const reflectionLettersListTool: AgentRegisteredTool = {
+    definition: {
+      name: 'reflectionLetters.list',
+      description: '列出每周回顾信（reflectionLetters），自动过滤已软删除记录。',
+      parameters: {
+        type: 'object',
+        properties: {
+          weekStart: { type: 'string', description: '可选周起始日期（YYYY-MM-DD）' },
+          actionStatus: {
+            type: 'string',
+            enum: ['suggested', 'confirmed', 'rejected', 'rewritten'],
+            description: '可选行动建议状态过滤',
+          },
+          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+        },
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (args.weekStart !== undefined && (typeof args.weekStart !== 'string' || !isValidIsoDate(args.weekStart.trim()))) {
+        return { ok: false, error: 'weekStart 必须是 YYYY-MM-DD 格式' };
+      }
+      if (
+        args.actionStatus !== undefined &&
+        !['suggested', 'confirmed', 'rejected', 'rewritten'].includes(String(args.actionStatus))
+      ) {
+        return { ok: false, error: 'actionStatus 取值不合法' };
+      }
+      const limit = clampInt(args.limit, 50, 1, 200);
+      if (limit === null) {
+        return { ok: false, error: 'limit 必须是数字' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.weekStart === 'string' ? { weekStart: args.weekStart.trim() } : {}),
+          ...(args.actionStatus !== undefined ? { actionStatus: args.actionStatus } : {}),
+          limit,
+        },
+      };
+    },
+    execute: async (args) => {
+      const snapshot = deps.getSnapshot();
+      const weekStart = args.weekStart as string | undefined;
+      const actionStatus = args.actionStatus as ReflectionLetter['suggestedAction']['status'] | undefined;
+      const limit = args.limit as number;
+
+      const filtered = (snapshot.reflectionLetters ?? [])
+        .filter((letter) => isNotDeleted(letter))
+        .filter((letter) => (!weekStart || letter.weekStart === weekStart))
+        .filter((letter) => (!actionStatus || letter.suggestedAction?.status === actionStatus))
+        .sort((left, right) => right.weekStart.localeCompare(left.weekStart) || right.generatedAt.localeCompare(left.generatedAt));
+
+      const items = filtered.slice(0, limit);
+      return {
+        kind: 'ok',
+        data: {
+          items,
+          total: filtered.length,
+        },
+        summary: `共读取 ${items.length} 封每周回顾信。`,
+      };
+    },
+  };
+
+  const dietFavoritesListTool: AgentRegisteredTool = {
+    definition: {
+      name: 'dietFavorites.list',
+      description: '列出饮食常吃收藏项（dietFavorites），支持关键词筛选，自动过滤已软删除项。',
+      parameters: {
+        type: 'object',
+        properties: {
+          search: { type: 'string', description: '可选名称或标签筛选词' },
+          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+        },
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (args.search !== undefined && typeof args.search !== 'string') {
+        return { ok: false, error: 'search 必须是字符串' };
+      }
+      const limit = clampInt(args.limit, 50, 1, 200);
+      if (limit === null) {
+        return { ok: false, error: 'limit 必须是数字' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.search === 'string' && args.search.trim() ? { search: args.search.trim() } : {}),
+          limit,
+        },
+      };
+    },
+    execute: async (args) => {
+      const snapshot = deps.getSnapshot();
+      const search = (args.search as string | undefined)?.toLowerCase();
+      const limit = args.limit as number;
+
+      const filtered = (snapshot.dietFavorites ?? [])
+        .filter((fav) => isNotDeleted(fav))
+        .filter((fav) => {
+          if (!search) return true;
+          return (
+            fav.name.toLowerCase().includes(search)
+            || fav.tags.some((tag) => tag.toLowerCase().includes(search))
+          );
+        })
+        .sort((left, right) => (right.lastUsedAt ?? right.updatedAt).localeCompare(left.lastUsedAt ?? left.updatedAt));
+
+      const items = filtered.slice(0, limit);
+      return {
+        kind: 'ok',
+        data: {
+          items,
+          total: filtered.length,
+        },
+        summary: `共读取 ${items.length} 条常吃饮食收藏。`,
+      };
+    },
+  };
+
+  const settingsGetPublicTool: AgentRegisteredTool = {
+    definition: {
+      name: 'settings.get_public',
+      description: '读取公开的非敏感应用设置白名单投影（严格排除 API 密钥、服务端地址及本机笔记/导出路径）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
+    execute: async () => {
+      const snapshot = deps.getSnapshot();
+      const publicSettings = projectPublicSettings(snapshot.settings);
+
+      return {
+        kind: 'ok',
+        data: {
+          settings: publicSettings,
+        },
+        summary: '已读取公开非敏感应用设置。',
+      };
+    },
+  };
+
+  const focusGetLiveSnapshotTool: AgentRegisteredTool = {
+    definition: {
+      name: 'focus.get_live_snapshot',
+      description: '读取当前实时专注计时器运行态快照（运行状态、模式、剩余秒数、绑定目标等）。',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
+    execute: async () => {
+      if (!deps.getLiveFocusSnapshot) {
+        return {
+          kind: 'ok',
+          data: {
+            available: false,
+            snapshot: null,
+            note: '实时专注运行时当前未连接或不可用',
+          },
+          summary: '实时专注状态不可用。',
+        };
+      }
+      const liveSnapshot = deps.getLiveFocusSnapshot();
+      return {
+        kind: 'ok',
+        data: {
+          available: liveSnapshot !== null && liveSnapshot !== undefined,
+          snapshot: liveSnapshot ?? null,
+        },
+        summary: '已获取实时专注计时器状态快照。',
+      };
+    },
+  };
+
+  const taskOccurrencesListTool: AgentRegisteredTool = {
+    definition: {
+      name: 'taskOccurrences.list',
+      description: '查询周期任务的单日实例覆盖记录（taskOccurrences），支持按任务 ID、日期范围与状态过滤。',
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string', description: '可选父任务 ID' },
+          dateRange: {
+            type: 'object',
+            properties: {
+              start: { type: 'string', description: '起始日期 YYYY-MM-DD' },
+              end: { type: 'string', description: '结束日期 YYYY-MM-DD' },
+            },
+          },
+          status: {
+            type: 'string',
+            enum: ['todo', 'in_progress', 'completed', 'blocked', 'in_review', 'archived', 'skipped'],
+            description: '可选实例状态过滤',
+          },
+          limit: { type: 'number', description: '返回条数上限（1..500，默认 100）' },
+        },
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (args.taskId !== undefined && typeof args.taskId !== 'string') {
+        return { ok: false, error: 'taskId 必须是字符串' };
+      }
+      let normalizedRange: { start: string; end: string } | undefined;
+      if (args.dateRange !== undefined) {
+        if (!isPlainObject(args.dateRange)) {
+          return { ok: false, error: 'dateRange 必须是对象' };
+        }
+        const start = typeof args.dateRange.start === 'string' ? args.dateRange.start.trim() : '';
+        const end = typeof args.dateRange.end === 'string' ? args.dateRange.end.trim() : '';
+        if (!isValidIsoDate(start) || !isValidIsoDate(end) || start > end) {
+          return { ok: false, error: 'dateRange 需要有效的 start/end（YYYY-MM-DD 且 start <= end）' };
+        }
+        normalizedRange = { start, end };
+      }
+      if (
+        args.status !== undefined &&
+        !['todo', 'in_progress', 'completed', 'blocked', 'in_review', 'archived', 'skipped'].includes(String(args.status))
+      ) {
+        return { ok: false, error: 'status 取值不合法' };
+      }
+      const limit = clampInt(args.limit, 100, 1, 500);
+      if (limit === null) {
+        return { ok: false, error: 'limit 必须是数字' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.taskId === 'string' && args.taskId.trim() ? { taskId: args.taskId.trim() } : {}),
+          ...(normalizedRange ? { dateRange: normalizedRange } : {}),
+          ...(args.status !== undefined ? { status: args.status } : {}),
+          limit,
+        },
+      };
+    },
+    execute: async (args) => {
+      const snapshot = deps.getSnapshot();
+      const taskId = args.taskId as string | undefined;
+      const dateRange = args.dateRange as { start: string; end: string } | undefined;
+      const status = args.status as string | undefined;
+      const limit = args.limit as number;
+
+      const getOccDate = (occ: TaskOccurrenceRecord): string =>
+        occ.occurrenceDate ?? (occ as unknown as { date?: string }).date ?? '';
+      const getOccStatus = (occ: TaskOccurrenceRecord): string | null | undefined =>
+        occ.statusOverride !== undefined
+          ? occ.statusOverride
+          : (occ as unknown as { status?: string }).status;
+
+      const filtered = (snapshot.taskOccurrences ?? [])
+        .filter((occ) => isNotDeleted(occ))
+        .filter((occ) => (!taskId || occ.taskId === taskId))
+        .filter((occ) => {
+          if (!dateRange) return true;
+          const occDate = getOccDate(occ);
+          return occDate >= dateRange.start && occDate <= dateRange.end;
+        })
+        .filter((occ) => (!status || getOccStatus(occ) === status))
+        .sort(
+          (left, right) =>
+            getOccDate(right).localeCompare(getOccDate(left))
+            || (right.updatedAt ?? '').localeCompare(left.updatedAt ?? ''),
+        );
+
+      const items = filtered.slice(0, limit);
+      return {
+        kind: 'ok',
+        data: {
+          items,
+          total: filtered.length,
+        },
+        summary: `共查询到 ${items.length} 条周期任务实例覆盖记录。`,
+      };
+    },
+  };
+
+  const isPrivateAuditEntry = (
+    memoryRepo: AgentMemoryRepository,
+    entry: { targetTable: string; targetId: string; beforeJson: string | null; afterJson: string | null },
+  ): boolean => {
+    const rawBlobs = `${entry.beforeJson ?? ''}\n${entry.afterJson ?? ''}`;
+    if (rawBlobs.includes('"local_only"') || rawBlobs.includes('"excluded_from_ai"')) {
+      return true;
+    }
+    if (entry.targetTable === 'memory_items') {
+      const item = memoryRepo.getMemoryItem(entry.targetId);
+      if (item && (item.privacyLevel === 'local_only' || item.privacyLevel === 'excluded_from_ai')) {
+        return true;
+      }
+    }
+    if (entry.targetTable === 'user_profile') {
+      const field = memoryRepo.getProfileField(entry.targetId);
+      if (field && (field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai')) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const memoryAuditListTool: AgentRegisteredTool = {
+    definition: {
+      name: 'memory.audit_list',
+      description: '读取长期记忆与用户画像的变更记录（自动过滤设为仅本地与禁止读取的隐私项）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          targetTable: {
+            type: 'string',
+            enum: ['memory_items', 'user_profile'],
+            description: '可选目标表过滤',
+          },
+          targetId: { type: 'string', description: '可选目标记录 ID 或画像键名' },
+          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+        },
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (
+        args.targetTable !== undefined &&
+        !['memory_items', 'user_profile'].includes(String(args.targetTable))
+      ) {
+        return { ok: false, error: 'targetTable 必须是 memory_items 或 user_profile' };
+      }
+      if (args.targetId !== undefined && typeof args.targetId !== 'string') {
+        return { ok: false, error: 'targetId 必须是字符串' };
+      }
+      const limit = clampInt(args.limit, 50, 1, 200);
+      if (limit === null) {
+        return { ok: false, error: 'limit 必须是数字' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(args.targetTable !== undefined ? { targetTable: args.targetTable } : {}),
+          ...(typeof args.targetId === 'string' && args.targetId.trim() ? { targetId: args.targetId.trim() } : {}),
+          limit,
+        },
+      };
+    },
+    execute: async (args, ctx) => {
+      if (ctx.incognito === true) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '无痕模式下禁止读取记忆变更记录。',
+          recoverable: false,
+        };
+      }
+      if (!deps.memoryRepo) {
+        return {
+          kind: 'ok',
+          data: {
+            available: false,
+            items: [],
+            total: 0,
+          },
+          summary: '记忆仓库不可用，返回空变更记录。',
+        };
+      }
+
+      const memoryRepo = deps.memoryRepo;
+      const limit = args.limit as number;
+      const rawLogs = memoryRepo.listAuditLogs({
+        targetTable: args.targetTable as string | undefined,
+        targetId: args.targetId as string | undefined,
+        limit: Math.min(500, limit * 3),
+      });
+      const visibleLogs = rawLogs
+        .filter((entry) => !isPrivateAuditEntry(memoryRepo, entry))
+        .slice(0, limit);
+
+      return {
+        kind: 'ok',
+        data: {
+          available: true,
+          items: visibleLogs,
+          total: visibleLogs.length,
+        },
+        summary: `共读取 ${visibleLogs.length} 条公开可见的记忆变更记录。`,
+      };
+    },
+  };
+
+  const extractChatMessageText = (msg: NonNullable<DBData['aiChatMessages']>[number]): string => {
+    const parts: string[] = [];
+    if (typeof msg.text === 'string' && msg.text.trim()) {
+      parts.push(msg.text.trim());
+    }
+    if (Array.isArray(msg.blocks)) {
+      for (const block of msg.blocks) {
+        if (block.kind === 'text' && block.text.trim()) {
+          if (!parts.includes(block.text.trim())) {
+            parts.push(block.text.trim());
+          }
+        } else if (block.kind === 'analysis-summary') {
+          const combined = `${block.title} ${block.summary}`.trim();
+          if (combined) parts.push(combined);
+        }
+      }
+    }
+    return parts.join('\n');
+  };
+
+  const chatSearchHistoryTool: AgentRegisteredTool = {
+    definition: {
+      name: 'chat.search_history',
+      description: '检索历史 AI 对话消息记录（自动排除已清空、软删除及标记不纳入上下文的消息）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '可选搜索关键词' },
+          sessionId: { type: 'string', description: '可选限定会话 ID' },
+          limit: { type: 'number', description: '返回条数上限（1..100，默认 20）' },
+        },
+      },
+    },
+    riskTier: 'read',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (args.query !== undefined && typeof args.query !== 'string') {
+        return { ok: false, error: 'query 必须是字符串' };
+      }
+      if (args.sessionId !== undefined && typeof args.sessionId !== 'string') {
+        return { ok: false, error: 'sessionId 必须是字符串' };
+      }
+      const limit = clampInt(args.limit, 20, 1, 100);
+      if (limit === null) {
+        return { ok: false, error: 'limit 必须是数字' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.query === 'string' && args.query.trim() ? { query: args.query.trim() } : {}),
+          ...(typeof args.sessionId === 'string' && args.sessionId.trim()
+            ? { sessionId: args.sessionId.trim() }
+            : {}),
+          limit,
+        },
+      };
+    },
+    execute: async (args, ctx) => {
+      if (ctx.incognito === true) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '无痕模式下禁止检索历史对话记录。',
+          recoverable: false,
+        };
+      }
+
+      const snapshot = deps.getSnapshot();
+      const query = (args.query as string | undefined)?.toLowerCase();
+      const sessionIdFilter = args.sessionId as string | undefined;
+      const limit = args.limit as number;
+
+      const sessionMap = new Map<string, NonNullable<DBData['aiChatSessions']>[number]>();
+      for (const sess of snapshot.aiChatSessions ?? []) {
+        sessionMap.set(sess.id, sess);
+      }
+
+      const matched = (snapshot.aiChatMessages ?? [])
+        .filter((msg) => {
+          if (msg.clearedAt || (msg as { deletedAt?: string | null }).deletedAt) {
+            return false;
+          }
+          if (msg.contextExcluded === true) {
+            return false;
+          }
+          const sess = sessionMap.get(msg.sessionId);
+          if (sess && (sess as { deletedAt?: string | null }).deletedAt) {
+            return false;
+          }
+          if (sessionIdFilter && msg.sessionId !== sessionIdFilter) {
+            return false;
+          }
+          return true;
+        })
+        .map((msg) => {
+          const fullText = extractChatMessageText(msg);
+          return { msg, fullText };
+        })
+        .filter(({ fullText }) => {
+          if (!fullText) return false;
+          if (!query) return true;
+          return fullText.toLowerCase().includes(query);
+        })
+        .sort((left, right) => right.msg.createdAt.localeCompare(left.msg.createdAt));
+
+      const items = matched.slice(0, limit).map(({ msg, fullText }) => ({
+        id: msg.id,
+        sessionId: msg.sessionId,
+        sessionTitle: sessionMap.get(msg.sessionId)?.title ?? '',
+        role: msg.role,
+        createdAt: msg.createdAt,
+        excerpt: fullText.length > 240 ? `${fullText.slice(0, 240)}...` : fullText,
+      }));
+
+      return {
+        kind: 'ok',
+        data: {
+          items,
+          total: matched.length,
+        },
+        summary: `共检索到 ${items.length} 条历史对话消息。`,
+      };
+    },
+  };
+
   return [
     recordsQueryTool,
     recordsSearchFulltextTool,
@@ -1787,5 +2389,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     memorySearchTool,
     profileGetTool,
     webSearchTool,
+    reflectionLettersListTool,
+    dietFavoritesListTool,
+    settingsGetPublicTool,
+    focusGetLiveSnapshotTool,
+    taskOccurrencesListTool,
+    memoryAuditListTool,
+    chatSearchHistoryTool,
   ];
 };

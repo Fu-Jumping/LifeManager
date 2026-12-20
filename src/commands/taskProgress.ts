@@ -7,6 +7,7 @@ import {
   applyManualProjectStatus,
   getProjectStatus,
   isProjectTask,
+  resolveProjectStartDate,
   syncProjectTask,
 } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
@@ -81,6 +82,7 @@ type TaskProgressSnapshot = {
 const getTaskProgressSnapshot = (
   task: Task,
   date: string,
+  dayStartHour = 0,
 ): TaskProgressSnapshot | null => {
   const config = task.progressConfig;
   if (!config) {
@@ -96,7 +98,7 @@ const getTaskProgressSnapshot = (
       : Math.round(task.timeSpent || 0)
     : Math.round(config.currentCount || 0);
   const currentBase = isDayProgress
-    ? clampDaysCount(Math.max(0, rawCurrentBase), task.startDate, date)
+    ? clampDaysCount(Math.max(0, rawCurrentBase), resolveProjectStartDate(task, dayStartHour), date)
     : Math.max(0, rawCurrentBase);
 
   return {
@@ -133,6 +135,7 @@ const buildNextTaskForProgress = (
   totalBase: number,
   date: string,
   nowIso: string,
+  dayStartHour = 0,
 ): { task: Task; reopened: boolean } => {
   const config = task.progressConfig!;
   const isTime = config.type === 'time';
@@ -145,7 +148,7 @@ const buildNextTaskForProgress = (
     : { ...task, progressConfig: { ...config, currentCount: nextBase }, updatedAt: nowIso };
 
   if (isProjectTask(nextTask)) {
-    const syncResult = syncProjectTask(nextTask, date);
+    const syncResult = syncProjectTask(nextTask, date, dayStartHour);
     return {
       task: { ...syncResult.task, updatedAt: nowIso },
       reopened: syncResult.reopened,
@@ -173,23 +176,34 @@ export const createTaskProgressCommands = (
   const progressRepo = deps.progressRepo ?? progressRepository;
   const appRepo = deps.appRepo;
 
-  const resolveEffectiveDate = async (explicitDate: string | undefined, nowIso: string): Promise<string> => {
-    if (explicitDate) return explicitDate;
-    let dayStartHour = 0;
+  const readDayStartHour = async (): Promise<number> => {
     if (appRepo && typeof appRepo.readSnapshot === 'function') {
       const snapshot = await appRepo.readSnapshot().catch(() => undefined);
-      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
-    } else {
-      const { appRepository } = await import('../repositories/appRepository');
-      const snapshot = await appRepository.readSnapshot().catch(() => undefined);
-      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+      return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
     }
-    return formatLogicalDate(nowIso, dayStartHour);
+    const { appRepository } = await import('../repositories/appRepository');
+    const snapshot = await appRepository.readSnapshot().catch(() => undefined);
+    return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+  };
+
+  const resolveEffectiveContext = async (
+    explicitDate: string | undefined,
+    nowIso: string,
+  ): Promise<{ date: string; dayStartHour: number }> => {
+    if (explicitDate) {
+      const dayStartHour = appRepo ? await readDayStartHour() : 0;
+      return { date: explicitDate, dayStartHour };
+    }
+    const dayStartHour = await readDayStartHour();
+    return {
+      date: formatLogicalDate(nowIso, dayStartHour),
+      dayStartHour,
+    };
   };
 
   return {
     applyTaskProgress: async (input, nowIso = new Date().toISOString()) => {
-      const effectiveDate = await resolveEffectiveDate(input.date, nowIso);
+      const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
       const [tasks, progressRecords] = await Promise.all([
         taskRepo.readAll(),
         progressRepo.readAll(),
@@ -206,7 +220,7 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const snapshot = getTaskProgressSnapshot(task, effectiveDate);
+      const snapshot = getTaskProgressSnapshot(task, effectiveDate, dayStartHour);
       if (!snapshot) {
         return {
           changed: false,
@@ -223,7 +237,7 @@ export const createTaskProgressCommands = (
           ? nextValueBase
           : snapshot.currentBase + nextValueBase;
       const nextBase = snapshot.isDayProgress
-        ? clampDaysCount(Math.max(0, rawNextBase), task.startDate, effectiveDate)
+        ? clampDaysCount(Math.max(0, rawNextBase), resolveProjectStartDate(task, dayStartHour), effectiveDate)
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
       const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase
@@ -245,6 +259,7 @@ export const createTaskProgressCommands = (
         snapshot.totalBase,
         effectiveDate,
         nowIso,
+        dayStartHour,
       );
       const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
       await taskRepo.writeAll(nextTasks);
@@ -282,7 +297,7 @@ export const createTaskProgressCommands = (
       };
     },
     setProjectTaskStatus: async (input, nowIso = new Date().toISOString()) => {
-      const effectiveDate = await resolveEffectiveDate(input.date, nowIso);
+      const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
       const tasks = await taskRepo.readAll();
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
@@ -303,6 +318,7 @@ export const createTaskProgressCommands = (
             updatedAt: task.updatedAt,
           },
           effectiveDate,
+          dayStartHour,
         );
 
         if (

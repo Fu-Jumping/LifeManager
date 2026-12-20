@@ -44,6 +44,28 @@ const flattenLeafPaths = (nodes: FileNode[]): string[] => {
   });
 };
 
+const updateNodeMtime = (nodes: FileNode[], targetPath: string, mtimeMs: number): FileNode[] => {
+  let changed = false;
+  const nextNodes = nodes.map((node) => {
+    if (isSamePath(node.key, targetPath)) {
+      if (node.mtimeMs === mtimeMs) {
+        return node;
+      }
+      changed = true;
+      return { ...node, mtimeMs };
+    }
+    if (node.children?.length) {
+      const nextChildren = updateNodeMtime(node.children, targetPath, mtimeMs);
+      if (nextChildren !== node.children) {
+        changed = true;
+        return { ...node, children: nextChildren };
+      }
+    }
+    return node;
+  });
+  return changed ? nextNodes : nodes;
+};
+
 export const useFileSystem = () => {
   const api = useMemo(() => getNotesAPI(), []);
 
@@ -186,6 +208,18 @@ export const useFileSystem = () => {
               message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
               return false;
             }
+
+            const reportedMtime = (res as { mtimeMs?: unknown }).mtimeMs;
+            const savedMtimeMs = typeof reportedMtime === 'number' && Number.isFinite(reportedMtime)
+              ? reportedMtime
+              : Date.now();
+            setFileTree((prev) => {
+              const next = updateNodeMtime(prev, nextSave.path, savedMtimeMs);
+              if (next !== prev) {
+                fileTreeRef.current = next;
+              }
+              return next;
+            });
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);

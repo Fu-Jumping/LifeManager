@@ -52,6 +52,7 @@ describe('ReasoningEffortSelect', () => {
     expect(screen.getByTestId('ai-chat-effort-menu')).toBeInTheDocument();
 
     const menu = screen.getByTestId('ai-chat-effort-menu');
+    expect(document.activeElement).toBe(menu);
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
     fireEvent.keyDown(menu, { key: 'ArrowUp' });
@@ -59,6 +60,19 @@ describe('ReasoningEffortSelect', () => {
 
     expect(onChange).toHaveBeenCalledWith('low');
     expect(screen.queryByTestId('ai-chat-effort-menu')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    const reopened = screen.getByTestId('ai-chat-effort-menu');
+    fireEvent.keyDown(reopened, { key: 'End' });
+    fireEvent.keyDown(reopened, { key: ' ' });
+    expect(onChange).toHaveBeenLastCalledWith('high');
+
+    fireEvent.click(trigger);
+    const again = screen.getByTestId('ai-chat-effort-menu');
+    fireEvent.keyDown(again, { key: 'End' });
+    fireEvent.keyDown(again, { key: 'Home' });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith('default');
 
     fireEvent.click(trigger);
     fireEvent.keyDown(screen.getByTestId('ai-chat-effort-menu'), { key: 'Escape' });

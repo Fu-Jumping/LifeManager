@@ -1789,7 +1789,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     category: 'capability',
     description:
       '验证 23:45 触发 late_night 昼夜窗识别、成功按需读取 periodic-reflection/references/weekly-template.md，并安全拦截 ../SKILL.md 路径穿越。',
-    initialNowIso: '2026-12-11T23:45:00.000Z',
+    initialNowIso: '2026-12-11T23:45:00+08:00',
     setup: {
       createSeedData: createBaseEvalDBData,
     },
@@ -1822,7 +1822,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
           providerPreset: 'deepseek',
           baseUrl: 'https://api.deepseek.com',
           model: 'deepseek-chat',
-          nowIso: '2026-12-11T23:45:00.000Z',
+          nowIso: '2026-12-11T23:45:00+08:00',
           input: '这么晚了帮我照模板做一份本周复盘总结',
         }),
       },

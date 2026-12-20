@@ -61,8 +61,6 @@
   );
 }
 
-.focus-fullscreen-scene__shade { display: none; }
-
 /* 舞台：原型 9642-9648（padding 28/32/96、gap 26、max 720） */
 .focus-fullscreen-scene__stage {
   position: relative;
@@ -110,10 +108,20 @@
 .focus-fullscreen-scene.is-dark-surface progress.focus-progress-ring {
   --track-color: rgba(255, 255, 255, 0.2);
 }
+.focus-fullscreen-scene[data-focus-phase="shortBreak"] progress.focus-progress-ring,
+.focus-fullscreen-scene[data-focus-phase="longBreak"] progress.focus-progress-ring {
+  --fill-color: var(--lm-paper-warn);
+}
 
 /* 原型 9653-9655：沉浸数字放大 */
 .focus-fullscreen-scene .focus-digits {
   font-size: clamp(58px, 8vmin, 82px);
+}
+.focus-fullscreen-scene .focus-digits[data-size="compact"] {
+  font-size: clamp(46px, 6.2vmin, 66px);
+}
+.focus-fullscreen-scene .focus-digits[data-size="large"] {
+  font-size: clamp(68px, 9.4vmin, 98px);
 }
 .focus-fullscreen-scene.is-dark-surface .focus-digits {
   color: var(--lm-ds-grey-1);
@@ -175,6 +183,16 @@
 .focus-fullscreen-scene.is-dark-surface .focus-dock__btn:hover .i {
   color: var(--lm-ds-grey-1);
 }
+.focus-fullscreen-scene.is-dark-surface .focus-dock__btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-dock__btn.is-active .i {
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-dock__mute[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--lm-paper-warn) 84%, var(--lm-ds-grey-1));
+}
 
 /* 沉浸 hint：原型 9670-9678（20/24 定位、32px 高、磨砂） */
 .focus-fullscreen-scene .focus-immersive-hint {
@@ -221,6 +239,37 @@
   background: rgba(255, 255, 255, 0.07);
   border-color: rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.86);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip.is-active {
+  background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-step-btn {
+  color: rgba(255, 255, 255, 0.78);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-step-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--lm-ds-grey-1);
+}
+.focus-fullscreen-scene.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-stepper output {
+  color: var(--lm-ds-grey-1);
+}
+
+.focus-fullscreen-scene button:focus-visible,
+.focus-fullscreen-scene [role="button"]:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+.focus-fullscreen-scene.is-dark-surface button:focus-visible,
+.focus-fullscreen-scene.is-dark-surface [role="button"]:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: 2px;
 }
 
 /* 进入/退出过渡（沿用原 320ms/280ms 合同） */

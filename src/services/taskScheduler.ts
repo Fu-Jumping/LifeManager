@@ -1,7 +1,8 @@
-import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB } from './db';
 import { saveTasks } from '../commands/tasks';
+import { matchesRecurringTaskOnDate } from './recurringTasks';
+import { normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
 import type { Task } from '../types';
 
 export const checkRecurringTasks = async () => {
@@ -10,11 +11,15 @@ export const checkRecurringTasks = async () => {
         if (!dbData) return;
 
         const tasks = dbData.tasks ?? [];
-        const recurringTasks = tasks.filter((t) => t.dateMode === 'recurring' && t.recurringRule);
+        const recurringTasks = tasks.filter(
+            (t) => !t.deletedAt && !t.archived && t.dateMode === 'recurring' && t.recurringRule,
+        );
 
         if (recurringTasks.length === 0) return;
 
-        const today = dayjs();
+        const dayStartHour = normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour);
+        const startOfWeek: 0 | 1 = dbData.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+        const today = resolveLogicalDate(undefined, dayStartHour);
         const targets = [today, today.add(1, 'day')];
 
         const newTasks: Task[] = [];
@@ -25,13 +30,13 @@ export const checkRecurringTasks = async () => {
             for (const target of targets) {
                 const targetStr = target.format('YYYY-MM-DD');
 
-                const exists = tasks.find((t) => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
+                const exists = tasks.find((t) => !t.deletedAt && t.parentTaskId === ruleTask.id && t.startDate === targetStr);
                 if (exists) continue;
 
                 const alreadyInBatch = newTasks.find((t) => t.parentTaskId === ruleTask.id && t.startDate === targetStr);
                 if (alreadyInBatch) continue;
 
-                if (isMatch(ruleTask, target)) {
+                if (matchesRecurringTaskOnDate(ruleTask, targetStr, { startOfWeek })) {
                     const newTask: Task = {
                         ...ruleTask,
                         id: uuidv4(),
@@ -58,52 +63,4 @@ export const checkRecurringTasks = async () => {
     } catch (e) {
         console.error('checkRecurringTasks failed', e);
     }
-};
-
-const isMatch = (task: Task, date: dayjs.Dayjs): boolean => {
-    const { recurringRule, startDate } = task;
-    if (!recurringRule || !startDate) return false;
-    
-    const start = dayjs(startDate);
-    if (date.isBefore(start, 'day')) return false;
-    
-    if (recurringRule.until && date.isAfter(dayjs(recurringRule.until), 'day')) {
-        return false;
-    }
-    
-    if (recurringRule.frequency === 'daily') {
-        const diffDays = date.diff(start, 'day');
-        return diffDays % recurringRule.interval === 0;
-    }
-    
-    if (recurringRule.frequency === 'weekly') {
-        const diffWeeks = date.diff(start, 'week');
-        if (diffWeeks % recurringRule.interval !== 0) return false;
-        
-        // If byDay is specified, check day of week (0-6, Sunday is 0)
-        // Dayjs day() returns 0-6.
-        if (recurringRule.byDay && recurringRule.byDay.length > 0) {
-            return recurringRule.byDay.includes(date.day());
-        }
-        // If no byDay, match the same day of week as start date
-        return date.day() === start.day();
-    }
-    
-    if (recurringRule.frequency === 'monthly') {
-        const diffMonths = date.diff(start, 'month');
-        if (diffMonths % recurringRule.interval !== 0) return false;
-        
-        // Match day of month
-        return date.date() === start.date();
-    }
-    
-    if (recurringRule.frequency === 'yearly') {
-        const diffYears = date.diff(start, 'year');
-        if (diffYears % recurringRule.interval !== 0) return false;
-        
-        // Match month and date
-        return date.month() === start.month() && date.date() === start.date();
-    }
-    
-    return false;
 };

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { resolveAIAssistantQuery } from './aiAssistantQuery';
+import { resolveAIAssistantQuery, resolveQueryDate } from './aiAssistantQuery';
 import type { DBData } from '../types';
 
 const ACTIVE_DATE = '2026-05-24';
@@ -1697,5 +1697,44 @@ describe('2026-11-18 观察项跟进：打卡问句直答与截止查询直答',
 
       expect(result, text).toBeNull();
     }
+  });
+
+  it('AI-12：开课前返回空课表、忽略 10-20 分钟、兼容周日 0/7、优先四位年', () => {
+    const base = createSnapshot();
+    const semester = {
+      id: 'sem-1',
+      name: '秋季学期',
+      startDate: '2026-09-07',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: iso('2026-08-01'),
+      updatedAt: iso('2026-08-01'),
+    };
+    const sundayCourse = {
+      id: 'c-sun',
+      semesterId: 'sem-1',
+      name: '周日实验课',
+      schedule: [{ dayOfWeek: 0, startTime: '09:00', endTime: '11:00', startWeek: 1, endWeek: 16, weekType: 'all' as const }],
+      createdAt: iso('2026-08-01'),
+      updatedAt: iso('2026-08-01'),
+    };
+    const beforeStart = resolveAIAssistantQuery({
+      text: '今天有什么课',
+      snapshot: { ...base, semesters: [semester], courses: [sundayCourse] },
+      activeDate: '2026-09-06',
+    });
+    expect(beforeStart?.answer).toContain('没有课程');
+
+    const sundayRes = resolveAIAssistantQuery({
+      text: '2026-09-13有什么课',
+      snapshot: { ...base, semesters: [semester], courses: [sundayCourse] },
+      activeDate: '2026-09-13',
+    });
+    expect(sundayRes?.answer).toContain('周日实验课');
+
+    expect(resolveQueryDate('专注10-20分钟', '2026-05-24')).toBe('2026-05-24');
+    expect(resolveQueryDate('2024年3月10日做了什么', '2026-05-24')).toBe('2024-03-10');
+    expect(resolveQueryDate('2月30日睡得怎么样', '2026-05-24')).toBe('2026-05-24');
+    expect(resolveQueryDate('01-02有什么事', '2026-12-31')).toBe('2027-01-02');
   });
 });

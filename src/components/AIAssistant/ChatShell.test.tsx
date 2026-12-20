@@ -84,20 +84,54 @@ describe('ChatShell', () => {
     expect(screen.getByText('Persistent Message')).toBeInTheDocument();
   });
 
-  it('never renders a floating back-to-bottom button', () => {
-    render(
+  it('shows floating back-to-bottom pill only when scrolled up and resets nearBottom on session switch or new user message', () => {
+    const { rerender } = render(
       <ChatShell
         header={<div>Header</div>}
         stream={<div>Stream</div>}
         inspector={<div>Inspector</div>}
         composer={<div>Composer</div>}
         inspectorOpen
+        sessionKey="session-1"
+        latestUserMessageId="u-1"
         scrollSignal="1:busy:1"
       />,
     );
 
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
     expect(document.querySelector('.aiwb-jump')).toBeNull();
+
+    const stream = screen.getByTestId('ai-chat-stream');
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 100 });
+
+    fireEvent.scroll(stream);
+    const backBtn = screen.getByRole('button', { name: '回到底部' });
+    expect(backBtn).toBeInTheDocument();
+
+    fireEvent.click(backBtn);
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+    expect(stream.scrollTop).toBe(1200);
+
+    // 再次上滑后切换会话，浮标自动隐藏并重置贴底
+    stream.scrollTop = 50;
+    fireEvent.scroll(stream);
+    expect(screen.getByRole('button', { name: '回到底部' })).toBeInTheDocument();
+
+    rerender(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+        sessionKey="session-2"
+        latestUserMessageId="u-2"
+        scrollSignal="1:idle:0"
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
   });
 
   it('renders three-pane sidebar/notices slots and triggers double-click maximize only on empty topbar space', () => {
@@ -321,15 +355,18 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     fireEvent.click(sendButton);
     expect(onSend).toHaveBeenCalledTimes(1);
 
-    // 布局合同：主栏最小宽度 + 双侧栏窄窗收口 + 控件行换行，三者共同防止发送钮被右栏挤挡。
+    // 布局合同：主栏最小宽度 + 容器查询 + 双侧栏窄窗收口 + 控件行换行，共同防止发送钮被右栏挤挡且抽屉不被 28vw 误伤。
     expect(aiAssistantCss).toMatch(
-      /\.aiwb-workspace__main\s*\{[^}]*min-width:\s*min\(340px,\s*40vw\)/s,
+      /\.aiwb-workspace__main\s*\{[^}]*min-width:\s*min\(340px,\s*40vw\)[^}]*container-type:\s*inline-size/s,
+    );
+    expect(aiAssistantCss).toMatch(
+      /@container\s*\(max-width:\s*560px\)[\s\S]*\.aiwb-startup__cards\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
     expect(aiAssistantCss).toMatch(
       /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*wrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /@media \(max-width: 1080px\)[\s\S]*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-panel__inner\s*\{[^}]*max-width:\s*min\(320px,\s*28vw\)/,
+      /@media \(max-width: 1080px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*max-width:\s*min\(320px,\s*28vw\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 

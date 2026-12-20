@@ -130,4 +130,36 @@ describe('validateAIAssistantCandidateForConfirm', () => {
       reason: '缺少可写入的变更',
     });
   });
+
+  it('AI-14：拦截 0 分钟同刻睡眠及越界习惯 days', () => {
+    expect(validateAIAssistantCandidateForConfirm('sleep', {
+      bedtime: '23:30',
+      wakeTime: '23:30',
+    })).toEqual({
+      ok: false,
+      reason: '入睡和起床时间不能相同',
+    });
+
+    expect(validateAIAssistantCandidateForConfirm('habit', {
+      title: '越界习惯',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'weekly', days: [7] },
+    })).toEqual({
+      ok: false,
+      reason: '缺少重复频率',
+    });
+
+    expect(validateAIAssistantCandidateForConfirm('habit', {
+      title: '越界月习惯',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'monthly', days: [0] },
+    })).toEqual({
+      ok: false,
+      reason: '缺少重复频率',
+    });
+  });
 });

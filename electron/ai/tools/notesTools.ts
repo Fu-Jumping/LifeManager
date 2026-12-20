@@ -1,12 +1,23 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import {
+  assertValidMoveTarget,
+  cleanupNotesMetaOnDelete,
   isMarkdownFileName,
+  migrateNotesMetaOnPathChange,
+  NOTES_META_DIR,
+  readNotesMetaFromRoot,
+  resolveAndValidateTargetPath,
   resolvePathInRoot as defaultResolvePathInRoot,
   searchNotes,
-} from '../../notes';
+  writeNotesMetaToRoot,
+  type NoteMetaEntry,
+  type NotesLibraryMeta,
+} from '../../shared/notesFsCore';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { atomicWriteFileSafe } from '../../external/atomicFile';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
 import type {
   AgentRegisteredTool,
@@ -20,6 +31,7 @@ export interface NotesToolsDeps {
   ftsRepo?: FtsIndexRepository | null;
   now?: () => string;
   resolvePathInRoot?: (inputPath: string, rootPath: string) => string;
+  trashItem?: (absPath: string) => Promise<void>;
 }
 
 export interface NotesTreeNode {
@@ -83,6 +95,9 @@ const isToolCallApproved = (
   ctx: AgentToolContext,
   idempotencyKey: string,
 ): boolean => {
+  if (ctx.bypassHitlWithSnapshot === true) {
+    return true;
+  }
   const toolCallId = ctx.currentToolCallId ?? '';
   if (toolCallId.length > 0 && ctx.approvedToolCallIds?.has(toolCallId)) {
     return true;
@@ -1127,11 +1142,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
-      await fs.writeFile(resolved.resolvedPath, nextResult.nextContent, 'utf8');
+      await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
       deps.ftsRepo?.upsertNoteIndex({
         notePath: resolved.relativePath,
         title: deriveNoteTitle(resolved.relativePath),
         content: nextResult.nextContent,
+        tags: existingTags,
       });
 
       const nextHash = computeSha256(nextResult.nextContent);
@@ -1331,11 +1349,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
-      await fs.writeFile(resolved.resolvedPath, nextContent, 'utf8');
+      await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
       deps.ftsRepo?.upsertNoteIndex({
         notePath: resolved.relativePath,
         title: deriveNoteTitle(resolved.relativePath),
         content: nextContent,
+        tags: existingTags,
       });
 
       const nextHash = computeSha256(nextContent);
@@ -1352,6 +1373,769 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     },
   };
 
+  interface CollectedMarkdownFile {
+    relativePath: string;
+    content: string;
+    contentHash: string;
+  }
+
+  const collectMarkdownFilesRecursive = async (
+    targetAbs: string,
+    rootAbs: string,
+    realRoot: string,
+  ): Promise<CollectedMarkdownFile[]> => {
+    const stat = await fs.stat(targetAbs);
+    if (stat.isFile()) {
+      const rel = toPosixRelativePath(path.relative(rootAbs, targetAbs));
+      if (!isMarkdownFileName(targetAbs)) {
+        return [];
+      }
+      const content = await fs.readFile(targetAbs, 'utf8');
+      return [{ relativePath: rel, content, contentHash: computeSha256(content) }];
+    }
+    if (!stat.isDirectory()) {
+      return [];
+    }
+
+    const collected: CollectedMarkdownFile[] = [];
+    const entries = await fs.readdir(targetAbs, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
+      const childAbs = path.join(targetAbs, entry.name);
+      if (!(await isSafeSubpathWithinRoot(childAbs, realRoot))) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        collected.push(...(await collectMarkdownFilesRecursive(childAbs, rootAbs, realRoot)));
+      } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
+        const rel = toPosixRelativePath(path.relative(rootAbs, childAbs));
+        const content = await fs.readFile(childAbs, 'utf8');
+        collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
+      }
+    }
+    return collected;
+  };
+
+  const toPosixMetaDocs = (meta: NotesLibraryMeta): Record<string, NoteMetaEntry> => {
+    const docs: Record<string, NoteMetaEntry> = {};
+    for (const [key, entry] of Object.entries(meta.docs)) {
+      docs[toPosixRelativePath(key)] = {
+        tags: [...entry.tags],
+        ...(entry.starred ? { starred: true } : {}),
+      };
+    }
+    return docs;
+  };
+
+  const readMetaEntryForPosixPath = (
+    meta: NotesLibraryMeta,
+    posixRelPath: string,
+  ): { tags: string[]; starred: boolean } => {
+    for (const [key, entry] of Object.entries(meta.docs)) {
+      if (toPosixRelativePath(key) === posixRelPath) {
+        return { tags: [...entry.tags], starred: entry.starred === true };
+      }
+    }
+    return { tags: [], starred: false };
+  };
+
+  const normalizeTargetSegmentValidation = (
+    rawInputPath: string,
+    rootPath: string,
+  ): { ok: true } | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> } => {
+    try {
+      resolveAndValidateTargetPath(rawInputPath, rootPath);
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '目标路径格式不合法';
+      return { ok: false, outcome: pathDenied(msg) };
+    }
+  };
+
+  const metaGetTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.meta_get',
+      description: '读取笔记库元数据（标签 tags 与星标 starred）；传入 relativePath 查单篇，不传则返回全部笔记元数据。',
+      parameters: {
+        type: 'object',
+        properties: {
+          relativePath: {
+            type: 'string',
+            description: '可选目标笔记相对路径（.md）',
+          },
+        },
+      },
+    },
+    riskTier: 'tier_a',
+    readOnly: true,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (args.relativePath !== undefined && typeof args.relativePath !== 'string') {
+        return { ok: false, error: 'relativePath 必须是字符串' };
+      }
+      const trimmed = typeof args.relativePath === 'string' ? args.relativePath.trim() : '';
+      return {
+        ok: true,
+        normalized: trimmed.length > 0 ? { relativePath: trimmed } : {},
+      };
+    },
+    execute: async (args) => {
+      if (typeof args.relativePath === 'string') {
+        const resolved = await resolveSafeNotesTarget(deps, args.relativePath, {
+          requireMarkdown: true,
+        });
+        if (!resolved.ok) {
+          return resolved.outcome;
+        }
+        try {
+          const stat = await fs.stat(resolved.resolvedPath);
+          if (!stat.isFile()) {
+            return pathDenied(`目标路径不是普通文件：${resolved.relativePath}`);
+          }
+        } catch {
+          return {
+            kind: 'blocked',
+            code: 'not_found',
+            message: `未找到笔记文件：${resolved.relativePath}`,
+            recoverable: true,
+          };
+        }
+        const meta = await readNotesMetaFromRoot(resolved.rootPath);
+        const entry = readMetaEntryForPosixPath(meta, resolved.relativePath);
+        return {
+          kind: 'ok',
+          data: {
+            relativePath: resolved.relativePath,
+            tags: entry.tags,
+            starred: entry.starred,
+          },
+          summary: `已读取笔记「${resolved.relativePath}」元数据（${entry.tags.length} 个标签）。`,
+        };
+      }
+
+      const rootPath = path.resolve(await deps.getNotesRoot());
+      const meta = await readNotesMetaFromRoot(rootPath);
+      const docs = toPosixMetaDocs(meta);
+      return {
+        kind: 'ok',
+        data: { docs },
+        summary: `已读取笔记库元数据，共 ${Object.keys(docs).length} 篇含标签或星标笔记。`,
+      };
+    },
+  };
+
+  const metaSetTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.meta_set',
+      description: '设置指定 .md 笔记的标签（tags）与星标（starred）元数据，并同步更新全文索引标签。',
+      parameters: {
+        type: 'object',
+        required: ['relativePath'],
+        properties: {
+          relativePath: { type: 'string', description: '笔记相对路径（.md）' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选完整标签列表（最多 20 个）',
+          },
+          starred: { type: 'boolean', description: '可选是否星标收藏' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (typeof args.relativePath !== 'string' || args.relativePath.trim().length === 0) {
+        return { ok: false, error: 'relativePath 必须是非空字符串' };
+      }
+      if (args.tags === undefined && args.starred === undefined) {
+        return { ok: false, error: 'tags 与 starred 至少提供一项' };
+      }
+      let normalizedTags: string[] | undefined;
+      if (args.tags !== undefined) {
+        if (!Array.isArray(args.tags) || !args.tags.every((item) => typeof item === 'string')) {
+          return { ok: false, error: 'tags 必须是字符串数组' };
+        }
+        const seen = new Set<string>();
+        normalizedTags = [];
+        for (const raw of args.tags) {
+          const trimmed = raw.trim();
+          if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            normalizedTags.push(trimmed);
+          }
+          if (normalizedTags.length >= 20) break;
+        }
+      }
+      if (args.starred !== undefined && typeof args.starred !== 'boolean') {
+        return { ok: false, error: 'starred 必须是布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          relativePath: args.relativePath.trim(),
+          ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
+          ...(typeof args.starred === 'boolean' ? { starred: args.starred } : {}),
+        },
+      };
+    },
+    execute: async (args, ctx) => {
+      const resolved = await resolveSafeNotesTarget(deps, args.relativePath as string, {
+        requireMarkdown: true,
+      });
+      if (!resolved.ok) {
+        return resolved.outcome;
+      }
+
+      let existingContent: string;
+      try {
+        const stat = await fs.stat(resolved.resolvedPath);
+        if (!stat.isFile()) {
+          return pathDenied(`目标路径不是普通文件：${resolved.relativePath}`);
+        }
+        existingContent = await fs.readFile(resolved.resolvedPath, 'utf8');
+      } catch {
+        return {
+          kind: 'blocked',
+          code: 'not_found',
+          message: `未找到笔记文件：${resolved.relativePath}`,
+          recoverable: true,
+        };
+      }
+
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      const previousMeta = readMetaEntryForPosixPath(currentMeta, resolved.relativePath);
+      const nextTags = Array.isArray(args.tags) ? (args.tags as string[]) : previousMeta.tags;
+      const nextStarred = typeof args.starred === 'boolean' ? args.starred : previousMeta.starred;
+
+      if (nextTags.some((tag) => containsSensitiveCredential(tag).matched)) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '标签中检测到疑似敏感凭证内容，出于安全红线禁止写入。',
+          recoverable: false,
+        };
+      }
+
+      const toolCallId = ctx.currentToolCallId ?? '';
+      const idempotencyKey = buildIdempotencyKey(
+        ctx.runId,
+        'notes.meta_set',
+        toolCallId,
+        resolved.relativePath,
+      );
+
+      if (!isToolCallApproved(ctx, idempotencyKey)) {
+        return {
+          kind: 'needs_approval',
+          draft: {
+            toolCallId,
+            toolName: 'notes.meta_set',
+            riskTier: 'tier_b',
+            label: `更新笔记标签/星标 ${resolved.relativePath}`,
+            summary: `更新「${resolved.relativePath}」的标签（${nextTags.length} 个）与星标状态（${nextStarred ? '星标' : '取消星标'}）`,
+            args: {
+              relativePath: resolved.relativePath,
+              tags: nextTags,
+              starred: nextStarred,
+            },
+            expectedVersions: [
+              {
+                collection: 'notes',
+                entityId: resolved.relativePath,
+                notePath: resolved.relativePath,
+                expectedContentHash: computeSha256(existingContent),
+              },
+            ],
+            idempotencyKey,
+          },
+        };
+      }
+
+      const nextDocs = toPosixMetaDocs(currentMeta);
+      if (nextTags.length === 0 && !nextStarred) {
+        delete nextDocs[resolved.relativePath];
+      } else {
+        nextDocs[resolved.relativePath] = {
+          tags: nextTags,
+          ...(nextStarred ? { starred: true } : {}),
+        };
+      }
+      await writeNotesMetaToRoot(resolved.rootPath, { version: 1, docs: nextDocs });
+
+      deps.ftsRepo?.upsertNoteIndex({
+        notePath: resolved.relativePath,
+        title: deriveNoteTitle(resolved.relativePath),
+        content: existingContent,
+        tags: nextTags,
+      });
+
+      return {
+        kind: 'ok',
+        data: {
+          relativePath: resolved.relativePath,
+          tags: nextTags,
+          starred: nextStarred,
+          previousMeta,
+        },
+        summary: `已更新笔记「${resolved.relativePath}」的标签与星标元数据。`,
+        mutatedCollections: ['notes'],
+      };
+    },
+  };
+
+  const createDirTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.create_dir',
+      description: '在笔记库中安全创建新文件夹（支持多级目录）。',
+      parameters: {
+        type: 'object',
+        required: ['relativePath'],
+        properties: {
+          relativePath: { type: 'string', description: '新建目录的相对路径' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (typeof args.relativePath !== 'string' || args.relativePath.trim().length === 0) {
+        return { ok: false, error: 'relativePath 必须是非空字符串' };
+      }
+      return {
+        ok: true,
+        normalized: { relativePath: args.relativePath.trim() },
+      };
+    },
+    execute: async (args, ctx) => {
+      const resolved = await resolveSafeNotesTarget(deps, args.relativePath as string, {
+        requireMarkdown: false,
+      });
+      if (!resolved.ok) {
+        return resolved.outcome;
+      }
+      const segmentCheck = normalizeTargetSegmentValidation(
+        args.relativePath as string,
+        resolved.rootPath,
+      );
+      if (!segmentCheck.ok) {
+        return segmentCheck.outcome;
+      }
+      if (await pathExists(resolved.resolvedPath)) {
+        return {
+          kind: 'blocked',
+          code: 'version_conflict',
+          message: `目录或文件「${resolved.relativePath}」已存在`,
+          recoverable: true,
+        };
+      }
+
+      const toolCallId = ctx.currentToolCallId ?? '';
+      const idempotencyKey = buildIdempotencyKey(
+        ctx.runId,
+        'notes.create_dir',
+        toolCallId,
+        resolved.relativePath,
+      );
+      if (!isToolCallApproved(ctx, idempotencyKey)) {
+        return {
+          kind: 'needs_approval',
+          draft: {
+            toolCallId,
+            toolName: 'notes.create_dir',
+            riskTier: 'tier_b',
+            label: `创建目录 ${resolved.relativePath}`,
+            summary: `在笔记库新建文件夹「${resolved.relativePath}」`,
+            args: { relativePath: resolved.relativePath },
+            expectedVersions: [],
+            idempotencyKey,
+          },
+        };
+      }
+
+      await fs.mkdir(resolved.rootPath, { recursive: true });
+      const deepestAncestor = await resolveDeepestExistingAncestor(resolved.resolvedPath);
+      const realRoot = await fs.realpath(resolved.rootPath);
+      if (deepestAncestor && !(await isSafeSubpathWithinRoot(deepestAncestor, realRoot))) {
+        return pathDenied('目标父目录经过符号链接越界，已拒绝创建');
+      }
+      await fs.mkdir(resolved.resolvedPath, { recursive: true });
+
+      return {
+        kind: 'ok',
+        data: {
+          relativePath: resolved.relativePath,
+          type: 'directory',
+        },
+        summary: `已创建笔记目录「${resolved.relativePath}」。`,
+        mutatedCollections: ['notes'],
+      };
+    },
+  };
+
+  const executePathTransition = async (
+    toolName: 'notes.rename' | 'notes.move',
+    sourceInput: string,
+    targetInput: string,
+    ctx: AgentToolContext,
+  ): Promise<AgentToolExecutionOutcome> => {
+    const sourceResolved = await resolveSafeNotesTarget(deps, sourceInput, {
+      requireMarkdown: false,
+    });
+    if (!sourceResolved.ok) {
+      return sourceResolved.outcome;
+    }
+    const targetResolved = await resolveSafeNotesTarget(deps, targetInput, {
+      requireMarkdown: false,
+    });
+    if (!targetResolved.ok) {
+      return targetResolved.outcome;
+    }
+
+    const targetSegmentCheck = normalizeTargetSegmentValidation(
+      targetInput,
+      targetResolved.rootPath,
+    );
+    if (!targetSegmentCheck.ok) {
+      return targetSegmentCheck.outcome;
+    }
+
+    let sourceStat;
+    try {
+      sourceStat = await fs.stat(sourceResolved.resolvedPath);
+    } catch {
+      return {
+        kind: 'blocked',
+        code: 'not_found',
+        message: `未找到源笔记或目录：${sourceResolved.relativePath}`,
+        recoverable: true,
+      };
+    }
+
+    if (sourceStat.isFile()) {
+      if (!isMarkdownFileName(sourceResolved.resolvedPath) || !isMarkdownFileName(targetResolved.resolvedPath)) {
+        return pathDenied('重命名或移动笔记文件时，源路径与目标路径都必须是 .md 文件');
+      }
+    }
+
+    try {
+      await assertValidMoveTarget(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const msg = error instanceof Error ? error.message : '移动或重命名目标不合法';
+      if (code === 'TARGET_ALREADY_EXISTS') {
+        return { kind: 'blocked', code: 'version_conflict', message: msg, recoverable: true };
+      }
+      if (code === 'TARGET_PARENT_MISSING') {
+        return { kind: 'blocked', code: 'not_found', message: msg, recoverable: true };
+      }
+      return { kind: 'blocked', code: 'invalid_args', message: msg, recoverable: true };
+    }
+
+    const realRoot = await fs.realpath(sourceResolved.rootPath);
+    const affectedFiles = await collectMarkdownFilesRecursive(
+      sourceResolved.resolvedPath,
+      sourceResolved.rootPath,
+      realRoot,
+    );
+    const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
+    const previousMetaDocs = toPosixMetaDocs(currentMeta);
+
+    const toolCallId = ctx.currentToolCallId ?? '';
+    const idempotencyKey = buildIdempotencyKey(
+      ctx.runId,
+      toolName,
+      toolCallId,
+      `${sourceResolved.relativePath}->${targetResolved.relativePath}`,
+    );
+
+    if (!isToolCallApproved(ctx, idempotencyKey)) {
+      return {
+        kind: 'needs_approval',
+        draft: {
+          toolCallId,
+          toolName,
+          riskTier: 'tier_b',
+          label: `${toolName === 'notes.rename' ? '重命名' : '移动'} ${sourceResolved.relativePath}`,
+          summary: `将「${sourceResolved.relativePath}」${toolName === 'notes.rename' ? '重命名' : '移动'}为「${targetResolved.relativePath}」`,
+          args: {
+            sourcePath: sourceResolved.relativePath,
+            targetPath: targetResolved.relativePath,
+          },
+          expectedVersions:
+            sourceStat.isFile() && affectedFiles[0]
+              ? [
+                  {
+                    collection: 'notes',
+                    entityId: sourceResolved.relativePath,
+                    notePath: sourceResolved.relativePath,
+                    expectedContentHash: affectedFiles[0].contentHash,
+                  },
+                ]
+              : [],
+          idempotencyKey,
+        },
+      };
+    }
+
+    await fs.rename(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+    await migrateNotesMetaOnPathChange(
+      sourceResolved.rootPath,
+      sourceResolved.resolvedPath,
+      targetResolved.resolvedPath,
+    );
+
+    // 统一把迁移后的 note-meta 键名规范化为 POSIX 斜杠，确保跨平台查询与 FTS5 同步一致
+    const migratedMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
+    const normalizedMigratedDocs = toPosixMetaDocs(migratedMeta);
+    await writeNotesMetaToRoot(sourceResolved.rootPath, {
+      version: 1,
+      docs: normalizedMigratedDocs,
+    });
+
+    const movedMappings: Array<{ from: string; to: string }> = [];
+    for (const file of affectedFiles) {
+      const oldRel = file.relativePath;
+      const suffix = oldRel === sourceResolved.relativePath
+        ? ''
+        : oldRel.slice(sourceResolved.relativePath.length);
+      const newRel = `${targetResolved.relativePath}${suffix}`;
+      movedMappings.push({ from: oldRel, to: newRel });
+      deps.ftsRepo?.removeNoteIndex(oldRel);
+      const metaEntry = normalizedMigratedDocs[newRel];
+      deps.ftsRepo?.upsertNoteIndex({
+        notePath: newRel,
+        title: deriveNoteTitle(newRel),
+        content: file.content,
+        tags: metaEntry?.tags ?? [],
+      });
+    }
+
+    return {
+      kind: 'ok',
+      data: {
+        sourcePath: sourceResolved.relativePath,
+        targetPath: targetResolved.relativePath,
+        movedType: sourceStat.isDirectory() ? 'directory' : 'file',
+        movedMappings,
+        previousMetaDocs,
+      },
+      summary: `已将「${sourceResolved.relativePath}」${toolName === 'notes.rename' ? '重命名' : '移动'}至「${targetResolved.relativePath}」。`,
+      mutatedCollections: ['notes'],
+    };
+  };
+
+  const validateSourceAndTargetArgs = (args: Record<string, unknown>): AgentToolValidationResult => {
+    const rawSource = typeof args.sourcePath === 'string'
+      ? args.sourcePath
+      : typeof args.oldPath === 'string'
+        ? args.oldPath
+        : '';
+    const rawTarget = typeof args.targetPath === 'string'
+      ? args.targetPath
+      : typeof args.newPath === 'string'
+        ? args.newPath
+        : '';
+    if (rawSource.trim().length === 0 || rawTarget.trim().length === 0) {
+      return { ok: false, error: 'sourcePath 与 targetPath 必须是非空字符串' };
+    }
+    return {
+      ok: true,
+      normalized: {
+        sourcePath: rawSource.trim(),
+        targetPath: rawTarget.trim(),
+      },
+    };
+  };
+
+  const renameTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.rename',
+      description: '重命名笔记文件（.md）或文件夹，并同步更新元数据与全文索引。',
+      parameters: {
+        type: 'object',
+        required: ['sourcePath', 'targetPath'],
+        properties: {
+          sourcePath: { type: 'string', description: '原相对路径' },
+          targetPath: { type: 'string', description: '新相对路径' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: validateSourceAndTargetArgs,
+    execute: async (args, ctx) =>
+      executePathTransition(
+        'notes.rename',
+        args.sourcePath as string,
+        args.targetPath as string,
+        ctx,
+      ),
+  };
+
+  const moveTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.move',
+      description: '移动笔记文件（.md）或文件夹到目标位置，并同步更新元数据与全文索引。',
+      parameters: {
+        type: 'object',
+        required: ['sourcePath', 'targetPath'],
+        properties: {
+          sourcePath: { type: 'string', description: '原相对路径' },
+          targetPath: { type: 'string', description: '目标相对路径' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: validateSourceAndTargetArgs,
+    execute: async (args, ctx) =>
+      executePathTransition(
+        'notes.move',
+        args.sourcePath as string,
+        args.targetPath as string,
+        ctx,
+      ),
+  };
+
+  const softDeleteTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.soft_delete',
+      description: '软删除笔记文件或文件夹（移入回收站或受控回收目录），同步清理元数据与全文索引，并返回可用于还原的信息。',
+      parameters: {
+        type: 'object',
+        required: ['relativePath'],
+        properties: {
+          relativePath: { type: 'string', description: '要软删除的笔记或目录相对路径' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: (args): AgentToolValidationResult => {
+      if (typeof args.relativePath !== 'string' || args.relativePath.trim().length === 0) {
+        return { ok: false, error: 'relativePath 必须是非空字符串' };
+      }
+      return {
+        ok: true,
+        normalized: { relativePath: args.relativePath.trim() },
+      };
+    },
+    execute: async (args, ctx) => {
+      const resolved = await resolveSafeNotesTarget(deps, args.relativePath as string, {
+        requireMarkdown: false,
+      });
+      if (!resolved.ok) {
+        return resolved.outcome;
+      }
+
+      let targetStat;
+      try {
+        targetStat = await fs.stat(resolved.resolvedPath);
+      } catch {
+        return {
+          kind: 'blocked',
+          code: 'not_found',
+          message: `未找到要删除的笔记或目录：${resolved.relativePath}`,
+          recoverable: true,
+        };
+      }
+      if (targetStat.isFile() && !isMarkdownFileName(resolved.resolvedPath)) {
+        return pathDenied('仅允许软删除 .md 笔记文件或目录');
+      }
+
+      const realRoot = await fs.realpath(resolved.rootPath);
+      const affectedFiles = await collectMarkdownFilesRecursive(
+        resolved.resolvedPath,
+        resolved.rootPath,
+        realRoot,
+      );
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      const previousMetaDocs: Record<string, NoteMetaEntry> = {};
+      for (const [key, entry] of Object.entries(toPosixMetaDocs(currentMeta))) {
+        if (
+          key === resolved.relativePath
+          || key.startsWith(`${resolved.relativePath}/`)
+        ) {
+          previousMetaDocs[key] = entry;
+        }
+      }
+
+      const toolCallId = ctx.currentToolCallId ?? '';
+      const idempotencyKey = buildIdempotencyKey(
+        ctx.runId,
+        'notes.soft_delete',
+        toolCallId,
+        resolved.relativePath,
+      );
+
+      if (!isToolCallApproved(ctx, idempotencyKey)) {
+        return {
+          kind: 'needs_approval',
+          draft: {
+            toolCallId,
+            toolName: 'notes.soft_delete',
+            riskTier: 'tier_b',
+            label: `软删除笔记${targetStat.isDirectory() ? '目录' : ''} ${resolved.relativePath}`,
+            summary: `将「${resolved.relativePath}」移入回收目录并清理关联标签与索引`,
+            args: { relativePath: resolved.relativePath },
+            expectedVersions:
+              targetStat.isFile() && affectedFiles[0]
+                ? [
+                    {
+                      collection: 'notes',
+                      entityId: resolved.relativePath,
+                      notePath: resolved.relativePath,
+                      expectedContentHash: affectedFiles[0].contentHash,
+                    },
+                  ]
+                : [],
+            idempotencyKey,
+          },
+        };
+      }
+
+      let trashMethod: 'system_trash' | 'controlled_trash' = 'controlled_trash';
+      let trashPath = '';
+      if (deps.trashItem) {
+        await deps.trashItem(resolved.resolvedPath);
+        trashMethod = 'system_trash';
+      } else {
+        const trashBucket = `${(deps.now ? deps.now() : ctx.nowIso).replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
+        trashPath = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashBucket, ...resolved.relativePath.split('/'));
+        await fs.mkdir(path.dirname(trashPath), { recursive: true });
+        await fs.rename(resolved.resolvedPath, trashPath);
+      }
+
+      await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
+      const remainingMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      await writeNotesMetaToRoot(resolved.rootPath, {
+        version: 1,
+        docs: toPosixMetaDocs(remainingMeta),
+      });
+
+      const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
+      for (const notePath of deletedNotePaths) {
+        deps.ftsRepo?.removeNoteIndex(notePath);
+      }
+
+      return {
+        kind: 'ok',
+        data: {
+          relativePath: resolved.relativePath,
+          targetType: targetStat.isDirectory() ? 'directory' : 'file',
+          trashMethod,
+          trashPath,
+          deletedNotePaths,
+          previousMetaDocs,
+        },
+        summary: `已将「${resolved.relativePath}」移入${trashMethod === 'system_trash' ? '系统回收站' : '受控回收目录'}，可按元数据恢复。`,
+        mutatedCollections: ['notes'],
+      };
+    },
+  };
+
   return [
     listTreeTool,
     searchNotesTool,
@@ -1359,5 +2143,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     createNoteTool,
     appendToNoteTool,
     updateNoteTool,
+    metaGetTool,
+    metaSetTool,
+    createDirTool,
+    renameTool,
+    moveTool,
+    softDeleteTool,
   ];
 };

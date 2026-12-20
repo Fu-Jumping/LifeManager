@@ -3,10 +3,11 @@ import dayjs from 'dayjs';
 import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
 import type { AppSettings } from '../types';
 import { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
+import { normalizeDayStartHour, parseHourMinute } from './logicalDate';
 export { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
 
 type DateInput = string | Date | dayjs.Dayjs;
-type CompanionScene = 'day_open' | 'busy_day' | 'light_day' | 'focused_day' | 'evening_wrap' | 'late_night';
+type CompanionScene = 'day_open' | 'afternoon_steady' | 'busy_day' | 'light_day' | 'focused_day' | 'evening_wrap' | 'late_night';
 
 export type CompanionGreetingContext = {
     now?: Date;
@@ -29,6 +30,7 @@ type CompanionCopy = {
 
 const COMPANION_SCENE_ICON_NAMES: Record<CompanionScene, GeneratedIconName> = {
     day_open: 'companion-day-open',
+    afternoon_steady: 'companion-light-day',
     busy_day: 'companion-busy-day',
     light_day: 'companion-light-day',
     focused_day: 'companion-focused-day',
@@ -62,6 +64,32 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
                 '先把手头的事理清，再往下写。',
                 '今天先求稳，不必求快。',
                 '动一动笔，事情就有了头绪。',
+            ],
+        },
+        afternoon_steady: {
+            withName: [
+                '下午好，{name}。按现在的步子往下做就行。',
+                '{name}，午后这段时间，先顾眼前这一件。',
+                '下午了，{name}。把剩下的事理一理。',
+                '{name}，过半天了，照常稳稳往前走。',
+                '下午好，{name}。挑一件容易落手的先办。',
+                '{name}，午后正好把零碎进度补一补。',
+            ],
+            withoutName: [
+                '下午好。按现在的步子往下做就行。',
+                '午后这段时间，先顾眼前这一件。',
+                '下午了。把剩下的事理一理。',
+                '过半天了，照常稳稳往前走。',
+                '下午好。挑一件容易落手的先办。',
+                '午后正好把零碎进度补一补。',
+            ],
+            supporting: [
+                '歇口喝点水，再接着往下看。',
+                '午后不急着赶，做完一件算一件。',
+                '把上午没收完的尾顺手收一收。',
+                '留一点余地，后半天更稳当。',
+                '顺着清单往下划，心里更有底。',
+                '照常记下进度就好。',
             ],
         },
         busy_day: {
@@ -222,6 +250,32 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
                 '照着手边的次序慢慢来。',
             ],
         },
+        afternoon_steady: {
+            withName: [
+                '下午好，{name}。照常往下推进。',
+                '{name}，午后这段时间，按次序办就行。',
+                '下午了，{name}。先做最顺手的一项。',
+                '{name}，半天过去了，继续稳着来。',
+                '下午好，{name}。把眼前的事落定。',
+                '{name}，午后适合理清手边进度。',
+            ],
+            withoutName: [
+                '下午好。照常往下推进。',
+                '午后这段时间，按次序办就行。',
+                '下午了。先做最顺手的一项。',
+                '半天过去了，继续稳着来。',
+                '下午好。把眼前的事落定。',
+                '午后适合理清手边进度。',
+            ],
+            supporting: [
+                '喝口水，继续往下办。',
+                '不急不慢，按顺序来。',
+                '上午留下的事，顺手收一收。',
+                '做完一项，再看下一项。',
+                '把节奏放平，后半天更清静。',
+                '记下做过的，心里有数。',
+            ],
+        },
         busy_day: {
             withName: [
                 '{name}，今天事情多，先做最紧的一件。',
@@ -378,6 +432,32 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
                 '先把开头写出来。',
                 '先把桌前收一收，再往下做。',
                 '有了开头，今天就不乱。',
+            ],
+        },
+        afternoon_steady: {
+            withName: [
+                '下午好，{name}。接着手头这点往下做。',
+                '{name}，午后轻快些，慢慢推进就行。',
+                '下午了，{name}。先完成眼前一小件。',
+                '{name}，这一天过半了，照旧就好。',
+                '下午好，{name}。顺手把小事划掉几项。',
+                '{name}，午后清清爽爽，继续往下写。',
+            ],
+            withoutName: [
+                '下午好。接着手头这点往下做。',
+                '午后轻快些，慢慢推进就行。',
+                '下午了。先完成眼前一小件。',
+                '这一天过半了，照旧就好。',
+                '下午好。顺手把小事划掉几项。',
+                '午后清清爽爽，继续往下写。',
+            ],
+            supporting: [
+                '先伸伸懒腰，再做下一件。',
+                '不必一下做满，稳一点就行。',
+                '挑一件顺眼的先开头。',
+                '后半天慢慢理，来得及。',
+                '喝口温水，继续保持步子。',
+                '顺手记下完成的事。',
             ],
         },
         busy_day: {
@@ -561,9 +641,10 @@ const resolveCompanionScene = (
     const plannedCount = Math.max(0, context.plannedCount ?? 0);
     const focusMinutes = Math.max(0, context.focusMinutes ?? 0);
     const hour = now.getHours();
-    const dayStartHour = settings?.schedule?.dayStartHour ?? 0;
+    const dayStartHour = normalizeDayStartHour(settings?.schedule?.dayStartHour);
+    const lateNightEndHour = dayStartHour > 0 ? dayStartHour : 5;
 
-    if ((settings?.companion?.lateNightCare ?? true) && (hour >= 22 || hour < Math.min(dayStartHour + 2, 6))) {
+    if ((settings?.companion?.lateNightCare ?? true) && (hour >= 22 || hour < lateNightEndHour)) {
         return 'late_night';
     }
     if (hour >= 18) {
@@ -577,6 +658,12 @@ const resolveCompanionScene = (
     }
     if (plannedCount === 0 && focusMinutes === 0) {
         return 'light_day';
+    }
+    if (hour < lateNightEndHour) {
+        return 'light_day';
+    }
+    if (hour >= 12) {
+        return 'afternoon_steady';
     }
     return 'day_open';
 };
@@ -637,10 +724,13 @@ export const formatDuration = (minutes: number): { value: string; unit: 'min' | 
 };
 
 export const calculateDuration = (startTime: string, endTime: string): number => {
-    const [sh, sm] = startTime.split(':').map(Number);
-    const [eh, em] = endTime.split(':').map(Number);
-    const start = sh * 60 + sm;
-    let end = eh * 60 + em;
+    const parsedStart = parseHourMinute(startTime, { allow24: true });
+    const parsedEnd = parseHourMinute(endTime, { allow24: true });
+    if (!parsedStart || !parsedEnd) {
+        return 0;
+    }
+    const start = parsedStart.totalMinutes;
+    let end = parsedEnd.totalMinutes;
     if (end < start) end += 24 * 60;
     return end - start;
 };
@@ -650,17 +740,23 @@ export const checkTimeConflict = <T extends { startTime: string; endTime: string
     endTime: string,
     existingLogs: T[]
 ): T[] => {
-    const [sh, sm] = startTime.split(':').map(Number);
-    const [eh, em] = endTime.split(':').map(Number);
-    const start = sh * 60 + sm;
-    let end = eh * 60 + em;
+    const parsedStart = parseHourMinute(startTime, { allow24: true });
+    const parsedEnd = parseHourMinute(endTime, { allow24: true });
+    if (!parsedStart || !parsedEnd) {
+        return [];
+    }
+    const start = parsedStart.totalMinutes;
+    let end = parsedEnd.totalMinutes;
     if (end < start) end += 24 * 60;
 
     return existingLogs.filter((log) => {
-        const [lsh, lsm] = log.startTime.split(':').map(Number);
-        const [leh, lem] = log.endTime.split(':').map(Number);
-        const ls = lsh * 60 + lsm;
-        let le = leh * 60 + lem;
+        const parsedLogStart = parseHourMinute(log.startTime, { allow24: true });
+        const parsedLogEnd = parseHourMinute(log.endTime, { allow24: true });
+        if (!parsedLogStart || !parsedLogEnd) {
+            return false;
+        }
+        const ls = parsedLogStart.totalMinutes;
+        let le = parsedLogEnd.totalMinutes;
         if (le < ls) le += 24 * 60;
         return start < le && end > ls;
     });

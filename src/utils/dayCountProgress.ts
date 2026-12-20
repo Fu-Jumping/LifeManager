@@ -2,8 +2,8 @@ import dayjs from 'dayjs';
 
 export function maxDaysInclusive(startDate?: string, date?: string): number {
   if (!startDate || !date) return Infinity;
-  const s = dayjs(startDate);
-  const d = dayjs(date);
+  const s = dayjs(startDate).startOf('day');
+  const d = dayjs(date).startOf('day');
   if (!s.isValid() || !d.isValid()) return Infinity;
   if (d.isBefore(s, 'day')) return 0;
   return d.diff(s, 'day') + 1;

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -320,10 +320,10 @@ describe('ProjectCompanionProgressView', () => {
     expect(detail.querySelector('input[type="text"]')).toBeDisabled();
     expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
 
-    // 天数坚持项目当日已记录达上限后禁用推进按钮
+    // 天数坚持项目当日已记录达上限后禁用推进按钮；未开始项目显示「项目尚未开始」（TASK-18）
     const dayTask: Task = {
       ...task('day-1', '早起打卡项目', 1),
-      startDate: '2099-01-01', // 保障无论运行日是哪天都触发当天已达上限
+      startDate: todayStr,
       endDate: undefined,
       progressConfig: { type: 'count', total: 21, currentCount: 1, unit: '天' },
       projectMeta: { kind: 'continuous', status: 'in_progress' },
@@ -345,5 +345,131 @@ describe('ProjectCompanionProgressView', () => {
     expect(advBtn).toBeDisabled();
     expect(advBtn).toHaveAttribute('title', '今日天数已记录');
     expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
+
+    const futureDayTask: Task = {
+      ...task('day-future', '未来打卡项目', 0),
+      startDate: '2099-01-01',
+      endDate: undefined,
+      progressConfig: { type: 'count', total: 21, currentCount: 0, unit: '天' },
+      projectMeta: { kind: 'continuous', status: 'not_started' },
+    };
+    rerender(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[futureDayTask]}
+          progressRecords={[]}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const futureAdvBtn = screen.getByRole('button', { name: '推进' });
+    expect(futureAdvBtn).toBeDisabled();
+    expect(futureAdvBtn).toHaveAttribute('title', '项目尚未开始');
+    expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
+  });
+
+  it('TASK-09: refreshes day limit and project status after crossing dayStartHour boundary', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 59, 59));
+    try {
+      const dayTask: Task = {
+        ...task('day-rollover', '跨换日点项目', 1),
+        startDate: '2026-05-09',
+        endDate: undefined,
+        progressConfig: { type: 'count', total: 21, currentCount: 1, unit: '天' },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+      };
+
+      render(
+        <AntdApp>
+          <ProjectCompanionProgressView
+            tasks={[dayTask]}
+            progressRecords={[]}
+            dayStartHour={4}
+            onTaskRefresh={vi.fn()}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+          />
+        </AntdApp>,
+      );
+
+      expect(screen.getByRole('button', { name: '推进' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '推进' })).toHaveAttribute('title', '今日天数已记录');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '推进' })).not.toBeDisabled();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears manualStatus not_started on advance, labels day+time as 天数坚持, supports keyboard row selection and filtered empty state', async () => {
+    const notStartedTask: Task = {
+      ...task('ns-1', '未开始冲刺', 1),
+      projectMeta: { kind: 'stage', status: 'not_started', manualStatus: 'not_started' },
+    };
+    const dayTimeTask: Task = {
+      ...task('dt-1', '每日阅读天数', 1),
+      progressConfig: { type: 'time', total: 21, currentCount: 1, unit: '天' },
+    };
+    const RailWrapper = () => {
+      const [railNode, setRailNode] = useState<HTMLElement | null>(null);
+      return (
+        <AntdApp>
+          <aside ref={setRailNode} />
+          <ProjectCompanionProgressView
+            tasks={[notStartedTask, dayTimeTask]}
+            progressRecords={[record('rec-neg', notStartedTask.id, '2026-08-18', -2)]}
+            onTaskRefresh={vi.fn()}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+            railNode={railNode}
+            railVisible
+          />
+        </AntdApp>
+      );
+    };
+
+    render(<RailWrapper />);
+
+    // unit === '天' 优先显示「天数坚持」而非「时长累计」
+    expect(screen.getByText('天数坚持')).toBeInTheDocument();
+    expect(screen.queryByText('时长累计')).not.toBeInTheDocument();
+
+    // 左栏负向流水使用 .is-negative
+    expect(document.querySelector('.pc-feed-row__val.is-negative')).toHaveTextContent('-2 次');
+
+    // 行键盘选中
+    const rows = screen.getAllByTestId('project-companion-progress-row');
+    expect(rows[1]).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(rows[1], { key: 'Enter' });
+    expect(screen.getByTestId('project-companion-progress-detail')).toHaveTextContent('每日阅读天数');
+
+    // 推进未开始项目时清除 manualStatus: 'not_started'
+    fireEvent.click(screen.getAllByRole('button', { name: '推进' })[0]);
+    await waitFor(() => {
+      expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'ns-1',
+        status: 'in_progress',
+      }));
+    });
+
+    // 筛选无结果时展示 PaperEmptyState，并可一键回全部
+    const filterGroup = screen.getByRole('group', { name: '项目状态筛选' });
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /搁置/ }));
+    expect(screen.getByText('当前筛选下没有项目')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看全部项目' }));
+    expect(screen.getAllByTestId('project-companion-progress-row')).toHaveLength(2);
   });
 });

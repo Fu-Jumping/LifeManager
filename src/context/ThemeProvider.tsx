@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import type { ThemeConfig } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import type { Locale } from 'antd/es/locale';
+import dayjs from 'dayjs';
+import 'dayjs/locale/zh-cn';
+import updateLocale from 'dayjs/plugin/updateLocale';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import type {
@@ -28,6 +33,24 @@ import {
   resolveThemeAccentByTime,
 } from '../shared/startupTheme';
 import { formatLogicalDate } from '../utils/logicalDate';
+
+dayjs.extend(updateLocale);
+dayjs.locale('zh-cn');
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const syncDayjsStartOfWeek = (startOfWeek: 0 | 1): 0 | 1 => {
+  const normalized: 0 | 1 = startOfWeek === 0 ? 0 : 1;
+  dayjs.updateLocale('zh-cn', {
+    weekStart: normalized,
+  });
+  return normalized;
+};
+
+const buildAntdLocale = (_startOfWeek: 0 | 1): Locale => ({
+  ...zhCN,
+  DatePicker: zhCN.DatePicker ? { ...zhCN.DatePicker } : undefined,
+  Calendar: zhCN.Calendar ? { ...zhCN.Calendar } : undefined,
+});
 
 type InternalTempColorModeOverride = TempColorModeOverride & {
   cycleKey?: string;
@@ -394,13 +417,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
   const syncFromSettings = useCallback((settings: Partial<AppSettings> | null | undefined) => {
     if (!settings) return;
     const appearance = resolveStartupAppearance(settings, new Date(), readSystemPrefersDark());
+    const nextStartOfWeek = syncDayjsStartOfWeek(settings.schedule?.startOfWeek === 0 ? 0 : 1);
+    setStartOfWeek(nextStartOfWeek);
     setColorModePref(appearance.colorModePref);
     setThemeAccentState(appearance.themeAccent);
     setThemeTimeAutoState(appearance.themeTimeAuto);
     setUserTheme(settings.general?.theme ?? appearance.userTheme);
+    setClockTick((tick) => tick + 1);
     setTempColorOverride((prev) => {
       if (!prev) return null;
       return prev.pref === appearance.colorModePref ? prev : null;
@@ -551,6 +578,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const setAppearanceMode = useCallback(async (mode: ColorModePreference) => {
     triggerThemeTransition();
+    setClockTick((tick) => tick + 1);
     setColorModePref(mode);
     setTempColorOverride(null);
     await persistInterfaceAppearance({ colorModePref: mode });
@@ -566,6 +594,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const setThemeTimeAuto = useCallback(async (enabled: boolean) => {
     triggerThemeTransition();
+    setClockTick((tick) => tick + 1);
     setThemeTimeAutoState(enabled);
     await persistInterfaceAppearance({ themeTimeAuto: enabled });
   }, [persistInterfaceAppearance, triggerThemeTransition]);
@@ -590,7 +619,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       const slot = getScheduleHalfDaySlot(now);
       const cycleKey = getScheduleCycleKey(now);
-      const nextBoundary = slot === 'day' ? '今晚 19:00' : '明早 07:00';
+      const nextBoundary = slot === 'day' ? '今晚 19:00' : (now.getHours() < 7 ? '今早 07:00' : '明早 07:00');
       setTempColorOverride({ pref: 'schedule', mode: nextMode, slot, cycleKey });
       return {
         mode: nextMode,
@@ -674,9 +703,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ],
   );
 
+  const antdLocale = useMemo(
+    () => buildAntdLocale(startOfWeek),
+    [startOfWeek],
+  );
+
   return (
     <ThemeContext.Provider value={contextValue}>
-      <ConfigProvider theme={antdConfig}>
+      <ConfigProvider theme={antdConfig} locale={antdLocale}>
         {children}
       </ConfigProvider>
     </ThemeContext.Provider>

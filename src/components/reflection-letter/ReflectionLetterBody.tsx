@@ -1,5 +1,5 @@
 import React from 'react';
-import { Tag, Typography } from 'antd';
+import { DSTag } from '../design-system';
 import type { ReflectionLetter } from '../../types';
 import { reflectionDimensionLabel } from './letterLabels';
 import './WeeklyReflectionScene.css';
@@ -33,7 +33,7 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
       className="weekly-reflection-letter-section"
       data-testid={`${testIdPrefix}-observations`}
     >
-      <Typography.Text strong>本周观察</Typography.Text>
+      <strong className="weekly-reflection-section-title">本周观察</strong>
       <ul className="weekly-reflection-observation-list">
         {letter.observations.map((observation, index) => (
           <li
@@ -42,13 +42,13 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
             data-testid={`${testIdPrefix}-observation-${index}`}
           >
             <div className="weekly-reflection-observation-meta">
-              <Tag color="green">{reflectionDimensionLabel(observation.dimension)}</Tag>
-              <Tag
-                color={observation.dataStatus === 'sufficient' ? 'blue' : 'orange'}
+              <DSTag color="green">{reflectionDimensionLabel(observation.dimension)}</DSTag>
+              <DSTag
+                color={observation.dataStatus === 'sufficient' ? 'blue' : 'yellow'}
                 data-testid={`${testIdPrefix}-observation-${index}-status`}
               >
                 {observation.dataStatus === 'sufficient' ? '数据充分 · 结论' : '数据有限 · 线索'}
-              </Tag>
+              </DSTag>
             </div>
             <p className="weekly-reflection-observation-text">{observation.text}</p>
             {observation.evidence.length > 0 && (
@@ -68,12 +68,12 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
         className="weekly-reflection-letter-section weekly-reflection-lastweek"
         data-testid={`${testIdPrefix}-lastweek`}
       >
-        <Typography.Text strong>上周行动回顾</Typography.Text>
+        <strong className="weekly-reflection-section-title">上周行动回顾</strong>
         <p className="weekly-reflection-observation-text">
           「{letter.lastWeekReview.actionTitle}」
-          <Tag style={{ marginLeft: 8 }}>
+          <DSTag color="grey" style={{ marginLeft: 8 }}>
             {TASK_STATUS_LABELS[letter.lastWeekReview.taskStatus] ?? letter.lastWeekReview.taskStatus}
-          </Tag>
+          </DSTag>
         </p>
         {letter.lastWeekReview.comment && (
           <p className="weekly-reflection-observation-text">{letter.lastWeekReview.comment}</p>
@@ -86,7 +86,7 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
         className="weekly-reflection-letter-section weekly-reflection-digest"
         data-testid={`${testIdPrefix}-operation-digest`}
       >
-        <Typography.Text strong>AI 操作周记</Typography.Text>
+        <strong className="weekly-reflection-section-title">AI 操作周记</strong>
         <p className="weekly-reflection-observation-text">
           {letter.aiOperationDigest.summary}
         </p>
@@ -96,20 +96,21 @@ export const ReflectionLetterBody: React.FC<ReflectionLetterBodyProps> = ({
               <li key={`${item.executedAt}-${index}`}>
                 {item.commandLabel}：{item.resultSummary}
                 {item.undone && (
-                  <Tag
+                  <DSTag
+                    color="grey"
                     style={{ marginLeft: 8 }}
                     data-testid={`${testIdPrefix}-digest-item-${index}-undone`}
                   >
                     已撤销
-                  </Tag>
+                  </DSTag>
                 )}
               </li>
             ))}
           </ul>
         )}
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        <p className="weekly-reflection-footnote-copy">
           来自本机 AI 执行记录，截至生成时刻；只在本机展示，不会上传或同步。
-        </Typography.Text>
+        </p>
       </section>
     )}
 

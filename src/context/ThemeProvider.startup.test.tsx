@@ -294,4 +294,91 @@ describe('ThemeProvider startup theme bootstrap', () => {
       vi.useRealTimers();
     }
   });
+
+  it('provides zhCN AntD locale, zh-cn dayjs locale, and says 今早 07:00 between 00:00 and 06:59', async () => {
+    const { Empty } = await import('antd');
+    const dayjs = (await import('dayjs')).default;
+    vi.useFakeTimers();
+
+    try {
+      vi.setSystemTime(new Date('2026-04-23T02:30:00'));
+      window.electronAPI = {
+        ...window.electronAPI!,
+        getStartupSnapshot: vi.fn(() => ({
+          userTheme: 'emerald',
+          theme: 'emerald',
+          backgroundColor: '#161513',
+          colorScheme: 'dark',
+          colorMode: 'dark',
+          colorModePref: 'schedule',
+          themePref: 'manual',
+          showSplashScreen: true,
+        })),
+      };
+
+      let lastToggleMsg = '';
+      const Probe = () => {
+        const { toggleTempColorMode } = useTheme();
+        return (
+          <div>
+            <Empty />
+            <button
+              type="button"
+              data-testid="early-morning-toggle"
+              onClick={() => void toggleTempColorMode().then((res) => { lastToggleMsg = res.message; })}
+            >
+              toggle
+            </button>
+          </div>
+        );
+      };
+
+      const view = render(
+        <ThemeProvider>
+          <Probe />
+        </ThemeProvider>,
+      );
+
+      expect(dayjs.locale()).toBe('zh-cn');
+      expect(view.getAllByText('暂无数据').length).toBeGreaterThan(0);
+
+      const { act, fireEvent } = await import('@testing-library/react');
+      await act(async () => {
+        fireEvent.click(view.getByTestId('early-morning-toggle'));
+        await Promise.resolve();
+      });
+      expect(lastToggleMsg).toContain('今早 07:00');
+      expect(lastToggleMsg).not.toContain('明早 07:00');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('CORE-08: syncs settings.schedule.startOfWeek to dayjs zh-cn locale weekStart', async () => {
+    const { act } = await import('@testing-library/react');
+    const dayjs = (await import('dayjs')).default;
+    const { syncDayjsStartOfWeek } = await import('./ThemeProvider');
+    const { dispatchDBUpdated } = await import('../services/dbEvents');
+
+    render(
+      <ThemeProvider>
+        <ThemeProbe />
+      </ThemeProvider>,
+    );
+
+    act(() => {
+      dispatchDBUpdated('settings', {
+        schedule: { startOfWeek: 0 },
+      });
+    });
+
+    await waitFor(() => {
+      expect((dayjs.Ls['zh-cn'] as { weekStart?: number }).weekStart).toBe(0);
+    });
+    expect(dayjs('2026-05-10').startOf('week').format('YYYY-MM-DD')).toBe('2026-05-10');
+
+    expect(syncDayjsStartOfWeek(1)).toBe(1);
+    expect((dayjs.Ls['zh-cn'] as { weekStart?: number }).weekStart).toBe(1);
+    expect(dayjs('2026-05-10').startOf('week').format('YYYY-MM-DD')).toBe('2026-05-04');
+  });
 });

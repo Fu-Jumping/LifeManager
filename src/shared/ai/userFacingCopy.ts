@@ -16,9 +16,15 @@ export const COLLECTION_LABELS: Readonly<Record<string, string>> = {
   weeklyReviews: '周回顾',
   countdowns: '倒计时',
   courses: '课程',
+  courseExceptions: '调停课安排',
   semesters: '学期',
   notes: '本地笔记',
   progressRecords: '项目进度',
+  taskOccurrences: '周期任务单日实例',
+  dietFavorites: '饮食常吃收藏',
+  reflectionLetters: '每周回顾信',
+  settings: '应用设置',
+  aiChatMessages: '对话历史',
 };
 
 export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
@@ -300,6 +306,213 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     label: '记录项目进度',
     progress: '正在更新项目进度…',
     done: '更新了项目进度',
+  },
+
+  // 补齐对等只读、笔记、专注控制、记忆与全业务域写入工具
+  'reflectionLetters.list': {
+    label: '查看每周回顾信',
+    progress: '正在查看每周回顾信…',
+    done: '查看了每周回顾信',
+  },
+  'dietFavorites.list': {
+    label: '查看饮食常吃收藏',
+    progress: '正在查看饮食常吃收藏…',
+    done: '查看了饮食常吃收藏',
+  },
+  'settings.get_public': {
+    label: '查看应用基础设置',
+    progress: '正在查看应用公开设置…',
+    done: '查看了应用基础设置',
+  },
+  'focus.get_live_snapshot': {
+    label: '查看专注计时状态',
+    progress: '正在查看当前专注计时器状态…',
+    done: '获取了当前专注状态',
+  },
+  'taskOccurrences.list': {
+    label: '查看周期任务单日实例',
+    progress: '正在查看周期任务单日记录…',
+    done: '查看了周期任务单日记录',
+  },
+  'memory.audit_list': {
+    label: '查看记忆变更历史',
+    progress: '正在查看记忆变更历史…',
+    done: '查看了记忆变更历史',
+  },
+  'chat.search_history': {
+    label: '检索历史对话',
+    progress: '正在检索历史对话记录…',
+    done: '检索了历史对话记录',
+  },
+  'notes.meta_get': {
+    label: '查看笔记标签与星标',
+    progress: '正在读取笔记标签与星标信息…',
+    done: '读取了笔记标签与星标',
+  },
+  'notes.meta_set': {
+    label: '设置笔记标签与星标',
+    progress: '正在更新笔记标签与星标…',
+    done: '更新了笔记标签与星标',
+  },
+  'notes.create_dir': {
+    label: '新建笔记文件夹',
+    progress: '正在创建笔记文件夹…',
+    done: '创建了笔记文件夹',
+  },
+  'notes.rename': {
+    label: '重命名笔记或文件夹',
+    progress: '正在重命名笔记或文件夹…',
+    done: '重命名了笔记或文件夹',
+  },
+  'notes.move': {
+    label: '移动笔记或文件夹',
+    progress: '正在移动笔记或文件夹…',
+    done: '移动了笔记或文件夹',
+  },
+  'notes.soft_delete': {
+    label: '删除笔记或文件夹',
+    progress: '正在将笔记移入回收目录…',
+    done: '已将笔记移入回收目录',
+  },
+  'focus.start': {
+    label: '启动专注计时',
+    progress: '正在启动专注计时器…',
+    done: '启动了专注计时器',
+  },
+  'focus.pause': {
+    label: '暂停专注计时',
+    progress: '正在暂停专注计时器…',
+    done: '暂停了专注计时器',
+  },
+  'focus.resume': {
+    label: '继续专注计时',
+    progress: '正在恢复专注计时器…',
+    done: '恢复了专注计时器',
+  },
+  'focus.stop': {
+    label: '结束专注计时',
+    progress: '正在停止专注计时器…',
+    done: '停止了专注计时器',
+  },
+  'focus.set_idle_preview': {
+    label: '设置专注预设',
+    progress: '正在更新专注计时预设…',
+    done: '更新了专注计时预设',
+  },
+  'focus.floating_control': {
+    label: '控制专注悬浮窗',
+    progress: '正在调整专注悬浮窗…',
+    done: '完成了专注悬浮窗调整',
+  },
+  'memory.update': {
+    label: '更新长期记忆',
+    progress: '正在更新长期记忆条目…',
+    done: '更新了长期记忆条目',
+  },
+  'memory.consolidate': {
+    label: '整理长期记忆',
+    progress: '正在整理与归纳近期记忆…',
+    done: '完成了近期记忆整理',
+  },
+  'task.restore': {
+    label: '恢复已删除任务',
+    progress: '正在恢复已删除的任务…',
+    done: '恢复了已删除的任务',
+  },
+  'taskOccurrence.upsert': {
+    label: '调整周期任务单日实例',
+    progress: '正在更新周期任务单日实例…',
+    done: '更新了周期任务单日实例',
+  },
+  'taskProgress.set_status': {
+    label: '调整项目任务状态',
+    progress: '正在调整项目任务状态…',
+    done: '调整了项目任务状态',
+  },
+  'taskProgress.soft_delete': {
+    label: '准备删除项目进度记录',
+    progress: '正在准备删除项目进度记录…',
+    done: '处理了项目进度记录删除',
+  },
+  'focusLog.replace': {
+    label: '修改专注记录',
+    progress: '正在更新专注记录…',
+    done: '更新了专注记录',
+  },
+  'focusLog.restore': {
+    label: '恢复专注记录',
+    progress: '正在恢复已删除的专注记录…',
+    done: '恢复了专注记录',
+  },
+  'habit.update': {
+    label: '修改习惯设置',
+    progress: '正在更新习惯设置…',
+    done: '更新了习惯设置',
+  },
+  'habitRecord.soft_delete': {
+    label: '撤销习惯打卡记录',
+    progress: '正在撤销习惯打卡记录…',
+    done: '撤销了习惯打卡记录',
+  },
+  'dietFavorite.upsert': {
+    label: '保存饮食常吃收藏',
+    progress: '正在保存饮食常吃收藏…',
+    done: '保存了饮食常吃收藏',
+  },
+  'dietFavorite.soft_delete': {
+    label: '删除饮食常吃收藏',
+    progress: '正在删除饮食常吃收藏…',
+    done: '删除了饮食常吃收藏',
+  },
+  'water.set_goal': {
+    label: '调整每日饮水目标',
+    progress: '正在更新每日饮水目标…',
+    done: '更新了每日饮水目标',
+  },
+  'water.restore_intake': {
+    label: '恢复饮水记录',
+    progress: '正在恢复被删除的饮水记录…',
+    done: '恢复了饮水记录',
+  },
+  'sleep.batch_upsert': {
+    label: '批量保存睡眠记录',
+    progress: '正在批量保存睡眠记录…',
+    done: '批量保存了睡眠记录',
+  },
+  'semester.soft_delete': {
+    label: '删除学期设置',
+    progress: '正在删除学期设置…',
+    done: '删除了学期设置',
+  },
+  'courseException.soft_delete': {
+    label: '删除课程例外安排',
+    progress: '正在删除课程例外安排…',
+    done: '删除了课程例外安排',
+  },
+  'journal.update_meta': {
+    label: '更新日记心情与星标',
+    progress: '正在更新日记心情与星标…',
+    done: '更新了日记心情与星标',
+  },
+  'reflectionLetter.generate_or_save': {
+    label: '生成或保存每周回顾信',
+    progress: '正在生成或保存每周回顾信…',
+    done: '保存了每周回顾信',
+  },
+  'reflectionLetter.act': {
+    label: '处理回顾信行动建议',
+    progress: '正在更新回顾信行动建议状态…',
+    done: '更新了回顾信行动建议状态',
+  },
+  'reflectionLetter.soft_delete': {
+    label: '删除每周回顾信',
+    progress: '正在删除每周回顾信…',
+    done: '删除了每周回顾信',
+  },
+  'settings.update_public': {
+    label: '更新应用公开设置',
+    progress: '正在更新应用基础设置…',
+    done: '更新了应用基础设置',
   },
 
   // 历史测试别名

@@ -39,20 +39,26 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
   const tablistRef = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
 
-  // 原型 JS：thumb inline-size = 激活 tab offsetWidth；translateX = offsetLeft - 4（原型行 42145-42147）。
+  const measureThumb = (sectionKey: ProjectCompanionSectionKey) => {
+    const list = tablistRef.current;
+    if (!list) return;
+    const activeTab = list.querySelector<HTMLButtonElement>(`[data-pc-section="${sectionKey}"]`);
+    if (!activeTab || !activeTab.offsetWidth) return;
+    const computedPad = typeof window !== 'undefined'
+      ? Number.parseFloat(window.getComputedStyle(list).paddingInlineStart)
+      : Number.NaN;
+    const padOffset = Number.isFinite(computedPad) ? computedPad : 2;
+    setThumb({ x: Math.max(0, activeTab.offsetLeft - padOffset), w: activeTab.offsetWidth });
+  };
+
+  // thumb inline-size = 激活 tab offsetWidth；translateX = offsetLeft - 容器左内边距（2px）。
   useLayoutEffect(() => {
-    const syncThumb = () => {
-      const list = tablistRef.current;
-      if (!list) return;
-      const activeTab = list.querySelector<HTMLButtonElement>(`[data-pc-section="${activeKey}"]`);
-      if (!activeTab || !activeTab.offsetWidth) return;
-      setThumb({ x: activeTab.offsetLeft - 4, w: activeTab.offsetWidth });
-    };
-    syncThumb();
+    measureThumb(activeKey);
     const list = tablistRef.current;
     if (!list || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => syncThumb());
+    const observer = new ResizeObserver(() => measureThumb(activeKey));
     observer.observe(list);
+    list.querySelectorAll<HTMLElement>('.tm-tab').forEach((tab) => observer.observe(tab));
     return () => observer.disconnect();
   }, [activeKey]);
 
@@ -62,11 +68,7 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
     let cancelled = false;
     void document.fonts.ready.then(() => {
       if (!cancelled) {
-        const list = tablistRef.current;
-        const activeTab = list?.querySelector<HTMLButtonElement>(`[data-pc-section="${activeKey}"]`);
-        if (list && activeTab && activeTab.offsetWidth) {
-          setThumb({ x: activeTab.offsetLeft - 4, w: activeTab.offsetWidth });
-        }
+        measureThumb(activeKey);
       }
     });
     return () => {
@@ -74,11 +76,34 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
     };
   }, [activeKey]);
 
+  const handleTablistKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys = PROJECT_COMPANION_SECTIONS.map((item) => item.key);
+    const currentIndex = keys.indexOf(activeKey);
+    if (currentIndex < 0) return;
+
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % keys.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + keys.length) % keys.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = keys.length - 1;
+    }
+
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextKey = keys[nextIndex];
+    onChange(nextKey);
+    tablistRef.current?.querySelector<HTMLButtonElement>(`[data-pc-section="${nextKey}"]`)?.focus();
+  };
+
   return (
     <header className="wb-topbar pc-topbar" data-testid="project-companion-scene-header" data-material="paper">
       <div className="wb-topbar__left">
         <DSGhostButton
-          size="sm"
+          size="md"
           iconOnly
           icon="sidebar-left"
           className="pc-topbar__toggle sidebar-toggle"
@@ -91,11 +116,22 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
           onClick={onToggleLeft}
         />
 
-        <div className="tm-tablist" role="group" aria-label="项目陪跑板块" ref={tablistRef} data-testid="project-companion-section-switch">
+        <div
+          className="tm-tablist"
+          role="group"
+          aria-label="项目陪跑板块"
+          ref={tablistRef}
+          onKeyDown={handleTablistKeyDown}
+          data-testid="project-companion-section-switch"
+        >
           <span
             className="seg-thumb"
             aria-hidden="true"
-            style={{ inlineSize: thumb.w, transform: `translateX(${thumb.x}px)` }}
+            style={{
+              inlineSize: thumb.w,
+              transform: `translateX(${thumb.x}px)`,
+              opacity: thumb.w > 0 ? 1 : 0,
+            }}
           />
           {PROJECT_COMPANION_SECTIONS.map((section) => (
             <button

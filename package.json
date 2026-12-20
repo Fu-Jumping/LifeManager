@@ -3,12 +3,16 @@
   "private": true,
   "version": "2.3.0",
   "main": "dist-electron/main.js",
+  "bin": {
+    "lm": "./bin/lm.mjs"
+  },
   "type": "module",
   "author": "Claude Code",
   "description": "A personal growth and life management system",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && electron-builder",
+    "build": "tsc -b && vite build && npm run build:cli && electron-builder",
+    "build:cli": "node scripts/build-cli.mjs",
     "lint": "eslint .",
     "migrate": "node scripts/migrate-db.cjs",
     "preview": "vite preview",
@@ -77,10 +81,13 @@
     "afterExtract": "./scripts/electronBuilder.afterExtract.cjs",
     "files": [
       "dist-electron/**/*",
-      "dist/**/*"
+      "dist/**/*",
+      "bin/**/*"
     ],
     "asarUnpack": [
-      "**/node_modules/better-sqlite3/**"
+      "**/node_modules/better-sqlite3/**",
+      "bin/**/*",
+      "dist-electron/lm-cli.js"
     ],
     "extraResources": [
       {

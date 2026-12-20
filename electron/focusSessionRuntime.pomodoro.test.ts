@@ -276,7 +276,7 @@ describe('focus session runtime - pomodoro cycle', () => {
     );
   });
 
-  it('does not enter the next phase when pause is called during async finishCountdown persistence', async () => {
+  it('enters the next phase paused (without deadlocking at 00:00) when pause is called during async finishCountdown persistence (FOC-06)', async () => {
     let resolvePersist!: () => void;
     const addFocusSession = vi.fn(
       () => new Promise<void>((resolve) => {
@@ -307,12 +307,54 @@ describe('focus session runtime - pomodoro cycle', () => {
     expect(pausedSnapshot.status).toBe('paused');
 
     resolvePersist();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.resolve();
+    }
 
-    expect(runtime.getSnapshot().status).toBe('paused');
-    expect(emitSnapshot).not.toHaveBeenCalledWith(
-      expect.objectContaining({ lastEvent: 'phase-changed' }),
-    );
+    expect(runtime.getSnapshot()).toMatchObject({
+      status: 'paused',
+      displayTime: '01:00',
+      lastEvent: 'phase-changed',
+      cycle: { phase: 'shortBreak' },
+      cumulativeFocusMs: 60_000,
+    });
+
+    // 继续运行应正常进入短休息倒计时，而非卡死在 00:00
+    runtime.resume();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(runtime.getSnapshot()).toMatchObject({
+      status: 'running',
+      displayTime: '00:50',
+      cycle: { phase: 'shortBreak' },
+      cumulativeFocusMs: 60_000,
+    });
+  });
+
+  it('accumulates cumulativeFocusMs across pomodoro rounds, preserves during breaks, and resets on stop/completion (D-12)', async () => {
+    const { runtime } = createRuntime();
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2, sets: 1, shortBreakMinutes: 1, longBreakMinutes: 0,
+    }), 60);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(runtime.getSnapshot().cumulativeFocusMs).toBe(30_000);
+
+    // 进入短休息时保留第一轮 60s 累计专注时长
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(runtime.getSnapshot().cycle?.phase).toBe('shortBreak');
+    expect(runtime.getSnapshot().cumulativeFocusMs).toBe(60_000);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(runtime.getSnapshot().cumulativeFocusMs).toBe(60_000);
+
+    // 进入第 2 轮专注后持续累加
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(runtime.getSnapshot().cycle?.phase).toBe('focus');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(runtime.getSnapshot().cumulativeFocusMs).toBe(80_000);
+
+    // 手动停止整场归零
+    await runtime.stop({ save: true });
+    expect(runtime.getSnapshot().cumulativeFocusMs).toBe(0);
   });
 });

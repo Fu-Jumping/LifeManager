@@ -19,7 +19,7 @@ import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
 import { useFocusTimerMedia } from './focus-timer/useFocusTimerMedia';
 import { useFocusTodayStats } from './focus-timer/useFocusTodayStats';
-import { hasVisibleFocusOverlay } from './focus-timer/useFocusZenAndShortcuts';
+import { hasVisibleAntdOverlay } from './focus-timer/useFocusZenAndShortcuts';
 import { saveSettings } from '../commands/settings';
 
 const { Suspense, lazy } = React;
@@ -90,7 +90,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     left: 32,
     maxHeight: 560,
   });
-  const [fullscreenPopoverOpen, setFullscreenPopoverOpen] = React.useState(false);
   const [currentTime, setCurrentTime] = React.useState(dayjs());
 
   const pendingStartSelectionRef = React.useRef<Exclude<FocusSelection, null> | null>(null);
@@ -212,6 +211,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     bgTimerInterval,
     setCurrentBg,
     setVolume,
+    commitVolume,
     setAudioMode,
     setBgMode,
     setBgTimerInterval,
@@ -228,21 +228,23 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   React.useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let disposed = false;
 
-    const syncToSecond = () => {
-      const delay = 1000 - dayjs().millisecond();
+    const tick = () => {
+      if (disposed) return;
+      const delay = 1000 - (Date.now() % 1000);
       timeoutId = setTimeout(() => {
+        if (disposed) return;
         setCurrentTime(dayjs());
-        intervalId = setInterval(() => setCurrentTime(dayjs()), 1000);
+        tick();
       }, delay);
     };
 
-    syncToSecond();
+    tick();
 
     return () => {
+      disposed = true;
       if (timeoutId) clearTimeout(timeoutId);
-      if (intervalId) clearInterval(intervalId);
     };
   }, []);
 
@@ -342,7 +344,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
-    setFullscreenPopoverOpen(false);
     settingsAnchorRef.current = null;
     clearSettingsPanelCloseTimer();
     clearFullscreenTransitionTimer();
@@ -368,7 +369,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
-    setFullscreenPopoverOpen(false);
     settingsAnchorRef.current = null;
     clearSettingsPanelCloseTimer();
     clearFullscreenTransitionTimer();
@@ -479,7 +479,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     updatePosition();
     window.addEventListener('resize', updatePosition);
-    return () => window.removeEventListener('resize', updatePosition);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updatePosition);
+      if (rootRef.current) observer.observe(rootRef.current);
+      if (settingsPanelRef.current) observer.observe(settingsPanelRef.current);
+    }
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [activeSettingsPanel, computeSettingsPanelPosition, isFullScreen, renderedSettingsPanel]);
 
   const showMissingSelectionWarning = React.useCallback(() => {
@@ -498,7 +507,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       closeSettingsPanel();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeSettingsPanel();
+      if (event.key !== 'Escape') return;
+      if (hasVisibleAntdOverlay()) return;
+      closeSettingsPanel();
     };
 
     document.addEventListener('pointerdown', handlePointerDown);
@@ -555,23 +566,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }).catch(() => undefined);
   }, []);
 
-  /* 沉浸态 Esc 退出（zen/shortcuts 挂在普通场景，全屏期间由页面层接管 Esc 层级） */
-  React.useEffect(() => {
-    if (!isFullScreen) return undefined;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const target = event.target;
-      if (target instanceof HTMLElement
-        && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable)) return;
-      if (activeSettingsPanel || fullscreenPopoverOpen || hasVisibleFocusOverlay()) return;
-      handleExitFullscreen();
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeSettingsPanel, fullscreenPopoverOpen, handleExitFullscreen, isFullScreen]);
-
   return (
     <div
       className="focus-timer-root"
@@ -597,7 +591,6 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
           onExitFullscreen={handleExitFullscreen}
           onStartUnavailable={showMissingSelectionWarning}
-          onPopoverOpenChange={setFullscreenPopoverOpen}
         />
       ) : (
         <FocusTimerPaperScene
@@ -623,6 +616,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
+          activeSettingsPanel={activeSettingsPanel}
           isSettingsPanelOpen={Boolean(activeSettingsPanel)}
         />
       )}
@@ -634,12 +628,20 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           data-testid="focus-settings-popover"
           data-active-panel={renderedSettingsPanel}
           data-state={settingsPanelMotion}
+          data-dark-surface={media.selectedAtmosphereBackgroundUrl ? 'true' : undefined}
+          role="dialog"
+          aria-label={
+            renderedSettingsPanel === 'audio'
+              ? '背景音设置'
+              : renderedSettingsPanel === 'background'
+                ? '背景图设置'
+                : '显示设置'
+          }
           style={{
             bottom: settingsPanelPosition.bottom,
             left: settingsPanelPosition.left,
             maxHeight: settingsPanelPosition.maxHeight,
           }}
-          aria-live="polite"
         >
           {renderedSettingsPanel === 'display' ? (
             <Suspense fallback={dialogFallback}>
@@ -683,7 +685,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 onNextTrack={nextTrack}
                 onAudioModeChange={setAudioMode}
                 onVolumeChange={setVolume}
-                onVolumeCommit={setVolume}
+                onVolumeCommit={commitVolume}
                 onSelectNoise={playNoise}
                 onRemoveNoise={removeNoise}
               />

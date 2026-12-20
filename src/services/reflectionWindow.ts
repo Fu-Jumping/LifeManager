@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import type { ReflectionLetter } from '../types';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 
 export interface ReflectionWindow {
   weekStart: string;
@@ -16,7 +17,8 @@ export const WEEKLY_REFLECTION_COMMAND_TEXT = '帮我做本周复盘';
  * 自本批起复盘不再对齐自然周；ReflectionLetter.weekStart/weekEnd 的语义同步升级为「窗口起止」。
  */
 export const resolveReflectionWindow = (anchorDate: string): ReflectionWindow => {
-  const anchor = dayjs(anchorDate);
+  const parsed = isValidCalendarDate(anchorDate) ? dayjs(anchorDate) : dayjs(NaN);
+  const anchor = parsed.isValid() ? parsed : dayjs(formatLogicalDate());
   return {
     weekEnd: anchor.format(DATE_FORMAT),
     weekStart: anchor.subtract(6, 'day').format(DATE_FORMAT),
@@ -30,7 +32,13 @@ export const resolveReflectionWindow = (anchorDate: string): ReflectionWindow =>
 export const resolveCalendarReflectionAnchor = (
   viewedWeekEnd: string,
   today: string,
-): string => (viewedWeekEnd <= today ? viewedWeekEnd : today);
+): string => {
+  const safeToday = isValidCalendarDate(today) ? today : formatLogicalDate();
+  if (!isValidCalendarDate(viewedWeekEnd)) {
+    return safeToday;
+  }
+  return viewedWeekEnd <= safeToday ? viewedWeekEnd : safeToday;
+};
 
 const isActiveLetter = (letter: ReflectionLetter): boolean => !letter.deletedAt;
 

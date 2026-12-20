@@ -234,4 +234,115 @@ describe('PrototypeFileTree interactions', () => {
 
     expect(onRenameCommit).not.toHaveBeenCalled();
   });
+
+  it('uses chevron-down for both collapsed and expanded folders, expands all when expandAll=true, and exposes tree accessibility attributes', () => {
+    const { container, rerender } = render(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+      />,
+    );
+
+    const treeItems = container.querySelectorAll('[role="treeitem"]');
+    expect(treeItems.length).toBeGreaterThan(0);
+    // Collapse `work` first so `deep` is hidden, then verify `expandAll` re-expands it
+    fireEvent.click(screen.getByRole('button', { name: 'work' }));
+    expect(screen.queryByText('deep')).not.toBeInTheDocument();
+    const chevrons = container.querySelectorAll('.notes-folder-chevron[data-figma-icon]');
+    expect(chevrons.length).toBeGreaterThanOrEqual(2);
+    chevrons.forEach((icon) => {
+      expect(icon).toHaveAttribute('data-figma-icon', 'chevron-down');
+    });
+
+    rerender(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        expandAll
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('deep')).toBeInTheDocument();
+    expect(container.querySelector('[role="group"]')).toBeInTheDocument();
+    expect(container.querySelector('.notes-doc-more')?.getAttribute('aria-haspopup')).toBe('menu');
+  });
+
+  it('ignores Enter during IME composition and disables dragging while inline renaming', () => {
+    const onRenameCommit = vi.fn();
+    render(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        onRenameCommit={onRenameCommit}
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getByText('archive'));
+    fireEvent.click(screen.getByText('重命名'));
+
+    const input = screen.getByDisplayValue('archive') as HTMLInputElement;
+    const row = input.closest('.notes-folder-row') as HTMLElement;
+    expect(row).toHaveClass('is-renaming');
+    expect(row).toHaveAttribute('draggable', 'false');
+
+    fireEvent.change(input, { target: { value: 'archived' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onRenameCommit).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRenameCommit).toHaveBeenCalledWith('C:\\notes\\archive', 'archived');
+  });
+
+  it('blocks invalid self or descendant drop targets on dragOver and shows relative paths in move submenu', async () => {
+    render(
+      <PrototypeFileTree
+        treeData={sampleTree}
+        rootPath="C:\\notes"
+        activeFile={null}
+        expandAll
+        onSelect={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+      />,
+    );
+
+    const workRow = screen.getByText('work').closest('.notes-folder-row') as HTMLElement;
+    const subRow = screen.getByText('sub').closest('.notes-folder-row') as HTMLElement;
+    const deepRow = screen.getByText('deep').closest('.notes-doc-row') as HTMLElement;
+    const dragTransfer = {
+      effectAllowed: 'move',
+      dropEffect: 'move',
+      types: ['application/x-lifemanager-note-path'],
+      files: [],
+      setData: vi.fn(),
+      getData: () => 'C:\\notes\\work',
+    };
+
+    fireEvent.dragStart(workRow, { dataTransfer: dragTransfer });
+    expect(workRow).toHaveClass('is-dragging');
+
+    fireEvent.dragOver(subRow, { dataTransfer: dragTransfer });
+    expect(dragTransfer.dropEffect).toBe('none');
+    expect(subRow).not.toHaveClass('is-drop-target');
+
+    const deepMoreBtn = deepRow.querySelector('.notes-doc-more') as HTMLElement;
+    fireEvent.click(deepMoreBtn);
+    const moveMenu = await screen.findByText('移动到');
+    fireEvent.mouseEnter(moveMenu);
+    expect(await screen.findByRole('menuitem', { name: '主文件夹' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'archive' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'C:\\notes\\archive' })).not.toBeInTheDocument();
+  });
 });

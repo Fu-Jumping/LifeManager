@@ -1,5 +1,7 @@
+import { syntaxHighlighting } from '@codemirror/language';
 import type { Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { classHighlighter } from '@lezer/highlight';
 
 export const NOTES_CODE_BLOCK_METRICS = {
   fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace",
@@ -97,4 +99,5 @@ export const notesCodeMirrorRemeasureExtension = ViewPlugin.fromClass(NotesCodeB
 export const notesCodeMirrorExtensions: Extension[] = [
   notesCodeMirrorThemeExtension,
   notesCodeMirrorRemeasureExtension,
+  syntaxHighlighting(classHighlighter),
 ];

@@ -1693,4 +1693,86 @@ describe('包2 G3/G4/G5：改期词族、过去日期防线与逾期感知', () 
     });
     expect(withoutAnchor?.executionMode).toBe('auto');
   });
+
+  it('AI-13：昨夜日记解析失败时不静默覆写今天，补记睡眠 05-09 走过去就近，周回顾跟随 weekRange', () => {
+    const badReplace = buildAIActionProposalsFromUserText({
+      text: '把2月30日的日记替换成测试',
+      sessionId: 's-1',
+      messageId: 'm-1',
+      nowIso: '2026-05-10T10:00:00.000Z',
+      activeDate: '2026-05-10',
+      tasks: [],
+      habits: [],
+    });
+    expect(badReplace).toEqual([]);
+
+    const sleepBackfill = buildAIActionProposalsFromUserText({
+      text: '把05-09的睡眠记录删掉',
+      sessionId: 's-1',
+      messageId: 'm-2',
+      nowIso: '2026-05-10T10:00:00.000Z',
+      activeDate: '2026-05-10',
+      tasks: [],
+      habits: [],
+      sleepRecords: [{
+        id: 'sl-0509',
+        date: '2026-05-09',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        quality: 4,
+        tags: [],
+        createdAt: '2026-05-10T00:00:00.000Z',
+        updatedAt: '2026-05-10T00:00:00.000Z',
+      }],
+    });
+    expect(sleepBackfill[0]?.arguments).toMatchObject({ date: '2026-05-09' });
+
+    const reviewAppend = buildAIActionProposalsFromUserText({
+      text: '把周日起始测试追加到周回顾',
+      sessionId: 's-1',
+      messageId: 'm-3',
+      nowIso: '2026-05-10T10:00:00.000Z',
+      activeDate: '2026-05-10',
+      weekRange: { start: '2026-05-10', end: '2026-05-16' },
+      tasks: [],
+      habits: [],
+    });
+    expect(reviewAppend[0]?.arguments).toMatchObject({ weekStartDate: '2026-05-10' });
+  });
+
+  it('AI-21：多任务相对顺延仅作用于各自所属子句，不误改另一任务显式日期', () => {
+    const taskA = {
+      id: 't-a',
+      title: '任务A',
+      status: 'todo' as const,
+      planDate: '2026-05-12',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    };
+    const taskB = {
+      id: 't-b',
+      title: '任务B',
+      status: 'todo' as const,
+      planDate: '2026-05-10',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    };
+    const candidates = [
+      { targetHint: '任务A', planDate: '2026-05-12' },
+      { targetHint: '任务B', planDate: '2026-05-12' },
+    ];
+    applyRelativeDateShiftToTaskUpdateCandidates({
+      candidates,
+      text: '把任务A推迟两天，任务B改到后天',
+      tasks: [taskA, taskB],
+      activeDate: '2026-05-10',
+    });
+    expect(candidates[0].planDate).toBe('2026-05-14');
+    expect(candidates[1].planDate).toBe('2026-05-12');
+  });
 });

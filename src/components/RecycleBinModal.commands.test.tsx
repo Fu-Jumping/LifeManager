@@ -1,47 +1,23 @@
 import { App } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RecycleBinModal from './RecycleBinModal';
 
 const {
   restoreDeletedTaskMock,
   permanentlyDeleteTaskMock,
   clearDeletedTasksMock,
+  purgeExpiredDeletedTasksMock,
+  getDBMock,
   messageSuccessMock,
   messageErrorMock,
 } = vi.hoisted(() => ({
   restoreDeletedTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   permanentlyDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   clearDeletedTasksMock: vi.fn(async () => ({ changed: true, tasks: [], removedCount: 1 })),
-  messageSuccessMock: vi.fn(),
-  messageErrorMock: vi.fn(),
-}));
-
-vi.mock('antd', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('antd')>();
-  return {
-    ...actual,
-    message: {
-      ...actual.message,
-      success: messageSuccessMock,
-      error: messageErrorMock,
-    },
-  };
-});
-
-vi.mock('../commands/tasks', () => ({
-  restoreDeletedTask: restoreDeletedTaskMock,
-  permanentlyDeleteTask: permanentlyDeleteTaskMock,
-  clearDeletedTasks: clearDeletedTasksMock,
-}));
-
-vi.mock('./MarkdownEditor', () => ({
-  default: ({ value }: { value?: string }) => <div>{value || ''}</div>,
-}));
-
-vi.mock('../services/db', () => ({
-  getDB: vi.fn(async () => ({
+  purgeExpiredDeletedTasksMock: vi.fn(async () => ({ changed: false, tasks: [], removedCount: 0 })),
+  getDBMock: vi.fn(async () => ({
     tasks: [
       {
         id: 'deleted-task',
@@ -70,6 +46,35 @@ vi.mock('../services/db', () => ({
       },
     ],
   })),
+  messageSuccessMock: vi.fn(),
+  messageErrorMock: vi.fn(),
+}));
+
+vi.mock('antd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('antd')>();
+  return {
+    ...actual,
+    message: {
+      ...actual.message,
+      success: messageSuccessMock,
+      error: messageErrorMock,
+    },
+  };
+});
+
+vi.mock('../commands/tasks', () => ({
+  restoreDeletedTask: restoreDeletedTaskMock,
+  permanentlyDeleteTask: permanentlyDeleteTaskMock,
+  clearDeletedTasks: clearDeletedTasksMock,
+  purgeExpiredDeletedTasks: purgeExpiredDeletedTasksMock,
+}));
+
+vi.mock('./MarkdownEditor', () => ({
+  default: ({ value }: { value?: string }) => <div>{value || ''}</div>,
+}));
+
+vi.mock('../services/db', () => ({
+  getDB: getDBMock,
   updateDB: vi.fn(async (key: string, value: unknown) => ({
     [key]: value,
   })),
@@ -90,6 +95,10 @@ const renderRecycleBinModal = (props?: Partial<React.ComponentProps<typeof Recyc
 describe('RecycleBinModal command wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('接入纸面兼容外壳，并用卡片展示任务标题、删除时间和查看详情入口', async () => {
@@ -166,5 +175,60 @@ describe('RecycleBinModal command wiring', () => {
 
     expect(await screen.findByTestId('task-info-paper-modal')).toBeInTheDocument();
     expect(document.querySelector('.paper-modal--stack-top')).toBeInTheDocument();
+  });
+
+  it('renders task type badges and remaining expiry tags on recycle bin cards (D-11 / TASK-13)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-10T12:00:00.000Z'));
+
+    getDBMock.mockResolvedValueOnce({
+      tasks: [
+        {
+          id: 'just-deleted',
+          title: 'Just deleted task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-01T09:00:00.000Z',
+          updatedAt: '2026-05-10T11:59:59.000Z',
+          deletedAt: '2026-05-10T11:59:59.000Z',
+        },
+        {
+          id: 'expiring-today',
+          title: 'Expiring today project',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'progress',
+          startDate: '2026-05-01',
+          endDate: '2026-05-20',
+          createdAt: '2026-05-01T08:00:00.000Z',
+          updatedAt: '2026-05-04T00:00:00.000Z',
+          deletedAt: '2026-05-04T00:00:00.000Z',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+          projectMeta: { kind: 'stage', status: 'in_progress' },
+        },
+        {
+          id: 'expired-task',
+          title: 'Already expired task',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-01T09:00:00.000Z',
+          updatedAt: '2026-05-02T11:00:00.000Z',
+          deletedAt: '2026-05-02T11:00:00.000Z',
+        },
+      ],
+    });
+
+    renderRecycleBinModal();
+
+    expect(await screen.findByText('Just deleted task')).toBeInTheDocument();
+    expect(purgeExpiredDeletedTasksMock).toHaveBeenCalledWith(7);
+    expect(screen.getAllByText('普通任务')).toHaveLength(2);
+    expect(screen.getByText('项目')).toBeInTheDocument();
+    expect(screen.getByText('剩余 7 天')).toBeInTheDocument();
+    expect(screen.getByText('今日过期')).toBeInTheDocument();
+    expect(screen.getByText('已过期')).toBeInTheDocument();
   });
 });

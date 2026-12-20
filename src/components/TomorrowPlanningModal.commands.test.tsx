@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import dayjs from 'dayjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TomorrowPlanningModal from './TomorrowPlanningModal';
+
+const renderModal = (ui: React.ReactElement) => render(<AntdApp>{ui}</AntdApp>);
 
 const {
   saveTaskMock,
@@ -61,7 +64,7 @@ describe('TomorrowPlanningModal command wiring', () => {
   });
 
   it('adds an existing task to tomorrow plan through task command', async () => {
-    render(
+    renderModal(
       <TomorrowPlanningModal
         visible
         onCancel={() => undefined}
@@ -81,7 +84,7 @@ describe('TomorrowPlanningModal command wiring', () => {
   });
 
   it('creates a new tomorrow task through task command', async () => {
-    render(
+    renderModal(
       <TomorrowPlanningModal
         visible
         onCancel={() => undefined}
@@ -119,7 +122,7 @@ describe('TomorrowPlanningModal command wiring', () => {
       updatedAt: '2026-03-23T09:30:00.000Z',
     });
 
-    render(
+    renderModal(
       <TomorrowPlanningModal
         visible
         onCancel={() => undefined}
@@ -195,7 +198,7 @@ describe('TomorrowPlanningModal command wiring', () => {
       },
     );
 
-    render(
+    renderModal(
       <TomorrowPlanningModal
         visible
         onCancel={() => undefined}
@@ -214,7 +217,7 @@ describe('TomorrowPlanningModal command wiring', () => {
   });
 
   it('uses explicit targetDate prop and falls back to logical today + 1 under dayStartHour', async () => {
-    const first = render(
+    const first = renderModal(
       <TomorrowPlanningModal
         visible
         targetDate="2026-04-10"
@@ -239,7 +242,7 @@ describe('TomorrowPlanningModal command wiring', () => {
       settings: { schedule: { dayStartHour: 4 } },
     });
 
-    render(
+    renderModal(
       <TomorrowPlanningModal
         visible
         onCancel={() => undefined}
@@ -248,5 +251,143 @@ describe('TomorrowPlanningModal command wiring', () => {
     );
 
     expect(await screen.findByText('明日计划 (2026-03-08)')).toBeInTheDocument();
+  });
+
+  it('rejects whitespace-only titles, trims valid titles, and surfaces save errors without closing', async () => {
+    renderModal(
+      <TomorrowPlanningModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /添加新任务/i }));
+    const [titleInput] = await screen.findAllByRole('textbox');
+    fireEvent.change(titleInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('请输入任务名称')).toBeInTheDocument();
+    });
+    expect(saveTaskMock).not.toHaveBeenCalled();
+
+    saveTaskMock.mockRejectedValueOnce(new Error('save failed'));
+    fireEvent.change(titleInput, { target: { value: '  Trimmed task  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Trimmed task' }),
+      );
+    });
+    expect(screen.getByTestId('tomorrow-add-task-paper-modal')).toBeInTheDocument();
+  });
+
+  it('renders clean time labels without "?" fallback and applies transient-scrollbars on scroll lists', async () => {
+    const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD');
+    mockTasks.push({
+      id: 'start-only-task',
+      title: 'Start only task',
+      status: 'todo',
+      isDailyPlan: true,
+      planDate: tomorrow,
+      startTime: '09:30',
+      timeSpent: 0,
+      createdAt: '2026-03-23T09:00:00.000Z',
+      updatedAt: '2026-03-23T09:00:00.000Z',
+    } as any);
+
+    renderModal(
+      <TomorrowPlanningModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByText('09:30 开始')).toBeInTheDocument();
+    expect(screen.queryByText(/\?/)).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.transient-scrollbars').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('unifies tomorrow plan count with recurring/range read-only items, buckets startDate-only tasks, and excludes range tasks from pool (TASK-01/STAT-12)', async () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const tomorrow = dayjs().add(1, 'day').format('YYYY-MM-DD');
+    const dayAfter = dayjs().add(2, 'day').format('YYYY-MM-DD');
+    mockTasks.push(
+      {
+        id: 'start-date-only-tomorrow',
+        title: 'StartDate only tomorrow',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'single',
+        startDate: tomorrow,
+        timeSpent: 0,
+        createdAt: '2026-03-23T09:00:00.000Z',
+        updatedAt: '2026-03-23T09:00:00.000Z',
+      } as any,
+      {
+        id: 'range-spanning-tomorrow',
+        title: 'Range spanning tomorrow',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'range',
+        startDate: today,
+        endDate: dayAfter,
+        timeSpent: 0,
+        createdAt: '2026-03-23T09:00:00.000Z',
+        updatedAt: '2026-03-23T09:00:00.000Z',
+      } as any,
+      {
+        id: 'range-outside-tomorrow',
+        title: 'Range outside tomorrow',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'range',
+        startDate: dayjs().add(5, 'day').format('YYYY-MM-DD'),
+        endDate: dayjs().add(7, 'day').format('YYYY-MM-DD'),
+        timeSpent: 0,
+        createdAt: '2026-03-23T09:00:00.000Z',
+        updatedAt: '2026-03-23T09:00:00.000Z',
+      } as any,
+      {
+        id: 'recurring-daily-tomorrow',
+        title: 'Daily recurring tomorrow',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'recurring',
+        startDate: today,
+        recurringRule: { frequency: 'daily', interval: 1 },
+        timeSpent: 0,
+        createdAt: '2026-03-23T09:00:00.000Z',
+        updatedAt: '2026-03-23T09:00:00.000Z',
+      } as any,
+    );
+
+    renderModal(
+      <TomorrowPlanningModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByText('明日计划 (3)')).toBeInTheDocument();
+    expect(screen.getByText('StartDate only tomorrow')).toBeInTheDocument();
+    expect(screen.getByTestId('tomorrow-plan-remove-start-date-only-tomorrow')).toBeInTheDocument();
+
+    const rangeCard = screen.getByTestId('tomorrow-plan-readonly-range-spanning-tomorrow');
+    expect(rangeCard).toHaveTextContent('Range spanning tomorrow');
+    expect(rangeCard).toHaveTextContent('跨天任务');
+
+    const recurringCard = screen.getByTestId(`tomorrow-plan-readonly-recurring-daily-tomorrow:${tomorrow}`);
+    expect(recurringCard).toHaveTextContent('Daily recurring tomorrow');
+    expect(recurringCard).toHaveTextContent('重复任务');
+
+    fireEvent.click(screen.getByTestId('tomorrow-plan-open-pool'));
+    expect(await screen.findByText('任务池 (1)')).toBeInTheDocument();
+    expect(screen.getByText('Pool task')).toBeInTheDocument();
+    expect(screen.queryByText('Range outside tomorrow')).not.toBeInTheDocument();
   });
 });

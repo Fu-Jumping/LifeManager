@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { DBData, Task } from '../../../types';
-import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { getProjectKind, getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
-import { countTaskManagerScopes, filterTaskManagerTasks } from '../../taskManagerFilters';
+import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from '../../taskManagerFilters';
 import { TASK_MANAGER_VIEW_LABELS, type TaskManagerViewKey } from '../taskManagerViewMeta';
 import type { useTaskManagerViewState } from './useTaskManagerViewState';
 
@@ -15,6 +15,7 @@ type UseTaskManagerDerivedDataOptions = {
   taskOccurrences: NonNullable<DBData['taskOccurrences']>;
   viewState: TaskManagerViewState;
   dayStartHour?: number;
+  startOfWeek?: 0 | 1;
 };
 
 export function useTaskManagerDerivedData({
@@ -22,6 +23,7 @@ export function useTaskManagerDerivedData({
   taskOccurrences,
   viewState,
   dayStartHour,
+  startOfWeek,
 }: UseTaskManagerDerivedDataOptions) {
   const filteredTasks = useMemo(() => (
     filterTaskManagerTasks(tasks, {
@@ -30,6 +32,8 @@ export function useTaskManagerDerivedData({
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
       dayStartHour,
+      taskOccurrences,
+      startOfWeek,
       timeScopeFilter: viewState.timeScopeFilter,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
@@ -40,7 +44,9 @@ export function useTaskManagerDerivedData({
     })
   ), [
     tasks,
+    taskOccurrences,
     dayStartHour,
+    startOfWeek,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.showCompleted,
@@ -61,6 +67,8 @@ export function useTaskManagerDerivedData({
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
       dayStartHour,
+      taskOccurrences,
+      startOfWeek,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
       projectStatusFilter: viewState.projectStatusFilter,
@@ -69,7 +77,9 @@ export function useTaskManagerDerivedData({
     })
   ), [
     tasks,
+    taskOccurrences,
     dayStartHour,
+    startOfWeek,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.showCompleted,
@@ -86,27 +96,33 @@ export function useTaskManagerDerivedData({
 
   const isTaskOpenForAI = useCallback((task: Task) => {
     if (isProjectTask(task)) {
-      return getProjectStatus(task) !== 'completed';
+      return getProjectStatus(task, viewState.logicalDate, dayStartHour) !== 'completed';
     }
     return task.status !== 'completed';
-  }, []);
+  }, [dayStartHour, viewState.logicalDate]);
 
   const taskManagerAIContextSummary = useMemo(() => {
     const visibleOpenTasks = filteredTasks.filter(isTaskOpenForAI);
     const openTaskCount = activeTasks.filter(isTaskOpenForAI).length;
-    const overdueTaskCount = activeTasks.filter((task) => {
-      const taskDate = task.planDate ?? task.startDate;
-      return Boolean(taskDate && taskDate < viewState.logicalDate && isTaskOpenForAI(task));
-    }).length;
+    const overdueTaskCount = activeTasks.filter((task) => (
+      isTaskOpenForAI(task)
+      && matchesTaskTimeScope(task, 'overdue', viewState.logicalDate, dayStartHour, taskOccurrences, startOfWeek)
+    )).length;
     const studyTasks = activeTasks.filter((task) => task.scene === 'study' && isTaskOpenForAI(task));
+    const resolveStudyDeadline = (task: Task): string | undefined => {
+      if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
+        return task.endDate || task.planDate || task.startDate;
+      }
+      return task.planDate ?? task.startDate;
+    };
     const upcomingAcademicDeadlines = studyTasks
-      .filter((task) => {
-        const taskDate = task.planDate ?? task.startDate;
-        return Boolean(taskDate && taskDate >= viewState.logicalDate);
-      })
-      .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''))
+      .map((task) => ({ task, deadline: resolveStudyDeadline(task) }))
+      .filter((item): item is { task: Task; deadline: string } => (
+        Boolean(item.deadline && item.deadline >= viewState.logicalDate)
+      ))
+      .sort((a, b) => a.deadline.localeCompare(b.deadline))
       .slice(0, 3)
-      .map((task) => `${task.title}（${task.planDate ?? task.startDate}）`);
+      .map(({ task, deadline }) => `${task.title}（${deadline}）`);
 
     return buildTaskManagerAIContextSummary({
       activeViewLabel: TASK_MANAGER_VIEW_LABELS[viewState.activeTab as TaskManagerViewKey],
@@ -117,7 +133,16 @@ export function useTaskManagerDerivedData({
       upcomingAcademicDeadlines,
       highlightedTaskTitles: visibleOpenTasks.slice(0, 5).map((task) => task.title),
     });
-  }, [activeTasks, filteredTasks, isTaskOpenForAI, viewState.activeTab, viewState.logicalDate]);
+  }, [
+    activeTasks,
+    dayStartHour,
+    filteredTasks,
+    isTaskOpenForAI,
+    startOfWeek,
+    taskOccurrences,
+    viewState.activeTab,
+    viewState.logicalDate,
+  ]);
 
   const calendarViewTasks = useMemo(() => {
     const singleAndRangeTasks = filteredTasks.filter((task) => {
@@ -149,11 +174,12 @@ export function useTaskManagerDerivedData({
       {
         startDate: rangeStart,
         endDate: rangeEnd,
+        startOfWeek,
       },
     );
 
     return [...singleAndRangeTasks, ...recurringOccurrences];
-  }, [filteredTasks, taskOccurrences, viewState.calendarPanelDate, viewState.calendarPanelMode, viewState.logicalDate]);
+  }, [filteredTasks, startOfWeek, taskOccurrences, viewState.calendarPanelDate, viewState.calendarPanelMode, viewState.logicalDate]);
 
   return {
     filteredTasks,

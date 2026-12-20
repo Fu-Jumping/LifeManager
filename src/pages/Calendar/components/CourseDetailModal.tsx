@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/CourseDetailModal.tsx
-import React, { useMemo, useState } from 'react';
-import { message } from 'antd';
+import React, { useEffect, useMemo, useState } from 'react';
+import { App } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -8,12 +8,20 @@ import {
   softDeleteCourseException,
 } from '../../../commands/calendar';
 import { setTaskCompleted } from '../../../commands/tasks';
-import type { Course, CourseException, CourseSchedule, Task } from '../../../types';
+import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import {
+  formatCalendarTime,
+  resolveCourseExceptionsForDate,
+  resolveEffectiveTimeRange,
+  resolveTaskIntervalsOnDate,
+} from '../utils';
+import type { Course, CourseException, CourseSchedule, Task, TaskOccurrenceRecord } from '../../../types';
 import { PaperModal } from '../../../components/paper';
 import {
   DSButton,
   DSCheckbox,
   DSGhostButton,
+  DSTag,
   DSTextarea,
   FigmaIcon,
 } from '../../../components/design-system';
@@ -26,6 +34,8 @@ interface CourseDetailModalProps {
   date: string | null;
   exceptions: CourseException[];
   tasks?: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
+  timeFormat?: '12h' | '24h';
   onEditCourse: (course: Course) => void;
   onAddTask: (date: string, startTime: string, endTime: string) => void;
   onRefresh: () => void;
@@ -39,54 +49,88 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   date,
   exceptions,
   tasks = [],
+  taskOccurrences = [],
+  timeFormat,
   onEditCourse,
   onAddTask,
   onRefresh,
 }) => {
+  const { message } = App.useApp();
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteContent, setNoteContent] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const currentNote = useMemo(() => {
+  const resolvedExceptions = useMemo(() => {
     if (!course || !date) {
-      return null;
+      return undefined;
     }
-
-    return (
-      exceptions.find(
-        (item) =>
-          item.courseId === course.id &&
-          item.originalDate === date &&
-          item.type === 'note' &&
-          !item.deletedAt,
-      ) ?? null
-    );
+    return resolveCourseExceptionsForDate(exceptions, course.id, date);
   }, [course, date, exceptions]);
 
+  const currentNote = resolvedExceptions?.note ?? null;
+  const cancelException = resolvedExceptions?.cancel;
+  const modifyException = resolvedExceptions?.modify;
+
+  const effectiveStartTime = modifyException?.newStartTime || schedule?.startTime || '';
+  const effectiveEndTime = modifyException?.newEndTime || schedule?.endTime || '';
+  const effectiveLocation = modifyException?.newLocation
+    || currentNote?.newLocation
+    || schedule?.location
+    || course?.defaultLocation
+    || '未设置地点';
+
+  useEffect(() => {
+    setIsEditingNote(false);
+    setNoteContent(currentNote?.note || '');
+  }, [course?.id, currentNote?.note, date, visible]);
+
   const courseTasks = useMemo(() => {
-    if (!schedule || !date) {
+    if (!course || !schedule || !date) {
       return [];
     }
 
-    return tasks.filter((task) => {
-      if (task.deletedAt) {
-        return false;
+    const prevDateStr = dayjs(date).subtract(1, 'day').format('YYYY-MM-DD');
+    const courseRange = resolveEffectiveTimeRange(effectiveStartTime, effectiveEndTime);
+    const courseIntervals: Array<[number, number]> = [];
+    if (courseRange) {
+      if (courseRange.isOvernight) {
+        if (24 * 60 > courseRange.startMin) {
+          courseIntervals.push([courseRange.startMin, 24 * 60]);
+        }
+      } else if (courseRange.endMin > courseRange.startMin) {
+        courseIntervals.push([courseRange.startMin, courseRange.endMin]);
       }
-      const taskDate = task.startDate || task.planDate;
-      if (taskDate !== date || !task.startTime) {
-        return false;
+    }
+    const linkedSet = new Set(course.linkedTaskIds ?? []);
+    const recurring = resolveTasksForDateRange(
+      { tasks, taskOccurrences },
+      { startDate: prevDateStr, endDate: date },
+    );
+    const byId = new Map<string, Task>();
+    tasks.forEach((task) => {
+      if (!task.deletedAt && task.dateMode !== 'recurring') {
+        byId.set(task.id, task);
       }
-
-      const [courseStartHour, courseStartMinute] = schedule.startTime.split(':').map(Number);
-      const [courseEndHour, courseEndMinute] = schedule.endTime.split(':').map(Number);
-      const [taskStartHour, taskStartMinute] = task.startTime.split(':').map(Number);
-      const courseStart = courseStartHour * 60 + courseStartMinute;
-      const courseEnd = courseEndHour * 60 + courseEndMinute;
-      const taskStart = taskStartHour * 60 + taskStartMinute;
-
-      return taskStart >= courseStart && taskStart < courseEnd;
     });
-  }, [tasks, schedule, date]);
+    recurring.forEach((task) => {
+      if (!task.deletedAt) {
+        byId.set(task.id, task);
+      }
+    });
+
+    return Array.from(byId.values()).filter((task) => {
+      if (linkedSet.has(task.id)) {
+        return true;
+      }
+      if (!task.startTime || courseIntervals.length === 0) {
+        return false;
+      }
+      const taskIntervals = resolveTaskIntervalsOnDate(task, date, prevDateStr);
+      return taskIntervals.some(([tStart, tEnd]) => (
+        courseIntervals.some(([cStart, cEnd]) => tStart < cEnd && tEnd > cStart)
+      ));
+    });
+  }, [course, date, effectiveEndTime, effectiveStartTime, schedule, taskOccurrences, tasks]);
 
   const handleSaveNote = async () => {
     if (!course || !date) {
@@ -142,6 +186,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     return null;
   }
 
+  const formattedCourseStart = formatCalendarTime(effectiveStartTime, timeFormat);
+  const formattedCourseEnd = formatCalendarTime(effectiveEndTime, timeFormat);
+
   return (
     <PaperModal
       className="calendar-paper-modal"
@@ -151,7 +198,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
         onCancel();
       }}
       title="课程详情"
-      subtitle={`${dayjs(date).format('MM月D日 dddd')} · ${schedule.startTime} - ${schedule.endTime}`}
+      subtitle={`${dayjs(date).format('MM月D日 dddd')} · ${formattedCourseStart} - ${formattedCourseEnd}${cancelException ? ' · 已调休' : modifyException ? ' · 已调课' : ''}`}
       kind="detail"
       size="compact"
       width={400}
@@ -166,7 +213,6 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
             alignItems: 'center',
             gap: 12,
             marginBottom: 16,
-            paddingRight: 32,
           }}
         >
           <div className="course-detail-swatch" style={{ background: course.color }} />
@@ -174,6 +220,11 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
             <div className="course-detail-name">{course.name}</div>
             <div className="course-detail-meta">
               <span>{dayjs(date).format('MM月D日 dddd')}</span>
+              {cancelException ? (
+                <DSTag color="yellow" size="sm">{cancelException.reason || '本周已调休'}</DSTag>
+              ) : modifyException ? (
+                <DSTag color="blue" size="sm">本周已调课</DSTag>
+              ) : null}
             </div>
           </div>
           <DSGhostButton
@@ -191,11 +242,11 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
             <div className="course-detail-info-row" style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
               <span className="course-detail-info-item">
                 <FigmaIcon name="clock" size={14} />
-                <span>{schedule.startTime} - {schedule.endTime}</span>
+                <span>{formattedCourseStart} - {formattedCourseEnd}</span>
               </span>
               <span className="course-detail-info-item">
                 <FigmaIcon name="environment" size={14} />
-                <span>{schedule.location || course.defaultLocation || '未设置地点'}</span>
+                <span>{effectiveLocation}</span>
               </span>
             </div>
             {course.teacher ? (
@@ -207,11 +258,34 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
 
             <hr className="course-detail-divider" />
 
+            {course.note?.trim() ? (
+              <div>
+                <div className="course-detail-section-head">
+                  <span className="course-detail-section-title">
+                    <FigmaIcon name="book" size={14} />
+                    <span>课程长期备注</span>
+                  </span>
+                </div>
+                <div
+                  className="course-detail-note"
+                  style={{
+                    background: 'var(--lm-paper-surface-subtle)',
+                    padding: 12,
+                    borderRadius: 8,
+                    color: 'var(--lm-paper-text)',
+                    border: '1px solid var(--lm-paper-line)',
+                  }}
+                >
+                  {course.note}
+                </div>
+              </div>
+            ) : null}
+
             <div>
               <div className="course-detail-section-head">
                 <span className="course-detail-section-title">
                   <FigmaIcon name="form" size={14} />
-                  <span>课程备注</span>
+                  <span>本节课堂备注</span>
                 </span>
                 {!isEditingNote ? (
                   <DSGhostButton
@@ -233,7 +307,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                     rows={3}
                     value={noteContent}
                     onChange={(event) => setNoteContent(event.target.value)}
-                    placeholder="记录这次课程的备注或提醒..."
+                    placeholder="记录本节课的课堂备注或提醒..."
                   />
                   <div className="course-detail-note-actions">
                     <DSButton
@@ -285,6 +359,11 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                 <ul className="course-detail-task-list">
                   {courseTasks.map((task) => {
                     const done = task.status === 'completed';
+                    const taskTimeLabel = task.startTime && task.endTime
+                      ? `${formatCalendarTime(task.startTime, timeFormat)} - ${formatCalendarTime(task.endTime, timeFormat)}`
+                      : task.startTime
+                        ? `${formatCalendarTime(task.startTime, timeFormat)} 起`
+                        : (task.startDate || task.planDate || '全天');
                     return (
                       <li key={task.id} className="course-detail-task-row">
                         <DSCheckbox
@@ -304,7 +383,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                             {task.title}
                           </span>
                           <span className="course-detail-task-time">
-                            {task.startTime} - {task.endTime}
+                            {taskTimeLabel}
                           </span>
                         </span>
                       </li>
@@ -324,7 +403,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                     message.warning('当前课程时段最多只能关联 2 个任务');
                     return;
                   }
-                  onAddTask(date, schedule.startTime, schedule.endTime);
+                  onAddTask(date, effectiveStartTime, effectiveEndTime);
                 }}
               >
                 新增课程任务

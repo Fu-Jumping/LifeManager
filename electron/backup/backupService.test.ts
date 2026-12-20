@@ -12,7 +12,7 @@ import { createAgentMemoryRepository } from '../storage/agentMemoryRepository';
 import { createFtsIndexRepository } from '../storage/ftsIndexRepository';
 import { SCHEMA_VERSION } from '../storage/schema';
 import { SqliteStore } from '../storage/sqliteStore';
-import { createBackupService } from './backupService';
+import { createBackupService, sanitizeSafeStorePrefs } from './backupService';
 import { createZipBuffer, readZipBuffer } from './zipArchive';
 
 const tempDirs: string[] = [];
@@ -868,5 +868,144 @@ describe('backupService', () => {
       vi.doUnmock('./zipArchive');
       vi.resetModules();
     }
+  });
+
+  it('retries atomic backup write on transient Windows EPERM rename lock and leaves no .tmp residue (K-2)', async () => {
+    const rootDir = makeTempDir('lm-backup-retry-');
+    const userDataDir = path.join(rootDir, 'user-data');
+    const notesRoot = path.join(rootDir, 'notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    const targetZip = path.join(rootDir, 'retry-backup.zip');
+    const originalRename = fsp.rename.bind(fsp);
+    let renameCalls = 0;
+    const renameSpy = vi.spyOn(fsp, 'rename').mockImplementation(async (oldPath, newPath) => {
+      renameCalls += 1;
+      if (renameCalls === 1) {
+        const err = new Error('transient EPERM lock') as NodeJS.ErrnoException;
+        err.code = 'EPERM';
+        throw err;
+      }
+      return originalRename(oldPath, newPath);
+    });
+
+    try {
+      const snapshot = createBaseDBData();
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => snapshot,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const exported = await service.exportBackupPackage({ targetPath: targetZip });
+      expect(exported.filePath).toBe(path.resolve(targetZip));
+      expect(renameCalls).toBe(2);
+      expect(fs.existsSync(targetZip)).toBe(true);
+      const leftoverTmp = fs.readdirSync(rootDir).filter((name) => name.includes('.tmp'));
+      expect(leftoverTmp).toEqual([]);
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
+
+  it('sanitizes aiWebSearchConfig in backup store prefs and leaves no .tmp residue when restoring notes (N-1, N-2)', async () => {
+    expect(
+      sanitizeSafeStorePrefs({
+        aiWebSearchConfig: {
+          enabled: true,
+          provider: 'tavily',
+          endpoint: 'http://127.0.0.1:43120/v1/tools/call',
+          injectedExtra: 'should-drop',
+        },
+      }),
+    ).toEqual({
+      aiWebSearchConfig: {
+        enabled: true,
+        provider: 'tavily',
+      },
+    });
+
+    expect(
+      sanitizeSafeStorePrefs({
+        aiWebSearchConfig: {
+          enabled: true,
+          provider: 'tavily',
+          endpoint: 'https://tavily.example.com/search',
+          injectedExtra: 'drop-me',
+        },
+      }),
+    ).toEqual({
+      aiWebSearchConfig: {
+        enabled: true,
+        provider: 'tavily',
+        endpoint: 'https://tavily.example.com/search',
+      },
+    });
+
+    const rootDir = makeTempDir('lm-backup-notes-atomic-');
+    const sourceUserData = path.join(rootDir, 'src-data');
+    const sourceNotes = path.join(rootDir, 'src-notes');
+    const destUserData = path.join(rootDir, 'dst-data');
+    const destNotes = path.join(rootDir, 'dst-notes');
+    fs.mkdirSync(sourceUserData, { recursive: true });
+    fs.mkdirSync(path.join(sourceNotes, '.lifemanager'), { recursive: true });
+    fs.mkdirSync(destUserData, { recursive: true });
+    fs.mkdirSync(destNotes, { recursive: true });
+    fs.writeFileSync(path.join(sourceNotes, 'demo.md'), '# 原子恢复笔记', 'utf-8');
+    fs.writeFileSync(
+      path.join(sourceNotes, '.lifemanager', 'note-meta.json'),
+      JSON.stringify({ version: 1, docs: { 'demo.md': { tags: ['安全'] } } }),
+      'utf-8',
+    );
+
+    const snapshot = createBaseDBData();
+    const srcService = createBackupService({
+      getUserDataDir: () => sourceUserData,
+      getNotesRoot: () => sourceNotes,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => snapshot,
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async () => {},
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+    });
+    const backupZip = path.join(rootDir, 'notes-backup.zip');
+    await srcService.exportBackupPackage({ targetPath: backupZip });
+
+    const dstService = createBackupService({
+      getUserDataDir: () => destUserData,
+      getNotesRoot: () => destNotes,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => snapshot,
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async () => {},
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+    });
+    const restored = await dstService.restoreBackupFile(backupZip);
+    expect(restored.ok).toBe(true);
+    expect(fs.readFileSync(path.join(destNotes, 'demo.md'), 'utf-8')).toBe('# 原子恢复笔记');
+    expect(fs.readdirSync(destNotes).filter((name) => name.includes('.tmp'))).toEqual([]);
+    expect(
+      fs.readdirSync(path.join(destNotes, '.lifemanager')).filter((name) => name.includes('.tmp')),
+    ).toEqual([]);
   });
 });

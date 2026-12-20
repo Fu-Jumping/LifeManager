@@ -1,7 +1,18 @@
 import type { DailyWater, DietRecord, SleepRecord } from '../types';
-import { formatIsoDateLocal } from '../utils/dateFormatting';
+import {
+  computeCircularStdDevMinutes,
+  formatLogicalDate,
+  isValidCalendarDate,
+  parseHourMinute,
+} from '../utils/logicalDate';
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
+const FALLBACK_WATER_GOAL = 2000;
+
+export interface WellnessTrendOptions {
+  startDate?: string;
+  dayStartHour?: number;
+}
 
 const formatDate = (date: Date): string => {
   const year = date.getUTCFullYear();
@@ -11,20 +22,12 @@ const formatDate = (date: Date): string => {
 };
 
 const parseDateValue = (value?: string): number | null => {
-  if (!value) {
+  if (!value || !isValidCalendarDate(value)) {
     return null;
   }
 
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) {
-    return null;
-  }
-
-  return Date.UTC(
-    Number(match[1]),
-    Number(match[2]) - 1,
-    Number(match[3]),
-  );
+  const [year, month, day] = value.split('-').map(Number);
+  return Date.UTC(year, month - 1, day);
 };
 
 const shiftDate = (value: string, offsetDays: number): string => {
@@ -37,45 +40,81 @@ const shiftDate = (value: string, offsetDays: number): string => {
 };
 
 const parseTimeToMinutes = (value?: string): number | null => {
-  if (!value) {
-    return null;
-  }
-
-  const match = value.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) {
-    return null;
-  }
-
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (
-    !Number.isInteger(hour)
-    || !Number.isInteger(minute)
-    || hour < 0
-    || hour > 23
-    || minute < 0
-    || minute > 59
-  ) {
-    return null;
-  }
-
-  return hour * 60 + minute;
+  const parsed = value ? parseHourMinute(value, { allow24: false }) : null;
+  return parsed ? parsed.totalMinutes : null;
 };
+
+const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
+  if (!Number.isFinite(record.duration) || record.duration <= 0) {
+    return 0;
+  }
+  const latency = (
+    typeof record.sleepLatencyMinutes === 'number'
+    && Number.isFinite(record.sleepLatencyMinutes)
+    && record.sleepLatencyMinutes > 0
+  )
+    ? Math.round(record.sleepLatencyMinutes)
+    : 0;
+  return Math.max(0, record.duration - latency);
+};
+
+const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
+  const byDate = new Map<string, SleepRecord>();
+  for (const record of records) {
+    const existing = byDate.get(record.date);
+    if (!existing) {
+      byDate.set(record.date, record);
+      continue;
+    }
+
+    const recordValid = Number.isFinite(record.duration) && record.duration > 0;
+    const existingValid = Number.isFinite(existing.duration) && existing.duration > 0;
+    if (recordValid && !existingValid) {
+      byDate.set(record.date, record);
+      continue;
+    }
+    if (!recordValid && existingValid) {
+      continue;
+    }
+
+    const recordUpdated = record.updatedAt ?? '';
+    const existingUpdated = existing.updatedAt ?? '';
+    if (recordUpdated > existingUpdated) {
+      byDate.set(record.date, record);
+      continue;
+    }
+    if (recordUpdated === existingUpdated && record.duration >= existing.duration) {
+      byDate.set(record.date, record);
+    }
+  }
+
+  return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
+};
+
+const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
+  const byDate = new Map<string, DailyWater>();
+  for (const record of records) {
+    if (!Number.isFinite(record.amount) || record.amount <= 0) {
+      continue;
+    }
+    const existing = byDate.get(record.date);
+    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+      byDate.set(record.date, record);
+    }
+  }
+  return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
+};
+
+const resolveSafeWaterGoal = (goal: number): number => (
+  typeof goal === 'number' && Number.isFinite(goal) && goal > 0
+    ? goal
+    : FALLBACK_WATER_GOAL
+);
 
 const averageNumber = (values: number[]): number | null =>
   values.length > 0
     ? values.reduce((sum, value) => sum + value, 0) / values.length
     : null;
-
-const toRegularityDelta = (values: number[]): number | null => {
-  if (values.length === 0) {
-    return null;
-  }
-
-  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
-  const variance = values.reduce((sum, value) => sum + ((value - average) ** 2), 0) / values.length;
-  return Math.sqrt(variance);
-};
 
 const formatDuration = (minutes: number | null): string => {
   if (minutes === null || !Number.isFinite(minutes)) {
@@ -189,22 +228,36 @@ export interface DietTrendSummary extends WellnessTrendSummaryBase {
   suggestion: string;
 }
 
-// 默认兜底改用本地时区 ISO（包3 G9）：本地 formatDate 是 UTC 切片，东八区
-// 午夜 0–8 点会把「今天」兜底成昨天；且不能随用户 dateFormat 设置变形。
+// 默认兜底改用逻辑本地日期（兼容 dayStartHour 与本地时区）。
 export const resolveWellnessActiveDate = (
   activeDate?: string,
-  fallbackDate = formatIsoDateLocal(new Date()),
-): string => parseDateValue(activeDate) === null ? fallbackDate : activeDate!;
+  fallbackDate?: string,
+  dayStartHour?: number,
+): string => {
+  const effectiveFallback = fallbackDate ?? formatLogicalDate(undefined, dayStartHour);
+  return parseDateValue(activeDate) === null ? effectiveFallback : activeDate!;
+};
 
 export const buildWellnessTrendWindow = (
   activeDate?: string,
-  fallbackDate = formatIsoDateLocal(new Date()),
+  fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): WellnessTrendWindow => {
-  const resolvedActiveDate = resolveWellnessActiveDate(activeDate, fallbackDate);
+  const resolvedActiveDate = resolveWellnessActiveDate(
+    activeDate,
+    fallbackDate,
+    options?.dayStartHour,
+  );
+  const explicitStart = options?.startDate;
+  const hasValidStart = Boolean(
+    explicitStart
+    && parseDateValue(explicitStart) !== null
+    && explicitStart <= resolvedActiveDate,
+  );
 
   return {
     activeDate: resolvedActiveDate,
-    startDate: shiftDate(resolvedActiveDate, -6),
+    startDate: hasValidStart ? explicitStart! : shiftDate(resolvedActiveDate, -6),
     endDate: resolvedActiveDate,
   };
 };
@@ -213,8 +266,9 @@ export const summarizeSleepTrend = (
   records: SleepRecord[],
   activeDate?: string,
   fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): SleepTrendSummary => {
-  const metrics = calculateSleepTrendMetrics(records, activeDate, fallbackDate);
+  const metrics = calculateSleepTrendMetrics(records, activeDate, fallbackDate, options);
   const { window, records: relevantRecords } = metrics;
   const {
     recordCount,
@@ -300,9 +354,12 @@ export const calculateSleepTrendMetrics = (
   records: SleepRecord[],
   activeDate?: string,
   fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): SleepTrendMetrics => {
-  const window = buildWellnessTrendWindow(activeDate, fallbackDate);
-  const relevantRecords = takeWindowRecords(records, window.startDate, window.endDate);
+  const window = buildWellnessTrendWindow(activeDate, fallbackDate, options);
+  const relevantRecords = dedupeSleepRecordsByDate(
+    takeWindowRecords(records, window.startDate, window.endDate),
+  );
   const aggregate = calculateSleepTrendMetricsFromRecords(relevantRecords);
 
   return {
@@ -312,40 +369,39 @@ export const calculateSleepTrendMetrics = (
   };
 };
 
-// 跨午夜入睡时间归一化（如 01:00 计为次日 25:00），防止 23:30 与 01:00 计算波动时出现 ±500 分钟以上的伪影
-const normalizeBedtimeMinutesForRegularity = (minutes: number): number =>
-  (minutes < 12 * 60 ? minutes + 24 * 60 : minutes);
-
 export const calculateSleepTrendMetricsFromRecords = (
   records: SleepRecord[],
 ): SleepTrendAggregateMetrics => {
-  const relevantRecords = [...records];
-  const durations = relevantRecords
-    .map((record) => record.duration)
-    .filter((value) => Number.isFinite(value) && value > 0);
+  const relevantRecords = dedupeSleepRecordsByDate(records);
+  const validDurationRecords = relevantRecords.filter(
+    (record) => Number.isFinite(record.duration) && record.duration > 0,
+  );
+  const netDurations = validDurationRecords.map(resolveNetSleepDurationMinutes);
   const qualities = relevantRecords
     .map((record) => Number(record.quality))
     .filter((value) => Number.isFinite(value) && value > 0);
   const bedValues = relevantRecords
     .map((record) => parseTimeToMinutes(record.bedTime))
-    .filter((value): value is number => value !== null)
-    .map(normalizeBedtimeMinutesForRegularity);
+    .filter((value): value is number => value !== null);
   const wakeValues = relevantRecords
     .map((record) => parseTimeToMinutes(record.wakeTime))
     .filter((value): value is number => value !== null);
   const wakeEnergyValues = relevantRecords
     .map((record) => record.wakeEnergy)
-    .filter((value): value is NonNullable<SleepRecord['wakeEnergy']> => value !== undefined);
-  const totalNightMinutes = relevantRecords.reduce((sum, record) => sum + record.duration, 0);
+    .filter((value): value is NonNullable<SleepRecord['wakeEnergy']> => value !== undefined && Number.isFinite(value));
+  const totalNightMinutes = netDurations.reduce((sum, value) => sum + value, 0);
   const totalNapMinutes = relevantRecords.reduce(
-    (sum, record) => sum + (record.naps ?? []).reduce((napSum, nap) => napSum + nap.duration, 0),
+    (sum, record) => sum + (record.naps ?? []).reduce(
+      (napSum, nap) => napSum + (Number.isFinite(nap.duration) && nap.duration > 0 ? nap.duration : 0),
+      0,
+    ),
     0,
   );
-  const averageDurationMinutes = averageNumber(durations);
+  const averageDurationMinutes = averageNumber(netDurations);
   const averageQuality = averageNumber(qualities);
   const wakeEnergyAverage = averageNumber(wakeEnergyValues);
-  const bedTimeRegularityDeltaMinutes = toRegularityDelta(bedValues);
-  const wakeTimeRegularityDeltaMinutes = toRegularityDelta(wakeValues);
+  const bedTimeRegularityDeltaMinutes = computeCircularStdDevMinutes(bedValues);
+  const wakeTimeRegularityDeltaMinutes = computeCircularStdDevMinutes(wakeValues);
   // 「晚睡」= 凌晨 00:00–04:59 入睡（分钟 0–299）。此前误用 `>= 60` 把 23:xx 的
   // 正常睡前时段全部判成晚睡，导致反思信反复出现「4 天在 01:00 后入睡」这类
   // 复现性错误数字（评测 F10/F12/F15/F17 同源根因），此处为唯一权威谓词。
@@ -353,7 +409,7 @@ export const calculateSleepTrendMetricsFromRecords = (
     const bedtime = parseTimeToMinutes(record.bedTime);
     return bedtime !== null && bedtime < 300;
   }).length;
-  const shortSleepCount = relevantRecords.filter((record) => record.duration < 420).length;
+  const shortSleepCount = netDurations.filter((duration) => duration < 420).length;
 
   return {
     recordCount: relevantRecords.length,
@@ -373,15 +429,20 @@ export const summarizeWaterTrend = (
   records: DailyWater[],
   activeDate?: string,
   fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): WaterTrendSummary => {
-  const window = buildWellnessTrendWindow(activeDate, fallbackDate);
-  const relevantRecords = takeWindowRecords(records, window.startDate, window.endDate);
-  const amounts = relevantRecords
-    .map((record) => record.amount)
-    .filter((value) => Number.isFinite(value) && value > 0);
+  const window = buildWellnessTrendWindow(activeDate, fallbackDate, options);
+  const relevantRecords = dedupeWaterRecordsByDate(
+    takeWindowRecords(records, window.startDate, window.endDate),
+  );
+  const amounts = relevantRecords.map((record) => record.amount);
   const averageAmount = averageNumber(amounts);
-  const goalMetCount = relevantRecords.filter((record) => record.amount >= record.goal).length;
-  const lowIntakeCount = relevantRecords.filter((record) => record.amount < record.goal * 0.7).length;
+  const goalMetCount = relevantRecords.filter(
+    (record) => record.amount >= resolveSafeWaterGoal(record.goal),
+  ).length;
+  const lowIntakeCount = relevantRecords.filter(
+    (record) => record.amount < resolveSafeWaterGoal(record.goal) * 0.7,
+  ).length;
   const suggestion = relevantRecords.length === 0
     ? '建议先补齐日常饮水记录，再判断趋势。'
     : relevantRecords.length < 3
@@ -418,8 +479,9 @@ export const summarizeDietTrend = (
   records: DietRecord[],
   activeDate?: string,
   fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): DietTrendSummary => {
-  const window = buildWellnessTrendWindow(activeDate, fallbackDate);
+  const window = buildWellnessTrendWindow(activeDate, fallbackDate, options);
   const relevantRecords = takeWindowRecords(records, window.startDate, window.endDate);
   const breakfastDayCount = getDistinctDateCount(relevantRecords, 'breakfast');
   const lunchDayCount = getDistinctDateCount(relevantRecords, 'lunch');
@@ -468,10 +530,11 @@ export const buildRecentWellnessDigest = (
   }, 'sleepRecords' | 'waterRecords' | 'dietRecords'>,
   activeDate?: string,
   fallbackDate?: string,
+  options?: WellnessTrendOptions,
 ): string => {
-  const sleepTrend = summarizeSleepTrend(snapshot.sleepRecords, activeDate, fallbackDate);
-  const waterTrend = summarizeWaterTrend(snapshot.waterRecords, activeDate, fallbackDate);
-  const dietTrend = summarizeDietTrend(snapshot.dietRecords, activeDate, fallbackDate);
+  const sleepTrend = summarizeSleepTrend(snapshot.sleepRecords, activeDate, fallbackDate, options);
+  const waterTrend = summarizeWaterTrend(snapshot.waterRecords, activeDate, fallbackDate, options);
+  const dietTrend = summarizeDietTrend(snapshot.dietRecords, activeDate, fallbackDate, options);
 
   return [
     `${sleepTrend.title}：${sleepTrend.summary}`,

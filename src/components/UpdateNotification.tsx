@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { App } from 'antd';
-import { DSButton, FigmaIcon } from './design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from './design-system';
 import { UPDATES_ENABLED } from '../constants/features';
 
 interface UpdateVersionInfo {
     version?: string;
 }
+
+const normalizeVersionString = (version?: string): string => {
+    if (typeof version !== 'string') return '';
+    return version.trim().replace(/^v/i, '');
+};
 
 const UpdateNotification: React.FC = () => {
     const { notification } = App.useApp();
@@ -13,6 +18,7 @@ const UpdateNotification: React.FC = () => {
     const [updateDownloaded, setUpdateDownloaded] = useState(false);
     const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
     const [versionInfo, setVersionInfo] = useState<UpdateVersionInfo | null>(null);
+    const [dismissed, setDismissed] = useState(false);
 
     useEffect(() => {
         if (!UPDATES_ENABLED) return;
@@ -25,9 +31,13 @@ const UpdateNotification: React.FC = () => {
             setUpdateDownloaded(false);
             setDownloadProgress(0);
             setVersionInfo(info ?? null);
+            setDismissed(false);
+            const cleanVersion = normalizeVersionString(info?.version);
             notification.info({
-                message: '发现新版本',
-                description: `发现新版本 v${info?.version ?? ''}，正在后台下载...`,
+                title: '发现新版本',
+                description: cleanVersion
+                    ? `发现新版本 v${cleanVersion}，正在后台下载...`
+                    : '发现新版本，正在后台下载...',
                 placement: 'bottomRight',
                 duration: 4.5,
             });
@@ -44,12 +54,13 @@ const UpdateNotification: React.FC = () => {
             setUpdateDownloaded(true);
             setDownloadProgress(100);
             setVersionInfo(info ?? null);
+            setDismissed(false);
             notification.success({
-                message: '更新已就绪',
+                title: '更新已就绪',
                 description: '新版本已下载完成，重启软件即可安装。',
                 placement: 'bottomRight',
                 duration: 0,
-                btn: (
+                actions: (
                     <DSButton
                         intent="themed"
                         mode="primary"
@@ -81,10 +92,11 @@ const UpdateNotification: React.FC = () => {
         window.electronAPI?.quitAndInstall();
     };
 
-    if (!UPDATES_ENABLED) return null;
+    if (!UPDATES_ENABLED || dismissed) return null;
     if (!updateDownloaded && !(updateAvailable && downloadProgress !== null)) return null;
 
-    const versionText = versionInfo?.version ? ` v${versionInfo.version}` : '';
+    const cleanVersion = normalizeVersionString(versionInfo?.version);
+    const versionText = cleanVersion ? ` v${cleanVersion}` : '';
 
     return (
         <div
@@ -97,7 +109,7 @@ const UpdateNotification: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                padding: '8px 16px',
+                padding: '8px 12px 8px 16px',
                 background: 'var(--lm-paper-surface-elevated)',
                 color: 'var(--lm-paper-text)',
                 border: '1px solid var(--lm-paper-accent-line)',
@@ -126,6 +138,14 @@ const UpdateNotification: React.FC = () => {
                     立即重启
                 </DSButton>
             ) : null}
+            <DSGhostButton
+                size="sm"
+                shape="rounded"
+                iconOnly
+                icon="close"
+                aria-label="关闭更新提示"
+                onClick={() => setDismissed(true)}
+            />
         </div>
     );
 };

@@ -627,4 +627,20 @@ describe('electron notes handlers', () => {
       vi.useRealTimers();
     }
   });
+
+  it('honors LM_NOTES_ROOT env override before config store and default documents directory', async () => {
+    const prev = process.env.LM_NOTES_ROOT;
+    const isolatedNotesPath = 'D:\\TempIsolatedNotes\\Custom';
+    process.env.LM_NOTES_ROOT = isolatedNotesPath;
+    try {
+      const mod = await import('./notes');
+      expect(mod.getNotesRoot()).toBe(isolatedNotesPath);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.LM_NOTES_ROOT;
+      } else {
+        process.env.LM_NOTES_ROOT = prev;
+      }
+    }
+  });
 });

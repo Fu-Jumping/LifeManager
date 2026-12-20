@@ -1,5 +1,6 @@
 import { useMemo, useCallback, useState, useEffect } from 'react';
 import aphorismsData from '../assets/data/aphorisms.json';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 // Define the shape of the data
 interface AphorismData {
@@ -13,22 +14,32 @@ export const useCoreSpirit = () => {
   return data.core;
 };
 
-export const useDailyQuote = () => {
-  const [dateSeed, setDateSeed] = useState(() => {
+const parseDateSeed = (targetDate?: string): number | null => {
+  if (typeof targetDate !== 'string') return null;
+  const trimmed = targetDate.trim();
+  if (!isValidCalendarDate(trimmed)) return null;
+  const [year, month, day] = trimmed.split('-').map(Number);
+  return year * 10000 + month * 100 + day;
+};
+
+export const useDailyQuote = (targetDate?: string) => {
+  const targetSeed = parseDateSeed(targetDate);
+  const [todaySeed, setTodaySeed] = useState(() => {
     const today = new Date();
     return today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
   });
 
   useEffect(() => {
+    if (targetSeed !== null) return undefined;
     const timer = setInterval(() => {
-        const today = new Date();
-        const currentSeed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
-        if (currentSeed !== dateSeed) {
-            setDateSeed(currentSeed);
-        }
+      const today = new Date();
+      const currentSeed = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+      setTodaySeed((prev) => (prev === currentSeed ? prev : currentSeed));
     }, 60000); // Check every minute
     return () => clearInterval(timer);
-  }, [dateSeed]);
+  }, [targetSeed]);
+
+  const dateSeed = targetSeed ?? todaySeed;
 
   const quote = useMemo(() => {
     // Categories suitable for daily quote

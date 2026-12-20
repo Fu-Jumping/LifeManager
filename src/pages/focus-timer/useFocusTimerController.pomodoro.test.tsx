@@ -15,6 +15,7 @@ vi.mock('./useFocusSessionBridge', async (importOriginal) => {
     ...actual,
     useFocusSessionBridge: () => ({
       snapshot: bridgeSnapshot,
+      hydrated: true,
       start: bridgeStart,
       pause: vi.fn(),
       resume: vi.fn(),

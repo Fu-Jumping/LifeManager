@@ -25,6 +25,8 @@ import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
 import { getDB } from '../../services/db';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import { showGlobalToast } from '../../services/globalToast';
+import { useLogicalToday } from '../../hooks/useLogicalToday';
+import { formatLogicalDate } from '../../utils/logicalDate';
 import { resolveWellnessActiveDate } from '../../services/wellnessTrends';
 import { doesAIValidationMatchConfig } from '../../services/aiConnectionValidation';
 import { getAIProviderPreset } from '../../shared/ai/providerPresets';
@@ -256,16 +258,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const sourceLabel = activeEntryContext?.sourceLabel;
   const sourceIntent = activeEntryContext?.description;
   const contextSummary = activeEntryContext?.contextSummary;
-  // 包3 G6 跨天翻日：日期锚点改为 state——无入口日期时跟随真实「今天」（定时 +
+  const dayStartHour = settings?.schedule?.dayStartHour ?? 0;
+  const startOfWeek: 0 | 1 = settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+  const logicalToday = useLogicalToday(dayStartHour);
+  // 包3 G6 跨天翻日 + AI-02/AI-16：无入口日期时跟随逻辑「今天」（dayStartHour + 定时 +
   // 窗口可见性双触发），带入口日期保持冻结（入口日期是用户选择的查看日，
   // 评测锚点合同「以注入 activeDate 为唯一锚点」不变）。
   const [resolvedActiveDate, setResolvedActiveDate] = useState(
-    () => resolveWellnessActiveDate(activeEntryContext?.activeDate, formatDate(new Date())),
+    () => resolveWellnessActiveDate(activeEntryContext?.activeDate, formatLogicalDate(new Date(), dayStartHour)),
   );
   const effectiveActiveDate = resolvedActiveDate;
   const effectiveWeekRange = useMemo(
-    () => getWeekRange(createDateFromDateString(effectiveActiveDate)),
-    [effectiveActiveDate],
+    () => getWeekRange(createDateFromDateString(effectiveActiveDate), startOfWeek),
+    [effectiveActiveDate, startOfWeek],
   );
   const projectProgressWriteSource: NonNullable<ProgressRecord['source']> =
     activeEntryContext?.source === 'task-manager' ? 'manager' : 'daily';
@@ -579,6 +584,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatHydrate: chatController.hydrate,
     setChatComposerText: chatController.setComposerText,
     startWeeklyReflectionConversation,
+    dayStartHour,
+    logicalToday,
     isDrawerSurface,
     incognito,
   });
@@ -757,6 +764,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       </>
     ) : null;
 
+  const latestUserMessageId = useMemo(() => {
+    for (let index = chatController.messages.length - 1; index >= 0; index -= 1) {
+      if (chatController.messages[index].role === 'user') {
+        return chatController.messages[index].id;
+      }
+    }
+    return null;
+  }, [chatController.messages]);
+
   return (
     <div
       className="aiwb-root"
@@ -767,6 +783,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         sidebarOpen={!isDrawerSurface && sidebarOpen}
         inspectorOpen={chatController.inspectorOpen}
         isEmpty={chatController.messages.length === 0}
+        sessionKey={chatController.activeSession?.id ?? chatSession.id}
+        latestUserMessageId={latestUserMessageId}
         sidebar={!isDrawerSurface ? (
           <ConversationSidebar
             open={sidebarOpen}
@@ -820,6 +838,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 sourceLabel={sourceLabel}
                 activeDate={effectiveActiveDate}
                 mode={chatRuntimeSettings.mode}
+                incognito={incognito}
                 statusLabel={linkageStatusLabel}
               />
             </div>

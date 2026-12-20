@@ -1,6 +1,8 @@
 // src/pages/Calendar/utils.ts
 import dayjs from 'dayjs';
-import type { Course, CourseException, CourseSchedule, Semester, Task } from '../../types';
+import type { AppSettings, Course, CourseException, CourseSchedule, Semester, Task } from '../../types';
+import { formatTime } from '../../utils/dateFormatting';
+import { isValidCalendarDate, parseHourMinute } from '../../utils/logicalDate';
 
 export const DEFAULT_START_HOUR = 7;
 export const DEFAULT_END_HOUR = 23;
@@ -11,8 +13,8 @@ const MINUTES_PER_DAY = 24 * 60;
 
 export const parseTimeToMinutes = (value?: string): number => {
     if (!value) return 0;
-    const [hour, minute] = value.split(':').map(Number);
-    return (hour * 60) + minute;
+    const parsed = parseHourMinute(value, { allow24: true });
+    return parsed ? parsed.totalMinutes : 0;
 };
 
 export const formatMinutesToHHMM = (value: number): string => {
@@ -22,9 +24,94 @@ export const formatMinutesToHHMM = (value: number): string => {
     return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 };
 
-export const isOvernightTimeRange = (startTime?: string, endTime?: string): boolean => {
-    if (!startTime || !endTime) return false;
-    return parseTimeToMinutes(endTime) < parseTimeToMinutes(startTime);
+export const formatCalendarTime = (
+    hhmm: string,
+    timeFormat?: '12h' | '24h',
+): string => {
+    if (!hhmm) return '';
+    return formatTime(hhmm, timeFormat ? ({ schedule: { timeFormat } } as AppSettings) : undefined);
+};
+
+export const formatCalendarHourTick = (
+    hour: number,
+    timeFormat?: '12h' | '24h',
+): string => {
+    if (timeFormat === '12h') {
+        if (hour === 24) return '次日 12 AM';
+        const normalized = ((hour % 24) + 24) % 24;
+        const period = normalized >= 12 ? 'PM' : 'AM';
+        const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+        return `${hour12} ${period}`;
+    }
+    return `${String(hour).padStart(2, '0')}:00`;
+};
+
+export interface EffectiveTimeRange {
+    startMin: number;
+    endMin: number;
+    isOvernight: boolean;
+    endTimeDisplay: string;
+}
+
+export const resolveEffectiveTimeRange = (
+    startTime?: string,
+    endTime?: string,
+    estimatedTime?: number,
+): EffectiveTimeRange | null => {
+    if (!startTime) return null;
+    const startParsed = parseHourMinute(startTime, { allow24: true });
+    if (!startParsed) return null;
+    const startMin = startParsed.totalMinutes;
+
+    if (endTime) {
+        const endParsed = parseHourMinute(endTime, { allow24: true });
+        if (!endParsed) return null;
+        const endMin = endParsed.totalMinutes;
+        return {
+            startMin,
+            endMin,
+            isOvernight: endMin < startMin,
+            endTimeDisplay: endParsed.hour === 24 ? '24:00' : formatMinutesToHHMM(endMin),
+        };
+    }
+
+    const fallbackDuration = estimatedTime && estimatedTime > 0 ? Math.round(estimatedTime) : 60;
+    const rawEnd = startMin + fallbackDuration;
+    if (rawEnd > MINUTES_PER_DAY) {
+        const wrappedEnd = Math.min(MINUTES_PER_DAY, rawEnd - MINUTES_PER_DAY);
+        return {
+            startMin,
+            endMin: wrappedEnd,
+            isOvernight: true,
+            endTimeDisplay: wrappedEnd === MINUTES_PER_DAY ? '24:00' : formatMinutesToHHMM(wrappedEnd),
+        };
+    }
+
+    return {
+        startMin,
+        endMin: rawEnd,
+        isOvernight: false,
+        endTimeDisplay: rawEnd === MINUTES_PER_DAY ? '24:00' : formatMinutesToHHMM(rawEnd),
+    };
+};
+
+export const isOvernightTimeRange = (
+    startTime?: string,
+    endTime?: string,
+    estimatedTime?: number,
+): boolean => {
+    if (!startTime) return false;
+    const startParsed = parseHourMinute(startTime, { allow24: true });
+    if (!startParsed) return false;
+    if (endTime) {
+        const endParsed = parseHourMinute(endTime, { allow24: true });
+        if (!endParsed) return false;
+        return endParsed.totalMinutes < startParsed.totalMinutes;
+    }
+    if (estimatedTime !== undefined && estimatedTime > 0) {
+        return startParsed.totalMinutes + Math.round(estimatedTime) > MINUTES_PER_DAY;
+    }
+    return false;
 };
 
 export const computeTimeRangeDurationMinutes = (
@@ -71,9 +158,10 @@ export const getWeekRange = (
 };
 
 export const timeToPixels = (time: string, startHour: number = DEFAULT_START_HOUR): number => {
-    const [h, m] = time.split(':').map(Number);
-    if (h < startHour) return -1; // Indicates before start time
-    return (h - startHour) * HOUR_HEIGHT + (m / 60) * HOUR_HEIGHT;
+    const parsed = parseHourMinute(time, { allow24: true });
+    if (!parsed) return -1;
+    if (parsed.hour < startHour) return -1; // Indicates before start time
+    return (parsed.hour - startHour) * HOUR_HEIGHT + (parsed.minute / 60) * HOUR_HEIGHT;
 };
 
 export const pixelsToTime = (px: number, startHour: number = DEFAULT_START_HOUR): string => {
@@ -105,10 +193,12 @@ export const getSemesterWeek = (
     semester?: Semester,
     startOfWeek: 0 | 1 = 1,
 ): number => {
-    if (!semester) return 0;
+    if (!semester || !date.isValid() || !isValidCalendarDate(semester.startDate)) return 0;
+    const semesterStart = dayjs(semester.startDate);
+    if (!semesterStart.isValid()) return 0;
     // Week 1 is the week containing startDate under the active week start day
     const dateWeekStart = getWeekRange(date, startOfWeek).start;
-    const semesterWeekStart = getWeekRange(dayjs(semester.startDate), startOfWeek).start;
+    const semesterWeekStart = getWeekRange(semesterStart, startOfWeek).start;
     const diffDays = dateWeekStart.diff(semesterWeekStart, 'day');
     return Math.floor(diffDays / 7) + 1;
 };
@@ -117,6 +207,7 @@ export const isCourseActiveInWeek = (
     schedule: CourseSchedule,
     currentWeek: number,
 ): boolean => {
+    if (!Number.isFinite(currentWeek) || !Number.isInteger(currentWeek)) return false;
     if (currentWeek < schedule.startWeek || currentWeek > schedule.endWeek) return false;
 
     if (schedule.weekType === 'odd' && currentWeek % 2 === 0) return false;
@@ -132,6 +223,9 @@ export const isCourseScheduleActiveInSemesterWeek = (
 ): boolean => {
     if (!semester) {
         return true;
+    }
+    if (!Number.isFinite(weekNum) || !Number.isInteger(weekNum)) {
+        return false;
     }
     if (weekNum < 1 || weekNum > semester.totalWeeks) {
         return false;
@@ -229,32 +323,43 @@ export const resolveTaskIntervalsOnDate = (
     dateStr: string,
     prevDateStr?: string,
 ): Array<[number, number]> => {
-    if (!task.startTime) return [];
+    const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+    if (!range) return [];
     const intervals: Array<[number, number]> = [];
-    const startMin = parseTimeToMinutes(task.startTime);
-    const overnight = isOvernightTimeRange(task.startTime, task.endTime);
 
     if (taskMatchesDate(task, dateStr)) {
-        if (overnight) {
-            intervals.push([startMin, MINUTES_PER_DAY]);
-        } else {
-            const endMin = task.endTime
-                ? parseTimeToMinutes(task.endTime)
-                : startMin + (task.estimatedTime && task.estimatedTime > 0 ? task.estimatedTime : 60);
-            if (endMin > startMin) {
-                intervals.push([startMin, endMin]);
+        if (range.isOvernight) {
+            if (MINUTES_PER_DAY > range.startMin) {
+                intervals.push([range.startMin, MINUTES_PER_DAY]);
             }
+        } else if (range.endMin > range.startMin) {
+            intervals.push([range.startMin, range.endMin]);
         }
     }
 
-    if (overnight && prevDateStr && taskMatchesDate(task, prevDateStr)) {
-        const endMin = parseTimeToMinutes(task.endTime);
-        if (endMin > 0) {
-            intervals.push([0, endMin]);
+    if (range.isOvernight && prevDateStr && taskMatchesDate(task, prevDateStr)) {
+        if (range.endMin > 0) {
+            intervals.push([0, range.endMin]);
         }
     }
 
     return intervals;
+};
+
+export const resolveQuickSlotMinStartMinutes = (params: {
+    dateStr: string;
+    logicalTodayStr: string;
+    now: dayjs.Dayjs;
+    startHour: number;
+    stepMinutes?: number;
+}): number | undefined => {
+    const { dateStr, logicalTodayStr, now, startHour, stepMinutes = 15 } = params;
+    if (dateStr !== logicalTodayStr || now.format('YYYY-MM-DD') !== logicalTodayStr) {
+        return undefined;
+    }
+    const nowMinutes = (now.hour() * 60) + now.minute();
+    const safeStep = stepMinutes > 0 ? stepMinutes : 15;
+    return Math.max(startHour * 60, Math.ceil(nowMinutes / safeStep) * safeStep);
 };
 
 export const findFirstAvailableSlot = (params: {
@@ -265,6 +370,7 @@ export const findFirstAvailableSlot = (params: {
     courseSessions: ResolvedCourseSession[];
     tasks: Task[];
     stepMinutes?: number;
+    minStartMinutes?: number;
 }): { date: string; start: string; end: string } | null => {
     const {
         dateStr,
@@ -274,7 +380,18 @@ export const findFirstAvailableSlot = (params: {
         courseSessions,
         tasks,
         stepMinutes = 15,
+        minStartMinutes,
     } = params;
+    if (!isValidCalendarDate(dateStr) || durationMinutes <= 0) {
+        return null;
+    }
+    const safeStep = stepMinutes > 0 ? stepMinutes : 15;
+    const searchStart = Math.max(startHour * 60, minStartMinutes ?? (startHour * 60));
+    const limitEnd = endHour * 60;
+    if (searchStart + durationMinutes > limitEnd) {
+        return null;
+    }
+
     const prevDateStr = dayjs(dateStr).subtract(1, 'day').format('YYYY-MM-DD');
     const busy: Array<[number, number]> = [];
 
@@ -298,16 +415,45 @@ export const findFirstAvailableSlot = (params: {
         });
     });
 
-    const limitEnd = endHour * 60;
-    for (let slotStart = startHour * 60; slotStart + durationMinutes <= limitEnd; slotStart += stepMinutes) {
-        const slotEnd = slotStart + durationMinutes;
-        if (!busy.some(([busyStart, busyEnd]) => slotStart < busyEnd && slotEnd > busyStart)) {
-            return {
-                date: dateStr,
-                start: formatMinutesToHHMM(slotStart),
-                end: formatMinutesToHHMM(slotEnd),
-            };
+    // 裁剪至 [searchStart, limitEnd]，排序并合并重叠/相邻占用区间，求出精确空闲段。
+    const clipped = busy
+        .map(([start, end]): [number, number] => [Math.max(searchStart, start), Math.min(limitEnd, end)])
+        .filter(([start, end]) => end > start)
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+    const merged: Array<[number, number]> = [];
+    for (const [start, end] of clipped) {
+        const last = merged[merged.length - 1];
+        if (!last || start > last[1]) {
+            merged.push([start, end]);
+        } else if (end > last[1]) {
+            last[1] = end;
         }
+    }
+
+    const gaps: Array<[number, number]> = [];
+    let cursor = searchStart;
+    for (const [busyStart, busyEnd] of merged) {
+        if (busyStart > cursor) {
+            gaps.push([cursor, busyStart]);
+        }
+        cursor = Math.max(cursor, busyEnd);
+    }
+    if (cursor < limitEnd) {
+        gaps.push([cursor, limitEnd]);
+    }
+
+    for (const [gapStart, gapEnd] of gaps) {
+        if (gapEnd - gapStart < durationMinutes) {
+            continue;
+        }
+        const alignedStart = Math.ceil(gapStart / safeStep) * safeStep;
+        const slotStart = alignedStart + durationMinutes <= gapEnd ? alignedStart : gapStart;
+        return {
+            date: dateStr,
+            start: formatMinutesToHHMM(slotStart),
+            end: formatMinutesToHHMM(slotStart + durationMinutes),
+        };
     }
 
     return null;

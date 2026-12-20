@@ -17,9 +17,11 @@ import {
 import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
+import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { useTheme } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
 import type { DBData } from '../../types';
+import { DSButton } from '../../components/design-system';
 import StatisticsScene from './StatisticsScene';
 import StatExportModal from './components/StatExportModal';
 import {
@@ -63,6 +65,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const { message, modal } = App.useApp();
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [rangeType, setRangeType] = useState<StatisticsRangeType>('week');
   const [dateRange, setDateRange] = useState<StatisticsDateRange>(() => resolveInitialStatisticsRange(1));
   const exportRef = useRef<HTMLDivElement>(null);
@@ -71,11 +74,14 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const monthlySummaryExportComponentRef = useRef<MonthlySummaryExportComponentType | null>(null);
   const rangeSummaryExportComponentRef = useRef<RangeSummaryExportComponentType | null>(null);
   const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const exportingRef = useRef(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const messageRef = useRef(message);
   const onInitialCategoryConsumedRef = useRef(onInitialCategoryConsumed);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
+  const logicalToday = useLogicalToday(dayStartHour);
 
   useEffect(() => {
     messageRef.current = message;
@@ -86,33 +92,45 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   }, [onInitialCategoryConsumed]);
 
   const loadData = useCallback(async () => {
-    const dbData = await getDB();
-    setData({
-      ...dbData,
-      dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
-    });
+    try {
+      const dbData = await getDB();
+      setData({
+        ...dbData,
+        dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
+      });
+      setLoadError(false);
+    } catch (error) {
+      console.error('Failed to reload statistics db', error);
+    }
+  }, []);
+
+  const fetchStatisticsData = useCallback(async (isCancelled?: () => boolean) => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const dbData = await getDB();
+      if (isCancelled?.()) return;
+      setData({
+        ...dbData,
+        dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
+      });
+    } catch (error) {
+      console.error('Failed to load statistics db', error);
+      if (!isCancelled?.()) {
+        setLoadError(true);
+        messageRef.current.error('读取统计数据失败');
+      }
+    } finally {
+      if (!isCancelled?.()) {
+        setLoading(false);
+      }
+    }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    void (async () => {
-      try {
-        const dbData = await getDB();
-        if (cancelled) return;
-        setData({
-          ...dbData,
-          dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
-        });
-      } catch (error) {
-        console.error('Failed to load statistics db', error);
-        messageRef.current.error('读取统计数据失败');
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    })();
+    void fetchStatisticsData(() => cancelled);
 
     const handleDbUpdate = () => {
       void loadData();
@@ -123,7 +141,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     };
-  }, [loadData]);
+  }, [fetchStatisticsData, loadData]);
 
   useEffect(() => {
     if (!loading && data && initialCategoryKey) {
@@ -132,13 +150,16 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   }, [loading, data, initialCategoryKey]);
 
   useEffect(() => {
+    if (rangeType === 'custom') {
+      return;
+    }
     setDateRange((currentRange) => resolveStatisticsRangeForType({
       rangeType,
       startOfWeek,
       dayStartHour,
       currentRange,
     }));
-  }, [dayStartHour, rangeType, startOfWeek]);
+  }, [dayStartHour, logicalToday, rangeType, startOfWeek]);
 
   const ensureExportTargetReady = useCallback(async (request: ExportRenderRequest) => {
     if (request.exportTemplate === 'daily') {
@@ -178,10 +199,18 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
   const handleRangeTypeChange = useCallback((nextRangeType: StatisticsRangeType) => {
     setRangeType(nextRangeType);
-  }, []);
+    if (nextRangeType !== 'custom') {
+      setDateRange((currentRange) => resolveStatisticsRangeForType({
+        rangeType: nextRangeType,
+        startOfWeek,
+        dayStartHour,
+        currentRange,
+      }));
+    }
+  }, [dayStartHour, startOfWeek]);
 
   const handleExport = useCallback(async () => {
-    if (!data) {
+    if (!data || exportingRef.current) {
       return;
     }
 
@@ -201,6 +230,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       return;
     }
 
+    exportingRef.current = true;
+    setIsExporting(true);
     const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
 
     try {
@@ -209,6 +240,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           buildDailySummaryExportData(
             data,
             exportTarget.effectiveRange.start.format('YYYY-MM-DD'),
+            dayStartHour,
           ).journal,
         );
       }
@@ -263,6 +295,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       }
     } finally {
       loadingClose?.();
+      exportingRef.current = false;
+      setIsExporting(false);
       flushSync(() => {
         setActiveExportRequest(null);
       });
@@ -270,7 +304,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     }
   }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div
         className="statistics-figma-scene statistics-figma-scene--loading"
@@ -292,6 +326,33 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     );
   }
 
+  if (loadError || !data) {
+    return (
+      <div
+        className="statistics-figma-scene"
+        data-testid="statistics-error-state"
+        data-surface="paper"
+      >
+        <div className="stat-shell">
+          <div className="stat-error-state">
+            <div className="stat-error-card">
+              <h2>读取统计数据失败</h2>
+              <p>请检查本地数据状态后重试。</p>
+              <DSButton
+                htmlType="button"
+                mode="primary"
+                data-testid="statistics-retry-button"
+                onClick={() => void fetchStatisticsData()}
+              >
+                重试
+              </DSButton>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
       <StatisticsScene
@@ -301,16 +362,21 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         onRangeTypeChange={handleRangeTypeChange}
         onDateRangeChange={setDateRange}
         onExport={() => setExportModalOpen(true)}
-        exportLoading={activeExportRequest !== null}
+        exportLoading={isExporting}
         startOfWeek={startOfWeek}
+        logicalToday={logicalToday}
         initialCategoryKey={initialCategoryKey}
       />
       <StatExportModal
         open={exportModalOpen}
         rangeType={rangeType}
-        exporting={activeExportRequest !== null}
+        exporting={isExporting}
         onConfirm={handleExport}
-        onClose={() => setExportModalOpen(false)}
+        onClose={() => {
+          if (!exportingRef.current) {
+            setExportModalOpen(false);
+          }
+        }}
       />
       <HiddenExportArea
         activeExportRequest={activeExportRequest}
@@ -364,11 +430,12 @@ const HiddenExportArea: React.FC<{
       log.date >= startStr && log.date <= endStr && isActiveFocusLog(log)
     ));
     const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
-    const daysDiff = Math.max(1, rangeEnd.diff(rangeStart, 'day') + 1);
+    const daysDiff = Math.max(1, rangeEnd.startOf('day').diff(rangeStart.startOf('day'), 'day') + 1);
     const avgFocus = Math.round(focusTime / daysDiff);
     const taskSummary = buildNonProjectTaskRangeSummary(data, {
       startDate: startStr,
       endDate: endStr,
+      startOfWeek: (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1,
     });
     const completionRate = taskSummary.total > 0
       ? Math.round((taskSummary.completed / taskSummary.total) * 100)
@@ -500,12 +567,18 @@ const HiddenExportArea: React.FC<{
     );
     const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
     const avgWater = Math.round(totalWater / daysDiff);
-    const totalCost = relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0);
+    const totalCost = Math.round(
+      relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100,
+    ) / 100;
     const validBaseMeals = relevantMeals.filter((record) => (
       record.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
     ));
     const takeoutCount = validBaseMeals.filter((record) => record.tags?.includes('takeout')).length;
     const takeoutRate = validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0;
+
+    const matchingWeeklyReview = (data.weeklyReviews || []).find(
+      (review) => !review.deletedAt && review.startDate === startStr && review.endDate === endStr,
+    );
 
     return {
       startDate: startStr,
@@ -528,6 +601,8 @@ const HiddenExportArea: React.FC<{
         takeoutRate,
       },
       progressTasks,
+      reviewContent: matchingWeeklyReview?.content || '',
+      nextWeekPlan: matchingWeeklyReview?.nextWeekPlan || '',
       theme,
       username: data.settings?.general?.username || '用户',
     };
@@ -541,11 +616,13 @@ const HiddenExportArea: React.FC<{
 
       const DailySummaryExportComponent = dailySummaryExportComponent;
       const todayStr = start.format('YYYY-MM-DD');
-      const exportData = buildDailySummaryExportData(data, todayStr);
+      const resolvedDayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+      const exportData = buildDailySummaryExportData(data, todayStr, resolvedDayStartHour);
 
       return (
         <DailySummaryExportComponent
           {...exportData}
+          dayStartHour={resolvedDayStartHour}
           theme={theme as any}
         />
       );
@@ -576,7 +653,7 @@ const HiddenExportArea: React.FC<{
     }
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponent;
-    return <WeeklySummaryExportComponent {...exportProps as any} reviewContent="" nextWeekPlan="" />;
+    return <WeeklySummaryExportComponent {...exportProps as any} />;
   };
 
   return (

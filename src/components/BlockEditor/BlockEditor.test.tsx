@@ -470,4 +470,105 @@ describe('BlockEditor Interaction', () => {
     cancelRafSpy.mockRestore();
   });
 
+  it('enforces readOnly mode on editable blocks, checkboxes, and image blocks', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <BlockEditor
+        value={'只读段落\n- [ ] 只读待办\n![图](http://example.com/a.png)'}
+        onChange={onChange}
+        readOnly
+      />,
+    );
+
+    const root = container.querySelector('.block-editor-container') as HTMLElement;
+    expect(root.style.cursor).toBe('default');
+
+    const editables = Array.from(container.querySelectorAll('.block-content-editable')) as HTMLElement[];
+    expect(editables.length).toBeGreaterThanOrEqual(2);
+    editables.forEach((el) => {
+      expect(el).toHaveAttribute('contenteditable', 'false');
+    });
+
+    const checkbox = screen.getByRole('checkbox', { name: '切换待办状态' }) as HTMLInputElement;
+    expect(checkbox).toBeDisabled();
+    fireEvent.click(checkbox);
+
+    const imageBlock = container.querySelector('.image-block') as HTMLElement;
+    expect(imageBlock).not.toHaveAttribute('tabindex');
+    fireEvent.keyDown(imageBlock, { key: 'Delete' });
+    fireEvent.input(editables[0]);
+
+    expect(container.querySelector('img')).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('returns cleanly without prompting when selectMedia is canceled', async () => {
+    const onChange = vi.fn();
+    const selectMedia = vi.fn(async () => ({ canceled: true, filePaths: [] }));
+    const prevElectronAPI = (window as any).electronAPI;
+    (window as any).electronAPI = { selectMedia };
+    (window.prompt as any).mockClear();
+
+    render(<BlockEditor value="Text" onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '插入图片' }));
+
+    await waitFor(() => {
+      expect(selectMedia).toHaveBeenCalledTimes(1);
+    });
+    expect(window.prompt).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+
+    (window as any).electronAPI = prevElectronAPI;
+  });
+
+  it('initializes checked=false when toggling block type to checkbox', () => {
+    const onChange = vi.fn();
+    render(<BlockEditor value="待办事项" onChange={onChange} />);
+
+    fireEvent.click(screen.getByText('待办事项'));
+    fireEvent.click(screen.getByRole('button', { name: '待办列表' }));
+
+    expect(onChange).toHaveBeenCalledWith('- [ ] 待办事项');
+    const checkbox = screen.getByRole('checkbox', { name: '切换待办状态' }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+  });
+
+  it('ignores Enter during IME composition', () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value="中文输入" onChange={onChange} />);
+    const editable = container.querySelector('[data-block-id]') as HTMLElement;
+
+    fireEvent.click(editable);
+    fireEvent.keyDown(editable, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(editable, { key: 'Enter', keyCode: 229 });
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps toolbar buttons focus-preserving with aria-pressed', () => {
+    render(<BlockEditor value="# 标题" onChange={vi.fn()} />);
+    fireEvent.focus(screen.getByText('标题'));
+
+    const h1Btn = screen.getByRole('button', { name: 'H1' });
+    expect(h1Btn).toHaveAttribute('aria-pressed', 'true');
+    const pBtn = screen.getByRole('button', { name: '普通文本' });
+    expect(pBtn).toHaveAttribute('aria-pressed', 'false');
+
+    const mouseDownEvt = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    h1Btn.dispatchEvent(mouseDownEvt);
+    expect(mouseDownEvt.defaultPrevented).toBe(true);
+  });
+
+  it('scopes focus styles and dark scrollbar selector in BlockEditor.css', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const blockEditorCss = readFileSync('src/components/BlockEditor/BlockEditor.css', 'utf8');
+    expect(blockEditorCss).not.toMatch(/^\s*\[contenteditable\]:focus/m);
+    expect(blockEditorCss).toContain('.block-editor-container .block-content-editable:focus');
+    expect(blockEditorCss).toContain("html[data-color-mode='dark'] .block-editor-content::-webkit-scrollbar-thumb");
+    expect(blockEditorCss).not.toContain("[data-theme='dark']");
+    expect(blockEditorCss).toMatch(/\.block-content-editable\[data-empty="true"\]:before[\s\S]*var\(--lm-paper-text-tertiary\)/);
+  });
+
 });

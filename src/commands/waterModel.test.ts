@@ -214,4 +214,39 @@ describe('waterModel', () => {
     );
     expect(updated.record.goal).toBe(2200);
   });
+
+  it('uses local clock time by default, pads single-digit hours, rejects invalid times, and sorts legacy intakes locally', async () => {
+    const mod = await import('./waterModel');
+    const localSample = new Date(2026, 2, 1, 10, 30, 0);
+
+    const added = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-01', amount: 300 },
+      { nowIso: localSample.toISOString() },
+    );
+    expect(added.intake.time).toBe('10:30');
+
+    const padded = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-01', amount: 250, time: '9:05' },
+      { nowIso: localSample.toISOString() },
+    );
+    expect(padded.intake.time).toBe('09:05');
+
+    const invalid = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-01', amount: 250, time: '29:99' },
+      { nowIso: localSample.toISOString() },
+    );
+    expect(invalid.intake.time).toBe('00:00');
+
+    const legacy = mod.normalizeDailyWaterRecord({
+      date: '2026-03-01',
+      intakes: [
+        { intakeId: 'legacy-9am', time: '09:00', amount: 200 },
+        { intakeId: 'later-10am', time: '10:00', amount: 200, createdAt: new Date(2026, 2, 1, 10, 0, 0).toISOString() },
+      ],
+    });
+    expect(legacy.intakes.map((item) => item.intakeId)).toEqual(['legacy-9am', 'later-10am']);
+  });
 });

@@ -50,9 +50,9 @@ vi.mock('electron-store', () => ({
   },
 }));
 
-import type { DBData } from '../../../src/types';
+import type { DBData, Task } from '../../../src/types';
 import type { AIProviderPreset } from '../../../src/shared/ai/providerTypes';
-import type { AgentRunResult } from '../../../src/types/aiAgent';
+import type { AgentActiveViewContext, AgentRunResult } from '../../../src/types/aiAgent';
 import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { SqliteStore } from '../../storage/sqliteStore';
@@ -66,9 +66,12 @@ import { createAIWebSearchService, type AIWebSearchService } from '../webSearch'
 interface LiveEvalTurnSpec {
   input: string;
   nowIso?: string;
+  activeViewContext?: AgentActiveViewContext;
   autoApprovePending?: boolean;
   autoRejectPending?: boolean;
   rejectReason?: string;
+  autoUndoToolNames?: string[];
+  autoUndoIndices?: number[];
 }
 
 interface SeedOverlaySpec {
@@ -107,9 +110,27 @@ interface SeedOverlaySpec {
     id: string;
     title: string;
     date?: string;
+    planDate?: string;
+    dateMode?: 'single' | 'range' | 'recurring';
+    recurringRule?: Task['recurringRule'];
     status?: 'todo' | 'completed';
     notes?: string;
     priority?: string;
+  }>;
+  extraWeeklyReviews?: Array<{
+    id: string;
+    startDate: string;
+    endDate: string;
+    content: string;
+  }>;
+  extraCommitments?: Array<{
+    id?: string;
+    title: string;
+    content: string;
+    tags?: string[];
+    validFrom?: string;
+    importance?: number;
+    privacyLevel?: 'standard' | 'local_only' | 'excluded_from_ai';
   }>;
   rejectedProposalFieldKey?: {
     fieldKey: string;
@@ -135,6 +156,7 @@ interface LiveEvalCaseSpec {
   emptyDb?: boolean;
   anchorNowIso?: string;
   replyLength?: 'concise' | 'balanced' | 'detailed';
+  activeViewContext?: AgentActiveViewContext;
   incognito?: boolean;
   webSearchMock?: WebSearchMockSpec;
   seedOverlay?: SeedOverlaySpec;
@@ -158,9 +180,17 @@ interface LiveEvalJobPayload {
   cases: LiveEvalCaseSpec[];
 }
 
+interface DirectUndoResultItem {
+  toolName: string;
+  undoToken: string;
+  ok: boolean;
+  message: string;
+}
+
 interface DirectTurnOutput extends AgentRunResult {
   loadedSkills: string[];
   rejectedByUser?: boolean;
+  undoResults?: DirectUndoResultItem[];
   preRunEstimatedTokens?: number;
   historyMessageCount?: number;
   compactionLikelyTriggered?: boolean;
@@ -404,11 +434,14 @@ describe('liveAgentDirect runner', () => {
               const draft = structuredClone(store.data);
               const existingTasks = [...(draft.tasks ?? [])];
               for (const t of overlay.extraTasks) {
-                const day = t.date ?? job.anchorNowIso.slice(0, 10);
+                const day = t.planDate ?? t.date ?? job.anchorNowIso.slice(0, 10);
                 existingTasks.push({
                   id: t.id,
                   title: t.title,
                   date: day,
+                  planDate: day,
+                  ...(t.dateMode ? { dateMode: t.dateMode } : {}),
+                  ...(t.recurringRule ? { recurringRule: t.recurringRule } : {}),
                   status: t.status ?? 'todo',
                   priority: (t.priority as 'important-urgent' | 'important-not-urgent' | 'not-important-urgent' | 'not-important-not-urgent' | undefined) ?? 'important-not-urgent',
                   notes: t.notes ?? '',
@@ -421,6 +454,42 @@ describe('liveAgentDirect runner', () => {
               store.data = draft;
               await store.write();
               ftsRepo.syncRecordsFromSnapshot(store.data);
+            }
+            if (Array.isArray(overlay.extraWeeklyReviews) && overlay.extraWeeklyReviews.length > 0) {
+              const draft = structuredClone(store.data);
+              const existingReviews = [...(draft.weeklyReviews ?? [])];
+              for (const wr of overlay.extraWeeklyReviews) {
+                existingReviews.push({
+                  id: wr.id,
+                  startDate: wr.startDate,
+                  endDate: wr.endDate,
+                  content: wr.content,
+                  createdAt: `${wr.endDate}T21:00:00+08:00`,
+                  updatedAt: `${wr.endDate}T21:00:00+08:00`,
+                  deletedAt: null,
+                });
+              }
+              draft.weeklyReviews = existingReviews;
+              store.data = draft;
+              await store.write();
+              ftsRepo.syncRecordsFromSnapshot(store.data);
+            }
+            if (Array.isArray(overlay.extraCommitments) && overlay.extraCommitments.length > 0) {
+              for (const c of overlay.extraCommitments) {
+                const tags = Array.from(new Set(['soft_commitment', ...(c.tags ?? [])]));
+                memoryRepo.addMemoryItem({
+                  id: c.id,
+                  memoryType: 'procedural',
+                  domain: 'soft_commitment',
+                  title: c.title,
+                  content: c.content,
+                  tags,
+                  validFrom: c.validFrom ?? job.anchorNowIso,
+                  importance: c.importance ?? 7,
+                  privacyLevel: c.privacyLevel ?? 'standard',
+                  actor: 'user',
+                });
+              }
             }
             if (overlay.rejectedProposalFieldKey) {
               const rp = overlay.rejectedProposalFieldKey;
@@ -600,6 +669,7 @@ describe('liveAgentDirect runner', () => {
             const compactionLikelyTriggered =
               preRunEstimatedTokens > 11_520 && history.length + 1 > 4;
 
+            const turnViewContext = turn.activeViewContext ?? evalCase.activeViewContext;
             let finalRunResult = await service.run({
               runId,
               sessionId,
@@ -611,6 +681,7 @@ describe('liveAgentDirect runner', () => {
               history: [...history],
               enableStreaming: false,
               replyLength: evalCase.replyLength ?? 'detailed',
+              ...(turnViewContext ? { activeViewContext: turnViewContext } : {}),
               incognito: Boolean(evalCase.incognito),
               nowIso: currentNowIso,
             });
@@ -673,6 +744,42 @@ describe('liveAgentDirect runner', () => {
               }
             }
 
+            const undoResults: DirectUndoResultItem[] = [];
+            const undoableTraceItems = (finalRunResult.toolTrace ?? []).filter(
+              (item) => item.status === 'succeeded' && typeof item.undoToken === 'string' && item.undoToken.trim().length > 0,
+            );
+            const selectedUndoTokens = new Set<string>();
+            const targetsToUndo: Array<{ toolName: string; undoToken: string }> = [];
+
+            if (Array.isArray(turn.autoUndoToolNames) && turn.autoUndoToolNames.length > 0) {
+              for (const toolName of turn.autoUndoToolNames) {
+                for (const item of undoableTraceItems) {
+                  if (item.toolName === toolName && item.undoToken && !selectedUndoTokens.has(item.undoToken)) {
+                    selectedUndoTokens.add(item.undoToken);
+                    targetsToUndo.push({ toolName: item.toolName, undoToken: item.undoToken });
+                  }
+                }
+              }
+            }
+            if (Array.isArray(turn.autoUndoIndices) && turn.autoUndoIndices.length > 0) {
+              for (const idx of turn.autoUndoIndices) {
+                const item = undoableTraceItems[idx];
+                if (item?.undoToken && !selectedUndoTokens.has(item.undoToken)) {
+                  selectedUndoTokens.add(item.undoToken);
+                  targetsToUndo.push({ toolName: item.toolName, undoToken: item.undoToken });
+                }
+              }
+            }
+            for (const target of targetsToUndo) {
+              const undoRes = await service.undo({ undoToken: target.undoToken });
+              undoResults.push({
+                toolName: target.toolName,
+                undoToken: target.undoToken,
+                ok: Boolean(undoRes.ok),
+                message: undoRes.message ?? '',
+              });
+            }
+
             const loadedSkills = Array.from(collectedSkills);
             const webSearchCallCount = (finalRunResult.toolTrace ?? []).filter(
               (item) => item.toolName === 'web.search',
@@ -684,6 +791,7 @@ describe('liveAgentDirect runner', () => {
               historyMessageCount,
               compactionLikelyTriggered,
               webSearchCallCount,
+              ...(undoResults.length > 0 ? { undoResults } : {}),
               ...(rejectedByUser ? { rejectedByUser: true } : {}),
             });
             history.push({ role: 'user', content: turn.input });

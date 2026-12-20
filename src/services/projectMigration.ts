@@ -1,10 +1,12 @@
 import dayjs from 'dayjs';
 import type { Task } from '../types';
+import { formatLocalDateFromIso } from '../utils/logicalDate';
 import { getProjectKind, isProjectTask, syncProjectTask } from './projectRules';
 
 export function migrateTasksToProjectModel(
   tasks: Task[],
   today = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
 ): { tasks: Task[]; changed: boolean } {
   let changed = false;
 
@@ -22,13 +24,14 @@ export function migrateTasksToProjectModel(
           manualStatus: null,
           ...(task.status === 'completed'
             ? {
-                completedAt: task.updatedAt?.slice(0, 10),
+                completedAt: formatLocalDateFromIso(task.updatedAt, dayStartHour) || undefined,
                 completionSource: 'manual' as const,
               }
             : {}),
         },
       },
       today,
+      dayStartHour,
     ).task;
   });
 
@@ -38,6 +41,7 @@ export function migrateTasksToProjectModel(
 export function syncProjectTasks(
   tasks: Task[],
   today = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
 ): { tasks: Task[]; changed: boolean; reopenedTaskIds: string[]; autoCompletedTaskIds: string[] } {
   let changed = false;
   const reopenedTaskIds: string[] = [];
@@ -45,7 +49,7 @@ export function syncProjectTasks(
 
   const syncedTasks = tasks.map((task) => {
     if (!isProjectTask(task)) return task;
-    const result = syncProjectTask(task, today);
+    const result = syncProjectTask(task, today, dayStartHour);
     if (result.changed) changed = true;
     if (result.reopened) reopenedTaskIds.push(task.id);
     if (result.autoCompleted) autoCompletedTaskIds.push(task.id);

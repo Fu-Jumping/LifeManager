@@ -375,4 +375,54 @@ describe('agentMemoryRepository', () => {
 
     db.close();
   });
+
+  it('normalizes offset ISO nowIso to UTC Z before cooldown_until SQL comparison (FOC-16)', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    repo.proposeProfileRevision({
+      id: 'prop-tz-1',
+      fieldKey: 'wake_time',
+      proposedValue: '07:00',
+      rationale: '测试偏移时区冷却期',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's1', date: '2026-10-10' }],
+      confidence: 0.8,
+      nowIso: '2026-10-10T10:00:00.000Z',
+    });
+    // 冷却 1 天至 2026-10-11T10:00:00.000Z
+    repo.resolveProfileProposal('prop-tz-1', 'rejected', {
+      nowIso: '2026-10-10T10:00:00.000Z',
+      cooldownDays: 1,
+    });
+
+    // 2026-10-11T17:00:00+08:00 === 2026-10-11T09:00:00.000Z（仍在冷却期内！）
+    const stillCooling = repo.proposeProfileRevision({
+      id: 'prop-tz-2',
+      fieldKey: 'wake_time',
+      proposedValue: '07:30',
+      rationale: '冷却期内不应重建',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's2', date: '2026-10-11' }],
+      confidence: 0.85,
+      nowIso: '2026-10-11T17:00:00+08:00',
+    });
+    expect(stillCooling.created).toBe(false);
+    if (!stillCooling.created) {
+      expect(stillCooling.reason).toBe('cooldown');
+    }
+
+    // 2026-10-11T19:00:00+08:00 === 2026-10-11T11:00:00.000Z（已过冷却期）
+    const allowed = repo.proposeProfileRevision({
+      id: 'prop-tz-3',
+      fieldKey: 'wake_time',
+      proposedValue: '07:30',
+      rationale: '已过冷却期可重提',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's3', date: '2026-10-11' }],
+      confidence: 0.9,
+      nowIso: '2026-10-11T19:00:00+08:00',
+    });
+    expect(allowed.created).toBe(true);
+
+    db.close();
+  });
 });

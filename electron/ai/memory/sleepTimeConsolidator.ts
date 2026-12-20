@@ -1,3 +1,4 @@
+import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
 import type { DBData } from '../../../src/types';
 import type { MemoryConsolidationResult } from '../../../src/types/aiMemory';
 import type {
@@ -60,8 +61,8 @@ interface CandidateCluster {
 
 const MS_PER_DAY = 86_400_000;
 const MIN_EVIDENCE_DATES = 3;
-const DEFAULT_LOOKBACK_DAYS = 30;
-const DEFAULT_DECAY_AFTER_DAYS = 30;
+export const DEFAULT_LOOKBACK_DAYS = 30;
+export const DEFAULT_DECAY_AFTER_DAYS = 30;
 
 const ISO_DATE_PREFIX_REGEX = /^(\d{4}-\d{2}-\d{2})/;
 
@@ -109,9 +110,13 @@ const GENERIC_TIME_STOPWORDS = new Set([
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
 
-const normalizeIsoDate = (raw?: string): string | null => {
+const normalizeIsoDate = (raw?: string, dayStartHour?: number): string | null => {
   if (typeof raw !== 'string') {
     return null;
+  }
+  const formatted = formatLocalDateFromIso(raw, dayStartHour);
+  if (formatted) {
+    return formatted;
   }
   const match = raw.trim().match(ISO_DATE_PREFIX_REGEX);
   return match?.[1] ?? null;
@@ -576,8 +581,9 @@ export const consolidateOfflineMemories = (
   const lookbackDays = Math.max(1, Math.trunc(input.lookbackDays ?? DEFAULT_LOOKBACK_DAYS));
   const decayAfterDays = Math.max(1, Math.trunc(input.decayAfterDays ?? DEFAULT_DECAY_AFTER_DAYS));
 
-  const nowDateStr = new Date(nowMs).toISOString().slice(0, 10);
-  const cutoffDateStr = new Date(nowMs - lookbackDays * MS_PER_DAY).toISOString().slice(0, 10);
+  const dayStartHour = input.dbData?.settings?.schedule?.dayStartHour;
+  const nowDateStr = formatLocalDateFromIso(new Date(nowMs), dayStartHour);
+  const cutoffDateStr = formatLocalDateFromIso(new Date(nowMs - lookbackDays * MS_PER_DAY), dayStartHour);
 
   let scannedJournals = 0;
   let scannedReviews = 0;
@@ -642,15 +648,32 @@ export const consolidateOfflineMemories = (
     (a.createdAt || '').localeCompare(b.createdAt || ''),
   );
   for (const msg of chatEntries) {
-    if (!msg || msg.deletedAt || msg.role !== 'user' || msg.status !== 'complete') {
+    const legacyDeleted = Boolean((msg as unknown as { deletedAt?: unknown })?.deletedAt);
+    if (
+      !msg
+      || legacyDeleted
+      || Boolean(msg.clearedAt)
+      || msg.contextExcluded === true
+      || msg.role !== 'user'
+      || msg.status !== 'complete'
+    ) {
       continue;
     }
-    const msgDate = normalizeIsoDate(msg.createdAt);
+    const msgDate = normalizeIsoDate(msg.createdAt, dayStartHour);
     if (!msgDate || msgDate < cutoffDateStr || msgDate > nowDateStr) {
       continue;
     }
+    const rawText =
+      typeof msg.text === 'string' && msg.text.trim().length > 0
+        ? msg.text
+        : typeof (msg as unknown as { content?: unknown }).content === 'string'
+          ? (msg as unknown as { content: string }).content
+          : '';
+    if (!rawText.trim()) {
+      continue;
+    }
     const observations = extractObservationsFromText(
-      msg.content ?? '',
+      rawText,
       'chat',
       `chat:${msg.id}`,
       msgDate,
@@ -691,19 +714,6 @@ export const consolidateOfflineMemories = (
 
     const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
     if (!dupCheck.duplicate) {
-      for (const oldId of dupCheck.supersedeIds) {
-        input.memoryRepo.updateMemoryItem(oldId, {
-          status: 'archived',
-          invalidAt: nowIso,
-          actor: 'ai',
-          reason: 'Superseded by newer routine observation',
-          nowIso,
-        });
-        const removeIdx = existingSemantic.findIndex((item) => item.id === oldId);
-        if (removeIdx >= 0) {
-          existingSemantic.splice(removeIdx, 1);
-        }
-      }
       const created = input.memoryRepo.addMemoryItem({
         memoryType: 'semantic',
         domain: cluster.domain,
@@ -725,6 +735,18 @@ export const consolidateOfflineMemories = (
         actor: 'ai',
         reason: `Consolidated from ${sortedDates.length} distinct dates`,
       });
+      for (const oldId of dupCheck.supersedeIds) {
+        input.memoryRepo.invalidateMemoryItem(oldId, {
+          supersededBy: created.id,
+          invalidAt: nowIso,
+          actor: 'ai',
+          reason: 'Superseded by newer routine observation',
+        });
+        const removeIdx = existingSemantic.findIndex((item) => item.id === oldId);
+        if (removeIdx >= 0) {
+          existingSemantic.splice(removeIdx, 1);
+        }
+      }
       existingSemantic.push({
         ...created,
         score: 1,

@@ -1,6 +1,8 @@
+import { performance } from 'node:perf_hooks';
 import dayjs from 'dayjs';
 import type { FocusLog, PomodoroSettings } from '../src/types';
 import type {
+  FocusActiveSegment,
   FocusCycleState,
   FocusSessionLastEvent,
   FocusSessionSnapshot,
@@ -11,10 +13,15 @@ import { normalizePomodoroSettings } from '../src/shared/pomodoroSettings';
 
 type TimerId = ReturnType<typeof setInterval>;
 
+export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
+  segments?: FocusActiveSegment[];
+};
+
 export interface FocusSessionRuntimeDeps {
-  addFocusSession: (log: Omit<FocusLog, 'id'>) => Promise<void>;
+  addFocusSession: (log: FocusSessionPersistInput) => Promise<void>;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
   now?: () => number;
+  monotonicNow?: () => number;
   setInterval?: typeof setInterval;
   clearInterval?: typeof clearInterval;
 }
@@ -61,6 +68,9 @@ const formatTime = (seconds: number): string => {
 
 const clampProgressPercent = (value: number): number => Math.max(0, Math.min(100, value));
 
+const PAUSE_SPLIT_GAP_MS = 60_000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
 const createIdleSnapshot = (): FocusSessionSnapshot => ({
   status: 'idle',
   mode: 'stopwatch',
@@ -81,6 +91,7 @@ const createIdleSnapshot = (): FocusSessionSnapshot => ({
   completedAtMs: null,
   lastEvent: 'idle',
   cycle: null,
+  cumulativeFocusMs: 0,
 });
 
 const buildModeStatusLabel = (
@@ -194,15 +205,24 @@ const phaseDurationSeconds = (
 export const createFocusSessionRuntime = ({
   addFocusSession,
   emitSnapshot,
-  now = () => Date.now(),
+  now,
+  monotonicNow,
   setInterval: scheduleInterval = setInterval,
   clearInterval: cancelInterval = clearInterval,
 }: FocusSessionRuntimeDeps): FocusSessionRuntime => {
+  const wallNow = now ?? (() => Date.now());
+  const monoNow = monotonicNow ?? (now ? () => now() : () => performance.now());
+
   let snapshot = createIdleSnapshot();
   let cycleConfig: PomodoroSettings | null = null;
   let focusSecondsForCycle = 0;
-  let runningSinceMs: number | null = null;
+  let runningSinceMonoMs: number | null = null;
   let elapsedMsSnapshot = 0;
+  let cumulativeFocusMs = 0;
+  let activeSegmentStartWallMs: number | null = null;
+  let activeSegmentStartMonoMs: number | null = null;
+  let activeSegmentRemainingMs = Number.POSITIVE_INFINITY;
+  let activeSegments: FocusActiveSegment[] = [];
   let timerId: TimerId | null = null;
   let didComplete = false;
   let sessionGeneration = 0;
@@ -230,15 +250,66 @@ export const createFocusSessionRuntime = ({
     timerId = null;
   };
 
-  const getElapsedMsAt = (nowMs: number): number => {
-    const runningDelta = snapshot.status === 'running' && runningSinceMs !== null
-      ? Math.max(0, nowMs - runningSinceMs)
+  const resetActiveSegments = () => {
+    activeSegmentStartWallMs = null;
+    activeSegmentStartMonoMs = null;
+    activeSegmentRemainingMs = Number.POSITIVE_INFINITY;
+    activeSegments = [];
+  };
+
+  const openActiveSegment = (wallMs: number, monoMs: number) => {
+    activeSegmentStartWallMs = wallMs;
+    activeSegmentStartMonoMs = monoMs;
+    activeSegmentRemainingMs = snapshot.mode === 'stopwatch'
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, snapshot.initialTimeSeconds * 1000 - elapsedMsSnapshot);
+  };
+
+  const closeActiveSegment = (wallMs: number, monoMs: number) => {
+    if (activeSegmentStartWallMs === null || activeSegmentStartMonoMs === null) {
+      return;
+    }
+    const startWallMs = activeSegmentStartWallMs;
+    const rawMonoDelta = Math.max(0, monoMs - activeSegmentStartMonoMs);
+    const clampedDelta = Number.isFinite(activeSegmentRemainingMs)
+      ? Math.min(rawMonoDelta, activeSegmentRemainingMs)
+      : rawMonoDelta;
+    // D-12: 倒计时跨休眠超过理论结束时刻时按理论结束时刻封顶；同时防护墙钟回拨导致 end < start。
+    const endWallMs = Number.isFinite(activeSegmentRemainingMs)
+      ? Math.min(Math.max(wallMs, startWallMs + clampedDelta), startWallMs + activeSegmentRemainingMs)
+      : Math.max(wallMs, startWallMs + rawMonoDelta);
+    if (endWallMs > startWallMs) {
+      activeSegments.push({ startMs: startWallMs, endMs: endWallMs });
+    }
+    activeSegmentStartWallMs = null;
+    activeSegmentStartMonoMs = null;
+    activeSegmentRemainingMs = Number.POSITIVE_INFINITY;
+  };
+
+  const shouldAttachSegmentsForPersist = (segments: FocusActiveSegment[]): boolean => {
+    if (segments.length === 0) return false;
+    const spans24Hours = segments[segments.length - 1]!.endMs - segments[0]!.startMs >= MS_PER_DAY;
+    if (spans24Hours) return true;
+    if (segments.length <= 1) return false;
+    return segments.some((seg, idx) => {
+      if (idx === 0) return false;
+      const prev = segments[idx - 1]!;
+      return (
+        seg.startMs - prev.endMs >= PAUSE_SPLIT_GAP_MS
+        || dayjs(prev.endMs).format('YYYY-MM-DD') !== dayjs(seg.startMs).format('YYYY-MM-DD')
+      );
+    });
+  };
+
+  const getElapsedMsAt = (monoNowMs: number): number => {
+    const runningDelta = snapshot.status === 'running' && runningSinceMonoMs !== null
+      ? Math.max(0, monoNowMs - runningSinceMonoMs)
       : 0;
     return Math.max(0, elapsedMsSnapshot + runningDelta);
   };
 
   const buildSnapshot = (
-    nowMs: number,
+    monoNowMs: number,
     lastEvent: FocusSessionLastEvent = snapshot.lastEvent,
   ): FocusSessionSnapshot => {
     if (snapshot.status === 'idle') {
@@ -253,6 +324,8 @@ export const createFocusSessionRuntime = ({
         displayTime: formatTime(snapshot.initialTimeSeconds),
         modeStatusLabel: `${MODE_LABELS[snapshot.mode]} · 未开始`,
         lastEvent,
+        ...(snapshot.lastStoppedElapsedMs !== undefined ? { lastStoppedElapsedMs: snapshot.lastStoppedElapsedMs } : {}),
+        ...(snapshot.lastStopSaved !== undefined ? { lastStopSaved: snapshot.lastStopSaved } : {}),
       };
     }
 
@@ -266,10 +339,11 @@ export const createFocusSessionRuntime = ({
         displayTime: formatTime(snapshot.initialTimeSeconds > 0 ? snapshot.initialTimeSeconds : Math.floor(snapshot.elapsedMs / 1000)),
         progressPercent: 100,
         lastEvent,
+        cumulativeFocusMs: 0,
       };
     }
 
-    const elapsedMs = getElapsedMsAt(nowMs);
+    const elapsedMs = getElapsedMsAt(monoNowMs);
     const elapsedSeconds = Math.floor(elapsedMs / 1000);
     const timeSeconds = snapshot.mode === 'stopwatch'
       ? elapsedSeconds
@@ -280,6 +354,9 @@ export const createFocusSessionRuntime = ({
     const statusLabel: FocusSessionSnapshot['statusLabel'] = snapshot.status === 'running'
       ? (snapshot.cycle && snapshot.cycle.phase !== 'focus' ? '休息中' : '专注中')
       : '暂停中';
+    const effectiveCumulativeFocusMs = !snapshot.cycle || snapshot.cycle.phase === 'focus'
+      ? cumulativeFocusMs + elapsedMs
+      : cumulativeFocusMs;
 
     return {
       ...snapshot,
@@ -292,6 +369,7 @@ export const createFocusSessionRuntime = ({
       modeStatusLabel: buildModeStatusLabel(snapshot.mode, statusLabel, snapshot.cycle),
       progressPercent,
       lastEvent,
+      cumulativeFocusMs: effectiveCumulativeFocusMs,
     };
   };
 
@@ -305,19 +383,24 @@ export const createFocusSessionRuntime = ({
   };
 
   const publishComputed = (lastEvent: FocusSessionLastEvent = snapshot.lastEvent) =>
-    publish(buildSnapshot(now(), lastEvent));
+    publish(buildSnapshot(monoNow(), lastEvent));
 
-  const resetToIdle = (lastEvent: FocusSessionLastEvent) => {
+  const resetToIdle = (
+    lastEvent: FocusSessionLastEvent,
+    stopMeta?: { lastStoppedElapsedMs: number; lastStopSaved: boolean },
+  ) => {
     const previousMode = snapshot.mode;
     const previousCustomMinutes = snapshot.customMinutes;
     const previousInitialTimeSeconds = snapshot.initialTimeSeconds;
     sessionGeneration += 1;
     currentPhasePersisted = false;
-    runningSinceMs = null;
+    runningSinceMonoMs = null;
     elapsedMsSnapshot = 0;
+    cumulativeFocusMs = 0;
     didComplete = false;
     cycleConfig = null;
     focusSecondsForCycle = 0;
+    resetActiveSegments();
     clearTimer();
     snapshot = {
       ...createIdleSnapshot(),
@@ -328,32 +411,43 @@ export const createFocusSessionRuntime = ({
       displayTime: formatTime(previousInitialTimeSeconds),
       modeStatusLabel: `${MODE_LABELS[previousMode]} · 未开始`,
       lastEvent,
+      ...(stopMeta ? { lastStoppedElapsedMs: stopMeta.lastStoppedElapsedMs, lastStopSaved: stopMeta.lastStopSaved } : {}),
     };
     return publish(snapshot);
   };
 
-  const persistCurrentSession = async (completed: boolean) => {
-    if (currentPhasePersisted) return;
-    if (!snapshot.startedDate || !snapshot.startedTime || !snapshot.selection) return;
+  const persistCurrentSession = async (completed: boolean): Promise<boolean> => {
+    if (currentPhasePersisted) return false;
+    if (!snapshot.startedDate || !snapshot.startedTime || !snapshot.selection) return false;
 
     const elapsedSeconds = Math.max(0, Math.floor(snapshot.elapsedMs / 1000));
     const duration = snapshot.mode === 'stopwatch'
       ? Math.floor(elapsedSeconds / 60)
       : Math.floor((snapshot.initialTimeSeconds - snapshot.timeSeconds) / 60);
 
-    if (duration < 1 && !completed) return;
+    if (duration < 1 && !completed) return false;
+
+    const segments = activeSegments.filter((seg) => seg.endMs > seg.startMs);
+    const firstStartMs = segments[0]?.startMs ?? snapshot.startedAtMs ?? wallNow();
+    const lastEndMs = segments[segments.length - 1]?.endMs ?? wallNow();
+    const date = segments.length > 0 ? dayjs(firstStartMs).format('YYYY-MM-DD') : snapshot.startedDate;
+    const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : snapshot.startedTime;
+    const endTime = dayjs(lastEndMs).format('HH:mm');
+    const attachSegments = shouldAttachSegmentsForPersist(segments);
 
     currentPhasePersisted = true;
     try {
       await addFocusSession({
-        date: snapshot.startedDate,
-        startTime: snapshot.startedTime,
-        endTime: dayjs(now()).format('HH:mm'),
+        date,
+        startTime,
+        endTime,
         duration: Math.max(1, duration),
         tag: snapshot.selection.label.trim() || '专注',
         taskId: snapshot.selection.type === 'task' ? snapshot.selection.taskId : undefined,
         habitId: snapshot.selection.type === 'habit' ? snapshot.selection.habitId : undefined,
+        ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
       });
+      return true;
     } catch (error) {
       currentPhasePersisted = false;
       throw error;
@@ -365,15 +459,17 @@ export const createFocusSessionRuntime = ({
     if (!config) return snapshot;
 
     const seconds = phaseDurationSeconds(nextCycle, config, focusSecondsForCycle);
-    const phaseStartedAtMs = now();
+    const phaseStartedWallMs = wallNow();
+    const phaseStartedMonoMs = monoNow();
     const statusLabel: FocusSessionSnapshot['statusLabel'] = autoStart
       ? (nextCycle.phase === 'focus' ? '专注中' : '休息中')
       : '暂停中';
 
     currentPhasePersisted = false;
     elapsedMsSnapshot = 0;
-    runningSinceMs = autoStart ? phaseStartedAtMs : null;
+    runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
     didComplete = false;
+    resetActiveSegments();
     clearTimer();
 
     snapshot = {
@@ -388,18 +484,22 @@ export const createFocusSessionRuntime = ({
       timeSeconds: seconds,
       initialTimeSeconds: seconds,
       elapsedMs: 0,
-      startedAtMs: phaseStartedAtMs,
-      startedDate: dayjs(phaseStartedAtMs).format('YYYY-MM-DD'),
-      startedTime: dayjs(phaseStartedAtMs).format('HH:mm'),
+      startedAtMs: phaseStartedWallMs,
+      startedDate: dayjs(phaseStartedWallMs).format('YYYY-MM-DD'),
+      startedTime: dayjs(phaseStartedWallMs).format('HH:mm'),
       displayTime: formatTime(seconds),
       statusLabel,
       modeStatusLabel: buildModeStatusLabel('pomodoro', statusLabel, nextCycle),
       progressPercent: 0,
       completedAtMs: null,
       lastEvent: 'phase-changed',
+      cumulativeFocusMs,
     };
 
-    if (autoStart) ensureTimer();
+    if (autoStart) {
+      openActiveSegment(phaseStartedWallMs, phaseStartedMonoMs);
+      ensureTimer();
+    }
     return publish(snapshot);
   };
 
@@ -407,14 +507,23 @@ export const createFocusSessionRuntime = ({
     if (didComplete || snapshot.status !== 'running') return;
     didComplete = true;
     const generation = sessionGeneration;
-    const endedAtMs = now();
-    elapsedMsSnapshot = getElapsedMsAt(endedAtMs);
-    runningSinceMs = null;
+    const endedWallMs = wallNow();
+    const endedMonoMs = monoNow();
+    closeActiveSegment(endedWallMs, endedMonoMs);
+    const rawElapsedMs = getElapsedMsAt(endedMonoMs);
+    elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
+      ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
+      : rawElapsedMs;
+    const completedWallMs = activeSegments.length > 0
+      ? activeSegments[activeSegments.length - 1]!.endMs
+      : endedWallMs;
+    runningSinceMonoMs = null;
     clearTimer();
 
     // 先把结束瞬间的计时值写入内存态并立刻退出 'running'，防止异步落库期间发生状态竞争。
-    const ended = buildSnapshot(endedAtMs, 'completed');
+    const ended = buildSnapshot(endedMonoMs, 'completed');
     const isFocusPhase = !ended.cycle || ended.cycle.phase === 'focus';
+    const completedFocusMs = isFocusPhase ? elapsedMsSnapshot : 0;
     const config = cycleConfig;
     const nextCycle = config && ended.cycle
       ? resolveNextCycleState(ended.cycle, config)
@@ -443,11 +552,17 @@ export const createFocusSessionRuntime = ({
       inFlightCompletionPromise = persistPromise;
       await persistPromise;
 
-      if (generation !== sessionGeneration || userActionDuringCompletion !== 'none') {
+      if (generation !== sessionGeneration || userActionDuringCompletion === 'stop') {
         return;
       }
 
-      enterPhase(nextCycle, config.autoStartNext);
+      if (isFocusPhase) {
+        cumulativeFocusMs += completedFocusMs;
+      }
+      // FOC-06: 落库途中若用户点了暂停，进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
+      const autoStartNext = userActionDuringCompletion === 'pause' ? false : config.autoStartNext;
+      userActionDuringCompletion = 'none';
+      enterPhase(nextCycle, autoStartNext);
       return;
     }
 
@@ -462,9 +577,10 @@ export const createFocusSessionRuntime = ({
       statusLabel: '已完成',
       modeStatusLabel: `${MODE_LABELS[ended.mode]} · 已完成`,
       progressPercent: 100,
-      completedAtMs: endedAtMs,
+      completedAtMs: completedWallMs,
       lastEvent: 'completed',
       cycle: ended.cycle ?? null,
+      cumulativeFocusMs: 0,
     };
 
     // 非循环会话沿用既有顺序：先同步发布完成态，再落库，避免改动完成通知时序。
@@ -487,8 +603,10 @@ export const createFocusSessionRuntime = ({
       publish(completedSnapshot);
     }
     if (generation === sessionGeneration) {
+      resetActiveSegments();
       cycleConfig = null;
       focusSecondsForCycle = 0;
+      cumulativeFocusMs = 0;
     }
   };
 
@@ -574,9 +692,18 @@ export const createFocusSessionRuntime = ({
         return snapshot;
       }
 
+      if (input.mode !== 'stopwatch') {
+        const safeInitial = Number(input.initialTimeSeconds);
+        if (!Number.isFinite(safeInitial) || safeInitial <= 0) {
+          throw new Error('非正计时模式下初始时长必须大于 0 秒');
+        }
+      }
+
       sessionGeneration += 1;
       currentPhasePersisted = false;
       userActionDuringCompletion = 'none';
+      cumulativeFocusMs = 0;
+      resetActiveSegments();
 
       const config = input.mode === 'pomodoro' && input.cycle?.enabled
         ? normalizePomodoroSettings(input.cycle)
@@ -588,10 +715,11 @@ export const createFocusSessionRuntime = ({
       const initialTimeSeconds = cycle && config
         ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
         : input.initialTimeSeconds;
-      const startedAtMs = now();
+      const startedWallMs = wallNow();
+      const startedMonoMs = monoNow();
       const statusLabel: FocusSessionSnapshot['statusLabel'] = '专注中';
 
-      runningSinceMs = startedAtMs;
+      runningSinceMonoMs = startedMonoMs;
       elapsedMsSnapshot = 0;
       didComplete = false;
       snapshot = {
@@ -606,28 +734,34 @@ export const createFocusSessionRuntime = ({
         timeSeconds: initialTimeSeconds,
         initialTimeSeconds,
         elapsedMs: 0,
-        startedAtMs,
-        startedDate: dayjs(startedAtMs).format('YYYY-MM-DD'),
-        startedTime: dayjs(startedAtMs).format('HH:mm'),
+        startedAtMs: startedWallMs,
+        startedDate: dayjs(startedWallMs).format('YYYY-MM-DD'),
+        startedTime: dayjs(startedWallMs).format('HH:mm'),
         displayTime: formatTime(initialTimeSeconds),
         statusLabel,
         modeStatusLabel: buildModeStatusLabel(input.mode, statusLabel, cycle),
         progressPercent: 0,
         completedAtMs: null,
         lastEvent: 'started',
+        cumulativeFocusMs: 0,
       };
+      openActiveSegment(startedWallMs, startedMonoMs);
       ensureTimer();
       return publish(snapshot);
     },
     pause: () => {
       if (isCompletingPhase && snapshot.status === 'paused') {
         userActionDuringCompletion = 'pause';
-        sessionGeneration += 1;
+        // 不递增 sessionGeneration，使 finishCountdown 落库完成后得以切入下一阶段暂停态并清零 didComplete。
         return publishComputed('paused');
       }
       if (snapshot.status !== 'running') return snapshot;
-      elapsedMsSnapshot = getElapsedMsAt(now());
-      runningSinceMs = null;
+      const pauseWallMs = wallNow();
+      const pauseMonoMs = monoNow();
+      closeActiveSegment(pauseWallMs, pauseMonoMs);
+      elapsedMsSnapshot = getElapsedMsAt(pauseMonoMs);
+      runningSinceMonoMs = null;
+      clearTimer();
       snapshot = {
         ...snapshot,
         status: 'paused',
@@ -638,22 +772,24 @@ export const createFocusSessionRuntime = ({
     },
     resume: () => {
       if (snapshot.status !== 'paused' || isCompletingPhase) return snapshot;
-      const resumedAtMs = now();
+      const resumedWallMs = wallNow();
+      const resumedMonoMs = monoNow();
       // 手动衔接：阶段切换后等待用户确认的时间不应算进专注开始时间。
       if (snapshot.lastEvent === 'phase-changed' && snapshot.elapsedMs === 0) {
         snapshot = {
           ...snapshot,
-          startedAtMs: resumedAtMs,
-          startedDate: dayjs(resumedAtMs).format('YYYY-MM-DD'),
-          startedTime: dayjs(resumedAtMs).format('HH:mm'),
+          startedAtMs: resumedWallMs,
+          startedDate: dayjs(resumedWallMs).format('YYYY-MM-DD'),
+          startedTime: dayjs(resumedWallMs).format('HH:mm'),
         };
       }
-      runningSinceMs = resumedAtMs;
+      runningSinceMonoMs = resumedMonoMs;
       snapshot = {
         ...snapshot,
         status: 'running',
         isActive: true,
       };
+      openActiveSegment(resumedWallMs, resumedMonoMs);
       ensureTimer();
       return publishComputed('resumed');
     },
@@ -667,9 +803,16 @@ export const createFocusSessionRuntime = ({
         userActionDuringCompletion = 'stop';
       }
 
-      elapsedMsSnapshot = getElapsedMsAt(now());
-      runningSinceMs = null;
-      const stopSnapshot = buildSnapshot(now(), options.completed ? 'completed' : 'stopped');
+      const stopWallMs = wallNow();
+      const stopMonoMs = monoNow();
+      closeActiveSegment(stopWallMs, stopMonoMs);
+      const rawElapsedMs = getElapsedMsAt(stopMonoMs);
+      elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
+        ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
+        : rawElapsedMs;
+      const stoppedElapsedMs = elapsedMsSnapshot;
+      runningSinceMonoMs = null;
+      const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
       snapshot = stopSnapshot;
       clearTimer();
 
@@ -682,11 +825,15 @@ export const createFocusSessionRuntime = ({
       }
 
       const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
+      let lastStopSaved = isFocusPhase && currentPhasePersisted;
       if (options.save && isFocusPhase && !currentPhasePersisted) {
-        await persistCurrentSession(Boolean(options.completed));
+        lastStopSaved = await persistCurrentSession(Boolean(options.completed));
       }
 
       if (options.completed) {
+        const completedWallMs = activeSegments.length > 0
+          ? activeSegments[activeSegments.length - 1]!.endMs
+          : stopWallMs;
         const completedSnapshot: FocusSessionSnapshot = {
           ...stopSnapshot,
           status: 'completed',
@@ -697,19 +844,25 @@ export const createFocusSessionRuntime = ({
           statusLabel: '已完成',
           modeStatusLabel: `${MODE_LABELS[stopSnapshot.mode]} · 已完成`,
           progressPercent: 100,
-          completedAtMs: now(),
+          completedAtMs: completedWallMs,
           lastEvent: 'completed',
+          lastStoppedElapsedMs: stoppedElapsedMs,
+          lastStopSaved,
+          cumulativeFocusMs: 0,
         };
+        resetActiveSegments();
         cycleConfig = null;
         focusSecondsForCycle = 0;
+        cumulativeFocusMs = 0;
         currentPhasePersisted = false;
         return publish(completedSnapshot);
       }
 
-      return resetToIdle('stopped');
+      return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
     },
     dispose: () => {
       sessionGeneration += 1;
+      resetActiveSegments();
       clearTimer();
       listeners.clear();
     },

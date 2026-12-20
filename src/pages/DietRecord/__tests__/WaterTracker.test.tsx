@@ -584,4 +584,64 @@ describe('WaterTracker（原型水面板）', () => {
     expect(screen.getByText('当日饮水记录')).toBeInTheDocument();
     expect(screen.getByText('当天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
   });
+
+  it('allows toggling off cup #1, smart decreases single large intakes, and exposes progressbar ARIA', async () => {
+    const date = dateFor(16);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { amount: 200, intakes: [intake({ intakeId: 'cup-1', amount: 200 })] })],
+    });
+    softDeleteWaterIntakeMock.mockResolvedValueOnce({
+      changed: true,
+      record: waterRecord(date, { amount: 0, intakes: [] }),
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    const progress = screen.getByRole('progressbar', { name: '饮水进度' });
+    expect(progress).toHaveAttribute('aria-valuemin', '0');
+    expect(progress).toHaveAttribute('aria-valuemax', '2000');
+    expect(progress).toHaveAttribute('aria-valuenow', '200');
+
+    // 点击第 1 杯可切换回 0 mL
+    const cups = screen.getAllByTestId('water-cups')[0];
+    fireEvent.click(cups.querySelectorAll('.water-cup')[0]);
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date, intakeId: 'cup-1' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('0 / 10 杯');
+    });
+
+    // 智能回退：单笔 500 mL 点第 2 杯 (400 mL) → 删 500 并补回 400
+    const date2 = dateFor(17);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date2, { amount: 500, intakes: [intake({ intakeId: 'big-1', amount: 500 })] })],
+    });
+    softDeleteWaterIntakeMock.mockResolvedValueOnce({
+      changed: true,
+      record: waterRecord(date2, { amount: 0, intakes: [] }),
+    });
+    addWaterIntakeMock.mockResolvedValueOnce({
+      record: waterRecord(date2, { amount: 400, intakes: [intake({ intakeId: 'adj-400', amount: 400 })] }),
+      records: [],
+    });
+
+    const { unmount } = renderTracker(date2);
+    await waitFor(() => {
+      expect(screen.getAllByTestId('water-tracker').at(-1)).toHaveAttribute('data-water-hydrated', 'true');
+    });
+    const cups2 = screen.getAllByTestId('water-cups').at(-1)!;
+    fireEvent.click(cups2.querySelectorAll('.water-cup')[1]);
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenLastCalledWith({ date: date2, intakeId: 'big-1' });
+      expect(addWaterIntakeMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date: date2, amount: 400 }),
+        expect.anything(),
+      );
+    });
+    unmount();
+  });
 });

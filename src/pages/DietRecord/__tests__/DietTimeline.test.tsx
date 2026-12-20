@@ -320,4 +320,86 @@ describe('DietTimeline（行式时间线）', () => {
 
     expect(await screen.findByText('当天还没有记录哦')).toBeInTheDocument();
   });
+
+  it('handles nullish tags safely and adds localized icon tooltips', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      dietRecords: [
+        {
+          id: 'r-null-tags',
+          date,
+          time: '09:00',
+          type: 'breakfast',
+          name: '小米粥',
+          icons: ['FaBowlRice'],
+          tags: undefined,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    render(
+      <App>
+        <DietTimeline date={date} />
+      </App>,
+    );
+
+    const row = await screen.findByTestId('diet-timeline-row');
+    expect(row).toHaveTextContent('小米粥');
+    expect(row.querySelector('.tl-icons__item')).toHaveAttribute('title', '米饭/杂粮饭');
+  });
+
+  it('HLTH-11: sorts late-night snacks after dinner and handles unpadded times using dayStartHour', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      dietRecords: [
+        {
+          id: 'late-snack',
+          date,
+          time: '01:30',
+          type: 'snack',
+          name: '凌晨夜宵',
+          icons: [],
+          tags: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'unpadded-breakfast',
+          date,
+          time: '9:00',
+          type: 'breakfast',
+          name: '九点早饭',
+          icons: [],
+          tags: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'lunch',
+          date,
+          time: '12:00',
+          type: 'lunch',
+          name: '正午午餐',
+          icons: [],
+          tags: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+
+    render(
+      <App>
+        <DietTimeline date={date} />
+      </App>,
+    );
+
+    const rows = await screen.findAllByTestId('diet-timeline-row');
+    expect(rows.map((el) => el.getAttribute('data-meal-id'))).toEqual([
+      'unpadded-breakfast',
+      'lunch',
+      'late-snack',
+    ]);
+  });
 });

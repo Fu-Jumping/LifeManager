@@ -99,11 +99,13 @@ export const useJournalLibrary = () => {
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSave | null>(null);
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
+  const currentWriteRef = useRef<PendingSave | null>(null);
   const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
   const dayStartHourRef = useRef(0);
   const dayStartHourLoadedRef = useRef(false);
   const settingsFetchPromiseRef = useRef<Promise<number> | null>(null);
   const serverTodayDateRef = useRef<string | null>(null);
+  const lastLogicalDayRef = useRef<string | null>(null);
   const createTodayLockRef = useRef<Promise<boolean> | null>(null);
   const openTodayLockRef = useRef<Promise<OpenTodayResult> | null>(null);
 
@@ -140,6 +142,7 @@ export const useJournalLibrary = () => {
         const nextHour = settings?.schedule?.dayStartHour ?? 0;
         dayStartHourRef.current = nextHour;
         dayStartHourLoadedRef.current = true;
+        lastLogicalDayRef.current = formatLogicalDate(new Date(), nextHour);
         setDayStartHour(nextHour);
         return nextHour;
       })
@@ -152,11 +155,17 @@ export const useJournalLibrary = () => {
   }, []);
 
   const resolveCurrentTodayDate = useCallback(async (): Promise<string> => {
+    const resolvedHour = await ensureDayStartHour();
+    const localLogicalToday = formatLogicalDate(new Date(), resolvedHour);
+    if (lastLogicalDayRef.current && lastLogicalDayRef.current !== localLogicalToday) {
+      lastLogicalDayRef.current = localLogicalToday;
+      serverTodayDateRef.current = null;
+      setServerTodayDate(null);
+    }
     if (serverTodayDateRef.current) {
       return serverTodayDateRef.current;
     }
-    const resolvedHour = await ensureDayStartHour();
-    return serverTodayDateRef.current ?? formatLogicalDate(new Date(), resolvedHour);
+    return localLogicalToday;
   }, [ensureDayStartHour]);
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
@@ -314,13 +323,16 @@ export const useJournalLibrary = () => {
       while (pendingSaveRef.current) {
         const nextSave = pendingSaveRef.current;
         pendingSaveRef.current = null;
+        currentWriteRef.current = nextSave;
         setSaveState('saving');
 
         const writePromise = api
           .writeFile(nextSave.path, nextSave.content)
           .then((result) => {
             if (!result.success) {
-              pendingSaveRef.current = nextSave;
+              if (!pendingSaveRef.current) {
+                pendingSaveRef.current = nextSave;
+              }
               setSaveState('error');
               message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
               return false;
@@ -328,7 +340,10 @@ export const useJournalLibrary = () => {
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);
-              setSaveState(draftContentRef.current === nextSave.content ? 'idle' : 'dirty');
+              const hasNewerPending = Boolean(
+                pendingSaveRef.current && isSamePath(pendingSaveRef.current.path, nextSave.path),
+              );
+              setSaveState(hasNewerPending || draftContentRef.current !== nextSave.content ? 'dirty' : 'idle');
             } else if (!pendingSaveRef.current) {
               setSaveState('idle');
             }
@@ -359,13 +374,16 @@ export const useJournalLibrary = () => {
             return true;
           })
           .catch((error: unknown) => {
-            pendingSaveRef.current = nextSave;
+            if (!pendingSaveRef.current) {
+              pendingSaveRef.current = nextSave;
+            }
             setSaveState('error');
             message.error(toAppUserFriendlyError(error, '保存日记失败'));
             return false;
           })
           .finally(() => {
             currentWritePromiseRef.current = null;
+            currentWriteRef.current = null;
           });
 
         currentWritePromiseRef.current = writePromise;
@@ -509,10 +527,16 @@ export const useJournalLibrary = () => {
 
       syncDraftContent(content);
 
-      if (content === persistedContentRef.current) {
+      const activeWriteMatches = Boolean(
+        currentWriteRef.current && isSamePath(currentWriteRef.current.path, path),
+      );
+      if (
+        content === persistedContentRef.current &&
+        (!activeWriteMatches || content === currentWriteRef.current?.content)
+      ) {
         pendingSaveRef.current = null;
         clearSaveTimer();
-        setSaveState('idle');
+        setSaveState(activeWriteMatches ? 'saving' : 'idle');
         return;
       }
 
@@ -675,17 +699,19 @@ export const useJournalLibrary = () => {
       const key = detail?.key;
 
       if (key === 'settings') {
+        serverTodayDateRef.current = null;
+        setServerTodayDate(null);
         const nextHour = (detail?.value as { schedule?: { dayStartHour?: number } } | undefined)?.schedule?.dayStartHour;
         if (typeof nextHour === 'number') {
           dayStartHourRef.current = nextHour;
           dayStartHourLoadedRef.current = true;
+          lastLogicalDayRef.current = formatLogicalDate(new Date(), nextHour);
           setDayStartHour(nextHour);
-          serverTodayDateRef.current = null;
-          setServerTodayDate(null);
         } else {
           dayStartHourLoadedRef.current = false;
           void ensureDayStartHour();
         }
+        void syncTreeState();
         return;
       }
 
@@ -694,6 +720,8 @@ export const useJournalLibrary = () => {
       }
 
       if (!key || key === 'all') {
+        serverTodayDateRef.current = null;
+        setServerTodayDate(null);
         dayStartHourLoadedRef.current = false;
         void ensureDayStartHour();
       }
@@ -921,6 +949,36 @@ export const useJournalLibrary = () => {
     },
     [api, syncMetaByDate],
   );
+
+  useEffect(() => {
+    const checkLogicalDayRollover = () => {
+      if (!dayStartHourLoadedRef.current) return;
+      const nextLogicalDay = formatLogicalDate(new Date(), dayStartHourRef.current);
+      if (lastLogicalDayRef.current && lastLogicalDayRef.current !== nextLogicalDay) {
+        lastLogicalDayRef.current = nextLogicalDay;
+        serverTodayDateRef.current = null;
+        setServerTodayDate(null);
+        void syncTreeState();
+      } else if (!lastLogicalDayRef.current) {
+        lastLogicalDayRef.current = nextLogicalDay;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkLogicalDayRollover();
+      }
+    };
+
+    window.addEventListener('focus', checkLogicalDayRollover);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const timer = window.setInterval(checkLogicalDayRollover, 60_000);
+    return () => {
+      window.removeEventListener('focus', checkLogicalDayRollover);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(timer);
+    };
+  }, [syncTreeState]);
 
   useEffect(() => {
     return () => {

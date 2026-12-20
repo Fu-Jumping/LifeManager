@@ -1,6 +1,12 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Check, RotateCw, ShieldAlert, X } from 'lucide-react';
 import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import {
+  CheckIcon,
+  CloseIcon,
+  LoaderIcon,
+  RefreshIcon,
+  ShieldAlertIcon,
+} from './aiWorkbenchIcons';
 import type { AgentPendingActionDraft, AgentPendingRunSummary } from '../../types/aiAgent';
 
 export interface AgentPendingApprovalApproveInput {
@@ -178,11 +184,18 @@ export const AgentPendingApprovalCard = ({
     return (
       <div
         key={draft.toolCallId}
-        className="aiwb-fieldcard"
+        className={`aiwb-fieldcard${checked ? '' : ' aiwb-fieldcard--dimmed'}`}
         role="group"
         aria-label={draft.label}
         data-testid={`ai-agent-pending-action-${draft.toolCallId}`}
-        style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}
+        data-selected={checked ? 'true' : 'false'}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          minWidth: 0,
+          opacity: checked ? 1 : 0.58,
+        }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
           <DSCheckbox
@@ -259,10 +272,17 @@ export const AgentPendingApprovalCard = ({
     >
       <div className="aiwb-card__main">
         <span className="aiwb-card__icon" aria-hidden="true">
-          <ShieldAlert size={16} strokeWidth={2.1} />
+          <ShieldAlertIcon size={16} strokeWidth={2.1} />
         </span>
-        <div className="aiwb-card__spacer">
+        <div className="aiwb-card__spacer" style={{ justifyContent: 'space-between', gap: 8 }}>
           <p className="aiwb-card__title">待确认执行</p>
+          <span
+            className="aiwb-card__badge"
+            data-testid={`ai-agent-pending-count-${pendingRun.runId}`}
+            style={{ fontVariantNumeric: 'tabular-nums', marginLeft: 0 }}
+          >
+            {`已选 ${selectedToolCallIds.length}/${pendingRun.pendingActions.length} 项`}
+          </span>
         </div>
       </div>
 
@@ -282,7 +302,7 @@ export const AgentPendingApprovalCard = ({
                   disabled={busy}
                   onClick={() => onRefreshOnConflict(pendingRun.runId)}
                 >
-                  <RotateCw size={13} strokeWidth={2.1} aria-hidden="true" />
+                  <RefreshIcon size={13} strokeWidth={2.1} />
                   <span>刷新最新数据</span>
                 </button>
               </div>
@@ -304,7 +324,7 @@ export const AgentPendingApprovalCard = ({
             disabled={!canApprove}
             onClick={handleApproveClick}
           >
-            <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+            {busy ? <LoaderIcon size={14} /> : <CheckIcon size={14} strokeWidth={2.2} />}
             <span>确认执行</span>
           </button>
           <button
@@ -313,7 +333,7 @@ export const AgentPendingApprovalCard = ({
             disabled={busy}
             onClick={() => onReject(pendingRun.runId)}
           >
-            <X size={14} strokeWidth={2.2} aria-hidden="true" />
+            <CloseIcon size={14} strokeWidth={2.2} />
             <span>取消操作</span>
           </button>
         </div>

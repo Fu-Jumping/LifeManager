@@ -1,5 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { createFocusControlTools } from './ai/tools/focusControlTools';
+import { createMemoryTools } from './ai/tools/memoryTools';
+import { createNotesTools } from './ai/tools/notesTools';
+import { createReadTools } from './ai/tools/readTools';
+import { createSignatureTools } from './ai/tools/signatureTools';
+import { createSkillTools } from './ai/tools/skillTools';
+import { createAgentToolRegistry } from './ai/tools/toolRegistry';
+import { createWriteTools } from './ai/tools/writeTools';
+import {
+  TOOL_COPY_META,
+  USER_VISIBLE_TECHNICAL_LEAK_REGEXES,
+} from '../src/shared/ai/userFacingCopy';
 
 const readSource = (relativePath: string) =>
   readFileSync(new URL(relativePath, import.meta.url), 'utf8');
@@ -72,6 +84,60 @@ describe('UI visible copy stays in Chinese', () => {
 
     for (const [source, residue] of englishResidue) {
       expect(source).not.toContain(residue);
+    }
+  });
+
+  it('provides clean Chinese TOOL_COPY_META entries without technical leaks for every registered non-Tier-C tool', () => {
+    const emptySnapshot = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+    };
+    const bus = createAgentToolRegistry([
+      ...createReadTools({ getSnapshot: () => emptySnapshot }),
+      ...createNotesTools({ getNotesRoot: () => '.' }),
+      ...createWriteTools({
+        getSnapshot: () => emptySnapshot,
+        mutateDB: async (mutator) => mutator(structuredClone(emptySnapshot)).result,
+      }),
+      ...createMemoryTools({ memoryRepo: null }),
+      ...createFocusControlTools({}),
+      ...createSignatureTools({ getSnapshot: () => emptySnapshot }),
+      ...createSkillTools({
+        catalog: { skillsRoot: '.', byName: new Map(), summaries: [] },
+        getRunSkillState: () => ({
+          activeSkills: new Set(),
+          activatedAtTurn: {},
+          loadedBodies: new Map(),
+        }),
+      }),
+    ]);
+
+    const defs = bus.listDefinitions();
+    expect(defs.length).toBeGreaterThan(50);
+
+    for (const def of defs) {
+      const copy = TOOL_COPY_META[def.name];
+      expect(copy, `Missing TOOL_COPY_META for ${def.name}`).toBeDefined();
+      expect(copy.label).toMatch(/[\u4e00-\u9fff]/);
+      expect(copy.progress).toMatch(/[\u4e00-\u9fff]/);
+      expect(copy.done).toMatch(/[\u4e00-\u9fff]/);
+      expect(`${copy.label} ${copy.progress} ${copy.done}`).not.toContain('\ufffd');
+      for (const leakRegex of USER_VISIBLE_TECHNICAL_LEAK_REGEXES) {
+        expect(copy.label).not.toMatch(leakRegex);
+        expect(copy.progress).not.toMatch(leakRegex);
+        expect(copy.done).not.toMatch(leakRegex);
+      }
     }
   });
 });

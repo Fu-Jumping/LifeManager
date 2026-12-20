@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DietFavorite } from '../../../types';
 import { DB_UPDATED_EVENT } from '../../../services/db';
 import DietFavoritesPanel from './DietFavoritesPanel';
+import { buildLatestMealTypeMap } from './useDietFavorites';
 import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
 const {
@@ -265,5 +266,46 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
       expect(screen.getByTestId('health-toast').textContent).toContain('这道菜已经在常吃列表里了');
     });
     expect(saveDietFavoriteMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps popover open after adding favorite and cancels rename on Escape', async () => {
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    const addInput = await screen.findByLabelText('新增常吃菜名');
+    expect(addInput).toHaveAttribute('maxlength', '60');
+    fireEvent.change(addInput, { target: { value: '牛油果鸡肉卷' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '牛油果鸡肉卷' }),
+      );
+    });
+    // 添加后浮层保持开启，且「最近用过」文字拆入独立 span 防止标签被截断
+    expect(screen.getByTestId('fav-manage-popover')).toBeInTheDocument();
+    expect(document.querySelector('.fav-name__text')).toBeInTheDocument();
+
+    // 重命名按 Escape 取消
+    fireEvent.click(screen.getByTestId('fav-rename-fav-1'));
+    const renameInput = await screen.findByDisplayValue('燕麦酸奶蓝莓碗');
+    expect(renameInput).toHaveAttribute('maxlength', '60');
+    fireEvent.keyDown(renameInput, { key: 'Escape' });
+    expect(screen.queryByDisplayValue('燕麦酸奶蓝莓碗')).not.toBeInTheDocument();
+  });
+
+  it('HLTH-11: buildLatestMealTypeMap orders late-night snacks after dinner and unpadded times accurately', () => {
+    const map = buildLatestMealTypeMap(
+      [favorite({ name: '酸奶' })],
+      [
+        { id: 'r1', date: '2026-03-05', time: '9:00', type: 'breakfast', name: '酸奶', icons: [], tags: [], createdAt: '', updatedAt: '', deletedAt: null },
+        { id: 'r2', date: '2026-03-05', time: '12:00', type: 'lunch', name: '酸奶', icons: [], tags: [], createdAt: '', updatedAt: '', deletedAt: null },
+        { id: 'r3', date: '2026-03-05', time: '01:30', type: 'snack', name: '酸奶', icons: [], tags: [], createdAt: '', updatedAt: '', deletedAt: null },
+      ],
+      4,
+    );
+    expect(map.get('酸奶')).toBe('snack');
   });
 });

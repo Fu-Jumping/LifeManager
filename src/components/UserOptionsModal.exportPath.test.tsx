@@ -202,7 +202,7 @@ describe('UserOptionsModal export path settings', () => {
         }),
       );
     });
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 
   it('keeps the selected export path after leaving the lazy-loaded data tab', async () => {
     render(
@@ -251,5 +251,5 @@ describe('UserOptionsModal export path settings', () => {
 
     expect(dangerTitle.getAttribute('style')).toContain('color-mix(');
     expect(dangerDescription.getAttribute('style')).toContain('color-mix(');
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 });

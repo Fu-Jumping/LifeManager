@@ -12,7 +12,9 @@ const captured = {
   xAxisProps: [] as Record<string, unknown>[],
   yAxisProps: [] as Record<string, unknown>[],
   legendCount: 0,
+  legendProps: [] as Record<string, unknown>[],
   tooltipCount: 0,
+  tooltipProps: [] as Record<string, unknown>[],
   gridCount: 0,
 };
 
@@ -48,12 +50,14 @@ vi.mock('recharts', () => ({
     captured.gridCount += 1;
     return <div />;
   },
-  Tooltip: () => {
+  Tooltip: (props: Record<string, unknown>) => {
     captured.tooltipCount += 1;
+    captured.tooltipProps.push(props);
     return <div />;
   },
-  Legend: () => {
+  Legend: (props: Record<string, unknown>) => {
     captured.legendCount += 1;
+    captured.legendProps.push(props);
     return <div />;
   },
 }));
@@ -188,7 +192,9 @@ describe('ChatMiniChartBlock', () => {
     captured.xAxisProps = [];
     captured.yAxisProps = [];
     captured.legendCount = 0;
+    captured.legendProps = [];
     captured.tooltipCount = 0;
+    captured.tooltipProps = [];
     captured.gridCount = 0;
   });
 
@@ -226,6 +232,13 @@ describe('ChatMiniChartBlock', () => {
     expect(captured.gridCount).toBe(1);
     expect(captured.tooltipCount).toBe(1);
     expect(captured.legendCount).toBe(1);
+    expect(captured.tooltipProps[0]).toMatchObject({
+      cursor: expect.objectContaining({ strokeDasharray: '3 3' }),
+      labelStyle: expect.objectContaining({ marginBottom: 4 }),
+    });
+    expect(captured.legendProps[0]).toMatchObject({
+      wrapperStyle: expect.objectContaining({ fontSize: 12 }),
+    });
   });
 
   it('renders a bar chart without optional subtitle or sampleDays badge when omitted', () => {
@@ -247,6 +260,9 @@ describe('ChatMiniChartBlock', () => {
     expect(captured.barProps[0]).toMatchObject({
       dataKey: 'ml',
       name: '饮水量 (ml)',
+    });
+    expect(captured.tooltipProps[0]).toMatchObject({
+      cursor: { fill: 'var(--lm-paper-fill, rgba(27, 28, 26, 0.06))' },
     });
   });
 

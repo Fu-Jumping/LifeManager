@@ -24,9 +24,10 @@ describe('recurringPhraseLexicon', () => {
     });
   });
 
-  it('每N天取间隔数（中文数字与阿拉伯数字）', () => {
+  it('每N天取间隔数；每隔N天按跳过N天折算为 interval = N + 1（AI-09）', () => {
     expect(parseRecurringPhrase('每3天')).toEqual({ frequency: 'daily', interval: 3 });
-    expect(parseRecurringPhrase('每隔三天')).toEqual({ frequency: 'daily', interval: 3 });
+    expect(parseRecurringPhrase('每隔两天')).toEqual({ frequency: 'daily', interval: 3 });
+    expect(parseRecurringPhrase('每隔三天')).toEqual({ frequency: 'daily', interval: 4 });
     expect(parseRecurringPhrase('每两天')).toEqual({ frequency: 'daily', interval: 2 });
   });
 
@@ -123,10 +124,23 @@ describe('recurringPhraseLexicon 每周多天列举（任务字段修复 TF28，
     });
   });
 
-  it('列举分支不抢每两周的间隔语义（每两周的周一和周四 interval=2）', () => {
+  it('每两周保留带前缀的星期列举（AI-09）', () => {
     expect(parseRecurringPhrase('每两周的周一和周四')).toEqual({
       frequency: 'weekly',
       interval: 2,
+      byDay: [1, 4],
+    });
+  });
+
+  it('每周一到周日展开全周且每周写一篇日记不误抓汉字（AI-09）', () => {
+    expect(parseRecurringPhrase('每周一到周日')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 2, 3, 4, 5, 6, 0],
+    });
+    expect(parseRecurringPhrase('每周写一篇日记')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
     });
   });
 

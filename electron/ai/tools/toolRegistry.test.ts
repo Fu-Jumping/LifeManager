@@ -1,8 +1,24 @@
 // @vitest-environment node
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { createFocusSessionRuntime } from '../../focusSessionRuntime';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { ensureSchema } from '../../storage/schema';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
+import { createFocusControlTools } from './focusControlTools';
+import { createMemoryTools } from './memoryTools';
+import { createNotesTools } from './notesTools';
+import { createReadTools } from './readTools';
+import { createSignatureTools } from './signatureTools';
+import { createSkillTools } from './skillTools';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
+import { createWriteTools } from './writeTools';
 
 const makeContext = (overrides: Partial<AgentToolContext> = {}): AgentToolContext => ({
   runId: 'run-1',
@@ -236,5 +252,142 @@ describe('toolRegistry', () => {
       code: 'error',
       recoverable: false,
     });
+  });
+
+  it('assembles full pure-Node tool registry (read/notes/write/memory/focusControl/signature/skill), executes end-to-end, and hides tier_c', async () => {
+    const notesRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-reg-notes-'));
+    const sqlite = new Database(':memory:');
+    ensureSchema(sqlite);
+    const ftsRepo = createFtsIndexRepository(sqlite);
+    const memoryRepo = createAgentMemoryRepository(sqlite);
+    let dbState: DBData = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+    };
+    const focusRuntime = createFocusSessionRuntime({
+      addFocusSession: async () => undefined,
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+
+    try {
+      const allTools = [
+        ...createReadTools({
+          getSnapshot: () => dbState,
+          ftsRepo,
+          memoryRepo,
+          getLiveFocusSnapshot: () => focusRuntime.getSnapshot(),
+        }),
+        ...createNotesTools({
+          getNotesRoot: () => notesRoot,
+          ftsRepo,
+        }),
+        ...createWriteTools({
+          getSnapshot: () => dbState,
+          mutateDB: async (mutator) => {
+            const draft = structuredClone(dbState);
+            const { changedKeys, result } = mutator(draft);
+            if (changedKeys.length > 0) dbState = draft;
+            return result;
+          },
+        }),
+        ...createMemoryTools({
+          memoryRepo,
+          getSnapshot: () => dbState,
+        }),
+        ...createFocusControlTools({
+          focusRuntime,
+          focusFloatingManager: null,
+        }),
+        ...createSignatureTools({
+          getSnapshot: () => dbState,
+        }),
+        ...createSkillTools({
+          catalog: {
+            skillsRoot: notesRoot,
+            byName: new Map(),
+            summaries: [],
+          },
+          getRunSkillState: () => ({
+            activeSkills: new Set(),
+            activatedAtTurn: {},
+            loadedBodies: new Map(),
+          }),
+        }),
+      ];
+
+      const bus = createAgentToolRegistry(allTools);
+      const defs = bus.listDefinitions();
+      const defNames = defs.map((d) => d.name);
+
+      // Tier C tools are hidden from definitions and blocked on execution
+      for (const tierCName of [
+        'records.hard_delete',
+        'system.clear_all',
+        'settings.api_key',
+        'settings.privacy',
+      ]) {
+        expect(defNames).not.toContain(tierCName);
+        const blockedRes = await bus.executeToolCall(
+          { id: `tc-${tierCName}`, name: tierCName, args: {} },
+          makeContext({ bypassHitlWithSnapshot: true }),
+        );
+        expect(blockedRes).toMatchObject({ kind: 'blocked', code: 'tier_c_forbidden' });
+      }
+
+      // End-to-end execution across read, notes, write, memory, and focusControl in pure Node
+      const taskRes = await bus.executeToolCall(
+        { id: 'e2e-task', name: 'task.create', args: { title: '全量注册表验收任务' } },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(taskRes.kind).toBe('ok');
+
+      const settingsRes = await bus.executeToolCall(
+        { id: 'e2e-settings', name: 'settings.get_public', args: {} },
+        makeContext(),
+      );
+      expect(settingsRes.kind).toBe('ok');
+
+      const noteCreateRes = await bus.executeToolCall(
+        { id: 'e2e-note', name: 'notes.create_note', args: { relativePath: 'e2e.md', content: '# E2E' } },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(noteCreateRes.kind).toBe('ok');
+
+      const memFactRes = await bus.executeToolCall(
+        {
+          id: 'e2e-mem',
+          name: 'memory.save_fact',
+          args: { domain: 'study', title: '测试事实', content: '每天晚上九点复盘' },
+        },
+        makeContext(),
+      );
+      expect(memFactRes.kind).toBe('ok');
+
+      const floatingRes = await bus.executeToolCall(
+        { id: 'e2e-float', name: 'focus.floating_control', args: { action: 'show' } },
+        makeContext(),
+      );
+      expect(floatingRes).toMatchObject({ kind: 'ok', data: { available: false, headless: true } });
+    } finally {
+      focusRuntime.dispose();
+      sqlite.close();
+      await fs.rm(notesRoot, { recursive: true, force: true });
+    }
   });
 });

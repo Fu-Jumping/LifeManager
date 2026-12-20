@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, Popover } from 'antd';
 import dayjs from 'dayjs';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { DSCalendarWeek, DSWeeklySummaryCard } from '../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../components/paper';
 import { buildHomeDuration } from './homeModel';
 import type { HomeMetrics } from './homeModel';
 import { HomeDuration } from './HomePrimitives';
@@ -19,10 +20,12 @@ type HomeHeroProps = {
   username: string;
   quote: string;
   metrics: HomeMetrics;
+  showTomorrowPlan?: boolean;
   onSelectToday: () => void;
   onSelectYesterday: () => void;
   onSelectPast: (date: string) => void;
   onOpenWeek: () => void;
+  onOpenTomorrowPlan?: () => void;
 };
 
 const normalizeGreetingTitle = (value: string): string => (
@@ -40,17 +43,31 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   username,
   quote,
   metrics,
+  showTomorrowPlan = false,
   onSelectToday,
   onSelectYesterday,
   onSelectPast,
   onOpenWeek,
+  onOpenTomorrowPlan,
 }) => {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [calendarValue, setCalendarValue] = useState(() => dayjs(viewMode === 'past' ? pastDate : currentDate));
+  const calendarContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setCalendarValue(dayjs(viewMode === 'past' ? pastDate : currentDate));
   }, [currentDate, pastDate, viewMode, datePickerOpen]);
+
+  const focusCalendar = () => {
+    const container = calendarContainerRef.current;
+    if (!container) return;
+    const focusTarget = (
+      container.querySelector<HTMLElement>('.ant-picker-cell-selected, [tabindex="0"], select, button')
+      ?? container
+    );
+    focusTarget.focus();
+  };
+
   const greeting = normalizeGreetingTitle(greetingTitle) || '你好';
   let greetingLine = greeting;
   if (username) {
@@ -79,7 +96,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
             onOpenChange={setDatePickerOpen}
             trigger="click"
             placement="bottomLeft"
-            classNames={{ root: 'paper-floating' }}
+            classNames={{ root: `paper-floating ${paperFloatingPanelClassNames.dropdown}` }}
             content={(
               <div className="lm-home-date-popover" data-testid="home-summary-date-popover">
                 <div className="lm-home-date-modes" role="group" aria-label="切换日期">
@@ -106,26 +123,31 @@ const HomeHero: React.FC<HomeHeroProps> = ({
                     data-testid="home-summary-view-past"
                     aria-pressed={viewMode === 'past'}
                     className={`lm-home-date-mode${viewMode === 'past' ? ' is-active' : ''}`}
-                    onClick={() => setDatePickerOpen(true)}
+                    onClick={() => {
+                      setDatePickerOpen(true);
+                      focusCalendar();
+                    }}
                   >
                     自选
                   </button>
                 </div>
-                <Calendar
-                  fullscreen={false}
-                  value={calendarValue}
-                  onPanelChange={(date) => {
-                    setCalendarValue(date);
-                  }}
-                  onSelect={(date, info) => {
-                    if (info?.source === 'date' || !info?.source) {
-                      onSelectPast(date.format('YYYY-MM-DD'));
-                      setDatePickerOpen(false);
-                      return;
-                    }
-                    setCalendarValue(date);
-                  }}
-                />
+                <div ref={calendarContainerRef} tabIndex={-1}>
+                  <Calendar
+                    fullscreen={false}
+                    value={calendarValue}
+                    onPanelChange={(date) => {
+                      setCalendarValue(date);
+                    }}
+                    onSelect={(date, info) => {
+                      if (info?.source === 'date' || !info?.source) {
+                        onSelectPast(date.format('YYYY-MM-DD'));
+                        setDatePickerOpen(false);
+                        return;
+                      }
+                      setCalendarValue(date);
+                    }}
+                  />
+                </div>
               </div>
             )}
           >
@@ -134,14 +156,14 @@ const HomeHero: React.FC<HomeHeroProps> = ({
               className="lm-home-date-button"
               data-testid="home-summary-date-button"
               aria-expanded={datePickerOpen}
-              aria-label="选择日期"
+              aria-label={`选择日期，当前 ${dateLabel} ${weekdayLabel}`}
             >
               <img src={homeV1Assets.calendarIcon} alt="" />
               <span className="lm-home-date-button__label">
                 <span>{dateLabel}</span>
                 <span className="lm-home-date-button__weekday">{weekdayLabel}</span>
               </span>
-              <img src={homeV1Assets.chevronDownIcon} alt="" />
+              <img className="lm-home-date-button__chevron" src={homeV1Assets.chevronDownIcon} alt="" />
             </button>
           </Popover>
 
@@ -166,12 +188,14 @@ const HomeHero: React.FC<HomeHeroProps> = ({
         </div>
 
         <h1 className="lm-home-hero__title">
-          <span className="lm-home-hero__title-line">{greetingLine}</span>
+          <span className="lm-home-hero__title-line" title={greetingLine}>{greetingLine}</span>
           <span className="lm-home-hero__title-line">写下你的今日总结吧。</span>
         </h1>
 
         <div className="lm-home-hero__quote" data-testid="home-summary-quote">
-          <span className="lm-home-hero__quote-text">“{quote}”</span>
+          <span className="lm-home-hero__quote-text" title={quote ? `“${quote}”` : undefined}>
+            “{quote}”
+          </span>
         </div>
       </div>
 
@@ -208,16 +232,35 @@ const HomeHero: React.FC<HomeHeroProps> = ({
           </div>
         </div>
 
-        <div className="lm-home-metric">
-          <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
-          <div className="lm-home-metric__copy">
-            <span className="lm-home-metric__label">添加计划</span>
-            <span className="lm-home-metric__value">
-              <span>{metrics.planCount}</span>
-              <span className="is-unit">个</span>
-            </span>
+        {showTomorrowPlan && onOpenTomorrowPlan ? (
+          <button
+            type="button"
+            className="lm-home-metric lm-home-metric--interactive"
+            data-testid="home-hero-tomorrow-plan"
+            aria-label="打开明日计划"
+            onClick={onOpenTomorrowPlan}
+          >
+            <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
+            <div className="lm-home-metric__copy">
+              <span className="lm-home-metric__label">明日计划</span>
+              <span className="lm-home-metric__value">
+                <span>{metrics.planCount}</span>
+                <span className="is-unit">个</span>
+              </span>
+            </div>
+          </button>
+        ) : (
+          <div className="lm-home-metric">
+            <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
+            <div className="lm-home-metric__copy">
+              <span className="lm-home-metric__label">添加计划</span>
+              <span className="lm-home-metric__value">
+                <span>{metrics.planCount}</span>
+                <span className="is-unit">个</span>
+              </span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </section>
   );

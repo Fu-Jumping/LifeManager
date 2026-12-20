@@ -69,6 +69,24 @@ describe('FocusLeftRail 快速输入（原型 24098-24100）', () => {
     expect(setSelection).toHaveBeenCalledWith({ type: 'custom', label: '自由整理' });
   });
 
+  it('ignores IME composing Enter and shows toast without dropping text on Shift+Enter while running', () => {
+    saveTask.mockClear();
+    const setSelection = vi.fn();
+    const onToast = vi.fn();
+    renderRail({ hasStarted: true, setSelection, onToast });
+
+    const input = screen.getByTestId('focus-quick-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '拼音输入' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(saveTask).not.toHaveBeenCalled();
+    expect(input.value).toBe('拼音输入');
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(onToast).toHaveBeenCalledWith('计时进行中，请先结束当前专注再切换目标');
+    expect(setSelection).not.toHaveBeenCalled();
+    expect(input.value).toBe('拼音输入');
+  });
+
   it('目标二段页签切换触发 setActiveTab', () => {
     const actions = createActions();
     renderRail({ actions });

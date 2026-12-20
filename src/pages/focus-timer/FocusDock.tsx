@@ -18,6 +18,7 @@ export interface FocusDockProps {
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
+  activeSettingsPanel?: string | null;
   onToggleFloating: () => void;
   onFloatingUnavailable?: () => void;
   canOpenFloating: boolean;
@@ -36,10 +37,12 @@ export const FocusDock: React.FC<FocusDockProps> = ({
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
+  activeSettingsPanel = null,
   onToggleFloating,
   onFloatingUnavailable,
   canOpenFloating,
 }) => {
+  const muteLabel = media.isPlayingNoise ? '静音背景音' : '开启背景音';
   const handleFloating = () => {
     if (!canOpenFloating) {
       onFloatingUnavailable?.();
@@ -54,7 +57,7 @@ export const FocusDock: React.FC<FocusDockProps> = ({
         <div className="focus-dock__item">
           <button
             type="button"
-            className="focus-dock__btn"
+            className={`focus-dock__btn${timerParamOpen ? ' is-active' : ''}`}
             id="focus-dock-timer"
             data-testid="focus-dock-timer"
             aria-label="打开计时设置"
@@ -62,7 +65,7 @@ export const FocusDock: React.FC<FocusDockProps> = ({
             onClick={(event) => onOpenTimerParam(event)}
           >
             <FigmaIcon name="clock" size={14} className="i" aria-hidden={true} />
-            <span id="focus-dock-timer-text">{labels.timerText}</span>
+            <span id="focus-dock-timer-text" title={labels.timerText}>{labels.timerText}</span>
           </button>
         </div>
         <div className="focus-dock__item focus-dock__item--split">
@@ -72,8 +75,8 @@ export const FocusDock: React.FC<FocusDockProps> = ({
             id="focus-mute-btn"
             data-testid="focus-mute-btn"
             aria-pressed={!media.isPlayingNoise}
-            title="静音背景音"
-            aria-label="静音背景音"
+            title={muteLabel}
+            aria-label={muteLabel}
             onClick={onMuteToggle}
           >
             <span className="focus-mute-on"><FocusIconSpeakerOn /></span>
@@ -81,44 +84,47 @@ export const FocusDock: React.FC<FocusDockProps> = ({
           </button>
           <button
             type="button"
-            className="focus-dock__btn focus-dock__btn--audio"
+            className={`focus-dock__btn focus-dock__btn--audio${activeSettingsPanel === 'audio' ? ' is-active' : ''}`}
             id="focus-dock-audio"
             data-testid="focus-dock-audio"
             data-focus-settings-trigger="true"
             data-focus-settings-panel="audio"
             aria-label="背景音设置"
             title="背景音设置"
+            aria-expanded={activeSettingsPanel === 'audio'}
             onClick={(event) => onOpenAudioPanel(event.currentTarget)}
           >
-            <span id="focus-dock-audio-text">{labels.audioText}</span>
+            <span id="focus-dock-audio-text" title={labels.audioText}>{labels.audioText}</span>
           </button>
         </div>
         <div className="focus-dock__item">
           <button
             type="button"
-            className="focus-dock__btn"
+            className={`focus-dock__btn${activeSettingsPanel === 'background' ? ' is-active' : ''}`}
             id="focus-dock-bg"
             data-testid="focus-dock-bg"
             data-focus-settings-trigger="true"
             data-focus-settings-panel="background"
             aria-label="背景图设置"
             title="背景图设置"
+            aria-expanded={activeSettingsPanel === 'background'}
             onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
           >
             <FigmaIcon name="image" size={14} className="i" aria-hidden={true} />
-            <span id="focus-dock-bg-text">{labels.backgroundText}</span>
+            <span id="focus-dock-bg-text" title={labels.backgroundText}>{labels.backgroundText}</span>
           </button>
         </div>
         <div className="focus-dock__item">
           <button
             type="button"
-            className="focus-dock__btn focus-dock__btn--icon"
+            className={`focus-dock__btn focus-dock__btn--icon${activeSettingsPanel === 'display' ? ' is-active' : ''}`}
             id="focus-dock-display"
             data-testid="focus-dock-display"
             data-focus-settings-trigger="true"
             data-focus-settings-panel="display"
             aria-label="显示设置"
             title="显示设置"
+            aria-expanded={activeSettingsPanel === 'display'}
             onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
           >
             <FigmaIcon name="font-size" size={14} className="i" aria-hidden={true} />

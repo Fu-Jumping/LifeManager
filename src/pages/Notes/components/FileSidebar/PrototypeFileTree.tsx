@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Dropdown, message } from 'antd';
+import { App, Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FigmaIcon } from '../../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
@@ -10,9 +10,11 @@ import {
   canMovePath,
   getBasename,
   getDirname,
+  getPathSeparator,
   isDescendantPath,
   isSamePath,
   joinPath,
+  normalizePathKey,
   rewritePathPrefix,
   validateNoteSegmentName,
 } from '../../utils/path';
@@ -30,6 +32,7 @@ type PrototypeFileTreeProps = {
   expandedKeys?: React.Key[];
   onFolderCollapseChange?: (folderPath: string, collapsed: boolean) => void;
   onDragSourceChange?: (sourcePath: string | null) => void;
+  expandAll?: boolean;
   readOnly?: boolean;
   starredPaths?: Set<string>;
   moodByPath?: Record<string, string>;
@@ -123,21 +126,39 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   expandedKeys,
   onFolderCollapseChange,
   onDragSourceChange,
+  expandAll = false,
   readOnly = false,
   starredPaths,
   moodByPath,
 }) => {
+  const app = App.useApp();
+  const messageApi = typeof app.message?.warning === 'function' ? app.message : message;
+
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const dragSourceRef = useRef<string | null>(null);
+  const skipRenameBlurRef = useRef(false);
+  const renameHandledRef = useRef(false);
   const prevRootPathRef = useRef<string | undefined>(rootPath);
   const lastAutoExpandedActiveRef = useRef<string | null>(null);
   const prevExpandedKeysRef = useRef<Set<string>>(new Set());
 
   const allPaths = useMemo(() => collectPaths(treeData), [treeData]);
   const directoryPaths = useMemo(() => collectDirectoryPaths(treeData), [treeData]);
+  const normalizedStarredPaths = useMemo(
+    () => new Set(Array.from(starredPaths ?? []).map(normalizePathKey)),
+    [starredPaths],
+  );
+  const normalizedMoodByPath = useMemo(() => {
+    const map = new Map<string, string>();
+    Object.entries(moodByPath ?? {}).forEach(([entryPath, mood]) => {
+      map.set(normalizePathKey(entryPath), mood);
+    });
+    return map;
+  }, [moodByPath]);
 
   useEffect(() => {
     if (prevRootPathRef.current !== rootPath) {
@@ -173,17 +194,28 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   }, [expandedKeys]);
 
   const startRename = (path: string) => {
+    skipRenameBlurRef.current = false;
+    renameHandledRef.current = false;
     setRenameDraft(getBasename(path).replace(/\.md$/i, ''));
     setRenamingPath(path);
   };
 
+  const cancelRename = () => {
+    skipRenameBlurRef.current = true;
+    setRenamingPath(null);
+  };
+
   const commitRename = (path: string) => {
+    if (skipRenameBlurRef.current || renameHandledRef.current) {
+      return;
+    }
+    renameHandledRef.current = true;
     const nextName = renameDraft.trim();
     setRenamingPath(null);
     if (!nextName) return;
     const validationError = validateNoteSegmentName(renameDraft);
     if (validationError) {
-      message.warning(validationError);
+      messageApi.warning(validationError);
       return;
     }
     const node = findNodeInTree(treeData, path);
@@ -204,7 +236,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const rejectMove = (reason: string) => {
     if (onInvalidMove) onInvalidMove(reason);
-    else message.warning(reason);
+    else messageApi.warning(reason);
   };
 
   const handleMenuClick = (key: string, path: string, isDirectory: boolean) => {
@@ -221,11 +253,25 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     if (key === 'reveal') {
       void (async () => {
         const res = await getNotesAPI().reveal(path);
-        if (!res.success) message.error('打开失败');
+        if (!res.success) messageApi.error('打开失败');
       })();
     }
     if (key === 'new-file-here' && isDirectory) onCreateInFolder?.(path, 'file');
     if (key === 'new-folder-here' && isDirectory) onCreateInFolder?.(path, 'directory');
+  };
+
+  const formatMoveTargetLabel = (targetPath: string): string => {
+    if (rootPath && isDescendantPath(targetPath, rootPath)) {
+      const separator = getPathSeparator(targetPath || rootPath);
+      const normalizedRoot = rootPath.replace(/[\\/]+/g, separator).replace(/[\\/]+$/, '');
+      const normalizedTarget = targetPath.replace(/[\\/]+/g, separator);
+      const relative = normalizedTarget.slice(normalizedRoot.length + 1);
+      const segments = relative.split(/[\\/]+/).filter(Boolean);
+      if (segments.length > 0) {
+        return segments.join(' / ');
+      }
+    }
+    return getBasename(targetPath);
   };
 
   const buildMenu = (path: string, isDirectory: boolean): MenuProps => {
@@ -237,7 +283,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
         .filter((target) => canMovePath(path, target))
         .map((target) => ({
           key: `move:${target}`,
-          label: getBasename(target),
+          label: formatMoveTargetLabel(target),
         })),
     ];
     return {
@@ -290,6 +336,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const clearDragState = () => {
     setDropTarget(null);
+    setDraggingPath(null);
     dragSourceRef.current = null;
     onDragSourceChange?.(null);
   };
@@ -313,11 +360,14 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   };
 
   const toggleFolder = (path: string) => {
-    const willCollapse = !collapsed.has(path);
+    const currentlyCollapsed = Array.from(collapsed).some((entry) => isSamePath(entry, path));
+    const willCollapse = !currentlyCollapsed;
     setCollapsed((previous) => {
       const next = new Set(previous);
-      if (next.has(path)) {
-        next.delete(path);
+      if (currentlyCollapsed) {
+        Array.from(next).forEach((entry) => {
+          if (isSamePath(entry, path)) next.delete(entry);
+        });
       } else {
         next.add(path);
       }
@@ -328,24 +378,35 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const renderNode = (node: FileNode): React.ReactNode => {
     const isDirectory = !node.isLeaf;
-    const isCollapsed = collapsed.has(node.key);
-    const isActive = node.key === activeFile;
-    const isStarred = starredPaths?.has(node.key);
+    const isCollapsed = !expandAll && Array.from(collapsed).some((entry) => isSamePath(entry, node.key));
+    const isActive = Boolean(activeFile && isSamePath(node.key, activeFile));
+    const isStarred = normalizedStarredPaths.has(normalizePathKey(node.key));
+    const nodeMood = normalizedMoodByPath.get(normalizePathKey(node.key));
+    const isRenaming = Boolean(renamingPath && isSamePath(renamingPath, node.key));
+    const isDragging = Boolean(draggingPath && isSamePath(draggingPath, node.key));
+    const isDropTarget = Boolean(dropTarget && isSamePath(dropTarget, node.key));
 
     if (isDirectory) {
       return (
-        <div className="notes-tree-node" key={node.key} data-folder-path={node.key}>
+        <div
+          className="notes-tree-node"
+          key={node.key}
+          data-folder-path={node.key}
+          role="treeitem"
+          aria-expanded={!isCollapsed}
+        >
           <Dropdown
             menu={readOnly ? undefined : buildMenu(node.key, true)}
             trigger={readOnly ? [] : ['contextMenu']}
             classNames={{ root: paperFloatingPanelClassNames.dropdown }}
           >
             <div
-              className={`notes-folder-row${dropTarget === node.key ? ' is-drop-target' : ''}`}
-              draggable={!readOnly}
+              className={`notes-folder-row${isDropTarget ? ' is-drop-target' : ''}${isRenaming ? ' is-renaming' : ''}${isDragging ? ' is-dragging' : ''}`}
+              draggable={!readOnly && !isRenaming}
               onDragStart={(event) => {
-                if (readOnly) return;
+                if (readOnly || isRenaming) return;
                 dragSourceRef.current = node.key;
+                setDraggingPath(node.key);
                 onDragSourceChange?.(node.key);
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', node.key);
@@ -356,25 +417,31 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
               }}
               onDragOver={(event) => {
                 if (readOnly) return;
+                const source = dragSourceRef.current;
                 const hasInternalDrag = Boolean(
-                  dragSourceRef.current || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
+                  source || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
                 );
                 if (!hasInternalDrag) return;
                 event.preventDefault();
                 event.stopPropagation();
+                if (source && !canMovePath(source, node.key)) {
+                  event.dataTransfer.dropEffect = 'none';
+                  setDropTarget((current) => (current && isSamePath(current, node.key) ? null : current));
+                  return;
+                }
                 event.dataTransfer.dropEffect = 'move';
                 setDropTarget(node.key);
               }}
               onDragLeave={(event) => {
                 if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-                setDropTarget((current) => (current === node.key ? null : current));
+                setDropTarget((current) => (current && isSamePath(current, node.key) ? null : current));
               }}
               onDrop={(event) => handleDrop(node.key, event)}
               onContextMenu={(event) => event.stopPropagation()}
             >
-              {renamingPath === node.key ? (
+              {isRenaming ? (
                 <div className="notes-folder-toggle">
-                  <FigmaIcon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} className="notes-folder-chevron" />
+                  <FigmaIcon name="chevron-down" size={12} className="notes-folder-chevron" />
                   <FigmaIcon name={isCollapsed ? 'folder' : 'folder-open'} size={15} className="notes-folder-icon" />
                   <input
                     className="notes-inline-rename-input"
@@ -384,13 +451,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                     onChange={(event) => setRenameDraft(event.target.value)}
                     onBlur={() => commitRename(node.key)}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === 'Enter') {
                         event.preventDefault();
                         commitRename(node.key);
                       }
                       if (event.key === 'Escape') {
                         event.preventDefault();
-                        setRenamingPath(null);
+                        event.stopPropagation();
+                        cancelRename();
                       }
                     }}
                   />
@@ -403,7 +472,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                   title={node.key}
                   onClick={() => toggleFolder(node.key)}
                 >
-                  <FigmaIcon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={12} className="notes-folder-chevron" />
+                  <FigmaIcon name="chevron-down" size={12} className="notes-folder-chevron" />
                   <FigmaIcon name={isCollapsed ? 'folder' : 'folder-open'} size={15} className="notes-folder-icon" />
                   <span className="notes-folder-toggle__name">{node.title}</span>
                 </button>
@@ -432,6 +501,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                       type="button"
                       className="notes-folder-act"
                       aria-label={`管理文件夹${node.title}`}
+                      aria-haspopup="menu"
                       title="更多操作"
                       onClick={(event) => event.stopPropagation()}
                     >
@@ -443,7 +513,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
             </div>
           </Dropdown>
           {!isCollapsed ? (
-            <div className="notes-tree-children">
+            <div className="notes-tree-children" role="group">
               {node.children?.map(renderNode)}
               {!node.children?.length ? <div className="notes-tree-empty-folder">空文件夹</div> : null}
             </div>
@@ -460,11 +530,14 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
         classNames={{ root: paperFloatingPanelClassNames.dropdown }}
       >
         <div
-          className={`notes-doc-row${isActive ? ' is-selected' : ''}`}
-          draggable={!readOnly}
+          className={`notes-doc-row${isActive ? ' is-selected' : ''}${isRenaming ? ' is-renaming' : ''}${isDragging ? ' is-dragging' : ''}`}
+          role="treeitem"
+          aria-selected={isActive}
+          draggable={!readOnly && !isRenaming}
           onDragStart={(event) => {
-            if (readOnly) return;
+            if (readOnly || isRenaming) return;
             dragSourceRef.current = node.key;
+            setDraggingPath(node.key);
             onDragSourceChange?.(node.key);
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', node.key);
@@ -475,7 +548,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           }}
           onContextMenu={(event) => event.stopPropagation()}
         >
-          {renamingPath === node.key ? (
+          {isRenaming ? (
             <div className="notes-doc-item">
               <FigmaIcon name="file-text" size={15} className="notes-doc-icon" />
               <input
@@ -486,13 +559,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                 onChange={(event) => setRenameDraft(event.target.value)}
                 onBlur={() => commitRename(node.key)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === 'Enter') {
                     event.preventDefault();
                     commitRename(node.key);
                   }
                   if (event.key === 'Escape') {
                     event.preventDefault();
-                    setRenamingPath(null);
+                    event.stopPropagation();
+                    cancelRename();
                   }
                 }}
               />
@@ -507,18 +582,19 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
             >
               <FigmaIcon name="file-text" size={15} className="notes-doc-icon" />
               <span className="notes-doc-item__title">{node.title.replace(/\.md$/i, '')}</span>
-              {moodByPath?.[node.key] ? (
+              {nodeMood ? (
                 <span
                   className="notes-journal-mood-inline"
-                  title={`心情：${moodByPath[node.key]}`}
-                  aria-label={`心情：${moodByPath[node.key]}`}
+                  title={`心情：${nodeMood}`}
+                  aria-label={`心情：${nodeMood}`}
                 >
                   <i
                     className="notes-mood-dot"
-                    style={{ background: getJournalMoodColor(moodByPath[node.key]) }}
+                    data-mood={nodeMood}
+                    style={{ background: getJournalMoodColor(nodeMood) }}
                     aria-hidden="true"
                   />
-                  <span>{moodByPath[node.key]}</span>
+                  <span>{nodeMood}</span>
                 </span>
               ) : null}
               {isStarred ? <span className="notes-doc-star-dot" aria-label="已收藏">★</span> : null}
@@ -535,6 +611,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                 type="button"
                 className="notes-doc-more"
                 aria-label="更多操作"
+                aria-haspopup="menu"
                 title="更多操作"
                 onClick={(event) => event.stopPropagation()}
               >
@@ -549,24 +626,30 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   return (
     <div
-      className={`notes-tree-root${rootPath && dropTarget === rootPath ? ' is-root-drop-target' : ''}`}
+      className={`notes-tree-root${rootPath && dropTarget && isSamePath(dropTarget, rootPath) ? ' is-root-drop-target' : ''}`}
       role="tree"
       aria-label="笔记文件夹目录"
       data-known-paths={allPaths.length}
       onDragOver={(event) => {
         if (readOnly || !rootPath) return;
+        const source = dragSourceRef.current;
         const hasInternalDrag = Boolean(
-          dragSourceRef.current || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
+          source || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
         );
         if (!hasInternalDrag) return;
         event.preventDefault();
         event.stopPropagation();
+        if (source && !canMovePath(source, rootPath)) {
+          event.dataTransfer.dropEffect = 'none';
+          setDropTarget((current) => (current && isSamePath(current, rootPath) ? null : current));
+          return;
+        }
         event.dataTransfer.dropEffect = 'move';
         setDropTarget(rootPath);
       }}
       onDragLeave={(event) => {
         if (!rootPath || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-        setDropTarget((current) => (current === rootPath ? null : current));
+        setDropTarget((current) => (current && isSamePath(current, rootPath) ? null : current));
       }}
       onDrop={(event) => {
         if (readOnly || !rootPath) return;

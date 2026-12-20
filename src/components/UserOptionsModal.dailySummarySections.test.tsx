@@ -239,4 +239,37 @@ describe('UserOptionsModal daily summary sections', () => {
       );
     });
   }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
+
+  it('toggles daily summary section card via click and saves updated visibility', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="display" />
+      </AntdApp>,
+    );
+
+    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible', undefined, {
+      timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
+    });
+    const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
+
+    const sleepCard = within(visibleDropzone).getByTestId('daily-summary-section-card-sleep');
+    fireEvent.click(sleepCard);
+
+    await waitFor(() => {
+      expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-sleep')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dailySummary: {
+            sections: expect.objectContaining({
+              sleep: false,
+            }),
+          },
+        }),
+      );
+    });
+  }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
 });

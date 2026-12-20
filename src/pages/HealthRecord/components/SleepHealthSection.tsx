@@ -48,6 +48,8 @@ const CHART_Y_LINES: Array<[number, string]> = [
 ];
 
 const formatDuration = (minutes: number): string => fmtDur(minutes);
+const formatTrendRangeLabel = (startDate: string, endDate: string): string =>
+  `${startDate.slice(5).replace('-', '/')} – ${endDate.slice(5).replace('-', '/')}`;
 
 const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   selectedDate,
@@ -61,7 +63,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const resolvedTodayText = todayText ?? dayjs().format('YYYY-MM-DD');
   const [records, setRecords] = useState<SleepRecord[]>([]);
   const [editorVisible, setEditorVisible] = useState(false);
-  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [chartRange, setChartRange] = useState<7 | 14>(7);
   const [chartTip, setChartTip] = useState<{ date: string } | null>(null);
   const [memoDraft, setMemoDraft] = useState<string | null>(null);
@@ -69,6 +71,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const memoTimerRef = useRef<number>(0);
   const pendingRecordRef = useRef<SleepRecord | null>(null);
   const inFlightCountRef = useRef(0);
+  const hasBatchErrorRef = useRef(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const fetchSleepRecords = useCallback(async () => {
@@ -174,18 +177,25 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     pendingRecordRef.current = nextRecord;
     setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
     inFlightCountRef.current += 1;
+    window.clearTimeout(saveTimerRef.current);
     setSaveState('saving');
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       try {
         await saveSleepRecord(nextRecord, nowIso);
       } catch (error) {
         console.error('Failed to save sleep record', error);
+        hasBatchErrorRef.current = true;
         message.error('保存失败');
       } finally {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
         if (inFlightCountRef.current === 0) {
           window.clearTimeout(saveTimerRef.current);
-          saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+          if (hasBatchErrorRef.current) {
+            hasBatchErrorRef.current = false;
+            setSaveState('error');
+          } else {
+            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+          }
         }
       }
     });
@@ -232,16 +242,17 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       updatedAt: nowIso,
       deletedAt: null,
     };
+    window.clearTimeout(saveTimerRef.current);
     setSaveState('saving');
     try {
       await saveSleepRecord(record, nowIso);
       showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
     } catch (error) {
       console.error('Failed to quick record sleep', error);
       message.error('保存失败');
-    } finally {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+      setSaveState('error');
     }
   }, [kpis, message, selectedDateText, showToast]);
 
@@ -277,7 +288,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           ) : (
             <span className="health-kpi-cell__empty">暂无数据</span>
           )}
-          <small>{kpis.count ? `波动 ±${regular.sd} 分` : '—'}</small>
+          <small>{kpis.count >= 2 ? `波动 ±${regular.sd} 分` : (kpis.count === 1 ? '需至少 2 晚' : '—')}</small>
         </div>
         <div className="health-kpi-cell">
           <span>平均睡眠质量</span>
@@ -315,10 +326,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   完整编辑
                 </button>
                 <span
-                  className={`sleep-save${saveState === 'saving' ? ' is-saving' : ''}`}
+                  className={`sleep-save${saveState === 'saving' ? ' is-saving' : ''}${saveState === 'error' ? ' is-error' : ''}`}
                   data-testid="sleep-save-state"
                 >
-                  {saveState === 'saving' ? '保存中…' : '✓ 已自动保存'}
+                  {saveState === 'saving' ? '保存中…' : saveState === 'error' ? '保存失败' : '✓ 已自动保存'}
                 </span>
               </div>
             </header>
@@ -566,6 +577,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 return (
                   <div
                     key={day.date}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${dayLabel} ${weekday}${win ? `，净睡眠 ${fmtDur(win.net)}` : '，暂无记录'}`}
                     className={`chart-col${day.date === selectedDateText ? ' is-selected' : ''}`}
                     data-date={day.date}
                     data-testid="sleep-chart-col"
@@ -573,7 +587,17 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                       if (day.record) setChartTip({ date: day.date });
                     }}
                     onPointerLeave={() => setChartTip(null)}
+                    onFocus={() => {
+                      if (day.record) setChartTip({ date: day.date });
+                    }}
+                    onBlur={() => setChartTip((current) => (current?.date === day.date ? null : current))}
                     onClick={() => onSelectDate?.(dayjs(day.date))}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onSelectDate?.(dayjs(day.date));
+                      }
+                    }}
                   >
                     <div className="chart-slot">
                       {win ? (
@@ -600,13 +624,28 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
               const colCount = chartDays.length || 1;
               const tipTop = sleepChartPct(tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed);
+              const rawLeftPct = ((colIndex + 0.5) / colCount) * 100;
+              let insetInlineStart = `${rawLeftPct}%`;
+              let tipTranslateX = '-50%';
+              if (colIndex === 0) {
+                insetInlineStart = '0%';
+                tipTranslateX = '0%';
+              } else if (colIndex === colCount - 1) {
+                insetInlineStart = '100%';
+                tipTranslateX = '-100%';
+              } else if (colCount >= 14 && colIndex === 1) {
+                tipTranslateX = '-20%';
+              } else if (colCount >= 14 && colIndex === colCount - 2) {
+                tipTranslateX = '-80%';
+              }
               return (
                 <div
                   className="chart-tip"
                   data-testid="sleep-chart-tip"
                   style={{
-                    insetInlineStart: `${((colIndex + 0.5) / colCount) * 100}%`,
+                    insetInlineStart,
                     insetBlockStart: `${Math.max(0, tipTop)}%`,
+                    transform: `translate(${tipTranslateX}, -118%)`,
                   }}
                 >
                   <b>{chartTip.date.slice(5).replace('-', '/')} {weekdayLabel(chartTip.date)}</b>
@@ -626,23 +665,25 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <div className="section-head__title">
             <h3>睡眠趋势洞察</h3>
           </div>
-          <span className="section-head__meta">近七天</span>
+          <span className="section-head__meta" data-testid="sleep-trend-range">
+            {`近七天 · ${formatTrendRangeLabel(trend.window.startDate, trend.window.endDate)}`}
+          </span>
         </header>
         <div className="sleep-trend__body">
           <span className="sleep-trend-line" data-testid="sleep-trend-duration">
-            {`平均睡眠时长 ${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}
+            平均睡眠时长 <strong>{trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}</strong>
           </span>
           <span className="sleep-trend-line">
-            {`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}
+            规律性波动：入睡 <strong>±{trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟</strong>，起床 <strong>±{trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟</strong>
           </span>
           <span className="sleep-trend-line">
-            {`恢复感均值 ${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}
+            恢复感均值 <strong>{trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5</strong>
           </span>
           <span className="sleep-trend-line">
-            {`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}
+            结构总览：夜间 <strong>{(trend.totalNightMinutes / 60).toFixed(1)}h</strong>，午睡 <strong>{(trend.totalNapMinutes / 60).toFixed(1)}h</strong>
           </span>
           <span className="sleep-trend-line sleep-trend-line--advice" data-testid="sleep-trend-advice">
-            {`建议：${trend.suggestion}`}
+            {`建议：${trend.suggestion.replace(/^建议[：:]?\s*/, '')}`}
           </span>
         </div>
       </section>

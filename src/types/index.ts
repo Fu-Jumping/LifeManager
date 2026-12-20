@@ -178,6 +178,7 @@ export interface Countdown {
   id: string;
   title: string;
   targetDate: string;
+  isAllDay?: boolean;
   category: string;
   color?: string;
   /** 一句话备忘（决策 P-2）：仅本地存储。 */

@@ -22,11 +22,12 @@ export const HealthToast: React.FC<{ state: HealthToastState; onActionRun?: () =
     data-visible={state.visible ? 'true' : 'false'}
     role="status"
     aria-live="polite"
+    aria-hidden={state.visible ? undefined : true}
   >
-    {state.visible ? (
+    {state.message ? (
       <>
         <span>{state.message}</span>
-        {state.action ? (
+        {state.visible && state.action ? (
           <button
             type="button"
             className="health-toast__action"
@@ -47,22 +48,38 @@ interface HealthToastProviderProps {
   children: React.ReactNode;
 }
 
+const TOAST_FADE_MS = 200;
+
 export const HealthToastProvider: React.FC<HealthToastProviderProps> = ({ children }) => {
   const [state, setState] = useState<HealthToastState>({ message: '', action: null, visible: false });
   const timerRef = useRef<number>(0);
+  const clearTimerRef = useRef<number>(0);
   const actionRef = useRef<HealthToastAction | null>(null);
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(timerRef.current);
+    window.clearTimeout(clearTimerRef.current);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    window.clearTimeout(timerRef.current);
+    window.clearTimeout(clearTimerRef.current);
+    actionRef.current = null;
+    setState((current) => ({ ...current, action: null, visible: false }));
+    clearTimerRef.current = window.setTimeout(() => {
+      setState({ message: '', action: null, visible: false });
+    }, TOAST_FADE_MS);
+  }, []);
 
   const showToast = useCallback((message: string, action?: HealthToastAction) => {
+    window.clearTimeout(timerRef.current);
+    window.clearTimeout(clearTimerRef.current);
     actionRef.current = action ?? null;
     setState({ message, action: action ?? null, visible: true });
-    window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
-      setState((current) => ({ ...current, visible: false }));
-      actionRef.current = null;
+      dismissToast();
     }, action ? 6000 : 3200);
-  }, []);
+  }, [dismissToast]);
 
   const value = useMemo(() => ({ showToast }), [showToast]);
 
@@ -71,11 +88,7 @@ export const HealthToastProvider: React.FC<HealthToastProviderProps> = ({ childr
       {children}
       <HealthToast
         state={state}
-        onActionRun={() => {
-          window.clearTimeout(timerRef.current);
-          setState((current) => ({ ...current, visible: false }));
-          actionRef.current = null;
-        }}
+        onActionRun={dismissToast}
       />
     </HealthToastContext.Provider>
   );

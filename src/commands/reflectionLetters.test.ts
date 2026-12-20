@@ -379,4 +379,37 @@ describe('reflection letter commands', () => {
       status: 'suggested',
     });
   });
+
+  it('CAL-22: keeps active letter sorting deterministic (strict weak ordering) when weekStart matches', async () => {
+    const first: ReflectionLetter = {
+      id: 'letter-a',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      observations: [],
+      suggestedAction: { title: 'A', status: 'suggested' },
+      encouragement: '加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: [],
+      createdAt: '2026-03-15T12:00:00.000Z',
+      updatedAt: '2026-03-15T12:00:00.000Z',
+      deletedAt: null,
+    };
+    const second: ReflectionLetter = { ...first, id: 'letter-b' };
+    const newest: ReflectionLetter = {
+      ...first,
+      id: 'letter-new',
+      weekStart: '2026-03-16',
+      weekEnd: '2026-03-22',
+    };
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [first, newest, second],
+        writeAll: async () => [],
+      },
+    });
+
+    const sorted = await commands.listActiveReflectionLetters();
+    expect(sorted.map((item) => item.id)).toEqual(['letter-new', 'letter-a', 'letter-b']);
+  });
 });

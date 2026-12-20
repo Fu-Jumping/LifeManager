@@ -4,7 +4,9 @@
 本目录只打包实际使用的字体文件：
 - ChillJinshuSong_CompactRegular.otf
   交接清单记录：族名 寒蝉锦书宋Compact，字重 400，SIL Open Font License 1.1。
-  文件 SHA-256：CB8D49900A994570817857AFDE38DD48A419E0CDD91F6E1BC27186F5978A2840
+  文件 SHA-256（修复后）：D77078181B362FDB2C26E53B0CD1AFBC4D5730590C33DB4F96E13A5D36FC430D
+  原始 SHA-256：CB8D49900A994570817857AFDE38DD48A419E0CDD91F6E1BC27186F5978A2840
+  兼容性修复记录（2026-12-19）：保留原字形、Format 4/12 映射与 0xFE00 下 22 条合法变体映射，仅清除 cmap subtable 2（Format 14）中 242 条 glyphID=0 的残缺变体索引并重算表校验和，以消除 Chromium OTS 校验报错。
   来源：.design/figma-refresh-v1/inputs/fonts/ChillJinshuSong_CompactRegular.otf（设计师提供的用户附件）
 
 交接包另外两份 CompactLight / CompactBold 仅用于字形覆盖和换行核对，不随应用打包。

@@ -1,4 +1,5 @@
 import type { AIMemoryCard, AIMemoryKind } from '../types/ai';
+import { formatLocalDateFromIso } from '../utils/logicalDate';
 
 export type PendingMemoryReminderSurface =
   | 'daily-summary'
@@ -91,7 +92,8 @@ const parseDayStamp = (value?: string | null): number => {
     return 0;
   }
 
-  const match = value.match(/(\d{4})-(\d{2})-(\d{2})/);
+  const localDate = formatLocalDateFromIso(value);
+  const match = localDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {
     return 0;
   }

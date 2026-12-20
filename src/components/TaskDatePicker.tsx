@@ -1,9 +1,11 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Typography } from 'antd';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { DatePicker, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import type { AppSettings, DBData } from '../types';
 import { formatMonthDay } from '../utils/dateFormatting';
+import { normalizeDayStartHour } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import type { TaskDateValue } from './TaskDateConfigModal';
 import { DSButton, DSGhostButton, DSTag, FigmaIcon } from './design-system';
 const TaskDateConfigModal = lazy(() => import('./TaskDateConfigModal'));
@@ -16,11 +18,24 @@ const dialogFallback = null;
 interface TaskDatePickerProps {
   value?: TaskDateValue;
   onChange?: (value: TaskDateValue) => void;
+  singleDateOnly?: boolean;
+  dayStartHour?: number;
 }
 
-const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
+const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
+  value,
+  onChange,
+  singleDateOnly = false,
+  dayStartHour,
+}) => {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const resolvedDayStartHour =
+    dayStartHour !== undefined
+      ? normalizeDayStartHour(dayStartHour)
+      : normalizeDayStartHour(settings?.schedule?.dayStartHour);
+  const logicalTodayStr = useLogicalToday(resolvedDayStartHour);
+  const logicalToday = useMemo(() => dayjs(logicalTodayStr).startOf('day'), [logicalTodayStr]);
 
   useEffect(() => {
     void (async () => {
@@ -44,12 +59,11 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
   }, []);
 
   const handleQuickSelect = (type: 'today' | 'tomorrow' | 'none') => {
-    const today = dayjs();
     const nextDate =
       type === 'today'
-        ? today.format('YYYY-MM-DD')
+        ? logicalToday.format('YYYY-MM-DD')
         : type === 'tomorrow'
-          ? today.add(1, 'day').format('YYYY-MM-DD')
+          ? logicalToday.add(1, 'day').format('YYYY-MM-DD')
           : undefined;
 
     onChange?.({
@@ -66,10 +80,10 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
 
     if (value.dateMode === 'single') {
       const date = dayjs(value.startDate);
-      if (date.isSame(dayjs(), 'day')) {
+      if (date.isSame(logicalToday, 'day')) {
         return <DSTag color="green" size="sm">今天</DSTag>;
       }
-      if (date.isSame(dayjs().add(1, 'day'), 'day')) {
+      if (date.isSame(logicalToday.add(1, 'day'), 'day')) {
         return <DSTag color="blue" size="sm">明天</DSTag>;
       }
       return <DSTag color="grey" size="sm">{formatMonthDay(date, settings || undefined)}</DSTag>;
@@ -88,7 +102,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     if (value.dateMode === 'recurring') {
       return (
         <DSTag color="purple" size="sm" icon="sync">
-          循环
+          重复
         </DSTag>
       );
     }
@@ -110,31 +124,54 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
         <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('today')}>今天</DSButton>
         <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('tomorrow')}>明天</DSButton>
-        <DSGhostButton
-          iconOnly
-          size="sm"
-          icon="close-circle"
-          aria-label="清除日期"
-          onClick={() => handleQuickSelect('none')}
-        />
+        {!singleDateOnly ? (
+          <DSGhostButton
+            iconOnly
+            size="sm"
+            icon="close-circle"
+            aria-label="清除日期"
+            title="清除日期"
+            disabled={!value?.startDate}
+            onClick={() => handleQuickSelect('none')}
+          />
+        ) : null}
       </div>
 
-      <DSButton
-        intent="solid"
-        mode="outlined"
-        size="sm"
-        icon="calendar"
-        aria-label="打开日期配置"
-        onClick={() => setOpen(true)}
-      >
-        {renderSummary()}
-      </DSButton>
+      {singleDateOnly ? (
+        <DatePicker
+          size="small"
+          allowClear={false}
+          aria-label="改期至单日"
+          value={value?.startDate ? dayjs(value.startDate) : null}
+          onChange={(nextDate) => {
+            if (!nextDate) return;
+            onChange?.({
+              dateMode: 'single',
+              startDate: nextDate.format('YYYY-MM-DD'),
+            });
+          }}
+        />
+      ) : (
+        <DSButton
+          intent="solid"
+          mode="outlined"
+          size="sm"
+          icon="calendar"
+          aria-label="打开日期配置"
+          title="打开日期与项目配置"
+          onClick={() => setOpen(true)}
+        >
+          {renderSummary()}
+        </DSButton>
+      )}
 
-      {open ? (
+      {!singleDateOnly && open ? (
         <Suspense fallback={dialogFallback}>
           <TaskDateConfigModal
             open={open}
             value={value}
+            dayStartHour={resolvedDayStartHour}
+            logicalToday={logicalTodayStr}
             onCancel={() => setOpen(false)}
             onChange={(nextValue) => {
               onChange?.(nextValue);

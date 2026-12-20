@@ -12,12 +12,18 @@ import {
   normalizeExpandedSyncCollections,
 } from '../shared/expandedSyncNormalization';
 import { normalizeExportDir } from '../utils/exportPath';
+import { formatLogicalDate } from '../utils/logicalDate';
 import { migrateLegacyTaskLogsToRecords } from './progressRecords';
 import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 import { migrateLegacyRecurringTaskInstances } from './recurringTasks';
 import { DB_UPDATED_EVENT, dispatchAllDBUpdated, dispatchDBUpdated } from './dbEvents';
 import { invalidateRawDbSnapshot, readRawDbSnapshot } from './dbSnapshot';
 import { isDevRuntime } from './devEnv';
+import {
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+} from './externalAgentLeaseState';
+import { showGlobalToast } from './globalToast';
 
 export {
   DB_UPDATED_EVENT,
@@ -26,6 +32,23 @@ export {
   DEFAULT_USER_SETTINGS,
   mergeSettings,
   normalizeSettings,
+};
+
+const assertExternalAgentWriteAllowed = (): void => {
+  if (!isExternalAgentWriteBlocked()) {
+    return;
+  }
+
+  const blockedMessage = getExternalAgentWriteBlockedMessage();
+  showGlobalToast({
+    type: 'warning',
+    content: blockedMessage,
+    duration: 2.5,
+    key: 'external-agent-write-blocked',
+  });
+  const error = new Error(blockedMessage) as Error & { code?: string };
+  error.code = 'EXTERNAL_WRITE_LEASE_ACTIVE';
+  throw error;
 };
 
 const ensureArray = <T>(value: T[] | undefined | null): T[] => Array.isArray(value) ? value : [];
@@ -184,7 +207,7 @@ export const getDB = async (): Promise<DBData> => {
       };
     }
   }
-  const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate);
+  const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate) && !isExternalAgentWriteBlocked();
 
   const persistedExpandedCollections = new Set(
     EXPANDED_SYNC_COLLECTION_KEYS.filter((key) =>
@@ -272,7 +295,10 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
-  const migratedProjects = migrateTasksToProjectModel(data.tasks || []);
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const logicalToday = formatLogicalDate(undefined, dayStartHour);
+
+  const migratedProjects = migrateTasksToProjectModel(data.tasks || [], logicalToday, dayStartHour);
   if (migratedProjects.changed) {
     data = { ...data, tasks: migratedProjects.tasks };
     if (canPersistUpdates) {
@@ -282,7 +308,7 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
-  const syncedProjects = syncProjectTasks(data.tasks || []);
+  const syncedProjects = syncProjectTasks(data.tasks || [], logicalToday, dayStartHour);
   if (syncedProjects.changed) {
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
@@ -338,6 +364,8 @@ export const getDB = async (): Promise<DBData> => {
 export const prewarmDB = async (): Promise<DBData> => getDB();
 
 export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
+  assertExternalAgentWriteAllowed();
+
   if (window.electronAPI?.dbUpdate) {
     const result = await window.electronAPI.dbUpdate(key, value);
     invalidateRawDbSnapshot();
@@ -349,6 +377,8 @@ export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> =
 };
 
 export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData> => {
+  assertExternalAgentWriteAllowed();
+
   if (!window.electronAPI?.dbReplaceAll) {
     throw new Error('dbReplaceAll is unavailable');
   }
@@ -360,6 +390,8 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
 };
 
 export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<DBData> => {
+  assertExternalAgentWriteAllowed();
+
   const keepSettings = opts?.keepSettings !== false;
 
   if (window.electronAPI?.dbClearAll) {

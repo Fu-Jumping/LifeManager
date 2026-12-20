@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { Maximize2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Mermaid } from 'mermaid';
+import { FigmaIcon } from '../design-system';
+import { CloseIcon } from './aiWorkbenchIcons';
 import { ChatCodeBlock } from './ChatCodeBlock';
 import './chatRichContent.css';
 
@@ -96,6 +98,28 @@ const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
+/** 为弹窗复制一份独立的 SVG ID 前缀，避免同一文档出现重复 DOM id。 */
+const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
+  const ids = new Set<string>();
+  const idPattern = /\bid="([^"]+)"/g;
+  let match: RegExpExecArray | null = idPattern.exec(svgMarkup);
+  while (match !== null) {
+    ids.add(match[1]);
+    match = idPattern.exec(svgMarkup);
+  }
+  if (ids.size === 0) {
+    return svgMarkup;
+  }
+  let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_full, id: string) => `id="${prefix}${id}"`);
+  next = next.replace(/url\(#([^)]+)\)/g, (full, id: string) => (
+    ids.has(id) ? `url(#${prefix}${id})` : full
+  ));
+  next = next.replace(/(xlink:href|href)="#([^"]+)"/g, (full, attr: string, id: string) => (
+    ids.has(id) ? `${attr}="#${prefix}${id}"` : full
+  ));
+  return next;
+};
+
 export const ChatMermaidBlock = ({
   source,
   closed = true,
@@ -181,17 +205,25 @@ export const ChatMermaidBlock = ({
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation?.();
           setModalOpen(false);
         }
       };
-      window.addEventListener('keydown', handleKeyDown);
-      return () => window.removeEventListener('keydown', handleKeyDown);
+      // 捕获阶段先拦截 Esc，避免同时触发外层全局 AI 抽屉关闭。
+      window.addEventListener('keydown', handleKeyDown, true);
+      return () => window.removeEventListener('keydown', handleKeyDown, true);
     }
     if (wasModalOpenRef.current) {
       wasModalOpenRef.current = false;
       zoomButtonRef.current?.focus();
     }
   }, [modalOpen]);
+
+  const modalSvg = useMemo(
+    () => (svg && modalOpen ? rewriteSvgIds(svg, 'aiwb-mermaid-modal-') : null),
+    [modalOpen, svg],
+  );
 
   if (closed === false) {
     return (
@@ -230,47 +262,50 @@ export const ChatMermaidBlock = ({
             aria-label="放大查看图表"
             onClick={() => setModalOpen(true)}
           >
-            <Maximize2 size={14} strokeWidth={2} aria-hidden="true" />
+            <FigmaIcon name="expand" size={14} aria-hidden={true} />
             <span>放大查看</span>
           </button>
         </div>
         <div
-          className="aiwb-mermaid__canvas"
+          className="aiwb-mermaid__canvas aiwb-scroll"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
-        {modalOpen ? (
-          <div
-            className="aiwb-mermaid__modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="图表放大预览"
-            onClick={(event) => {
-              if (event.target === event.currentTarget) {
-                setModalOpen(false);
-              }
-            }}
-          >
-            <div className="aiwb-mermaid__modal-dialog">
-              <div className="aiwb-mermaid__modal-head">
-                <span className="aiwb-mermaid__modal-title">图表预览</span>
-                <button
-                  ref={closeButtonRef}
-                  type="button"
-                  className="aiwb-mermaid__modal-close"
-                  aria-label="关闭预览"
-                  onClick={() => setModalOpen(false)}
-                >
-                  <X size={14} strokeWidth={2} aria-hidden="true" />
-                  <span>关闭预览</span>
-                </button>
-              </div>
+        {modalOpen && modalSvg && typeof document !== 'undefined'
+          ? createPortal(
               <div
-                className="aiwb-mermaid__modal-body"
-                dangerouslySetInnerHTML={{ __html: svg }}
-              />
-            </div>
-          </div>
-        ) : null}
+                className="aiwb-mermaid__modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="图表放大预览"
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) {
+                    setModalOpen(false);
+                  }
+                }}
+              >
+                <div className="aiwb-mermaid__modal-dialog">
+                  <div className="aiwb-mermaid__modal-head">
+                    <span className="aiwb-mermaid__modal-title">图表预览</span>
+                    <button
+                      ref={closeButtonRef}
+                      type="button"
+                      className="aiwb-mermaid__modal-close"
+                      aria-label="关闭预览"
+                      onClick={() => setModalOpen(false)}
+                    >
+                      <CloseIcon size={14} strokeWidth={2} />
+                      <span>关闭预览</span>
+                    </button>
+                  </div>
+                  <div
+                    className="aiwb-mermaid__modal-body aiwb-scroll"
+                    dangerouslySetInnerHTML={{ __html: modalSvg }}
+                  />
+                </div>
+              </div>,
+              document.body,
+            )
+          : null}
       </section>
     );
   }

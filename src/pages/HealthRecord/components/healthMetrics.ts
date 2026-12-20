@@ -1,5 +1,10 @@
 import dayjs from 'dayjs';
 import type { DietRecord, DailyWater, MealType, SleepRecord } from '../../../types';
+import {
+  computeCircularMeanMinutes,
+  computeCircularStdDevMinutes,
+  parseHourMinute,
+} from '../../../utils/logicalDate';
 
 /* 原型健康页派生函数的 TypeScript 版本（JS 31604-31799）。
    读取真实 db 记录（sleepRecords/dietRecords/waterRecords），不做任何演示数据兜底。 */
@@ -19,8 +24,8 @@ const MEAL_PERIOD_MAP: Record<MealType, '早' | '午' | '晚' | '加'> = {
 export const mealPeriodOf = (type: MealType): '早' | '午' | '晚' | '加' => MEAL_PERIOD_MAP[type] ?? '加';
 
 export const hmToMin = (value: string): number => {
-  const [hours, minutes] = String(value || '0:0').split(':').map(Number);
-  return (hours || 0) * 60 + (minutes || 0);
+  const parsed = parseHourMinute(value, { allow24: false });
+  return parsed ? parsed.totalMinutes : 0;
 };
 
 export const minToHm = (minutes: number): string => {
@@ -41,7 +46,7 @@ export const fmtSpan = (minutes: number): string => {
 export const weekdayLabel = (dateText: string): string =>
   HEALTH_WEEK_LABELS[dayjs(dateText).day()];
 
-/** 跨午夜窗口：起床不晚于入睡时按 +1440 折算（原型 sleepWindow 31716-31723）。 */
+/** 跨午夜窗口：仅在起床早于入睡时按 +1440 折算；非法或起止同刻返回 0。 */
 export interface SleepWindowInfo {
   bed: number;
   wake: number;
@@ -50,11 +55,23 @@ export interface SleepWindowInfo {
 }
 
 export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
-  const bed = hmToMin(record.bedTime);
-  let wake = hmToMin(record.wakeTime);
-  if (wake <= bed) wake += 1440;
+  const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
+  const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
+  if (!parsedBed || !parsedWake || parsedBed.totalMinutes === parsedWake.totalMinutes) {
+    return {
+      bed: parsedBed?.totalMinutes ?? 0,
+      wake: parsedWake?.totalMinutes ?? 0,
+      inBed: 0,
+      net: 0,
+    };
+  }
+  const bed = parsedBed.totalMinutes;
+  let wake = parsedWake.totalMinutes;
+  if (wake < bed) wake += 1440;
   const inBed = Math.max(0, wake - bed);
-  const net = Math.max(0, inBed - Math.max(0, record.sleepLatencyMinutes ?? 0));
+  const rawLatency = Number(record.sleepLatencyMinutes ?? 0);
+  const latency = Number.isFinite(rawLatency) && rawLatency > 0 ? Math.round(rawLatency) : 0;
+  const net = Math.max(0, inBed - latency);
   return { bed, wake, inBed, net };
 };
 
@@ -78,13 +95,15 @@ export const sleepChartPct = (minutes: number): number => {
   return Math.min(100, Math.max(0, ((value - SLEEP_CHART_START) / SLEEP_CHART_SPAN) * 100));
 };
 
-/** 入睡规律度：入睡时刻标准差分档（原型 sleepRegularity 31748-31759）。 */
+/** 入睡规律度：24 小时环形标准差分档。 */
 export const sleepRegularity = (records: SleepRecord[]): { sd: number; label: string } => {
-  const beds = records.map((record) => normalizeBedMinutes(record.bedTime));
+  const beds = records
+    .map((record) => parseHourMinute(record.bedTime, { allow24: false })?.totalMinutes)
+    .filter((value): value is number => value !== undefined);
   if (beds.length < 2) return { sd: 0, label: '样本不足' };
-  const mean = beds.reduce((sum, value) => sum + value, 0) / beds.length;
-  const variance = beds.reduce((sum, value) => sum + (value - mean) ** 2, 0) / beds.length;
-  const sd = Math.round(Math.sqrt(variance));
+  const rawSd = computeCircularStdDevMinutes(beds);
+  if (rawSd === null) return { sd: 360, label: '波动大' };
+  const sd = Math.round(rawSd);
   const label = sd <= 20 ? '很稳定' : (sd <= 35 ? '较稳定' : (sd <= 55 ? '略波动' : '波动大'));
   return { sd, label };
 };
@@ -100,12 +119,12 @@ export interface SleepKpis {
   reg: { sd: number; label: string };
 }
 
-/** 近 7 晚睡眠 KPI（原型 computeSleepKpis 31761-31775，按自然日最近 7 天取记录）。 */
+/** 近 7 晚睡眠 KPI（原型 computeSleepKpis 31761-31775，按自然日最近 7 天取记录；时刻均值走 24h 环形平均）。 */
 export const computeSleepKpis = (records: SleepRecord[], todayText: string): SleepKpis => {
   const today = dayjs(todayText);
   const dates = Array.from({ length: 7 }, (_, index) => today.subtract(index, 'day').format('YYYY-MM-DD'));
   const list = dates
-    .map((date) => records.find((record) => record.date === date))
+    .map((date) => records.find((record) => record.date === date && !record.deletedAt))
     .filter((record): record is SleepRecord => Boolean(record));
   const count = list.length;
   const avg = (fn: (record: SleepRecord) => number) => (
@@ -113,10 +132,21 @@ export const computeSleepKpis = (records: SleepRecord[], todayText: string): Sle
   );
   const avgNet = avg((record) => resolveSleepWindow(record).net);
   const avgInBed = avg((record) => resolveSleepWindow(record).inBed);
-  const avgBedMin = avg((record) => normalizeBedMinutes(record.bedTime));
-  const avgWakeMin = avg((record) => hmToMin(record.wakeTime));
-  const avgQuality = count
-    ? list.reduce((sum, record) => sum + record.quality, 0) / count
+  const bedMinutesList = list
+    .map((record) => parseHourMinute(record.bedTime, { allow24: false })?.totalMinutes)
+    .filter((value): value is number => value !== undefined);
+  const wakeMinutesList = list
+    .map((record) => parseHourMinute(record.wakeTime, { allow24: false })?.totalMinutes)
+    .filter((value): value is number => value !== undefined);
+  const circularBedMean = computeCircularMeanMinutes(bedMinutesList);
+  const circularWakeMean = computeCircularMeanMinutes(wakeMinutesList);
+  const avgBedMin = circularBedMean === null ? 0 : Math.round(circularBedMean) % 1440;
+  const avgWakeMin = circularWakeMean === null ? 0 : Math.round(circularWakeMean) % 1440;
+  const validQualities = list
+    .map((record) => Number(record.quality))
+    .filter((value) => Number.isFinite(value));
+  const avgQuality = validQualities.length
+    ? validQualities.reduce((sum, value) => sum + value, 0) / validQualities.length
     : 0;
   const goal = count
     ? Math.round((list.filter((record) => resolveSleepWindow(record).net >= 420).length / count) * 100)
@@ -148,17 +178,24 @@ export const computeDietWeekStats = (
 ): DietWeekStats => {
   const today = dayjs(todayText);
   const days: DietDayStats[] = [];
+  const fallbackGoal = typeof goalMl === 'number' && Number.isFinite(goalMl) && goalMl > 0
+    ? goalMl
+    : 2000;
   for (let index = 0; index < 7; index += 1) {
     const date = today.subtract(index, 'day').format('YYYY-MM-DD');
     const meals = dietRecords.filter((record) => record.date === date && !record.deletedAt);
     const waterRecord = waterRecords.find((record) => record.date === date && !record.deletedAt);
     const water = waterRecord?.amount ?? 0;
+    const recordGoal = waterRecord?.goal;
+    const effectiveGoal = typeof recordGoal === 'number' && Number.isFinite(recordGoal) && recordGoal > 0
+      ? recordGoal
+      : fallbackGoal;
     const coreCount = CORE_MEAL_TYPES.filter((type) => meals.some((meal) => meal.type === type)).length;
     days.push({
       date,
       meals,
       water,
-      waterDone: water >= goalMl,
+      waterDone: water >= effectiveGoal,
       coreCount,
       coreComplete: coreCount === CORE_MEAL_TYPES.length,
     });

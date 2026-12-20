@@ -622,7 +622,7 @@ export function useAIAssistantTurnOrchestration({
             replyLength: chatRuntimeSettings.replyLength ?? 'detailed',
             activeViewContext: {
               route: activePage,
-              selectedDate: effectiveActiveDate,
+              ...(activeEntryContext?.activeDate ? { selectedDate: effectiveActiveDate } : {}),
             },
             ...(isIncognitoTurn ? { incognito: true } : {}),
             nowIso: new Date().toISOString(),

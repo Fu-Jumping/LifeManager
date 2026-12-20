@@ -73,6 +73,18 @@ import type {
   ChatCollectionReadRequest,
   ChatCollectionReadResult,
 } from '../src/shared/ai/chatCollections';
+import type {
+  BatchUndoRecord,
+  BridgeClientPolicy,
+  BridgeScope,
+  DirtyRendererStateReport,
+  ExternalAgentLeaseState,
+  ExternalBridgeStatusSnapshot,
+  ExternalClientId,
+  FocusDeferralItem,
+  GeneratedClientConfigSnippet,
+  McpToolDomainGroup,
+} from '../src/shared/externalAgentTypes';
 import type { AIWebSearchConfig } from './ai/webSearch';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
@@ -299,6 +311,71 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('lifemanager:open-page', listener);
     return () => ipcRenderer.removeListener('lifemanager:open-page', listener);
   },
+  externalAgentGetStatus: (): Promise<ExternalBridgeStatusSnapshot> =>
+    ipcRenderer.invoke('external-agent:get-status'),
+  externalAgentGetLeaseState: (): Promise<ExternalAgentLeaseState> =>
+    ipcRenderer.invoke('external-agent:get-lease-state'),
+  externalAgentForceAbortLease: (): Promise<{
+    ok: boolean;
+    restored: boolean;
+    batchId?: string | null;
+    errorMessage?: string;
+  }> =>
+    ipcRenderer.invoke('external-agent:force-abort-lease'),
+  externalAgentReportDirtyState: (report: DirtyRendererStateReport): Promise<void> =>
+    ipcRenderer.invoke('external-agent:report-dirty-state', report),
+  externalAgentApproveDeferredWrite: (approve: boolean): Promise<{
+    ok: boolean;
+    batchId: string;
+    record?: BatchUndoRecord;
+    leaseState?: ExternalAgentLeaseState;
+    errorCode?: string;
+    errorMessage?: string;
+  }> =>
+    ipcRenderer.invoke('external-agent:approve-deferred-write', approve),
+  externalAgentGenerateClientConfig: (options: {
+    clientId: ExternalClientId;
+    transport?: 'stdio' | 'http';
+    scopePreset?: BridgeScope;
+    group?: McpToolDomainGroup;
+    bridgeUrl?: string;
+    bearerToken?: string;
+  }): Promise<GeneratedClientConfigSnippet> =>
+    ipcRenderer.invoke('external-agent:generate-client-config', options),
+  externalAgentListAuditBatches: (limit?: number): Promise<BatchUndoRecord[]> =>
+    ipcRenderer.invoke('external-agent:list-audit-batches', limit),
+  externalAgentUndoBatch: (batchId: string): Promise<{
+    ok: boolean;
+    batchId: string;
+    record?: BatchUndoRecord;
+    errorCode?: string;
+    errorMessage?: string;
+  }> =>
+    ipcRenderer.invoke('external-agent:undo-batch', batchId),
+  externalAgentUpdateClientPolicy: (
+    clientId: ExternalClientId,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+  ): Promise<BridgeClientPolicy> =>
+    ipcRenderer.invoke('external-agent:update-client-policy', clientId, patch),
+  externalAgentFlushFocusTray: (): Promise<{
+    flushedCount: number;
+    failedCount: number;
+    remainingItems: FocusDeferralItem[];
+    errors: Array<{ itemId: string; error: string }>;
+  }> =>
+    ipcRenderer.invoke('external-agent:flush-focus-tray'),
+  externalAgentSubscribeLeaseState: (
+    listener: (state: ExternalAgentLeaseState) => void,
+  ) => {
+    const handler = (_event: unknown, state: ExternalAgentLeaseState) => listener(state);
+    ipcRenderer.on('external-agent:lease-changed', handler);
+    return () => ipcRenderer.removeListener('external-agent:lease-changed', handler);
+  },
+  externalAgentSubscribeHubUpdated: (listener: () => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('external-agent:hub-updated', handler);
+    return () => ipcRenderer.removeListener('external-agent:hub-updated', handler);
+  },
   // Auto Updater
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstall: () => ipcRenderer.invoke('update:quit-and-install'),
@@ -347,6 +424,11 @@ contextBridge.exposeInMainWorld('notesAPI', {
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
   writeMeta: (meta: unknown) => ipcRenderer.invoke('notes:write-meta', meta),
+  onChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('notes:changed', listener);
+    return () => ipcRenderer.removeListener('notes:changed', listener);
+  },
 });
 
 // JournalLibrary is a local mirror bridge around lowdb journals, not a separate sync source.
@@ -371,6 +453,11 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
     ipcRenderer.invoke('journal-library:update-meta', payload),
+  onChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('journal-library:changed', listener);
+    return () => ipcRenderer.removeListener('journal-library:changed', listener);
+  },
 });
 
 if (new URLSearchParams(window.location.search).get('notes-export') === '1') {

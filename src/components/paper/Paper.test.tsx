@@ -174,4 +174,56 @@ describe('Paper components', () => {
       vi.useRealTimers();
     }
   });
+
+  it('uses DSGhostButton for header actions and close button without importing AntD Button, and applies paper-floating-panel via AntD 6 classNames.root', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const modalSource = readFileSync('src/components/paper/PaperModal.tsx', 'utf8');
+    const modalCss = readFileSync('src/components/paper/PaperModal.css', 'utf8');
+    const paperSource = readFileSync('src/components/paper/Paper.tsx', 'utf8');
+
+    expect(modalSource).not.toMatch(/\bButton\b/);
+    expect(paperSource).not.toContain('overlayClassName={`paper-floating');
+    expect(modalCss).toMatch(/\.paper-modal__body\s*\{[^}]*position:\s*relative/);
+    expect(modalCss).not.toMatch(/\.paper-modal__shell\s*\{[^}]*box-sizing:\s*border-box/);
+
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <>
+        <PaperModal
+          open
+          title="操作按钮弹窗"
+          onClose={() => undefined}
+          headerActions={[
+            { key: 'edit', label: '编辑', icon: <span data-testid="edit-icon" />, onClick: onEdit },
+            { key: 'del', label: '删除', icon: <span data-testid="del-icon" />, onClick: onDelete, danger: true },
+          ]}
+        >
+          内容
+        </PaperModal>
+        <PaperPopover trigger="click" content={<div>气泡内容</div>}>
+          <button type="button">触发气泡</button>
+        </PaperPopover>
+      </>,
+    );
+
+    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+    const editBtn = screen.getByRole('button', { name: '编辑' });
+    const delBtn = screen.getByRole('button', { name: '删除' });
+
+    expect(closeBtn).toHaveClass('lm-ds-ghost-btn', 'paper-modal__header-action--close');
+    expect(closeBtn).not.toHaveClass('ant-btn');
+    expect(editBtn).toHaveClass('lm-ds-ghost-btn', 'paper-modal__header-action');
+    expect(delBtn).toHaveClass('lm-ds-ghost-btn', 'paper-modal__header-action--danger');
+
+    fireEvent.click(editBtn);
+    fireEvent.click(delBtn);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '触发气泡' }));
+    expect(await screen.findByText('气泡内容')).toBeInTheDocument();
+    expect(document.querySelector('.ant-popover')).toHaveClass('paper-floating', 'paper-floating-panel');
+  });
 });

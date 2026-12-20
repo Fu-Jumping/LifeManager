@@ -3,8 +3,13 @@ import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTarge
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { isAIActionToolUndoable } from './aiActionExecutor';
 import { isProjectTask } from './projectRules';
-import { parseChineseNumber } from '../shared/ai/taskDateResolution';
+import {
+  locateCandidateClauseText,
+  parseChineseNumber,
+} from '../shared/ai/taskDateResolution';
 import { resolveFirstDatePhrase } from '../shared/ai/datePhraseLexicon';
+import { resolveRecallSingleDayDateRange } from '../shared/ai/recallDateRange';
+import { isValidCalendarDate } from '../utils/logicalDate';
 import type {
   Course,
   DailyJournal,
@@ -102,7 +107,7 @@ const resolveDateWord = (
   activeDate: string,
 ): string | null => {
   if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    return value;
+    return isValidCalendarDate(value) ? value : null;
   }
 
   const nextWeekDate = resolveNextWeekDate(value, activeDate);
@@ -246,8 +251,13 @@ const resolveWellnessTargetDate = (
   rawDate: string | undefined,
   activeDate: string,
 ): string | null => {
-  const resolved = resolveDateWord(rawDate?.trim() || '今天', activeDate);
-  return resolved;
+  const trimmed = rawDate?.trim();
+  if (!trimmed) {
+    return activeDate;
+  }
+  // AI-13：健康/睡眠/专注/日记补记统一使用「过去就近」(<= activeDate) 解析。
+  const pastMatch = resolveRecallSingleDayDateRange(trimmed, activeDate);
+  return pastMatch?.start ?? null;
 };
 
 const extractSleepSoftDeleteIntent = (
@@ -563,7 +573,7 @@ const extractCountdownUpsertIntent = (
   );
   const title = match?.groups?.title?.trim();
   const targetDate = match?.groups?.date;
-  return title && targetDate ? { title, targetDate } : null;
+  return title && targetDate && isValidCalendarDate(targetDate) ? { title, targetDate } : null;
 };
 
 const extractSemesterUpsertIntent = (
@@ -575,7 +585,7 @@ const extractSemesterUpsertIntent = (
   const name = match?.groups?.name?.trim();
   const startDate = match?.groups?.date;
   const weeks = match?.groups?.weeks ? Number.parseInt(match.groups.weeks, 10) : NaN;
-  if (!name || !startDate || !Number.isFinite(weeks) || weeks <= 0) {
+  if (!name || !startDate || !isValidCalendarDate(startDate) || !Number.isFinite(weeks) || weeks <= 0) {
     return null;
   }
 
@@ -777,7 +787,7 @@ const extractPlanDateChange = (
   // 上周X/上上周X/这周X/M月D日/号/D号/N天后/元旦/跨年/周末族；长词在前防字面量
   // 包含误吞（大后天>后天、下下周>下周、上上周>上周、下周末/上上周末>周末）。
   const match = text.match(
-    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|大后天|后天|昨天|昨晚|前天|下下周[一二三四五六日天]?|下周[一二三四五六日天]?|上上周[一二三四五六日天]|上周[一二三四五六日天]|这周[一二三四五六日天]|[0-9一二两三四五六七八九十]+天后|[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{1,2}号|元旦|跨年|下周末|上上周末|上周末|周[一二三四五六日天]|星期[一二三四五六日天]|周末|\d{4}-\d{2}-\d{2})$/u,
+    /^(?:把)?(?<target>.+?)(?:从(?:今天|今日|明天|明日|后天|昨天|昨晚|昨夜|(?:周|星期|礼拜)[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|今日|明天|明日|大后天|后天|昨天|昨晚|昨夜|前天|下下(?:周|星期|礼拜)[一二三四五六日天]?|下(?:周|星期|礼拜)[一二三四五六日天]?|上上(?:周|星期|礼拜)[一二三四五六日天]|上(?:周|星期|礼拜)[一二三四五六日天]|(?:这|本)(?:周|星期|礼拜)[一二三四五六日天]|[0-9一二两三四五六七八九十]+天后|\d{4}年[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{1,2}号|元旦|跨年|下周末|上上周末|上周末|这周末|本周末|(?:周|星期|礼拜)[一二三四五六日天]|周末|\d{4}-\d{2}-\d{2})$/u,
   );
   const targetHint = match?.groups?.target;
   const dateWord = match?.groups?.date;
@@ -1562,7 +1572,7 @@ const buildWeeklyReviewAppendProposal = (
   appendText: string,
   index: number,
 ): AIActionProposal[] => {
-  const weekStartDate = getWeekStartDate(input.activeDate);
+  const weekStartDate = input.weekRange?.start ?? getWeekStartDate(input.activeDate);
   const proposal: AIActionProposal = {
     id: createProposalId(input, index),
     sessionId: input.sessionId,
@@ -1910,7 +1920,7 @@ const buildWeeklyReviewReplaceProposal = (
   intent: { content: string; nextWeekPlan?: string },
   index: number,
 ): AIActionProposal[] => {
-  const weekStartDate = getWeekStartDate(input.activeDate);
+  const weekStartDate = input.weekRange?.start ?? getWeekStartDate(input.activeDate);
   const previousReview = (input.weeklyReviews ?? []).find((review) => (
     !review.deletedAt
     && review.startDate === weekStartDate
@@ -1960,7 +1970,7 @@ const buildWeeklyReviewSoftDeleteProposal = (
   input: BuildAIActionProposalsFromUserTextInput,
   index: number,
 ): AIActionProposal[] => {
-  const weekStartDate = getWeekStartDate(input.activeDate);
+  const weekStartDate = input.weekRange?.start ?? getWeekStartDate(input.activeDate);
   const review = (input.weeklyReviews ?? []).find((item) => (
     !item.deletedAt && item.startDate === weekStartDate
   ));
@@ -2480,8 +2490,12 @@ const buildWellnessActionProposals = (
 
   const journalReplaceIntent = extractJournalReplaceIntent(text);
   if (journalReplaceIntent) {
-    const date = resolveWellnessTargetDate(journalReplaceIntent.dateWord, input.activeDate)
-      ?? input.activeDate;
+    const date = journalReplaceIntent.dateWord
+      ? resolveWellnessTargetDate(journalReplaceIntent.dateWord, input.activeDate)
+      : input.activeDate;
+    if (!date) {
+      return [];
+    }
     return buildJournalReplaceDayProposal(input, { date, content: journalReplaceIntent.content }, 1);
   }
 
@@ -2776,19 +2790,6 @@ export const applyRelativeDateShiftToTaskUpdateCandidates = (input: {
   tasks: Task[];
   activeDate: string;
 }): void => {
-  const advanceMatch = input.text.match(RELATIVE_ADVANCE_DAYS_PATTERN);
-  const delayMatch = advanceMatch ? null : input.text.match(RELATIVE_DELAY_DAYS_PATTERN);
-  const matched = advanceMatch ?? delayMatch;
-  if (!matched) {
-    return;
-  }
-  const amount = parseChineseNumber(matched[1]);
-  if (amount === null || amount === 0) {
-    return;
-  }
-  const shift = advanceMatch ? -amount : amount;
-  const fallbackShiftedToday = addDays(input.activeDate, shift);
-
   for (const candidate of input.candidates) {
     const task = resolveUniqueTaskUpdateTarget(candidate.targetHint, input.tasks);
     if (!task) {
@@ -2798,6 +2799,28 @@ export const applyRelativeDateShiftToTaskUpdateCandidates = (input: {
     if (!baseDate) {
       continue;
     }
+    // AI-21：多任务时将相对顺延/提前偏移限定在各自所属子句作用域内，
+    // 防止「把任务 A 推两天，任务 B 改到后天」误改任务 B。
+    // 单任务时若所属子句未命中相对偏移（如「高数作业写不完，想往后推两天」），回退整句匹配。
+    const clauseText = locateCandidateClauseText(input.text, candidate.targetHint);
+    let advanceMatch = clauseText ? clauseText.match(RELATIVE_ADVANCE_DAYS_PATTERN) : null;
+    let delayMatch = !advanceMatch && clauseText
+      ? clauseText.match(RELATIVE_DELAY_DAYS_PATTERN)
+      : null;
+    if (!advanceMatch && !delayMatch && input.candidates.length === 1) {
+      advanceMatch = input.text.match(RELATIVE_ADVANCE_DAYS_PATTERN);
+      delayMatch = advanceMatch ? null : input.text.match(RELATIVE_DELAY_DAYS_PATTERN);
+    }
+    const matched = advanceMatch ?? delayMatch;
+    if (!matched) {
+      continue;
+    }
+    const amount = parseChineseNumber(matched[1]);
+    if (amount === null || amount === 0) {
+      continue;
+    }
+    const shift = advanceMatch ? -amount : amount;
+    const fallbackShiftedToday = addDays(input.activeDate, shift);
     const current = candidate.planDate?.trim();
     // 只修正两种确定是误算/未算的形状：留空，或模型按「今天 + N」计算的值。
     // 模型给出其他明确日期（如「改到周X」已被本地词法解析）时不覆盖。

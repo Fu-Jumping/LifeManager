@@ -7,7 +7,7 @@ import type { StatisticsRangeType } from './exportLogic';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
-import { resolveLogicalDate } from '../../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { buildStatisticsViewModel } from './statisticsMetrics';
 import type { StatisticsViewModel, DistributionPoint, HeatmapCell, StatHeatWindow, StatBucket } from './statisticsMetrics';
 import {
@@ -22,6 +22,7 @@ import {
   MAX_CUSTOM_RANGE_DAYS,
   resolveRangeDaysCount,
 } from './statisticsRange';
+import '../../styles/paper-prototype-shared.css';
 import './stat-prototype.css';
 
 import statsGlyph from '../../assets/decarding/stats.png';
@@ -43,6 +44,7 @@ type StatisticsSceneProps = {
   onExport: () => void;
   exportLoading?: boolean;
   startOfWeek: 0 | 1;
+  logicalToday?: string;
   initialCategoryKey?: StatisticsCategoryKey | null;
 };
 
@@ -69,23 +71,39 @@ const HEAT_WINDOW_OPTIONS: Array<{ value: StatHeatWindow; label: string }> = [
   { value: 'year', label: '近一年' },
 ];
 
-// 环形/堆叠分段色板：全部从主题强调色派生（原型的「主色 + 同系辅助」观感），
-// 不用跨主题固定色板，避免橙色主题下出现蓝/紫等主题外颜色。
+// 环形/堆叠分段色板：全部通过 CSS 自定义属性从主题强调色派生，并在浅/深模式分别校准对比度。
 const PIE_TONES = [
-  'var(--lm-paper-accent)',
-  'color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-surface))',
-  'color-mix(in srgb, var(--lm-paper-accent) 34%, var(--lm-paper-text))',
-  'color-mix(in srgb, var(--lm-paper-accent) 18%, var(--lm-paper-surface))',
-  'color-mix(in srgb, var(--lm-paper-text-secondary) 55%, var(--lm-paper-surface))',
-  'color-mix(in srgb, var(--lm-paper-text-tertiary) 40%, var(--lm-paper-surface))',
+  'var(--stat-pie-1)',
+  'var(--stat-pie-2)',
+  'var(--stat-pie-3)',
+  'var(--stat-pie-4)',
+  'var(--stat-pie-5)',
+  'var(--stat-pie-6)',
 ];
 // 环形图图例最多 5 行（再多会超出环形图高度，卡片底边裁掉半行）。
 const PIE_MAX_LEGEND_ROWS = 5;
 // 统计区窄版分界（容器宽度，单位 px）；须与 stat-prototype.css 里 `@container stat-stage` 的分界一致。
 const STAT_NARROW_SHELL_WIDTH = 1100;
 
-// 原型统一读数气泡：mouseenter / focus 显示，mouseleave / blur 隐藏，切维度或区间时先隐藏。
-type StatTipState = { title: string; body: string; left: number; top: number; placement: 'top' | 'bottom' } | null;
+// 原型统一读数气泡：mouseenter / focus 显示，mouseleave / blur 隐藏（保留最后坐标淡出），切维度或区间时隐藏。
+type StatTipAnchorRect = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
+type StatTipState = {
+  title: string;
+  body: string;
+  anchorRect: StatTipAnchorRect;
+  left: number;
+  top: number;
+  placement: 'top' | 'bottom';
+  visible: boolean;
+} | null;
 
 type StatTipHandlers = {
   onTip: (element: HTMLElement, title: string, body: string) => void;
@@ -184,13 +202,16 @@ const BarChartSection: React.FC<{
   return (
     <ChartSection title={title} note={rightMeta} wide={wide}>
       <div className="stat-bars-wrap">
-        <div className="stat-bars" style={{ ['--cols' as string]: String(vals.length) }}>
+        <div
+          className={`stat-bars${vals.length > 8 ? ' stat-bars--dense' : ''}`}
+          style={{ ['--cols' as string]: String(vals.length) }}
+        >
           {targetRatio !== null ? (
             <div className="stat-target-line" style={{ insetBlockEnd: `calc(25px + ${Math.round(targetRatio * 102)}px)` }} />
           ) : null}
           {vals.map((value, index) => {
             const label = labels[index] ?? '';
-            const barPx = Math.max(6, Math.round((value / yMax) * 102));
+            const barPx = value <= 0 ? 0 : Math.max(6, Math.round((value / yMax) * 102));
             const tipBody = target !== null
               ? `数值：${value}${unit}（${value >= target ? '已达目标' : `距目标差 ${(target - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
               : `数值：${value}${unit}`;
@@ -199,6 +220,7 @@ const BarChartSection: React.FC<{
                 className="stat-bar-col"
                 key={`${title}-${label}-${index}`}
                 tabIndex={0}
+                aria-label={`${title} ${label} ${value}${unit}`}
                 onMouseEnter={(event) => tip.onTip(event.currentTarget, `${title} · ${label}`, tipBody)}
                 onFocus={(event) => tip.onTip(event.currentTarget, `${title} · ${label}`, tipBody)}
                 onMouseLeave={tip.offTip}
@@ -207,7 +229,7 @@ const BarChartSection: React.FC<{
                 <div className="stat-bar-track">
                   <span className="stat-bar-val">{value}{unit}</span>
                   <div
-                    className={`stat-bar-fill${index === highlightIdx ? '' : ' is-muted'}`}
+                    className={`stat-bar-fill${index === highlightIdx ? '' : ' is-muted'}${value <= 0 ? ' is-zero' : ''}`}
                     style={{ blockSize: barPx } as React.CSSProperties}
                   />
                 </div>
@@ -239,20 +261,24 @@ const RankChartSection: React.FC<{
     <ChartSection title={title} note={note}>
       <div className="stat-rank-list">
         {rows.map((row, index) => {
-          const widthPct = Math.min(100, Math.max(4, Math.round((row.value / maxVal) * 100)));
+          const rawPct = row.value <= 0 ? 0 : Math.min(100, Math.round((row.value / maxVal) * 100));
+          const barWidthPct = row.value <= 0 ? 0 : Math.max(4, rawPct);
+          const suffix = row.suffix ?? '%';
+          const tipBody = `${title}：${row.value}${suffix}（占比基准 ${rawPct}%）`;
           return (
             <div
               className="stat-rank-row"
               key={`${title}-${row.name}-${index}`}
               tabIndex={0}
-              onMouseEnter={(event) => tip.onTip(event.currentTarget, row.name, `${title}：${row.value}${row.suffix ?? '%'}（占比基准 ${widthPct}%）`)}
-              onFocus={(event) => tip.onTip(event.currentTarget, row.name, `${title}：${row.value}${row.suffix ?? '%'}（占比基准 ${widthPct}%）`)}
+              aria-label={`${row.name} ${row.value}${suffix}`}
+              onMouseEnter={(event) => tip.onTip(event.currentTarget, row.name, tipBody)}
+              onFocus={(event) => tip.onTip(event.currentTarget, row.name, tipBody)}
               onMouseLeave={tip.offTip}
               onBlur={tip.offTip}
             >
               <span>{row.name}</span>
-              <span>{row.value}{row.suffix ?? '%'}</span>
-              <div className="stat-rank-row__bar"><span style={{ width: `${widthPct}%` }} /></div>
+              <span>{row.value}{suffix}</span>
+              <div className="stat-rank-row__bar"><span style={{ width: `${barWidthPct}%` }} /></div>
             </div>
           );
         })}
@@ -326,6 +352,7 @@ const PieChartSection: React.FC<{
               className="stat-pie-legend-row"
               key={`${title}-${row.name}-${index}`}
               tabIndex={0}
+              aria-label={`${row.name} 占比 ${row.pct}%`}
               onMouseEnter={(event) => {
                 setActiveIndex(index);
                 tip.onTip(event.currentTarget, row.name, `占 ${row.pct}%（${totalNote}）`);
@@ -343,7 +370,10 @@ const PieChartSection: React.FC<{
                 tip.offTip();
               }}
             >
-              <dt><span className="status-dot" style={{ background: PIE_TONES[index % PIE_TONES.length] }} />{row.name}</dt>
+              <dt>
+                <span className="status-dot" style={{ background: PIE_TONES[index % PIE_TONES.length] }} />
+                <span className="stat-pie-legend-label">{row.name}</span>
+              </dt>
               <dd>{row.pct}%</dd>
             </div>
           ))}
@@ -376,27 +406,36 @@ const QuadrantSection: React.FC<{ title: string; cells: Array<{ name: string; va
   );
 };
 
-const HabitMatrixSection: React.FC<{ title: string; rows: Array<{ name: string; week: boolean[] }>; note: string; tip: StatTipHandlers }> = ({
+const HabitMatrixSection: React.FC<{
+  title: string;
+  rows: Array<{ id: string; name: string; week: boolean[] }>;
+  note: string;
+  wide?: boolean;
+  tip: StatTipHandlers;
+}> = ({
   title,
   rows,
   note,
+  wide,
   tip,
 }) => {
   if (!rows.length) {
-    return <EmptyChartSection title={title} message="暂无习惯，添加习惯后将自动统计" note={note} wide />;
+    return <EmptyChartSection title={title} message="暂无习惯，添加习惯后将自动统计" note={note} wide={wide} />;
   }
 
   return (
-    <ChartSection title={title} note={note} wide>
+    <ChartSection title={title} note={note} wide={wide}>
       <div className="stat-habit-block">
         {rows.map((row) => (
-          <div className="stat-habit-row" key={`${title}-${row.name}`}>
+          <div className="stat-habit-row" key={row.id}>
             <span>{row.name}</span>
             {row.week.map((done, idx) => (
-              <span
+              <button
+                type="button"
                 className={`stat-habit-cell${done ? ' is-on' : ''}`}
-                key={`${title}-${row.name}-${idx}`}
-                tabIndex={0}
+                key={`${row.id}-${idx}`}
+                aria-label={`${row.name} 第 ${idx + 1} 天 ${done ? '已完成打卡' : '未打卡'}`}
+                aria-pressed={done}
                 onMouseEnter={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
                 onFocus={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
                 onMouseLeave={tip.offTip}
@@ -405,7 +444,7 @@ const HabitMatrixSection: React.FC<{ title: string; rows: Array<{ name: string; 
             ))}
           </div>
         ))}
-        <div className="stat-habit-legend"><span>7 天前</span><span>今天</span></div>
+        <div className="stat-habit-legend"><span>6 天前</span><span>今天</span></div>
       </div>
     </ChartSection>
   );
@@ -413,7 +452,7 @@ const HabitMatrixSection: React.FC<{ title: string; rows: Array<{ name: string; 
 
 const MiniListSection: React.FC<{
   title: string;
-  rows: Array<{ name: string; meta: string }>;
+  rows: Array<{ id?: string; name: string; meta: string }>;
   note: string;
   wide?: boolean;
 }> = ({ title, rows, note, wide }) => {
@@ -425,7 +464,7 @@ const MiniListSection: React.FC<{
     <ChartSection title={title} note={note} wide={wide}>
       <div className="stat-mini-list">
         {rows.map((row, index) => (
-          <div className="stat-mini-row" key={`${title}-${row.name}-${index}`}>
+          <div className="stat-mini-row" key={row.id ?? `${title}-${row.name}-${index}`}>
             <strong>{row.name}</strong>
             <span>{row.meta}</span>
           </div>
@@ -437,7 +476,7 @@ const MiniListSection: React.FC<{
 
 const ProgressListSection: React.FC<{
   title: string;
-  rows: Array<{ name: string; percent: number; meta: string }>;
+  rows: Array<{ id: string; name: string; percent: number; meta: string }>;
   note: string;
 }> = ({ title, rows, note }) => {
   if (!rows.length) {
@@ -448,7 +487,7 @@ const ProgressListSection: React.FC<{
     <ChartSection title={title} note={note} wide>
       <div className="stat-progress-list">
         {rows.map((row) => (
-          <div className="stat-progress-row" key={`${title}-${row.name}`}>
+          <div className="stat-progress-row" key={row.id}>
             <div className="stat-progress-row__top"><strong>{row.name}</strong><span>{row.meta}</span></div>
             <div className="tm-progress-meter" style={{ width: '100%', height: 6, borderRadius: 4 }}>
               <span style={{ width: `${Math.min(100, Math.max(0, row.percent))}%`, borderRadius: 4 }} />
@@ -482,6 +521,7 @@ const HourStripSection: React.FC<{
             className="stat-hour-cell"
             key={`${title}-${slot.label}`}
             tabIndex={0}
+            aria-label={`时段 ${slot.label} 累计专注 ${slot.minutes} 分钟`}
             onMouseEnter={(event) => tip.onTip(event.currentTarget, `时段 ${slot.label}`, `累计专注 ${slot.minutes} 分钟`)}
             onFocus={(event) => tip.onTip(event.currentTarget, `时段 ${slot.label}`, `累计专注 ${slot.minutes} 分钟`)}
             onMouseLeave={tip.offTip}
@@ -489,7 +529,7 @@ const HourStripSection: React.FC<{
           >
             <span>{slot.label}</span>
             <div className="stat-hour-bar">
-              <span style={{ height: `${Math.max(8, Math.round((slot.minutes / maxMinutes) * 100))}%` }} />
+              <span style={{ height: slot.minutes <= 0 ? '0%' : `${Math.max(8, Math.round((slot.minutes / maxMinutes) * 100))}%` }} />
             </div>
             <strong>{slot.minutes}</strong>
           </div>
@@ -517,8 +557,9 @@ const StackSection: React.FC<{
         {activeRows.map((row, index) => (
           <span
             key={`${title}-${row.name}`}
-            style={{ width: `${row.value}%`, background: PIE_TONES[index % PIE_TONES.length] }}
+            style={{ flex: `${row.value} 1 0`, background: PIE_TONES[index % PIE_TONES.length] }}
             tabIndex={0}
+            aria-label={`${row.name} ${row.value}%`}
             onMouseEnter={(event) => tip.onTip(event.currentTarget, row.name, `${title}占比 ${row.value}%`)}
             onFocus={(event) => tip.onTip(event.currentTarget, row.name, `${title}占比 ${row.value}%`)}
             onMouseLeave={tip.offTip}
@@ -537,6 +578,14 @@ const StackSection: React.FC<{
     </ChartSection>
   );
 };
+
+const HEAT_LEGEND_SWATCHES = [
+  'color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface))',
+  'color-mix(in oklab, var(--lm-paper-accent) 24%, var(--lm-paper-surface))',
+  'color-mix(in oklab, var(--lm-paper-accent) 48%, var(--lm-paper-surface))',
+  'color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface))',
+  'var(--lm-paper-accent)',
+];
 
 const HeatmapPrototypeSection: React.FC<{
   title: string;
@@ -598,6 +647,7 @@ const HeatmapPrototypeSection: React.FC<{
             data-heat-idx={idx}
             data-lvl={cell.level}
             aria-label={`${cell.label} 推进 ${cell.value} 次`}
+            aria-pressed={idx === selectedIdx}
             onMouseEnter={(event) => {
               setHoverIdx(idx);
               tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
@@ -606,7 +656,10 @@ const HeatmapPrototypeSection: React.FC<{
               setHoverIdx(null);
               tip.offTip();
             }}
-            onFocus={(event) => tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进')}
+            onFocus={(event) => {
+              setHoverIdx(idx);
+              tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
+            }}
             onBlur={() => {
               setHoverIdx(null);
               tip.offTip();
@@ -620,11 +673,9 @@ const HeatmapPrototypeSection: React.FC<{
         <span>{cells[Math.floor(cells.length / 2)]?.label ?? ''}</span>
         <span className="stat-heat-scale">
           少
-          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface))' }} />
-          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 24%, var(--lm-paper-surface))' }} />
-          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 48%, var(--lm-paper-surface))' }} />
-          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface))' }} />
-          <i style={{ background: 'var(--lm-paper-accent)' }} />
+          {HEAT_LEGEND_SWATCHES.map((bg, i) => (
+            <i key={i} style={{ background: bg }} />
+          ))}
           多 · 今天 {cells[cells.length - 1]?.label ?? ''}
         </span>
       </div>
@@ -638,9 +689,25 @@ const HeatmapLongSection: React.FC<{
   note: string;
   window: StatHeatWindow;
   onWindowChange: (value: StatHeatWindow) => void;
-  onScrollHideTip?: () => void;
-}> = ({ title, cells, note, window: heatWindow, onWindowChange, onScrollHideTip }) => {
+  tip: StatTipHandlers;
+}> = ({ title, cells, note, window: heatWindow, onWindowChange, tip }) => {
   const scrollbar = useTransientScrollbar();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [selectedIdx, setSelectedIdx] = useState(() => Math.max(0, cells.length - 1));
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedIdx(Math.max(0, cells.length - 1));
+    setHoverIdx(null);
+  }, [cells]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+  }, [heatWindow, cells.length]);
+
+  const activeCell = cells[(hoverIdx ?? selectedIdx) as number] ?? cells[cells.length - 1] ?? null;
 
   return (
     <ChartSection
@@ -659,24 +726,63 @@ const HeatmapLongSection: React.FC<{
         />
       )}
     >
+      <div className="stat-heat-readout" data-testid="stat-heat-readout">
+        <span>
+          已选 <strong>{activeCell?.label ?? ''}</strong> · {activeCell?.projects || '当天未记录推进'}
+        </span>
+        <span className="stat-heat-readout__tag">
+          {activeCell && activeCell.value > 0 ? `当日推进 +${activeCell.value} 次` : '当日无推进记录'}
+        </span>
+      </div>
       <div
+        ref={scrollContainerRef}
         className={`statistics-heatmap-scroll ${scrollbar.scrollbarClassName}`}
         data-testid="statistics-heatmap-scroll"
         onScroll={(event) => {
           scrollbar.handleScroll(event);
-          onScrollHideTip?.();
+          tip.offTip();
         }}
       >
         <div className="stat-heatmap-grid--long" data-testid="stat-heatmap-grid--long">
-          {cells.map((cell) => (
-            <span
+          {cells.map((cell, idx) => (
+            <button
+              type="button"
               key={cell.date}
-              title={`${cell.label ?? cell.date}: ${cell.value}`}
+              className={`stat-heat-cell-long${idx === selectedIdx ? ' is-selected' : ''}`}
               data-level={cell.level}
-              aria-label={`${cell.label ?? cell.date} ${cell.value}`}
+              aria-label={`${cell.label ?? cell.date} 推进 ${cell.value} 次`}
+              aria-pressed={idx === selectedIdx}
+              onMouseEnter={(event) => {
+                setHoverIdx(idx);
+                tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
+              }}
+              onMouseLeave={() => {
+                setHoverIdx(null);
+                tip.offTip();
+              }}
+              onFocus={(event) => {
+                setHoverIdx(idx);
+                tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
+              }}
+              onBlur={() => {
+                setHoverIdx(null);
+                tip.offTip();
+              }}
+              onClick={() => setSelectedIdx(idx)}
             />
           ))}
         </div>
+      </div>
+      <div className="stat-heat-footer" data-testid="stat-heat-footer">
+        <span>{cells[0]?.label ?? ''}</span>
+        <span>{cells[Math.floor(cells.length / 2)]?.label ?? ''}</span>
+        <span className="stat-heat-scale">
+          少
+          {HEAT_LEGEND_SWATCHES.map((bg, i) => (
+            <i key={i} style={{ background: bg }} />
+          ))}
+          多 · 今天 {cells[cells.length - 1]?.label ?? ''}
+        </span>
       </div>
     </ChartSection>
   );
@@ -692,6 +798,7 @@ const buildDimensionCharts = (
   const buckets = model.buckets;
   const bucketLabels = buckets.map((bucket: StatBucket) => bucket.label);
   const dayBucketLabels = model.dayBuckets.map((bucket) => bucket.label);
+  const isWideTrend = model.rangeType === 'year' || (model.rangeType === 'custom' && buckets.length > 7);
 
   switch (categoryKey) {
     case 'focus': {
@@ -707,7 +814,7 @@ const buildDimensionCharts = (
           labels={bucketLabels}
           note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
           unit="分"
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
         />,
         <RankChartSection key="hour-rank" title="时段效率排行" rows={hourRows} note="按累计分钟" tip={tip} />,
@@ -723,13 +830,13 @@ const buildDimensionCharts = (
           title="24 小时专注分布（分钟）"
           slots={model.focusHourDistribution}
           note={`峰值 ${Math.max(0, ...model.focusHourDistribution.map((slot) => slot.minutes))} 分`}
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
         />,
       ];
     }
-    case 'tasks':
-      return [
+    case 'tasks': {
+      const taskTrend = (
         <BarChartSection
           key="task-trend"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}任务完成数`}
@@ -737,24 +844,31 @@ const buildDimensionCharts = (
           labels={dayBucketLabels}
           note={`共 ${model.taskSummary.completed} 项`}
           unit="项"
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
-        />,
-        <QuadrantSection key="quadrant" title="四象限分布" cells={model.taskQuadrants} totalNote={`共 ${model.taskSummary.total} 项`} />,
+        />
+      );
+      const quadrant = <QuadrantSection key="quadrant" title="四象限分布" cells={model.taskQuadrants} totalNote={`共 ${model.taskSummary.total} 项`} />;
+      const overdue = (
         <MiniListSection
           key="overdue"
           title="逾期与临期任务"
           rows={model.taskOverdueItems.map((item) => ({ name: item.title, meta: item.meta }))}
           note={`${model.taskOverdueCount} 项逾期`}
-        />,
-        <PieChartSection key="task-type" title="任务类型占比" data={model.taskTypePie} totalNote={`共 ${model.taskSummary.total} 项`} tip={tip} />,
-      ];
+          wide={isWideTrend}
+        />
+      );
+      const taskTypePie = <PieChartSection key="task-type" title="任务类型占比" data={model.taskTypePie} totalNote={`共 ${model.taskSummary.total} 项`} tip={tip} />;
+      return isWideTrend
+        ? [taskTrend, quadrant, taskTypePie, overdue]
+        : [taskTrend, quadrant, overdue, taskTypePie];
+    }
     case 'progress':
       return [
         <ProgressListSection
           key="progress-overview"
           title="项目推进总览"
-          rows={model.progressProjects.map((project) => ({ name: project.title, percent: project.percent, meta: project.progressText }))}
+          rows={model.progressProjects.map((project) => ({ id: project.id, name: project.title, percent: project.percent, meta: project.progressText }))}
           note={`共 ${model.progressTotalCount} 个项目`}
         />,
         heatWindow === '60' ? (
@@ -775,13 +889,14 @@ const buildDimensionCharts = (
             note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
             window={heatWindow}
             onWindowChange={onHeatWindowChange}
-            onScrollHideTip={tip.offTip}
+            tip={tip}
           />
         ),
         <MiniListSection
           key="recent-progress"
           title="最近推进记录"
           rows={model.recentProgressRecords.map((record) => ({
+            id: record.id,
             name: `${record.date.slice(5).replace('-', '.')} ${record.title}`,
             meta: record.deltaText,
           }))}
@@ -789,16 +904,27 @@ const buildDimensionCharts = (
           wide
         />,
       ];
-    case 'habits':
-      return [
+    case 'habits': {
+      const habitRank = (
         <RankChartSection
           key="habit-rank"
           title="习惯完成率"
           rows={model.habitRanking.map((row) => ({ name: row.name, value: row.percent }))}
           note={RANGE_SHORT_NAMES[model.rangeType].short}
           tip={tip}
-        />,
-        <HabitMatrixSection key="habit-matrix" title="最近 7 天打卡矩阵" rows={model.habitMatrix} note="最近 7 天" tip={tip} />,
+        />
+      );
+      const habitMatrix = (
+        <HabitMatrixSection
+          key="habit-matrix"
+          title="最近 7 天打卡矩阵"
+          rows={model.habitMatrix}
+          note="最近 7 天"
+          wide={isWideTrend}
+          tip={tip}
+        />
+      );
+      const habitStreak = (
         <MiniListSection
           key="habit-streak"
           title="连续记录"
@@ -806,9 +932,11 @@ const buildDimensionCharts = (
             .filter((row) => row.longestStreak > 0)
             .sort((a, b) => b.longestStreak - a.longestStreak)
             .slice(0, 5)
-            .map((row) => ({ name: row.title, meta: `连续 ${row.longestStreak} 天` }))}
+            .map((row) => ({ id: row.habitId, name: row.title, meta: `连续 ${row.longestStreak} 天` }))}
           note={`最长 ${model.habitStats.longestStreak} 天`}
-        />,
+        />
+      );
+      const habitTrend = (
         <BarChartSection
           key="habit-trend"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}习惯完成率（%）`}
@@ -816,10 +944,14 @@ const buildDimensionCharts = (
           labels={dayBucketLabels}
           note={`${RANGE_SHORT_NAMES[model.rangeType].short} ${model.habitStats.checkinCount} 次打卡`}
           unit="%"
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
-        />,
-      ];
+        />
+      );
+      return isWideTrend
+        ? [habitTrend, habitRank, habitStreak, habitMatrix]
+        : [habitRank, habitMatrix, habitStreak, habitTrend];
+    }
     case 'sleep': {
       const bedTotal = model.sleepBedDistribution.reduce((sum, row) => sum + row.value, 0);
       const bedRows = bedTotal > 0
@@ -840,7 +972,7 @@ const buildDimensionCharts = (
           // 作息达标口径（净睡眠 ≥ 7h）作为真实目标线，对应原型的「目标 7.5h」虚线。
           target={7}
           targetLabel="目标 7h"
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
         />,
         <RankChartSection key="bed-rank" title="入睡时间分布" rows={bedRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />,
@@ -850,7 +982,7 @@ const buildDimensionCharts = (
           rows={model.sleepTagFrequency.map((row) => ({ name: row.name, meta: `记录 ${row.count} 晚` }))}
           note={`共 ${model.sleepQualityDistribution.reduce((sum, row) => sum + row.value, 0)} 晚`}
         />,
-        <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0')}`} wide={model.rangeType === 'year'} tip={tip} />,
+        <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0')}`} wide={isWideTrend} tip={tip} />,
       ];
     }
     case 'diet': {
@@ -869,7 +1001,7 @@ const buildDimensionCharts = (
           // 饮水目标来自健康页真实设置（settings.diet.dailyWaterGoal），对应原型「达标线」虚线。
           target={model.waterGoal}
           targetLabel={`达标线 ${model.waterGoal} mL`}
-          wide={model.rangeType === 'year'}
+          wide={isWideTrend}
           tip={tip}
         />,
         <RankChartSection key="meal-rank" title="餐次记录分布" rows={mealRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />,
@@ -879,7 +1011,7 @@ const buildDimensionCharts = (
           rows={model.dietFavorites}
           note={`共 ${model.dietFavorites.length} 道`}
         />,
-        <StackSection key="takeout" title="自煮与外食比例" rows={model.takeoutSplit} note={RANGE_SHORT_NAMES[model.rangeType].short} wide={model.rangeType === 'year'} tip={tip} />,
+        <StackSection key="takeout" title="自煮与外食比例" rows={model.takeoutSplit} note={RANGE_SHORT_NAMES[model.rangeType].short} wide={isWideTrend} tip={tip} />,
       ];
     }
     default: {
@@ -890,7 +1022,6 @@ const buildDimensionCharts = (
           ? Math.round((model.waterGoalStats.goalDays / model.waterGoalStats.recordedDays) * 100)
           : 0 },
       ];
-      const isYear = model.rangeType === 'year';
       const trendChart = (
         <BarChartSection
           key="all-focus"
@@ -899,7 +1030,7 @@ const buildDimensionCharts = (
           labels={bucketLabels}
           note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
           unit="分"
-          wide={isYear}
+          wide={isWideTrend}
           tip={tip}
         />
       );
@@ -921,7 +1052,7 @@ const buildDimensionCharts = (
           note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
-          onScrollHideTip={tip.offTip}
+          tip={tip}
         />
       );
       const pieChart = <PieChartSection key="all-pie" title="时间与精力去向占比" data={model.focusDistribution} totalNote={`总计 ${model.focusTotalMinutes} 分钟`} tip={tip} />;
@@ -937,14 +1068,14 @@ const buildDimensionCharts = (
             { name: '最长单次专注', meta: `${model.focusLongestSession} 分钟` },
           ]}
           note="客观汇总"
-          wide={isYear}
+          wide={isWideTrend}
         />
       );
       // 卡片顺序照原型（原型行 34868-34882）：
-      // 年视图 = 趋势（整行）→ 热力图 → 去向占比 | 各维度目标达成 → 极值与达成（整行）；
+      // 宽趋势视图 = 趋势（整行）→ 热力图 → 去向占比 | 各维度目标达成 → 极值与达成（整行）；
       // 其余区间 = 趋势 | 去向占比 → 热力图 → 极值与达成 | 各维度目标达成。
       // 整行卡必须排在成对卡之后或整行卡之后，否则会留下半行空白。
-      return isYear
+      return isWideTrend
         ? [trendChart, heatChart, pieChart, goalChart, miniChart]
         : [trendChart, pieChart, heatChart, miniChart, goalChart];
     }
@@ -961,7 +1092,8 @@ const buildKpiCells = (
   const overduePct = model.taskSummary.total > 0
     ? Math.round((model.taskOverdueCount / model.taskSummary.total) * 100)
     : 0;
-  const habitSlots = model.habitStats.perHabit.length * model.habitRangeDays;
+  const habitSlots = model.habitStats.dueCount;
+  const avgFocusDaily = model.elapsedDaysCount > 0 ? Math.round(model.focusTotalMinutes / model.elapsedDaysCount) : 0;
   const nightAwakeningNote = model.sleepAvgNightAwakenings === null
     ? '暂无夜醒记录'
     : `${model.sleepRecordedNights} 晚记录样本`;
@@ -969,7 +1101,7 @@ const buildKpiCells = (
   switch (categoryKey) {
     case 'focus':
       return [
-        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `日均 ${Math.round(model.focusTotalMinutes / model.dates.length)} 分钟` },
+        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `日均 ${avgFocusDaily} 分钟` },
         { label: '完成番茄数', value: <>{model.focusSessionCount}<KpiUnit>个</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
         { label: '最长单次专注', value: <>{model.focusLongestSession}<KpiUnit>分</KpiUnit></>, note: model.focusSessionCount ? `场均 ${Math.round(model.focusTotalMinutes / model.focusSessionCount)} 分钟` : '暂无记录' },
         { label: '峰值日专注', value: <>{model.focusPeakDay.minutes}<KpiUnit>分</KpiUnit></>, note: model.focusPeakDay.label },
@@ -1002,15 +1134,19 @@ const buildKpiCells = (
       return [
         { label: '平均睡眠', value: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `目标 7h` },
         { label: '平均入睡', value: model.sleepAvgBedTimeText, note: `规律度 ${model.sleepRegularity.label}` },
-        { label: '平均夜醒', value: <>{model.sleepAvgNightAwakenings ?? '—'}<KpiUnit>次</KpiUnit></>, note: nightAwakeningNote },
+        {
+          label: '平均夜醒',
+          value: model.sleepAvgNightAwakenings === null ? '—' : <>{model.sleepAvgNightAwakenings}<KpiUnit>次</KpiUnit></>,
+          note: nightAwakeningNote,
+        },
         { label: '睡眠评分', value: <>{(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0.0')}<KpiUnit>/ 5</KpiUnit></>, note: '主观评分均值' },
       ];
     case 'diet': {
       const snackCount = model.mealCountDistribution.find((row) => row.name === '加餐')?.count ?? 0;
       const mealCount = model.mealCountDistribution.reduce((sum, row) => sum + row.count, 0);
       return [
-        { label: '日均饮水', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.dates.length} 天` },
-        { label: '日均餐次', value: <>{Math.round((mealCount / model.dates.length) * 10) / 10}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
+        { label: '日均饮水', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
+        { label: '日均餐次', value: <>{model.elapsedDaysCount > 0 ? Math.round((mealCount / model.elapsedDaysCount) * 10) / 10 : 0}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
         { label: '外食比例', value: `${model.takeoutRate}%`, note: `记录 ${model.dietRecordCount} 餐` },
         { label: '饮食支出', value: <>{model.dietCostTotal}<KpiUnit>元</KpiUnit></>, note: `${short}合计` },
       ];
@@ -1064,6 +1200,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   onDateRangeChange,
   onExport,
   exportLoading = false,
+  logicalToday,
   initialCategoryKey,
 }) => {
   const { message } = App.useApp();
@@ -1076,8 +1213,10 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const shellRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const tablistRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const customRangeBtnRef = useRef<HTMLButtonElement>(null);
   const suppressNextToggleClickRef = useRef(false);
+  const prevNarrowRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     if (initialCategoryKey) {
@@ -1088,6 +1227,13 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const activeCategory = getStatisticsCategory(activeCategoryKey);
   const rangeMeta = RANGE_SHORT_NAMES[rangeType];
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
+  const effectiveLogicalToday = logicalToday && isValidCalendarDate(logicalToday)
+    ? logicalToday
+    : formatLogicalDate(undefined, data.settings?.schedule?.dayStartHour);
+  const todayForModel = useMemo(
+    () => dayjs(effectiveLogicalToday).startOf('day'),
+    [effectiveLogicalToday],
+  );
   const model = useMemo(
     () => buildStatisticsViewModel({
       data,
@@ -1095,12 +1241,12 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       rangeLabel,
       rangeType,
       heatWindow,
-      today: resolveLogicalDate(undefined, data.settings?.schedule?.dayStartHour),
+      today: todayForModel,
     }),
-    [data, dateRange, heatWindow, rangeLabel, rangeType],
+    [data, dateRange, heatWindow, rangeLabel, rangeType, todayForModel],
   );
 
-  // 统一读数气泡（水平钳制大于半宽、视口顶部空间不足时向下翻转弹出）
+  // 统一读数气泡（动态测量 tooltipRef 尺寸并钳制/翻转，鼠标离开后保留位置淡出）
   const tipHandlers = useMemo<StatTipHandlers>(() => ({
     onTip: (element, title, body) => {
       const rect = element.getBoundingClientRect();
@@ -1110,12 +1256,53 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       const top = flipToBottom
         ? Math.min(window.innerHeight - 24, rect.bottom)
         : rect.top;
-      setTip({ title, body, left, top, placement: flipToBottom ? 'bottom' : 'top' });
+      setTip({
+        title,
+        body,
+        anchorRect: {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        },
+        left,
+        top,
+        placement: flipToBottom ? 'bottom' : 'top',
+        visible: true,
+      });
     },
-    offTip: () => setTip(null),
+    offTip: () => setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev)),
   }), []);
 
-  // 顶栏时间页签滑块（原型 syncSegmented：thumb 宽 = 活动项宽、位移 = offsetLeft - 4，document click + ResizeObserver 跟随）
+  useLayoutEffect(() => {
+    if (!tip?.visible || !tooltipRef.current) return;
+    const tipRect = tooltipRef.current.getBoundingClientRect();
+    if (tipRect.width <= 0 && tipRect.height <= 0) return;
+
+    const halfWidth = Math.ceil(tipRect.width / 2) + 12;
+    const minLeft = Math.min(halfWidth, window.innerWidth / 2);
+    const maxLeft = Math.max(minLeft, window.innerWidth - minLeft);
+    const nextLeft = Math.max(minLeft, Math.min(maxLeft, tip.anchorRect.left + tip.anchorRect.width / 2));
+
+    const neededHeight = Math.ceil(tipRect.height) + 16;
+    const spaceAbove = tip.anchorRect.top;
+    const spaceBelow = window.innerHeight - tip.anchorRect.bottom;
+    const flipToBottom = spaceAbove < neededHeight && spaceBelow >= spaceAbove;
+    const nextTop = flipToBottom
+      ? Math.min(window.innerHeight - 24, tip.anchorRect.bottom)
+      : Math.max(neededHeight, tip.anchorRect.top);
+    const nextPlacement: 'top' | 'bottom' = flipToBottom ? 'bottom' : 'top';
+
+    if (nextLeft !== tip.left || nextTop !== tip.top || nextPlacement !== tip.placement) {
+      setTip((prev) => (prev && prev.visible
+        ? { ...prev, left: nextLeft, top: nextTop, placement: nextPlacement }
+        : prev));
+    }
+  }, [tip]);
+
+  // 顶栏时间页签滑块（原型 syncSegmented：thumb 宽 = 活动项宽、位移与 2px 内距对齐，ResizeObserver 跟随）
   const syncThumb = useCallback(() => {
     const list = tablistRef.current;
     if (!list) return;
@@ -1130,13 +1317,15 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     thumb.hidden = false;
     thumb.style.opacity = '';
     if (!active.offsetWidth) return;
+    const thumbLeft = Number.parseFloat(getComputedStyle(thumb).left);
+    const insetStart = Number.isFinite(thumbLeft) ? thumbLeft : 2;
     thumb.style.inlineSize = `${active.offsetWidth}px`;
-    thumb.style.transform = `translateX(${active.offsetLeft - 4}px)`;
+    thumb.style.transform = `translateX(${active.offsetLeft - insetStart}px)`;
   }, [rangeType]);
 
   useLayoutEffect(() => {
     syncThumb();
-  });
+  }, [syncThumb, rangeType, isNarrow, leftOpen]);
 
   useEffect(() => {
     syncThumb();
@@ -1144,29 +1333,27 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       ? null
       : new ResizeObserver(() => syncThumb());
     if (observer && tablistRef.current) observer.observe(tablistRef.current);
-    document.addEventListener('click', syncThumb);
     return () => {
       observer?.disconnect();
-      document.removeEventListener('click', syncThumb);
     };
-  }, [rangeType, syncThumb]);
+  }, [syncThumb]);
 
-  // 窄屏容器断点（原型 isStatNarrow：<980 折单列、左栏变抽屉；宽窄切换时自动开合）。
-  // 原型分界 980 是在它自己的宽导航栏（约 298px）之外量的；应用左侧是窄图标栏（约 75px），
-  // 同一窗口下统计区比原型宽约 220px。分界同步上移到 STAT_NARROW_SHELL_WIDTH（与 stat-prototype.css 的容器查询一致），
-  // 保证 1180 宽窗口和原型同尺寸截图一样切到窄版、1440 宽窗口保持宽版。
+  // 窄屏容器断点（原型 isStatNarrow：<980 折单列、左栏变抽屉；宽窄跨越时自动开合，与 setIsNarrow 解耦）。
   useEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
     const syncNarrow = () => {
-      const nowNarrow = shell.clientWidth > 0 && shell.clientWidth < STAT_NARROW_SHELL_WIDTH;
-      setIsNarrow((previous) => {
-        if (previous !== nowNarrow) {
-          setLeftOpen(!nowNarrow);
-        }
-        return nowNarrow;
-      });
-      if (!shell.clientWidth) setIsNarrow(false);
+      const width = shell.clientWidth;
+      if (!width) {
+        setIsNarrow(false);
+        return;
+      }
+      const nowNarrow = width < STAT_NARROW_SHELL_WIDTH;
+      setIsNarrow(nowNarrow);
+      if (prevNarrowRef.current !== nowNarrow) {
+        prevNarrowRef.current = nowNarrow;
+        setLeftOpen(!nowNarrow);
+      }
     };
     syncNarrow();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncNarrow);
@@ -1174,18 +1361,22 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     return () => observer?.disconnect();
   }, []);
 
-  // Esc 隐藏气泡
+  // Esc 隐藏气泡并收起窄屏抽屉
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setTip(null);
+      if (event.key !== 'Escape') return;
+      setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
+      if (isNarrow && leftOpen) {
+        setLeftOpen(false);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isNarrow, leftOpen]);
 
   // 切维度 / 区间 / 热力窗口 / 数据更新：隐藏气泡；切维度滚动归顶（原型 resetScroll）
   useEffect(() => {
-    setTip(null);
+    setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
   }, [activeCategoryKey, rangeType, dateRange, heatWindow, data]);
 
   // 当弹窗展开时，记录点中自定义日历按钮自身的 mousedown，避免 win capture 先关闭后 click 又立即重开。
@@ -1231,14 +1422,14 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     focus: `${(model.focusTotalMinutes / 60).toFixed(1)}h`,
     tasks: `${model.taskCompletionRate}%`,
     progress: `${model.projPercentAverage}%`,
-    habits: `${model.habitStats.checkinCount} / ${model.habitStats.perHabit.length * model.habitRangeDays}`,
+    habits: `${model.habitStats.checkinCount} / ${model.habitStats.dueCount}`,
     sleep: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`,
     diet: `${(model.waterGoalStats.totalMl / 1000).toFixed(1)}L`,
   }), [model]);
 
   const highlights = useMemo(() => ([
     { label: `专注较${rangeMeta.prev}`, value: `${model.focusTotalMinutes - model.focusPrevMinutes >= 0 ? '+' : ''}${model.focusTotalMinutes - model.focusPrevMinutes} 分` },
-    { label: '喝水达标', value: `${model.waterGoalStats.goalDays} / ${model.dates.length} 天` },
+    { label: '喝水达标', value: `${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
     { label: '任务完成率', value: `${model.taskCompletionRate}%` },
   ]), [model, rangeMeta.prev]);
 
@@ -1344,7 +1535,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
                 setRangePickerOpen((open) => !open);
               }}
             />
-            <div className="stat-range-picker-host">
+            <div className="stat-range-picker-host" aria-hidden="true">
               <RangePicker
                 open={rangePickerOpen}
                 value={dateRange}
@@ -1423,7 +1614,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             id="stat-center-stage"
             ref={stageRef}
             data-testid="stat-center-stage"
-            onScroll={() => setTip(null)}
+            onScroll={() => setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev))}
           >
             <div className="stat-stage-head">
               <div className="stat-stage-head__title">
@@ -1440,11 +1631,12 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         </div>
 
         <div
-          className={`stat-tooltip${tip ? ' is-visible' : ''}${tip?.placement === 'bottom' ? ' is-bottom' : ''}`}
+          ref={tooltipRef}
+          className={`stat-tooltip${tip?.visible ? ' is-visible' : ''}${tip?.placement === 'bottom' ? ' is-bottom' : ''}`}
           data-testid="stat-tooltip"
           data-placement={tip?.placement ?? 'top'}
           role="tooltip"
-          aria-hidden={!tip}
+          aria-hidden={!tip?.visible}
           style={tip ? { left: tip.left, top: tip.top } : undefined}
         >
           {tip ? (

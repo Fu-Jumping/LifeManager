@@ -106,14 +106,15 @@ export const resolveStatisticsExportTarget = ({
   startOfWeek,
   dayStartHour = 0,
 }: ResolveStatisticsExportTargetOptions): StatisticsExportTarget => {
+  const logicalNow = resolveLogicalDate(now, dayStartHour);
+
   if (rangeType === 'today') {
-    const logicalDate = resolveLogicalDate(now, dayStartHour);
-    const effectiveRange = toDayRange(logicalDate);
+    const effectiveRange = toDayRange(logicalNow);
 
     return {
       effectiveRange,
       exportTemplate: 'daily',
-      fileNameToken: logicalDate.format('YYYY-MM-DD'),
+      fileNameToken: logicalNow.format('YYYY-MM-DD'),
     };
   }
 
@@ -144,7 +145,7 @@ export const resolveStatisticsExportTarget = ({
 
   if (rangeType === 'week') {
     const selectedRange = resolveWeekBounds(dateRange.start, startOfWeek);
-    const currentRange = resolveWeekBounds(now, startOfWeek);
+    const currentRange = resolveWeekBounds(logicalNow, startOfWeek);
 
     if (selectedRange.start.isAfter(currentRange.start, 'day')) {
       return {
@@ -164,7 +165,7 @@ export const resolveStatisticsExportTarget = ({
       };
     }
 
-    if (now.isSame(currentRange.start, 'day')) {
+    if (logicalNow.isSame(currentRange.start, 'day')) {
       const previousWeek = resolveWeekBounds(currentRange.start.subtract(1, 'day'), startOfWeek);
 
       return {
@@ -175,7 +176,7 @@ export const resolveStatisticsExportTarget = ({
       };
     }
 
-    if (!now.isSame(currentRange.end, 'day')) {
+    if (!logicalNow.isSame(currentRange.end, 'day')) {
       return {
         effectiveRange: selectedRange,
         warningMessage: '当前周仅可在本周最后一天导出',
@@ -196,7 +197,7 @@ export const resolveStatisticsExportTarget = ({
     start: dateRange.start.startOf('month'),
     end: dateRange.start.endOf('month'),
   };
-  const currentMonthStart = now.startOf('month');
+  const currentMonthStart = logicalNow.startOf('month');
 
   if (selectedMonth.start.isAfter(currentMonthStart, 'month')) {
     return {
@@ -216,7 +217,7 @@ export const resolveStatisticsExportTarget = ({
     };
   }
 
-  if (now.date() === 1) {
+  if (logicalNow.date() === 1) {
     const previousMonthStart = currentMonthStart.subtract(1, 'month');
     const previousMonth = {
       start: previousMonthStart.startOf('month'),
@@ -234,7 +235,7 @@ export const resolveStatisticsExportTarget = ({
   const monthEnd = currentMonthStart.endOf('month');
   const exportStartDay = monthEnd.date() - 2;
 
-  if (now.date() < exportStartDay) {
+  if (logicalNow.date() < exportStartDay) {
     return {
       effectiveRange: selectedMonth,
       warningMessage: '当前月仅可在月末最后 3 天或次月 1 日导出',

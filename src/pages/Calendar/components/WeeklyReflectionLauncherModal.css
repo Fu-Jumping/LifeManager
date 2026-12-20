@@ -55,6 +55,11 @@
     box-shadow: none;
 }
 
+/* 弹层展开详情已在上行提供确认按钮，隐藏信件内重复确认按钮并保留 DOM data-testid。 */
+.calendar-reflection-launcher__letter-detail [data-testid='weekly-reflection-open-action-modal'] {
+    display: none;
+}
+
 /* 第 3 批：清退 antd Typography / Space / Switch / Tag / Alert / Button 后的纸面排版 */
 .calendar-reflection-launcher__paragraph {
     margin: 0;

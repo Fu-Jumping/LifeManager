@@ -197,4 +197,134 @@ describe('focus session command adapter', () => {
       { date: '2026-06-04', focusDuration: 30 },
     ]);
   });
+
+  it('defers focus persistence into the deferral callback while an external write lease is active and flushes cleanly once unlocked', async () => {
+    vi.resetModules();
+    let leaseActive = true;
+    const deferredLogs: Array<Record<string, unknown>> = [];
+
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    const deferredCommands = createMainProcessFocusSessionCommands({
+      createId: () => 'focus-deferred-1',
+      now: () => '2026-12-18T11:30:00.000Z',
+      deferFocusPersistence: () => leaseActive,
+      onDeferFocusSession: async (log) => {
+        deferredLogs.push(log as unknown as Record<string, unknown>);
+      },
+    });
+    const directCommands = createMainProcessFocusSessionCommands({
+      createId: () => 'focus-deferred-1',
+      now: () => '2026-12-18T11:30:00.000Z',
+    });
+
+    await deferredCommands.addFocusSession({
+      date: '2026-12-18',
+      startTime: '11:00',
+      endTime: '11:25',
+      duration: 25,
+      tag: '深度工作',
+    });
+
+    expect(deferredLogs).toHaveLength(1);
+    expect(deferredLogs[0]).toEqual(expect.objectContaining({
+      date: '2026-12-18',
+      duration: 25,
+      tag: '深度工作',
+    }));
+    expect(mutateMainDBMock).not.toHaveBeenCalled();
+    expect(dbMock.data.focusLogs).toEqual([]);
+
+    // 租约解锁后：既可由 FocusDeferralTray 冲刷直接入库，后续新专注也走正常入库分支
+    leaseActive = false;
+    await directCommands.addFocusSession(deferredLogs[0] as never);
+    expect(dbMock.data.focusLogs).toHaveLength(1);
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-12-18', focusDuration: 25 },
+    ]);
+    expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'focusLogs', dbMock.data.focusLogs);
+    expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'dailyStats', dbMock.data.dailyStats);
+
+    await deferredCommands.addFocusSession({
+      date: '2026-12-18',
+      startTime: '14:00',
+      endTime: '14:15',
+      duration: 15,
+      tag: '复盘',
+    });
+    expect(dbMock.data.focusLogs).toHaveLength(2);
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-12-18', focusDuration: 40 },
+    ]);
+  });
+
+  it('splits multi-segment cross-day pause sessions with shared sessionId and conserved minutes (FOC-04)', async () => {
+    vi.resetModules();
+    let seq = 0;
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `focus-seg-${++seq}`,
+      now: () => '2026-04-11T09:20:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '23:45',
+      endTime: '09:20',
+      duration: 30,
+      tag: '跨天任务',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T23:45:00').getTime(),
+          endMs: new Date('2026-04-10T23:55:00').getTime(),
+        },
+        {
+          startMs: new Date('2026-04-11T09:00:00').getTime(),
+          endMs: new Date('2026-04-11T09:20:00').getTime(),
+        },
+      ],
+    });
+
+    expect(dbMock.data.focusLogs).toHaveLength(2);
+    expect(dbMock.data.focusLogs[0]?.sessionId).toBeTruthy();
+    expect(dbMock.data.focusLogs[0]?.sessionId).toBe(dbMock.data.focusLogs[1]?.sessionId);
+    expect(dbMock.data.focusLogs).toEqual([
+      expect.objectContaining({ date: '2026-04-10', startTime: '23:45', endTime: '23:55', duration: 10 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '09:00', endTime: '09:20', duration: 20 }),
+    ]);
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-04-10', focusDuration: 10 },
+      { date: '2026-04-11', focusDuration: 20 },
+    ]);
+  });
+
+  it('splits a single segment spanning >= 24h across logical day boundaries while conserving minutes (FOC-04)', async () => {
+    vi.resetModules();
+    let seq = 0;
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `focus-24h-${++seq}`,
+      now: () => '2026-04-11T11:20:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '10:00',
+      endTime: '11:20',
+      duration: 1520,
+      tag: '长跑实验',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T10:00:00').getTime(),
+          endMs: new Date('2026-04-11T11:20:00').getTime(),
+        },
+      ],
+    });
+
+    expect(dbMock.data.focusLogs).toHaveLength(2);
+    expect(dbMock.data.focusLogs[0]?.sessionId).toBe(dbMock.data.focusLogs[1]?.sessionId);
+    expect(dbMock.data.focusLogs).toEqual([
+      expect.objectContaining({ date: '2026-04-10', startTime: '10:00', endTime: '00:00', duration: 840 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '00:00', endTime: '11:20', duration: 680 }),
+    ]);
+  });
 });

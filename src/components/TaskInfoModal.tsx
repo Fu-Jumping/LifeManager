@@ -107,6 +107,7 @@ const TaskInfoModal: React.FC<Props> = ({
 
   const canPostponeToTomorrow = useMemo(() => {
     if (!currentTask) return false;
+    if (currentTask.status === 'completed') return false;
     const mode = currentTask.dateMode || 'single';
     if (mode !== 'single') return false;
     if (!primaryDate) return false;
@@ -315,7 +316,9 @@ const TaskInfoModal: React.FC<Props> = ({
                     </DSTag>
                   )}
                   {currentTask.isDailyPlan && <DSTag color="blue">{TEXT.featuredTask}</DSTag>}
-                  {currentTask.parentTaskId && <DSTag color="grey">{TEXT.repeatedInstance}</DSTag>}
+                  {(currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence' || currentTask.parentTaskId) && (
+                    <DSTag color="grey">{TEXT.repeatedInstance}</DSTag>
+                  )}
                 </div>
               </div>
             </div>
@@ -351,14 +354,18 @@ const TaskInfoModal: React.FC<Props> = ({
             <div>
               <Text className="task-info-paper__section-label">{TEXT.taskDescription}</Text>
               <div className="task-info-paper__description">
-                <MarkdownEditor
-                  value={currentTask.description || ''}
-                  onChange={() => undefined}
-                  preview="preview"
-                  height={260}
-                  hideToolbar
-                  readOnly
-                />
+                {currentTask.description?.trim() ? (
+                  <MarkdownEditor
+                    value={currentTask.description}
+                    onChange={() => undefined}
+                    preview="preview"
+                    height="auto"
+                    hideToolbar
+                    readOnly
+                  />
+                ) : (
+                  <Text type="secondary">暂无描述</Text>
+                )}
               </div>
             </div>
           </div>

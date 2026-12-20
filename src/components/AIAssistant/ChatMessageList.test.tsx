@@ -466,7 +466,7 @@ describe('ChatMessageList', () => {
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
     expect(screen.getByText('0 条候选待确认')).toBeInTheDocument();
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
-    expect(screen.getByText('已执行')).toBeInTheDocument();
+    expect(within(screen.getByRole('status', { name: '执行状态 已执行' })).getByText('已执行')).toBeInTheDocument();
     expect(screen.getByText('选哪一条？')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '去确认' }));
@@ -1742,5 +1742,49 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
+  });
+
+  it('copies derived savableText when message.text is undefined, hides CopyButton when empty, and marks streaming rows pending', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const blockOnlyAssistant: AIChatMessage = {
+      id: 'msg-block-only',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: '仅块正文' }],
+    };
+    const streamingAssistant: AIChatMessage = {
+      id: 'msg-streaming-row',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-17T10:01:00.000Z',
+      status: 'streaming',
+      blocks: [{ kind: 'text', text: '   ' }],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[blockOnlyAssistant, streamingAssistant]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const streamingArticle = container.querySelector('[data-message-id="msg-streaming-row"]');
+    expect(streamingArticle).toHaveClass('aiwb-msg--pending');
+
+    // 空文本消息不渲染复制按钮，只剩 blockOnlyAssistant 的复制按钮
+    const copyButtons = screen.getAllByRole('button', { name: '复制回复' });
+    expect(copyButtons).toHaveLength(1);
+    fireEvent.click(copyButtons[0]);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('仅块正文'));
+    expect(copyButtons[0].querySelector('[data-figma-icon="check"]')).not.toBeNull();
   });
 });

@@ -463,8 +463,8 @@ describe('包3 G7：跨天对话提示词（会话上次活跃行 / 历史日期
       ...baseContext,
       sessionLastActiveDate: '2026-11-07',
     }, [
-      { role: 'user', content: '昨晚睡了 7 小时记一下', createdAt: '2026-11-07T22:00:00.000Z' },
-      { role: 'assistant', content: '已整理成候选。', createdAt: '2026-11-07T22:00:05.000Z' },
+      { role: 'user', content: '昨晚睡了 7 小时记一下', createdAt: '2026-11-07T22:00:00+08:00' },
+      { role: 'assistant', content: '已整理成候选。', createdAt: '2026-11-07T22:00:05+08:00' },
     ]);
 
     expect(prompt).toContain('[2026-11-07] 用户：昨晚睡了 7 小时记一下');

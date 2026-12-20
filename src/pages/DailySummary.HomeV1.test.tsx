@@ -429,4 +429,151 @@ describe('DailySummary home v1 layout', () => {
     const modal = await screen.findByTestId('tomorrow-planning-modal-mock');
     expect(modal).toHaveAttribute('data-target-date', '2026-03-18');
   });
+
+  it('keeps "{name}，..." greetings intact without slicing to bare @username and avoids duplicating custom name', async () => {
+    const base = buildHomeV1FixtureDb();
+    currentDb = {
+      ...base,
+      tasks: [
+        ...base.tasks,
+        ...Array.from({ length: 4 }, (_, idx) => ({
+          id: `busy-${idx}`,
+          title: `Busy task ${idx}`,
+          status: 'todo' as const,
+          isDailyPlan: true,
+          planDate: today(),
+          timeSpent: 0,
+          createdAt: `${today()}T08:00:00+08:00`,
+          updatedAt: `${today()}T08:00:00+08:00`,
+        })),
+      ],
+      focusLogs: [],
+      settings: {
+        ...base.settings!,
+        general: { ...base.settings!.general, username: 'AccountOwner' },
+        companion: {
+          ...base.settings!.companion,
+          useCustomName: true,
+          customName: '阿晴',
+          nameUsage: 'always',
+        },
+      },
+    };
+
+    renderHome();
+    const hero = await screen.findByTestId('home-summary-hero');
+    const titleLine = hero.querySelector('.lm-home-hero__title-line');
+    expect(titleLine?.textContent).toContain('@阿晴');
+    expect(titleLine?.textContent).not.toContain('AccountOwner');
+    expect(titleLine?.textContent?.trim()).not.toBe('@阿晴');
+  });
+
+  it('keeps HomeJournalModal open and preserves pending draft when flushJournalSave fails on close', async () => {
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+
+    fireEvent.click(screen.getByTestId('home-journal-expand'));
+    const modalEditor = await getEditor();
+    fireEvent.change(modalEditor, { target: { value: '需要重试的草稿' } });
+
+    upsertEntryMock.mockRejectedValueOnce(new Error('disk write failed'));
+    fireEvent.click(screen.getByTestId('home-journal-close'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: today(),
+        lifeLog: '需要重试的草稿',
+      });
+    });
+
+    // 保存失败时弹窗仍保持打开，用户可再次点击关闭重试
+    expect(screen.getByTestId('home-journal-modal')).toBeInTheDocument();
+
+    upsertEntryMock.mockResolvedValueOnce({
+      success: true,
+      journal: { date: today(), lifeLog: '需要重试的草稿', updatedAt: `${today()}T13:05:00+08:00` },
+      journals: { ...currentDb.journals, [today()]: { date: today(), lifeLog: '需要重试的草稿' } },
+      filePath: '',
+    });
+    fireEvent.click(screen.getByTestId('home-journal-close'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('home-journal-preview')).not.toBeInTheDocument();
+    });
+    expect(await getEditor()).toHaveValue('需要重试的草稿');
+  });
+
+  it('keeps tomorrow plan reachable from Hero metric when tasks card is hidden', async () => {
+    const base = buildHomeV1FixtureDb();
+    currentDb = {
+      ...base,
+      settings: {
+        ...base.settings!,
+        dailySummary: {
+          ...base.settings!.dailySummary!,
+          sections: {
+            ...base.settings!.dailySummary!.sections,
+            tasks: false,
+            tomorrowTasks: true,
+          },
+        },
+      },
+    };
+
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+
+    expect(screen.queryByTestId('home-goals-card')).not.toBeInTheDocument();
+    const heroTomorrowBtn = screen.getByTestId('home-hero-tomorrow-plan');
+    fireEvent.click(heroTomorrowBtn);
+    expect(await screen.findByTestId('tomorrow-planning-modal-mock')).toBeInTheDocument();
+  });
+
+  it('increments over-goal count habits without silently capping down to goal', async () => {
+    const base = buildHomeV1FixtureDb();
+    currentDb = {
+      ...base,
+      habits: [
+        {
+          id: 'habit-count-over',
+          title: '喝水打卡',
+          type: 'count',
+          goal: 3,
+          unit: '杯',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: `${today()}T07:00:00.000Z`,
+        },
+      ],
+      habitRecords: [
+        {
+          id: 'hr-over',
+          habitId: 'habit-count-over',
+          date: today(),
+          value: 5,
+          completed: true,
+          createdAt: `${today()}T08:00:00.000Z`,
+          updatedAt: `${today()}T08:00:00.000Z`,
+        },
+      ],
+    };
+
+    const dbUpdateSpy = vi.fn(async (key: string, value: unknown) => {
+      (currentDb as Record<string, unknown>)[key] = value;
+      return currentDb;
+    });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => currentDb),
+      dbUpdate: dbUpdateSpy,
+    };
+
+    renderHome();
+    await screen.findByTestId('home-habits-card');
+    expect(screen.getByTestId('home-habits-card')).toHaveTextContent('5/3 杯');
+
+    fireEvent.click(screen.getByTestId('home-habit-plus-habit-count-over'));
+    await waitFor(() => {
+      expect(screen.getByTestId('home-habits-card')).toHaveTextContent('6/3 杯');
+    });
+  });
 });

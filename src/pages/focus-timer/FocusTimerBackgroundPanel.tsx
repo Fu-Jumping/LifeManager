@@ -40,26 +40,28 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
     <div
       className={`focus-bg-card focus-background-panel__thumb${isSelected ? ' is-selected' : ''}`}
       title={background.name}
-      onClick={() => onSelect(background.id)}
       data-focus-background-preset={background.isCustom ? 'false' : 'true'}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') onSelect(background.id);
-      }}
     >
-      <div className="focus-bg-thumb focus-background-panel__thumb-frame">
-        <LocalMediaThumbnail
-          source={background.path}
-          alt={background.name}
-          width="100%"
-          height="100%"
-          size={128}
-          testId={`background-thumb-${background.id}`}
-        />
-        {isSelected ? <span className="focus-background-panel__thumb-selected" /> : null}
-      </div>
-      <span className="focus-bg-name focus-background-panel__thumb-name">{background.name}</span>
+      <button
+        type="button"
+        className="focus-background-panel__thumb-select"
+        aria-pressed={isSelected}
+        aria-label={background.name}
+        onClick={() => onSelect(background.id)}
+      >
+        <div className="focus-bg-thumb focus-background-panel__thumb-frame">
+          <LocalMediaThumbnail
+            source={background.path}
+            alt={background.name}
+            width="100%"
+            height="100%"
+            size={128}
+            testId={`background-thumb-${background.id}`}
+          />
+          {isSelected ? <span className="focus-background-panel__thumb-selected" /> : null}
+        </div>
+        <span className="focus-bg-name focus-background-panel__thumb-name">{background.name}</span>
+      </button>
       {background.isCustom ? (
         <Popconfirm
           title="移除这张背景图？"
@@ -247,6 +249,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 type="button"
                 className="focus-step-btn"
                 aria-label="减少轮播间隔"
+                disabled={bgTimerInterval <= 0.1}
                 onClick={() => onBgTimerIntervalChange(Math.max(0.1, Math.round((bgTimerInterval - 0.5) * 10) / 10))}
               >
                 <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
@@ -265,6 +268,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 type="button"
                 className="focus-step-btn"
                 aria-label="增加轮播间隔"
+                disabled={bgTimerInterval >= 60}
                 onClick={() => onBgTimerIntervalChange(Math.min(60, Math.round((bgTimerInterval + 0.5) * 10) / 10))}
               >
                 <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />

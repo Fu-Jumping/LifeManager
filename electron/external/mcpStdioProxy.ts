@@ -1,0 +1,760 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  BridgeDiscoveryRecord,
+  BridgeScope,
+  ExternalClientId,
+  McpToolDomainGroup,
+} from '../../src/shared/externalAgentTypes';
+
+import { atomicWriteFileSafe } from './atomicFile';
+import { resolvePackageRoot, resolvePackagedAppExecutable } from './cliPaths';
+
+const DEFAULT_READY_TIMEOUT_MS = 10_000;
+const DEFAULT_POLL_INTERVAL_MS = 150;
+const DEFAULT_LAUNCH_COOLDOWN_MS = 15_000;
+const DEFAULT_LAUNCH_LOCK_STALE_MS = 30_000;
+const HEALTH_PROBE_TIMEOUT_MS = 1_500;
+const LAUNCH_LOCK_FILE = 'bridge-launch.lock';
+const LAUNCH_COOLDOWN_FILE = 'bridge-launch-cooldown.json';
+
+export type SpawnFn = typeof spawn;
+
+export interface BridgeConnectionOptions {
+  discoveryPath?: string;
+  userDataDir?: string;
+  env?: Record<string, string | undefined>;
+  fetchFn?: typeof fetch;
+  spawnFn?: SpawnFn;
+  sleepFn?: (ms: number) => Promise<void>;
+  electronExecutable?: string;
+  appEntryPath?: string;
+  projectRoot?: string;
+  readyTimeoutMs?: number;
+  pollIntervalMs?: number;
+  launchCooldownMs?: number;
+  launchLockStaleMs?: number;
+}
+
+export interface McpStdioProxyOptions extends BridgeConnectionOptions {
+  group?: McpToolDomainGroup;
+  clientId?: ExternalClientId | string;
+  scope?: BridgeScope;
+  inputStream?: NodeJS.ReadableStream;
+  outputStream?: NodeJS.WritableStream;
+  errorStream?: NodeJS.WritableStream;
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+export const resolveDefaultUserDataDir = (
+  env: Record<string, string | undefined> = process.env,
+): string => {
+  const isolated = env.LM_USER_DATA_DIR?.trim();
+  if (isolated) {
+    return isolated;
+  }
+  if (process.platform === 'win32') {
+    const appData = env.APPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'lifemanager');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'lifemanager');
+  }
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
+  return path.join(xdgConfig, 'lifemanager');
+};
+
+export const resolveDiscoveryFilePath = (
+  options: Pick<BridgeConnectionOptions, 'discoveryPath' | 'userDataDir' | 'env'> = {},
+): string => {
+  if (options.discoveryPath?.trim()) {
+    return options.discoveryPath.trim();
+  }
+  const userDataDir =
+    options.userDataDir?.trim() || resolveDefaultUserDataDir(options.env ?? process.env);
+  return path.join(userDataDir, 'bridge-discovery.json');
+};
+
+export const readBridgeDiscoveryFile = async (
+  discoveryPath: string,
+): Promise<BridgeDiscoveryRecord | null> => {
+  try {
+    const raw = await fs.readFile(discoveryPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<BridgeDiscoveryRecord>;
+    if (
+      typeof parsed?.port === 'number'
+      && parsed.port > 0
+      && typeof parsed.token === 'string'
+      && parsed.token.length > 0
+    ) {
+      return {
+        pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
+        port: parsed.port,
+        host: typeof parsed.host === 'string' && parsed.host ? parsed.host : '127.0.0.1',
+        mode: parsed.mode === 'gui' ? 'gui' : 'headless',
+        token: parsed.token,
+        protocolVersion: parsed.protocolVersion ?? '2025-11-25',
+        startedAt: parsed.startedAt ?? '',
+        ...(parsed.userDataDir ? { userDataDir: parsed.userDataDir } : {}),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const probeBridgeHealth = async (
+  record: BridgeDiscoveryRecord,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> => {
+  if (record.pid > 0 && !isProcessAlive(record.pid)) {
+    return false;
+  }
+  const host = record.host || '127.0.0.1';
+  const url = `http://${host}:${record.port}/health`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetchFn(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${record.token}`,
+      },
+      signal: controller.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+interface LaunchLockPayload {
+  pid: number;
+  startedAt: number;
+  token: string;
+}
+
+interface LaunchCooldownPayload {
+  failedAt: number;
+  cooldownUntil: number;
+  reason: string;
+}
+
+const resolveLockPath = (discoveryPath: string): string =>
+  path.join(path.dirname(discoveryPath), LAUNCH_LOCK_FILE);
+
+const resolveCooldownPath = (discoveryPath: string): string =>
+  path.join(path.dirname(discoveryPath), LAUNCH_COOLDOWN_FILE);
+
+const readCooldown = async (cooldownPath: string): Promise<LaunchCooldownPayload | null> => {
+  try {
+    const raw = await fs.readFile(cooldownPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<LaunchCooldownPayload>;
+    if (
+      typeof parsed?.cooldownUntil === 'number'
+      && Number.isFinite(parsed.cooldownUntil)
+    ) {
+      return {
+        failedAt: typeof parsed.failedAt === 'number' ? parsed.failedAt : 0,
+        cooldownUntil: parsed.cooldownUntil,
+        reason: typeof parsed.reason === 'string' ? parsed.reason : '上次冷启动失败',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCooldown = async (
+  cooldownPath: string,
+  cooldownMs: number,
+  reason: string,
+): Promise<void> => {
+  if (cooldownMs <= 0) {
+    return;
+  }
+  const now = Date.now();
+  const payload: LaunchCooldownPayload = {
+    failedAt: now,
+    cooldownUntil: now + cooldownMs,
+    reason,
+  };
+  await atomicWriteFileSafe(cooldownPath, JSON.stringify(payload)).catch(() => {});
+};
+
+const clearCooldown = async (cooldownPath: string): Promise<void> => {
+  await fs.rm(cooldownPath, { force: true }).catch(() => {});
+};
+
+const tryAcquireLaunchLock = async (
+  lockPath: string,
+  staleMs: number,
+): Promise<{ acquired: true; token: string } | { acquired: false }> => {
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const handle = await fs.open(lockPath, 'wx');
+      const payload: LaunchLockPayload = {
+        pid: process.pid,
+        startedAt: Date.now(),
+        token,
+      };
+      await handle.writeFile(JSON.stringify(payload), 'utf8');
+      await handle.close();
+      return { acquired: true, token };
+    } catch (error) {
+      const errCode = (error as NodeJS.ErrnoException)?.code;
+      if (errCode !== 'EEXIST') {
+        return { acquired: false };
+      }
+      if (attempt === 1) {
+        return { acquired: false };
+      }
+      try {
+        const raw = await fs.readFile(lockPath, 'utf8');
+        const existing = JSON.parse(raw) as Partial<LaunchLockPayload>;
+        const ageMs = Date.now() - (typeof existing.startedAt === 'number' ? existing.startedAt : 0);
+        const holderAlive = typeof existing.pid === 'number' && isProcessAlive(existing.pid);
+        if (!holderAlive || ageMs > staleMs) {
+          await fs.rm(lockPath, { force: true }).catch(() => {});
+          continue;
+        }
+      } catch {
+        // 锁文件可能正在写入或刚被删除，按短暂过期容错检查 mtime
+        try {
+          const stat = await fs.stat(lockPath);
+          if (Date.now() - stat.mtimeMs > staleMs) {
+            await fs.rm(lockPath, { force: true }).catch(() => {});
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+      return { acquired: false };
+    }
+  }
+  return { acquired: false };
+};
+
+const releaseLaunchLock = async (lockPath: string, token: string): Promise<void> => {
+  try {
+    const raw = await fs.readFile(lockPath, 'utf8');
+    const existing = JSON.parse(raw) as Partial<LaunchLockPayload>;
+    if (existing.token !== token) {
+      return;
+    }
+    await fs.rm(lockPath, { force: true });
+  } catch {
+    // 忽略已被清理的锁文件
+  }
+};
+
+const resolveElectronExecutable = (
+  explicitExe: string | undefined,
+  env: Record<string, string | undefined>,
+  projectRoot: string,
+): { executable: string; appEntryArgs: string[]; cwd: string } => {
+  if (explicitExe?.trim()) {
+    return {
+      executable: explicitExe.trim(),
+      appEntryArgs: [projectRoot],
+      cwd: projectRoot,
+    };
+  }
+  const envExe = env.LM_ELECTRON_PATH?.trim();
+  if (envExe) {
+    return {
+      executable: envExe,
+      appEntryArgs: [projectRoot],
+      cwd: projectRoot,
+    };
+  }
+
+  const packagedExe = resolvePackagedAppExecutable(projectRoot);
+  if (packagedExe) {
+    return {
+      executable: packagedExe,
+      appEntryArgs: [],
+      cwd: path.dirname(packagedExe),
+    };
+  }
+
+  try {
+    const req = createRequire(path.join(projectRoot, 'package.json'));
+    const electronPath = req('electron') as unknown;
+    if (typeof electronPath === 'string' && electronPath.trim()) {
+      return {
+        executable: electronPath,
+        appEntryArgs: [projectRoot],
+        cwd: projectRoot,
+      };
+    }
+  } catch {
+    // Fallback below only when running inside an Electron runtime
+  }
+
+  if (process.versions.electron) {
+    return {
+      executable: process.execPath,
+      appEntryArgs: [],
+      cwd: projectRoot,
+    };
+  }
+
+  throw new Error(
+    `无法定位 LifeManager Electron 可执行程序（项目根目录：${projectRoot}）。请先启动 LifeManager 桌面端，或设置 LM_ELECTRON_PATH 环境变量。`,
+  );
+};
+
+const terminateSpawnedChildSafely = (child: ReturnType<typeof spawn> | null): void => {
+  if (!child) {
+    return;
+  }
+  const pid = child.pid;
+  if (typeof pid === 'number' && pid > 0 && pid === process.pid) {
+    return;
+  }
+  try {
+    child.kill?.('SIGTERM');
+  } catch {
+    // 忽略已退出子进程终止失败
+  }
+  if (
+    process.platform === 'win32'
+    && typeof pid === 'number'
+    && pid > 0
+    && pid !== process.pid
+    && isProcessAlive(pid)
+  ) {
+    try {
+      const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      killer.unref?.();
+    } catch {
+      // 忽略已退出子进程树终止失败
+    }
+  }
+};
+
+/**
+ * 探测在线 LifeManager 桥接实例；离线时按需以 detached: true 拉起 --headless-bridge 并等待就绪。
+ */
+export const ensureBridgeOnline = async (
+  options: BridgeConnectionOptions = {},
+): Promise<BridgeDiscoveryRecord> => {
+  const env = options.env ?? process.env;
+  const fetchFn = options.fetchFn ?? fetch;
+  const spawnFn = options.spawnFn ?? spawn;
+  const sleepFn = options.sleepFn ?? defaultSleep;
+  const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+  const launchCooldownMs = options.launchCooldownMs ?? DEFAULT_LAUNCH_COOLDOWN_MS;
+  const launchLockStaleMs = options.launchLockStaleMs ?? DEFAULT_LAUNCH_LOCK_STALE_MS;
+  const projectRoot = options.projectRoot?.trim() || resolvePackageRoot(import.meta.url);
+  const discoveryPath = resolveDiscoveryFilePath({
+    discoveryPath: options.discoveryPath,
+    userDataDir: options.userDataDir,
+    env,
+  });
+  const discoveryDir = path.dirname(discoveryPath);
+  const lockPath = resolveLockPath(discoveryPath);
+  const cooldownPath = resolveCooldownPath(discoveryPath);
+
+  const existing = await readBridgeDiscoveryFile(discoveryPath);
+  if (existing && (await probeBridgeHealth(existing, fetchFn))) {
+    await clearCooldown(cooldownPath);
+    return existing;
+  }
+
+  await fs.mkdir(discoveryDir, { recursive: true }).catch(() => {});
+
+  const activeCooldown = await readCooldown(cooldownPath);
+  if (activeCooldown && activeCooldown.cooldownUntil > Date.now()) {
+    const remainingSec = Math.max(1, Math.ceil((activeCooldown.cooldownUntil - Date.now()) / 1000));
+    throw new Error(
+      `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${activeCooldown.reason}`,
+    );
+  }
+
+  const lockResult = await tryAcquireLaunchLock(lockPath, launchLockStaleMs);
+  if (!lockResult.acquired) {
+    const deadline = Date.now() + readyTimeoutMs;
+    while (Date.now() <= deadline) {
+      const candidate = await readBridgeDiscoveryFile(discoveryPath);
+      if (candidate && (await probeBridgeHealth(candidate, fetchFn))) {
+        await clearCooldown(cooldownPath);
+        return candidate;
+      }
+      const cooldownNow = await readCooldown(cooldownPath);
+      if (cooldownNow && cooldownNow.cooldownUntil > Date.now()) {
+        throw new Error(
+          `LifeManager 后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
+        );
+      }
+      await sleepFn(pollIntervalMs);
+    }
+    throw new Error(
+      `等待并发启动 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
+    );
+  }
+
+  let child: ReturnType<typeof spawn> | null = null;
+  let earlyExitCode: number | null = null;
+  let earlyExitSignal: NodeJS.Signals | null = null;
+  let spawnError: Error | null = null;
+
+  try {
+    // 抢锁后再探测一次，避免锁交接窗口内重复拉起
+    const rechecked = await readBridgeDiscoveryFile(discoveryPath);
+    if (rechecked && (await probeBridgeHealth(rechecked, fetchFn))) {
+      await clearCooldown(cooldownPath);
+      return rechecked;
+    }
+
+    const cooldownRecheck = await readCooldown(cooldownPath);
+    if (cooldownRecheck && cooldownRecheck.cooldownUntil > Date.now()) {
+      const remainingSec = Math.max(1, Math.ceil((cooldownRecheck.cooldownUntil - Date.now()) / 1000));
+      throw new Error(
+        `LifeManager 后台桥接冷启动处于冷却期（剩余约 ${remainingSec} 秒），暂不重复拉起。上次原因：${cooldownRecheck.reason}`,
+      );
+    }
+
+    const resolvedLauncher = resolveElectronExecutable(
+      options.electronExecutable,
+      env,
+      projectRoot,
+    );
+    const entryArgs = options.appEntryPath !== undefined
+      ? (options.appEntryPath ? [options.appEntryPath] : [])
+      : resolvedLauncher.appEntryArgs;
+    const spawnArgs = [...entryArgs, '--headless-bridge'];
+
+    const childEnv: Record<string, string | undefined> = {
+      ...process.env,
+      ...env,
+    };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    delete childEnv.VITE_DEV_SERVER_URL;
+    if (options.userDataDir?.trim() && !childEnv.LM_USER_DATA_DIR) {
+      childEnv.LM_USER_DATA_DIR = options.userDataDir.trim();
+    }
+
+    child = spawnFn(resolvedLauncher.executable, spawnArgs, {
+      cwd: resolvedLauncher.cwd,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: childEnv as NodeJS.ProcessEnv,
+    });
+    let exitedBeforeReady = false;
+    child.on?.('exit', (code, signal) => {
+      exitedBeforeReady = true;
+      earlyExitCode = code;
+      earlyExitSignal = signal;
+    });
+    child.on?.('error', (err) => {
+      exitedBeforeReady = true;
+      spawnError = err instanceof Error ? err : new Error(String(err));
+    });
+    child.unref?.();
+
+    const deadline = Date.now() + readyTimeoutMs;
+    while (Date.now() <= deadline) {
+      const candidate = await readBridgeDiscoveryFile(discoveryPath);
+      if (candidate && (await probeBridgeHealth(candidate, fetchFn))) {
+        await clearCooldown(cooldownPath);
+        return candidate;
+      }
+      if (exitedBeforeReady) {
+        const reason = spawnError
+          ? `拉起进程失败: ${spawnError.message}`
+          : `后台进程提前退出（code=${String(earlyExitCode)}, signal=${String(earlyExitSignal)}）`;
+        await writeCooldown(cooldownPath, launchCooldownMs, reason);
+        throw new Error(`${reason}，发现文件：${discoveryPath}`);
+      }
+      await sleepFn(pollIntervalMs);
+    }
+
+    terminateSpawnedChildSafely(child);
+    const timeoutReason = `启动或连接 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms）`;
+    await writeCooldown(cooldownPath, launchCooldownMs, timeoutReason);
+    throw new Error(`${timeoutReason}，发现文件：${discoveryPath}`);
+  } finally {
+    await releaseLaunchLock(lockPath, lockResult.token);
+  }
+};
+
+const extractSseJsonPayloads = (sseBody: string): string[] => {
+  const payloads: string[] = [];
+  const events = sseBody.split(/\r?\n\r?\n/);
+  for (const evt of events) {
+    const dataLines = evt
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart());
+    if (dataLines.length > 0) {
+      payloads.push(dataLines.join('\n'));
+    }
+  }
+  return payloads;
+};
+
+const buildMcpTargetUrl = (
+  bridge: BridgeDiscoveryRecord,
+  group?: McpToolDomainGroup,
+): URL => {
+  const host = bridge.host || '127.0.0.1';
+  const targetUrl = new URL(`http://${host}:${bridge.port}/mcp`);
+  if (group && group !== 'all') {
+    targetUrl.searchParams.set('group', group);
+  }
+  return targetUrl;
+};
+
+/**
+ * stdio NDJSON 代理：连接在线或自动拉起的 --headless-bridge 实例并转发 MCP 2025-11-25 请求；
+ * 当桥接空闲退出、重启换令牌或旧会话失效（网络错误 / 401 / 404）时自动透明重连并重放一次。
+ */
+export const runMcpStdioProxy = async (
+  options: McpStdioProxyOptions = {},
+): Promise<void> => {
+  const fetchFn = options.fetchFn ?? fetch;
+  const inputStream = options.inputStream ?? process.stdin;
+  const outputStream = options.outputStream ?? process.stdout;
+  const errorStream = options.errorStream ?? process.stderr;
+
+  let currentBridge = await ensureBridgeOnline(options);
+  let targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+  let mcpSessionId: string | null = null;
+  let lastInitializePayload: unknown = null;
+
+  const writeLine = (jsonText: string): void => {
+    outputStream.write(`${jsonText}\n`);
+  };
+
+  const buildRequestHeaders = (
+    bridge: BridgeDiscoveryRecord,
+    sessionId: string | null,
+  ): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      Authorization: `Bearer ${bridge.token}`,
+    };
+    if (sessionId) {
+      headers['Mcp-Session-Id'] = sessionId;
+    }
+    if (options.clientId) {
+      headers['X-LM-Client-Id'] = String(options.clientId);
+    }
+    if (options.scope) {
+      headers['X-LM-Scope'] = options.scope;
+    }
+    return headers;
+  };
+
+  const postJsonRpcOnce = (
+    payload: unknown,
+    bridge: BridgeDiscoveryRecord,
+    url: URL,
+    sessionId: string | null,
+  ): Promise<Response> =>
+    fetchFn(url.toString(), {
+      method: 'POST',
+      headers: buildRequestHeaders(bridge, sessionId),
+      body: JSON.stringify(payload),
+    });
+
+  const reconnectAndReplaySession = async (isInitializeRequest: boolean): Promise<void> => {
+    currentBridge = await ensureBridgeOnline(options);
+    targetUrl = buildMcpTargetUrl(currentBridge, options.group);
+    mcpSessionId = null;
+
+    if (!isInitializeRequest && lastInitializePayload !== null) {
+      const initRes = await postJsonRpcOnce(
+        lastInitializePayload,
+        currentBridge,
+        targetUrl,
+        null,
+      );
+      const refreshedSessionId = initRes.headers.get('mcp-session-id');
+      if (refreshedSessionId) {
+        mcpSessionId = refreshedSessionId;
+      }
+      await initRes.text().catch(() => '');
+      if (!initRes.ok) {
+        throw new Error(`重连初始化失败（HTTP ${initRes.status}）`);
+      }
+      await postJsonRpcOnce(
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        currentBridge,
+        targetUrl,
+        mcpSessionId,
+      ).catch(() => undefined);
+    }
+  };
+
+  const forwardLine = async (line: string): Promise<void> => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      writeLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32700, message: '无效的 JSON-RPC 请求格式' },
+        }),
+      );
+      return;
+    }
+
+    const parsedMethod =
+      parsed && typeof parsed === 'object' && 'method' in parsed && typeof parsed.method === 'string'
+        ? parsed.method
+        : '';
+    const isInitializeRequest = parsedMethod === 'initialize';
+    if (isInitializeRequest) {
+      lastInitializePayload = parsed;
+    }
+
+    try {
+      let response: Response | null = null;
+      let shouldReconnect = false;
+      let initialError: unknown = null;
+
+      try {
+        response = await postJsonRpcOnce(parsed, currentBridge, targetUrl, mcpSessionId);
+        if (response.status === 401 || (response.status === 404 && mcpSessionId !== null)) {
+          shouldReconnect = true;
+        }
+      } catch (err) {
+        initialError = err;
+        shouldReconnect = true;
+      }
+
+      if (shouldReconnect) {
+        await reconnectAndReplaySession(isInitializeRequest).catch((reconnectErr) => {
+          throw initialError ?? reconnectErr;
+        });
+        response = await postJsonRpcOnce(parsed, currentBridge, targetUrl, mcpSessionId);
+      }
+
+      if (!response) {
+        throw initialError instanceof Error
+          ? initialError
+          : new Error('未收到本地桥接响应');
+      }
+
+      const returnedSessionId = response.headers.get('mcp-session-id');
+      if (returnedSessionId) {
+        mcpSessionId = returnedSessionId;
+      }
+
+      if (response.status === 202 || response.status === 204) {
+        return;
+      }
+
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      const bodyText = await response.text();
+      if (!bodyText.trim()) {
+        return;
+      }
+
+      if (contentType.includes('text/event-stream')) {
+        for (const payload of extractSseJsonPayloads(bodyText)) {
+          writeLine(payload);
+        }
+        return;
+      }
+
+      try {
+        const jsonResp = JSON.parse(bodyText);
+        writeLine(JSON.stringify(jsonResp));
+      } catch {
+        writeLine(bodyText.trim());
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorStream.write(`[lm mcp-stdio] 转发请求失败: ${message}\n`);
+      const reqId =
+        parsed && typeof parsed === 'object' && 'id' in parsed
+          ? (parsed as { id: string | number | null }).id
+          : null;
+      if (reqId !== null && reqId !== undefined) {
+        writeLine(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: reqId,
+            error: { code: -32603, message: `本地桥接通信失败: ${message}` },
+          }),
+        );
+      }
+    }
+  };
+
+  let buffer = '';
+  let chain = Promise.resolve();
+
+  await new Promise<void>((resolve, reject) => {
+    inputStream.setEncoding?.('utf8');
+
+    inputStream.on('data', (chunk: Buffer | string) => {
+      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      let newlineIdx = buffer.indexOf('\n');
+      while (newlineIdx !== -1) {
+        const rawLine = buffer.slice(0, newlineIdx).trim();
+        buffer = buffer.slice(newlineIdx + 1);
+        if (rawLine) {
+          chain = chain.then(() => forwardLine(rawLine));
+        }
+        newlineIdx = buffer.indexOf('\n');
+      }
+    });
+
+    inputStream.on('end', () => {
+      const remaining = buffer.trim();
+      buffer = '';
+      if (remaining) {
+        chain = chain.then(() => forwardLine(remaining));
+      }
+      chain.then(resolve, reject);
+    });
+
+    inputStream.on('error', reject);
+  });
+
+  if (mcpSessionId) {
+    await fetchFn(targetUrl.toString(), {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${currentBridge.token}`,
+        'Mcp-Session-Id': mcpSessionId,
+      },
+    }).catch(() => {});
+  }
+};

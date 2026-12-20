@@ -39,17 +39,19 @@ afterEach(() => {
 });
 
 describe('memoryTools', () => {
-  it('registers all 5 schema-frozen memory tools cleanly with expected risk tiers', () => {
+  it('registers all 7 schema-frozen memory tools cleanly with expected risk tiers', () => {
     const { memoryRepo } = createHarness();
     const tools = createMemoryTools({ memoryRepo });
     const bus = createAgentToolRegistry(tools);
 
     const defs = bus.listDefinitions();
     expect(defs.map((d) => d.name)).toEqual([
+      'memory.consolidate',
       'memory.forget',
       'memory.list_commitments',
       'memory.save_commitment',
       'memory.save_fact',
+      'memory.update',
       'profile.propose_update',
     ]);
     for (const def of defs) {
@@ -65,6 +67,10 @@ describe('memoryTools', () => {
     expect(bus.getTool('memory.list_commitments')?.readOnly).toBe(true);
     expect(bus.getTool('memory.forget')?.riskTier).toBe('tier_b');
     expect(bus.getTool('memory.forget')?.readOnly).toBe(false);
+    expect(bus.getTool('memory.update')?.riskTier).toBe('tier_b');
+    expect(bus.getTool('memory.update')?.readOnly).toBe(false);
+    expect(bus.getTool('memory.consolidate')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('memory.consolidate')?.readOnly).toBe(false);
     expect(bus.getTool('profile.propose_update')?.riskTier).toBe('tier_a');
     expect(bus.getTool('profile.propose_update')?.readOnly).toBe(false);
   });
@@ -596,7 +602,7 @@ describe('memoryTools', () => {
     }
   });
 
-  it('blocks ALL 5 tools with permission_denied and ZERO DB reads/writes in incognito mode', async () => {
+  it('blocks ALL 7 tools with permission_denied and ZERO DB reads/writes in incognito mode', async () => {
     const { store, memoryRepo } = createHarness();
 
     const spiedRepo: AgentMemoryRepository = {
@@ -650,6 +656,16 @@ describe('memoryTools', () => {
         name: 'profile.propose_update',
         args: { fieldKey: 'sleep_target', proposedValue: '23:30', rationale: '测试' },
       },
+      {
+        id: 'inc-6',
+        name: 'memory.update',
+        args: { memoryId: 'mem-any', pinned: true },
+      },
+      {
+        id: 'inc-7',
+        name: 'memory.consolidate',
+        args: {},
+      },
     ];
 
     for (const call of calls) {
@@ -688,5 +704,242 @@ describe('memoryTools', () => {
     for (const fn of Object.values(spiedRepo)) {
       expect(fn).not.toHaveBeenCalled();
     }
+  });
+
+  it('memory.update updates fields with Barnum/credential/user_locked guards and bypassHitlWithSnapshot, and memory.consolidate triggers sleepTimeConsolidator', async () => {
+    const { memoryRepo, store } = createHarness();
+    store.data.journals['2026-12-09'] = {
+      date: '2026-12-09',
+      lifeLog: '今天去图书馆专注学了两个小时，效率比宿舍高很多。',
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    };
+    store.data.journals['2026-12-10'] = {
+      date: '2026-12-10',
+      lifeLog: '去图书馆继续刷高数真题，专注状态很稳。',
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    };
+
+    const editable = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '自习室偏好',
+      content: '喜欢在安静角落自习',
+      tags: ['自习'],
+      importance: 6,
+      confidence: 0.85,
+      authority: 'ai_inferred',
+      privacyLevel: 'standard',
+      validFrom: NOW_ISO,
+    });
+
+    const locked = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '用户锁定偏好',
+      content: '每天早上背单词',
+      tags: [],
+      importance: 9,
+      confidence: 1,
+      authority: 'user_explicit',
+      privacyLevel: 'standard',
+      validFrom: NOW_ISO,
+    });
+
+    const guardedRepo: AgentMemoryRepository = {
+      ...memoryRepo,
+      getMemoryItem: (id) => {
+        const item = memoryRepo.getMemoryItem(id);
+        if (item && id === locked.id) {
+          return {
+            ...item,
+            authority: 'user_locked' as unknown as typeof item.authority,
+          };
+        }
+        return item;
+      },
+    };
+
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo: guardedRepo,
+        getSnapshot: () => store.data,
+      }),
+    );
+
+    const barnumBlocked = await bus.executeToolCall(
+      {
+        id: 'upd-barnum',
+        name: 'memory.update',
+        args: { memoryId: editable.id, content: '你是一个既外向又内向的人' },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(barnumBlocked).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    const credBlocked = await bus.executeToolCall(
+      {
+        id: 'upd-cred',
+        name: 'memory.update',
+        args: { memoryId: editable.id, content: '我的 API 密钥 sk-1234567890abcdef1234567890' },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(credBlocked).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    const lockedBlocked = await bus.executeToolCall(
+      {
+        id: 'upd-locked',
+        name: 'memory.update',
+        args: { memoryId: locked.id, pinned: true },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(lockedBlocked).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    const draftOutcome = await bus.executeToolCall(
+      {
+        id: 'upd-draft',
+        name: 'memory.update',
+        args: {
+          memoryId: editable.id,
+          pinned: true,
+          privacyLevel: 'local_only',
+          status: 'archived',
+          title: '图书馆自习偏好',
+          content: '上午优先去三楼安静自习室',
+        },
+      },
+      makeContext(),
+    );
+    expect(draftOutcome.kind).toBe('needs_approval');
+
+    const okOutcome = await bus.executeToolCall(
+      {
+        id: 'upd-ok',
+        name: 'memory.update',
+        args: {
+          memoryId: editable.id,
+          pinned: true,
+          privacyLevel: 'local_only',
+          status: 'archived',
+          title: '图书馆自习偏好',
+          content: '上午优先去三楼安静自习室',
+        },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(okOutcome.kind).toBe('ok');
+    const updated = memoryRepo.getMemoryItem(editable.id);
+    expect(updated).toMatchObject({
+      pinned: true,
+      privacyLevel: 'local_only',
+      status: 'archived',
+      title: '图书馆自习偏好',
+      content: '上午优先去三楼安静自习室',
+    });
+
+    const forgetBypass = await bus.executeToolCall(
+      {
+        id: 'forget-bypass',
+        name: 'memory.forget',
+        args: { memoryId: editable.id, reason: '清理测试' },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(forgetBypass).toMatchObject({ kind: 'ok', data: { forgotten: true } });
+
+    const consolidateOutcome = await bus.executeToolCall(
+      {
+        id: 'cons-1',
+        name: 'memory.consolidate',
+        args: { lookbackDays: 7, decayAfterDays: 30 },
+      },
+      makeContext(),
+    );
+    expect(consolidateOutcome.kind).toBe('ok');
+    if (consolidateOutcome.kind === 'ok') {
+      expect(consolidateOutcome.data).toHaveProperty('result');
+    }
+  });
+
+  it('AI-18：拦截非法日历日 validFrom 且默认窗口描述与实现 30/30 天一致', async () => {
+    const { memoryRepo, store } = createHarness();
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => store.data,
+      }),
+    );
+    const consolidateTool = bus.getTool('memory.consolidate');
+    const props = consolidateTool?.definition.parameters.properties as Record<string, { description?: string }>;
+    expect(props.lookbackDays?.description).toContain('30');
+    expect(props.decayAfterDays?.description).toContain('30');
+
+    const badDateOutcome = await bus.executeToolCall(
+      {
+        id: 'add-bad-date',
+        name: 'memory.save_fact',
+        args: {
+          title: '非法日期测试',
+          content: '每晚 23:00 前准备睡觉',
+          memoryType: 'semantic',
+          domain: 'sleep',
+          validFrom: '2026-02-31',
+        },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(badDateOutcome.kind).toBe('blocked');
+  });
+
+  it('blocks memory.update on local_only items without leaking title or mutating DB (L-3)', async () => {
+    const { memoryRepo, store } = createHarness();
+    const localOnly = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'personal',
+      title: '绝密仅本地标题XYZ',
+      content: '仅本地可见内容ABC',
+      tags: ['private'],
+      importance: 8,
+      confidence: 1,
+      authority: 'ai_inferred',
+      privacyLevel: 'local_only',
+      validFrom: NOW_ISO,
+    });
+
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => store.data,
+      }),
+    );
+
+    const noApproval = await bus.executeToolCall(
+      {
+        id: 'upd-local-draft',
+        name: 'memory.update',
+        args: { memoryId: localOnly.id, privacyLevel: 'standard', pinned: true },
+      },
+      makeContext(),
+    );
+    expect(noApproval).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    expect(JSON.stringify(noApproval)).not.toContain('绝密仅本地标题XYZ');
+
+    const withBypass = await bus.executeToolCall(
+      {
+        id: 'upd-local-bypass',
+        name: 'memory.update',
+        args: { memoryId: localOnly.id, privacyLevel: 'standard', pinned: true },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(withBypass).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    expect(JSON.stringify(withBypass)).not.toContain('绝密仅本地标题XYZ');
+
+    const after = memoryRepo.getMemoryItem(localOnly.id);
+    expect(after?.privacyLevel).toBe('local_only');
+    expect(after?.pinned).toBe(false);
   });
 });

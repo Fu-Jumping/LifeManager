@@ -113,21 +113,18 @@ const resolveFutureMonthDay = (
     return null;
   }
 
-  let year = parsedAnchorDate.year;
-  if (day > getDaysInMonth(year, month)) {
-    return null;
-  }
-
-  let candidate = toDateKey({ year, month, day });
-  if (candidate < anchorDate) {
-    year += 1;
+  for (let yearOffset = 0; yearOffset <= 8; yearOffset += 1) {
+    const year = parsedAnchorDate.year + yearOffset;
     if (day > getDaysInMonth(year, month)) {
-      return null;
+      continue;
     }
-    candidate = toDateKey({ year, month, day });
+    const candidate = toDateKey({ year, month, day });
+    if (candidate >= anchorDate) {
+      return candidate;
+    }
   }
 
-  return candidate;
+  return null;
 };
 
 const resolveFutureDayOfMonth = (
@@ -143,30 +140,20 @@ const resolveFutureDayOfMonth = (
     return null;
   }
 
-  let year = parsedAnchorDate.year;
-  let month = parsedAnchorDate.month;
-  if (day > getDaysInMonth(year, month)) {
-    month += 1;
-    if (month > 12) {
-      month = 1;
-      year += 1;
-    }
-  }
-
-  let candidate = toDateKey({ year, month, day });
-  if (candidate < anchorDate) {
-    month += 1;
-    if (month > 12) {
-      month = 1;
-      year += 1;
-    }
+  for (let monthOffset = 0; monthOffset <= 12; monthOffset += 1) {
+    const totalMonth = parsedAnchorDate.month - 1 + monthOffset;
+    const year = parsedAnchorDate.year + Math.floor(totalMonth / 12);
+    const month = (totalMonth % 12) + 1;
     if (day > getDaysInMonth(year, month)) {
-      return null;
+      continue;
     }
-    candidate = toDateKey({ year, month, day });
+    const candidate = toDateKey({ year, month, day });
+    if (candidate >= anchorDate) {
+      return candidate;
+    }
   }
 
-  return candidate;
+  return null;
 };
 
 export const parseChineseNumber = (value: string): number | null => {
@@ -210,25 +197,29 @@ export const parseChineseNumber = (value: string): number | null => {
 };
 
 // 词面常量（原样迁入；「M月D号」与「M月D日」同义为 R42 修复痕迹）。
-const EXPLICIT_MONTH_DAY_PATTERN = /(?<!\d)(\d{1,2})月(\d{1,2})[日号](?!\d)/u;
-const EXPLICIT_DASH_MONTH_DAY_PATTERN = /(?<!\d)(\d{1,2})-(\d{1,2})(?!\d)/u;
-const EXPLICIT_DAY_OF_MONTH_PATTERN = /(?<!\d)(\d{1,2})号(?!\d)/u;
+const EXPLICIT_FULL_CHINESE_DATE_PATTERN = /(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})[日号](?!\d)/u;
+const EXPLICIT_MONTH_DAY_PATTERN = /(?<!\d)(?<!\d年)(\d{1,2})月(\d{1,2})[日号](?!\d)/u;
+const EXPLICIT_DASH_MONTH_DAY_PATTERN = /(?<!\d)(?<!\d-)(\d{1,2})-(\d{1,2})(?!\d|-\d|\s*(?:章|个|条|点|小时|分钟|天|页|项|次))/u;
+const EXPLICIT_DAY_OF_MONTH_PATTERN = /(?<!\d)(?<!\d月)(\d{1,2})号(?!\d)/u;
 const N_DAYS_LATER_PATTERN = /([0-9一二两三四五六七八九十]+)天后/u;
-const NEXT_NEXT_WEEKDAY_PATTERN = /下下周([一二三四五六日天])/u;
-const NEXT_WEEKDAY_PATTERN = /下周([一二三四五六日天])/u;
+const NEXT_NEXT_WEEKDAY_PATTERN = /下下(?:周|星期|礼拜)([一二三四五六日天])/u;
+const NEXT_WEEKDAY_PATTERN = /下(?:周|星期|礼拜)([一二三四五六日天])/u;
 const NEXT_WEEKEND_PATTERN = /下周末/u;
 const WEEKEND_PATTERN = /(?:这|本)?周末/u;
-const BARE_WEEKDAY_PATTERN = /(?:周|星期)([一二三四五六日天])/u;
+const BARE_WEEKDAY_PATTERN = /(?:周|星期|礼拜)([一二三四五六日天])/u;
 // 节令词（R42）：「元旦」= 下一个 1 月 1 日；「跨年」= 当年 12 月 31 日（词表内联）。
 
 // 包1 新增（G1 补词）：周锚定过去/本周词类——补记场景（「补记上周三的午餐」）与
 // 「这周三」按自然周锚定，与查询侧 resolveQueryDate 的周锚定问法同语义。
 // 顺序固定：长词在前防字面量包含误吞（上上周X 先于 上周X；上上周末 先于 上周末）。
-const LAST_LAST_WEEKDAY_PATTERN = /上上周(?:周)?([一二三四五六日天])/u;
-const LAST_WEEKDAY_PATTERN = /上周(?:周)?([一二三四五六日天])/u;
-const THIS_WEEKDAY_PATTERN = /(?:这|本)周(?:周)?([一二三四五六日天])/u;
+const LAST_LAST_WEEKDAY_PATTERN = /上上(?:周|星期|礼拜)(?:周)?([一二三四五六日天])/u;
+const LAST_WEEKDAY_PATTERN = /上(?:周|星期|礼拜)(?:周)?([一二三四五六日天])/u;
+const THIS_WEEKDAY_PATTERN = /(?:这|本)(?:周|星期|礼拜)(?:周)?([一二三四五六日天])/u;
 const LAST_LAST_WEEKEND_PATTERN = /上上周末/u;
 const LAST_WEEKEND_PATTERN = /上周末/u;
+
+// 「今天」词面单一拥有者（AI-20）：与 taskDateResolution 等消费方共享。
+export const TODAY_FACE_PATTERN = /今天|今日|今晚|今早|今儿个|今儿/u;
 
 const resolveWeekdayAnchor = (
   anchorDate: string,
@@ -281,9 +272,16 @@ interface RelativeDateMatcher {
 
 const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   {
-    pattern: /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/gu,
+    pattern: new RegExp(EXPLICIT_FULL_CHINESE_DATE_PATTERN.source, 'gu'),
     resolve: (match) => {
-      const key = `${match[1]}-${match[2]}-${match[3]}`;
+      const key = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+      return parseDateKey(key) ? key : null;
+    },
+  },
+  {
+    pattern: /(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/gu,
+    resolve: (match) => {
+      const key = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
       return parseDateKey(key) ? key : null;
     },
   },
@@ -367,7 +365,7 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   // 「大前天」必须先于「前天」匹配（字面量包含）。
   { pattern: /大前天/gu, resolve: (_match, anchor) => addDays(anchor, -3) },
   { pattern: /前天/gu, resolve: (_match, anchor) => addDays(anchor, -2) },
-  { pattern: /昨天|昨晚/gu, resolve: (_match, anchor) => addDays(anchor, -1) },
+  { pattern: /昨天|昨晚|昨夜/gu, resolve: (_match, anchor) => addDays(anchor, -1) },
   { pattern: /大后天/gu, resolve: (_match, anchor) => addDays(anchor, 3) },
   { pattern: /后天/gu, resolve: (_match, anchor) => addDays(anchor, 2) },
   // 2.1.34 观察处理②：「今晚/明晚」升格为日期词（今晚→当天、明晚→明天），
@@ -378,10 +376,10 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   // 「今儿/明儿」匹配（字面量包含）。
   { pattern: /明儿个|明早/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
   { pattern: /明儿|明晚/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
-  { pattern: /明天/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
+  { pattern: /明天|明日/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
   { pattern: /今儿个|今早/gu, resolve: (_match, anchor) => anchor },
   { pattern: /今儿|今晚/gu, resolve: (_match, anchor) => anchor },
-  { pattern: /今天/gu, resolve: (_match, anchor) => anchor },
+  { pattern: /今天|今日/gu, resolve: (_match, anchor) => anchor },
   // 包1 新增词类（G1）：上上周末 → 上周末（过去自然周的周六），先于「下周末/周末」。
   {
     pattern: new RegExp(LAST_LAST_WEEKEND_PATTERN.source, 'gu'),
@@ -397,7 +395,9 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   },
   {
     pattern: new RegExp(WEEKEND_PATTERN.source, 'gu'),
-    resolve: (_match, anchor) => resolveUpcomingWeekday(anchor, 6),
+    resolve: (_match, anchor) => (
+      getUtcWeekday(anchor) === 0 ? anchor : resolveUpcomingWeekday(anchor, 6)
+    ),
   },
   {
     pattern: new RegExp(BARE_WEEKDAY_PATTERN.source, 'gu'),
@@ -470,13 +470,12 @@ const OFFSET_WORD_RESOLVERS: Array<{
   { pattern: /大前天/u, resolve: (anchor) => addDays(anchor, -3) },
   { pattern: /前天/u, resolve: (anchor) => addDays(anchor, -2) },
   { pattern: /昨天|昨晚|昨夜/u, resolve: (anchor) => addDays(anchor, -1) },
-  { pattern: /今天/u, resolve: (anchor) => anchor },
+  { pattern: /今天|今日/u, resolve: (anchor) => anchor },
   { pattern: /明天|明日/u, resolve: (anchor) => addDays(anchor, 1) },
   // 2.1.34 观察处理②：今晚/明晚 升格日期词后查询侧偏移直查同步补齐。
   // 2026-11-17 口语化探索轮：明早/今儿/明儿 同步补齐（与 capture 收集器同口径）。
   { pattern: /明儿个|明早/u, resolve: (anchor) => addDays(anchor, 1) },
   { pattern: /明儿|明晚/u, resolve: (anchor) => addDays(anchor, 1) },
-  { pattern: /明天|明日/u, resolve: (anchor) => addDays(anchor, 1) },
   { pattern: /今儿个|今早/u, resolve: (anchor) => anchor },
   { pattern: /今儿|今晚/u, resolve: (anchor) => anchor },
   // 「大后天」必须先于「后天」匹配（字面量包含）。

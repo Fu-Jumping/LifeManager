@@ -219,4 +219,73 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(saved.progressConfig?.total).toBe(25);
     expect(onSaved).toHaveBeenCalledWith(25, saved.id);
   });
+
+  it('rejects whitespace-only title, trims valid title, converts time units sensibly, and guards delete double-click', async () => {
+    const { onDeleted } = renderModal(null);
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('请输入名称', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(saveTask).not.toHaveBeenCalled();
+
+    // 切到时长累计，再从分钟切到小时：600 分钟/步长30 -> 10 小时/步长1
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.focus(kindInput);
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('600');
+    });
+
+    const unitSelect = screen.getByRole('combobox', { name: '单位' });
+    fireEvent.mouseDown(unitSelect);
+    let hourOption: Element | undefined;
+    await waitFor(() => {
+      hourOption = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+        (n) => n.textContent?.trim() === '小时'
+      );
+      expect(hourOption).toBeTruthy();
+    });
+    fireEvent.click(hourOption!);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('10');
+      expect((screen.getByLabelText('单步步长') as HTMLInputElement).value).toBe('1');
+    });
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  剪辑练习  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    expect((saveTask.mock.calls[0][0] as Task).title).toBe('剪辑练习');
+
+    // 编辑态删除防重入
+    let resolveDelete!: () => void;
+    softDeleteTask.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveDelete = () => resolve({ changed: true });
+    }));
+    const { onDeleted: onEditDeleted } = renderModal(projectTask);
+    const delBtn = screen.getAllByRole('button', { name: '删除' }).slice(-1)[0];
+    fireEvent.click(delBtn);
+    fireEvent.click(delBtn);
+    expect(softDeleteTask).toHaveBeenCalledTimes(1);
+    resolveDelete();
+    await waitFor(() => expect(onEditDeleted).toHaveBeenCalledWith('proj-1'));
+  });
+
+  it('rejects endDate earlier than project startDate (TASK-10)', async () => {
+    renderModal({
+      ...projectTask,
+      startDate: '2026-12-01',
+      endDate: '2026-11-20',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('截止日期不能早于开始日期')).toBeInTheDocument();
+    });
+    expect(saveTask).not.toHaveBeenCalled();
+  });
 });

@@ -17,21 +17,17 @@ import {
   parseDateKey,
   resolveFirstDatePhrase,
   TIME_OF_DAY_ANCHOR_PATTERN,
+  TODAY_FACE_PATTERN,
 } from './datePhraseLexicon';
-import { parseDateRangePhrase } from './dateRangePhraseLexicon';
+import { isExplicitDateRangePhrase, parseDateRangePhrase } from './dateRangePhraseLexicon';
 
-// parseChineseNumber 的词法所有权在 datePhraseLexicon（N天后 与改期侧共享）；
+// parseChineseNumber / TODAY_FACE_PATTERN 词法所有权在 datePhraseLexicon；
 // 此处 re-export 维持既有导入路径（aiActionProposalBuilder 等消费方）。
-export { parseChineseNumber } from './datePhraseLexicon';
+export { parseChineseNumber, TODAY_FACE_PATTERN } from './datePhraseLexicon';
 
 // 「今天(是)?周X/星期X/礼拜X」：用户对"今天"是星期几的口头声称（R43）。
 // 不匹配「这周X/下周X/上周X/明天是周X」，只认对当天的直接声称。
 const TODAY_WEEKDAY_CLAIM_PATTERN = /今天(?:\s*是)?\s*(?:周|星期|礼拜)([一二三四五六日天])/u;
-
-// 「今天」词面（任务字段修复 TF46）：更新候选的改期目标落到锚点日时，必须有
-// 该词面在场（用户原文子句或候选自有文本）才允许保留 planDate=今天——
-// 防止「改到下午2点」这类无日期词面的修改指令被兜底逻辑无中生有改日期。
-export const TODAY_FACE_PATTERN = /今天|今日|今晚/u;
 
 // 更新候选解析的收紧选项（F4）：allowTimeOfDayTodayFallback=false 时子句内
 // 只有时段词（无日期词）不得锚定今天——那是 tasks 补记场景（JT11）的语义，
@@ -250,6 +246,23 @@ const resolveTaskCandidatePlanDate = (
   anchorDate: string,
   userText?: string,
 ): AIAssistantTaskCandidate => {
+  const tomorrowDate = addDays(anchorDate, 1);
+  // AI-04：显式起止区间短语（「明天到后天」「下周一到下周三」）必须以原始
+  // anchorDate 解析并直接令 planDate = range.startDate，避免被终点词就近锚定
+  // 造成双重偏移 +1~+2 天。
+  const rangePhrase = !candidate.recurring ? candidate.dateRangePhrase?.trim() : undefined;
+  if (rangePhrase && isExplicitDateRangePhrase(rangePhrase)) {
+    const explicitRange = parseDateRangePhrase(rangePhrase, anchorDate);
+    if (explicitRange) {
+      return {
+        ...candidate,
+        planDate: explicitRange.startDate,
+        isDailyPlan: explicitRange.startDate === tomorrowDate,
+        dateRange: explicitRange,
+      };
+    }
+  }
+
   // 解析优先级（R35）：候选自身文本侧 → 原始用户输入（就近锚定）→ 候选 planDate（ISO 兜底）。
   // 模型自算的具体日期不比原文锚点更可信：用户输入解析成功时覆写候选 ISO。
   // 用户输入侧按候选标题就近锚定（v3 批次1），多意图输入不再串用其它意图的日期词。
@@ -262,16 +275,11 @@ const resolveTaskCandidatePlanDate = (
     return candidate;
   }
 
-  const tomorrowDate = addDays(anchorDate, 1);
-  // 2026-11-11 R2：区间短语必须用候选自身的开始日当锚点重算——「从明天起连续四天」
-  // 的起点是明天而不是今天。归一化阶段只有 activeDate 可用，校准 planDate 后在此校正。
-  const recalibratedRange = candidate.dateRangePhrase && !candidate.recurring
-    ? parseDateRangePhrase(candidate.dateRangePhrase, resolvedDate)
+  // 2026-11-11 R2：纯时长短语（「连续四天」）必须用候选自身的开始日当锚点重算——
+  // 「从明天起连续四天」的起点是明天而不是今天。
+  const recalibratedRange = rangePhrase
+    ? parseDateRangePhrase(rangePhrase, resolvedDate)
     : null;
-  // isDailyPlan 的产品语义是「明日计划」标记（非「每日计划清单」）：候选卡按它
-  // 渲染「明日计划」标签与独立分组（CandidateCards / 2.1.36 跨天任务候选），
-  // TomorrowPlanningModal 建任务同样置 true——因此按开始日=明天确定性派生。
-  // 今日计划分段的任务（planDate=今天）应为 false，属预期行为而非缺陷。
   return {
     ...candidate,
     planDate: resolvedDate,

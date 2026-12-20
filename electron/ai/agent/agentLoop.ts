@@ -140,6 +140,7 @@ interface AgentPendingCheckpointState {
     complexMode?: boolean;
     isProactiveSuggestion?: boolean;
     incognito?: boolean;
+    webSearchEnabled?: boolean;
     activeViewContext?: AgentActiveViewContext;
     nowIso: string;
     route: AgentRouteDecision;
@@ -986,6 +987,7 @@ interface LoopExecutionState {
   allowedTools?: string[];
   isProactiveSuggestion?: boolean;
   incognito?: boolean;
+  webSearchEnabled?: boolean;
   hasPriorHistory: boolean;
   route: AgentRouteDecision;
   emotionLevel: AgentEmotionLevel;
@@ -1771,6 +1773,7 @@ const executeAgentLoopSteps = async (
             ? { isProactiveSuggestion: state.isProactiveSuggestion }
             : {}),
           ...(state.incognito ? { incognito: true } : {}),
+          ...(state.webSearchEnabled !== undefined ? { webSearchEnabled: state.webSearchEnabled } : {}),
           ...(state.activeViewContext ? { activeViewContext: state.activeViewContext } : {}),
           nowIso: state.nowIso,
           route: state.route,
@@ -2226,6 +2229,7 @@ export const runAgentLoop = async (
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: input.isProactiveSuggestion,
           incognito: input.incognito === true,
+          ...(input.webSearchEnabled !== undefined ? { webSearchEnabled: input.webSearchEnabled } : {}),
           hasPriorHistory: historyMessages.length > 0,
           route: fastPathFallbackUsage ? 'agent_loop' : perception.route,
           emotionLevel: perception.emotionLevel,
@@ -2346,7 +2350,12 @@ export const resumeAgentLoop = async (
   const emotionLevel = checkpoint?.inputContext.emotionLevel ?? 'neutral';
   const circadianWindow = checkpoint?.inputContext.circadianWindow ?? fallbackCircadian;
 
-  if (existingRun.status === 'expired' || (existingRun.status === 'awaiting_approval' && existingRun.expiresAt <= nowIso)) {
+  const expiresAtMs = Date.parse(existingRun.expiresAt);
+  const nowMs = Date.parse(nowIso);
+  const isRunExpired = Number.isFinite(expiresAtMs) && Number.isFinite(nowMs)
+    ? expiresAtMs <= nowMs
+    : existingRun.expiresAt <= nowIso;
+  if (existingRun.status === 'expired' || (existingRun.status === 'awaiting_approval' && isRunExpired)) {
     return buildErrorRunResult({
       runId,
       sessionId,
@@ -2886,6 +2895,13 @@ export const resumeAgentLoop = async (
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
           incognito: checkpoint.inputContext.incognito === true,
+          ...(filterOutWebSearch
+            ? { webSearchEnabled: false }
+            : input.webSearchEnabled !== undefined
+              ? { webSearchEnabled: input.webSearchEnabled }
+              : checkpoint.inputContext.webSearchEnabled !== undefined
+                ? { webSearchEnabled: checkpoint.inputContext.webSearchEnabled }
+                : {}),
           hasPriorHistory: true,
           route,
           emotionLevel,
@@ -2957,9 +2973,14 @@ export const rejectPendingAgentRun = async (
     };
   }
 
+  const expiresAtMs = Date.parse(existing.expiresAt);
+  const nowMs = Date.parse(nowIso);
+  const isRunExpired = Number.isFinite(expiresAtMs) && Number.isFinite(nowMs)
+    ? expiresAtMs <= nowMs
+    : existing.expiresAt <= nowIso;
   if (
     existing.status === 'expired'
-    || (existing.status === 'awaiting_approval' && existing.expiresAt <= nowIso)
+    || (existing.status === 'awaiting_approval' && isRunExpired)
   ) {
     return {
       ok: false,

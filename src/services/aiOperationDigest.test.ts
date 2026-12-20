@@ -67,8 +67,9 @@ describe('ai operation digest', () => {
     const digest = buildAIOperationDigest(
       {
         aiActionExecutions: [
-          createExecution({ id: 'execution-prev', executedAt: '2026-03-08T23:00:00.000Z' }),
-          createExecution({ id: 'execution-next', executedAt: '2026-03-16T00:30:00.000Z' }),
+          // 使用本地明确属于周日（2026-03-08 12:00）与下周一（2026-03-16 12:00）的时间戳。
+          createExecution({ id: 'execution-prev', executedAt: new Date(2026, 2, 8, 12, 0, 0).toISOString() }),
+          createExecution({ id: 'execution-next', executedAt: new Date(2026, 2, 16, 12, 0, 0).toISOString() }),
           createExecution({ id: 'execution-cleared', clearedAt: '2026-03-11T00:00:00.000Z' }),
         ],
       },
@@ -77,6 +78,36 @@ describe('ai operation digest', () => {
 
     expect(digest.items).toEqual([]);
     expect(digest.summary).toBe('本周 AI 没有执行过任何操作');
+  });
+
+  it('CAL-04: assigns executions by local date and optional dayStartHour instead of UTC prefix slice', () => {
+    const mondayMorning = new Date(2026, 2, 9, 7, 30, 0).toISOString();
+    const nextMondayEarly = new Date(2026, 2, 16, 1, 30, 0).toISOString();
+
+    const digestDefault = buildAIOperationDigest(
+      {
+        aiActionExecutions: [
+          createExecution({ id: 'mon-morning', executedAt: mondayMorning }),
+          createExecution({ id: 'next-mon-early', executedAt: nextMondayEarly }),
+        ],
+      },
+      { weekStart: WEEK_START, weekEnd: WEEK_END },
+    );
+    expect(digestDefault.items.map((item) => item.executedAt)).toEqual([mondayMorning]);
+
+    const digestWithDayStart = buildAIOperationDigest(
+      {
+        aiActionExecutions: [
+          createExecution({ id: 'mon-morning', executedAt: mondayMorning }),
+          createExecution({ id: 'next-mon-early', executedAt: nextMondayEarly }),
+        ],
+      },
+      { weekStart: WEEK_START, weekEnd: WEEK_END, dayStartHour: 4 },
+    );
+    expect(digestWithDayStart.items.map((item) => item.executedAt)).toEqual([
+      mondayMorning,
+      nextMondayEarly,
+    ]);
   });
 
   it('falls back to the raw command name when the registry has no label', () => {

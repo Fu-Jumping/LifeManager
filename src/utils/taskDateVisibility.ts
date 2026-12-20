@@ -5,25 +5,20 @@ import { isProjectTask } from '../services/projectRules';
 export function isRegularTaskVisibleOnDate(task: Task, targetDate: string): boolean {
   if (task.deletedAt || isProjectTask(task)) return false;
 
-  if (task.dateMode === 'range' && task.startDate && task.endDate) {
+  if (
+    (task.dateMode === 'range' && task.startDate && task.endDate)
+    || (task.startDate && task.endDate && task.startDate !== task.endDate)
+  ) {
+    const [rangeStart, rangeEnd] = task.startDate <= task.endDate
+      ? [task.startDate, task.endDate]
+      : [task.endDate, task.startDate];
+    const target = dayjs(targetDate);
     return (
-      dayjs(targetDate).isSame(task.startDate, 'day') ||
-      dayjs(targetDate).isSame(task.endDate, 'day') ||
-      (dayjs(targetDate).isAfter(task.startDate) && dayjs(targetDate).isBefore(task.endDate))
+      target.isSame(rangeStart, 'day')
+      || target.isSame(rangeEnd, 'day')
+      || (target.isAfter(rangeStart, 'day') && target.isBefore(rangeEnd, 'day'))
     );
   }
 
-  if (task.startDate && task.endDate && task.startDate !== task.endDate) {
-    return (
-      dayjs(targetDate).isSame(task.startDate, 'day') ||
-      dayjs(targetDate).isSame(task.endDate, 'day') ||
-      (dayjs(targetDate).isAfter(task.startDate) && dayjs(targetDate).isBefore(task.endDate))
-    );
-  }
-
-  if (task.startDate) {
-    return task.startDate === targetDate;
-  }
-
-  return task.planDate === targetDate;
+  return (task.planDate || task.startDate) === targetDate;
 }

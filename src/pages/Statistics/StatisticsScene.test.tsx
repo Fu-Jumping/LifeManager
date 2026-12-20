@@ -452,6 +452,160 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     const lastStart = Number.parseFloat(matches[matches.length - 1][1]);
     expect(lastStart).toBeLessThan(100);
   });
+
+  it('uses --stat-pie-1..6 tokens, active tab specificity, box-sizing, and visibility:hidden on RangePicker host', () => {
+    expect(statisticsSource).toContain("import '../../styles/paper-prototype-shared.css'");
+    expect(statisticsSource).toContain('var(--stat-pie-1)');
+    expect(statCss).toContain('--stat-pie-1:');
+    expect(statCss).toContain('--stat-pie-6:');
+    expect(statCss).toContain('[data-color-mode="dark"] .stat-shell');
+    expect(statCss).toContain('.stat-shell .tm-tablist .tm-tab:not([aria-pressed="true"])');
+    expect(statCss).toContain('box-sizing: border-box');
+    expect(statCss).toContain('visibility: hidden');
+    expect(document.querySelector('.stat-range-picker-host')).toBeNull();
+
+    renderScene();
+    expect(document.querySelector('.stat-range-picker-host')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('matches prototype card ordering for habits/tasks, caps habit matrix legend to 6 天前, and uses dense bar styling', () => {
+    const db = createDb();
+    const todayStr = today.format('YYYY-MM-DD');
+    db.habits = [
+      { id: 'h1', title: '早起', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '' },
+    ];
+    db.habitRecords = [
+      { id: 'hr1', habitId: 'h1', date: todayStr, value: 1, completed: true, createdAt: '', updatedAt: '' },
+    ];
+    db.tasks.push({
+      id: 't1',
+      title: '测试任务',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'standard',
+      startDate: todayStr,
+      quadrant: 'q1',
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    // 非宽趋势（本周）下习惯卡顺：排行 -> 打卡矩阵（非 wide）-> 连续记录 -> 柱状趋势
+    const { rerender } = renderScene({ data: db, rangeType: 'week', dateRange: [today.startOf('week'), today.endOf('week')] });
+    fireEvent.click(screen.getByRole('button', { name: /习惯坚持/ }));
+    const weekHabitSections = Array.from(document.querySelectorAll('.stat-chart-section'));
+    expect(weekHabitSections[0]).toHaveTextContent('习惯完成率');
+    expect(weekHabitSections[1]).toHaveTextContent('最近 7 天打卡矩阵');
+    expect(weekHabitSections[1]).not.toHaveClass('is-wide');
+    expect(weekHabitSections[1]).toHaveTextContent('6 天前');
+    expect(weekHabitSections[3]).toHaveTextContent('本周习惯完成率');
+
+    // 宽趋势（本年）下习惯卡顺：柱状趋势（wide）-> 排行 -> 连续记录 -> 打卡矩阵（wide）
+    rerender(
+      <StatisticsScene
+        data={db}
+        rangeType="year"
+        dateRange={[today.startOf('year'), today.endOf('year')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+      />,
+    );
+    const yearHabitSections = Array.from(document.querySelectorAll('.stat-chart-section'));
+    expect(yearHabitSections[0]).toHaveClass('is-wide');
+    expect(yearHabitSections[0]).toHaveTextContent('本年习惯完成率');
+    expect(yearHabitSections[3]).toHaveClass('is-wide');
+    expect(yearHabitSections[3]).toHaveTextContent('最近 7 天打卡矩阵');
+    expect(document.querySelector('.stat-bars--dense')).toBeInTheDocument();
+
+    // 宽趋势（本年）下任务卡顺：趋势（wide）-> 四象限 -> 类型占比 -> 逾期与临期（wide）
+    fireEvent.click(screen.getByRole('button', { name: /任务完成/ }));
+    const yearTaskSections = Array.from(document.querySelectorAll('.stat-chart-section'));
+    expect(yearTaskSections[0]).toHaveClass('is-wide');
+    expect(yearTaskSections[1]).toHaveTextContent('四象限分布');
+    expect(yearTaskSections[2]).toHaveTextContent('任务类型占比');
+    expect(yearTaskSections[3]).toHaveClass('is-wide');
+    expect(yearTaskSections[3]).toHaveTextContent('逾期与临期任务');
+  });
+
+  it('upgrades HeatmapLongSection with interactive buttons, aria-pressed, readout, legend, and tooltip', () => {
+    renderScene();
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
+
+    const longGrid = screen.getByTestId('stat-heatmap-grid--long');
+    const longCells = longGrid.querySelectorAll('button.stat-heat-cell-long');
+    expect(longCells).toHaveLength(184);
+    expect(longCells[183]).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('stat-heat-readout')).toHaveTextContent('当日推进 +8 次');
+    expect(screen.getByTestId('stat-heat-footer')).toBeInTheDocument();
+
+    fireEvent.click(longCells[182]);
+    expect(longCells[182]).toHaveAttribute('aria-pressed', 'true');
+    expect(longCells[183]).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('stat-heat-readout')).toHaveTextContent('当日推进 +2 次');
+
+    fireEvent.focus(longCells[182]);
+    expect(screen.getByTestId('stat-tooltip')).toHaveClass('is-visible');
+  });
+
+  it('formats zero bars as 0px/0%, omits 次 on — night awakenings, unifies water denominator, and preserves tooltip fade-out coordinates', () => {
+    const db = createDb();
+    const todayStr = today.format('YYYY-MM-DD');
+    db.sleepRecords = [
+      { id: 's1', date: todayStr, bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+    ];
+    db.waterRecords = [
+      { id: 'w1', date: todayStr, amount: 2200, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+    ];
+
+    renderScene({ data: db, rangeType: 'week', dateRange: [today.startOf('week'), today.endOf('week')] });
+
+    // 统一喝水达标分母为 recordedDays (1 / 1 天)
+    expect(screen.getByTestId('stat-rail-highlights')).toHaveTextContent('1 / 1 天');
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('达标 1 / 1 天');
+
+    // 0 分钟柱子高度为 0px（.is-zero），且离开后 tooltip 保留坐标淡出
+    const zeroBarFill = document.querySelector('.stat-bar-fill.is-zero') as HTMLElement | null;
+    expect(zeroBarFill).not.toBeNull();
+    expect(zeroBarFill?.style.blockSize).toBe('0px');
+
+    const firstBar = document.querySelector('.stat-bar-col') as HTMLElement;
+    (firstBar as HTMLElement).getBoundingClientRect = () => ({
+      x: 200, y: 200, top: 200, bottom: 240, left: 200, right: 220, width: 20, height: 40, toJSON: () => ({}),
+    });
+    fireEvent.mouseEnter(firstBar);
+    const tooltip = screen.getByTestId('stat-tooltip');
+    const visibleLeft = tooltip.style.left;
+    const visibleTop = tooltip.style.top;
+    fireEvent.mouseLeave(firstBar);
+    expect(tooltip).not.toHaveClass('is-visible');
+    expect(tooltip.style.left).toBe(visibleLeft);
+    expect(tooltip.style.top).toBe(visibleTop);
+
+    // 专注 24 小时分布 0 分钟槽位高度为 0%
+    fireEvent.click(screen.getByRole('button', { name: /专注投入/ }));
+    const hourBars = Array.from(document.querySelectorAll('.stat-hour-bar > span')) as HTMLElement[];
+    expect(hourBars.some((bar) => bar.style.height === '0%')).toBe(true);
+
+    // 睡眠平均夜醒为 null 时渲染 — 而不带「次」
+    fireEvent.click(screen.getByRole('button', { name: /睡眠记录/ }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('平均夜醒—暂无夜醒记录');
+    expect(screen.getByTestId('stat-kpi-strip')).not.toHaveTextContent('—次');
+
+    // 饮食维度与总览同口径：达标 1 / 1 天
+    fireEvent.click(screen.getByRole('button', { name: /饮食与饮水/ }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('达标 1 / 1 天');
+  });
+
+  it('STAT-10: invokes onRangeTypeChange even when clicking the already active preset tab', () => {
+    const onRangeTypeChange = vi.fn();
+    renderScene({ rangeType: 'today', dateRange: [today.startOf('day'), today.endOf('day')], onRangeTypeChange });
+
+    fireEvent.click(screen.getByRole('button', { name: '今日' }));
+    expect(onRangeTypeChange).toHaveBeenCalledWith('today');
+  });
 });
 
 function getCssBlock(cssText: string, selectorPattern: RegExp) {

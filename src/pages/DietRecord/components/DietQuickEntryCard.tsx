@@ -7,7 +7,6 @@ import {
   Popover,
   Select,
   TimePicker,
-  theme,
 } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -16,6 +15,9 @@ import {
   saveDietRecord,
 } from '../../../commands/wellness';
 import {
+  DEFAULT_MEAL_TIMES,
+  DIET_ICON_LABEL_MAP,
+  DIET_IMAGE_FALLBACK_URL,
   MEAL_LABELS,
   TAG_LABELS,
 } from '../../../constants/diet';
@@ -28,6 +30,7 @@ import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
+import { isLogicalToday } from '../../../utils/logicalDate';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
 import { FavoritePopoverContent } from './DietFavoriteViews';
@@ -54,22 +57,6 @@ const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
   label,
 }));
-
-const DEFAULT_MEAL_TIME_MAP: Partial<Record<MealType, string>> = {
-  breakfast: '08:00',
-  lunch: '12:00',
-  dinner: '17:00',
-};
-
-const DIET_IMAGE_FALLBACK_URL =
-  'data:image/svg+xml;utf8,'
-  + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">'
-    + '<rect width="128" height="128" rx="8" fill="#f3ede2"/>'
-    + '<path d="M28 92l24-26 18 18 14-14 20 22H28z" fill="#d5cbb8"/>'
-    + '<circle cx="46" cy="46" r="9" fill="#d5cbb8"/>'
-    + '</svg>',
-  );
 
 const resolveTimeValue = (value?: string) => {
   if (!value) {
@@ -99,7 +86,7 @@ const TypeChipsField: React.FC<{
   onChange?: (value: MealType) => void;
   onPick?: (value: MealType) => void;
 }> = ({ value, onChange, onPick }) => (
-  <div className="chip-set" data-testid="diet-type-chips">
+  <div className="chip-set" role="group" aria-label="餐次" data-testid="diet-type-chips">
     {MEAL_TYPE_ORDER.map((mealType) => {
       const active = value === mealType;
       return (
@@ -126,7 +113,7 @@ const FeelingChipsField: React.FC<{
   value?: DietFeeling;
   onChange?: (value: DietFeeling | undefined) => void;
 }> = ({ value, onChange }) => (
-  <div className="chip-set" data-testid="diet-quick-entry-feeling-switch">
+  <div className="chip-set" role="group" aria-label="餐后感受" data-testid="diet-quick-entry-feeling-switch">
     {FEELING_OPTIONS.map((option) => {
       const active = value === option.value;
       return (
@@ -159,14 +146,20 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const { showToast } = useHealthToast();
-  const { token } = theme.useToken();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const savingRecordRef = useRef(false);
   const savingFavoriteRef = useRef(false);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const skipNextFavoriteHydrateIdRef = useRef<string | null>(null);
+  const hasUserChangedTimeRef = useRef(false);
+  const hasUserChangedTypeRef = useRef(false);
+  const hasPrefilledSlotRef = useRef(false);
+  const wasEditingRef = useRef(false);
+  const latestMealTypesRef = useRef<Map<string, MealType>>(new Map());
   const [imagePath, setImagePath] = useState<string | undefined>(undefined);
   const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
   const [iconPickerExpanded, setIconPickerExpanded] = useState(false);
+  const [prefillActive, setPrefillActive] = useState(false);
   const [savingRecord, setSavingRecord] = useState(false);
   const [savingFavorite, setSavingFavorite] = useState(false);
   const [favPopoverOpen, setFavPopoverOpen] = useState(false);
@@ -200,6 +193,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     quickLogDate: date,
     onApplyFavorite: (favorite) => {
       setFavPopoverOpen(false);
+      if (editingRecord) {
+        hasUserChangedTimeRef.current = false;
+        hasUserChangedTypeRef.current = false;
+        hasPrefilledSlotRef.current = false;
+      }
       onCancelEdit?.();
       if (onApplyFavorite) {
         onApplyFavorite(favorite);
@@ -209,7 +207,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       form.setFieldsValue({
         name: favorite.name,
         tags: favorite.tags,
-        feeling: favorite.feeling ?? 'perfect',
+        feeling: favorite.feeling,
         cost: undefined,
       });
       setSelectedIcons(favorite.icons ?? []);
@@ -219,6 +217,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     },
     showToast,
   });
+  latestMealTypesRef.current = favoritesApi.latestMealTypes;
 
   useEffect(() => {
     const handleDbUpdate = (event: Event) => {
@@ -253,12 +252,23 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   }, [favoritesApi.favorites]);
 
   const nameValue = Form.useWatch('name', form) ?? '';
-  const isComposerOpen = Boolean(String(nameValue).trim()) || Boolean(editingRecord) || Boolean(effectiveActiveFavorite);
+  const isComposerOpen =
+    Boolean(String(nameValue).trim())
+    || Boolean(editingRecord)
+    || Boolean(effectiveActiveFavorite)
+    || prefillActive
+    || iconPickerExpanded
+    || Boolean(imagePath)
+    || selectedIcons.length > 0;
 
   const applyCreateDefaults = () => {
+    hasUserChangedTimeRef.current = false;
+    hasUserChangedTypeRef.current = false;
+    hasPrefilledSlotRef.current = false;
+    const now = dayjs();
     form.setFieldsValue({
-      time: dayjs(),
-      type: inferMealTypeByHour(dayjs().hour()),
+      time: now,
+      type: inferMealTypeByHour(now.hour()),
       name: '',
       tags: [],
       feeling: 'perfect' as DietFeeling,
@@ -266,17 +276,25 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     });
     setImagePath(undefined);
     setSelectedIcons([]);
+    setIconPickerExpanded(false);
+    setPrefillActive(false);
   };
 
   useEffect(() => {
     if (editingRecord) {
+      wasEditingRef.current = true;
+      hasUserChangedTimeRef.current = true;
+      hasUserChangedTypeRef.current = true;
+      hasPrefilledSlotRef.current = false;
+      skipNextFavoriteHydrateIdRef.current = null;
+      setPrefillActive(false);
       setInternalActiveFavorite(null);
       form.setFieldsValue({
         time: resolveTimeValue(editingRecord.time),
         type: editingRecord.type,
         name: editingRecord.name,
         tags: editingRecord.tags,
-        feeling: editingRecord.feeling ?? 'perfect',
+        feeling: editingRecord.feeling,
         cost: editingRecord.cost,
       });
       setSelectedIcons(
@@ -289,65 +307,87 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     }
 
     if (effectiveActiveFavorite) {
+      if (wasEditingRef.current) {
+        wasEditingRef.current = false;
+        hasUserChangedTimeRef.current = false;
+        hasUserChangedTypeRef.current = false;
+        hasPrefilledSlotRef.current = false;
+      }
+      if (skipNextFavoriteHydrateIdRef.current === effectiveActiveFavorite.id) {
+        skipNextFavoriteHydrateIdRef.current = null;
+        return;
+      }
+      const keepTime = hasPrefilledSlotRef.current || hasUserChangedTimeRef.current;
+      const keepType = hasPrefilledSlotRef.current || hasUserChangedTypeRef.current;
+      const currentTime = form.getFieldValue('time');
+      const currentType = form.getFieldValue('type');
+      const latestType = latestMealTypesRef.current.get(effectiveActiveFavorite.name);
+      const fallbackType = latestType ?? inferMealTypeByHour(dayjs().hour());
+      if (!keepType && latestType) {
+        hasUserChangedTypeRef.current = true;
+      }
       form.setFieldsValue({
-        time: resolveTimeValue(),
-        type: form.getFieldValue('type') ?? 'dinner',
+        time: keepTime && currentTime ? currentTime : resolveTimeValue(),
+        type: keepType && currentType ? currentType : fallbackType,
         name: effectiveActiveFavorite.name,
         tags: effectiveActiveFavorite.tags,
-        feeling: effectiveActiveFavorite.feeling ?? 'perfect',
+        feeling: effectiveActiveFavorite.feeling,
         cost: undefined,
       });
       setSelectedIcons(effectiveActiveFavorite.icons ?? []);
       setImagePath(undefined);
+      inputRef.current?.focus();
       return;
     }
 
+    wasEditingRef.current = false;
     applyCreateDefaults();
   }, [date, editingRecord, effectiveActiveFavorite, form]);
 
   // 骨架行点击：预填缺失餐次与默认时间并聚焦（原型 JS 32413-32425）。
   useEffect(() => {
     if (!prefilledSlot) return;
+    hasPrefilledSlotRef.current = true;
+    hasUserChangedTypeRef.current = true;
+    hasUserChangedTimeRef.current = true;
     form.setFieldsValue({
       type: prefilledSlot.mealType,
       time: resolveTimeValue(prefilledSlot.time),
     });
+    setPrefillActive(true);
     setIconPickerExpanded(false);
     inputRef.current?.focus();
   }, [prefilledSlot?.nonce]);
 
   const selectedIconPreview = useMemo(() => (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+    <div className="composer-selected-icons">
       {selectedIcons.length > 0 ? (
         selectedIcons.map((iconName, index) => {
           const IconComponent = ICON_MAP[iconName];
           if (!IconComponent) {
             return null;
           }
+          const iconLabel = DIET_ICON_LABEL_MAP[iconName] ?? iconName;
 
           return (
-            <div
+            <button
               key={`${iconName}-${index}`}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                background: token.colorBgContainer,
-                boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`,
-              }}
+              type="button"
+              className="composer-selected-icon"
+              aria-label={`移除食物图标 ${iconLabel}`}
+              title={`点击移除 ${iconLabel}`}
+              onClick={() => handleToggleIcon(iconName)}
             >
-              <IconComponent size={16} color={token.colorPrimary} />
-            </div>
+              <IconComponent size={16} color="currentColor" />
+              <span className="composer-selected-icon__remove" aria-hidden="true">×</span>
+            </button>
           );
         })
       ) : (
         <span className="composer-icon-empty">暂未选择可视化食物</span>
       )}
     </div>
-  ), [selectedIcons, token.colorBgContainer, token.colorBorderSecondary, token.colorPrimary]);
+  ), [selectedIcons]);
 
   const handleToggleIcon = (iconId: string) => {
     setSelectedIcons((previous) => {
@@ -394,6 +434,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   };
 
   const resetCreateFlow = () => {
+    skipNextFavoriteHydrateIdRef.current = null;
     setInternalActiveFavorite(null);
     applyCreateDefaults();
     onCancelEdit?.();
@@ -401,30 +442,51 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   };
 
   const handleMealTypeChange = (mealType: MealType) => {
-    const defaultTime = DEFAULT_MEAL_TIME_MAP[mealType];
+    hasUserChangedTypeRef.current = true;
+    if (editingRecord) {
+      return;
+    }
+    const defaultTime = DEFAULT_MEAL_TIMES[mealType];
     if (defaultTime) {
       form.setFieldValue('time', dayjs(defaultTime, 'HH:mm'));
+      hasUserChangedTimeRef.current = true;
     }
   };
 
   const handleSubmit = async (values: {
-    time: dayjs.Dayjs;
-    type: MealType;
-    name: string;
+    time?: dayjs.Dayjs;
+    type?: MealType;
+    name?: string;
     tags?: FoodSource[];
     feeling?: DietFeeling;
-    cost?: number;
+    cost?: number | null;
   }) => {
     if (savingRecordRef.current) {
       return;
     }
 
-    const trimmedName = values.name.trim();
+    const trimmedName = String(values.name ?? '').trim();
     if (!trimmedName) {
       message.warning('请输入这顿饭的名称');
       inputRef.current?.focus();
       return;
     }
+
+    const now = dayjs();
+    const isToday = isLogicalToday(date, favoritesApi.dayStartHour, now);
+    const useLiveClock = !editingRecord && isToday && !hasPrefilledSlotRef.current && !hasUserChangedTimeRef.current;
+    const useLiveType = !editingRecord && isToday && !hasPrefilledSlotRef.current && !hasUserChangedTypeRef.current;
+    const timeText = useLiveClock
+      ? now.format('HH:mm')
+      : (values.time && typeof values.time.format === 'function'
+        ? values.time.format('HH:mm')
+        : now.format('HH:mm'));
+    const mealType = useLiveType
+      ? inferMealTypeByHour(now.hour())
+      : (values.type ?? inferMealTypeByHour(now.hour()));
+    const normalizedCost = typeof values.cost === 'number' && Number.isFinite(values.cost)
+      ? values.cost
+      : undefined;
 
     savingRecordRef.current = true;
     setSavingRecord(true);
@@ -433,22 +495,25 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const record: DietRecord = {
         id: editingRecord?.id ?? uuidv4(),
         date: editingRecord?.date ?? date,
-        time: values.time.format('HH:mm'),
-        type: values.type,
+        time: timeText,
+        type: mealType,
         name: trimmedName,
         image: imagePath,
         icons: selectedIcons,
         icon: selectedIcons[0],
         tags: values.tags ?? [],
         feeling: values.feeling,
-        cost: values.cost,
+        cost: normalizedCost,
         createdAt: editingRecord?.createdAt ?? nowIso,
         updatedAt: nowIso,
         deletedAt: null,
       };
 
       const result = await saveDietRecord(record);
-      showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[values.type] || values.type} · ${record.time}`);
+      if (imagePath && imagePath.startsWith('blob:') && activeBlobUrlRef.current === imagePath) {
+        activeBlobUrlRef.current = null;
+      }
+      showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[mealType] || mealType} · ${record.time}`);
       resetCreateFlow();
       onSaved?.(result.record);
     } catch (error) {
@@ -507,6 +572,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
       const result = await saveDietFavorite(favorite);
       message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
+      skipNextFavoriteHydrateIdRef.current = result.record.id;
       if (!onFavoriteSaved) {
         setInternalActiveFavorite(result.record);
       }
@@ -536,7 +602,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           <span className="composer-emoji" aria-hidden="true">
             <FigmaIcon name="utensils" size={18} className="i" aria-hidden={true} />
           </span>
-          <Form.Item name="name" style={{ flex: '1 1 auto', minWidth: 0, marginBottom: 0 }}>
+          <Form.Item name="name" className="composer-name-field">
             <DSInput
               ref={inputRef}
               className="composer-input diet-quick-entry-name-input"
@@ -559,7 +625,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
           <Popover
             open={favPopoverOpen}
-            onOpenChange={setFavPopoverOpen}
+            onOpenChange={(open) => {
+              setFavPopoverOpen(open);
+              if (!open) {
+                favoritesApi.cancelRename();
+              }
+            }}
             trigger="click"
             placement="bottomRight"
             rootClassName={paperFloatingPanelClassNames.dropdown}
@@ -595,7 +666,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           </DSButton>
         </div>
 
-        <div className="composer-detail" id="diet-composer-detail">
+        <div className="composer-detail" id="diet-composer-detail" aria-hidden={!isComposerOpen}>
           <div className="composer-detail__inner">
             <div className="chip-field">
               <span className="chip-field__label">餐次</span>
@@ -613,6 +684,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   classNames={timePickerClassNames}
                   aria-label="用餐时间"
                   allowClear={false}
+                  onChange={() => {
+                    hasUserChangedTimeRef.current = true;
+                  }}
                 />
               </Form.Item>
             </div>
@@ -708,6 +782,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 mode="outlined"
                 intent="solid"
                 className="composer-block-btn"
+                aria-expanded={iconPickerExpanded}
                 onClick={() => setIconPickerExpanded((previous) => !previous)}
                 data-testid="diet-icon-picker-toggle"
               >
@@ -735,9 +810,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                               key={icon.id}
                               type="button"
                               className={`composer-icon-tile${selected ? ' is-on' : ''}`}
+                              aria-pressed={selected}
                               onClick={() => handleToggleIcon(icon.id)}
                             >
-                              <IconComponent size={20} color={selected ? token.colorPrimary : token.colorText} />
+                              <IconComponent size={20} color="currentColor" />
                               <span>{icon.label}</span>
                             </button>
                           );
@@ -754,19 +830,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 <span>照片</span>
               </div>
               {imagePath ? (
-                <div
-                  style={{
-                    position: 'relative',
-                    borderRadius: 8,
-                    overflow: 'hidden',
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    maxWidth: 260,
-                  }}
-                >
+                <div className="composer-photo-preview">
                   <Image
                     src={authorizedImageUrl || undefined}
                     fallback={DIET_IMAGE_FALLBACK_URL}
-                    alt="diet-entry"
+                    alt="餐食照片预览"
                     style={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }}
                   />
                   <DSButton

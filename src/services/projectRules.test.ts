@@ -6,6 +6,7 @@ import {
   getProjectKind,
   getProjectStatus,
   isProjectTask,
+  resolveProjectStartDate,
   shouldShowProjectInDailySummary,
   shouldShowProjectInMonthExport,
   shouldShowProjectInStats,
@@ -287,5 +288,39 @@ describe('projectRules', () => {
     expect(reopenedResult.task.status).toBe('todo');
     expect(reopenedResult.task.projectMeta?.status).toBe('in_progress');
     expect(reopenedResult.task.projectMeta?.completionSource).toBeUndefined();
+  });
+
+  it('keeps manual completion in early morning under dayStartHour and clamps future continuous effective range', () => {
+    const earlyMorningIso = new Date(2026, 4, 11, 1, 0, 0).toISOString();
+    const manualCompleted = applyManualProjectStatus(
+      makeProjectTask({
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 3 },
+      }),
+      'completed',
+      '2026-05-10',
+    );
+    const taskAtNight = { ...manualCompleted, updatedAt: earlyMorningIso };
+
+    expect(getProjectStatus(taskAtNight, '2026-05-10', 4)).toBe('completed');
+    expect(syncProjectTask(taskAtNight, '2026-05-10', 4).reopened).toBe(false);
+
+    const futureContinuous = makeProjectTask({
+      startDate: '2026-06-01',
+      endDate: undefined,
+    });
+    expect(getProjectEffectiveRange(futureContinuous, '2026-05-10')).toEqual({
+      startDate: '2026-06-01',
+      endDate: '2026-06-01',
+    });
+
+    const planDateOnly = makeProjectTask({ startDate: undefined, planDate: '2026-05-08' });
+    expect(resolveProjectStartDate(planDateOnly, 4)).toBe('2026-05-08');
+    const createdOnly = makeProjectTask({
+      startDate: undefined,
+      planDate: undefined,
+      createdAt: earlyMorningIso,
+    });
+    expect(resolveProjectStartDate(createdOnly, 4)).toBe('2026-05-10');
   });
 });

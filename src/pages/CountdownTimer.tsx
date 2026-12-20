@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
 import dayjs from 'dayjs';
 import type { AppSettings, Countdown, DBData } from '../types';
@@ -31,7 +31,6 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingCountdown, setEditingCountdown] = useState<Countdown | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [tick, setTick] = useState(0);
 
   const fetchCountdowns = async () => {
     const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
@@ -53,13 +52,6 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
-
-  useEffect(() => {
-    if (!active) return undefined;
-    setTick((prev) => prev + 1);
-    const timer = window.setInterval(() => setTick((prev) => prev + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
 
   // 顶栏「新建重要日子」请求（决策 P-5：弹窗沿用应用统一外壳）。
   useEffect(() => {
@@ -91,7 +83,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       : countdowns.filter((item) => item.category === selectedCategory)
   ), [countdowns, selectedCategory]);
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = useCallback(async (id: string) => {
     try {
       const result = await deleteCountdown(id);
       if (!result.changed) return;
@@ -101,12 +93,17 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       console.error('Delete countdown failed:', error);
       message.error('删除失败');
     }
-  };
+  }, [message, showPcToast]);
 
-  const handleSave = async (input: CountdownSaveInput) => {
+  const handleSave = useCallback(async (input: CountdownSaveInput) => {
     try {
       const result = await saveCountdown(input);
       setCountdowns(sortCountdowns(result.countdowns));
+      if (result.created) {
+        setSelectedCategory((prev) => (
+          prev !== 'All' && result.countdown.category !== prev ? 'All' : prev
+        ));
+      }
       setIsModalVisible(false);
       setEditingCountdown(null);
       showPcToast(result.created ? '已添加重要日子' : '已更新重要日子');
@@ -114,7 +111,22 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       console.error('Save countdown failed:', error);
       message.error('保存失败');
     }
-  };
+  }, [message, showPcToast]);
+
+  const handleAdd = useCallback(() => {
+    setEditingCountdown(null);
+    setIsModalVisible(true);
+  }, []);
+
+  const handleEdit = useCallback((item: Countdown) => {
+    setEditingCountdown(item);
+    setIsModalVisible(true);
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    setIsModalVisible(false);
+    setEditingCountdown(null);
+  }, []);
 
   return (
     <div className={`countdown-timer-page${embedded ? ' countdown-timer-page--embedded' : ''}`} data-testid="countdown-timer-page" data-active={active}>
@@ -124,17 +136,17 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
         settings={settings}
         selectedCategory={selectedCategory}
         onCategoryChange={setSelectedCategory}
-        onAdd={() => { setEditingCountdown(null); setIsModalVisible(true); }}
-        onEdit={(item) => { setEditingCountdown(item); setIsModalVisible(true); }}
+        onAdd={handleAdd}
+        onEdit={handleEdit}
         onDelete={handleDelete}
-        tick={tick}
+        active={active}
         railNode={railNode}
         railVisible={railVisible}
       />
       <CountdownFormModal
         open={isModalVisible}
         countdown={editingCountdown}
-        onClose={() => { setIsModalVisible(false); setEditingCountdown(null); }}
+        onClose={handleCloseModal}
         onSave={handleSave}
       />
     </div>

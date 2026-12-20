@@ -15,12 +15,15 @@ export const buildHomeCardColumns = (
   columns: 1 | 2 | 3,
 ): HomeCardKey[][] => {
   if (columns >= 3) {
-    return HOME_CARD_COLUMN_GROUPS_THREE.map((column) =>
-      column.filter((key) => keys.includes(key)),
-    );
+    return HOME_CARD_COLUMN_GROUPS_THREE
+      .map((column) => column.filter((key) => keys.includes(key)))
+      .filter((column) => column.length > 0);
   }
   if (columns === 2) {
-    return [keys.slice(0, 3), keys.slice(3, 6)];
+    const splitIndex = Math.ceil(keys.length / 2);
+    return [keys.slice(0, splitIndex), keys.slice(splitIndex)].filter(
+      (column) => column.length > 0,
+    );
   }
-  return [keys];
+  return keys.length > 0 ? [keys] : [];
 };

@@ -38,7 +38,12 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
         </div>
         <Popover
           open={manageOpen}
-          onOpenChange={setManageOpen}
+          onOpenChange={(open) => {
+            setManageOpen(open);
+            if (!open) {
+              api.cancelRename();
+            }
+          }}
           trigger="click"
           placement="bottomRight"
           rootClassName={paperFloatingPanelClassNames.dropdown}

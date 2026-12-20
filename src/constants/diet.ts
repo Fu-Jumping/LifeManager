@@ -1,4 +1,5 @@
 import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
+import { DIET_ICON_CATEGORIES } from '../data/dietIcons';
 import type { DietFeeling, MealType } from '../types';
 
 export const MEAL_LABELS: Record<string, string> = {
@@ -7,6 +8,32 @@ export const MEAL_LABELS: Record<string, string> = {
   dinner: '晚餐',
   snack: '加餐/零食',
 };
+
+export const DEFAULT_MEAL_TIMES: Partial<Record<MealType, string>> = {
+  breakfast: '08:00',
+  lunch: '12:30',
+  dinner: '18:30',
+};
+
+export const DIET_ICON_LABEL_MAP: Record<string, string> = DIET_ICON_CATEGORIES.reduce<Record<string, string>>(
+  (acc, category) => {
+    category.icons.forEach((icon) => {
+      acc[icon.id] = icon.label;
+    });
+    return acc;
+  },
+  {},
+);
+
+export const DIET_IMAGE_FALLBACK_URL =
+  'data:image/svg+xml;utf8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">'
+    + '<rect width="128" height="128" rx="8" fill="rgba(128,128,128,0.14)"/>'
+    + '<path d="M28 92l24-26 18 18 14-14 20 22H28z" fill="rgba(128,128,128,0.36)"/>'
+    + '<circle cx="46" cy="46" r="9" fill="rgba(128,128,128,0.36)"/>'
+    + '</svg>',
+  );
 
 export const MEAL_ICON_NAMES: Record<MealType, GeneratedIconName> = {
   breakfast: 'diet-meal-breakfast',

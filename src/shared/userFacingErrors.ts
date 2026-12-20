@@ -98,6 +98,15 @@ const APP_ERROR_RULES: readonly ErrorRule[] = [
   { pattern: /\b50[0234]\b|internal server error|bad gateway|service unavailable/i, message: '外部 AI 服务暂时繁忙或不可用，请稍后重试。' },
   { pattern: /连接成功，但当前 endpoint 使用兼容回退链路/i, message: '连接成功，当前线路采用兼容模式，复杂功能可能略有受限。' },
   { pattern: /^Failed to load data$/i, message: '加载数据失败，请稍后重试。' },
+
+  // 外部协作桥接与暂存托盘
+  { pattern: /^External agent bridge is not initialized$/i, message: '外部协作桥接服务尚未就绪，请稍后再试。' },
+  { pattern: /^External agent auth manager is not initialized$/i, message: '外部协作认证服务尚未就绪，请稍后再试。' },
+  { pattern: /^Focus deferral tray is not initialized$/i, message: '专注暂存托盘尚未就绪，请稍后再试。' },
+  { pattern: /^External client\b.*is disabled\.?$/i, message: '该外部客户端当前已被停用，请在设置中启用后再试。' },
+  { pattern: /^Bridge client token has been revoked\.?$/i, message: '外部客户端访问令牌已失效，请重新生成配置。' },
+  { pattern: /^Invalid bridge Bearer token\.?$|^Missing or malformed Bearer Authorization header\.?$/i, message: '外部客户端认证信息无效，请重新检查配置。' },
+  { pattern: /^Failed to bind external bridge server/i, message: '无法启动本地外部协作端口，请检查端口占用后重试。' },
 ];
 
 const SETTINGS_WARNING_RULES: readonly ErrorRule[] = [

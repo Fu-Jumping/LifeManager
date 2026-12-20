@@ -334,4 +334,71 @@ describe('filterTaskManagerTasks', () => {
       }).map((task) => task.id),
     ).toEqual(['q-todo', 'q-done']);
   });
+
+  it('respects taskOccurrences for skipped, rescheduled-away, rescheduled-in, and startOfWeek (TASK-05)', () => {
+    const daily = makeTask({
+      id: 'rec-daily',
+      title: '每日例会',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+
+    // 今天(05-10)被跳过 -> today=false, tomorrow=true, week=true
+    const skippedToday = [
+      {
+        id: 'rec-daily:2026-05-10',
+        taskId: 'rec-daily',
+        occurrenceDate: '2026-05-10',
+        statusOverride: 'skipped' as const,
+        createdAt: '2026-05-10T00:00:00.000Z',
+        updatedAt: '2026-05-10T00:00:00.000Z',
+      },
+    ];
+    expect(matchesTaskTimeScope(daily, 'today', '2026-05-10', 0, skippedToday)).toBe(false);
+    expect(matchesTaskTimeScope(daily, 'tomorrow', '2026-05-10', 0, skippedToday)).toBe(true);
+    expect(matchesTaskTimeScope(daily, 'week', '2026-05-10', 0, skippedToday)).toBe(true);
+
+    // 昨日(05-09)改期到今天(05-10)，且今天本身是单次每周任务未命中 -> 仍应出现在 today
+    const weeklyMon = makeTask({
+      id: 'rec-mon',
+      title: '周一例会',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+    });
+    const movedToWed = [
+      {
+        id: 'rec-mon:2026-05-04',
+        taskId: 'rec-mon',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-06',
+        createdAt: '2026-05-04T00:00:00.000Z',
+        updatedAt: '2026-05-04T00:00:00.000Z',
+      },
+    ];
+    expect(matchesTaskTimeScope(weeklyMon, 'today', '2026-05-04', 0, movedToWed)).toBe(false);
+    expect(matchesTaskTimeScope(weeklyMon, 'today', '2026-05-06', 0, movedToWed)).toBe(true);
+
+    const counts = countTaskManagerScopes([weeklyMon], {
+      activeTab: 'table',
+      kanbanGroupBy: 'status',
+      showCompleted: false,
+      currentDate: '2026-05-06',
+      taskOccurrences: movedToWed,
+    });
+    expect(counts.timeScopes.today).toBe(1);
+    expect(counts.timeScopes.tomorrow).toBe(0);
+
+    // 隔周周日：startOfWeek=0 时 05-03(周日) 和 05-10(下周周日) 相隔 1 周，不命中
+    const biweeklySun = makeTask({
+      id: 'rec-biweekly',
+      title: '隔周检查',
+      dateMode: 'recurring',
+      startDate: '2026-05-03',
+      recurringRule: { frequency: 'weekly', interval: 2, byDay: [0] },
+    });
+    expect(matchesTaskTimeScope(biweeklySun, 'today', '2026-05-10', 0, [], 0)).toBe(false);
+    expect(matchesTaskTimeScope(biweeklySun, 'today', '2026-05-17', 0, [], 0)).toBe(true);
+  });
 });

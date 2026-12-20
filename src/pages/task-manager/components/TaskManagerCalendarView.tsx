@@ -5,9 +5,10 @@ import { PaperPopover } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
-import { getProjectKind } from '../../../services/projectRules';
+import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
@@ -15,6 +16,7 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 type TaskManagerCalendarViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
+  logicalDate?: string;
   panelDate?: string;
   panelMode?: 'month' | 'year';
   onPanelChange?: (nextDate: string, nextMode: 'month' | 'year') => void;
@@ -34,6 +36,7 @@ const addTaskToDateMap = (map: Map<string, Task[]>, date: string, task: Task) =>
 const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   tasks,
   settings,
+  logicalDate,
   panelDate,
   panelMode,
   onPanelChange,
@@ -42,7 +45,13 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
 }) => {
   const calendarScrollbar = useTransientScrollbar();
   const [popupDate, setPopupDate] = useState<string | null>(null);
-  const [internalPanelDate, setInternalPanelDate] = useState<string>(() => dayjs().format('YYYY-MM-DD'));
+  const resolvedLogicalToday = useMemo(() => {
+    if (logicalDate && dayjs(logicalDate).isValid()) {
+      return dayjs(logicalDate).startOf('day');
+    }
+    return resolveLogicalDate(undefined, settings?.schedule?.dayStartHour);
+  }, [logicalDate, settings?.schedule?.dayStartHour]);
+  const [internalPanelDate, setInternalPanelDate] = useState<string>(() => resolvedLogicalToday.format('YYYY-MM-DD'));
   const [internalPanelMode, setInternalPanelMode] = useState<'month' | 'year'>('month');
   const [visibleLimit, setVisibleLimit] = useState(() => (window.innerHeight < 900 ? 2 : 3));
   const selectClassNames = { popup: { root: 'paper-floating task-manager-paper-select-popup' } };
@@ -114,6 +123,71 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     return map;
   }, [currentPanelDate, tasks]);
 
+  const tasksByMonth = useMemo(() => {
+    if (currentPanelMode !== 'year') {
+      return new Map<string, number>();
+    }
+    const counts = new Map<string, Set<string>>();
+    const yearStart = currentPanelDate.startOf('year');
+    const yearEnd = currentPanelDate.endOf('year');
+
+    const incrementMonth = (monthKey: string, taskId: string) => {
+      const set = counts.get(monthKey) ?? new Set<string>();
+      set.add(taskId);
+      counts.set(monthKey, set);
+    };
+
+    tasks.forEach((task) => {
+      if (task.occurrenceMeta) {
+        const targetDate =
+          task.occurrenceMeta.effectiveDate ||
+          task.occurrenceMeta.occurrenceDate ||
+          task.planDate ||
+          task.startDate;
+        if (targetDate) {
+          const parsed = dayjs(targetDate);
+          if (parsed.isValid() && parsed.year() === currentPanelDate.year()) {
+            incrementMonth(parsed.format('YYYY-MM'), task.id);
+          }
+        }
+        return;
+      }
+
+      const isRangeTask =
+        task.dateMode === 'range' ||
+        (task.dateMode === 'progress' && getProjectKind(task) === 'stage');
+
+      if (isRangeTask) {
+        const startRaw = task.startDate || task.planDate || task.endDate;
+        const endRaw = task.endDate || task.startDate || task.planDate;
+        if (!startRaw || !endRaw) return;
+        const parsedStart = dayjs(startRaw).startOf('day');
+        const parsedEnd = dayjs(endRaw).startOf('day');
+        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
+        const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
+        if (rangeEnd.isBefore(yearStart, 'day') || rangeStart.isAfter(yearEnd, 'day')) return;
+        let cursor = (rangeStart.isBefore(yearStart, 'day') ? yearStart : rangeStart).startOf('month');
+        const clampedEnd = (rangeEnd.isAfter(yearEnd, 'day') ? yearEnd : rangeEnd).startOf('month');
+        while (cursor.isBefore(clampedEnd, 'month') || cursor.isSame(clampedEnd, 'month')) {
+          incrementMonth(cursor.format('YYYY-MM'), task.id);
+          cursor = cursor.add(1, 'month');
+        }
+        return;
+      }
+
+      const singleDate = task.planDate || task.startDate || task.endDate;
+      if (singleDate) {
+        const parsed = dayjs(singleDate);
+        if (parsed.isValid() && parsed.year() === currentPanelDate.year()) {
+          incrementMonth(parsed.format('YYYY-MM'), task.id);
+        }
+      }
+    });
+
+    return new Map(Array.from(counts.entries(), ([key, set]) => [key, set.size]));
+  }, [currentPanelDate, currentPanelMode, tasks]);
+
   useEffect(() => {
     if (!popupDate) return;
     const count = tasksByDate.get(popupDate)?.length ?? 0;
@@ -152,23 +226,31 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
       <div className="task-manager-calendar__date-cell">
         <ul className="task-manager-calendar__task-list">
           {visibleTasks.map((task) => {
-            const status = TASK_STATUSES[task.status] || TASK_STATUSES.todo;
+            const projectStatus = isProjectTask(task) ? getProjectStatus(task, date, settings?.schedule?.dayStartHour) : null;
+            const statusLabel = projectStatus
+              ? PROJECT_STATUS_META[projectStatus].label
+              : (TASK_STATUSES[task.status] || TASK_STATUSES.todo).label;
+            const isCompleted = projectStatus ? projectStatus === 'completed' : task.status === 'completed';
+
             return (
               <li key={task.id}>
                 <button
                   type="button"
-                  className="task-manager-calendar__task"
-                  onClick={() => onView(task)}
+                  className={`task-manager-calendar__task${isCompleted ? ' task-manager-calendar__task--completed' : ''}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onView(task);
+                  }}
                   title={task.title}
                 >
                   <span
                     className="task-manager-calendar__status-dot"
-                    data-status={task.status === 'completed' ? 'completed' : 'pending'}
+                    data-status={isCompleted ? 'completed' : 'pending'}
                     aria-hidden="true"
                   />
                   <span>{task.title}</span>
                   {task.startTime ? <em>{formatTime(task.startTime, settings || undefined)}</em> : null}
-                  <i>{status.label}</i>
+                  <i>{statusLabel}</i>
                 </button>
               </li>
             );
@@ -186,7 +268,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
             content={popupDate === date ? (
               <TaskManagerDateTaskPopup
                 dateLabel={value.format('M月D日')}
+                dateKey={date}
                 tasks={dayTasks}
+                settings={settings}
                 onClose={() => setPopupDate(null)}
                 onTaskClick={(task) => {
                   setPopupDate(null);
@@ -210,19 +294,69 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     );
   };
 
+  const renderMonthCell = (value: Dayjs) => {
+    const count = tasksByMonth.get(value.format('YYYY-MM')) ?? 0;
+    if (count === 0) return null;
+    return (
+      <div className="task-manager-calendar__month-cell">
+        <span className="task-manager-calendar__month-badge" data-testid={`task-manager-calendar-month-count-${value.format('YYYY-MM')}`}>
+          {count} 项任务
+        </span>
+      </div>
+    );
+  };
+
   return (
     <section className="task-manager-calendar">
       <div
         data-testid="task-manager-calendar-scroll"
         className={`task-manager-calendar__scroll ${calendarScrollbar.scrollbarClassName}`}
-        onScroll={calendarScrollbar.handleScroll}
+        onScroll={(event) => {
+          calendarScrollbar.handleScroll(event);
+          if (popupDate) {
+            setPopupDate(null);
+          }
+        }}
       >
         <Calendar
           fullscreen
           value={currentPanelDate}
           mode={currentPanelMode}
           onPanelChange={(nextDate, nextMode) => syncPanelState(nextDate, nextMode)}
-          cellRender={(current, info) => (info.type === 'date' ? renderDateCell(current) : info.originNode)}
+          fullCellRender={(current, info) => {
+            if (info.type === 'date') {
+              const isToday = current.isSame(resolvedLogicalToday, 'day');
+              return (
+                <div
+                  className={`ant-picker-cell-inner ant-picker-calendar-date${isToday ? ' ant-picker-calendar-date-today' : ''}`}
+                >
+                  <div className="ant-picker-calendar-date-value">
+                    {String(current.date()).padStart(2, '0')}
+                  </div>
+                  <div className="ant-picker-calendar-date-content">
+                    {renderDateCell(current)}
+                  </div>
+                </div>
+              );
+            }
+            if (info.type === 'month') {
+              const isCurrentMonth = current.isSame(resolvedLogicalToday, 'month');
+              const months = info.locale?.shortMonths || current.localeData().monthsShort();
+              return (
+                <div
+                  className={`ant-picker-cell-inner ant-picker-calendar-date${isCurrentMonth ? ' ant-picker-calendar-date-today' : ''}`}
+                >
+                  <div className="ant-picker-calendar-date-value">
+                    {months[current.month()] ?? `${current.month() + 1}月`}
+                  </div>
+                  <div className="ant-picker-calendar-date-content">
+                    {renderMonthCell(current)}
+                  </div>
+                </div>
+              );
+            }
+            return info.originNode;
+          }}
           headerRender={({ value, type, onChange, onTypeChange }) => {
             const localeData = value.localeData();
             const months = Array.from({ length: 12 }, (_, index) => localeData.monthsShort(value.clone().month(index)));
@@ -234,6 +368,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
               <div className="task-manager-calendar__header task-manager-translucent-header">
                 <div className="task-manager-calendar__pickers">
                   <Select
+                    aria-label="选择年份"
                     value={year}
                     popupMatchSelectWidth={false}
                     classNames={selectClassNames}
@@ -245,6 +380,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     options={yearOptions.map((item) => ({ value: item, label: `${item}` }))}
                   />
                   <Select
+                    aria-label="选择月份"
                     value={month}
                     popupMatchSelectWidth={false}
                     classNames={selectClassNames}

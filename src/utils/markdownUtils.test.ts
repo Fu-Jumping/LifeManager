@@ -33,15 +33,29 @@ describe('markdownUtils', () => {
     });
 
     it('parses checkboxes', () => {
-      const input = '- [ ] Unchecked\n- [x] Checked';
+      const input = '- [ ] Unchecked\n- [x] Checked\n- [X] Uppercase';
       const blocks = parseMarkdown(input);
-      expect(blocks).toHaveLength(2);
+      expect(blocks).toHaveLength(3);
       expect(blocks[0].type).toBe('checkbox');
       expect(blocks[0].checked).toBe(false);
       expect(blocks[0].content).toBe('Unchecked');
       expect(blocks[1].type).toBe('checkbox');
       expect(blocks[1].checked).toBe(true);
       expect(blocks[1].content).toBe('Checked');
+      expect(blocks[2].type).toBe('checkbox');
+      expect(blocks[2].checked).toBe(true);
+      expect(blocks[2].content).toBe('Uppercase');
+    });
+
+    it('normalizes CRLF and CR line endings before splitting blocks', () => {
+      const input = '# Title\r\n- [X] Done\r\nParagraph\rLast line';
+      const blocks = parseMarkdown(input);
+      expect(blocks.map((b) => [b.type, b.content, b.checked])).toEqual([
+        ['h1', 'Title', undefined],
+        ['checkbox', 'Done', true],
+        ['p', 'Paragraph', undefined],
+        ['p', 'Last line', undefined],
+      ]);
     });
 
     it('parses images', () => {

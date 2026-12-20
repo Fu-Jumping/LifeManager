@@ -29,6 +29,7 @@ const createFallbackSnapshot = (): FocusSessionSnapshot => ({
 
 export interface UseFocusSessionBridgeResult {
   snapshot: FocusSessionSnapshot;
+  hydrated: boolean;
   start: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
   pause: () => Promise<FocusSessionSnapshot>;
   resume: () => Promise<FocusSessionSnapshot>;
@@ -45,20 +46,37 @@ export const focusSessionFallbackSnapshot = createFallbackSnapshot();
 
 export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
   const [snapshot, setSnapshot] = React.useState<FocusSessionSnapshot>(focusSessionFallbackSnapshot);
+  const [hydrated, setHydrated] = React.useState(false);
 
   React.useEffect(() => {
     const api = getElectronAPI();
     let cancelled = false;
-
-    void api?.focusSessionGetSnapshot?.().then((nextSnapshot) => {
-      if (!cancelled && nextSnapshot) {
-        setSnapshot(nextSnapshot);
-      }
-    });
+    let hasLiveSnapshot = false;
 
     const unsubscribe = api?.focusSessionSubscribe?.((nextSnapshot) => {
+      hasLiveSnapshot = true;
       setSnapshot(nextSnapshot);
+      setHydrated(true);
     });
+
+    const getSnapshotPromise = api?.focusSessionGetSnapshot?.();
+    if (!getSnapshotPromise) {
+      setHydrated(true);
+    } else {
+      void getSnapshotPromise
+        .then((nextSnapshot) => {
+          if (cancelled) return;
+          if (nextSnapshot && !hasLiveSnapshot) {
+            setSnapshot(nextSnapshot);
+          }
+          setHydrated(true);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setHydrated(true);
+          }
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -105,6 +123,7 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
 
   return {
     snapshot,
+    hydrated,
     start,
     pause,
     resume,

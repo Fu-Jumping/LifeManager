@@ -24,8 +24,11 @@ export const toDateRangeTuple = (range: { start: dayjs.Dayjs; end: dayjs.Dayjs }
   range.end,
 ];
 
-export const resolveInitialStatisticsRange = (startOfWeek: 0 | 1): StatisticsDateRange =>
-  toDateRangeTuple(resolveWeekBounds(dayjs(), startOfWeek));
+export const resolveInitialStatisticsRange = (
+  startOfWeek: 0 | 1,
+  dayStartHour = 0,
+): StatisticsDateRange =>
+  toDateRangeTuple(resolveWeekBounds(resolveLogicalDate(undefined, dayStartHour), startOfWeek));
 
 export const resolveStatisticsRangeForType = ({
   rangeType,
@@ -38,21 +41,22 @@ export const resolveStatisticsRangeForType = ({
   dayStartHour: number;
   currentRange: StatisticsDateRange;
 }): StatisticsDateRange => {
+  const logicalDate = resolveLogicalDate(undefined, dayStartHour);
+
   if (rangeType === 'today') {
-    const logicalDate = resolveLogicalDate(undefined, dayStartHour);
     return [logicalDate.startOf('day'), logicalDate.endOf('day')];
   }
 
   if (rangeType === 'week') {
-    return toDateRangeTuple(resolveWeekBounds(dayjs(), startOfWeek));
+    return toDateRangeTuple(resolveWeekBounds(logicalDate, startOfWeek));
   }
 
   if (rangeType === 'month') {
-    return [dayjs().startOf('month'), dayjs().endOf('month')];
+    return [logicalDate.startOf('month'), logicalDate.endOf('month')];
   }
 
   if (rangeType === 'year') {
-    return [dayjs().startOf('year'), dayjs().endOf('year')];
+    return [logicalDate.startOf('year'), logicalDate.endOf('year')];
   }
 
   return currentRange;

@@ -1,6 +1,7 @@
 import type { Dayjs } from 'dayjs';
 import type { FocusSessionSnapshot } from '../../shared/focusSessionTypes';
 import { DEFAULT_FOCUS_DISPLAY_SETTINGS } from '../../shared/settings';
+import { formatClockTimeByHourCycle } from '../../utils/dateFormatting';
 import type {
   FocusClockDisplayMode,
   FocusClockHourCycle,
@@ -15,6 +16,7 @@ export interface FocusTimeDisplayState {
   modeStatusText: string;
   clockText: string;
   clockMode: FocusClockDisplayMode;
+  clockHourCycle?: FocusClockHourCycle;
   fontFamily: string;
   timeSize: FocusTimeSize;
 }
@@ -81,6 +83,13 @@ const migrateLegacyClockFormat = (
   }
 };
 
+export const resolveFocusTimeFont = (fontFamily: string): 'mono' | 'sans' | 'serif' => {
+  if (/mono/i.test(fontFamily)) return 'mono';
+  if (/sans-serif|inter|helvetica|arial/i.test(fontFamily)) return 'sans';
+  if (/serif/i.test(fontFamily)) return 'serif';
+  return 'sans';
+};
+
 export const normalizeFocusDisplaySettings = (
   value: unknown,
 ): FocusDisplaySettings => {
@@ -121,12 +130,7 @@ export const formatFocusClockTime = (
 ): string => {
   const hourCycle = normalizeClockHourCycle(options.clockHourCycle);
   const showSeconds = normalizeShowClockSeconds(options.showClockSeconds);
-
-  if (hourCycle === '12h') {
-    return now.format(showSeconds ? 'hh:mm:ss A' : 'hh:mm A');
-  }
-
-  return now.format(showSeconds ? 'HH:mm:ss' : 'HH:mm');
+  return formatClockTimeByHourCycle(now, hourCycle, showSeconds);
 };
 
 export const buildFocusTimeDisplay = (
@@ -145,6 +149,7 @@ export const buildFocusTimeDisplay = (
       modeStatusText: snapshot.modeStatusLabel,
       clockText,
       clockMode: normalizedSettings.clockMode,
+      clockHourCycle: normalizedSettings.clockHourCycle,
       fontFamily: normalizedSettings.fontFamily,
       timeSize: normalizedSettings.timeSize,
     };
@@ -166,6 +171,7 @@ export const buildFocusTimeDisplay = (
     modeStatusText: snapshot.modeStatusLabel,
     clockText,
     clockMode: normalizedSettings.clockMode,
+    clockHourCycle: normalizedSettings.clockHourCycle,
     fontFamily: normalizedSettings.fontFamily,
     timeSize: normalizedSettings.timeSize,
   };

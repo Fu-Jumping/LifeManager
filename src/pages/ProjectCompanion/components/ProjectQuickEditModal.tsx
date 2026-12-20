@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { DatePicker, Form, Select } from 'antd';
+import { App, DatePicker, Form, Select } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import dayjs, { type Dayjs } from 'dayjs';
+import 'dayjs/locale/zh-cn';
 import { DSButton, DSInput, FigmaIcon } from '../../../components/design-system';
-import { syncProjectTask } from '../../../services/projectRules';
+import PcColorSwatchField from '../../../components/PcDialogControls';
+import { resolveProjectStartDate, syncProjectTask } from '../../../services/projectRules';
 import { saveTask, softDeleteTask } from '../../../commands/tasks';
 import { taskRepository } from '../../../repositories/taskRepository';
 import { formatLogicalDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { ProjectKind, Task } from '../../../types';
-import { PaperModal } from '../../../components/paper';
+import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 import {
   PROJECT_ADVANCE_KINDS,
   PROJECT_SWATCH_COLORS,
@@ -17,6 +21,7 @@ import {
   kindToConfig,
   normalizeTimeUnit,
   type ProjectAdvanceKind,
+  type ProjectTimeUnit,
 } from './pcProjectQuickModel';
 
 interface ProjectQuickEditModalProps {
@@ -125,19 +130,32 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   onSaved,
   onDeleted,
 }) => {
+  const { message } = App.useApp();
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const savingRef = useRef(false);
+  const deletingRef = useRef(false);
   const [snapshotTask, setSnapshotTask] = useState<Task | null>(task ?? null);
   const [numberDrafts, setNumberDrafts] = useState<Partial<Record<NumberFieldName, string>>>({});
   const initialStepRef = useRef(initialStep);
   initialStepRef.current = initialStep;
+  const prevTimeUnitRef = useRef<ProjectTimeUnit>('分钟');
 
   // 关闭动画期间维持上次打开时的 task，防止标题与删除按钮闪变。
   const displayTask = open ? (task ?? null) : snapshotTask;
   const editing = Boolean(displayTask);
+  const logicalTodayStr = useLogicalToday(dayStartHour);
+  const effectiveStartDate = displayTask
+    ? (resolveProjectStartDate(displayTask, dayStartHour) || logicalTodayStr)
+    : logicalTodayStr;
 
   useEffect(() => {
     if (!open) return;
+    savingRef.current = false;
+    deletingRef.current = false;
+    setSaving(false);
+    setDeleting(false);
     setSnapshotTask(task ?? null);
     form.resetFields();
     setNumberDrafts({});
@@ -159,6 +177,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         endDate: task.endDate ? dayjs(task.endDate) : undefined,
         color: task.color || PROJECT_SWATCH_COLORS[0].color,
       });
+      prevTimeUnitRef.current = normalizeTimeUnit(unit);
     } else {
       // 原型联动默认（原型行 33992-34000）：计数 → 套/1/10；先重置表单再显式清空标题等字段。
       form.setFieldsValue({
@@ -170,13 +189,47 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         endDate: undefined,
         color: PROJECT_SWATCH_COLORS[0].color,
       });
+      prevTimeUnitRef.current = '分钟';
     }
   }, [form, open, task]);
 
   // 推进方式联动默认（原型行 33992-34000）。覆盖 Form.Item 注入 onChange 时需自行写回 kind 值。
   const handleKindChange = (kind: ProjectAdvanceKind) => {
     setNumberDrafts({});
-    form.setFieldsValue({ kind, ...kindDefaults(kind) });
+    const defaults = kindDefaults(kind);
+    prevTimeUnitRef.current = normalizeTimeUnit(defaults.unit);
+    form.setFieldsValue({ kind, ...defaults });
+  };
+
+  // 分钟 <-> 小时单位切换时，自动换算合理的默认总量与步长。
+  // Form.Item 会先更新 store 中的 unit 再触发子组件 onChange，因此以 prevTimeUnitRef 记录切换前单位。
+  const handleTimeUnitChange = (nextUnit: ProjectTimeUnit) => {
+    const prevUnit = prevTimeUnitRef.current;
+    prevTimeUnitRef.current = nextUnit;
+    setNumberDrafts({});
+    if (prevUnit === nextUnit) {
+      form.setFieldValue('unit', nextUnit);
+      return;
+    }
+    const rawTotal = Number(form.getFieldValue('total'));
+    const rawStep = Number(form.getFieldValue('step'));
+    if (nextUnit === '小时') {
+      const nextTotal = Number.isFinite(rawTotal) && rawTotal > 0
+        ? clampNumber(Math.max(1, Math.round(rawTotal / 60)), MIN_STEPPER_VALUE, MAX_STEPPER_VALUE)
+        : 10;
+      const nextStep = Number.isFinite(rawStep) && rawStep > 0
+        ? clampNumber(Math.max(1, Math.round(rawStep / 60)), MIN_STEPPER_VALUE, nextTotal)
+        : 1;
+      form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
+    } else {
+      const nextTotal = Number.isFinite(rawTotal) && rawTotal > 0
+        ? clampNumber(rawTotal * 60, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE)
+        : 600;
+      const nextStep = Number.isFinite(rawStep) && rawStep > 0
+        ? clampNumber(rawStep === 1 ? 30 : rawStep * 60, MIN_STEPPER_VALUE, nextTotal)
+        : 30;
+      form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
+    }
   };
 
   const currentKind = Form.useWatch('kind', form) as ProjectAdvanceKind | undefined;
@@ -184,7 +237,6 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const totalDec = currentKind === '时长累计' ? (currentUnit === '小时' ? 1 : 60) : 1;
   const currentTotal = Form.useWatch('total', form) as number | undefined;
   const currentStep = Form.useWatch('step', form) as number | undefined;
-  const currentColor = Form.useWatch('color', form) as string | undefined;
 
   const commitNumberDraft = (name: NumberFieldName, min: number, max: number): number => {
     const rawDraft = numberDrafts[name];
@@ -230,11 +282,14 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   };
 
   const handleSave = async () => {
+    if (savingRef.current || deletingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
-      setSaving(true);
       commitNumberDraft('total', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
       commitNumberDraft('step', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
       const values = (await form.validateFields()) as QuickFormValues;
+      const trimmedTitle = values.title.trim();
       const endDate = values.endDate ? values.endDate.format('YYYY-MM-DD') : undefined;
       const nowIso = new Date().toISOString();
       const logicalToday = formatLogicalDate(nowIso, dayStartHour);
@@ -272,7 +327,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
 
         const merged: Task = {
           ...dbTask,
-          title: values.title,
+          title: trimmedTitle,
           color: values.color,
           endDate: endDate || undefined,
           projectMeta: {
@@ -282,14 +337,14 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           progressConfig: nextProgressConfig,
           updatedAt: nowIso,
         };
-        const synced = syncProjectTask(merged, logicalToday).task;
+        const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
         await saveTask(synced);
         onSaved(clampedStep, synced.id);
       } else {
         const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, 0);
         const created: Task = {
           id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
-          title: values.title,
+          title: trimmedTitle,
           status: 'todo',
           dateMode: 'progress',
           startDate: logicalToday,
@@ -307,23 +362,35 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        const synced = syncProjectTask(created, logicalToday).task;
+        const synced = syncProjectTask(created, logicalToday, dayStartHour).task;
         await saveTask(synced);
         onSaved(clampedStep, synced.id);
       }
     } catch (error) {
       if (!(error as { errorFields?: unknown })?.errorFields) {
         console.error('Project quick save failed:', error);
+        message.error('保存项目失败，请重试');
       }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!displayTask) return;
-    await softDeleteTask(displayTask.id);
-    onDeleted?.(displayTask.id);
+    if (!displayTask || deletingRef.current || savingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try {
+      await softDeleteTask(displayTask.id);
+      onDeleted?.(displayTask.id);
+    } catch (error) {
+      console.error('Project quick delete failed:', error);
+      message.error('删除项目失败，请重试');
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
+    }
   };
 
   return (
@@ -345,15 +412,18 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               mode="outlined"
               intent="danger"
               className="pc-dlg-del-btn"
+              loading={deleting}
+              disabled={saving || deleting}
               onClick={() => void handleDelete()}
             >
               删除
             </DSButton>
           ) : null}
           <div className="pc-dlg-foot__right">
-            <DSButton mode="outlined" intent="solid" onClick={onClose}>取消</DSButton>
+            <DSButton mode="outlined" intent="solid" disabled={saving || deleting} onClick={onClose}>取消</DSButton>
             <DSButton
-              disabled={saving}
+              loading={saving}
+              disabled={saving || deleting}
               onClick={() => void handleSave()}
             >
               保存
@@ -363,24 +433,32 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       )}
     >
       <Form form={form} layout="vertical" className="paper-form-stack pc-dlg-fields">
-        <Form.Item name="title" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
-          <DSInput placeholder="例如：英语六级冲刺计划" maxLength={60} />
+        <Form.Item name="title" label="名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
+          <DSInput placeholder="例如：英语六级冲刺计划" maxLength={60} onPressEnter={() => void handleSave()} />
         </Form.Item>
 
         <div className="pc-dlg-grid">
           <Form.Item name="kind" label="推进方式">
             <Select
+              classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
               onChange={(value) => handleKindChange(value as ProjectAdvanceKind)}
               options={PROJECT_ADVANCE_KINDS.map((kind) => ({ value: kind, label: kind }))}
             />
           </Form.Item>
-          <Form.Item name="unit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
+          <Form.Item name="unit" label="单位" rules={[{ required: true, whitespace: true, message: '请输入单位' }]}>
             {currentKind === '时长累计' ? (
               <Select
+                classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
+                onChange={(value) => handleTimeUnitChange(value as ProjectTimeUnit)}
                 options={PROJECT_TIME_UNITS.map((unit) => ({ value: unit, label: unit }))}
               />
             ) : (
-              <DSInput placeholder="套 / 分钟 / 天" maxLength={8} disabled={currentKind === '天数坚持'} />
+              <DSInput
+                placeholder="套 / 分钟 / 天"
+                maxLength={8}
+                disabled={currentKind === '天数坚持'}
+                onPressEnter={() => void handleSave()}
+              />
             )}
           </Form.Item>
         </div>
@@ -413,27 +491,41 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         </div>
 
         <div className="pc-dlg-grid">
-          <Form.Item name="endDate" label="截止日期">
-            <DatePicker style={{ width: '100%' }} allowClear placeholder="选择日期" />
+          <Form.Item
+            name="endDate"
+            label="截止日期"
+            rules={[
+              {
+                validator(_, endValue: Dayjs | null | undefined) {
+                  if (!endValue || !effectiveStartDate) {
+                    return Promise.resolve();
+                  }
+                  const startDay = dayjs(effectiveStartDate).startOf('day');
+                  if (!startDay.isValid() || !endValue.isBefore(startDay, 'day')) {
+                    return Promise.resolve();
+                  }
+                  return Promise.reject(new Error('截止日期不能早于开始日期'));
+                },
+              },
+            ]}
+          >
+            <DatePicker
+              style={{ width: '100%' }}
+              allowClear
+              showToday={false}
+              locale={zhCN.DatePicker}
+              disabledDate={(current) => {
+                if (!effectiveStartDate) return false;
+                const startDay = dayjs(effectiveStartDate).startOf('day');
+                return startDay.isValid() && current.isBefore(startDay, 'day');
+              }}
+              classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
+              placeholder="选择日期"
+            />
           </Form.Item>
           <Form.Item label="标识色">
             <Form.Item name="color" noStyle>
-              {/* 原型色板（原型行 24956-24962）：pc-dlg-swatch 方块 + aria-pressed 选中态。 */}
-              <div className="pc-dlg-swatches" role="group" aria-label="标识色">
-                {PROJECT_SWATCH_COLORS.map(({ color, name }) => (
-                  <button
-                    key={color}
-                    type="button"
-                    className="pc-dlg-swatch"
-                    style={{ background: color }}
-                    aria-pressed={currentColor === color}
-                    aria-label={name}
-                    title={name}
-                    data-testid={`pc-color-swatch-${color.replace('#', '')}`}
-                    onClick={() => form.setFieldValue('color', color)}
-                  />
-                ))}
-              </div>
+              <PcColorSwatchField options={PROJECT_SWATCH_COLORS} ariaLabel="标识色" />
             </Form.Item>
           </Form.Item>
         </div>

@@ -1,0 +1,627 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import leaseStateSource from '../services/externalAgentLeaseState.ts?raw';
+import bannerTsxSource from './SpectatorModeBanner.tsx?raw';
+import bannerCssSource from './SpectatorModeBanner.css?raw';
+import {
+  EXTERNAL_CLIENT_META,
+  type ExternalAgentLeaseState,
+} from '../shared/externalAgentTypes';
+import { registerGlobalToastHandler } from '../services/globalToast';
+import {
+  clearRendererDirty,
+  getDirtyRendererState,
+  getExternalAgentLeaseState,
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+  markRendererDirty,
+  resetExternalAgentLeaseStateForTests,
+  setExternalAgentLeaseState,
+  subscribeExternalAgentLeaseState,
+} from '../services/externalAgentLeaseState';
+import { clearAllData, getDB, replaceAllData, updateDB } from '../services/db';
+import { resetRawDbSnapshotForTests } from '../services/dbSnapshot';
+import {
+  dispatchNotesChanged,
+  getNotesAPI,
+  subscribeNotesChanged,
+} from '../services/notes';
+import {
+  dispatchJournalLibraryChanged,
+  getJournalLibraryAPI,
+  subscribeJournalLibraryChanged,
+} from '../services/journalLibrary';
+import { SpectatorModeBanner } from './SpectatorModeBanner';
+
+const buildLeaseState = (
+  overrides: Partial<ExternalAgentLeaseState> = {},
+): ExternalAgentLeaseState => ({
+  mode: 'idle',
+  leaseId: null,
+  batchId: null,
+  clientId: null,
+  clientDisplayName: null,
+  currentActionSummary: null,
+  startedAt: null,
+  lastHeartbeatAt: null,
+  expiresAt: null,
+  readCountActive: 0,
+  deferredFocusCount: 0,
+  deferredFocusItems: [],
+  dirtySourceIds: [],
+  lastError: null,
+  ...overrides,
+});
+
+describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorModeBanner', () => {
+  let toastHandler: ReturnType<typeof vi.fn>;
+  let disposeToast: (() => void) | null = null;
+
+  beforeEach(() => {
+    resetExternalAgentLeaseStateForTests();
+    resetRawDbSnapshotForTests();
+    delete window.__lmRawDbSnapshotPromise;
+    toastHandler = vi.fn();
+    disposeToast = registerGlobalToastHandler(toastHandler);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    delete (window as typeof window & { notesAPI?: unknown }).notesAPI;
+    delete (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI;
+  });
+
+  afterEach(() => {
+    disposeToast?.();
+    disposeToast = null;
+    resetExternalAgentLeaseStateForTests();
+    resetRawDbSnapshotForTests();
+    vi.restoreAllMocks();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    delete (window as typeof window & { notesAPI?: unknown }).notesAPI;
+    delete (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI;
+  });
+
+  describe('externalAgentLeaseState mirror & dirty draft tracker', () => {
+    it('starts idle and notifies subscribers on lease updates', () => {
+      expect(getExternalAgentLeaseState().mode).toBe('idle');
+      expect(isExternalAgentWriteBlocked()).toBe(false);
+
+      const listener = vi.fn();
+      const unsubscribe = subscribeExternalAgentLeaseState(listener);
+
+      const activeState = buildLeaseState({
+        mode: 'active_write_lease',
+        leaseId: 'lease-1',
+        batchId: 'batch-1',
+        clientId: 'codex',
+        currentActionSummary: '更新任务状态',
+      });
+      setExternalAgentLeaseState(activeState);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ mode: 'active_write_lease' }));
+      expect(isExternalAgentWriteBlocked()).toBe(true);
+      expect(getExternalAgentWriteBlockedMessage()).toContain('只读观战模式');
+
+      setExternalAgentLeaseState(buildLeaseState({ mode: 'rolling_back', batchId: 'batch-1' }));
+      expect(isExternalAgentWriteBlocked()).toBe(true);
+
+      setExternalAgentLeaseState(buildLeaseState({ mode: 'deferred_focus_active', clientId: 'claude' }));
+      expect(isExternalAgentWriteBlocked()).toBe(false);
+
+      unsubscribe();
+      setExternalAgentLeaseState(buildLeaseState({ mode: 'idle' }));
+      expect(listener).toHaveBeenCalledTimes(3);
+    });
+
+    it('tracks dirty renderer sources and reports to window.electronAPI.externalAgentReportDirtyState', () => {
+      const reportSpy = vi.fn(async () => undefined);
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        externalAgentReportDirtyState: reportSpy,
+      };
+
+      const afterMark = markRendererDirty('notes-editor', '笔记草稿');
+      expect(afterMark.isDirty).toBe(true);
+      expect(afterMark.dirtySourceIds).toEqual(['notes-editor']);
+      expect(getDirtyRendererState().dirtySourceIds).toEqual(['notes-editor']);
+      expect(reportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isDirty: true,
+          dirtySourceIds: ['notes-editor'],
+        }),
+      );
+
+      const afterClear = clearRendererDirty('notes-editor');
+      expect(afterClear.isDirty).toBe(false);
+      expect(afterClear.dirtySourceIds).toEqual([]);
+      expect(reportSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          isDirty: false,
+          dirtySourceIds: [],
+        }),
+      );
+    });
+
+    it('never statically imports src/services/db.ts', () => {
+      expect(leaseStateSource).not.toMatch(/from\s+['"]\.\/db['"]/);
+      expect(leaseStateSource).not.toMatch(/import\s*\(\s*['"]\.\/db['"]\s*\)/);
+    });
+  });
+
+  describe('renderer write guards (db, notes, journalLibrary)', () => {
+    it('blocks updateDB, replaceAllData, and clearAllData with toast + Chinese error during active_write_lease', async () => {
+      const dbUpdate = vi.fn(async () => ({}));
+      const dbReplaceAll = vi.fn(async () => ({}));
+      const dbClearAll = vi.fn(async () => ({}));
+      const dbRead = vi.fn(async () => ({
+        tasks: [],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
+      }));
+
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        dbRead,
+        dbUpdate,
+        dbReplaceAll,
+        dbClearAll,
+      };
+
+      setExternalAgentLeaseState(
+        buildLeaseState({
+          mode: 'active_write_lease',
+          leaseId: 'lease-db-1',
+          batchId: 'batch-db-1',
+          clientId: 'antigravity',
+        }),
+      );
+
+      await expect(updateDB('tasks', [])).rejects.toThrow(/只读观战模式/);
+      await expect(replaceAllData({ tasks: [] })).rejects.toThrow(/只读观战模式/);
+      await expect(clearAllData()).rejects.toThrow(/只读观战模式/);
+
+      expect(dbUpdate).not.toHaveBeenCalled();
+      expect(dbReplaceAll).not.toHaveBeenCalled();
+      expect(dbClearAll).not.toHaveBeenCalled();
+      expect(toastHandler).toHaveBeenCalledTimes(3);
+      expect(toastHandler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: expect.stringMatching(/只读观战模式/),
+        }),
+      );
+
+      // Reading via getDB remains available during spectator mode without firing migration dbUpdate
+      await expect(getDB()).resolves.toMatchObject({ tasks: [] });
+      expect(dbRead).toHaveBeenCalledTimes(1);
+      expect(dbUpdate).not.toHaveBeenCalled();
+    });
+
+    it('blocks notes write APIs during active_write_lease and wires onChanged refresh', async () => {
+      let registeredNotesChanged: (() => void) | null = null;
+      const underlyingNotesAPI = {
+        readDir: vi.fn(async () => ({ success: true, data: [] })),
+        readFile: vi.fn(async () => ({ success: true, content: '# Note' })),
+        writeFile: vi.fn(async () => ({ success: true })),
+        create: vi.fn(async () => ({ success: true })),
+        rename: vi.fn(async () => ({ success: true })),
+        delete: vi.fn(async () => ({ success: true })),
+        move: vi.fn(async () => ({ success: true })),
+        reveal: vi.fn(async () => ({ success: true })),
+        openPath: vi.fn(async () => ({ success: true })),
+        importMarkdown: vi.fn(async () => ({ success: true })),
+        getRoot: vi.fn(async () => 'D:/notes'),
+        setRoot: vi.fn(async () => ({ success: true })),
+        exportPDF: vi.fn(async () => ({ success: true })),
+        search: vi.fn(async () => ({ success: true, results: [] })),
+        readMeta: vi.fn(async () => ({ success: true, meta: { version: 1 as const, docs: {} } })),
+        writeMeta: vi.fn(async () => ({ success: true })),
+        onChanged: vi.fn((cb: () => void) => {
+          registeredNotesChanged = cb;
+          return () => {
+            registeredNotesChanged = null;
+          };
+        }),
+      };
+      (window as typeof window & { notesAPI?: unknown }).notesAPI = underlyingNotesAPI;
+
+      setExternalAgentLeaseState(
+        buildLeaseState({
+          mode: 'active_write_lease',
+          leaseId: 'lease-notes',
+          batchId: 'batch-notes',
+          clientId: 'claude',
+        }),
+      );
+
+      const api = getNotesAPI();
+      await expect(api.writeFile('a.md', 'hello')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.create('b.md', 'file')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.rename('a.md', 'b.md')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.delete('a.md')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.move('a.md', 'dir/a.md')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.importMarkdown('ext.md')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.setRoot('D:/other')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(api.writeMeta({ version: 1, docs: {} })).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+
+      expect(underlyingNotesAPI.writeFile).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.create).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.rename).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.delete).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.move).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.importMarkdown).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.setRoot).not.toHaveBeenCalled();
+      expect(underlyingNotesAPI.writeMeta).not.toHaveBeenCalled();
+      expect(toastHandler).toHaveBeenCalled();
+
+      // Reading still works
+      await expect(api.readFile('a.md')).resolves.toEqual({ success: true, content: '# Note' });
+
+      const onChangedSpy = vi.fn();
+      const unsub = subscribeNotesChanged(onChangedSpy);
+      registeredNotesChanged?.();
+      dispatchNotesChanged();
+      expect(onChangedSpy).toHaveBeenCalledTimes(2);
+      unsub();
+    });
+
+    it('blocks journalLibrary write APIs during rolling_back and wires onChanged refresh', async () => {
+      let registeredJournalChanged: (() => void) | null = null;
+      const underlyingJournalAPI = {
+        readDir: vi.fn(async () => ({ success: true, data: [] })),
+        readFile: vi.fn(async () => ({ success: true, content: '# 2026-12-18' })),
+        writeFile: vi.fn(async () => ({ success: true })),
+        search: vi.fn(async () => ({ success: true, results: [] })),
+        getRoot: vi.fn(async () => 'D:/journals'),
+        openRoot: vi.fn(async () => ({ success: true })),
+        openPath: vi.fn(async () => ({ success: true })),
+        reveal: vi.fn(async () => ({ success: true })),
+        upsertEntry: vi.fn(async () => ({ success: true })),
+        getMeta: vi.fn(async () => ({ success: true, meta: {} })),
+        updateMeta: vi.fn(async () => ({ success: true })),
+        onChanged: vi.fn((cb: () => void) => {
+          registeredJournalChanged = cb;
+          return () => {
+            registeredJournalChanged = null;
+          };
+        }),
+      };
+      (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI = underlyingJournalAPI;
+
+      setExternalAgentLeaseState(
+        buildLeaseState({
+          mode: 'rolling_back',
+          leaseId: 'lease-journal',
+          batchId: 'batch-journal',
+          clientId: 'zcode',
+        }),
+      );
+
+      const api = getJournalLibraryAPI();
+      await expect(api.writeFile('2026-12-18.md', 'text')).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(
+        api.upsertEntry({ date: '2026-12-18', lifeLog: 'updated' }),
+      ).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+      await expect(
+        api.updateMeta({ date: '2026-12-18', starred: true }),
+      ).resolves.toMatchObject({
+        success: false,
+        code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      });
+
+      expect(underlyingJournalAPI.writeFile).not.toHaveBeenCalled();
+      expect(underlyingJournalAPI.upsertEntry).not.toHaveBeenCalled();
+      expect(underlyingJournalAPI.updateMeta).not.toHaveBeenCalled();
+      expect(toastHandler).toHaveBeenCalled();
+
+      // Reading still works
+      await expect(api.readFile('2026-12-18.md')).resolves.toEqual({
+        success: true,
+        content: '# 2026-12-18',
+      });
+
+      const onChangedSpy = vi.fn();
+      const unsub = subscribeJournalLibraryChanged(onChangedSpy);
+      registeredJournalChanged?.();
+      dispatchJournalLibraryChanged();
+      expect(onChangedSpy).toHaveBeenCalledTimes(2);
+      unsub();
+    });
+  });
+
+  describe('SpectatorModeBanner UI', () => {
+    it('renders nothing when mode === idle', () => {
+      const { container } = render(
+        <SpectatorModeBanner leaseState={buildLeaseState({ mode: 'idle' })} />,
+      );
+      expect(container.firstChild).toBeNull();
+    });
+
+    it('renders spectator banner in active_write_lease with client name, summary, mutated count, Pending Tray badge, and force-abort DSButton', async () => {
+      const onForceAbort = vi.fn();
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({
+            mode: 'active_write_lease',
+            leaseId: 'lease-wb',
+            batchId: 'batch-wb',
+            clientId: 'workbuddy',
+            currentActionSummary: '批量整理今日任务与日记',
+            deferredFocusCount: 2,
+          })}
+          mutatedCount={3}
+          onForceAbort={onForceAbort}
+        />,
+      );
+
+      const banner = screen.getByRole('status');
+      expect(banner).toBeInTheDocument();
+      expect(banner).toHaveTextContent('只读观战');
+      expect(banner).toHaveTextContent(EXTERNAL_CLIENT_META.workbuddy.displayName);
+      expect(banner).toHaveTextContent('批量整理今日任务与日记');
+      expect(banner).toHaveTextContent('已改 3 条');
+      expect(banner).toHaveTextContent('专注暂存 2 条');
+
+      const abortButton = screen.getByRole('button', { name: '一键强制收回并还原' });
+      expect(abortButton).toHaveClass('lm-ds-btn');
+      fireEvent.click(abortButton);
+      await waitFor(() => {
+        expect(onForceAbort).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('renders rolling_back state and disables duplicate abort action', () => {
+      const onForceAbort = vi.fn();
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({
+            mode: 'rolling_back',
+            leaseId: 'lease-rb',
+            batchId: 'batch-rb',
+            clientId: 'codex',
+            currentActionSummary: '还原操作前快照',
+            deferredFocusCount: 1,
+          })}
+          mutatedCount={2}
+          onForceAbort={onForceAbort}
+        />,
+      );
+
+      const banner = screen.getByRole('status');
+      expect(banner).toHaveTextContent('正在回退还原');
+      expect(banner).toHaveTextContent(EXTERNAL_CLIENT_META.codex.displayName);
+      expect(banner).toHaveTextContent('专注暂存 1 条');
+
+      const abortButton = screen.getByRole('button', { name: '一键强制收回并还原' });
+      expect(abortButton).toBeDisabled();
+    });
+
+    it('renders deferred_focus_active prompt and dispatches approve/defer callbacks', async () => {
+      const onApproveDeferred = vi.fn();
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({
+            mode: 'deferred_focus_active',
+            clientId: 'antigravity',
+            currentActionSummary: '请求写入专注计划',
+          })}
+          onApproveDeferred={onApproveDeferred}
+        />,
+      );
+
+      const banner = screen.getByRole('status');
+      expect(banner).toHaveTextContent('专注进行中');
+      expect(banner).toHaveTextContent(EXTERNAL_CLIENT_META.antigravity.displayName);
+      expect(banner).toHaveTextContent('请求写入专注计划');
+
+      const approveButton = screen.getByRole('button', { name: '放行写入' });
+      const deferButton = screen.getByRole('button', { name: '暂缓' });
+      expect(approveButton).toHaveClass('lm-ds-btn');
+      expect(deferButton).toHaveClass('lm-ds-btn');
+
+      fireEvent.click(approveButton);
+      await waitFor(() => {
+        expect(onApproveDeferred).toHaveBeenCalledWith(true);
+      });
+
+      fireEvent.click(deferButton);
+      await waitFor(() => {
+        expect(onApproveDeferred).toHaveBeenCalledWith(false);
+      });
+    });
+
+    it('reacts to store updates when leaseState prop is omitted', () => {
+      const { container } = render(<SpectatorModeBanner />);
+      expect(container.firstChild).toBeNull();
+
+      act(() => {
+        setExternalAgentLeaseState(
+          buildLeaseState({
+            mode: 'active_write_lease',
+            clientId: 'zcode',
+            currentActionSummary: '补充日程安排',
+            deferredFocusCount: 0,
+          }),
+        );
+      });
+
+      expect(screen.getByRole('status')).toHaveTextContent(EXTERNAL_CLIENT_META.zcode.displayName);
+      expect(screen.getByRole('status')).toHaveTextContent('专注暂存 0 条');
+    });
+
+    it('complies with GUARDRAILS §2.7 Chinese rendering and §2.10 anti-regression rules', () => {
+      expect(bannerTsxSource).not.toMatch(/\uFFFD/);
+      expect(bannerTsxSource).not.toContain('@ant-design/icons');
+      expect(bannerTsxSource).not.toContain('lucide-react');
+      expect(bannerTsxSource).not.toMatch(/<Modal\b|<Drawer\b/);
+      expect(bannerTsxSource).not.toContain('.paper-btn');
+      expect(bannerCssSource).not.toContain('.paper-btn');
+      expect(bannerCssSource).not.toContain('var(--color-');
+    });
+
+    it('separates approve/defer busy states, omits empty meta in deferred_focus_active, and catches standalone errors', async () => {
+      let resolveDefer: ((val: { ok: boolean }) => void) | undefined;
+      const approveMock = vi.fn(
+        () =>
+          new Promise<{ ok: boolean }>((resolve) => {
+            resolveDefer = resolve;
+          }),
+      );
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        externalAgentApproveDeferredWrite: approveMock,
+      };
+
+      const { container } = render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({
+            mode: 'deferred_focus_active',
+            clientId: 'claude',
+            currentActionSummary: '等待延后保存',
+          })}
+        />,
+      );
+
+      expect(container.querySelector('.spectator-mode-banner__meta')).toBeNull();
+      const summary = screen.getByTestId('spectator-banner-summary');
+      expect(summary).toHaveTextContent('写入期间专注完成将延后保存');
+      expect(summary).toHaveAttribute('title', expect.stringContaining('延后保存'));
+
+      const approveButton = screen.getByTestId('spectator-banner-approve');
+      const deferButton = screen.getByTestId('spectator-banner-defer');
+      fireEvent.click(deferButton);
+
+      expect(deferButton).toHaveAttribute('aria-busy', 'true');
+      expect(approveButton).not.toHaveAttribute('aria-busy', 'true');
+      expect(approveButton).toBeDisabled();
+      expect(deferButton).toBeDisabled();
+
+      resolveDefer?.({ ok: false });
+      await waitFor(() => {
+        expect(approveButton).not.toBeDisabled();
+        expect(deferButton).not.toBeDisabled();
+      });
+    });
+
+    it('renders non-blocking recent write receipt when idle with undo and dismiss actions', async () => {
+      const undoSpy = vi.fn(async () => undefined);
+      const dismissSpy = vi.fn();
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle' })}
+          recentReceipt={{
+            batchId: 'batch-recent-1',
+            clientId: 'workbuddy',
+            clientDisplayName: '腾讯 WorkBuddy',
+            actionSummary: '新增 1 个任务与 1 段日记',
+            mutatedCount: 2,
+            completedAt: '2026-12-19T05:00:00.000Z',
+          }}
+          onUndoRecentReceipt={undoSpy}
+          onDismissRecentReceipt={dismissSpy}
+        />,
+      );
+
+      expect(isExternalAgentWriteBlocked()).toBe(false);
+      const banner = screen.getByTestId('spectator-mode-banner');
+      expect(banner).toHaveAttribute('data-lease-mode', 'recent_receipt');
+      expect(banner).toHaveTextContent('协同完成');
+      expect(banner).toHaveTextContent('腾讯 WorkBuddy');
+      expect(banner).toHaveTextContent('已改 2 条');
+
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      await waitFor(() => {
+        expect(undoSpy).toHaveBeenCalledWith('batch-recent-1');
+      });
+
+      fireEvent.click(screen.getByTestId('spectator-banner-dismiss-receipt'));
+      expect(dismissSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows error toast and keeps receipt on failure, then dismisses on success in default undo handler', async () => {
+      const undoBatchSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          batchId: 'b-1',
+          errorMessage: '快照已过期',
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          batchId: 'b-1',
+        });
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        externalAgentUndoBatch: undoBatchSpy,
+      };
+      const dismissSpy = vi.fn();
+
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle' })}
+          recentReceipt={{
+            batchId: 'b-1',
+            clientId: 'codex',
+            clientDisplayName: 'OpenAI Codex',
+            actionSummary: '更新任务',
+            mutatedCount: 1,
+            completedAt: '2026-12-19T05:00:00.000Z',
+          }}
+          onDismissRecentReceipt={dismissSpy}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      await waitFor(() => {
+        expect(undoBatchSpy).toHaveBeenCalledTimes(1);
+        expect(toastHandler).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'error',
+            content: expect.stringContaining('快照已过期'),
+          }),
+        );
+      });
+      expect(dismissSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      await waitFor(() => {
+        expect(undoBatchSpy).toHaveBeenCalledTimes(2);
+        expect(dismissSpy).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+});

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useLogicalToday } from '../../hooks/useLogicalToday';
 import type { AIChatSession } from '../../types/ai';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
 import { PlusIcon } from './aiWorkbenchIcons';
@@ -28,9 +29,11 @@ export const ConversationSidebar = ({
   onSelectSession,
   onNewConversation,
 }: ConversationSidebarProps) => {
+  const todayKey = useLogicalToday(0);
+  const now = useMemo(() => new Date(), [todayKey, sessions]);
   const groups = useMemo(
-    () => groupConversationsByRecency(sessions, new Date().toISOString()),
-    [sessions],
+    () => groupConversationsByRecency(sessions, now.toISOString()),
+    [sessions, now],
   );
 
   return (
@@ -97,7 +100,7 @@ export const ConversationSidebar = ({
                               <span className="aiwb-sidebar__item-source">{sourceLabel}</span>
                             ) : null}
                             <span className="aiwb-sidebar__item-time">
-                              {formatConversationTime(session.updatedAt || session.createdAt, new Date())}
+                              {formatConversationTime(session.updatedAt || session.createdAt, now)}
                             </span>
                           </span>
                         </button>

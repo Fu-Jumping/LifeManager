@@ -20,14 +20,16 @@ import {
   PROJECT_STATUS_META,
   getProjectKind,
   getProjectStatus,
+  resolveProjectStartDate,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { formatLogicalDate } from '../utils/logicalDate';
 import MarkdownEditor from './MarkdownEditor';
-import { PaperModal } from './paper/Paper';
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import type { PaperModalAction } from './paper';
 import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
+import './ProgressTaskInfoModal.css';
 
 const TAG_COLOR_MAP: Record<string, DSTagColor> = {
   default: 'grey',
@@ -40,7 +42,7 @@ const TAG_COLOR_MAP: Record<string, DSTagColor> = {
 
 const toDSTagColor = (raw?: string): DSTagColor => (raw ? TAG_COLOR_MAP[raw] ?? 'grey' : 'grey');
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const TEXT = {
   minuteUnit: '\u5206\u949f',
   countUnit: '\u6b21',
@@ -66,6 +68,7 @@ const TEXT = {
   cancel: '\u53d6\u6d88',
   projectDescription: '\u9879\u76ee\u8bf4\u660e',
   progressFullBlock: '进度已满，如需重新开启请先调低进度或调大目标',
+  beforeStart: '项目尚未开始',
   dayLimitReached: '今日天数已记录',
 };
 
@@ -128,15 +131,23 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   useEffect(() => {
     setCurrentTask(task);
+  }, [open, task]);
+
+  useEffect(() => {
+    if (!open) {
+      setIsStatusMenuOpen(false);
+      setIsSupplementOpen(false);
+      return;
+    }
     setIsStatusMenuOpen(false);
     setIsSupplementOpen(false);
-  }, [open, task]);
+  }, [open, task?.id]);
 
   const config = currentTask?.progressConfig;
   const progressMetrics = currentTask ? resolveTaskProgressMetrics(currentTask, effectiveToday) : null;
   const isTime = progressMetrics?.isTime ?? false;
   const unit = progressMetrics?.unit || (config?.type === 'time' ? TEXT.minuteUnit : TEXT.countUnit);
-  const projectStatus = currentTask ? getProjectStatus(currentTask, effectiveToday) : 'not_started';
+  const projectStatus = currentTask ? getProjectStatus(currentTask, effectiveToday, dayStartHour) : 'not_started';
   const projectKind = currentTask ? getProjectKind(currentTask) : 'stage';
   const currentBase = progressMetrics?.currentBase ?? 0;
   const currentDisplay = progressMetrics?.currentDisplay ?? 0;
@@ -144,10 +155,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const hasReachedTarget = Boolean(
     progressMetrics && progressMetrics.totalBase > 0 && progressMetrics.currentBase >= progressMetrics.totalBase,
   );
-  const startDate = currentTask?.startDate || currentTask?.planDate || currentTask?.createdAt?.slice(0, 10);
+  const startDate = currentTask ? resolveProjectStartDate(currentTask, dayStartHour) : undefined;
   const isDayProgress = progressMetrics?.isDayProgress ?? config?.unit === '天';
   const maxDays = isDayProgress ? maxDaysInclusive(startDate, effectiveToday) : Infinity;
-  const reachedDayLimit = isDayProgress && currentBase >= maxDays;
+  const isBeforeStart = isDayProgress && maxDays === 0;
+  const reachedDayLimit = isDayProgress && maxDays > 0 && currentBase >= maxDays;
+  const isDayBlocked = isBeforeStart || reachedDayLimit;
+  const dayBlockedMessage = isBeforeStart ? TEXT.beforeStart : TEXT.dayLimitReached;
   const statusButtonMeta = PROJECT_STATUS_BUTTON_META[projectStatus];
 
   useEffect(() => {
@@ -185,20 +199,23 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   }, [currentTask, projectKind]);
 
   const handleDelete = async () => {
-    if (!currentTask) return;
+    if (!currentTask || isActing) return;
     try {
       setIsActing(true);
       await softDeleteTask(currentTask.id);
       message.success(TEXT.movedToTrash);
       onClose();
       onChanged?.();
+    } catch (error) {
+      console.error('Failed to delete project:', error);
+      message.error('删除项目失败，请重试');
     } finally {
       setIsActing(false);
     }
   };
 
   const handleStatusChange = async (nextStatus: ProjectStatus) => {
-    if (!currentTask) return;
+    if (!currentTask || isActing) return;
     if (readonly) return;
     if (nextStatus === projectStatus) {
       setIsStatusMenuOpen(false);
@@ -225,6 +242,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       }
       setCurrentTask(result.task);
       onChanged?.();
+    } catch (error) {
+      console.error('Failed to change project status:', error);
+      message.error('更新项目状态失败，请重试');
     } finally {
       setIsActing(false);
     }
@@ -239,7 +259,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   };
 
   const handleSubmitSupplement = async () => {
-    if (!currentTask?.progressConfig) return;
+    if (!currentTask?.progressConfig || isActing) return;
 
     try {
       setIsActing(true);
@@ -265,13 +285,16 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       onChanged?.();
 
       setIsSupplementOpen(false);
+    } catch (error) {
+      console.error('Failed to supplement project progress:', error);
+      message.error('补录进度失败，请重试');
     } finally {
       setIsActing(false);
     }
   };
 
   const handleCountQuickChange = async (nextCount: number) => {
-    if (!currentTask?.progressConfig) return;
+    if (!currentTask?.progressConfig || isActing) return;
     if (readonly) return;
 
     const normalizedNext = Math.max(0, Math.round(nextCount));
@@ -287,8 +310,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         absoluteNote: TEXT.editAbsolute,
       });
       if (!result.changed || !result.task) {
-        if (isDayProgress && reachedDayLimit && normalizedNext > currentBase) {
-          message.info(TEXT.dayLimitReached);
+        if (isDayProgress && isDayBlocked && normalizedNext > currentBase) {
+          message.info(dayBlockedMessage);
         }
         setCountDraft(currentBase);
         return;
@@ -299,6 +322,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         message.info(TEXT.reopened);
       }
       onChanged?.();
+    } catch (error) {
+      console.error('Failed to update project progress:', error);
+      message.error('更新进度失败，请重试');
+      setCountDraft(currentBase);
     } finally {
       setIsActing(false);
     }
@@ -334,6 +361,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
               menu={statusMenu}
               trigger={['click']}
               placement="bottomRight"
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
               open={isStatusMenuOpen}
               onOpenChange={(nextOpen) => {
                 if (!isActing) {
@@ -366,6 +394,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
               okText={TEXT.deleteProject}
               cancelText={TEXT.cancel}
               okButtonProps={{ danger: true, loading: isActing }}
+              classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
             >
               {button}
             </Popconfirm>
@@ -393,10 +422,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         <div className="progress-task-paper__summary">
           <div className="progress-task-paper__summary-row">
             <div className="progress-task-paper__title-group">
-              <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))', wordBreak: 'break-word' }}>
-                {currentTask.title}
-              </Title>
-              <Space size={[8, 8]} wrap style={{ marginTop: 10 }}>
+              <Space size={[8, 8]} wrap>
                 <DSTag color="blue">{PROJECT_KIND_META[projectKind].label}</DSTag>
                 <DSTag color={toDSTagColor(PROJECT_STATUS_META[projectStatus].color)}>{PROJECT_STATUS_META[projectStatus].label}</DSTag>
                 {projectKind === 'continuous' && <DSTag color="themed">{TEXT.continuousActive}</DSTag>}
@@ -456,7 +482,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             {!readonly && (
               <div className="progress-task-paper__progress-actions">
                 {isTime ? (
-                  <DSButton intent="solid" mode="outlined" icon="clock-circle" onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    icon="clock-circle"
+                    onClick={handleOpenSupplement}
+                    data-testid="project-detail-supplement-trigger"
+                  >
                     {TEXT.supplement}
                   </DSButton>
                 ) : (
@@ -474,6 +506,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       min={0}
                       max={isDayProgress && Number.isFinite(maxDays) ? maxDays : undefined}
                       precision={0}
+                      aria-label="当前进度数值"
                       value={countDraft}
                       onChange={(value) => setCountDraft(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                       onBlur={() => void commitCountDraft()}
@@ -488,9 +521,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       iconOnly
                       icon="plus"
                       aria-label="增加项目进度"
-                      title={reachedDayLimit ? TEXT.dayLimitReached : undefined}
+                      title={isDayBlocked ? dayBlockedMessage : undefined}
                       onClick={() => void handleCountQuickChange(currentBase + 1)}
-                      disabled={isActing || reachedDayLimit}
+                      disabled={isActing || isDayBlocked}
                     />
                   </Space>
                 )}
@@ -508,13 +541,18 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             fixedFooter
             footer={(
               <div className="progress-task-supplement-paper__footer-actions">
-                <DSButton intent="solid" mode="secondary" aria-label="progress-task-supplement-cancel" onClick={() => setIsSupplementOpen(false)}>
+                <DSButton
+                  intent="solid"
+                  mode="secondary"
+                  data-testid="progress-task-supplement-cancel"
+                  onClick={() => setIsSupplementOpen(false)}
+                >
                   {TEXT.cancel}
                 </DSButton>
                 <DSButton
                   intent="themed"
                   mode="primary"
-                  aria-label="progress-task-supplement-confirm"
+                  data-testid="progress-task-supplement-confirm"
                   loading={isActing}
                   onClick={() => void handleSubmitSupplement()}
                 >
@@ -534,7 +572,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                   { value: 'delta', label: TEXT.editDelta },
                 ]}
                 value={supplementMode}
-                onChange={(value) => setSupplementMode(value)}
+                onChange={(value) => {
+                  setSupplementMode(value);
+                  setSupplementValue(value === 'absolute' ? currentDisplay : null);
+                }}
                 aria-label="补录方式"
                 className="progress-task-supplement-paper__modes"
                 data-testid="progress-task-supplement-mode-switch"
@@ -545,6 +586,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 </div>
                 <InputNumber
                   min={supplementMode === 'absolute' ? 0 : undefined}
+                  aria-label={supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
+                  placeholder={supplementMode === 'delta' ? '请输入增量' : undefined}
                   value={supplementValue}
                   onChange={(value) => setSupplementValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                   style={{ flex: 1 }}
@@ -554,14 +597,17 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             </div>
           </PaperModal>
 
-          <Divider style={{ margin: '16px 0' }} />
-
-          <div>
-            <Text style={{ color: 'var(--lm-ds-label-tertiary)' }}>{TEXT.projectDescription}</Text>
-            <div className="progress-task-paper__description">
-              <MarkdownEditor value={currentTask.description || ''} onChange={() => undefined} preview="preview" height={260} hideToolbar readOnly />
-            </div>
-          </div>
+          {currentTask.description?.trim() ? (
+            <>
+              <Divider style={{ margin: '12px 0' }} />
+              <div className="progress-task-paper__description-wrap">
+                <Text style={{ color: 'var(--lm-ds-label-tertiary)' }}>{TEXT.projectDescription}</Text>
+                <div className="progress-task-paper__description">
+                  <MarkdownEditor value={currentTask.description} onChange={() => undefined} preview="preview" hideToolbar readOnly />
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
       </div>
     </PaperModal>

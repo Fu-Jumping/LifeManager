@@ -2,7 +2,12 @@ import * as electron from 'electron';
 import dayjs from 'dayjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import * as dbModule from './db';
 import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB } from './db';
+import { createFtsIndexRepository } from './storage/ftsIndexRepository';
+import { atomicWriteFileSafe } from './external/atomicFile';
+import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
+import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 
 const { app, ipcMain, shell } = electron;
@@ -88,12 +93,47 @@ const notifyJournalsUpdated = (journals: JournalMap) => {
   }
 };
 
+const syncJournalsFtsSafely = (snapshot: ReturnType<typeof getMainDB>['data']): void => {
+  let getSqlite: unknown;
+  try {
+    getSqlite = dbModule.getMainSqliteDatabase;
+  } catch {
+    // Vitest partial module mocks throw when accessing an unmocked named export.
+    return;
+  }
+  if (typeof getSqlite !== 'function') {
+    return;
+  }
+  let sqliteDb: ReturnType<typeof dbModule.getMainSqliteDatabase> = null;
+  try {
+    sqliteDb = (getSqlite as typeof dbModule.getMainSqliteDatabase)();
+  } catch {
+    return;
+  }
+  if (!sqliteDb || !sqliteDb.open) {
+    return;
+  }
+  try {
+    createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(snapshot);
+  } catch (ftsError) {
+    console.warn('[journal-library] FTS sync failed after journal write:', ftsError);
+  }
+};
+
+let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+
+export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
+  externalWriteLeaseGuard = guard;
+};
+
+const assertNoExternalWriteLease = (channel: string): void => {
+  externalWriteLeaseGuard?.(channel);
+};
+
 const getConfiguredDayStartHour = (): number => {
   try {
     const raw = getMainDB().data.settings?.schedule?.dayStartHour ?? 0;
-    return typeof raw === 'number' && Number.isFinite(raw)
-      ? Math.max(0, Math.min(23, Math.floor(raw)))
-      : 0;
+    return normalizeDayStartHour(raw);
   } catch {
     return 0;
   }
@@ -102,13 +142,7 @@ const getConfiguredDayStartHour = (): number => {
 export const resolveLogicalTodayDate = (
   now = dayjs(),
   dayStartHour = getConfiguredDayStartHour(),
-): string => {
-  const normalized =
-    typeof dayStartHour === 'number' && Number.isFinite(dayStartHour)
-      ? Math.max(0, Math.min(23, Math.floor(dayStartHour)))
-      : 0;
-  return (now.hour() < normalized ? now.subtract(1, 'day') : now).format('YYYY-MM-DD');
-};
+): string => formatLogicalDate(now, dayStartHour);
 
 const resolveTargetJournalDate = (date?: string): string => {
   if (typeof date === 'string' && date.trim().length > 0) {
@@ -117,9 +151,31 @@ const resolveTargetJournalDate = (date?: string): string => {
   return resolveLogicalTodayDate();
 };
 
+const isValidCalendarDate = (ymd: string): boolean => {
+  if (!JOURNAL_DATE_RE.test(ymd)) return false;
+  const [yearStr, monthStr, dayStr] = ymd.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return false;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const parsed = new Date(0);
+  parsed.setFullYear(year, month - 1, day);
+  parsed.setHours(0, 0, 0, 0);
+  return (
+    parsed.getFullYear() === year
+    && parsed.getMonth() === month - 1
+    && parsed.getDate() === day
+  );
+};
+
 const normalizeDate = (date: string): string => {
   const trimmed = date.trim();
-  if (!JOURNAL_DATE_RE.test(trimmed)) {
+  if (!isValidCalendarDate(trimmed)) {
     throw createJournalLibraryError('INVALID_DATE', 'Invalid journal date');
   }
   return trimmed;
@@ -206,8 +262,7 @@ export const syncJournalMirror = async (
     return filePath;
   }
 
-  await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, trimmedContent ? lifeLog : '', 'utf-8');
+  await atomicWriteFileSafe(filePath, trimmedContent ? lifeLog : '');
   return filePath;
 };
 
@@ -222,7 +277,7 @@ export const reconcileJournalLibraryMirror = async (
     if (!entry || typeof entry !== 'object') continue;
     const rawDate = typeof entry.date === 'string' && entry.date.trim() ? entry.date : key;
     const trimmedDate = rawDate.trim();
-    if (!JOURNAL_DATE_RE.test(trimmedDate)) continue;
+    if (!isValidCalendarDate(trimmedDate)) continue;
     if (!hasVisibleJournalEntry(entry)) continue;
     expectedEntries.set(trimmedDate, {
       ...entry,
@@ -260,7 +315,8 @@ export const reconcileJournalLibraryMirror = async (
         const match = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(dayEntry.name);
         if (!match) continue;
         const fileDate = match[1];
-        if (!expectedEntries.has(fileDate)) {
+        const isMisplaced = yearEntry.name !== fileDate.slice(0, 4) || monthEntry.name !== fileDate.slice(0, 7);
+        if (!expectedEntries.has(fileDate) || isMisplaced) {
           try {
             await fs.unlink(path.join(monthDir, dayEntry.name));
             removedFiles += 1;
@@ -295,8 +351,17 @@ export const reconcileJournalLibraryMirror = async (
 };
 
 const getJournalEntries = (journals: JournalMap) => {
-  return Object.values(journals)
-    .filter((entry) => isJournalVisibleInLibrary(entry))
+  return Object.values(journals || {})
+    .filter((entry): entry is DailyJournal => (
+      isJournalVisibleInLibrary(entry)
+      && typeof entry.date === 'string'
+      && isValidCalendarDate(entry.date.trim())
+    ))
+    .map((entry) => ({
+      ...entry,
+      date: entry.date.trim(),
+      lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
+    }))
     .sort((left, right) => right.date.localeCompare(left.date));
 };
 
@@ -470,6 +535,7 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle('journal-library:write-file', async (_event, filePath: string, content: string) => {
     try {
+      assertNoExternalWriteLease('journal-library:write-file');
       const root = await ensureJournalRootExists();
       const date = getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
@@ -499,6 +565,7 @@ export const setupJournalLibraryHandlers = () => {
         return updatedJournals;
       });
       notifyJournalsUpdated(nextJournals);
+      syncJournalsFtsSafely(getMainDB().data);
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
@@ -527,6 +594,7 @@ export const setupJournalLibraryHandlers = () => {
       },
     ) => {
     try {
+      assertNoExternalWriteLease('journal-library:upsert-entry');
       const root = await ensureJournalRootExists();
       const date = resolveTargetJournalDate(payload?.date);
       const outcome = await runSerializedDBWrite(async () => {
@@ -571,6 +639,7 @@ export const setupJournalLibraryHandlers = () => {
 
       if (outcome.mutated) {
         notifyJournalsUpdated(outcome.journals);
+        syncJournalsFtsSafely(getMainDB().data);
       }
       // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
@@ -613,6 +682,7 @@ export const setupJournalLibraryHandlers = () => {
     'journal-library:update-meta',
     async (_event, payload: { date?: string; mood?: string; starred?: boolean }) => {
       try {
+        assertNoExternalWriteLease('journal-library:update-meta');
         const date = resolveTargetJournalDate(payload?.date);
         const outcome = await runSerializedDBWrite(async () => {
           const db = getMainDB();
@@ -651,6 +721,7 @@ export const setupJournalLibraryHandlers = () => {
         }
 
         notifyJournalsUpdated(outcome.journals);
+        syncJournalsFtsSafely(getMainDB().data);
         return { success: true, journal: outcome.journal, updatedAt: outcome.updatedAt };
       } catch (error) {
         return toErrorResult(error, 'Failed to update journal metadata');

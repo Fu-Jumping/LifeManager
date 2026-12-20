@@ -19,6 +19,7 @@ import {
   summarizeWaterTrend,
 } from './wellnessTrends';
 import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
+import { formatLocalDateFromIso } from '../utils/logicalDate';
 
 const takeNonDeletedMemories = (cards: AIMemoryCard[]): AIMemoryCard[] =>
   cards.filter((card) => !card.deletedAt);
@@ -62,27 +63,31 @@ const ACADEMIC_TASK_HINT_PATTERN = /课程|作业|考试|测验|复习|预习|�
 
 const normalizeText = (value?: string | null): string => value?.trim().toLowerCase() ?? '';
 
-const resolveTaskDate = (task: DBData['tasks'][number]): string =>
+const resolveTaskDate = (
+  task: DBData['tasks'][number],
+  dayStartHour?: number,
+): string =>
   task.planDate
   ?? task.startDate
-  ?? task.updatedAt.slice(0, 10);
+  ?? formatLocalDateFromIso(task.updatedAt, dayStartHour);
 
 const isStudyTask = (task: DBData['tasks'][number]): boolean =>
   task.scene === 'study'
   || ACADEMIC_TASK_HINT_PATTERN.test(`${task.title} ${task.description ?? ''}`);
 
+// AI-11：明确区分「无学期上下文 (null)」与「开课前 (0)」，避免开课前误放行全学期课表。
 const getSemesterWeekByDate = (
   activeDate: string | undefined,
   semester: DBData['semesters'][number] | undefined,
-): number => {
+): number | null => {
   if (!activeDate || !semester) {
-    return 0;
+    return null;
   }
 
   const activeDateValue = Date.parse(`${activeDate}T00:00:00Z`);
   const semesterDateValue = Date.parse(`${semester.startDate}T00:00:00Z`);
   if (Number.isNaN(activeDateValue) || Number.isNaN(semesterDateValue)) {
-    return 0;
+    return null;
   }
 
   const diffDays = Math.floor((activeDateValue - semesterDateValue) / (24 * 60 * 60 * 1000));
@@ -100,7 +105,7 @@ const getCurrentSemester = (
   const activeSemesters = semesters.filter((semester) => !semester.deletedAt);
   const matchingSemester = activeSemesters.find((semester) => {
     const week = getSemesterWeekByDate(activeDate, semester);
-    return week >= 1 && week <= semester.totalWeeks;
+    return week !== null && week >= 1 && week <= semester.totalWeeks;
   });
   if (matchingSemester) {
     return matchingSemester;
@@ -111,10 +116,13 @@ const getCurrentSemester = (
 
 const isCourseScheduleActiveInWeek = (
   schedule: DBData['courses'][number]['schedule'][number],
-  currentWeekNumber: number,
+  currentWeekNumber: number | null,
 ): boolean => {
-  if (currentWeekNumber <= 0) {
+  if (currentWeekNumber === null) {
     return true;
+  }
+  if (currentWeekNumber <= 0) {
+    return false;
   }
 
   if (currentWeekNumber < schedule.startWeek || currentWeekNumber > schedule.endWeek) {
@@ -172,8 +180,11 @@ const buildDietEvidenceSummary = (record: DBData['dietRecords'][number]): string
 
 const buildCourseScheduleDigest = (
   course: DBData['courses'][number],
-  currentWeekNumber: number,
+  currentWeekNumber: number | null,
 ): string => {
+  if (currentWeekNumber === 0) {
+    return '尚未开课';
+  }
   const relevantSchedules = course.schedule.filter((schedule) =>
     isCourseScheduleActiveInWeek(schedule, currentWeekNumber));
   const schedules = (relevantSchedules.length > 0 ? relevantSchedules : course.schedule)
@@ -257,6 +268,7 @@ const buildAcademicContextSupport = (
     .filter((course) =>
       !course.deletedAt
       && (!currentSemester || course.semesterId === currentSemester.id));
+  const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
   const openStudyTasks = snapshot.tasks
     .filter((task) =>
       !task.deletedAt
@@ -264,7 +276,8 @@ const buildAcademicContextSupport = (
       && isStudyTask(task))
     .slice()
     .sort((left, right) => {
-      const dateDiff = parseSortableDate(resolveTaskDate(left)) - parseSortableDate(resolveTaskDate(right));
+      const dateDiff = parseSortableDate(resolveTaskDate(left, dayStartHour))
+        - parseSortableDate(resolveTaskDate(right, dayStartHour));
       if (dateDiff !== 0) {
         return dateDiff;
       }
@@ -272,16 +285,16 @@ const buildAcademicContextSupport = (
       return right.updatedAt.localeCompare(left.updatedAt);
     });
   const overdueStudyTasks = activeDate
-    ? openStudyTasks.filter((task) => resolveTaskDate(task) < activeDate)
+    ? openStudyTasks.filter((task) => resolveTaskDate(task, dayStartHour) < activeDate)
     : [];
   const upcomingStudyTasks = activeDate
-    ? openStudyTasks.filter((task) => resolveTaskDate(task) >= activeDate)
+    ? openStudyTasks.filter((task) => resolveTaskDate(task, dayStartHour) >= activeDate)
     : openStudyTasks;
   const summaryLines: string[] = [];
   const evidence: AIAssistantContextEvidence[] = [];
   const academicOverview = [
     currentSemester
-      ? `semester ${currentSemester.name}${currentWeekNumber > 0 ? ` week ${currentWeekNumber}` : ''}`
+      ? `semester ${currentSemester.name}${currentWeekNumber !== null && currentWeekNumber > 0 ? ` week ${currentWeekNumber}` : ''}`
       : 'semester unset',
     `courses ${activeCourses.length}`,
     `open study tasks ${openStudyTasks.length}`,
@@ -364,7 +377,7 @@ const buildAcademicContextSupport = (
         sourceId: `course-focus:${course.id}`,
         title: `${course.name} 推进线索`,
         summary: courseFocus,
-        date: course.updatedAt.slice(0, 10),
+        date: formatLocalDateFromIso(course.updatedAt, dayStartHour),
       });
     });
 
@@ -673,7 +686,7 @@ export const buildAIAssistantContextPack = (
       sourceId: card.id,
       title: card.title,
       summary: card.summary,
-      ...(card.lastConfirmedAt ? { date: card.lastConfirmedAt.slice(0, 10) } : {}),
+      ...(card.lastConfirmedAt ? { date: formatLocalDateFromIso(card.lastConfirmedAt, snapshot.settings?.schedule?.dayStartHour) } : {}),
       ...(card.sourceRefs[0]?.excerpt ? { excerpt: card.sourceRefs[0].excerpt } : {}),
       memoryId: card.id,
     });
@@ -690,7 +703,7 @@ export const buildAIAssistantContextPack = (
       title: note.title,
       summary: note.excerpt,
       excerpt: note.excerpt,
-      ...(note.modifiedTime ? { date: note.modifiedTime.slice(0, 10) } : {}),
+      ...(note.modifiedTime ? { date: formatLocalDateFromIso(note.modifiedTime, snapshot.settings?.schedule?.dayStartHour) } : {}),
     });
   });
 
@@ -806,7 +819,7 @@ export const buildAIAssistantContextPack = (
             : '',
           scheduleSummary,
         ].filter(Boolean).join(' | '),
-        date: course.updatedAt.slice(0, 10),
+        date: formatLocalDateFromIso(course.updatedAt, snapshot.settings?.schedule?.dayStartHour),
         ...(course.defaultLocation
           ? { excerpt: `默认地点 ${course.defaultLocation}` }
           : {}),
@@ -1087,7 +1100,7 @@ const buildRangeScanEvidence = (
   snapshot: DBData,
   range: RecallDateRange,
 ): AIAssistantContextEvidence[] => {
-  const datedItems: { date: string; build: () => AIAssistantContextEvidence }[] = [];
+  const datedItems: { date: string; endDate?: string; build: () => AIAssistantContextEvidence }[] = [];
   const habitById = new Map(
     snapshot.habits
       .filter((habit) => !habit.deletedAt)
@@ -1099,9 +1112,13 @@ const buildRangeScanEvidence = (
     if (!taskDate) {
       return;
     }
+    const taskEndDate = task.endDate && task.dateMode === 'range' && task.endDate >= taskDate
+      ? task.endDate
+      : taskDate;
 
     datedItems.push({
       date: taskDate,
+      endDate: taskEndDate,
       build: () => ({
         id: `task:${task.id}`,
         sourceType: 'task',
@@ -1229,6 +1246,7 @@ const buildRangeScanEvidence = (
     .forEach((review) => {
       datedItems.push({
         date: review.startDate,
+        endDate: review.endDate,
         build: () => ({
           id: `weekly-review:${review.id}`,
           sourceType: 'weeklyReview',
@@ -1240,12 +1258,10 @@ const buildRangeScanEvidence = (
       });
     });
 
-  // 区间明细直查（2026-11-17 2.1.41 修复 A 二版）：区间内全量返回、不在此处
-  // 截断——配额截断移到 search 层打分之后（每来源类型按分数取 top，token 强
-  // 命中的具体记录必然入选；首版「先盲采样再打分」会漏掉采样点之间的记录，
-  // RM41 披萨即在此暴露）。统计类提问的完整性由区间总览行独立承担。
+  // 区间明细直查（2026-11-17 2.1.41 修复 A 二版 + AI-11 重叠过滤）：
+  // 按 [date, endDate ?? date] 与查询区间重叠过滤，避免跨月周回顾/区间任务被误删。
   return datedItems
-    .filter((item) => item.date >= range.start && item.date <= range.end)
+    .filter((item) => (item.endDate ?? item.date) >= range.start && item.date <= range.end)
     .sort((left, right) => left.date.localeCompare(right.date))
     .map((item) => item.build());
 };

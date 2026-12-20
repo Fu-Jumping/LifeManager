@@ -1,0 +1,153 @@
+// @vitest-environment node
+import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  assertValidMoveTarget,
+  assertWritableNoteTarget,
+  buildFileTree,
+  cleanupNotesMetaOnDelete,
+  isMarkdownFileName,
+  migrateNotesMetaOnPathChange,
+  readNotesMetaFromRoot,
+  resolveAndValidateTargetPath,
+  resolvePathInRoot,
+  searchNotes,
+  validateNoteSegmentName,
+  writeNotesMetaToRoot,
+} from './notesFsCore';
+
+describe('pure node notesFsCore (zero electron mock)', () => {
+  let rootDir = '';
+  let outsideDir = '';
+
+  beforeEach(async () => {
+    rootDir = await fs.mkdtemp(path.join(tmpdir(), 'lm-notes-core-'));
+    outsideDir = await fs.mkdtemp(path.join(tmpdir(), 'lm-notes-outside-'));
+  });
+
+  afterEach(async () => {
+    if (rootDir) {
+      await fs.rm(rootDir, { recursive: true, force: true });
+    }
+    if (outsideDir) {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates markdown filenames and note segment names', () => {
+    expect(isMarkdownFileName('daily.md')).toBe(true);
+    expect(isMarkdownFileName('README.MD')).toBe(true);
+    expect(isMarkdownFileName('plain.txt')).toBe(false);
+
+    expect(validateNoteSegmentName('学习笔记.md')).toBe('学习笔记.md');
+    expect(validateNoteSegmentName('todo-2026.md')).toBe('todo-2026.md');
+
+    for (const invalid of ['', '   ', '.', '..', '.hidden', '..todo.md', 'a/b.md', 'a\\b.md', 'bad:name.md', 'bad?.md', 'a\u0001b.md']) {
+      expect(() => validateNoteSegmentName(invalid)).toThrow();
+    }
+  });
+
+  it('resolves paths inside root and blocks parent traversal and symlink escapes', async () => {
+    expect(resolvePathInRoot('study/math.md', rootDir)).toBe(path.join(rootDir, 'study', 'math.md'));
+    expect(resolvePathInRoot('..todo.md', rootDir)).toBe(path.join(rootDir, '..todo.md'));
+
+    expect(() => resolvePathInRoot('..', rootDir)).toThrow();
+    expect(() => resolvePathInRoot('../outside.md', rootDir)).toThrow();
+    expect(() => resolvePathInRoot(path.join(outsideDir, 'secret.md'), rootDir)).toThrow();
+
+    expect(() => resolveAndValidateTargetPath('study/valid.md', rootDir)).not.toThrow();
+    expect(() => resolveAndValidateTargetPath('study/', rootDir)).toThrow();
+    expect(() => resolveAndValidateTargetPath('.hidden/note.md', rootDir)).toThrow();
+
+    // Test directory junction / symlink escape on real filesystem
+    await fs.writeFile(path.join(outsideDir, 'escape.md'), '# Outside', 'utf8');
+    const junctionPath = path.join(rootDir, 'linked-outside');
+    let linkCreated = false;
+    try {
+      await fs.symlink(outsideDir, junctionPath, process.platform === 'win32' ? 'junction' : 'dir');
+      linkCreated = true;
+    } catch {
+      linkCreated = false;
+    }
+
+    if (linkCreated) {
+      expect(() => resolvePathInRoot('linked-outside/escape.md', rootDir)).toThrow();
+    }
+  });
+
+  it('reads, writes, migrates, and cleans up .lifemanager/note-meta.json', async () => {
+    expect(await readNotesMetaFromRoot(rootDir)).toEqual({ version: 1, docs: {} });
+
+    await writeNotesMetaToRoot(rootDir, {
+      version: 1,
+      docs: {
+        'draft.md': { tags: [' 复盘 ', ''], starred: true },
+        'empty.md': { tags: [], starred: false },
+        'folder/nested.md': { tags: ['周报'] },
+      },
+    });
+
+    const loaded = await readNotesMetaFromRoot(rootDir);
+    expect(loaded).toEqual({
+      version: 1,
+      docs: {
+        'draft.md': { tags: ['复盘'], starred: true },
+        'folder/nested.md': { tags: ['周报'] },
+      },
+    });
+
+    await migrateNotesMetaOnPathChange(
+      rootDir,
+      path.join(rootDir, 'draft.md'),
+      path.join(rootDir, 'archive', 'final.md'),
+    );
+    const afterMigrate = await readNotesMetaFromRoot(rootDir);
+    expect(afterMigrate.docs['draft.md']).toBeUndefined();
+    expect(afterMigrate.docs[path.join('archive', 'final.md')]).toEqual({ tags: ['复盘'], starred: true });
+
+    await cleanupNotesMetaOnDelete(rootDir, path.join(rootDir, 'folder'));
+    const afterCleanup = await readNotesMetaFromRoot(rootDir);
+    expect(afterCleanup.docs['folder/nested.md']).toBeUndefined();
+    expect(afterCleanup.docs[path.join('archive', 'final.md')]).toEqual({ tags: ['复盘'], starred: true });
+  });
+
+  it('builds directory tree and searches notes with title-first and multi-token ranking', async () => {
+    await fs.mkdir(path.join(rootDir, '.lifemanager'), { recursive: true });
+    await fs.writeFile(path.join(rootDir, '.lifemanager', 'note-meta.json'), '{}', 'utf8');
+    await fs.mkdir(path.join(rootDir, 'projects'), { recursive: true });
+    await fs.writeFile(path.join(rootDir, 'projects', 'alpha-plan.md'), '# Plan\nExecution steps', 'utf8');
+    await fs.writeFile(path.join(rootDir, 'beta.MD'), '# Beta\nContains plan keyword in body', 'utf8');
+    await fs.writeFile(path.join(rootDir, 'ignored.txt'), 'plan', 'utf8');
+
+    const tree = await buildFileTree(rootDir);
+    expect(tree.map((node) => node.title)).toEqual(['projects', 'beta.MD']);
+    expect(tree[0]?.children?.map((node) => node.title)).toEqual(['alpha-plan.md']);
+
+    const results = await searchNotes(rootDir, 'plan', { limit: 10 });
+    expect(results.map((item) => item.title)).toEqual(['alpha-plan.md', 'beta.MD']);
+    expect(results[0]?.matchType).toBe('title');
+    expect(results[1]?.matchType).toBe('content');
+  });
+
+  it('validates writable note targets and move targets', async () => {
+    await fs.mkdir(path.join(rootDir, 'folder', 'nested'), { recursive: true });
+    await fs.writeFile(path.join(rootDir, 'note.md'), '# Note', 'utf8');
+
+    await expect(assertWritableNoteTarget(path.join(rootDir, 'note.md'))).resolves.toBeUndefined();
+    await expect(assertWritableNoteTarget(path.join(rootDir, 'missing.md'))).rejects.toMatchObject({
+      code: 'NOTE_TARGET_MISSING',
+    });
+    await expect(assertWritableNoteTarget(path.join(rootDir, 'folder'))).rejects.toMatchObject({
+      code: 'NOTE_TARGET_NOT_FILE',
+    });
+
+    await expect(
+      assertValidMoveTarget(
+        path.join(rootDir, 'folder'),
+        path.join(rootDir, 'folder', 'nested', 'folder'),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_MOVE_TARGET' });
+  });
+});

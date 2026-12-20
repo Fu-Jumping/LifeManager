@@ -149,7 +149,21 @@ export const readAuthorizedMediaRoots = (rootsPath: string) => {
 };
 
 export const writeAuthorizedMediaRoots = (rootsPath: string, roots: string[]) => {
-  fs.writeFileSync(rootsPath, JSON.stringify(normalizeRootList(roots), null, 2), 'utf-8');
+  const dir = path.dirname(rootsPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const payload = JSON.stringify(normalizeRootList(roots), null, 2);
+  const tmpPath = `${rootsPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, rootsPath);
+  } catch (error) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore cleanup failure
+    }
+    throw error;
+  }
 };
 
 export const addAuthorizedMediaRoots = (rootsPath: string, roots: string[]) => {
@@ -181,6 +195,53 @@ export const resolveLifemanagerRequestPath = (
   }
 
   return normalizeFsPath(pathname, platform);
+};
+
+export const parseHttpByteRange = (
+  rangeHeader: string,
+  fileSize: number,
+): { start: number; end: number } | null => {
+  if (!Number.isSafeInteger(fileSize) || fileSize <= 0) {
+    return null;
+  }
+  const trimmed = rangeHeader.trim();
+  const match = /^bytes=([^,]+)/i.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const spec = match[1].trim();
+  const dashIndex = spec.indexOf('-');
+  if (dashIndex === -1) {
+    return null;
+  }
+  const startRaw = spec.slice(0, dashIndex).trim();
+  const endRaw = spec.slice(dashIndex + 1).trim();
+
+  if (startRaw === '' && endRaw === '') {
+    return null;
+  }
+
+  if (startRaw === '') {
+    if (!/^\d+$/.test(endRaw)) return null;
+    const suffixLength = Number(endRaw);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
+    const start = Math.max(0, fileSize - suffixLength);
+    return { start, end: fileSize - 1 };
+  }
+
+  if (!/^\d+$/.test(startRaw)) return null;
+  const start = Number(startRaw);
+  if (!Number.isSafeInteger(start) || start >= fileSize) return null;
+
+  if (endRaw === '') {
+    return { start, end: fileSize - 1 };
+  }
+
+  if (!/^\d+$/.test(endRaw)) return null;
+  const rawEnd = Number(endRaw);
+  if (!Number.isSafeInteger(rawEnd) || rawEnd < start) return null;
+
+  return { start, end: Math.min(rawEnd, fileSize - 1) };
 };
 
 export const isPathAllowedByRoots = (

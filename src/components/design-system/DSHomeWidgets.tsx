@@ -32,7 +32,12 @@ export const DSTimeDivider: React.FC<DSTimeDividerProps> = ({
 
   if (start === undefined && end === undefined) {
     return (
-      <span className={classes} aria-label={ariaLabel} data-testid={dataTestId}>
+      <span
+        className={classes}
+        aria-label={ariaLabel}
+        role={ariaLabel ? 'img' : undefined}
+        data-testid={dataTestId}
+      >
         <FigmaIcon name="time-divider" size={size} />
       </span>
     );
@@ -79,6 +84,7 @@ export const DSCalendarWeek: React.FC<DSCalendarWeekProps> = ({
       .filter(Boolean)
       .join(' ')}
     aria-label={ariaLabel}
+    role={ariaLabel && (label === undefined || label === null) ? 'img' : undefined}
     data-testid={dataTestId}
   >
     <FigmaIcon name="calendar-week-illustration" size={size} />

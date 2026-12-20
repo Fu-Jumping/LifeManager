@@ -1,11 +1,11 @@
 import React from 'react';
-import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
 import { upsertHabitRecord } from '../../commands/habits';
 import { saveTask, setTaskCompleted } from '../../commands/tasks';
 import { getDailyProjectCollections } from '../../services/projectCollections';
 import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../../services/projectRules';
 import { resolveTasksForDate } from '../../services/recurringTasks';
+import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../../utils/syncFilters';
 import { formatLogicalDate } from '../../utils/logicalDate';
@@ -21,23 +21,6 @@ import type {
 } from './types';
 
 type TargetsSnapshot = Pick<DBData, 'tasks' | 'taskOccurrences' | 'habits' | 'habitRecords'>;
-
-const isHabitDueOnDate = (habit: Habit, targetDate: string): boolean => {
-  if (!isActiveHabit(habit)) return false;
-  const { type, days, interval } = habit.frequency;
-  const date = dayjs(targetDate);
-
-  if (type === 'daily') return true;
-  if (type === 'weekly') return !days || days.length === 0 ? true : days.includes(date.day());
-  if (type === 'monthly') return !days || days.length === 0 ? true : days.includes(date.date());
-  if (type === 'custom') {
-    if (!interval) return true;
-    const created = dayjs(habit.createdAt);
-    const diff = date.diff(created, 'day');
-    return diff >= 0 && diff % interval === 0;
-  }
-  return true;
-};
 
 const buildTaskTimeLabel = (task: Task): string | undefined => {
   if (task.startTime && task.endTime) return `${task.startTime} - ${task.endTime}`;
@@ -199,9 +182,9 @@ export const useFocusTargets = ({
   const todayHabits = React.useMemo(
     () =>
       habits
-        .filter((habit) => isHabitDueOnDate(habit, resolvedDate))
+        .filter((habit) => isHabitDueOnDate(habit, resolvedDate, dayStartHour))
         .map((habit) => toHabitView(habit, habitRecords, resolvedDate)),
-    [habitRecords, habits, resolvedDate],
+    [dayStartHour, habitRecords, habits, resolvedDate],
   );
 
   React.useEffect(() => {

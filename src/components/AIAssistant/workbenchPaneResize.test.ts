@@ -81,6 +81,7 @@ describe('workbenchPaneResize', () => {
     expect(computeRightInspectorMaxWidth(1040, 248)).toBe(372);
     expect(computeRightInspectorMaxWidth(800, 248)).toBe(RIGHT_INSPECTOR_MIN_WIDTH);
     expect(computeRightInspectorMaxWidth(1600, 248)).toBe(RIGHT_INSPECTOR_MAX_WIDTH);
+    expect(RIGHT_INSPECTOR_MIN_WIDTH).toBe(300);
     expect(MAIN_STREAM_MIN_WIDTH).toBe(420);
     expect(clampPaneWidth(Number.NaN, 200, 360)).toBe(200);
   });

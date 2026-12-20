@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { AIAssistantTaskManagerSourceState } from '../../../types/ai';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { TaskManagerObjectFilter, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
 import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
@@ -29,20 +29,12 @@ export function useTaskManagerViewState({
   const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatus | null>(null);
   const [showCompleted, setShowCompletedState] = useState(false);
   const [kanbanGroupBy, setKanbanGroupBy] = useState<'status' | 'scene'>('status');
-  const [logicalDate, setLogicalDateState] = useState(() => (
-    restoreState?.activeDate ?? formatLogicalDate(undefined, dayStartHour)
-  ));
-  const isCustomLogicalDateRef = useRef(Boolean(restoreState?.activeDate));
+  const logicalToday = useLogicalToday(dayStartHour);
   const [calendarPanelDate, setCalendarPanelDate] = useState<string>(() => (
-    restoreState?.activeDate ?? formatLogicalDate(undefined, dayStartHour)
+    restoreState?.activeDate ?? logicalToday
   ));
   const [calendarPanelMode, setCalendarPanelMode] = useState<'month' | 'year'>('month');
   const hasCustomCalendarPanelRef = useRef(Boolean(restoreState?.activeDate));
-
-  const setLogicalDate = useCallback((nextDate: string) => {
-    isCustomLogicalDateRef.current = true;
-    setLogicalDateState(nextDate);
-  }, []);
 
   const setShowCompleted = useCallback((nextShowCompleted: boolean) => {
     setShowCompletedState(nextShowCompleted);
@@ -57,23 +49,16 @@ export function useTaskManagerViewState({
     }
 
     setActiveTab(normalizeTaskManagerVisibleView(restoreState.activeView));
-    isCustomLogicalDateRef.current = true;
-    setLogicalDateState(restoreState.activeDate);
     hasCustomCalendarPanelRef.current = true;
     setCalendarPanelDate(restoreState.activeDate);
     onRestoreStateApplied?.();
   }, [onRestoreStateApplied, restoreState]);
 
   useEffect(() => {
-    if (isCustomLogicalDateRef.current) {
-      return;
-    }
-    const nextLogicalDate = formatLogicalDate(undefined, dayStartHour);
-    setLogicalDateState(nextLogicalDate);
     if (!hasCustomCalendarPanelRef.current) {
-      setCalendarPanelDate(nextLogicalDate);
+      setCalendarPanelDate(logicalToday);
     }
-  }, [dayStartHour]);
+  }, [logicalToday]);
 
   const handleSetCalendarPanelDate = useCallback((nextDate: string) => {
     hasCustomCalendarPanelRef.current = true;
@@ -117,8 +102,8 @@ export function useTaskManagerViewState({
     setShowCompleted,
     kanbanGroupBy,
     setKanbanGroupBy,
-    logicalDate,
-    setLogicalDate,
+    logicalDate: logicalToday,
+    setLogicalDate: handleSetCalendarPanelDate,
     calendarPanelDate,
     setCalendarPanelDate: handleSetCalendarPanelDate,
     calendarPanelMode,

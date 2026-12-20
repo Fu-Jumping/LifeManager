@@ -254,4 +254,42 @@ describe('memoryIpc', () => {
       expect(handleMock).toHaveBeenCalledWith(channel, expect.any(Function));
     }
   });
+
+  it('blocks all 6 mutating IPC handlers under active external write lease while allowing snapshot (K-3)', async () => {
+    const memoryModule = await import('./memoryIpc');
+    handleMock.mockClear();
+    removeHandlerMock.mockClear();
+
+    const registered = new Map<string, (...args: unknown[]) => unknown>();
+    handleMock.mockImplementation((channel: string, fn: (...args: unknown[]) => unknown) => {
+      registered.set(channel, fn);
+    });
+
+    memoryModule.setupAIMemory({
+      getSnapshot: () => createEmptyDBData(),
+      getSqliteDatabase: () => null,
+      now: () => '2026-12-10T12:00:00.000Z',
+    });
+
+    const guardFn = (channel: string) => {
+      throw new Error(`外部 AI 正在只读观战模式写入，已拦截 ${channel}`);
+    };
+    (memoryModule as { setExternalWriteLeaseGuard?: (g: ((c: string) => void) | null) => void }).setExternalWriteLeaseGuard?.(guardFn);
+    try {
+      expect(() => registered.get(AI_MEMORY_IPC_CHANNELS.snapshot)!({})).not.toThrow();
+      const mutatingChannels = [
+        AI_MEMORY_IPC_CHANNELS.profileUpsert,
+        AI_MEMORY_IPC_CHANNELS.profileSetLock,
+        AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
+        AI_MEMORY_IPC_CHANNELS.memoryUpdate,
+        AI_MEMORY_IPC_CHANNELS.memoryForget,
+        AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
+      ];
+      for (const ch of mutatingChannels) {
+        expect(() => registered.get(ch)!({}, {})).toThrow(/只读观战模式/);
+      }
+    } finally {
+      (memoryModule as { setExternalWriteLeaseGuard?: (g: ((c: string) => void) | null) => void }).setExternalWriteLeaseGuard?.(null);
+    }
+  });
 });

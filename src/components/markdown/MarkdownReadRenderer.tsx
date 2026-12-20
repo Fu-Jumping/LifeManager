@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
-import { MDXEditor } from '@mdxeditor/editor';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import './MarkdownReadRenderer.css';
+import { useTheme } from '../../context/ThemeContext';
 import { createMarkdownReadPlugins } from './markdownRendererPlugins';
 
 export type MarkdownReadDisplayMode = 'narrow' | 'wide';
@@ -73,8 +74,12 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   onRendered,
 }) => {
   const plugins = useMemo(() => createMarkdownReadPlugins(), []);
-  const rootRef = React.useRef<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const mdxEditorRef = useRef<MDXEditorMethods | null>(null);
+  const lastSyncedMarkdownRef = useRef(markdown);
+  const { isDarkMode } = useTheme();
   const isExportMode = variant === 'export' || disableLazyImages;
+  const useDarkTheme = variant !== 'export' && isDarkMode;
   const rootClassName = [
     'markdown-read-renderer',
     `markdown-read-renderer--${displayMode}`,
@@ -83,6 +88,19 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   ]
     .filter(Boolean)
     .join(' ');
+  const mdxClassName = [
+    'markdown-read-renderer__mdx',
+    useDarkTheme ? 'dark-theme' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  useEffect(() => {
+    if (markdown !== lastSyncedMarkdownRef.current) {
+      mdxEditorRef.current?.setMarkdown?.(markdown);
+      lastSyncedMarkdownRef.current = markdown;
+    }
+  }, [markdown]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -165,9 +183,10 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   return (
     <section ref={rootRef} className={rootClassName} aria-label={ariaLabel} data-testid={testId}>
       <MDXEditor
+        ref={mdxEditorRef}
         markdown={markdown}
         readOnly
-        className="markdown-read-renderer__mdx"
+        className={mdxClassName}
         contentEditableClassName={`markdown-read-prose markdown-read-prose--${displayMode}`}
         plugins={plugins}
       />

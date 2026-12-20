@@ -23,6 +23,7 @@ export const FigmaIcon: React.FC<FigmaIconProps> = ({
   ...rest
 }) => {
   const entry = FIGMA_ICON_REGISTRY[name];
+  if (!entry) return null;
   const resolvedAriaHidden = ariaHidden ?? (ariaLabel ? undefined : true);
 
   return (

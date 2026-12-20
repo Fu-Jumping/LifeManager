@@ -311,4 +311,19 @@ describe('Notes prototype workbench scene', () => {
     const afterSwitchSessionKey = editorPropsSpy.mock.calls.at(-1)?.[0]?.sessionKey;
     expect(afterSwitchSessionKey).not.toBe(initialSessionKey);
   });
+
+  it('keeps dark CodeMirror overrides, visible narrow save status, outline overflow, and popup bridges in live CSS', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const notesCss = readFileSync('src/pages/Notes/notes.css', 'utf8');
+    const prototypeCss = readFileSync('src/pages/Notes/notes-prototype.css', 'utf8');
+    expect(prototypeCss).toContain("html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper']");
+    expect(prototypeCss).not.toMatch(/@container\s*\(\s*inline-size\s*<\s*1060px\s*\)\s*\{\s*\.notes-save-status\s*\{\s*display:\s*none;/);
+    expect(prototypeCss).toMatch(/\.notes-right-rail\s*\{[^}]*overflow:\s*hidden/);
+    expect(prototypeCss).toContain('.notes-sidebar-resize:focus-visible::after');
+    expect(notesCss).toContain('.mdxeditor-popup-container');
+    expect(notesCss).toContain('--basePageBg');
+    expect(notesCss).not.toContain('.mdxeditor-popup-container [class*="content"]');
+    expect(notesCss).toMatch(/@media print\s*\{[\s\S]*--lm-paper-bg:/);
+  });
 });

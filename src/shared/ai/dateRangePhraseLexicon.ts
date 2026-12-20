@@ -35,7 +35,7 @@ export interface AIAssistantDateRange {
 export const MAX_DATE_RANGE_DAYS = 90;
 
 const CN_NUM = '[0-9零〇一二两三四五六七八九十百]+';
-const DAY_TOKEN = '(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}月\\d{1,2}[日号]|\\d{1,4}[日号]|大后天|下下?周[一二三四五六日天]|(?:本|这)周[一二三四五六日天]|下周[一二三四五六日天]|周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|上上?周末|下周末|周末|明晚|今晚|昨晚|昨夜|前天|后天|明天|明日|昨天|今天|今日)';
+const DAY_TOKEN = '(?:\\d{4}年\\d{1,2}月\\d{1,2}[日号]|\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}月\\d{1,2}[日号]|\\d{1,4}[日号]|大后天|大前天|(?:下下?|上上?|本|这)?(?:周|星期|礼拜)[一二三四五六日天]|上上?周末|下周末|这周末|本周末|周末|明儿个?|今儿个?|明早|今早|明晚|今晚|昨晚|昨夜|前天|后天|明天|明日|昨天|今天|今日)';
 const RANGE_CONNECTOR = '(?:到|至|~|～|—|－|-)';
 
 const EXPLICIT_RANGE_PATTERN = new RegExp(
@@ -102,9 +102,47 @@ const resolveBareDay = (day: number, anchorDate: string): string | null => {
   );
 };
 
+/** 裸「D号」作为区间终点时，继承 startDate 所在月份向后推演到最近有效日期。 */
+const resolveBareDayAfterStart = (day: number, startDate: string): string | null => {
+  const start = parseDateKey(startDate);
+  if (!start || day < 1 || day > 31) {
+    return null;
+  }
+  for (let offset = 0; offset <= 12; offset += 1) {
+    const date = new Date(Date.UTC(start.year, start.month - 1 + offset, 1));
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    if (day > getDaysInMonth(year, month)) {
+      continue;
+    }
+    const candidate = toDateKey({ year, month, day });
+    if (candidate >= startDate) {
+      return candidate;
+    }
+  }
+  return null;
+};
+
+/** 区分显式起止区间短语（「明天到后天」「11月12日到15日」）与纯时长短语（「连续四天」）。 */
+export const isExplicitDateRangePhrase = (phrase: string): boolean => (
+  EXPLICIT_RANGE_PATTERN.test(phrase.trim())
+);
+
 /** 解析单个日期端点；显式日期本地补齐，相对词委托词法单一拥有者。 */
-const resolveDayToken = (token: string, anchorDate: string): string | null => {
+const resolveDayToken = (
+  token: string,
+  anchorDate: string,
+  options?: { inheritFromStartDate?: boolean },
+): string | null => {
   const trimmed = token.trim();
+  const chineseFullDate = /^(\d{4})年(\d{1,2})月(\d{1,2})[日号]$/u.exec(trimmed);
+  if (chineseFullDate) {
+    const parsed = parseDateKey(
+      `${chineseFullDate[1]}-${pad2(Number.parseInt(chineseFullDate[2], 10))}-${pad2(Number.parseInt(chineseFullDate[3], 10))}`,
+    );
+    return parsed ? toDateKey(parsed) : null;
+  }
+
   const isoLike = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(trimmed);
   if (isoLike) {
     const parsed = parseDateKey(
@@ -121,26 +159,31 @@ const resolveDayToken = (token: string, anchorDate: string): string | null => {
     }
     const month = Number.parseInt(monthDay[1], 10);
     const day = Number.parseInt(monthDay[2], 10);
-    let year = anchor.year;
-    let resolved = toDateKey({ year, month, day });
-    if (!parseDateKey(resolved)) {
+    if (month < 1 || month > 12 || day < 1 || day > 31) {
       return null;
     }
-    // 跨年就近：显式月日落后锚点半年以上时按次年理解。
-    const halfYearLater = addDays(resolved, 183);
-    if (halfYearLater && halfYearLater < anchorDate) {
-      year += 1;
-      resolved = toDateKey({ year, month, day });
-      if (!parseDateKey(resolved)) {
-        return null;
+    // 先推有效年（覆盖 2 月 29 日跨闰年），再校验半年跨年就近。
+    for (let yearOffset = 0; yearOffset <= 8; yearOffset += 1) {
+      const year = anchor.year + yearOffset;
+      if (day > getDaysInMonth(year, month)) {
+        continue;
       }
+      const resolved = toDateKey({ year, month, day });
+      const halfYearLater = addDays(resolved, 183);
+      if (halfYearLater && halfYearLater < anchorDate) {
+        continue;
+      }
+      return resolved;
     }
-    return resolved;
+    return null;
   }
 
   const bareDay = /^(\d{1,2})[日号]$/u.exec(trimmed);
   if (bareDay) {
-    return resolveBareDay(Number.parseInt(bareDay[1], 10), anchorDate);
+    const day = Number.parseInt(bareDay[1], 10);
+    return options?.inheritFromStartDate
+      ? resolveBareDayAfterStart(day, anchorDate)
+      : resolveBareDay(day, anchorDate);
   }
 
   return resolveFirstDatePhrase(trimmed, anchorDate);
@@ -177,7 +220,18 @@ export const parseDateRangePhrase = (
   const explicit = EXPLICIT_RANGE_PATTERN.exec(normalizedPhrase);
   if (explicit) {
     startDate = resolveDayToken(explicit[1], anchor);
-    endDate = resolveDayToken(explicit[2], anchor);
+    const endToken = explicit[2].trim();
+    const shouldInheritFromStart = Boolean(
+      startDate
+      && (
+        /^\d{1,2}[日号]$/u.test(endToken)
+        || /^(?:周|星期|礼拜)[一二三四五六日天]$/u.test(endToken)
+        || /^\d{1,2}月\d{1,2}[日号]$/u.test(endToken)
+      ),
+    );
+    endDate = shouldInheritFromStart && startDate
+      ? resolveDayToken(endToken, startDate, { inheritFromStartDate: true })
+      : resolveDayToken(endToken, anchor);
   } else {
     const duration = DURATION_PATTERN.exec(normalizedPhrase);
     if (duration) {

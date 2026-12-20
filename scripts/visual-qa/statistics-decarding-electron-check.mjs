@@ -202,13 +202,13 @@ pageLoop: {
   await page.locator('[data-testid="stat-heatmap-grid"] button').nth(30).click();
   const readoutChanged = await page.getByTestId('stat-heat-readout').textContent();
   // 读数条应从「今天（末格）」切换为点选的那一天（日期随运行日变化，断言相对变化）。
-  check('点选更新读数条', Boolean(readoutChanged) && readoutChanged !== readoutBefore && readoutChanged.includes('11月08日'), readoutChanged?.slice(0, 40));
+  check('点选更新读数条', Boolean(readoutChanged) && readoutChanged !== readoutBefore && /已选\s*\d{1,2}月\d{2}日/.test(readoutChanged), readoutChanged?.slice(0, 40));
   await page.getByRole('tab', { name: '近半年' }).click();
   await page.waitForTimeout(400);
-  const longCells = await page.locator('[data-testid="stat-heatmap-grid--long"] span').count();
+  const longCells = await page.locator('[data-testid="stat-heatmap-grid--long"] .stat-heat-cell-long').count();
   check('近半年 184 格', longCells === 184, longCells);
   const leveledCells = await page.evaluate(() => (
-    document.querySelectorAll('[data-testid="stat-heatmap-grid--long"] span[data-level="1"], [data-testid="stat-heatmap-grid--long"] span[data-level="2"], [data-testid="stat-heatmap-grid--long"] span[data-level="3"], [data-testid="stat-heatmap-grid--long"] span[data-level="4"]').length
+    document.querySelectorAll('[data-testid="stat-heatmap-grid--long"] .stat-heat-cell-long[data-level="1"], [data-testid="stat-heatmap-grid--long"] .stat-heat-cell-long[data-level="2"], [data-testid="stat-heatmap-grid--long"] .stat-heat-cell-long[data-level="3"], [data-testid="stat-heatmap-grid--long"] .stat-heat-cell-long[data-level="4"]').length
   ));
   check('近半年可见历史活动（含 250 天前）', leveledCells >= 10, leveledCells);
   await page.getByRole('tab', { name: '近 60 天' }).click();

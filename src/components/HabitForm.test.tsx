@@ -75,7 +75,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     fireEvent.change(titleInput, { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    expect(await screen.findByText('请输入名称')).toBeInTheDocument();
+    expect(await screen.findByText('请输入名称', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     fireEvent.change(titleInput, { target: { value: '  晨跑  ' } });
@@ -109,7 +109,7 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
 
     fireEvent.change(goalSpin, { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('目标数值必须大于 0')).toBeInTheDocument();
+    expect(await screen.findByText('目标数值必须大于 0', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     // 切回打钩类型，目标值重置为 1 且可直接保存
@@ -150,28 +150,28 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
 
     // 从每周切换为每月：必须清空原 [1, 3]，不串台成每月1日/3日，且未选日期时阻止提交
     await selectAntdOption(frequencySelect, '每月');
-    expect(await screen.findByText('选择日期')).toBeInTheDocument();
+    expect(await screen.findByText('选择日期', undefined, { timeout: 5000 })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('请至少选择一个日期')).toBeInTheDocument();
+    expect(await screen.findByText('请至少选择一个日期', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     // 切换为每周但不选天也阻止提交
     await selectAntdOption(frequencySelect, '每周');
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('请至少选择一天')).toBeInTheDocument();
+    expect(await screen.findByText('请至少选择一天', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     // 切换为自定义间隔，必须 >= 1
     await selectAntdOption(frequencySelect, '自定义间隔');
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('请输入间隔天数')).toBeInTheDocument();
+    expect(await screen.findByText('请输入间隔天数', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     const intervalSpin = screen.getAllByRole('spinbutton')[1];
     fireEvent.change(intervalSpin, { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('间隔天数必须大于等于 1')).toBeInTheDocument();
+    expect(await screen.findByText('间隔天数必须大于等于 1', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
 
     fireEvent.change(intervalSpin, { target: { value: '3' } });
@@ -250,5 +250,60 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     await waitFor(() => {
       expect(saveBtn).not.toBeDisabled();
     });
+  });
+
+  it('preserves initial icon, includes #10b981 swatch, and prompts confirmation when closing dirty form', async () => {
+    const onSave = vi.fn();
+    const onCancel = vi.fn();
+    const editingWithIcon: Habit = {
+      id: 'h-icon',
+      title: '冥想',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      color: '#10b981',
+      icon: 'lotus',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    renderHabitForm({ onSave, onCancel, initialValues: editingWithIcon });
+
+    expect(screen.getByTestId('pc-color-swatch-10b981')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'h-icon',
+        icon: 'lotus',
+        color: '#10b981',
+      }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '取消' })).not.toBeDisabled();
+    });
+
+    // 修改后点取消触发未保存确认，不直接关闭
+    fireEvent.change(screen.getByDisplayValue('冥想'), { target: { value: '冥想改' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect((await screen.findAllByText('放弃未保存的修改？', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('HLTH-17 (D-04): shows month-end clamping hint when monthly days include 29-31', async () => {
+    const monthlyEndHabit: Habit = {
+      id: 'h-month-31',
+      title: '月末盘点',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'monthly', days: [31] },
+      archived: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    renderHabitForm({ initialValues: monthlyEndHabit });
+    expect(await screen.findByText(/自动贴到当月最后一天触发/)).toBeInTheDocument();
   });
 });

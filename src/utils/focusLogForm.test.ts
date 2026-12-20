@@ -144,4 +144,78 @@ describe('focusLogForm', () => {
 
     expect(conflicts).toEqual([]);
   });
+
+  it('detects real conflicts and rejects false conflicts under dayStartHour > 0', () => {
+    const draft = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-10',
+        startTime: '00:30',
+        endTime: '01:30',
+        duration: 60,
+        tag: 'Late Study',
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+
+    const conflicts = findFocusLogConflicts(
+      draft,
+      [
+        {
+          id: 'real-overlap',
+          date: '2026-04-10',
+          startTime: '23:30',
+          endTime: '01:00',
+          duration: 90,
+          tag: 'Overlap',
+        },
+        {
+          id: 'previous-logical-day',
+          date: '2026-04-09',
+          startTime: '23:30',
+          endTime: '01:00',
+          duration: 90,
+          tag: 'Yesterday',
+        },
+      ],
+      { dayStartHour: 4, draftDateKind: 'logical' },
+    );
+
+    expect(conflicts.map((item) => item.id)).toEqual(['real-overlap']);
+
+    const futureDraft = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-10',
+        startTime: '02:30',
+        endTime: '03:30',
+        duration: 60,
+        tag: 'Future Late Study',
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+    expect(isFocusLogDraftInFuture(futureDraft, dayjs('2026-04-11T01:30:00'), { dayStartHour: 4, dateKind: 'logical' })).toBe(true);
+  });
+
+  it('rejects duration >= 1440, <= 0, or greater than the start/end span', () => {
+    expect(() => buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '10:00',
+      duration: 1440,
+      tag: 'Too Long',
+    })).toThrow('专注时长须在 1 到 1439 分钟之间');
+
+    expect(() => buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '10:00',
+      duration: 0,
+      tag: 'Zero',
+    })).toThrow('专注时长须在 1 到 1439 分钟之间');
+
+    expect(() => buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:30',
+      duration: 60,
+      tag: 'Over Span',
+    })).toThrow('专注时长不能超过起止时间跨度');
+  });
 });

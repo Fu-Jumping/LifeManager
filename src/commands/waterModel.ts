@@ -1,8 +1,7 @@
 import type { DailyWater, WaterIntake } from '../types';
+import { formatLocalClockTime, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 
 const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_PATTERN = /^\d{2}:\d{2}(?::\d{2})?$/;
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
@@ -12,12 +11,12 @@ const normalizeTime = (value: string | undefined): string => {
     return '00:00';
   }
 
-  const trimmed = value.trim();
-  if (!TIME_PATTERN.test(trimmed)) {
+  const parsed = parseHourMinute(value, { allow24: false });
+  if (!parsed) {
     return '00:00';
   }
 
-  return trimmed.length >= 5 ? trimmed.slice(0, 5) : '00:00';
+  return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`;
 };
 
 const MIN_WATER_GOAL = 100;
@@ -44,22 +43,26 @@ const normalizeWaterGoal = (value: unknown, fallback = FALLBACK_WATER_GOAL): num
     : safeFallback;
 };
 
-const toDayStartIso = (date: string | undefined): string =>
-  isNonEmptyString(date) && DATE_PATTERN.test(date.trim())
-    ? `${date.trim()}T00:00:00.000Z`
-    : EPOCH_ISO;
+const toDayStartIso = (date: string | undefined): string => {
+  if (!isNonEmptyString(date) || !isValidCalendarDate(date.trim())) {
+    return EPOCH_ISO;
+  }
+  const [year, month, day] = date.trim().split('-').map(Number);
+  return new Date(year, month - 1, day, 0, 0, 0, 0).toISOString();
+};
 
 const toDateTimeIso = (
   date: string | undefined,
   time: string | undefined,
   fallback: string,
 ): string => {
-  if (!isNonEmptyString(date) || !DATE_PATTERN.test(date.trim())) {
+  if (!isNonEmptyString(date) || !isValidCalendarDate(date.trim())) {
     return fallback;
   }
 
-  const normalizedTime = normalizeTime(time);
-  return `${date.trim()}T${normalizedTime}:00.000Z`;
+  const parsedTime = parseHourMinute(normalizeTime(time), { allow24: false });
+  const [year, month, day] = date.trim().split('-').map(Number);
+  return new Date(year, month - 1, day, parsedTime?.hour ?? 0, parsedTime?.minute ?? 0, 0, 0).toISOString();
 };
 
 const maxIso = (...values: Array<string | null | undefined>): string =>
@@ -348,7 +351,7 @@ export const addWaterIntakeToRecords = (
       );
   const intake: WaterIntake = {
     intakeId: input.intakeId ?? createRuntimeWaterIntakeId(input.date, nowIso),
-    time: normalizeTime(input.time ?? nowIso.slice(11, 16)),
+    time: normalizeTime(input.time ?? formatLocalClockTime(nowIso)),
     amount: normalizeNumber(input.amount, 0),
     createdAt: nowIso,
     updatedAt: nowIso,

@@ -227,6 +227,7 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('diet-timeline')).toHaveLength(2);
     });
+    expect(screen.getByTestId('health-diet-timeline').textContent).toContain('近期饮食时间线');
     const groups = screen.getByTestId('health-diet-timeline-groups');
     expect(groups.textContent).toContain('2026-05-10');
     expect(groups.textContent).toContain('2026-05-08');
@@ -299,6 +300,7 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', '');
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-active-fav-id', '');
       expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-prefilled', '');
     });
   });

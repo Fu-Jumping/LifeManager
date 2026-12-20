@@ -200,4 +200,34 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     );
     expect(screen.queryByText('导入手表 / 手环睡眠 CSV')).not.toBeInTheDocument();
   });
+
+  it('handles file read failures gracefully, sets aria-labelledby on file input, and merges against fresh getDB on confirm', async () => {
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+    const fileInput = document.getElementById('sleep-csv-file-input') as HTMLInputElement;
+    expect(fileInput).toHaveAttribute('aria-labelledby', 'sleep-csv-file-label');
+
+    // 文件读取异常不崩且清空状态
+    const brokenFile = new File(['bad'], 'broken.csv', { type: 'text/csv' });
+    Object.defineProperty(brokenFile, 'text', {
+      value: vi.fn().mockRejectedValue(new Error('read error')),
+    });
+    fireEvent.change(fileInput, { target: { files: [brokenFile] } });
+    expect(await screen.findByText('读取 CSV 文件失败')).toBeInTheDocument();
+
+    // 正常加载后，导入确认时再读一次最新 getDB 合并
+    await loadCsv(HUAWEI_CSV);
+    await screen.findByTestId('sleep-csv-import-preview');
+    const callsBeforeConfirm = getDBMock.mock.calls.length;
+    fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
+    await waitFor(() => {
+      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(getDBMock.mock.calls.length).toBeGreaterThan(callsBeforeConfirm);
+  });
 });

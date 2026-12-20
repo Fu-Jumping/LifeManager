@@ -125,7 +125,7 @@ export const createReflectionLetterCommands = (
       const letters = await repository.readAll();
       return letters
         .filter(isActiveLetter)
-        .sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1));
+        .sort((a, b) => b.weekStart.localeCompare(a.weekStart));
     },
     updateReflectionLetterAction: async (letterId, patch, nowIso = new Date().toISOString()) => {
       const letters = await repository.readAll();

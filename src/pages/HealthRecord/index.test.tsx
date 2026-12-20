@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HealthRecordPage from './index';
@@ -71,5 +71,45 @@ describe('HealthRecordPage dayStartHour logical today', () => {
     fireEvent.click(screen.getByTestId('health-back-today-btn'));
     expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-09');
     expect(screen.getByTestId('health-back-today-btn')).toHaveAttribute('hidden');
+  });
+
+  it('HLTH-18: rolls default selectedDate forward on focus after crossing dayStartHour boundary, unless locked to history', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 55, 0)); // 逻辑今天 2026-05-09
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: {
+        diet: { dailyWaterGoal: 2000 },
+        schedule: { dayStartHour: 4 },
+      },
+    });
+
+    render(
+      <App>
+        <HealthRecordPage />
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-09');
+      expect(screen.getByTestId('health-date-text')).toHaveTextContent('今天 · 05/09');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 跨过 04:00 换日点并触发窗口聚焦：未锁定历史日时自动跟进到 2026-05-10
+    act(() => {
+      vi.setSystemTime(new Date(2026, 4, 10, 4, 5, 0));
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-10');
+    });
+    expect(screen.getByTestId('health-date-text')).toHaveTextContent('今天 · 05/10');
   });
 });

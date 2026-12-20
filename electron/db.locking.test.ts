@@ -1,0 +1,387 @@
+// @vitest-environment node
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { SqliteStore } from './storage/sqliteStore';
+
+const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+const browserWindowInstances: any[] = [];
+let currentUserData = '';
+
+const ipcMainMock = {
+  handle: vi.fn((channel: string, handler: (...args: any[]) => Promise<any>) => {
+    handlers.set(channel, handler);
+  }),
+};
+
+class BrowserWindowMock {
+  static getAllWindows = vi.fn(() => browserWindowInstances);
+  webContents = { send: vi.fn() };
+  isDestroyed = vi.fn(() => false);
+  constructor() {
+    browserWindowInstances.push(this);
+  }
+}
+
+const appMock = {
+  getPath: vi.fn(() => currentUserData),
+  getVersion: vi.fn(() => '2.3.0-test'),
+};
+
+vi.mock('electron', () => ({
+  app: appMock,
+  BrowserWindow: BrowserWindowMock,
+  ipcMain: ipcMainMock,
+}));
+
+const tempDirs: string[] = [];
+
+const makeTempDir = (prefix = 'lm-db-locking-'): string => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore transient Windows handle release delays
+    }
+  }
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetModules();
+  vi.doUnmock('./storage/sqliteStore');
+  handlers.clear();
+  browserWindowInstances.length = 0;
+  currentUserData = '';
+});
+
+describe('SQLite error classification, busy retry, and external write lease guard', () => {
+  it('classifies SQLITE_BUSY/LOCKED and SQLITE_CORRUPT/NOTADB errors accurately', async () => {
+    const { isSqliteBusyOrLockedError, isSqliteCorruptError } = await import('./storage/sqliteErrors');
+
+    expect(isSqliteBusyOrLockedError(Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }))).toBe(true);
+    expect(isSqliteBusyOrLockedError(Object.assign(new Error('table locked'), { code: 'SQLITE_LOCKED' }))).toBe(true);
+    expect(isSqliteBusyOrLockedError(new Error('SQLITE_BUSY: database is locked'))).toBe(true);
+    expect(isSqliteBusyOrLockedError(new Error('SQLITE_NOTADB: file is not a database'))).toBe(false);
+
+    expect(isSqliteCorruptError(Object.assign(new Error('file is not a database'), { code: 'SQLITE_NOTADB' }))).toBe(true);
+    expect(isSqliteCorruptError(Object.assign(new Error('malformed'), { code: 'SQLITE_CORRUPT' }))).toBe(true);
+    expect(isSqliteCorruptError(new Error('SQLite schema marker missing: storage tables exist but meta.schema_version is absent'))).toBe(true);
+    expect(isSqliteCorruptError(Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }))).toBe(false);
+  });
+
+  it('waits out a brief concurrent BEGIN EXCLUSIVE lock via busy_timeout = 5000', async () => {
+    const dir = makeTempDir();
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+
+    const seed = SqliteStore.open(sqlitePath);
+    seed.data.tasks.push({
+      id: 'task-locked-1',
+      title: 'Before lock',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    });
+    await seed.write();
+    seed.close();
+
+    const lockScript = `
+      import Database from 'better-sqlite3';
+      const db = new Database(process.env.LOCK_DB_PATH);
+      db.exec('BEGIN EXCLUSIVE');
+      process.stdout.write('LOCKED\\n');
+      setTimeout(() => {
+        try { db.exec('COMMIT'); } finally { db.close(); }
+      }, 250);
+    `;
+
+    const child = spawn(process.execPath, ['--input-type=module', '-e', lockScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, LOCK_DB_PATH: sqlitePath },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const childClosed = new Promise<void>((resolve, reject) => {
+      let stderr = '';
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(`Locker child exited with code ${code}: ${stderr}`));
+          return;
+        }
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      let stdout = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += String(chunk);
+        if (stdout.includes('LOCKED')) {
+          resolve();
+        }
+      });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (!stdout.includes('LOCKED')) {
+          reject(new Error(`Locker child exited before locking (code=${code})`));
+        }
+      });
+    });
+
+    const reopened = SqliteStore.open(sqlitePath);
+    try {
+      expect(reopened.data.tasks.map((task) => task.id)).toEqual(['task-locked-1']);
+    } finally {
+      reopened.close();
+      await childClosed;
+    }
+  });
+
+  it('openSqliteWithBusyRetry retries 150ms/300ms/600ms on SQLITE_BUSY and succeeds when lock clears', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const mod = await import('./db');
+
+    let attempts = 0;
+    const fakeStore = { data: {}, write: async () => {} } as unknown as SqliteStore;
+    const delays: number[] = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...args: any[]) => void, ms?: number) => {
+      delays.push(ms ?? 0);
+      return originalSetTimeout(fn, 0);
+    }) as typeof setTimeout);
+
+    const store = await mod.openSqliteWithBusyRetry(
+      path.join(dir, 'lifemanager.db'),
+      () => {
+        attempts += 1;
+        if (attempts <= 3) {
+          throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+        }
+        return fakeStore;
+      },
+    );
+
+    expect(store).toBe(fakeStore);
+    expect(attempts).toBe(4);
+    expect(delays).toEqual([150, 300, 600]);
+  });
+
+  it('never calls archiveCorruptSqliteFile or creates .corrupt-* when SQLITE_BUSY/LOCKED persists in setupDB', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+
+    const seed = SqliteStore.open(sqlitePath);
+    seed.data.tasks.push({
+      id: 'preserve-me',
+      title: 'Must not be archived',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    });
+    await seed.write();
+    seed.close();
+    const originalBytes = fs.readFileSync(sqlitePath);
+
+    const busyError = Object.assign(new Error('SQLITE_BUSY: database is locked'), { code: 'SQLITE_BUSY' });
+    vi.doMock('./storage/sqliteStore', () => ({
+      SqliteStore: {
+        open: vi.fn(() => {
+          throw busyError;
+        }),
+      },
+    }));
+
+    const originalSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...args: any[]) => void) => {
+      return originalSetTimeout(fn, 0);
+    }) as typeof setTimeout);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const dirFiles = fs.readdirSync(dir);
+    expect(dirFiles.filter((file) => file.includes('corrupt-'))).toEqual([]);
+    expect(fs.existsSync(sqlitePath)).toBe(true);
+    expect(fs.readFileSync(sqlitePath)).toEqual(originalBytes);
+    expect(errorSpy.mock.calls.flat().map(String).join('\n')).toContain('falling back');
+  });
+
+  it('archives truly corrupted SQLite bytes to .corrupt-* and creates a fresh empty database', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    fs.writeFileSync(sqlitePath, 'corrupted non-sqlite garbage bytes'.repeat(64), 'utf8');
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const corruptFiles = fs.readdirSync(dir).filter((file) => file.includes('lifemanager.db.corrupt-'));
+    expect(corruptFiles).toHaveLength(1);
+    expect(errorSpy.mock.calls.flat().map(String).join('\n')).toContain('NEW EMPTY');
+
+    const candidate = mod.getMainDB() as unknown as { close?: () => void };
+    candidate.close?.();
+  });
+
+  it('migrateJsonToSqlite step 1 rethrows SQLITE_BUSY without archiving or deleting existing lifemanager.db', async () => {
+    const dir = makeTempDir();
+    const jsonPath = path.join(dir, 'db.json');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    fs.writeFileSync(jsonPath, JSON.stringify({ tasks: [], habits: [] }), 'utf8');
+    fs.writeFileSync(sqlitePath, 'locked-db-placeholder', 'utf8');
+
+    const busyError = Object.assign(new Error('SQLITE_LOCKED: database table is locked'), { code: 'SQLITE_LOCKED' });
+    vi.doMock('./storage/sqliteStore', () => ({
+      SqliteStore: {
+        open: vi.fn(() => {
+          throw busyError;
+        }),
+      },
+    }));
+
+    const { migrateJsonToSqlite } = await import('./storage/jsonMigrator');
+    await expect(migrateJsonToSqlite(jsonPath, sqlitePath)).rejects.toThrow(/SQLITE_LOCKED/);
+
+    expect(fs.readdirSync(dir).filter((file) => file.includes('corrupt-'))).toEqual([]);
+    expect(fs.existsSync(sqlitePath)).toBe(true);
+    expect(fs.readFileSync(sqlitePath, 'utf8')).toBe('locked-db-placeholder');
+  });
+
+  it('enforces external write lease guard on renderer write IPC only, never blocking mutateMainDB, and exports broadcastAllDBCollections', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const win = new BrowserWindowMock();
+    expect(typeof mod.broadcastAllDBCollections).toBe('function');
+    mod.broadcastAllDBCollections(null);
+    expect(win.webContents.send).toHaveBeenCalled();
+    win.webContents.send.mockClear();
+
+    const blockedChannels: string[] = [];
+    mod.setExternalWriteLeaseGuard((channel) => {
+      blockedChannels.push(channel);
+      throw new Error('外部 AI 正在协同整理记录，当前处于只读观战模式，暂不能保存本地修改。');
+    });
+
+    await expect(handlers.get('db:write')!({}, { tasks: [] })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:update')!({ sender: null }, 'tasks', [])).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:chat-mutate')!({ sender: null }, { type: 'delete-session', sessionId: 's1' })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:replace-all')!({ sender: null }, { tasks: [], habits: [] })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:clear-all')!({}, { keepSettings: true })).rejects.toThrow(/只读观战模式/);
+    expect(blockedChannels).toEqual(['db:write', 'db:update', 'db:chat-mutate', 'db:replace-all', 'db:clear-all']);
+
+    // Read IPC and main-process mutateMainDB must remain unblocked
+    expect(handlers.get('db:read')!()).toBeTruthy();
+    const createdId = await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'main-mutated-task',
+        title: 'External agent write via mutateMainDB',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T00:00:00.000Z',
+        updatedAt: '2026-12-18T00:00:00.000Z',
+      });
+      return { changedKeys: ['tasks'], result: 'main-mutated-task' };
+    });
+    expect(createdId).toBe('main-mutated-task');
+
+    // Clearing guard restores renderer write IPC
+    mod.setExternalWriteLeaseGuard(null);
+    const afterClear = await handlers.get('db:update')!({ sender: null }, 'tasks', []);
+    expect(afterClear.tasks).toEqual([]);
+
+    const candidate = mod.getMainDB() as unknown as { close?: () => void };
+    candidate.close?.();
+  });
+
+  it('validates bridgeContract scope permissions and domain group matching', async () => {
+    const { isAllowedByBridgeScope, matchToolDomainGroup } = await import('./external/bridgeContract');
+
+    expect(isAllowedByBridgeScope('R0', 'read')).toBe(true);
+    expect(isAllowedByBridgeScope('R1', 'read')).toBe(false);
+    expect(isAllowedByBridgeScope('R2', 'read')).toBe(false);
+    expect(isAllowedByBridgeScope('R3', 'read')).toBe(false);
+
+    expect(isAllowedByBridgeScope('R0', 'write_r1')).toBe(true);
+    expect(isAllowedByBridgeScope('R1', 'write_r1')).toBe(true);
+    expect(isAllowedByBridgeScope('R2', 'write_r1')).toBe(false);
+    expect(isAllowedByBridgeScope('R3', 'write_r1')).toBe(false);
+
+    expect(isAllowedByBridgeScope('R0', 'write_r2_trusted_snapshot')).toBe(true);
+    expect(isAllowedByBridgeScope('R1', 'write_r2_trusted_snapshot')).toBe(true);
+    expect(isAllowedByBridgeScope('R2', 'write_r2_trusted_snapshot')).toBe(true);
+    expect(isAllowedByBridgeScope('R3', 'write_r2_trusted_snapshot')).toBe(false);
+
+    expect(matchToolDomainGroup('task.create', 'all')).toBe(true);
+    expect(matchToolDomainGroup('task.create', 'core')).toBe(true);
+    expect(matchToolDomainGroup('task.create', 'notes')).toBe(false);
+    expect(matchToolDomainGroup('notes.read', 'notes')).toBe(true);
+    expect(matchToolDomainGroup('sleep.upsert', 'wellness')).toBe(true);
+    expect(matchToolDomainGroup('focus.start', 'focus')).toBe(true);
+    expect(matchToolDomainGroup('focusLog.create', 'focus')).toBe(true);
+    expect(matchToolDomainGroup('memory.search', 'memory')).toBe(true);
+    expect(matchToolDomainGroup('settings.get_public', 'system')).toBe(true);
+  });
+
+  it('swapMainSqliteFile removes stale wal/shm/journal sidecar files before opening restored backup', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const backupPath = path.join(dir, 'backup.db');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+
+    const seed = SqliteStore.open(backupPath);
+    seed.data.tasks.push({
+      id: 'task-from-backup',
+      title: '来自备份',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    });
+    await seed.write();
+    seed.close();
+
+    const mod = await import('./db');
+    await mod.setupDB();
+    fs.writeFileSync(`${sqlitePath}-wal`, 'stale-wal', 'utf8');
+    fs.writeFileSync(`${sqlitePath}-shm`, 'stale-shm', 'utf8');
+    fs.writeFileSync(`${sqlitePath}-journal`, 'stale-journal', 'utf8');
+
+    await mod.swapMainSqliteFile(backupPath);
+
+    expect(fs.existsSync(`${sqlitePath}-wal`)).toBe(false);
+    expect(fs.existsSync(`${sqlitePath}-shm`)).toBe(false);
+    expect(fs.existsSync(`${sqlitePath}-journal`)).toBe(false);
+    expect(mod.getMainDB().data.tasks.map((task) => task.id)).toEqual(['task-from-backup']);
+
+    const checkRow = mod.getMainSqliteDatabase()?.prepare('PRAGMA quick_check').get() as Record<string, unknown>;
+    expect(String(Object.values(checkRow)[0] ?? '').toLowerCase()).toBe('ok');
+
+    const candidate = mod.getMainDB() as unknown as { close?: () => void };
+    candidate.close?.();
+  });
+});

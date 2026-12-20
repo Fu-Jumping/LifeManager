@@ -7,12 +7,15 @@ import type {
   AgentRouteDecision,
 } from '../../../src/types/aiAgent';
 import { normalizeAIReplyLength } from '../../../src/shared/ai/modelRuntimeSettings';
+import { formatLocalDateFromIso, normalizeDayStartHour } from '../../../src/utils/logicalDate';
 
 export interface Tier0PerceptionOptions {
   activeViewContext?: AgentActiveViewContext;
   nowIso?: string;
   hasHistory?: boolean;
   replyLength?: AIReplyLength;
+  dayStartHour?: number;
+  startOfWeek?: 0 | 1;
 }
 
 export interface Tier0RoutingOptions {
@@ -42,6 +45,8 @@ export interface DynamicTailContextInput {
   emotionLevel?: AgentEmotionLevel;
   activeViewContext?: AgentActiveViewContext;
   replyLength?: AIReplyLength;
+  dayStartHour?: number;
+  startOfWeek?: 0 | 1;
 }
 
 const buildReplyLengthGuidance = (replyLength: AIReplyLength): string[] => {
@@ -144,9 +149,21 @@ const CONCRETE_WRITE_INTENT_PATTERN =
 const GREETING_OR_CHITCHAT_ONLY_PATTERN =
   /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
 
+const TIMEZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
 const extractLocalOrIsoHour = (nowIso?: string): number => {
   if (typeof nowIso === 'string' && nowIso.trim().length > 0) {
     const trimmed = nowIso.trim();
+    // AI-01：含时区后缀（Z / ±HH:MM）优先经 Date.parse → getHours() 取本地小时，
+    // 防止把 UTC 小时直接当成用户本地小时判昼夜时段。
+    if (TIMEZONE_SUFFIX_PATTERN.test(trimmed)) {
+      const parsedMs = Date.parse(trimmed);
+      if (Number.isFinite(parsedMs)) {
+        return new Date(parsedMs).getHours();
+      }
+    }
+
     const isoHourMatch = trimmed.match(/(?:^|\d{4}-\d{2}-\d{2})[T ](\d{2}):\d{2}/);
     if (isoHourMatch) {
       const hour = Number.parseInt(isoHourMatch[1], 10);
@@ -162,6 +179,30 @@ const extractLocalOrIsoHour = (nowIso?: string): number => {
   }
 
   return new Date().getHours();
+};
+
+const formatLocalDateTimeSummary = (nowIso: string): {
+  localDateTime: string;
+  weekdayLabel: string;
+  timeZone: string;
+  dateObj: Date;
+} => {
+  const parsedMs = Date.parse(nowIso);
+  const dateObj = Number.isFinite(parsedMs) ? new Date(parsedMs) : new Date();
+  const pad2 = (value: number): string => String(value).padStart(2, '0');
+  const localDateTime = `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())} ${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
+  const weekdayLabel = WEEKDAY_LABELS[dateObj.getDay()] ?? '';
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local';
+  return { localDateTime, weekdayLabel, timeZone, dateObj };
+};
+
+const computeWeekBounds = (logicalToday: string, startOfWeek: 0 | 1): { start: string; end: string } => {
+  const [year, month, day] = logicalToday.split('-').map(Number);
+  const anchor = new Date(Date.UTC(year, month - 1, day));
+  const diffToStart = (anchor.getUTCDay() - startOfWeek + 7) % 7;
+  const start = new Date(Date.UTC(year, month - 1, day - diffToStart)).toISOString().slice(0, 10);
+  const end = new Date(Date.UTC(year, month - 1, day - diffToStart + 6)).toISOString().slice(0, 10);
+  return { start, end };
 };
 
 /**
@@ -379,10 +420,18 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
   const circadianWindow = params.circadianWindow ?? getCircadianWindow(nowIso);
   const emotionLevel = params.emotionLevel ?? 'neutral';
   const view = params.activeViewContext;
+  const dayStartHour = normalizeDayStartHour(params.dayStartHour);
+  const startOfWeek: 0 | 1 = params.startOfWeek === 0 ? 0 : 1;
+  const { localDateTime, weekdayLabel, timeZone, dateObj } = formatLocalDateTimeSummary(nowIso);
+  const logicalToday = formatLocalDateFromIso(dateObj, dayStartHour);
+  const weekBounds = computeWeekBounds(logicalToday, startOfWeek);
 
   const lines = [
     '[动态运行上下文]',
     `- 当前时间: ${nowIso}`,
+    `- 本地时间: ${localDateTime} ${weekdayLabel} (${timeZone})`,
+    `- 逻辑今日: ${logicalToday} (换日点 ${String(dayStartHour).padStart(2, '0')}:00)`,
+    `- 本周区间: ${weekBounds.start} ~ ${weekBounds.end} (周起始: ${startOfWeek === 0 ? '周日' : '周一'})`,
     `- 昼夜时段: ${circadianWindow} (${CIRCADIAN_WINDOW_LABELS[circadianWindow]})`,
     `- 情绪状态: ${emotionLevel}`,
   ];
@@ -435,6 +484,8 @@ export const analyzeTier0Perception = (
     emotionLevel,
     activeViewContext: options.activeViewContext,
     replyLength: options.replyLength,
+    dayStartHour: options.dayStartHour,
+    startOfWeek: options.startOfWeek,
   });
 
   return {

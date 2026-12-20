@@ -63,53 +63,50 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const [waterGoalSetting, setWaterGoalSetting] = useState(FALLBACK_WATER_GOAL);
   const [dayStartHour, setDayStartHour] = useState(0);
   const [prefilledSlot, setPrefilledSlot] = useState<PrefilledSlot | null>(null);
-  const kpiFetchSeqRef = useRef(0);
-  const datesFetchSeqRef = useRef(0);
+  const dietFetchSeqRef = useRef(0);
+  const waterAndSettingsFetchSeqRef = useRef(0);
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const isToday = isLogicalToday(selectedDateText, dayStartHour);
 
-  const fetchKpiData = useCallback(async () => {
-    const requestId = ++kpiFetchSeqRef.current;
+  const fetchDietData = useCallback(async () => {
+    const requestId = ++dietFetchSeqRef.current;
     try {
       const db = await getDB();
-      if (kpiFetchSeqRef.current !== requestId) {
+      if (dietFetchSeqRef.current !== requestId) {
         return;
       }
-      setDayDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
+      const activeRecords = (db.dietRecords ?? []).filter(isActiveSyncEntity);
+      setDayDietRecords(activeRecords);
       setDietRecordsLoaded(true);
+      const dates = Array.from(new Set(activeRecords.map((record) => record.date)))
+        .sort((left, right) => right.localeCompare(left))
+        .slice(0, 14);
+      setRecordDates(dates);
+    } catch (error) {
+      if (dietFetchSeqRef.current === requestId) {
+        console.error('Failed to fetch diet records:', error);
+      }
+    }
+  }, []);
+
+  const fetchWaterAndSettings = useCallback(async () => {
+    const requestId = ++waterAndSettingsFetchSeqRef.current;
+    try {
+      const db = await getDB();
+      if (waterAndSettingsFetchSeqRef.current !== requestId) {
+        return;
+      }
       setDayWaterRecord(
         (db.waterRecords ?? []).find((record) => record.date === selectedDateText && isActiveSyncEntity(record)) ?? null,
       );
       setWaterGoalSetting(resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal));
       setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
     } catch (error) {
-      if (kpiFetchSeqRef.current === requestId) {
-        console.error('Failed to fetch diet kpi data:', error);
+      if (waterAndSettingsFetchSeqRef.current === requestId) {
+        console.error('Failed to fetch water and settings data:', error);
       }
     }
   }, [selectedDateText]);
-
-  const fetchRecordDates = useCallback(async () => {
-    const requestId = ++datesFetchSeqRef.current;
-    try {
-      const db = await getDB();
-      if (datesFetchSeqRef.current !== requestId) {
-        return;
-      }
-      const dates = Array.from(new Set(
-        (db.dietRecords ?? [])
-          .filter(isActiveSyncEntity)
-          .map((record) => record.date),
-      ))
-        .sort((left, right) => right.localeCompare(left))
-        .slice(0, 14);
-      setRecordDates(dates);
-    } catch (error) {
-      if (datesFetchSeqRef.current === requestId) {
-        console.error('Failed to fetch diet record dates:', error);
-      }
-    }
-  }, []);
 
   const syncActiveFavoriteWithList = useCallback((favoritesList: DietFavorite[]) => {
     setActiveFavorite((current) => {
@@ -146,6 +143,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
 
   useEffect(() => {
     setEditingRecord(null);
+    setActiveFavorite(null);
     setPrefilledSlot(null);
   }, [selectedDateText]);
 
@@ -160,45 +158,35 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   }, [dayDietRecords, dietRecordsLoaded, editingRecord]);
 
   useEffect(() => {
-    void fetchKpiData();
-    if (showAllDates) {
-      void fetchRecordDates();
-    }
+    void fetchDietData();
+    void fetchWaterAndSettings();
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
       if (!detail || !detail.key) {
-        void fetchKpiData();
-        if (showAllDates) {
-          void fetchRecordDates();
-        }
+        void fetchDietData();
+        void fetchWaterAndSettings();
         void refreshActiveFavorite();
         return;
       }
 
       if (detail.key === 'dietRecords') {
         if (Array.isArray(detail.value)) {
-          kpiFetchSeqRef.current += 1;
+          dietFetchSeqRef.current += 1;
           const activeRecords = (detail.value as DietRecord[]).filter(isActiveSyncEntity);
           setDayDietRecords(activeRecords);
           setDietRecordsLoaded(true);
-          if (showAllDates) {
-            datesFetchSeqRef.current += 1;
-            const dates = Array.from(new Set(activeRecords.map((record) => record.date)))
-              .sort((left, right) => right.localeCompare(left))
-              .slice(0, 14);
-            setRecordDates(dates);
-          }
+          const dates = Array.from(new Set(activeRecords.map((record) => record.date)))
+            .sort((left, right) => right.localeCompare(left))
+            .slice(0, 14);
+          setRecordDates(dates);
           return;
         }
-        void fetchKpiData();
-        if (showAllDates) {
-          void fetchRecordDates();
-        }
+        void fetchDietData();
         return;
       }
 
       if (detail.key === 'waterRecords' || detail.key === 'settings') {
-        void fetchKpiData();
+        void fetchWaterAndSettings();
         return;
       }
 
@@ -210,7 +198,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     };
     window.addEventListener(DB_UPDATED_EVENT, handler);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, [fetchKpiData, fetchRecordDates, refreshActiveFavorite, showAllDates]);
+  }, [fetchDietData, fetchWaterAndSettings, refreshActiveFavorite]);
 
   const dayMeals = useMemo(
     () => dayDietRecords.filter((record) => record.date === selectedDateText && !record.deletedAt),
@@ -246,9 +234,6 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
       const existingFavorite = (db.dietFavorites ?? []).find((favorite) => (
         !favorite.deletedAt
         && favorite.name === record.name
-        && favorite.feeling === record.feeling
-        && JSON.stringify(favorite.icons ?? []) === JSON.stringify(icons)
-        && JSON.stringify(favorite.tags ?? []) === JSON.stringify(record.tags ?? [])
       ));
 
       const result = await saveDietFavorite({
@@ -325,11 +310,15 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             onClearFavorite={() => setActiveFavorite(null)}
           />
 
-          <section className="diet-timeline" aria-label="当日饮食时间线" data-testid="health-diet-timeline">
+          <section
+            className="diet-timeline"
+            aria-label={showAllDates ? '近期饮食时间线' : '当日饮食时间线'}
+            data-testid="health-diet-timeline"
+          >
             <header className="section-head">
               <div className="section-head__title">
                 <img className="board-glyph" src={boardDietAsset} alt="" />
-                <h3>{isToday ? '今日饮食时间线' : '当日饮食时间线'}</h3>
+                <h3>{showAllDates ? '近期饮食时间线' : (isToday ? '今日饮食时间线' : '当日饮食时间线')}</h3>
               </div>
               <div className="section-head__meta health-diet-timeline-tools">
                 <HealthRecordRangeSwitch
@@ -401,6 +390,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                   setEditingRecord(null);
                   setActiveFavorite(null);
                   setPrefilledSlot({ mealType, time, nonce: Date.now() });
+                  window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));
                 }}
               />
             )}
@@ -417,6 +407,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           onApplyFavorite={(favorite) => {
             setActiveFavorite({ ...favorite });
             setEditingRecord(null);
+            window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));
           }}
         />
 

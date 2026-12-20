@@ -114,9 +114,14 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     expect(sharedPrototypeCss).toContain('.tm-tab {');
     expect(sharedPrototypeCss).toMatch(/\.tm-tablist \.tm-tab\s*\{[\s\S]*?\bborder:\s*0;/);
     expect(healthRecordSceneCss).toContain('font-family: var(--lm-paper-font)');
+    expect(healthPrototypeCss).toContain('box-sizing: border-box;');
+    expect(healthPrototypeCss).toContain('var(--lm-paper-accent-hover)');
+    expect(healthPrototypeCss).toContain('@container health-stage (inline-size < 860px)');
     expect(healthPrototypeCss).not.toContain('figma-greenhouse');
     expect(healthPrototypeCss).not.toContain('backdrop-filter: blur');
     expect(container.innerHTML).not.toContain('.figma');
+    expect(screen.getByTestId('health-side')).not.toHaveClass('scroll-hint-y');
+    expect(screen.getByTestId('health-csv-btn')).toHaveAttribute('aria-label', '导入 CSV');
   });
 
   it('routes the prototype topbar tabs and keeps aria-pressed in sync', () => {
@@ -228,5 +233,40 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     // 组合键豁免
     fireEvent.keyDown(document.body, { key: 'ArrowUp', ctrlKey: true });
     expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+
+    // interactive ARIA controls & open floating layers 豁免
+    const slider = document.createElement('div');
+    slider.setAttribute('role', 'slider');
+    slider.tabIndex = 0;
+    container.appendChild(slider);
+    slider.focus();
+    fireEvent.keyDown(slider, { key: 'ArrowUp' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    container.appendChild(dialog);
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+    dialog.remove();
+  });
+
+  it('toggles the date-picker cleanly without reopening on second click and sets tabIndex=-1 on hidden anchor', () => {
+    renderScene();
+
+    const anchorInput = document.querySelector('.health-date-picker-anchor input') as HTMLInputElement | null;
+    expect(anchorInput).not.toBeNull();
+    expect(anchorInput).toHaveAttribute('tabindex', '-1');
+
+    const pickerBtn = screen.getByTestId('health-date-picker-button');
+    expect(pickerBtn).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.mouseDown(pickerBtn);
+    fireEvent.click(pickerBtn);
+    expect(pickerBtn).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.mouseDown(pickerBtn);
+    fireEvent.click(pickerBtn);
+    expect(pickerBtn).toHaveAttribute('aria-expanded', 'false');
   });
 });

@@ -22,6 +22,10 @@ import {
 } from '../shared/ai/taskDateResolution';
 import { resolveRecallChainDateRange } from '../shared/ai/recallDateRange';
 import { buildRecentWellnessDigest } from './wellnessTrends';
+
+const resolveLocalTimeZone = (): string => (
+  Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+);
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
   AIAssistantCitation,
@@ -579,7 +583,7 @@ const createParseInput = (
     : {}),
   context: {
     currentDate: input.activeDate,
-    timezone: 'Asia/Shanghai',
+    timezone: resolveLocalTimeZone(),
     // 能力#6：对话路径 parse 上下文与每日总结页解析路径对齐
     // （周区间 / 饮水默认目标 / 近期健康摘要），提示词消费面 prompts.ts 同源。
     weekStartDate: input.weekRange.start,
@@ -1225,7 +1229,7 @@ export const createAIChatOrchestrator = (
       ...(coachHistory.length > 0 ? { history: coachHistory } : {}),
       context: {
         currentDate: input.activeDate,
-        timezone: 'Asia/Shanghai',
+        timezone: resolveLocalTimeZone(),
         currentPage: input.entry.currentPage,
         sourceLabel: input.entry.sourceLabel,
         sourceIntent: input.entry.initialIntent,
@@ -1464,7 +1468,7 @@ export const createAIChatOrchestrator = (
         history: input.chatHistory ?? [],
         context: {
           currentDate: input.activeDate,
-          timezone: 'Asia/Shanghai',
+          timezone: resolveLocalTimeZone(),
           currentPage: input.entry.currentPage,
           sourceLabel: input.entry.sourceLabel,
           contextSummary: [
@@ -2101,6 +2105,7 @@ export const createAIChatOrchestrator = (
     const digest = buildAIOperationDigest(input.snapshot, {
       weekStart: pack.weekStart,
       weekEnd: pack.weekEnd,
+      dayStartHour: input.snapshot.settings?.schedule?.dayStartHour ?? 0,
     });
     const reflectionLetter: SaveReflectionLetterInput = {
       id: letterId,

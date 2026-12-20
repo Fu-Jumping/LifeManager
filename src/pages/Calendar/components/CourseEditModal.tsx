@@ -1,12 +1,12 @@
 // src/pages/Calendar/components/CourseEditModal.tsx
 import React, { useEffect, useState } from 'react';
 import {
+  App,
   Form,
   InputNumber,
   Popconfirm,
   Select,
   TimePicker,
-  message,
 } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -33,6 +33,7 @@ interface CourseEditModalProps {
   onCancel: () => void;
   onSuccess: () => void;
   course?: Course | null;
+  timeFormat?: '12h' | '24h';
 }
 
 const DAY_OPTIONS = [
@@ -46,19 +47,19 @@ const DAY_OPTIONS = [
 ];
 
 const PRESET_COLORS = [
-  '#10B981',
-  '#f5222d',
-  '#fa8c16',
-  '#fadb14',
-  '#1677ff',
-  '#722ed1',
-  '#eb2f96',
-  '#13c2c2',
-  '#a0d911',
-  '#2f54eb',
-  '#faad14',
-  '#d4380d',
-];
+  { value: '#10B981', label: '翡翠绿' },
+  { value: '#f5222d', label: '朱砂红' },
+  { value: '#fa8c16', label: '琥珀橙' },
+  { value: '#fadb14', label: '明黄' },
+  { value: '#1677ff', label: '晴空蓝' },
+  { value: '#722ed1', label: '葡萄紫' },
+  { value: '#eb2f96', label: '玫瑰粉' },
+  { value: '#13c2c2', label: '青碧色' },
+  { value: '#a0d911', label: '青柠绿' },
+  { value: '#2f54eb', label: '靛青蓝' },
+  { value: '#faad14', label: '金盏黄' },
+  { value: '#d4380d', label: '砖红' },
+] as const;
 
 const WEEK_TYPE_OPTIONS = [
   { value: 'all', label: '每周' },
@@ -74,11 +75,16 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   onCancel,
   onSuccess,
   course,
+  timeFormat,
 }) => {
+  const is12Hours = timeFormat === '12h';
+  const { message } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
   const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
+  const maxExistingEndWeek = Math.max(0, ...(course?.schedule ?? []).map((item) => item.endWeek || 0));
+  const maxScheduleWeek = Math.max(currentSemesterTotalWeeks, 20, maxExistingEndWeek);
 
   useEffect(() => {
     let alive = true;
@@ -171,7 +177,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       if (course) {
         await saveCourse({
           ...course,
-          name: values.name,
+          name: values.name.trim(),
           teacher: values.teacher,
           color: values.color,
           defaultLocation: values.defaultLocation,
@@ -181,7 +187,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       } else {
         await saveCourse({
           id: uuidv4(),
-          name: values.name,
+          name: values.name.trim(),
           teacher: values.teacher,
           color: values.color,
           defaultLocation: values.defaultLocation,
@@ -278,7 +284,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               <Form.Item
                 name="name"
                 label="课程名称"
-                rules={[{ required: true }]}
+                rules={[{ required: true, whitespace: true, message: '请输入课程名称' }]}
                 style={{ flex: 2 }}
               >
                 <DSInput placeholder="例如：高等数学" />
@@ -287,17 +293,22 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                 <DSInput placeholder="选填" />
               </Form.Item>
               <Form.Item name="color" label="颜色" style={{ flex: 1 }}>
-                <Select classNames={selectClassNames}>
+                <Select aria-label="课程颜色" classNames={selectClassNames}>
                   {PRESET_COLORS.map((color) => (
-                    <Option key={color} value={color}>
-                      <div
-                        style={{
-                          width: 20,
-                          height: 20,
-                          background: color,
-                          borderRadius: 4,
-                        }}
-                      />
+                    <Option key={color.value} value={color.value} label={color.label}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 14,
+                            height: 14,
+                            background: color.value,
+                            borderRadius: 4,
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span>{color.label}</span>
+                      </span>
                     </Option>
                   ))}
                 </Select>
@@ -312,8 +323,20 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </section>
 
           <section className="paper-section-card">
-            <Form.List name="schedule">
-              {(fields, { add, remove }) => (
+            <Form.List
+              name="schedule"
+              rules={[
+                {
+                  validator: async (_, schedules) => {
+                    if (!Array.isArray(schedules) || schedules.length === 0) {
+                      return Promise.reject(new Error('请至少添加一条上课时间'));
+                    }
+                    return Promise.resolve();
+                  },
+                },
+              ]}
+            >
+              {(fields, { add, remove }, { errors }) => (
                 <div className="course-edit-schedule-stack">
                   {fields.map(({ key, name, ...restField }) => (
                     <div key={key} className="course-edit-paper-schedule-card">
@@ -348,10 +371,30 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         <Form.Item
                           {...restField}
                           name={[name, 'timeRange']}
-                          rules={[{ required: true, message: '请选择时间段' }]}
+                          rules={[
+                            { required: true, message: '请选择时间段' },
+                            {
+                              validator(_, value) {
+                                if (!Array.isArray(value) || value.length !== 2 || !value[0] || !value[1]) {
+                                  return Promise.resolve();
+                                }
+                                const startMin = (value[0].hour() * 60) + value[0].minute();
+                                const endMin = (value[1].hour() * 60) + value[1].minute();
+                                if (endMin <= startMin) {
+                                  return Promise.reject(new Error('结束时间必须晚于开始时间'));
+                                }
+                                return Promise.resolve();
+                              },
+                            },
+                          ]}
                           style={{ width: 200, marginBottom: 0 }}
                         >
-                          <TimePicker.RangePicker format="HH:mm" classNames={timePickerClassNames} />
+                          <TimePicker.RangePicker
+                            use12Hours={is12Hours}
+                            format={is12Hours ? 'hh:mm A' : 'HH:mm'}
+                            placeholder={['开始时间', '结束时间']}
+                            classNames={timePickerClassNames}
+                          />
                         </Form.Item>
                         <div className="course-edit-location-group">
                           <Form.Item {...restField} name={[name, 'locationBuilding']} noStyle>
@@ -374,7 +417,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         >
                           <InputNumber
                             min={1}
-                            max={Math.max(currentSemesterTotalWeeks, DEFAULT_COURSE_END_WEEK)}
+                            max={maxScheduleWeek}
                             size="small"
                             style={{ width: 60 }}
                             className="course-edit-week-input"
@@ -406,7 +449,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         >
                           <InputNumber
                             min={1}
-                            max={Math.max(currentSemesterTotalWeeks, DEFAULT_COURSE_END_WEEK)}
+                            max={maxScheduleWeek}
                             size="small"
                             style={{ width: 60 }}
                             className="course-edit-week-input"
@@ -429,6 +472,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                       </div>
                     </div>
                   ))}
+                  <Form.ErrorList errors={errors} />
                   <DSButton
                     mode="outlined"
                     className="course-edit-add-schedule"

@@ -930,4 +930,445 @@ describe('readTools', () => {
       expect(items.map((c) => c.name).sort()).toEqual(['数据结构', '高等数学']);
     }
   });
+
+  it('supports reflectionLetters.list, dietFavorites.list, settings.get_public, focus.get_live_snapshot, taskOccurrences.list, memory.audit_list, and chat.search_history', async () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const memoryRepo = createAgentMemoryRepository(db);
+
+    const visibleMem = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '公开学习习惯',
+      content: '早上适合背单词',
+      tags: ['学习'],
+      importance: 7,
+      confidence: 0.9,
+      authority: 'user_explicit',
+      privacyLevel: 'standard',
+      validFrom: '2026-12-10T09:00:00.000Z',
+    });
+    const localOnlyMem = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '私密记录',
+      content: '仅本地可见',
+      tags: [],
+      importance: 8,
+      confidence: 0.9,
+      authority: 'user_explicit',
+      privacyLevel: 'local_only',
+      validFrom: '2026-12-10T09:05:00.000Z',
+    });
+    memoryRepo.upsertProfileField({
+      fieldKey: 'secret_note',
+      category: 'personal',
+      label: '秘密备注',
+      valueText: '不给AI看',
+      actor: 'user',
+      authority: 'user_explicit',
+      confidence: 1,
+      privacyLevel: 'excluded_from_ai',
+    });
+
+    const snapshot = buildSampleSnapshot();
+    snapshot.reflectionLetters = [
+      {
+        id: 'rl-active',
+        weekStart: '2026-12-07',
+        weekEnd: '2026-12-13',
+        generatedAt: '2026-12-13T20:00:00.000Z',
+        observations: [{ dimension: 'focus', text: '专注节奏稳定' }],
+        suggestedAction: { title: '保持上午专注', status: 'suggested' },
+        encouragement: '继续保持',
+        privacyLevel: 'S1-local',
+        derivedFrom: ['focus'],
+        createdAt: '2026-12-13T20:00:00.000Z',
+        updatedAt: '2026-12-13T20:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'rl-deleted',
+        weekStart: '2026-11-30',
+        weekEnd: '2026-12-06',
+        generatedAt: '2026-12-06T20:00:00.000Z',
+        observations: [{ dimension: 'sleep', text: '已删除' }],
+        suggestedAction: { title: '早睡', status: 'rejected' },
+        encouragement: '加油',
+        privacyLevel: 'S1-local',
+        derivedFrom: ['sleep'],
+        createdAt: '2026-12-06T20:00:00.000Z',
+        updatedAt: '2026-12-06T20:00:00.000Z',
+        deletedAt: '2026-12-07T00:00:00.000Z',
+      },
+    ];
+    snapshot.dietFavorites = [
+      {
+        id: 'df-1',
+        name: '鸡胸肉沙拉',
+        icons: ['🥗'],
+        tags: ['healthy', 'high-protein'],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        lastUsedAt: '2026-12-12T12:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'df-del',
+        name: '已删常吃',
+        icons: ['🍔'],
+        tags: ['takeout'],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+        deletedAt: '2026-12-03T00:00:00.000Z',
+      },
+    ];
+    snapshot.taskOccurrences = [
+      {
+        id: 'occ-1',
+        taskId: 't-1',
+        date: '2026-12-11',
+        status: 'completed',
+        createdAt: '2026-12-11T08:00:00.000Z',
+        updatedAt: '2026-12-11T09:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'occ-del',
+        taskId: 't-1',
+        date: '2026-12-10',
+        status: 'todo',
+        createdAt: '2026-12-10T08:00:00.000Z',
+        updatedAt: '2026-12-10T08:00:00.000Z',
+        deletedAt: '2026-12-10T09:00:00.000Z',
+      },
+    ];
+    snapshot.settings = {
+      general: {
+        username: '小满',
+        theme: 'emerald',
+        signature: '日拱一卒',
+        exportPath: 'C:\\Users\\alice\\SecretExport',
+      },
+      schedule: {
+        startHour: 8,
+        endHour: 22,
+        startOfWeek: 1,
+        dayStartHour: 5,
+        timeFormat: '24h',
+        dateFormat: 'YYYY-MM-DD',
+        dateSeparator: '-',
+      },
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://private-proxy.example.com/v1',
+        model: 'gpt-5',
+        apiKey: 'sk-super-secret-do-not-leak',
+        searchApiKey: 'tvly-secret-do-not-leak',
+        notesRootPath: 'C:\\Users\\alice\\PrivateNotes',
+        enableStreaming: true,
+        allowWellnessWrites: true,
+        replyLength: 'balanced',
+      },
+    } as unknown as DBData['settings'];
+    snapshot.aiChatSessions = [
+      {
+        id: 'sess-1',
+        title: '高数复习规划',
+        source: 'drawer',
+        createdAt: '2026-12-10T08:00:00.000Z',
+        updatedAt: '2026-12-11T09:00:00.000Z',
+        archivedAt: null,
+      },
+    ];
+    snapshot.aiChatMessages = [
+      {
+        id: 'msg-visible',
+        sessionId: 'sess-1',
+        role: 'user',
+        createdAt: '2026-12-11T09:00:00.000Z',
+        text: '明早去图书馆刷高数题',
+        blocks: [{ kind: 'text', text: '明早去图书馆刷高数题' }],
+        status: 'complete',
+        contextExcluded: false,
+        clearedAt: null,
+      },
+      {
+        id: 'msg-excluded',
+        sessionId: 'sess-1',
+        role: 'user',
+        createdAt: '2026-12-11T09:05:00.000Z',
+        text: '这条已排除上下文高数',
+        blocks: [{ kind: 'text', text: '这条已排除上下文高数' }],
+        status: 'complete',
+        contextExcluded: true,
+      },
+      {
+        id: 'msg-cleared',
+        sessionId: 'sess-1',
+        role: 'assistant',
+        createdAt: '2026-12-11T09:06:00.000Z',
+        text: '这条已清空高数',
+        blocks: [{ kind: 'text', text: '这条已清空高数' }],
+        status: 'complete',
+        clearedAt: '2026-12-11T10:00:00.000Z',
+      },
+    ];
+
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: () => snapshot,
+        memoryRepo,
+        getLiveFocusSnapshot: () => ({
+          status: 'running',
+          mode: 'pomodoro',
+          remainingSeconds: 1200,
+        }),
+      }),
+    );
+
+    const lettersRes = await bus.executeToolCall(
+      { id: 'rl1', name: 'reflectionLetters.list', args: {} },
+      makeContext(),
+    );
+    expect(lettersRes.kind).toBe('ok');
+    if (lettersRes.kind === 'ok') {
+      expect((lettersRes.data as { items: Array<{ id: string }> }).items.map((x) => x.id)).toEqual([
+        'rl-active',
+      ]);
+    }
+
+    const favRes = await bus.executeToolCall(
+      { id: 'df1', name: 'dietFavorites.list', args: { search: '鸡胸肉' } },
+      makeContext(),
+    );
+    expect(favRes.kind).toBe('ok');
+    if (favRes.kind === 'ok') {
+      expect((favRes.data as { items: Array<{ id: string }> }).items.map((x) => x.id)).toEqual([
+        'df-1',
+      ]);
+    }
+
+    const settingsRes = await bus.executeToolCall(
+      { id: 'st1', name: 'settings.get_public', args: {} },
+      makeContext(),
+    );
+    expect(settingsRes.kind).toBe('ok');
+    if (settingsRes.kind === 'ok') {
+      const json = JSON.stringify(settingsRes.data);
+      expect(json).toContain('小满');
+      expect(json).not.toContain('sk-super-secret');
+      expect(json).not.toContain('tvly-secret');
+      expect(json).not.toContain('PrivateNotes');
+      expect(json).not.toContain('SecretExport');
+      expect(json).not.toContain('private-proxy');
+    }
+
+    const liveFocusRes = await bus.executeToolCall(
+      { id: 'lf1', name: 'focus.get_live_snapshot', args: {} },
+      makeContext(),
+    );
+    expect(liveFocusRes).toMatchObject({
+      kind: 'ok',
+      data: {
+        available: true,
+        snapshot: { status: 'running', mode: 'pomodoro', remainingSeconds: 1200 },
+      },
+    });
+
+    const occRes = await bus.executeToolCall(
+      { id: 'occ1', name: 'taskOccurrences.list', args: { taskId: 't-1' } },
+      makeContext(),
+    );
+    expect(occRes.kind).toBe('ok');
+    if (occRes.kind === 'ok') {
+      expect((occRes.data as { items: Array<{ id: string }> }).items.map((x) => x.id)).toEqual([
+        'occ-1',
+      ]);
+    }
+
+    const auditRes = await bus.executeToolCall(
+      { id: 'aud1', name: 'memory.audit_list', args: {} },
+      makeContext(),
+    );
+    expect(auditRes.kind).toBe('ok');
+    if (auditRes.kind === 'ok') {
+      const items = (auditRes.data as { items: Array<{ targetId: string }> }).items;
+      const targetIds = items.map((x) => x.targetId);
+      expect(targetIds).toContain(visibleMem.id);
+      expect(targetIds).not.toContain(localOnlyMem.id);
+      expect(targetIds).not.toContain('secret_note');
+    }
+
+    const chatRes = await bus.executeToolCall(
+      { id: 'ch1', name: 'chat.search_history', args: { query: '高数' } },
+      makeContext(),
+    );
+    expect(chatRes.kind).toBe('ok');
+    if (chatRes.kind === 'ok') {
+      const items = (chatRes.data as { items: Array<{ id: string; sessionTitle: string }> }).items;
+      expect(items.map((x) => x.id)).toEqual(['msg-visible']);
+      expect(items[0]?.sessionTitle).toBe('高数复习规划');
+    }
+
+    const incognitoAudit = await bus.executeToolCall(
+      { id: 'aud-inc', name: 'memory.audit_list', args: {} },
+      makeContext({ incognito: true }),
+    );
+    expect(incognitoAudit).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    const incognitoChat = await bus.executeToolCall(
+      { id: 'ch-inc', name: 'chat.search_history', args: { query: '高数' } },
+      makeContext({ incognito: true }),
+    );
+    expect(incognitoChat).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    db.close();
+  });
+
+  it('taskOccurrences.list reads canonical TaskOccurrenceRecord fields and supports skipped status (L-1)', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.taskOccurrences = [
+      {
+        id: 'task-r:2026-12-11',
+        taskId: 'task-r',
+        occurrenceDate: '2026-12-11',
+        effectiveDate: '2026-12-11',
+        statusOverride: 'completed',
+        titleOverride: '定制标题',
+        createdAt: '2026-12-11T08:00:00.000Z',
+        updatedAt: '2026-12-11T09:00:00.000Z',
+      },
+      {
+        id: 'task-r:2026-12-12',
+        taskId: 'task-r',
+        occurrenceDate: '2026-12-12',
+        effectiveDate: '2026-12-12',
+        statusOverride: 'skipped',
+        createdAt: '2026-12-12T08:00:00.000Z',
+        updatedAt: '2026-12-12T09:00:00.000Z',
+      },
+    ];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => snapshot }));
+    const allRes = await bus.executeToolCall(
+      { id: 'occ-all', name: 'taskOccurrences.list', args: { taskId: 'task-r' } },
+      makeContext(),
+    );
+    expect(allRes.kind).toBe('ok');
+    if (allRes.kind === 'ok') {
+      const items = (allRes.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((i) => i.id)).toEqual(['task-r:2026-12-12', 'task-r:2026-12-11']);
+    }
+
+    const rangedRes = await bus.executeToolCall(
+      {
+        id: 'occ-range',
+        name: 'taskOccurrences.list',
+        args: { taskId: 'task-r', dateRange: { start: '2026-12-11', end: '2026-12-11' } },
+      },
+      makeContext(),
+    );
+    expect(rangedRes.kind).toBe('ok');
+    if (rangedRes.kind === 'ok') {
+      const items = (rangedRes.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((i) => i.id)).toEqual(['task-r:2026-12-11']);
+    }
+
+    const skippedRes = await bus.executeToolCall(
+      { id: 'occ-skip', name: 'taskOccurrences.list', args: { taskId: 'task-r', status: 'skipped' } },
+      makeContext(),
+    );
+    expect(skippedRes.kind).toBe('ok');
+    if (skippedRes.kind === 'ok') {
+      const items = (skippedRes.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((i) => i.id)).toEqual(['task-r:2026-12-12']);
+    }
+
+    const completedRes = await bus.executeToolCall(
+      { id: 'occ-done', name: 'taskOccurrences.list', args: { taskId: 'task-r', status: 'completed' } },
+      makeContext(),
+    );
+    expect(completedRes.kind).toBe('ok');
+    if (completedRes.kind === 'ok') {
+      const items = (completedRes.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((i) => i.id)).toEqual(['task-r:2026-12-11']);
+    }
+  });
+
+  it('unifies empty journal filtering between context.get_daily_snapshot and journal.read_range', async () => {
+    const base = buildSampleSnapshot();
+    base.journals = {
+      '2026-12-19': {
+        date: '2026-12-19',
+        lifeLog: '   ',
+        mood: '',
+        starred: false,
+        updatedAt: ISO,
+      },
+      '2026-12-18': {
+        date: '2026-12-18',
+        lifeLog: '',
+        mood: '平静',
+        starred: false,
+        updatedAt: ISO,
+      },
+      '2026-12-17': {
+        date: '2026-12-17',
+        lifeLog: '',
+        mood: '   ',
+        starred: true,
+        updatedAt: ISO,
+      },
+    };
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: () => base, now: () => '2026-12-19T12:00:00.000Z' }),
+    );
+
+    const blankSnap = await bus.executeToolCall(
+      { id: 'j-empty-snap', name: 'context.get_daily_snapshot', args: { date: '2026-12-19' } },
+      makeContext(),
+    );
+    expect(blankSnap.kind).toBe('ok');
+    if (blankSnap.kind === 'ok') {
+      expect((blankSnap.data as { journal: { exists: boolean } }).journal.exists).toBe(false);
+    }
+
+    const moodSnap = await bus.executeToolCall(
+      { id: 'j-mood-snap', name: 'context.get_daily_snapshot', args: { date: '2026-12-18' } },
+      makeContext(),
+    );
+    expect(moodSnap.kind).toBe('ok');
+    if (moodSnap.kind === 'ok') {
+      expect((moodSnap.data as { journal: { exists: boolean } }).journal.exists).toBe(true);
+    }
+
+    const blankRange = await bus.executeToolCall(
+      {
+        id: 'j-empty-range',
+        name: 'journal.read_range',
+        args: { startDate: '2026-12-19', endDate: '2026-12-19', mode: 'full_entries' },
+      },
+      makeContext(),
+    );
+    expect(blankRange.kind).toBe('ok');
+    if (blankRange.kind === 'ok') {
+      expect(blankRange.data).toMatchObject({ total: 0, returned: 0, entries: [] });
+    }
+
+    const meaningfulRange = await bus.executeToolCall(
+      {
+        id: 'j-valid-range',
+        name: 'journal.read_range',
+        args: { startDate: '2026-12-17', endDate: '2026-12-19', mode: 'full_entries' },
+      },
+      makeContext(),
+    );
+    expect(meaningfulRange.kind).toBe('ok');
+    if (meaningfulRange.kind === 'ok') {
+      const data = meaningfulRange.data as { total: number; entries: Array<{ date: string }> };
+      expect(data.total).toBe(2);
+      expect(data.entries.map((e) => e.date)).toEqual(['2026-12-18', '2026-12-17']);
+    }
+  });
 });

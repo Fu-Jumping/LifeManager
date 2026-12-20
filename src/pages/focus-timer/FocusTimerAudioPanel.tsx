@@ -77,19 +77,19 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
         noises.map((item) => (
           <div
             key={item.id}
-            role="button"
-            tabIndex={0}
             className={`focus-track-row${currentNoise === item.id ? ' is-active' : ''}`}
-            aria-pressed={currentNoise === item.id}
-            onClick={() => onSelectNoise(item.id)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') onSelectNoise(item.id);
-            }}
           >
-            <FigmaIcon name="music" size={13} className="i" aria-hidden={true} />
-            <span className="focus-track-row__name">{item.name}</span>
-            {currentNoise === item.id && isPlayingNoise ? <FigmaIcon name="play" size={13} className="i" aria-hidden={true} /> : null}
-            <span className="focus-track-row__tag">{item.isCustom ? '本地' : '内置'}</span>
+            <button
+              type="button"
+              className="focus-track-row__select"
+              aria-pressed={currentNoise === item.id}
+              onClick={() => onSelectNoise(item.id)}
+            >
+              <FigmaIcon name="music" size={13} className="i" aria-hidden={true} />
+              <span className="focus-track-row__name" title={item.name}>{item.name}</span>
+              {currentNoise === item.id && isPlayingNoise ? <FigmaIcon name="play" size={13} className="i" aria-hidden={true} /> : null}
+              <span className="focus-track-row__tag">{item.isCustom ? '本地' : '内置'}</span>
+            </button>
             {item.isCustom ? (
               <Popconfirm
                 title="移除该音频？"
@@ -165,7 +165,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
         max={100}
         value={volume}
         onChange={(value) => onVolumeChange(Array.isArray(value) ? value[0] : value)}
-        onAfterChange={(value) => void onVolumeCommit(Array.isArray(value) ? value[0] : value)}
+        onChangeComplete={(value) => void onVolumeCommit(Array.isArray(value) ? value[0] : value)}
       />
       <span id="focus-volume-val">{volume}%</span>
     </div>

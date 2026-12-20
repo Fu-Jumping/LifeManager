@@ -310,4 +310,80 @@ describe('shared settings normalization', () => {
     expect(normalized.deviceSettings.ai.lastValidatedAt).toBe('2026-03-23T14:00:00.000Z');
     expect(normalized.settings.ai.lastValidatedAt).toBe('2026-03-23T14:00:00.000Z');
   });
+
+  it('clamps schedule.dayStartHour into 0..12 across mergeSettings, mergeSettingsWithBase, and normalizeSettings', () => {
+    expect(mergeSettings({ schedule: { dayStartHour: 18 } }).schedule.dayStartHour).toBe(12);
+    expect(mergeSettings({ schedule: { dayStartHour: -3 } }).schedule.dayStartHour).toBe(0);
+    expect(mergeSettings({ schedule: { dayStartHour: Number.NaN } }).schedule.dayStartHour).toBe(0);
+    expect(mergeSettings({ schedule: { dayStartHour: 5.9 } }).schedule.dayStartHour).toBe(5);
+
+    const legacyBase = {
+      ...DEFAULT_SETTINGS,
+      schedule: {
+        ...DEFAULT_SETTINGS.schedule,
+        dayStartHour: 20,
+      },
+    };
+    expect(mergeSettingsWithBase(legacyBase).schedule.dayStartHour).toBe(12);
+    expect(normalizeSettings({ schedule: { dayStartHour: 23 } }).settings.schedule.dayStartHour).toBe(12);
+    expect(normalizeSettings({ schedule: { dayStartHour: 23 } }).userSettings.schedule.dayStartHour).toBe(12);
+  });
+
+  it('normalizes schedule fields, dailySummary time, and preserves weeklyReflectionSchedule.lastPromptedDate', () => {
+    const invalidSchedule = mergeSettings({
+      schedule: {
+        startOfWeek: 3 as 0 | 1,
+        startHour: 22,
+        endHour: 8,
+      },
+      notifications: {
+        dailySummary: { enabled: true, time: 'Invalid Date' },
+      },
+    });
+    expect(invalidSchedule.schedule.startOfWeek).toBe(1);
+    expect(invalidSchedule.schedule.startHour).toBe(7);
+    expect(invalidSchedule.schedule.endHour).toBe(23);
+    expect(invalidSchedule.notifications.dailySummary.time).toBe('21:00');
+
+    const paddedTime = mergeSettings({
+      notifications: {
+        dailySummary: { enabled: true, time: '9:05' },
+      },
+    });
+    expect(paddedTime.notifications.dailySummary.time).toBe('09:05');
+
+    const baseWithPrompted = mergeSettings({
+      ai: {
+        weeklyReflectionSchedule: {
+          enabled: true,
+          weekday: 'sunday',
+          lastPromptedDate: '2026-05-10',
+        },
+      },
+    });
+    const updatedWithoutDate = mergeSettingsWithBase(baseWithPrompted, {
+      ai: {
+        weeklyReflectionSchedule: {
+          enabled: false,
+          weekday: 'saturday',
+        },
+      },
+    });
+    expect(updatedWithoutDate.ai.weeklyReflectionSchedule).toEqual({
+      enabled: false,
+      weekday: 'saturday',
+      lastPromptedDate: '2026-05-10',
+    });
+
+    const clearedExplicitly = mergeSettingsWithBase(baseWithPrompted, {
+      ai: {
+        weeklyReflectionSchedule: {
+          enabled: true,
+          weekday: 'sunday',
+          lastPromptedDate: null,
+        },
+      },
+    });
+    expect(clearedExplicitly.ai.weeklyReflectionSchedule?.lastPromptedDate).toBeNull();
+  });
 });

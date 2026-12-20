@@ -600,4 +600,45 @@ describe('任务字段修复：更新候选日期污染防线（TF46，2026-11-1
     );
     expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
   });
+
+  it('AI-04：显式起止区间短语按原始 anchorDate 解析，避免双重偏移', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createPayload([
+        {
+          title: '去杭州出差',
+          dateRangePhrase: '明天到后天',
+          isDailyPlan: false,
+        },
+      ]),
+      '2026-05-10',
+      { userText: '明天到后天去杭州出差' },
+    );
+    expect(resolved.tasks[0]?.planDate).toBe('2026-05-11');
+    expect(resolved.tasks[0]?.isDailyPlan).toBe(true);
+    expect(resolved.tasks[0]?.dateRange).toEqual({
+      startDate: '2026-05-11',
+      endDate: '2026-05-12',
+      days: 2,
+    });
+  });
+
+  it('AI-20：今早/今儿 词面可合法保留今天 planDate', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '周报', planDate: '今天' },
+      ]),
+      ANCHOR,
+      { userText: '把周报改到今早' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBe(ANCHOR);
+
+    const resolved2 = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '周报', planDate: '今天' },
+      ]),
+      ANCHOR,
+      { userText: '把周报改到今儿' },
+    );
+    expect(resolved2.taskUpdates[0]?.planDate).toBe(ANCHOR);
+  });
 });

@@ -30,54 +30,66 @@ const StatExportModal: React.FC<StatExportModalProps> = ({
   exporting = false,
   onConfirm,
   onClose,
-}) => (
-  <PaperModal
-    open={open}
-    title="导出本周期统计总结"
-    kind="form"
-    size="compact"
-    width={460}
-    className="stat-export-modal"
-    onClose={onClose}
-    dataTestId="stat-export-modal"
-    destroyOnHidden
-    fixedFooter
-    footer={(
-      <div className="stat-export-modal__footer">
-        <DSButton
-          htmlType="button"
-          mode="secondary"
-          onClick={onClose}
+}) => {
+  const handleRequestClose = () => {
+    if (!exporting) {
+      onClose();
+    }
+  };
+
+  return (
+    <PaperModal
+      open={open}
+      title="导出本周期统计总结"
+      kind="form"
+      size="compact"
+      width={460}
+      className="stat-export-modal"
+      onBeforeClose={() => !exporting}
+      onClose={handleRequestClose}
+      maskClosable={!exporting}
+      keyboard={!exporting}
+      dataTestId="stat-export-modal"
+      destroyOnHidden
+      fixedFooter
+      footer={(
+        <div className="stat-export-modal__footer">
+          <DSButton
+            htmlType="button"
+            mode="secondary"
+            onClick={handleRequestClose}
+            disabled={exporting}
+          >
+            关闭
+          </DSButton>
+          <DSButton
+            htmlType="button"
+            mode="primary"
+            data-testid="stat-export-confirm"
+            onClick={onConfirm}
+            loading={exporting}
+            disabled={exporting}
+            icon={<FigmaIcon name="check" size={14} aria-hidden />}
+          >
+            {exporting ? '正在导出…' : '确认导出'}
+          </DSButton>
+        </div>
+      )}
+    >
+      <div className="stat-export-modal__field">
+        <label htmlFor="stat-export-fmt">导出内容</label>
+        <Select
+          id="stat-export-fmt"
+          value="png"
+          style={{ width: '100%' }}
+          classNames={selectClassNames}
+          data-testid="stat-export-format"
+          options={[{ value: 'png', label: RANGE_EXPORT_LABELS[rangeType] }]}
           disabled={exporting}
-        >
-          关闭
-        </DSButton>
-        <DSButton
-          htmlType="button"
-          mode="primary"
-          data-testid="stat-export-confirm"
-          onClick={onConfirm}
-          disabled={exporting}
-          icon={<FigmaIcon name="check" size={14} aria-hidden />}
-        >
-          {exporting ? '正在导出…' : '确认导出'}
-        </DSButton>
+        />
       </div>
-    )}
-  >
-    <div className="stat-export-modal__field">
-      <label htmlFor="stat-export-fmt">导出内容</label>
-      <Select
-        id="stat-export-fmt"
-        value="png"
-        style={{ width: '100%' }}
-        classNames={selectClassNames}
-        data-testid="stat-export-format"
-        options={[{ value: 'png', label: RANGE_EXPORT_LABELS[rangeType] }]}
-        disabled={exporting}
-      />
-    </div>
-  </PaperModal>
-);
+    </PaperModal>
+  );
+};
 
 export default StatExportModal;

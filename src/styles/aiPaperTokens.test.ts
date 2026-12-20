@@ -119,4 +119,23 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(aiPageCss).toContain('var(--awb-rail-selected-bg)');
     expect(aiPageCss).toContain("html[data-color-mode='dark']");
   });
+
+  it('Wave 1 令牌与浮层合同：暗色 html/body/后代主题选择器、非 inset 气泡投影、AntD 6 drawer section 与纸面全局加载', () => {
+    const figmaTokensCss = nodeFs.readFileSync('src/styles/figma-tokens.css', 'utf8');
+    const indexCss = nodeFs.readFileSync('src/index.css', 'utf8');
+
+    expect(paperCss).toMatch(/html\[data-color-mode='dark'\],\s*body\[data-color-mode='dark'\]/);
+    for (const themeName of ['sunrise', 'sunset', 'mist', 'sky', 'soil']) {
+      expect(paperCss).toContain(`html[data-color-mode='dark'][data-theme='${themeName}'],`);
+      expect(paperCss).toContain(`body[data-color-mode='dark'][data-theme='${themeName}'],`);
+      expect(paperCss).toContain(`html[data-color-mode='dark'] [data-theme='${themeName}']`);
+    }
+    expect(figmaTokensCss).toMatch(/html\[data-color-mode='dark'\],\s*body\[data-color-mode='dark'\]/);
+    expect(figmaTokensCss).toContain('--lm-ds-warning-on-base:');
+    expect(figmaTokensCss).toContain('--lm-ds-error-on-base:');
+    expect(indexCss).toContain("@import './styles/paper-prototype-shared.css';");
+    expect(overlaysCss).toContain('.paper-modal-drawer .ant-drawer-section');
+    expect(overlaysCss).toContain('--lm-paper-tooltip-drop-shadow:');
+    expect(overlaysCss).toContain('.paper-modal-compat--confirm .ant-modal-confirm-body > .lm-ds-icon');
+  });
 });

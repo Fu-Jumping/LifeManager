@@ -63,7 +63,6 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
     const added = await api.addFavorite(addValue);
     if (added) {
       setAddValue('');
-      onAfterAction?.();
     }
   };
 
@@ -80,10 +79,18 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                 size="sm"
                 wrapperClassName="fav-rename-row__input"
                 value={api.renameValue}
-                maxLength={40}
+                maxLength={60}
+                autoFocus
                 aria-label="重命名常吃"
                 onChange={(event) => api.setRenameValue(event.target.value)}
                 onPressEnter={() => void api.commitRename(favorite)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    api.cancelRename();
+                  }
+                }}
               />
               <DSButton
                 size="sm"
@@ -116,7 +123,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                   <MealPeriodIcon period={favoritePeriod(api, favorite)} size={15} />
                 </span>
                 <span className="fav-name">
-                  {favorite.name}
+                  <span className="fav-name__text">{favorite.name}</span>
                   {favorite.lastUsedAt ? (
                     <DSTag size="sm">最近用过</DSTag>
                   ) : null}
@@ -164,6 +171,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
         <input
           type="text"
           value={addValue}
+          maxLength={60}
           placeholder="新增常吃菜名，如：番茄鸡蛋面"
           aria-label="新增常吃菜名"
           autoComplete="off"
@@ -191,8 +199,6 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
 
 /** 常吃快记带行（原型 .diet-fav-rows / .diet-fav-item）。 */
 export const DietFavoriteBandRows: React.FC<FavoriteRowSharedProps> = ({ api }) => {
-  const { modal } = App.useApp();
-
   if (api.favorites.length === 0) {
     return (
       <p className="diet-fav-empty-note" data-testid="diet-fav-band-empty">

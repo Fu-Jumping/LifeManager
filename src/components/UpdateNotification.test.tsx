@@ -75,4 +75,50 @@ describe('UpdateNotification', () => {
     expect(cleanupDownloaded).toHaveBeenCalledTimes(1);
     expect(cleanupError).toHaveBeenCalledTimes(1);
   });
+
+  it('normalizes version prefixes and allows dismissing the pill until next update event', () => {
+    let availableCb: ((info: { version?: string }) => void) | undefined;
+    let progressCb: ((progress: { percent: number }) => void) | undefined;
+    let downloadedCb: ((info: { version?: string }) => void) | undefined;
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onUpdateAvailable: vi.fn((cb) => {
+        availableCb = cb;
+        return () => undefined;
+      }),
+      onDownloadProgress: vi.fn((cb) => {
+        progressCb = cb;
+        return () => undefined;
+      }),
+      onUpdateDownloaded: vi.fn((cb) => {
+        downloadedCb = cb;
+        return () => undefined;
+      }),
+      onUpdateError: vi.fn(() => () => undefined),
+      quitAndInstall: vi.fn(),
+    };
+
+    render(
+      <AntdApp>
+        <UpdateNotification />
+      </AntdApp>,
+    );
+
+    act(() => {
+      availableCb?.({ version: 'v2.5.0' });
+      progressCb?.({ percent: 50 });
+    });
+
+    const pill = screen.getByTestId('update-notification-pill');
+    expect(pill).toHaveTextContent('正在下载新版本 v2.5.0');
+    expect(pill).not.toHaveTextContent('vv2.5.0');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭更新提示' }));
+    expect(screen.queryByTestId('update-notification-pill')).not.toBeInTheDocument();
+
+    act(() => {
+      downloadedCb?.({ version: 'v2.5.0' });
+    });
+    expect(screen.getByTestId('update-notification-pill')).toHaveTextContent('新版本 v2.5.0 已就绪');
+  });
 });

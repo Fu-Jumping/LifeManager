@@ -36,6 +36,7 @@ const HomeDietCard: React.FC<HomeDietCardProps> = ({ view, onOpenHealth }) => {
 
         <div
           className="lm-home-diet__cups"
+          role="img"
           aria-label={`已喝 ${view.filledCups} / ${view.cupCount} 杯水`}
           data-testid="home-diet-cups"
         >

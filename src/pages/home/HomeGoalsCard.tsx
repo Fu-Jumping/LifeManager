@@ -68,6 +68,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
             <button
               type="button"
               className={`lm-home-task__title${task.completed ? ' is-completed' : ''}`}
+              title={task.title}
               onClick={() => onOpenTask(task.task)}
             >
               {task.title}
@@ -80,7 +81,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
             </span>
             <HomeCheckbox
               checked={task.completed}
-              label={`完成 ${task.title}`}
+              label={task.completed ? `取消完成 ${task.title}` : `完成 ${task.title}`}
               onChange={() => onToggle(task.id, !task.completed)}
               testId={`home-task-check-${task.id}`}
             />

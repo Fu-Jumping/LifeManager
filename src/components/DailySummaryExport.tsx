@@ -1,5 +1,6 @@
 import React from 'react';
 import dayjs from 'dayjs';
+import 'dayjs/locale/zh-cn';
 import { FigmaIcon, type FigmaIconName } from './design-system';
 import {
   CartesianGrid,
@@ -26,6 +27,8 @@ import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, Daily
 import type { ThemeMode } from '../context/ThemeContext';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
+import { isHabitDueOnDate } from '../utils/habitSchedule';
+import { parseHourMinute, toLogicalDayMinutes } from '../utils/logicalDate';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import './DailySummaryExport.css';
 
@@ -49,6 +52,7 @@ interface DailySummaryExportProps {
   dietRecords?: DietRecord[];
   waterRecord?: DailyWater;
   sectionVisibility?: DailySummarySections;
+  dayStartHour?: number;
 }
 
 export type DailySummaryExportPropsForTest = DailySummaryExportProps;
@@ -193,7 +197,34 @@ const estimateJournalWeight = (markdown: string) => {
   return 2.75 + Math.min(42, textUnits) * 0.58;
 };
 
-const renderInlineHtml = (content: string) => ({ __html: content });
+const parseExportClockMinutes = (value?: string): number | null => (
+  parseHourMinute(value ?? '', { allow24: true })?.totalMinutes ?? null
+);
+
+const formatExportInlineHtml = (escapedHtml: string): string => {
+  const codeTokens: string[] = [];
+  let processed = escapedHtml.replace(/`([^`\n]+?)`/g, (_match, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${code}</code>`);
+    return `\uE000CODE_${idx}\uE000`;
+  });
+
+  processed = processed.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, rawUrl: string) => {
+    const unescapedUrl = rawUrl.replace(/&amp;/g, '&').trim();
+    const isSafeUrl = /^(?:https?:\/\/|mailto:|lifemanager-file:\/\/)/i.test(unescapedUrl);
+    if (!isSafeUrl) {
+      return label;
+    }
+    return `<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+
+  processed = processed.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+  processed = processed.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+
+  return processed.replace(/\uE000CODE_(\d+)\uE000/g, (_match, index) => codeTokens[Number(index)] ?? '');
+};
+
+const renderInlineHtml = (content: string) => ({ __html: formatExportInlineHtml(content) });
 
 const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => {
   const blocks = React.useMemo(() => parseMarkdown(markdown), [markdown]);
@@ -241,7 +272,14 @@ const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => 
     }
 
     if (block.type === 'image') {
-      const resolvedSrc = resolveLocalMediaDisplayUrl(block.src);
+      const rawSrc = block.src?.trim();
+      if (!rawSrc) {
+        continue;
+      }
+      const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
+      if (!resolvedSrc || /^javascript:/i.test(resolvedSrc)) {
+        continue;
+      }
       elements.push(
         <figure className="daily-summary-export-markdown__image" key={block.id}>
           <img src={resolvedSrc} alt={block.alt || ''} />
@@ -262,6 +300,12 @@ const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => 
       elements.push(<h2 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
     } else if (block.type === 'h3') {
       elements.push(<h3 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
+    } else if (block.type === 'p' && /^####\s+(.+)$/.test(block.content)) {
+      const h4Match = block.content.match(/^####\s+(.+)$/);
+      elements.push(<h4 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(h4Match?.[1] ?? block.content)} />);
+    } else if (block.type === 'p' && /^&gt;\s?(.*)$/.test(block.content)) {
+      const quoteMatch = block.content.match(/^&gt;\s?(.*)$/);
+      elements.push(<blockquote key={block.id} dangerouslySetInnerHTML={renderInlineHtml(quoteMatch?.[1] ?? '')} />);
     } else {
       elements.push(<p key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
     }
@@ -285,8 +329,9 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   dietRecords,
   waterRecord,
   sectionVisibility,
+  dayStartHour = 0,
 }) => {
-  const quote = useDailyQuote();
+  const quote = useDailyQuote(date);
   const visibleSections = {
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...sectionVisibility,
@@ -302,26 +347,38 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const todayMeals = React.useMemo(
     () => (dietRecords || [])
       .filter((record) => !record.deletedAt && record.date === date)
-      .sort((a, b) => a.time.localeCompare(b.time)),
-    [date, dietRecords],
+      .sort((a, b) => toLogicalDayMinutes(a.time, dayStartHour) - toLogicalDayMinutes(b.time, dayStartHour)),
+    [date, dayStartHour, dietRecords],
   );
 
   const timelineData = React.useMemo(() => {
     const data = Array.from({ length: 24 }, (_, hour) => ({ hour, value: 0 }));
     activeFocusLogs.forEach((log) => {
-      const [startHour, startMinute] = log.startTime.split(':').map(Number);
-      const [endHour, endMinute] = log.endTime.split(':').map(Number);
-      const start = startHour * 60 + startMinute;
-      let end = endHour * 60 + endMinute;
-      if (end < start) end += 24 * 60;
+      const duration = Number(log.duration);
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      const start = parseExportClockMinutes(log.startTime);
+      if (start === null) return;
+      const parsedEnd = parseExportClockMinutes(log.endTime);
+      let end = parsedEnd === null ? start + duration : parsedEnd;
+      if (end < start) {
+        end += 24 * 60;
+      } else if (end === start) {
+        return;
+      }
+      const span = Math.min(end - start, 24 * 60);
+      if (span <= 0) return;
+      end = start + span;
+      const scale = span > duration ? duration / span : 1;
 
-      for (let hour = 0; hour < 24; hour += 1) {
+      for (let hour = 0; hour < 48; hour += 1) {
         const bucketStart = hour * 60;
         const bucketEnd = (hour + 1) * 60;
         const overlapStart = Math.max(start, bucketStart);
         const overlapEnd = Math.min(end, bucketEnd);
         if (overlapEnd > overlapStart) {
-          data[hour].value += overlapEnd - overlapStart;
+          const targetHour = hour % 24;
+          const contribution = (overlapEnd - overlapStart) * scale;
+          data[targetHour].value = Math.min(60, data[targetHour].value + contribution);
         }
       }
     });
@@ -359,21 +416,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     [regularTasks],
   );
   const progressTasks = getDailyProjectCollections(tasks, date);
-  const dueHabits = activeHabits.filter((habit) => {
-    const currentDate = dayjs(date).startOf('day');
-    if (!currentDate.isValid()) return false;
-    const { type, days, interval } = habit.frequency;
-    if (type === 'daily') return true;
-    if (type === 'weekly') return days?.includes(currentDate.day()) ?? false;
-    if (type === 'monthly') return days?.includes(currentDate.date()) ?? false;
-    if (type === 'custom' && interval && interval > 0) {
-      const createdDate = dayjs(habit.createdAt).startOf('day');
-      if (!createdDate.isValid()) return false;
-      const diff = currentDate.diff(createdDate, 'day');
-      return diff >= 0 && diff % interval === 0;
-    }
-    return false;
-  });
+  const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
 
   const statItems = [
     { label: '专注时长', value: stats.focus },
@@ -433,7 +476,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           <div className="daily-summary-export-legend" data-testid="daily-summary-export-focus-legend">
             {pieData.map((entry, index) => {
               const percent = totalFocusPieMinutes > 0
-                ? Math.round((entry.value / totalFocusPieMinutes) * 100)
+                ? Math.max(0, Math.min(100, Math.round((entry.value / totalFocusPieMinutes) * 100)))
                 : 0;
               return (
                 <span key={entry.name}>
@@ -529,7 +572,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 <span className="daily-summary-export-plant-dot" />
                 <strong data-completed={isCompleted}>{habit.title}</strong>
                 <span>{record?.value ?? 0}/{habit.goal}{habit.unit}</span>
-                {isCompleted ? <FigmaIcon name="check-circle" size={16} /> : null}
+                {isCompleted ? <FigmaIcon name="check-circle" size={28} className="daily-summary-export-check-icon" /> : null}
               </div>
             );
           })}
@@ -544,7 +587,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     <ExportSection sectionId="diet" title="今日饮食" icon={<ExportSectionIcon name="diet" label="今日饮食" />}>
       <div className="daily-summary-export-water">
         <span>饮水摄入</span>
-        <strong>{waterRecord ? `${waterRecord.amount}/${waterRecord.goal} ml` : '未记录'}</strong>
+        <strong>{waterRecord ? `${waterRecord.amount}/${waterRecord.goal} mL` : '未记录'}</strong>
       </div>
       {todayMeals.length ? (
         <div className="daily-summary-export-list">
@@ -564,7 +607,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderJournal = () => (
     <ExportSection sectionId="journal" title="今日记录" icon={<ExportSectionIcon name="journal" label="今日记录" />}>
-      {journal ? (
+      {journal.trim() ? (
         <div className="daily-summary-export-journal">
           <MarkdownExportContent markdown={journal} />
         </div>
@@ -587,17 +630,17 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 data-task-completed={isCompleted ? 'true' : 'false'}
               >
                 {isCompleted ? (
-                  <FigmaIcon name="check-circle" size={16} />
+                  <FigmaIcon name="check-circle" size={28} className="daily-summary-export-check-icon" />
                 ) : (
                   <span
                     className="daily-summary-export-task-box"
                     aria-hidden="true"
                     style={{
                       display: 'inline-block',
-                      width: 16,
-                      height: 16,
+                      width: 28,
+                      height: 28,
                       border: '2px solid rgba(27, 28, 26, 0.35)',
-                      borderRadius: 4,
+                      borderRadius: 6,
                       boxSizing: 'border-box',
                       flex: '0 0 auto',
                     }}
@@ -631,38 +674,44 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     </ExportSection>
   );
 
-  const renderProjectProgress = () => (
-    <ExportSection sectionId="project-progress" title="项目进度" icon={<ExportSectionIcon name="projectProgress" label="项目进度" />}>
-      {progressTasks.length ? (
-        <div className="daily-summary-export-projects">
-          {progressTasks.map((task) => {
-            const metrics = resolveTaskProgressMetrics(task, date);
-            if (!metrics) return null;
-            const percent = metrics.percent;
-            const projectStatus = getProjectStatus(task, date);
-            const isCompleted = projectStatus === 'completed' || percent >= 100;
-            const dateSummary = getProjectDateSummary(task, date);
-            return (
-              <div className="daily-summary-export-project" key={task.id}>
-                <div className="daily-summary-export-project__top">
-                  <div>
-                    <strong data-completed={isCompleted}>{task.title}</strong>
-                    {dateSummary ? <span>{dateSummary}</span> : null}
+  const renderProjectProgress = () => {
+    const resolvedProjects = progressTasks
+      .map((task) => ({ task, metrics: resolveTaskProgressMetrics(task, date) }))
+      .filter((item): item is { task: Task; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } => (
+        item.metrics !== null
+      ));
+
+    return (
+      <ExportSection sectionId="project-progress" title="项目进度" icon={<ExportSectionIcon name="projectProgress" label="项目进度" />}>
+        {resolvedProjects.length ? (
+          <div className="daily-summary-export-projects">
+            {resolvedProjects.map(({ task, metrics }) => {
+              const percent = Math.max(0, Math.min(100, metrics.percent));
+              const projectStatus = getProjectStatus(task, date);
+              const isCompleted = projectStatus === 'completed' || percent >= 100;
+              const dateSummary = getProjectDateSummary(task, date);
+              return (
+                <div className="daily-summary-export-project" key={task.id}>
+                  <div className="daily-summary-export-project__top">
+                    <div>
+                      <strong data-completed={isCompleted}>{task.title}</strong>
+                      {dateSummary ? <span>{dateSummary}</span> : null}
+                    </div>
+                    <b>{metrics.currentDisplay}/{metrics.totalDisplay}{metrics.unit}</b>
                   </div>
-                  <b>{metrics.currentDisplay}/{metrics.totalDisplay}{metrics.unit}</b>
+                  <div className="daily-summary-export-progress">
+                    <i style={{ width: `${percent}%` }} />
+                  </div>
                 </div>
-                <div className="daily-summary-export-progress">
-                  <i style={{ width: `${percent}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <ExportEmpty>暂无进行中的子项目</ExportEmpty>
-      )}
-    </ExportSection>
-  );
+              );
+            })}
+          </div>
+        ) : (
+          <ExportEmpty>暂无进行中的子项目</ExportEmpty>
+        )}
+      </ExportSection>
+    );
+  };
 
   const healthSections: ExportSectionDescriptor[] = [];
   if (visibleSections.sleep) {
@@ -732,12 +781,12 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             <p>“{quote}”</p>
           </div>
           <div className="daily-summary-export__date">
-            <span>{dayjs(date).format('YYYY年MM月')}</span>
+            <span>{dayjs(date).locale('zh-cn').format('YYYY年MM月')}</span>
             <div className="daily-summary-export__date-dayline">
-              <strong>{dayjs(date).format('DD')}</strong>
+              <strong>{dayjs(date).locale('zh-cn').format('DD')}</strong>
               <b>日</b>
             </div>
-            <em>{dayjs(date).format('dddd')}</em>
+            <em>{dayjs(date).locale('zh-cn').format('dddd')}</em>
           </div>
         </div>
 

@@ -477,4 +477,87 @@ describe('electron db IPC handlers', () => {
       value: { '2026-06-05': { date: '2026-06-05', lifeLog: 'ok' } },
     });
   });
+
+  it('passes dayStartHour logical today to project migration/sync so pre-boundary hours do not activate next-day projects (TASK-04)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-11T01:30:00'));
+
+    const mod = await import('./db');
+    const normalized = mod.normalizeStoredDBSnapshot({
+      tasks: [
+        {
+          id: 'proj-tomorrow',
+          title: '明日启动项目',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-05-11',
+          progressConfig: { type: 'count', unit: '页', targetCount: 10, currentCount: 0 },
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-10T10:00:00.000Z',
+          updatedAt: '2026-05-10T10:00:00.000Z',
+        } as any,
+      ],
+      settings: {
+        schedule: {
+          startHour: 7,
+          endHour: 23,
+          startOfWeek: 1,
+          dayStartHour: 4,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+      } as any,
+    });
+
+    // dayStartHour=4，05-11 01:30 仍属逻辑日 05-10，因此 startDate=05-11 的项目不得提前变为 in_progress
+    expect(normalized.tasks[0]?.projectMeta?.status).toBe('not_started');
+    vi.useRealTimers();
+  });
+
+  it('purges deleted tasks older than 7 days on setupDB load, keeping recent or invalid deletedAt safely (TASK-13, D-11)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lm-db-purge-'));
+    tempDirs.push(dir);
+    writeFileSync(path.join(dir, 'lifemanager.db'), '', 'utf8');
+    appMock.getPath.mockImplementationOnce((name: string) =>
+      name === 'userData' ? dir : path.dirname(dir),
+    );
+
+    const nowMs = Date.parse('2026-12-19T12:00:00.000Z');
+    fakeStore.write.mockImplementation(async () => undefined);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(nowMs);
+
+    sqliteOpenMock.mockImplementationOnce(() => {
+      fakeStore.data = {
+        tasks: [
+          { id: 't-active', title: '正常任务', status: 'todo', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', deletedAt: null },
+          { id: 't-expired', title: '超 7 天任务', status: 'todo', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', deletedAt: '2026-12-11T11:59:59.000Z' },
+          { id: 't-exact-7d', title: '刚好 7 天任务', status: 'todo', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', deletedAt: '2026-12-12T12:00:00.000Z' },
+          { id: 't-invalid', title: '非法删除时间', status: 'todo', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', deletedAt: 'not-a-date' },
+        ],
+        habits: [],
+        journals: {},
+      } as any;
+      return fakeStore;
+    });
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    expect(fakeStore.data.tasks.map((t: { id: string }) => t.id)).toEqual([
+      't-active',
+      't-exact-7d',
+      't-invalid',
+    ]);
+    expect(fakeStore.write).toHaveBeenCalledTimes(1);
+
+    // 幂等性校验：再次清理不应再删除任何条目
+    const secondPurge = mod.purgeExpiredDeletedTasks(fakeStore.data.tasks, nowMs);
+    expect(secondPurge.purgedCount).toBe(0);
+    expect(secondPurge.tasks).toHaveLength(3);
+
+    vi.useRealTimers();
+  });
 });

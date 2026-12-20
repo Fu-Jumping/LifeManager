@@ -16,6 +16,11 @@ import PageLoadingState from './components/PageLoadingState';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import DailySummary from './pages/DailySummary';
 import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
+import {
+  getExternalAgentLeaseState,
+  setExternalAgentLeaseState,
+} from './services/externalAgentLeaseState';
+import { SpectatorModeBanner } from './components/SpectatorModeBanner';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
@@ -28,6 +33,7 @@ import { markStartupTrace } from './services/startupTrace';
 import { releaseBootSplash } from './startup/bootSplashBridge';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
+import type { ExternalAgentLeaseState, ExternalWriteReceipt } from './shared/externalAgentTypes';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantHealthRecordSourceState,
@@ -48,11 +54,11 @@ import {
   buildHealthRecordAIContextSummary,
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
-import { formatIsoDateLocal } from './utils/dateFormatting';
 import { formatLogicalDate } from './utils/logicalDate';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
+import { toAppUserFriendlyError } from './shared/userFacingErrors';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
@@ -381,9 +387,6 @@ const dispatchAISurfaceSync = (): void => {
   }
 };
 
-// 包3 G9：本地时区日期（原 UTC 切片在东八区午夜 0–8 点会错日）。
-const formatCurrentDate = (): string => formatIsoDateLocal(new Date());
-
 const readVisualPreviewPage = (): string | null => {
   if (!import.meta.env.DEV || typeof window === 'undefined') {
     return null;
@@ -547,7 +550,6 @@ const AppInner: React.FC = () => {
   });
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
-  const [renderedKey, setRenderedKey] = useState(() => resolveInitialPageKey(visualPage));
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
@@ -610,7 +612,17 @@ const AppInner: React.FC = () => {
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
   const [userSettings, setUserSettings] = useState<AppSettings | null>(null);
+  const formatCurrentDate = useCallback(
+    (): string => formatLogicalDate(new Date(), userSettings?.schedule?.dayStartHour ?? 0),
+    [userSettings?.schedule?.dayStartHour],
+  );
   const [sidebarMenuInteractive, setSidebarMenuInteractive] = useState(false);
+  const [externalMutatedCount, setExternalMutatedCount] = useState(0);
+  const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
+  const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasSpectatorBanner, setHasSpectatorBanner] = useState(
+    () => getExternalAgentLeaseState().mode !== 'idle',
+  );
 
   const { message: messageApi } = AntdApp.useApp();
   const {
@@ -623,7 +635,6 @@ const AppInner: React.FC = () => {
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
   const buttonSfxPoolRef = useRef<Record<string, HTMLAudioElement>>({});
-  const renderedKeyRef = useRef(renderedKey);
 
   useEffect(() => {
     if (!showSplash) {
@@ -637,6 +648,152 @@ const AppInner: React.FC = () => {
     });
     return () => {
       unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let receivedLivePush = false;
+    let syncSeq = 0;
+    let currentBatchId: string | null = null;
+    let prevLease: ExternalAgentLeaseState = getExternalAgentLeaseState();
+    const api = window.electronAPI;
+
+    const clearReceiptTimer = () => {
+      if (receiptTimerRef.current) {
+        clearTimeout(receiptTimerRef.current);
+        receiptTimerRef.current = null;
+      }
+    };
+
+    const showCompletionReceipt = async (finishedLease: ExternalAgentLeaseState) => {
+      const batchId = finishedLease.batchId;
+      if (!batchId) {
+        return;
+      }
+      let mutatedCount = 1;
+      let actionSummary = finishedLease.currentActionSummary ?? null;
+      try {
+        if (api?.externalAgentListAuditBatches) {
+          const batches = await api.externalAgentListAuditBatches(10);
+          const matched = batches.find((item) => item.batchId === batchId);
+          if (matched) {
+            if (matched.status !== 'committed' || !matched.undoAvailable || matched.entries.length === 0) {
+              return;
+            }
+            mutatedCount = matched.entries.length;
+            actionSummary = matched.summary || actionSummary;
+          }
+        }
+      } catch {
+        // 读取审计批次失败时仍展示基础完成回执
+      }
+      if (cancelled || getExternalAgentLeaseState().mode !== 'idle') {
+        return;
+      }
+      clearReceiptTimer();
+      setRecentExternalReceipt({
+        batchId,
+        clientId: finishedLease.clientId,
+        clientDisplayName: finishedLease.clientDisplayName,
+        actionSummary,
+        mutatedCount,
+        completedAt: new Date().toISOString(),
+      });
+      setHasSpectatorBanner(true);
+      receiptTimerRef.current = setTimeout(() => {
+        receiptTimerRef.current = null;
+        setRecentExternalReceipt(null);
+        setHasSpectatorBanner(getExternalAgentLeaseState().mode !== 'idle');
+      }, 5_000);
+    };
+
+    const syncMutatedCountForBatch = async (
+      batchId: string | null | undefined,
+      mode: ExternalAgentLeaseState['mode'],
+    ) => {
+      const seq = ++syncSeq;
+      if (!batchId || mode === 'idle' || mode === 'deferred_focus_active') {
+        if (!cancelled && seq === syncSeq) {
+          setExternalMutatedCount(0);
+        }
+        return;
+      }
+
+      try {
+        let matchedCount: number | null = null;
+        if (api?.externalAgentListAuditBatches) {
+          const batches = await api.externalAgentListAuditBatches(10);
+          const matched = batches.find((item) => item.batchId === batchId);
+          if (matched) {
+            matchedCount = matched.entries.length;
+          }
+        } else if (api?.externalAgentGetStatus) {
+          const status = await api.externalAgentGetStatus();
+          const matched = status?.recentBatches?.find((item) => item.batchId === batchId);
+          if (matched) {
+            matchedCount = matched.entries.length;
+          }
+        }
+        if (!cancelled && seq === syncSeq && matchedCount !== null) {
+          setExternalMutatedCount(matchedCount);
+        }
+      } catch {
+        // 忽略渲染层辅助计数读取异常，不阻塞观战状态同步。
+      }
+    };
+
+    const applyLeaseState = (nextState: ExternalAgentLeaseState | null | undefined) => {
+      if (!nextState || cancelled) return;
+      const previous = prevLease;
+      prevLease = nextState;
+
+      const nextBatchId = nextState.batchId ?? null;
+      if (nextBatchId !== currentBatchId) {
+        currentBatchId = nextBatchId;
+        setExternalMutatedCount(0);
+      }
+
+      if (nextState.mode !== 'idle') {
+        clearReceiptTimer();
+        setRecentExternalReceipt(null);
+        setHasSpectatorBanner(true);
+      } else if (previous.mode === 'active_write_lease' && previous.batchId) {
+        setHasSpectatorBanner(false);
+        void showCompletionReceipt(previous);
+      } else {
+        setHasSpectatorBanner(Boolean(receiptTimerRef.current));
+      }
+
+      setExternalAgentLeaseState(nextState);
+      void syncMutatedCountForBatch(nextBatchId, nextState.mode);
+    };
+
+    if (api?.externalAgentGetLeaseState) {
+      void api.externalAgentGetLeaseState()
+        .then((initialLeaseState) => {
+          if (!receivedLivePush) {
+            applyLeaseState(initialLeaseState);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((nextState) => {
+      receivedLivePush = true;
+      applyLeaseState(nextState);
+    });
+
+    const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
+      const currentLease = getExternalAgentLeaseState();
+      void syncMutatedCountForBatch(currentLease.batchId, currentLease.mode);
+    });
+
+    return () => {
+      cancelled = true;
+      clearReceiptTimer();
+      unsubscribeLease?.();
+      unsubscribeHub?.();
     };
   }, []);
 
@@ -662,31 +819,33 @@ const AppInner: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    renderedKeyRef.current = currentKey;
-    setRenderedKey(currentKey);
-  }, [currentKey]);
+    let cancelled = false;
 
-  useEffect(() => {
-    // Initial fetch of settings
     const fetchSettings = async () => {
+      try {
         const settings = await readSettingsSnapshot();
+        if (cancelled) return;
         setUserSettings(settings);
-        // Check splash setting - if disabled, force close immediately
         if (settings.interface?.showSplashScreen === false) {
-            setShowSplash(false);
+          setShowSplash(false);
         }
+      } catch {
+        // 忽略初始化设置读取异常，保留默认界面配置。
+      }
     };
-    fetchSettings();
+    void fetchSettings();
 
-    // Listen for DB updates
     const handleDbUpdate = (e: Event) => {
-        const detail = (e as CustomEvent).detail;
-        if (detail.key === 'settings') {
-            setUserSettings(detail.value);
-        }
+      const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
+      if (detail?.key === 'settings' && detail.value) {
+        setUserSettings(detail.value);
+      }
     };
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -1121,6 +1280,7 @@ const AppInner: React.FC = () => {
 
   // 周复盘定时提醒：到点检查（挂载时 + 每 30 分钟），命中即提示一次并记录当日已提示。
   const [weeklyReflectionDue, setWeeklyReflectionDue] = useState(false);
+  const weeklyReflectionDueDateRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1135,11 +1295,25 @@ const AppInner: React.FC = () => {
         const today = formatLogicalDate(new Date(), settings.schedule?.dayStartHour ?? 0);
         const schedule = settings.ai.weeklyReflectionSchedule;
         if (!isWeeklyReflectionDue(schedule, today, snapshot.reflectionLetters)) {
+          const hasCoveringLetter = (snapshot.reflectionLetters ?? []).some(
+            (letter) => !letter.deletedAt && letter.weekStart <= today && today <= letter.weekEnd,
+          );
+          const isSameDayPrompted = (
+            weeklyReflectionDueDateRef.current === today
+            && Boolean(schedule?.enabled)
+            && Boolean(schedule?.lastPromptedDate && schedule.lastPromptedDate >= today)
+            && !hasCoveringLetter
+          );
+          if (!cancelled && !isSameDayPrompted) {
+            weeklyReflectionDueDateRef.current = null;
+            setWeeklyReflectionDue(false);
+          }
           return;
         }
         if (cancelled) {
           return;
         }
+        weeklyReflectionDueDateRef.current = today;
         setWeeklyReflectionDue(true);
         await updateDeviceSettings({
           ai: {
@@ -1165,6 +1339,8 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleLaunchReflectionFromSchedule = () => {
+    const activeDate = weeklyReflectionDueDateRef.current ?? formatCurrentDate();
+    weeklyReflectionDueDateRef.current = null;
     setWeeklyReflectionDue(false);
     setAiAssistantEntry(createAIAssistantEntryContext({
       source: 'ai-assistant',
@@ -1174,7 +1350,7 @@ const AppInner: React.FC = () => {
       initialIntent: 'weekly-reflection',
       suggestedInput: WEEKLY_REFLECTION_COMMAND_TEXT,
       contextSummary: '来自周复盘定时提醒：今天是设定的复盘日。',
-      activeDate: formatCurrentDate(),
+      activeDate,
     }));
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
@@ -1184,6 +1360,82 @@ const AppInner: React.FC = () => {
   const handleStatisticsInitialCategoryConsumed = useCallback(() => {
     setStatisticsInitialCategory(null);
   }, []);
+
+  const handleDismissRecentExternalReceipt = useCallback(() => {
+    if (receiptTimerRef.current) {
+      clearTimeout(receiptTimerRef.current);
+      receiptTimerRef.current = null;
+    }
+    setRecentExternalReceipt(null);
+    setHasSpectatorBanner(getExternalAgentLeaseState().mode !== 'idle');
+  }, []);
+
+  const handleUndoRecentExternalReceipt = useCallback(async (batchId: string) => {
+    try {
+      const result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      if (result && !result.ok) {
+        void messageApi.error(
+          toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
+        );
+        return;
+      }
+      handleDismissRecentExternalReceipt();
+      void messageApi.success('已整批撤销刚完成的外部协同修改。');
+    } catch (error) {
+      void messageApi.error(
+        toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
+      );
+    }
+  }, [handleDismissRecentExternalReceipt, messageApi]);
+
+  const handleForceAbortExternalLease = useCallback(async () => {
+    try {
+      const result = await window.electronAPI?.externalAgentForceAbortLease?.();
+      if (!result) return;
+      if (result.ok) {
+        void messageApi.success(
+          result.restored
+            ? '已收回外部协同修改权，并恢复到修改前状态。'
+            : '已收回外部协同修改权。',
+        );
+        const latestLease = await window.electronAPI?.externalAgentGetLeaseState?.();
+        if (latestLease) {
+          setExternalAgentLeaseState(latestLease);
+        }
+      } else {
+        void messageApi.error(
+          toAppUserFriendlyError(result.errorMessage, '收回外部协同修改权失败，请稍后重试。'),
+        );
+      }
+    } catch (error) {
+      void messageApi.error(
+        toAppUserFriendlyError(error, '收回外部协同修改权失败，请稍后重试。'),
+      );
+    }
+  }, [messageApi]);
+
+  const handleApproveDeferredExternalWrite = useCallback(async (approve: boolean) => {
+    try {
+      const result = await window.electronAPI?.externalAgentApproveDeferredWrite?.(approve);
+      if (!result) return;
+      if (result.leaseState) {
+        setExternalAgentLeaseState(result.leaseState);
+      }
+      if (result.ok) {
+        void messageApi.info(
+          approve
+            ? '已放行外部写入，本次专注完成后将自动延后保存。'
+            : '已暂缓本次外部写入请求。',
+        );
+      } else {
+        void messageApi.error(toAppUserFriendlyError(result.errorMessage, '处理外部写入请求失败。'));
+      }
+    } catch (error) {
+      void messageApi.error(
+        toAppUserFriendlyError(error, '处理外部写入请求失败。'),
+      );
+    }
+  }, [messageApi]);
 
   const handleCloseAIDrawer = () => {
     setIsAIDrawerOpen(false);
@@ -1269,7 +1521,7 @@ const AppInner: React.FC = () => {
   };
 
   const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
-  const isPageScrollPage = !isFocusFullscreen && renderedKey === '1';
+  const isPageScrollPage = !isFocusFullscreen && currentKey === '1';
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
     && currentKey !== '11'
@@ -1383,13 +1635,13 @@ const AppInner: React.FC = () => {
                 }}
               >
                 <div
-                  key={renderedKey}
+                  key={currentKey}
                   className={`lm-page-transition-layer${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
                   data-testid="lm-page-transition-layer"
-                  data-page-key={renderedKey}
+                  data-page-key={currentKey}
                 >
                   <Suspense fallback={scenicPageLoadingFallback}>
-                    {renderContent(renderedKey)}
+                    {renderContent(currentKey)}
                   </Suspense>
                 </div>
               </div>
@@ -1441,9 +1693,11 @@ const AppInner: React.FC = () => {
                   {/* 底部：头像 + 深浅切换 + 设置 */}
                   <div className="lm-sidebar-footer">
                     <div className="lm-sidebar-bottom-row">
-                      <div
+                      <button
+                        type="button"
                         className="lm-sidebar-user-hitarea"
                         data-testid="lm-sidebar-user-entry"
+                        aria-label={`${userSettings?.general.username || '用户'} 设置`}
                         style={{
                           cursor: 'pointer',
                           WebkitAppRegion: 'no-drag',
@@ -1479,7 +1733,7 @@ const AppInner: React.FC = () => {
                             <FigmaIcon name="more" size={12} />
                           </div>
                         </div>
-                      </div>
+                      </button>
 
                       <div className="lm-sidebar-footer-actions">
                         <button
@@ -1562,11 +1816,7 @@ const AppInner: React.FC = () => {
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
                     <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                      {collapsed ? (
-                        <FigmaIcon name="sidebar-open" size={15} />
-                      ) : (
-                        <FigmaIcon name="sidebar-close" size={15} />
-                      )}
+                      <FigmaIcon name="sidebar-left" size={15} />
                     </span>
                   </button>
                 </div>
@@ -1594,6 +1844,7 @@ const AppInner: React.FC = () => {
                     } as React.CSSProperties}
                   >
                     <button
+                      type="button"
                       onClick={handleMinimize}
                       className="window-control-btn"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
@@ -1604,20 +1855,22 @@ const AppInner: React.FC = () => {
                     </button>
 
                     <button
+                      type="button"
                       onClick={handleMaximize}
                       className="window-control-btn"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title={isMaximized ? "向下还原" : "最大化"}
                       aria-label={isMaximized ? "向下还原" : "最大化"}
                     >
-                      <img
-                        src={homeV1Assets.windowMaximize}
-                        alt=""
-                        style={isMaximized ? { transform: 'rotate(180deg)' } : undefined}
-                      />
+                      {isMaximized ? (
+                        <FigmaIcon name="minimize" size={14} />
+                      ) : (
+                        <img src={homeV1Assets.windowMaximize} alt="" />
+                      )}
                     </button>
 
                     <button
+                      type="button"
                       onClick={handleClose}
                       className="window-control-close"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
@@ -1631,6 +1884,15 @@ const AppInner: React.FC = () => {
               </Header>
             </div>
           ) : null}
+
+          <SpectatorModeBanner
+            mutatedCount={externalMutatedCount}
+            recentReceipt={recentExternalReceipt}
+            onForceAbort={handleForceAbortExternalLease}
+            onApproveDeferred={handleApproveDeferredExternalWrite}
+            onUndoRecentReceipt={handleUndoRecentExternalReceipt}
+            onDismissRecentReceipt={handleDismissRecentExternalReceipt}
+          />
         </Layout>
       {weeklyReflectionDue ? (
         <div
@@ -1638,7 +1900,7 @@ const AppInner: React.FC = () => {
           data-testid="weekly-reflection-due-banner"
           style={{
             position: 'fixed',
-            top: 52,
+            top: hasSpectatorBanner ? 116 : 52,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 1200,
@@ -1648,7 +1910,7 @@ const AppInner: React.FC = () => {
           <Alert
             type="info"
             showIcon
-            message="今天是设定的周复盘日"
+            title="今天是设定的周复盘日"
             description="可以花几分钟，让 AI 基于最近 7 天的记录陪你做一次周复盘。"
             action={(
               <Space size={8}>
@@ -1665,7 +1927,10 @@ const AppInner: React.FC = () => {
                   size="sm"
                   intent="solid"
                   mode="outlined"
-                  onClick={() => setWeeklyReflectionDue(false)}
+                  onClick={() => {
+                    weeklyReflectionDueDateRef.current = null;
+                    setWeeklyReflectionDue(false);
+                  }}
                   data-testid="weekly-reflection-due-dismiss"
                 >
                   今天不再提醒
@@ -1673,7 +1938,10 @@ const AppInner: React.FC = () => {
               </Space>
             )}
             closable
-            onClose={() => setWeeklyReflectionDue(false)}
+            onClose={() => {
+              weeklyReflectionDueDateRef.current = null;
+              setWeeklyReflectionDue(false);
+            }}
           />
         </div>
       ) : null}
@@ -1688,6 +1956,7 @@ const AppInner: React.FC = () => {
         <FloatButton
           className="lm-global-ai-float"
           data-testid="global-ai-float-button"
+          aria-label="打开 AI 助手"
           icon={<FigmaIcon name="assistant" size={18} />}
           tooltip="打开 AI 助手"
           onClick={handleOpenGlobalAIDrawer}
@@ -1701,7 +1970,7 @@ const AppInner: React.FC = () => {
         open={isAIDrawerOpen}
         onClose={handleCloseAIDrawer}
         closable={false}
-        destroyOnClose={false}
+        destroyOnHidden={false}
         rootClassName={paperModalCompatClassNames.drawer}
         extra={(
           <Space size={8}>
@@ -1727,7 +1996,7 @@ const AppInner: React.FC = () => {
         )}
         styles={{
           body: {
-            padding: 16,
+            padding: 0,
           },
         }}
       >

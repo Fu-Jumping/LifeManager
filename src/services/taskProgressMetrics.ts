@@ -1,6 +1,7 @@
 import type { Task } from '../types';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { fromMinutes, toMinutes } from '../utils/progressTime';
+import { resolveProjectStartDate } from './projectRules';
 
 const DAY_UNIT = '天';
 
@@ -18,6 +19,7 @@ export interface TaskProgressMetrics {
 export const resolveTaskProgressMetrics = (
   task: Task,
   asOfDate: string,
+  dayStartHour = 0,
 ): TaskProgressMetrics | null => {
   const config = task.progressConfig;
   if (!config || task.dateMode !== 'progress') {
@@ -27,7 +29,7 @@ export const resolveTaskProgressMetrics = (
   const isTime = config.type === 'time';
   const unit = config.unit || (isTime ? '分钟' : '次');
   const isDayProgress = unit === DAY_UNIT;
-  const startDate = task.startDate || task.planDate || task.createdAt?.slice(0, 10);
+  const startDate = resolveProjectStartDate(task, dayStartHour);
   const totalDisplay = config.total || 0;
   const totalBase = isTime && !isDayProgress
     ? toMinutes(totalDisplay, unit)

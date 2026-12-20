@@ -535,8 +535,8 @@ describe('TaskManagerScene paper workbench contract', () => {
     });
 
     expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 88px');
-    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 120px 96px 88px');
-    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 120px 96px 88px');
+    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 104px');
+    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 104px');
   });
 
   it('keeps the list header outside the body scroll fade while preserving column templates', () => {
@@ -1111,5 +1111,219 @@ describe('TaskManagerScene paper workbench contract', () => {
     fireEvent.click(screen.getByRole('tab', { name: '隐藏已完成' }));
     expect(onShowCompletedChange).toHaveBeenCalledWith(false);
     expect(onRegularStatusFilterChange).toHaveBeenCalledWith(null);
+  });
+
+  it('guards project and range dates in inspector and uses hover token on focus-start (P0-3)', () => {
+    const projectTask = buildTask({
+      id: 'proj-guard',
+      title: '范围保护项目',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      endDate: '2026-06-30',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 1 },
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+    });
+    const onEditTask = vi.fn();
+    const onTaskUpdate = vi.fn();
+
+    const { rerender } = renderSceneWithProps(
+      { selectedTask: projectTask, hasProjectTasks: true, onEditTask, onTaskUpdate },
+      [projectTask],
+    );
+
+    expect(screen.queryByTestId('task-manager-inspector-date')).not.toBeInTheDocument();
+    const projDateBtn = screen.getByTestId('task-manager-inspector-project-date');
+    expect(projDateBtn).toHaveTextContent('2026-06-01 ~ 2026-06-30');
+    fireEvent.click(projDateBtn);
+    expect(onEditTask).toHaveBeenCalledWith(projectTask);
+    expect(screen.getByTestId('task-manager-inspector-postpone')).toBeDisabled();
+
+    const rangeTask = buildTask({
+      id: 'range-guard',
+      title: '范围任务',
+      dateMode: 'range',
+      startDate: '2026-06-18',
+      endDate: '2026-06-22',
+    });
+    rerender(
+      <TaskManagerScene
+        loading={false}
+        loadError={false}
+        viewState={buildViewState()}
+        filteredTasks={[rangeTask]}
+        activeTasks={[rangeTask]}
+        calendarViewTasks={[rangeTask]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：列表视图"
+        selectedTask={rangeTask}
+        onCloseInspector={vi.fn()}
+        onAddTask={vi.fn()}
+        onEditTask={onEditTask}
+        onViewTask={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('task-manager-inspector-postpone')).toBeDisabled();
+
+    const focusHoverBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-inspector__focus-start:hover:not\(:disabled\)\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(focusHoverBlock).toContain('background: var(--lm-paper-accent-hover);');
+  });
+
+  it('groups projects by resolved project status and disables dragging recurring templates in status kanban (P1-2 & P2-2)', () => {
+    const pausedProject = buildTask({
+      id: 'proj-paused',
+      title: '搁置项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 1 },
+      projectMeta: { kind: 'continuous', status: 'paused', manualStatus: 'paused' },
+    });
+    const autoDoneProject = buildTask({
+      id: 'proj-auto-done',
+      title: '自动达标项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 3, unit: '次', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+    });
+    const recurringTemplate = buildTask({
+      id: 'rec-tpl',
+      title: '每周例会规则',
+      status: 'todo',
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+    });
+
+    renderSceneWithState([pausedProject, autoDoneProject, recurringTemplate], {
+      activeTab: 'kanban',
+      kanbanGroupBy: 'status',
+      showCompleted: true,
+    });
+
+    expect(within(screen.getByTestId('task-kanban-column-blocked')).getByText('搁置项目')).toBeInTheDocument();
+    expect(within(screen.getByTestId('task-kanban-column-completed')).getByText('自动达标项目')).toBeInTheDocument();
+    const recCard = within(screen.getByTestId('task-kanban-column-todo')).getByText('每周例会规则').closest('article');
+    expect(recCard?.querySelector('[data-rfd-drag-handle-draggable-id]')).toBeNull();
+  });
+
+  it('applies completed styling across views, orders quadrants q1-q4-someday, and respects CSS guardrails (P1-8 & P1-10)', () => {
+    const doneTask = buildTask({
+      id: 'done-1',
+      title: '已完成卡片',
+      status: 'completed',
+      quadrant: 'q3',
+      planDate: '2026-06-20',
+    });
+
+    const { rerender, container } = renderSceneWithState([doneTask], {
+      activeTab: 'table',
+      showCompleted: true,
+    });
+    expect(screen.getByTestId('task-manager-table-row')).toHaveClass('task-manager-table-row--completed');
+    expect(screen.getByRole('button', { name: '标记为未完成' })).toHaveClass('task-manager-action-completed');
+
+    rerender(
+      <TaskManagerScene
+        loading={false}
+        loadError={false}
+        viewState={{ ...buildViewState(), activeTab: 'quadrant', showCompleted: true }}
+        filteredTasks={[doneTask]}
+        activeTasks={[doneTask]}
+        calendarViewTasks={[doneTask]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：四象限"
+        onAddTask={vi.fn()}
+        onEditTask={vi.fn()}
+        onViewTask={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const quadrantCells = Array.from(container.querySelectorAll('.task-manager-quadrant__cell'))
+      .map((node) => node.getAttribute('data-testid'));
+    expect(quadrantCells).toEqual([
+      'task-manager-quadrant-q1',
+      'task-manager-quadrant-q2',
+      'task-manager-quadrant-q3',
+      'task-manager-quadrant-q4',
+      'task-manager-quadrant-someday',
+    ]);
+    expect(container.querySelector('.task-manager-quadrant__task')).toHaveClass('task-manager-task-card--completed');
+
+    expect(sceneCss).not.toContain('.paper-modal__shell');
+    expect(sceneCss).not.toContain('.paper-modal__header');
+    expect(sceneCss).not.toContain('.paper-modal__body');
+    expect(sceneCss).not.toContain('.paper-modal__footer');
+    expect(sceneCss).not.toContain('backdrop-filter');
+    expect(sceneCss).not.toContain('radial-gradient');
+  });
+
+  it('supports WAI-ARIA roving tabindex on view switch and completed status filter + clear in filter panel (P2)', () => {
+    const onViewChange = vi.fn();
+    const viewState = {
+      ...buildViewState(),
+      activeTab: 'table' as const,
+      setActiveTab: onViewChange,
+    };
+
+    renderSceneWithProps({ viewState }, []);
+    const tableTab = screen.getByRole('tab', { name: '列表' });
+    const kanbanTab = screen.getByRole('tab', { name: '看板' });
+    expect(tableTab).toHaveAttribute('tabindex', '0');
+    expect(kanbanTab).toHaveAttribute('tabindex', '-1');
+
+    fireEvent.keyDown(tableTab, { key: 'ArrowRight' });
+    expect(onViewChange).toHaveBeenCalledWith('kanban');
+
+    const onSceneFilterChange = vi.fn();
+    render(
+      <TaskManagerFilterPanel
+        activeView="calendar"
+        enabledFilterCount={1}
+        hasProjectTasks={false}
+        showCompleted={false}
+        onShowCompletedChange={vi.fn()}
+        kanbanGroupBy="status"
+        onKanbanGroupByChange={vi.fn()}
+        sceneFilter="study"
+        onSceneFilterChange={onSceneFilterChange}
+        quadrantFilter={null}
+        onQuadrantFilterChange={vi.fn()}
+        regularStatusFilter={null}
+        onRegularStatusFilterChange={vi.fn()}
+        objectTypeFilter="all"
+        onObjectTypeFilterChange={vi.fn()}
+        projectKindFilter={null}
+        onProjectKindFilterChange={vi.fn()}
+        projectStatusFilter={null}
+        onProjectStatusFilterChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('task-manager-filter-clear'));
+    expect(onSceneFilterChange).toHaveBeenCalledWith(null);
   });
 });

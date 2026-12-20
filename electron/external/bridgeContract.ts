@@ -1,0 +1,166 @@
+import type {
+  BatchUndoRecord,
+  BridgeScope,
+  DryRunDiffSummary,
+  ExternalAgentLeaseState,
+  ExternalBridgeStatusSnapshot,
+  ExternalClientId,
+  ExternalRiskLevel,
+  McpToolDomainGroup,
+} from '../../src/shared/externalAgentTypes';
+import type { AgentActiveViewContext } from '../../src/types/aiAgent';
+import type { AgentToolExecutionOutcome } from '../ai/tools/toolContract';
+
+export type ExternalWriteLeaseGuard = (channel: string) => void;
+
+export interface PreOpSnapshotHookInput {
+  batchId: string;
+  clientId: ExternalClientId | string;
+  toolName: string;
+  riskLevel: ExternalRiskLevel;
+  affectedCollections?: readonly string[];
+  affectedPaths?: readonly string[];
+}
+
+export interface PreOpSnapshotResult {
+  snapshotDir?: string | null;
+  capturedAt: string;
+  hasFullSnapshot: boolean;
+}
+
+export type PreOpSnapshotHook = (
+  input: PreOpSnapshotHookInput,
+) => Promise<PreOpSnapshotResult>;
+
+export interface BridgeToolExecutionContext {
+  clientId: ExternalClientId | string;
+  scope: BridgeScope;
+  batchId?: string;
+  dryRun?: boolean;
+  group?: McpToolDomainGroup;
+  requestId?: string;
+  nowIso?: string;
+  bypassHitlWithSnapshot?: boolean;
+  activeViewContext?: AgentActiveViewContext;
+}
+
+export interface BridgeExecuteToolRequest {
+  toolName: string;
+  args: Record<string, unknown>;
+  context: BridgeToolExecutionContext;
+}
+
+export interface BridgeExecuteToolResponse {
+  ok: boolean;
+  toolName: string;
+  riskLevel: ExternalRiskLevel;
+  outcome?: AgentToolExecutionOutcome;
+  dryRunSummary?: DryRunDiffSummary;
+  batchId?: string;
+  undoToken?: string;
+  undoAvailable: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface BridgeBeginBatchRequest {
+  clientId: ExternalClientId | string;
+  scope: BridgeScope;
+  summary?: string;
+}
+
+export interface BridgeBatchOperationResult {
+  ok: boolean;
+  batchId: string;
+  record?: BatchUndoRecord;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface ExternalBridgeExecutor {
+  executeTool: (request: BridgeExecuteToolRequest) => Promise<BridgeExecuteToolResponse>;
+  beginBatch: (request: BridgeBeginBatchRequest) => Promise<BridgeBatchOperationResult>;
+  commitBatch: (batchId: string) => Promise<BridgeBatchOperationResult>;
+  undoBatch: (batchId: string) => Promise<BridgeBatchOperationResult>;
+  getStatus: () => Promise<ExternalBridgeStatusSnapshot> | ExternalBridgeStatusSnapshot;
+  getLeaseState: () => Promise<ExternalAgentLeaseState> | ExternalAgentLeaseState;
+}
+
+export const isAllowedByBridgeScope = (
+  riskLevel: ExternalRiskLevel,
+  scope: BridgeScope,
+): boolean => {
+  if (riskLevel === 'R3') {
+    return false;
+  }
+  if (riskLevel === 'R0') {
+    return true;
+  }
+  if (riskLevel === 'R1') {
+    return scope === 'write_r1' || scope === 'write_r2_trusted_snapshot';
+  }
+  return scope === 'write_r2_trusted_snapshot';
+};
+
+const CORE_DOMAIN_PREFIXES = [
+  'records.',
+  'context.',
+  'task.',
+  'tasks.',
+  'taskOccurrence.',
+  'taskOccurrences.',
+  'taskProgress.',
+  'progress.',
+  'habit.',
+  'habitRecord.',
+  'journal.',
+  'weeklyReview.',
+  'reflectionLetter.',
+  'reflectionLetters.',
+  'course.',
+  'courseException.',
+  'semester.',
+  'countdown.',
+  'planning.',
+  'patterns.',
+] as const;
+
+const NOTES_DOMAIN_PREFIXES = ['notes.'] as const;
+const WELLNESS_DOMAIN_PREFIXES = ['sleep.', 'diet.', 'dietFavorite.', 'dietFavorites.', 'water.'] as const;
+const FOCUS_DOMAIN_PREFIXES = ['focus.', 'focusLog.'] as const;
+const MEMORY_DOMAIN_PREFIXES = ['memory.', 'profile.'] as const;
+const SYSTEM_DOMAIN_PREFIXES = ['settings.', 'skills.', 'web.', 'chat.', 'system.', 'db.'] as const;
+
+const matchesAnyPrefix = (toolName: string, prefixes: readonly string[]): boolean =>
+  prefixes.some((prefix) => toolName.startsWith(prefix));
+
+export const matchToolDomainGroup = (
+  toolName: string,
+  group: McpToolDomainGroup,
+): boolean => {
+  if (group === 'all') {
+    return true;
+  }
+
+  const normalized = toolName.trim();
+  if (!normalized) {
+    return false;
+  }
+
+  switch (group) {
+    case 'core':
+      return matchesAnyPrefix(normalized, CORE_DOMAIN_PREFIXES);
+    case 'notes':
+      return matchesAnyPrefix(normalized, NOTES_DOMAIN_PREFIXES);
+    case 'wellness':
+      return matchesAnyPrefix(normalized, WELLNESS_DOMAIN_PREFIXES);
+    case 'focus':
+      return matchesAnyPrefix(normalized, FOCUS_DOMAIN_PREFIXES);
+    case 'memory':
+      return matchesAnyPrefix(normalized, MEMORY_DOMAIN_PREFIXES);
+    case 'system':
+      return matchesAnyPrefix(normalized, SYSTEM_DOMAIN_PREFIXES);
+    default:
+      return false;
+  }
+};

@@ -214,4 +214,54 @@ describe('statistics export logic', () => {
 
     expect(trend).toEqual([3, 0, 2]);
   });
+
+  it('STAT-01: evaluates week and month export gates against logical day under dayStartHour', () => {
+    // 1. Sunday 06-14 02:00 with dayStartHour=4 -> logical Saturday 06-13 -> blocked
+    const sunPreDawn = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-06-13'), 1),
+      now: dayjs('2026-06-14T02:00:00'),
+      startOfWeek: 1,
+      dayStartHour: 4,
+    });
+    expect(sunPreDawn.warningMessage).toBe('当前周仅可在本周最后一天导出');
+
+    // 2. Tuesday 06-16 02:00 with dayStartHour=4 -> logical Monday 06-15 -> previous week
+    const tuePreDawn = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-06-15'), 1),
+      now: dayjs('2026-06-16T02:00:00'),
+      startOfWeek: 1,
+      dayStartHour: 4,
+    });
+    expect(tuePreDawn.warningMessage).toBeUndefined();
+    expect(formatRange(tuePreDawn.effectiveRange)).toEqual({
+      start: '2026-06-08',
+      end: '2026-06-14',
+    });
+
+    // 3. July 2 02:00 with dayStartHour=4 -> logical July 1 -> previous month (June)
+    const jul2PreDawn = resolveStatisticsExportTarget({
+      rangeType: 'month',
+      dateRange: { start: dayjs('2026-07-01'), end: dayjs('2026-07-31') },
+      now: dayjs('2026-07-02T02:00:00'),
+      startOfWeek: 1,
+      dayStartHour: 4,
+    });
+    expect(jul2PreDawn.warningMessage).toBeUndefined();
+    expect(formatRange(jul2PreDawn.effectiveRange)).toEqual({
+      start: '2026-06-01',
+      end: '2026-06-30',
+    });
+
+    // 4. June 28 02:00 with dayStartHour=4 -> logical June 27 (< 28) -> blocked
+    const jun28PreDawn = resolveStatisticsExportTarget({
+      rangeType: 'month',
+      dateRange: { start: dayjs('2026-06-01'), end: dayjs('2026-06-30') },
+      now: dayjs('2026-06-28T02:00:00'),
+      startOfWeek: 1,
+      dayStartHour: 4,
+    });
+    expect(jun28PreDawn.warningMessage).toBe('当前月仅可在月末最后 3 天或次月 1 日导出');
+  });
 });

@@ -52,13 +52,43 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
     onSelectedDateChange(dayjs(selectedDateText).add(delta, 'day'));
   }, [onSelectedDateChange, selectedDateText]);
 
-  // 页面级快捷键：↑ / ↓ 前后翻日；输入控件聚焦与组合键时豁免（照原型 JS 33232-33247 守卫）。
+  // 页面级快捷键：↑ / ↓ 前后翻日；输入控件聚焦、浮层展开、交互 ARIA 控件与组合键时豁免（照原型 JS 33232-33247 守卫）。
   useEffect(() => {
+    const isInteractiveTarget = (target: (HTMLElement & { isContentEditable?: boolean }) | null): boolean => {
+      if (!target) return false;
+      const tag = (target.tagName ?? '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable) {
+        return true;
+      }
+      return Boolean(
+        target.closest('[role="dialog"], [role="radiogroup"], [role="slider"], [role="listbox"], [role="menu"]'),
+      );
+    };
+
+    const hasOpenFloatingLayer = (): boolean => {
+      const candidates = document.querySelectorAll<HTMLElement>(
+        '.ant-modal-wrap, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, [role="dialog"], [role="listbox"], [role="menu"]',
+      );
+      for (const el of candidates) {
+        if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
+        if (
+          el.classList.contains('ant-popover-hidden')
+          || el.classList.contains('ant-select-dropdown-hidden')
+          || el.classList.contains('ant-picker-dropdown-hidden')
+        ) {
+          continue;
+        }
+        if (el.style.display === 'none') continue;
+        if (window.getComputedStyle(el).display === 'none') continue;
+        return true;
+      }
+      return false;
+    };
+
     const handler = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as (HTMLElement & { isContentEditable?: boolean }) | null;
-      const tag = (target?.tagName ?? '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (isInteractiveTarget(target) || hasOpenFloatingLayer()) return;
       if (event.key === 'ArrowUp') {
         event.preventDefault();
         moveDay(-1);
@@ -123,7 +153,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
 
           <div className="health-workbench" id="health-workbench" data-testid="health-workbench">
             <aside
-              className="health-rail scroll-hint-y"
+              className="health-rail"
               id="health-side"
               data-testid="health-side"
               aria-label="最近健康记录"

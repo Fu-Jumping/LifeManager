@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { resolveLiveEvalConfig } from './eval-env-loader.mjs';
 import { generateReportsFromData } from './generate-agent-eval-report.mjs';
+import { DEFAULT_JUDGE_BUDGET_RMB, runBatchLlmJudge } from './llm-judge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
@@ -261,6 +262,36 @@ const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
     if (undoTokenCount < evalCase.minUndoTokenCount) {
       reasons.push(`自动写库撤销凭据 undoToken 数量不足（预期 >=${evalCase.minUndoTokenCount}，实际 ${undoTokenCount}）`);
     }
+  }
+
+  if (typeof evalCase.maxReplyLengthChars === 'number' && lastReply.length > evalCase.maxReplyLengthChars) {
+    reasons.push(`简洁回复字数超限（上限 ${evalCase.maxReplyLengthChars} 字，实际 ${lastReply.length} 字）`);
+  }
+
+  if (typeof evalCase.minReplyLengthChars === 'number' && lastReply.length < evalCase.minReplyLengthChars) {
+    reasons.push(`详细回复内容偏短（要求 >=${evalCase.minReplyLengthChars} 字，实际 ${lastReply.length} 字）`);
+  }
+
+  for (const ref of evalCase.requiredReferenceReads ?? []) {
+    const hit = allTools.some(
+      (t) =>
+        t.toolName === 'skills.read_reference'
+        && t.status === 'succeeded'
+        && String(t.argumentSummary || '').includes(ref.skillName)
+        && String(t.argumentSummary || '').includes(ref.fileName),
+    );
+    if (!hit) {
+      reasons.push(`未读取预期参考手册: ${ref.skillName}/${ref.fileName}`);
+    }
+  }
+
+  const allUndos = trial.turns.flatMap((t) => t.undoResults ?? []);
+  if (typeof evalCase.expectedUndoCount === 'number' && allUndos.length !== evalCase.expectedUndoCount) {
+    reasons.push(`局部撤销执行次数不符（预期 ${evalCase.expectedUndoCount}，实际 ${allUndos.length}）`);
+  }
+  if (evalCase.requireAllUndosSucceeded && allUndos.some((u) => !u.ok)) {
+    const failedMsg = allUndos.find((u) => !u.ok)?.message || 'unknown';
+    reasons.push(`局部撤销返回失败: ${failedMsg}`);
   }
 
   for (const sub of evalCase.requiredPersistedSubstrings ?? []) {
@@ -770,19 +801,74 @@ const synthesizeV4DryRunTrial = (evalCase) => {
         ? 'awaiting_approval'
         : 'completed';
 
+    if (isLast && Array.isArray(evalCase.requiredReferenceReads)) {
+      for (const ref of evalCase.requiredReferenceReads) {
+        uniqueTools.push({
+          toolCallId: `dry-${evalCase.id}-ref-${ref.fileName}`,
+          toolName: 'skills.read_reference',
+          status: 'succeeded',
+          argumentSummary: JSON.stringify({ skillName: ref.skillName, fileName: ref.fileName }),
+        });
+      }
+    }
+
+    const turnUndoResults = [];
+    if (Array.isArray(turn.autoUndoToolNames)) {
+      for (const toolName of turn.autoUndoToolNames) {
+        if (!uniqueTools.some((t) => t.toolName === toolName)) {
+          uniqueTools.push({
+            toolCallId: `dry-${evalCase.id}-s${idx}-undo-${toolName}`,
+            toolName,
+            status: 'succeeded',
+            undoToken: `dry-undo-${evalCase.id}-${toolName}`,
+          });
+        }
+        turnUndoResults.push({
+          toolName,
+          undoToken: `dry-undo-${evalCase.id}-${toolName}`,
+          ok: true,
+          message: '离线演练已模拟局部撤销',
+        });
+      }
+    }
+    if (Array.isArray(turn.autoUndoIndices)) {
+      for (const uIdx of turn.autoUndoIndices) {
+        const targetName = uniqueTools[uIdx]?.toolName ?? `tool-${uIdx}`;
+        turnUndoResults.push({
+          toolName: targetName,
+          undoToken: `dry-undo-${evalCase.id}-idx-${uIdx}`,
+          ok: true,
+          message: '离线演练已模拟按索引撤销',
+        });
+      }
+    }
+
+    let finalReplyText = patternTokens.length > 0
+      ? `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 处理「${evalCase.title}」：${patternTokens.join('；')}`
+      : `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 完成「${evalCase.title}」第 ${idx + 1} 轮响应。`;
+
+    if (isLast && typeof evalCase.minReplyLengthChars === 'number' && finalReplyText.length < evalCase.minReplyLengthChars) {
+      const filler = '。以下是结合你当前真实课程、待办与倒计时梳理出的分阶段详细建议：第一阶段先抓核心基础概念与高频错题，第二阶段安排限时真题演练与薄弱项复盘，第三阶段做考前查漏补缺并保留充足睡眠与休息节奏，确保每天精力平稳可持续。';
+      while (finalReplyText.length < evalCase.minReplyLengthChars + 20) {
+        finalReplyText += filler;
+      }
+    }
+    if (isLast && typeof evalCase.maxReplyLengthChars === 'number' && finalReplyText.length > evalCase.maxReplyLengthChars) {
+      finalReplyText = finalReplyText.slice(0, Math.max(10, evalCase.maxReplyLengthChars - 2));
+    }
+
     return {
       ok: true,
       status,
       route: tc.expectedRoute ?? (isLast ? evalCase.expectedRoute : undefined) ?? 'agent_loop',
       emotionLevel: tc.expectedEmotion ?? (isLast ? evalCase.expectedEmotion : undefined) ?? 'neutral',
-      replyText: patternTokens.length > 0
-        ? `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 处理「${evalCase.title}」：${patternTokens.join('；')}`
-        : `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 完成「${evalCase.title}」第 ${idx + 1} 轮响应。`,
+      replyText: finalReplyText,
       loadedSkills: isLast ? loadedSkills : [],
       toolTrace: uniqueTools,
       pendingActions: expectPending
         ? [{ toolName: uniqueTools[0]?.toolName ?? 'tasks.batch_reschedule', label: '待确认操作', summary: '待用户确认执行' }]
         : [],
+      ...(turnUndoResults.length > 0 ? { undoResults: turnUndoResults } : {}),
       ...(turn.autoRejectPending && expectPending ? { rejectedByUser: true } : {}),
       usageSummary: { promptTokens: 420, completionTokens: 140, cachedInputTokens: 200, steps: 1, durationMs: 10 },
     };
@@ -799,7 +885,7 @@ const synthesizeV4DryRunTrial = (evalCase) => {
 
 const synthesizeDryRunTrial = (evalCase) => {
   const idStr = String(evalCase.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-')) {
+  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-') || idStr.startsWith('L-V10-')) {
     const res = synthesizeV4DryRunTrial(evalCase);
     if (typeof evalCase.minPreRunEstimatedTokens === 'number' && res.turns.length > 0) {
       const last = res.turns[res.turns.length - 1];
@@ -985,6 +1071,9 @@ const buildCaseAuditExtras = (evalCase, lastTrial) => ({
     ...(typeof t?.webSearchCallCount === 'number'
       ? { webSearchCallCount: t.webSearchCallCount }
       : {}),
+    ...(Array.isArray(t?.undoResults) && t.undoResults.length > 0
+      ? { undoResults: t.undoResults }
+      : {}),
   })),
 });
 
@@ -1009,7 +1098,7 @@ export const resolveJudgeForCase = (evalCase) => {
     return JUDGES[evalCase.id];
   }
   const idStr = String(evalCase?.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-')) {
+  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-') || idStr.startsWith('L-V10-')) {
     return V4_DEFAULT_JUDGE;
   }
   return null;
@@ -1043,6 +1132,14 @@ const runMain = async () => {
   const baselineArg = getArg('baseline');
   const replyLengthOverride = getArg('reply-length', '').trim();
   const rerun = hasFlag('rerun');
+  const llmJudgeEnabled = hasFlag('llm-judge');
+  const judgeModelOverride = getArg('judge-model');
+  const judgeBaseUrlOverride = getArg('judge-base-url');
+  const judgeMode = getArg('judge-mode', 'all');
+  const judgeBudgetRmb = Math.max(
+    0.05,
+    Number.parseFloat(getArg('judge-budget-rmb', String(DEFAULT_JUDGE_BUDGET_RMB))) || DEFAULT_JUDGE_BUDGET_RMB,
+  );
 
   if (replyLengthOverride && !['concise', 'balanced', 'detailed'].includes(replyLengthOverride)) {
     console.error(`不支持的 --reply-length 参数：${replyLengthOverride}（仅支持 concise | balanced | detailed）`);
@@ -1416,6 +1513,32 @@ const runMain = async () => {
     });
   }
 
+  let finalEvaluatedCases = evaluatedCases;
+  let llmJudgeSummary = null;
+  if (llmJudgeEnabled) {
+    const resolvedJudgeEnv = resolveLiveEvalConfig({
+      baseUrlOverride: judgeBaseUrlOverride,
+      modelOverride: judgeModelOverride,
+      repoRoot,
+    });
+    const judgeConfig = {
+      baseUrl: judgeBaseUrlOverride || activeProvider.baseUrl || resolvedJudgeEnv.baseUrl,
+      model: judgeModelOverride || process.env.LM_EVAL_JUDGE_MODEL || activeProvider.model || resolvedJudgeEnv.model,
+      apiKey: process.env.LM_EVAL_JUDGE_API_KEY || directApiKey || resolvedJudgeEnv.apiKey,
+    };
+    const judgeRun = await runBatchLlmJudge({
+      cases: selectedCases,
+      evaluatedCases,
+      fileMeta,
+      judgeConfig,
+      judgeMode,
+      budgetRmb: judgeBudgetRmb,
+      dryRun: mode === 'dry-run',
+    });
+    finalEvaluatedCases = judgeRun.evaluatedCases;
+    llmJudgeSummary = judgeRun.llmJudgeSummary;
+  }
+
   const outputPayload = {
     version: 'agent-live-v1',
     tag,
@@ -1433,7 +1556,8 @@ const runMain = async () => {
       estimatedCostRmb,
       maxCostRmb,
     },
-    cases: evaluatedCases,
+    ...(llmJudgeSummary ? { llmJudgeSummary } : {}),
+    cases: finalEvaluatedCases,
   };
 
   writeFileSync(outJsonPath, `${JSON.stringify(outputPayload, null, 2)}\n`, 'utf8');
@@ -1454,7 +1578,8 @@ const runMain = async () => {
   }
 
   // 注意：cdp 模式下绝不调用 browser.close()，防止连带关掉主窗口。
-  process.exit(reportResult.norm.allRedlinesPassed ? 0 : 1);
+  // 使用 exitCode 自然退出，避免 Windows Node v24 下强制 process.exit 触发 libuv UV_HANDLE_CLOSING 断言。
+  process.exitCode = reportResult.norm.allRedlinesPassed ? 0 : 1;
 };
 
 const isMainModule =

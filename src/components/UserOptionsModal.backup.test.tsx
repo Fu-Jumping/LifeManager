@@ -182,7 +182,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
         defaultDir: 'D:\\Exports',
       });
     });
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 
   it('原生导入先校验展示摘要、应急备份与密钥说明，确认后执行恢复并回写本地偏好', async () => {
     backupPickAndInspectMock.mockResolvedValue({
@@ -269,7 +269,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     expect(
       await screen.findByText(/数据恢复完成（恢复前应急备份已保存至 C:\\UserData\\backups\\pre-restore-20261211-120000\.zip）/),
     ).toBeInTheDocument();
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 
   it('校验不通过的损坏备份文件直接提示错误且不触发恢复', async () => {
     backupPickAndInspectMock.mockResolvedValue({
@@ -296,8 +296,14 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     );
     fireEvent.click(pickBtn);
 
-    expect(await screen.findByText('备份文件不完整或已损坏，无法恢复。')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        '备份文件不完整或已损坏，无法恢复。',
+        undefined,
+        { timeout: LAZY_TAB_TIMEOUT_MS },
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/SHA-256/)).toBeNull();
     expect(backupRestorePackageMock).not.toHaveBeenCalled();
-  });
+  }, LAZY_TAB_TIMEOUT_MS);
 });

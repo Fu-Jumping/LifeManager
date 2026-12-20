@@ -1,7 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { buildWellnessTrendWindow, resolveWellnessActiveDate, summarizeSleepTrend } from './wellnessTrends';
-import type { SleepRecord } from '../types';
+import {
+  buildWellnessTrendWindow,
+  resolveWellnessActiveDate,
+  summarizeSleepTrend,
+  summarizeWaterTrend,
+} from './wellnessTrends';
+import type { DailyWater, SleepRecord } from '../types';
 
 const iso = (date: string) => `${date}T08:00:00.000Z`;
 
@@ -167,5 +172,74 @@ describe('包3 G9：日期兜底统一为本地时区 ISO', () => {
     expect(summary.bedTimeRegularityDeltaMinutes!).toBeLessThan(60);
     expect(summary.lateBedtimeCount).toBe(4);
     expect(summary.summary).not.toContain('±503 分钟');
+  });
+
+  it('rejects invalid calendar dates, returns null regularity for <2 samples, dedupes same-day sleep, and uses net duration (D-03)', () => {
+    expect(resolveWellnessActiveDate('2026-02-30', '2026-05-10')).toBe('2026-05-10');
+
+    const single = summarizeSleepTrend([sleep('s-only', '2026-05-10', '23:30', 4, 430)], '2026-05-10');
+    expect(single.bedTimeRegularityDeltaMinutes).toBeNull();
+    expect(single.wakeTimeRegularityDeltaMinutes).toBeNull();
+
+    const circular = summarizeSleepTrend(
+      [
+        { ...sleep('w1', '2026-05-09', '11:30', 4, 440), wakeTime: '23:30', sleepLatencyMinutes: 30 },
+        { ...sleep('w2', '2026-05-10', '12:30', 4, 480), wakeTime: '00:30', sleepLatencyMinutes: 0 },
+        { ...sleep('w2-older', '2026-05-10', '01:00', 1, 300), updatedAt: '2026-05-09T00:00:00.000Z' },
+      ],
+      '2026-05-10',
+      undefined,
+      { startDate: '2026-05-08' },
+    );
+
+    expect(circular.recordCount).toBe(2);
+    expect(circular.window.startDate).toBe('2026-05-08');
+    // w1 net = 410 (< 420 -> shortSleep), w2 net = 480
+    expect(circular.averageDurationMinutes).toBe(445);
+    expect(circular.shortSleepCount).toBe(1);
+    expect(circular.bedTimeRegularityDeltaMinutes).toBeCloseTo(30, 5);
+    expect(circular.wakeTimeRegularityDeltaMinutes).toBeCloseTo(30, 5);
+
+    const withNan = summarizeSleepTrend(
+      [
+        sleep('valid-1', '2026-05-09', '23:00', 4, 480),
+        sleep('nan-1', '2026-05-10', '23:30', 4, Number.NaN),
+      ],
+      '2026-05-10',
+    );
+    expect(withNan.averageDurationMinutes).toBe(480);
+    expect(withNan.totalNightMinutes).toBe(480);
+    expect(withNan.shortSleepCount).toBe(0);
+  });
+
+  it('uses positive valid drinking days and safe fallback goal in summarizeWaterTrend', () => {
+    const records: DailyWater[] = [
+      {
+        id: 'w1',
+        date: '2026-05-09',
+        amount: 2000,
+        goal: 2000,
+        goalUpdatedAt: '2026-05-09T08:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-05-09T08:00:00.000Z',
+        updatedAt: '2026-05-09T08:00:00.000Z',
+      },
+      {
+        id: 'w2-zero',
+        date: '2026-05-10',
+        amount: 0,
+        goal: 0,
+        goalUpdatedAt: '2026-05-10T08:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-05-10T08:00:00.000Z',
+        updatedAt: '2026-05-10T08:00:00.000Z',
+      },
+    ];
+
+    const summary = summarizeWaterTrend(records, '2026-05-10');
+    expect(summary.recordCount).toBe(1);
+    expect(summary.averageAmount).toBe(2000);
+    expect(summary.goalMetCount).toBe(1);
+    expect(summary.lowIntakeCount).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { message } from 'antd';
+import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CourseEditModal from './CourseEditModal';
 import { updateDB } from '../../../services/db';
@@ -46,34 +46,36 @@ describe('CourseEditModal command wiring', () => {
 
   it('saves an edited course through calendar command instead of direct db write', async () => {
     render(
-      <CourseEditModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          teacher: 'Prof. Li',
-          color: '#1677ff',
-          defaultLocation: 'A101',
-          semesterId: 'semester-1',
-          schedule: [
-            {
-              id: 'schedule-1',
-              dayOfWeek: 1,
-              startTime: '09:00',
-              endTime: '10:00',
-              location: 'A101',
-              weekType: 'all',
-              startWeek: 1,
-              endWeek: 20,
-            },
-          ],
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-          deletedAt: null,
-        }}
-      />,
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            teacher: 'Prof. Li',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:00',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 20,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
     );
 
     fireEvent.click(await screen.findByRole('button', { name: /保\s*存/ }));
@@ -94,34 +96,36 @@ describe('CourseEditModal command wiring', () => {
 
   it('soft deletes a course through calendar command instead of direct db write', async () => {
     render(
-      <CourseEditModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          teacher: 'Prof. Li',
-          color: '#1677ff',
-          defaultLocation: 'A101',
-          semesterId: 'semester-1',
-          schedule: [
-            {
-              id: 'schedule-1',
-              dayOfWeek: 1,
-              startTime: '09:00',
-              endTime: '10:00',
-              location: 'A101',
-              weekType: 'all',
-              startWeek: 1,
-              endWeek: 20,
-            },
-          ],
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-          deletedAt: null,
-        }}
-      />,
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            teacher: 'Prof. Li',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:00',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 20,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
     );
 
     fireEvent.click(await screen.findByRole('button', { name: /删除/ }));
@@ -147,11 +151,13 @@ describe('CourseEditModal command wiring', () => {
 
   it('uses the current semester total weeks for new course schedules and appended time slots', async () => {
     render(
-      <CourseEditModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-      />,
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
     );
 
     const weekInputs = await screen.findAllByRole('spinbutton');
@@ -167,11 +173,13 @@ describe('CourseEditModal command wiring', () => {
 
   it('renders week labels through the paper token class instead of inline colors', async () => {
     render(
-      <CourseEditModal
-        visible
-        onCancel={() => undefined}
-        onSuccess={() => undefined}
-      />,
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
     );
 
     const weekLabel = await screen.findByText('周次');
@@ -181,10 +189,8 @@ describe('CourseEditModal command wiring', () => {
   });
 
   it('CAL-13: does not show global save error on validation errors and enforces startWeek <= endWeek', async () => {
-    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => undefined) as any);
-
-    try {
-      render(
+    render(
+      <AntdApp>
         <CourseEditModal
           visible
           onCancel={() => undefined}
@@ -212,29 +218,113 @@ describe('CourseEditModal command wiring', () => {
             updatedAt: '2026-03-01T00:00:00.000Z',
             deletedAt: null,
           }}
-        />,
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('Linear Algebra');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    const weekInputs = screen.getAllByRole('spinbutton');
+    const endWeekInput = weekInputs[1];
+    await waitFor(() => {
+      expect(endWeekInput).toHaveAttribute('aria-invalid', 'true');
+      expect(endWeekInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
+    });
+    expect(saveCourseMock).not.toHaveBeenCalled();
+    expect(document.querySelector('.ant-message-error')).toBeNull();
+
+    // 修正为合法周次 endWeek >= startWeek 后即可正常保存
+    fireEvent.change(endWeekInput, { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => {
+      expect(saveCourseMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('validates endTime > startTime, empty course name in Chinese, and allows 20 weeks without configured semester', async () => {
+    getCurrentSemesterMock.mockResolvedValueOnce(undefined as any);
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-bad-time',
+            name: '   ',
+            teacher: 'Prof. Li',
+            color: '#10B981',
+            defaultLocation: 'A101',
+            semesterId: 'default',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '10:00',
+                endTime: '09:00',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 20,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('Prof. Li');
+    await screen.findByText('翡翠绿');
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      const errorTexts = Array.from(document.querySelectorAll('.ant-form-item-explain-error')).map(
+        (el) => el.textContent,
       );
+      expect(errorTexts).toContain('请输入课程名称');
+      expect(errorTexts).toContain('结束时间必须晚于开始时间');
+    }, { timeout: 5000 });
+    expect(screen.getAllByRole('spinbutton')[1]).toHaveAttribute('aria-valuemax', '20');
+    expect(saveCourseMock).not.toHaveBeenCalled();
+  });
 
-      await screen.findByDisplayValue('Linear Algebra');
-      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  it('CAL-15: displays course time range in 12h AM/PM format when timeFormat is 12h', async () => {
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          timeFormat="12h"
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-12h',
+            name: 'Evening Seminar',
+            color: '#1677ff',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-12h',
+                dayOfWeek: 1,
+                startTime: '14:00',
+                endTime: '15:30',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
 
-      const weekInputs = screen.getAllByRole('spinbutton');
-      const endWeekInput = weekInputs[1];
-      await waitFor(() => {
-        expect(endWeekInput).toHaveAttribute('aria-invalid', 'true');
-        expect(endWeekInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
-      });
-      expect(saveCourseMock).not.toHaveBeenCalled();
-      expect(errorSpy).not.toHaveBeenCalled();
-
-      // 修正为合法周次 endWeek >= startWeek 后即可正常保存
-      fireEvent.change(endWeekInput, { target: { value: '12' } });
-      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-      await waitFor(() => {
-        expect(saveCourseMock).toHaveBeenCalledTimes(1);
-      });
-    } finally {
-      errorSpy.mockRestore();
-    }
+    expect(await screen.findByDisplayValue('02:00 PM')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('03:30 PM')).toBeInTheDocument();
   });
 });

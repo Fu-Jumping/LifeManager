@@ -288,4 +288,115 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
     expect(screen.getByTestId('sleep-quick-track')).toHaveAttribute('data-readonly', 'true');
     expect(screen.queryByTestId('sleep-handle-bed')).not.toBeInTheDocument();
   });
+
+  it('exposes slider ARIA attributes, ignores right-click/zero-width drag, cleans up listeners on unmount, and clamps latency <= inBed - 30', () => {
+    const onCommit = vi.fn();
+    const { unmount } = render(
+      <SleepQuickAdjust
+        record={baseRecord({ bedTime: '23:00', wakeTime: '00:30', duration: 90, sleepLatencyMinutes: 10 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    const bedHandle = screen.getByTestId('sleep-handle-bed');
+    expect(bedHandle).toHaveAttribute('role', 'slider');
+    expect(bedHandle).toHaveAttribute('aria-valuemin');
+    expect(bedHandle).toHaveAttribute('aria-valuemax');
+    expect(bedHandle).toHaveAttribute('aria-valuenow');
+    expect(bedHandle).toHaveAttribute('aria-valuetext', '23:00');
+
+    // 右键拖动不触发
+    const rail = document.querySelector('.sleep-track__rail') as HTMLDivElement;
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 18,
+      right: 0,
+      bottom: 18,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(bedHandle, { button: 2 });
+    fireEvent.pointerDown(rail, { clientX: 50, button: 0 });
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // 在床 90 分钟时，入睡耗时上限钳位到 inBed - 30 = 60
+    fireEvent.click(screen.getByTestId('sleep-latency-chip'));
+    const latencyInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
+    fireEvent.change(latencyInput, { target: { value: '120' } });
+    fireEvent.keyDown(latencyInput, { key: 'Enter' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sleepLatencyMinutes: 60 }),
+    );
+
+    // 开始拖动后直接卸载，不应抛出或泄漏触发提交
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 320,
+      height: 18,
+      right: 320,
+      bottom: 18,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    onCommit.mockClear();
+    fireEvent.pointerDown(bedHandle, { button: 0 });
+    unmount();
+    fireEvent.pointerUp(window);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('HLTH-04 & HLTH-05: rounds decimal latency, prevents jump on inverted history, and rejects out-of-track or invalid chip times', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <SleepQuickAdjust
+        record={baseRecord({ bedTime: '23:00', wakeTime: '01:00', duration: 120, sleepLatencyMinutes: 240 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    // 历史越界倒挂记录：按 ArrowRight 不应倒跳至 20:30，保持在 23:00
+    fireEvent.keyDown(screen.getByTestId('sleep-handle-bed'), { key: 'ArrowRight' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bedTime: '23:00', wakeTime: '01:00' }),
+    );
+    // 按 ArrowLeft 仍可向左微调至 22:55
+    fireEvent.keyDown(screen.getByTestId('sleep-handle-bed'), { key: 'ArrowLeft' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bedTime: '22:55', wakeTime: '01:00' }),
+    );
+
+    onCommit.mockClear();
+    rerender(
+      <SleepQuickAdjust
+        record={baseRecord({ bedTime: '23:00', wakeTime: '07:00', duration: 480, sleepLatencyMinutes: 10 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    // 小数入睡耗时取整：12.7 → 13
+    fireEvent.click(screen.getByTestId('sleep-latency-chip'));
+    const latencyInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
+    fireEvent.change(latencyInput, { target: { value: '12.7' } });
+    fireEvent.keyDown(latencyInput, { key: 'Enter' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sleepLatencyMinutes: 13 }),
+    );
+
+    // 超轨道起床时间 13:00 与非法时间被拒绝并提示去「完整编辑」
+    onCommit.mockClear();
+    fireEvent.click(screen.getByTestId('sleep-wake-chip'));
+    const wakeInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
+    fireEvent.change(wakeInput, { target: { value: '13:00' } });
+    fireEvent.keyDown(wakeInput, { key: 'Enter' });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sleep-chip-error')).toHaveTextContent('完整编辑');
+  });
 });

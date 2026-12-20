@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import { App, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
-import updateLocale from 'dayjs/plugin/updateLocale';
 import localeData from 'dayjs/plugin/localeData';
 import type { Task } from '../types';
 import type {
@@ -17,12 +16,8 @@ import { useTaskManagerActions } from './task-manager/hooks/useTaskManagerAction
 import TaskManagerScene from './task-manager/TaskManagerScene';
 import { buildTaskManagerAIAssistantLaunchRequest } from './task-manager/taskManagerAIContext';
 
-dayjs.extend(updateLocale);
 dayjs.extend(localeData);
 dayjs.locale('zh-cn');
-dayjs.updateLocale('zh-cn', {
-  weekStart: 1,
-});
 
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const RecycleBinModal = lazy(() => import('../components/RecycleBinModal'));
@@ -61,6 +56,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     onLoadError: handleLoadError,
   });
   const dayStartHour = data.settings?.schedule?.dayStartHour;
+  const startOfWeek = data.settings?.schedule?.startOfWeek;
   const viewState = useTaskManagerViewState({
     restoreState,
     onRestoreStateApplied,
@@ -71,6 +67,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     taskOccurrences: data.taskOccurrences,
     viewState,
     dayStartHour,
+    startOfWeek,
   });
   const handleDeleteSuccess = useCallback((deletedTask: Task) => {
     const isOccurrence = deletedTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
@@ -127,6 +124,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         },
         selectedTarget.occurrenceMeta.taskId,
         selectedTarget.occurrenceMeta.occurrenceDate,
+        { startOfWeek },
       ) ?? null;
     }
 
@@ -136,7 +134,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     }
 
     return updated;
-  }, [data.taskOccurrences, data.tasks, selectedTarget]);
+  }, [data.taskOccurrences, data.tasks, selectedTarget, startOfWeek]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -158,10 +156,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   const aiLaunchRequest = useMemo(() => (
     buildTaskManagerAIAssistantLaunchRequest({
       activeView: viewState.activeTab,
-      activeDate: viewState.logicalDate,
+      activeDate: viewState.calendarPanelDate,
       contextSummary: derived.taskManagerAIContextSummary,
     })
-  ), [derived.taskManagerAIContextSummary, viewState.activeTab, viewState.logicalDate]);
+  ), [derived.taskManagerAIContextSummary, viewState.activeTab, viewState.calendarPanelDate]);
 
   useEffect(() => {
     const handleOpenTaskManagerAIAssistant = () => {
@@ -205,6 +203,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
           <TaskEditModal
             visible={isTaskEditModalVisible}
             task={editingTask}
+            initialDate={viewState.logicalDate}
+            dayStartHour={dayStartHour}
             onCancel={() => {
               setIsTaskEditModalVisible(false);
               setEditingTask(null);
@@ -222,6 +222,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         <Suspense fallback={dialogFallback}>
           <RecycleBinModal
             visible={isRecycleBinVisible}
+            dayStartHour={dayStartHour}
             onCancel={() => setIsRecycleBinVisible(false)}
             onSuccess={() => {
               void data.fetchTasks();

@@ -6,9 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
 import { getDB } from '../services/db';
 import { saveTask, softDeleteTask } from '../commands/tasks';
+import dayjs from 'dayjs';
 import { useTaskManagerActions, PROJECT_PROGRESS_FULL_BLOCK_MESSAGE } from './task-manager/hooks/useTaskManagerActions';
 import { useTaskManagerDerivedData } from './task-manager/hooks/useTaskManagerDerivedData';
 import { useTaskManagerViewState } from './task-manager/hooks/useTaskManagerViewState';
+import TaskManagerTodayProgress from './task-manager/components/TaskManagerTodayProgress';
+import TaskManagerCalendarView from './task-manager/components/TaskManagerCalendarView';
+import TaskManagerGanttView from './task-manager/components/TaskManagerGanttView';
+import TaskManagerInspectorPanel from './task-manager/components/TaskManagerInspectorPanel';
 import TaskManager from './TaskManager';
 
 vi.mock('../services/db', () => ({
@@ -307,5 +312,232 @@ describe('TaskManager Stage 2A regressions', () => {
     expect(softDeleteTask).toHaveBeenCalledWith('rec-1:2026-06-20');
     expect(onDeleteSuccess).toHaveBeenCalledWith(occTask);
     successSpy.mockRestore();
+  });
+
+  it('computes today progress from resolved recurring occurrences (TASK-05)', () => {
+    const daily = makeTask({
+      id: 'rec-daily',
+      title: '每日打卡',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+    const skipped = makeTask({
+      id: 'rec-skip',
+      title: '跳过任务',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+    const movedIn = makeTask({
+      id: 'rec-moved',
+      title: '改期任务',
+      dateMode: 'recurring',
+      startDate: '2026-05-04',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+    });
+
+    render(
+      <TaskManagerTodayProgress
+        tasks={[daily, skipped, movedIn]}
+        logicalDate="2026-05-06"
+        taskOccurrences={[
+          {
+            id: 'rec-daily:2026-05-06',
+            taskId: 'rec-daily',
+            occurrenceDate: '2026-05-06',
+            statusOverride: 'completed',
+            createdAt: '2026-05-06T00:00:00.000Z',
+            updatedAt: '2026-05-06T00:00:00.000Z',
+          },
+          {
+            id: 'rec-skip:2026-05-06',
+            taskId: 'rec-skip',
+            occurrenceDate: '2026-05-06',
+            statusOverride: 'skipped',
+            createdAt: '2026-05-06T00:00:00.000Z',
+            updatedAt: '2026-05-06T00:00:00.000Z',
+          },
+          {
+            id: 'rec-moved:2026-05-04',
+            taskId: 'rec-moved',
+            occurrenceDate: '2026-05-04',
+            effectiveDate: '2026-05-06',
+            createdAt: '2026-05-04T00:00:00.000Z',
+            updatedAt: '2026-05-04T00:00:00.000Z',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('task-manager-today-progress')).toHaveAttribute('aria-label', '今日任务进度 1/2');
+  });
+
+  it('highlights logicalDate in TaskManagerCalendarView and does not force weekStart=1 on TaskManager import (TASK-07)', () => {
+    const { container } = render(
+      <TaskManagerCalendarView
+        tasks={[]}
+        logicalDate="2026-06-15"
+        panelDate="2026-06-15"
+        panelMode="month"
+        onView={vi.fn()}
+      />,
+    );
+
+    const todayCells = container.querySelectorAll('.ant-picker-calendar-date-today');
+    expect(todayCells).toHaveLength(1);
+    expect(todayCells[0].closest('td')).toHaveAttribute('title', '2026-06-15');
+    expect(dayjs.localeData().firstDayOfWeek()).toBe(dayjs().localeData().firstDayOfWeek());
+  });
+
+  it('separates logicalDate from restoreState calendarPanelDate and rolls over across dayStartHour (TASK-09)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 59, 59));
+    try {
+      const { result } = renderHook(() => useTaskManagerViewState({
+        restoreState: {
+          activeView: 'calendar',
+          activeDate: '2026-02-15',
+        },
+        dayStartHour: 4,
+      }));
+
+      expect(result.current.logicalDate).toBe('2026-05-09');
+      expect(result.current.calendarPanelDate).toBe('2026-02-15');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+
+      expect(result.current.logicalDate).toBe('2026-05-10');
+      expect(result.current.calendarPanelDate).toBe('2026-02-15');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('excludes recurring templates from Gantt datedBounds so future non-recurring tasks auto-anchor (TASK-12)', () => {
+    const skippedRecurring = makeTask({
+      id: 'rec-skipped',
+      title: '已跳过重复任务',
+      dateMode: 'recurring',
+      startDate: '2026-05-10',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-05-10' },
+    });
+    const futureTask = makeTask({
+      id: 'future-real',
+      title: '未来真实任务',
+      dateMode: 'single',
+      startDate: '2026-08-20',
+      endDate: '2026-08-22',
+    });
+
+    render(
+      <TaskManagerGanttView
+        tasks={[skippedRecurring, futureTask]}
+        taskOccurrences={[
+          {
+            id: 'rec-skipped:2026-05-10',
+            taskId: 'rec-skipped',
+            occurrenceDate: '2026-05-10',
+            statusOverride: 'skipped',
+            createdAt: '2026-05-10T00:00:00.000Z',
+            updatedAt: '2026-05-10T00:00:00.000Z',
+          },
+        ]}
+        logicalDate="2026-05-10"
+        onView={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('task-gantt-content')).toHaveAttribute('data-range-start', '2026-08-19');
+  });
+
+  it('aligns AI summary overdueTaskCount with matchesTaskTimeScope and uses endDate for study deadlines (TASK-14)', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 10, 0, 0));
+    try {
+      const rangeActive = makeTask({
+        id: 'range-active',
+        title: '区间学业任务',
+        scene: 'study',
+        dateMode: 'range',
+        startDate: '2026-05-01',
+        endDate: '2026-05-20',
+      });
+      const stageActive = makeTask({
+        id: 'stage-active',
+        title: '阶段学业项目',
+        scene: 'study',
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        endDate: '2026-06-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+        projectMeta: { kind: 'stage', status: 'in_progress' },
+      });
+      const continuousActive = makeTask({
+        id: 'continuous-active',
+        title: '持续项目',
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 1 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+      });
+      const recurringTemplate = makeTask({
+        id: 'rec-template',
+        title: '重复模板',
+        dateMode: 'recurring',
+        startDate: '2026-05-01',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      });
+      const realOverdue = makeTask({
+        id: 'real-overdue',
+        title: '真逾期任务',
+        dateMode: 'single',
+        startDate: '2026-05-08',
+        planDate: '2026-05-08',
+      });
+
+      const { result } = renderHook(() => {
+        const viewState = useTaskManagerViewState({});
+        return useTaskManagerDerivedData({
+          tasks: [rangeActive, stageActive, continuousActive, recurringTemplate, realOverdue],
+          taskOccurrences: [],
+          viewState,
+        });
+      });
+
+      expect(result.current.taskManagerAIContextSummary).toContain('逾期任务 1 项');
+      expect(result.current.taskManagerAIContextSummary).toContain('区间学业任务（2026-05-20）');
+      expect(result.current.taskManagerAIContextSummary).toContain('阶段学业项目（2026-06-01）');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('disables postpone to tomorrow for future single-day tasks in inspector panel (TASK-19)', () => {
+    const futureTask = makeTask({
+      id: 'future-single',
+      title: '未来单日任务',
+      dateMode: 'single',
+      startDate: '2026-05-20',
+      planDate: '2026-05-20',
+    });
+
+    render(
+      <TaskManagerInspectorPanel
+        task={futureTask}
+        logicalDate="2026-05-10"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const postponeBtn = screen.getByTestId('task-manager-inspector-postpone');
+    expect(postponeBtn).toBeDisabled();
+    expect(postponeBtn).toHaveAttribute('title', '任务日期晚于今天，无法推迟到明天');
   });
 });

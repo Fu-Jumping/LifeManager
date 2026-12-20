@@ -1,7 +1,9 @@
 import React from 'react';
+import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
+import { resolveLogicalDateTime } from '../../utils/logicalDate';
 import { isActiveFocusLog } from '../../utils/syncFilters';
-import type { DBData, FocusLog } from '../../types';
+import type { AppSettings, DBData, FocusLog } from '../../types';
 import type {
   FocusAchievementView,
   FocusRecentRecordPlantAsset,
@@ -39,18 +41,47 @@ const ACHIEVEMENT_DEFINITIONS: Array<Omit<FocusAchievementView, 'unlocked' | 'pr
 
 const isValidFocusLog = (log: FocusLog): boolean => isActiveFocusLog(log) && Number(log.duration) > 0;
 
-const getLogSortKey = (log: FocusLog): string => `${log.date} ${log.endTime || log.startTime}`;
+const getLogEndTimestampMs = (log: FocusLog, dayStartHour: number): number => {
+  const endTime = log.endTime || log.startTime;
+  if (!endTime) return Number.NEGATIVE_INFINITY;
+
+  const startAt = log.startTime
+    ? resolveLogicalDateTime(log.date, log.startTime, dayStartHour, 'logical')
+    : null;
+  let endAt = resolveLogicalDateTime(log.date, endTime, dayStartHour, 'logical');
+
+  // 23:50-00:00 首片或跨午夜片段：物理 endAt 若早于或等于 startAt，结束时刻视为次日
+  if (startAt?.isValid() && endAt.isValid() && !endAt.isAfter(startAt)) {
+    endAt = endAt.add(1, 'day');
+  }
+
+  return endAt.isValid() ? endAt.valueOf() : Number.NEGATIVE_INFINITY;
+};
+
+const compareLogsDesc = (a: FocusLog, b: FocusLog, dayStartHour: number): number => {
+  const endDiff = getLogEndTimestampMs(b, dayStartHour) - getLogEndTimestampMs(a, dayStartHour);
+  if (endDiff !== 0) {
+    return endDiff;
+  }
+
+  const createdAMs = a.createdAt ? dayjs(a.createdAt).valueOf() : Number.NaN;
+  const createdBMs = b.createdAt ? dayjs(b.createdAt).valueOf() : Number.NaN;
+  if (Number.isFinite(createdAMs) && Number.isFinite(createdBMs) && createdBMs !== createdAMs) {
+    return createdBMs - createdAMs;
+  }
+  return (b.createdAt || '').localeCompare(a.createdAt || '');
+};
 
 const getLogLabel = (log: FocusLog): string => {
   const label = log.tag?.trim() || log.content?.trim();
   return label || '专注';
 };
 
-const buildRecentRecords = (focusLogs: FocusLog[]): FocusRecentRecordView[] =>
+const buildRecentRecords = (focusLogs: FocusLog[], dayStartHour: number): FocusRecentRecordView[] =>
   focusLogs
     .filter(isValidFocusLog)
     .slice()
-    .sort((a, b) => getLogSortKey(b).localeCompare(getLogSortKey(a)))
+    .sort((a, b) => compareLogsDesc(a, b, dayStartHour))
     .slice(0, 5)
     .map((log, index) => ({
       id: log.id,
@@ -73,12 +104,14 @@ const buildAchievements = (completedFocusCount: number): FocusAchievementView[] 
     };
   });
 
-export const useFocusRecords = (): UseFocusRecordsResult => {
+export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsResult => {
   const [focusLogs, setFocusLogs] = React.useState<FocusLog[]>([]);
+  const [dayStartHour, setDayStartHour] = React.useState<number>(0);
 
   const refreshFocusRecords = React.useCallback(async () => {
     const dbData = await getDB();
     setFocusLogs(dbData.focusLogs || []);
+    setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
   }, []);
 
   React.useEffect(() => {
@@ -89,6 +122,10 @@ export const useFocusRecords = (): UseFocusRecordsResult => {
     const applyFocusLogsUpdate = (key?: keyof DBData | 'all', value?: unknown) => {
       if (key === 'focusLogs' && Array.isArray(value)) {
         setFocusLogs(value as FocusLog[]);
+        return;
+      }
+      if (key === 'settings' && value && typeof value === 'object') {
+        setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
         return;
       }
       if (!key || key === 'all' || key === 'focusLogs') {
@@ -112,7 +149,11 @@ export const useFocusRecords = (): UseFocusRecordsResult => {
     };
   }, [refreshFocusRecords]);
 
-  const recentRecords = React.useMemo(() => buildRecentRecords(focusLogs), [focusLogs]);
+  const resolvedDayStartHour = dayStartHourOverride ?? dayStartHour;
+  const recentRecords = React.useMemo(
+    () => buildRecentRecords(focusLogs, resolvedDayStartHour),
+    [focusLogs, resolvedDayStartHour],
+  );
   const completedFocusCount = React.useMemo(
     () => focusLogs.filter(isValidFocusLog).length,
     [focusLogs],

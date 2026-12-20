@@ -5,7 +5,7 @@ export interface UseFocusPopoverResult {
   show: () => void;
   hide: () => void;
   /** 可传 React onClick 的 event：同一按压目标上紧随外点关闭的 click 会被吞掉一次 */
-  toggle: (event?: { target: EventTarget | null }) => void;
+  toggle: (event?: { target: EventTarget | null; currentTarget?: EventTarget | null }) => void;
 }
 
 /**
@@ -23,6 +23,7 @@ export const useFocusPopover = (
   const [open, setOpen] = React.useState(false);
   const openRef = React.useRef(open);
   const pointerClosedAtRef = React.useRef(0);
+  const pointerClosedTargetRef = React.useRef<EventTarget | null>(null);
 
   React.useEffect(() => {
     openRef.current = open;
@@ -36,6 +37,7 @@ export const useFocusPopover = (
       if (!(target instanceof Node)) return;
       if (surfaceEl?.current?.contains(target)) return;
       pointerClosedAtRef.current = Date.now();
+      pointerClosedTargetRef.current = target;
       setOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -49,22 +51,37 @@ export const useFocusPopover = (
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open]);
+  }, [open, surfaceEl]);
 
   const show = React.useCallback(() => setOpen(true), []);
   const hide = React.useCallback(() => setOpen(false), []);
-  const toggle = React.useCallback((_event?: { target: EventTarget | null }) => {
+  const toggle = React.useCallback((event?: { target: EventTarget | null; currentTarget?: EventTarget | null }) => {
     // 在闭包内判定（setOpen updater 必须保持纯函数，不能在里面清 ref）。
-    // pointerdown 外点关闭后 500ms 内的紧随 click 视为同一次按压，吞掉不再打开；
-    // 各浮层实例各自计时，互不影响（点另一触发钮打开不受限）。
+    // pointerdown 外点关闭后 500ms 内同一按压目标上的紧随 click 视为同一次按压，吞掉不再打开；
+    // 点击其它触发钮不受影响。
     if (openRef.current) {
       setOpen(false);
       return;
     }
     const closedAt = pointerClosedAtRef.current;
+    const closedTarget = pointerClosedTargetRef.current;
+    pointerClosedAtRef.current = 0;
+    pointerClosedTargetRef.current = null;
     if (closedAt > 0 && Date.now() - closedAt < 500) {
-      pointerClosedAtRef.current = 0;
-      return;
+      const eventTarget = event?.target;
+      const eventCurrentTarget = event?.currentTarget;
+      const isSameTrigger = !closedTarget || !eventTarget || (
+        closedTarget instanceof Node && eventTarget instanceof Node && (
+          closedTarget === eventTarget
+          || (eventCurrentTarget instanceof HTMLElement && eventCurrentTarget.contains(closedTarget))
+          || (closedTarget instanceof Element && eventTarget instanceof Element
+            && Boolean(closedTarget.closest('button, [role="button"]'))
+            && closedTarget.closest('button, [role="button"]') === eventTarget.closest('button, [role="button"]'))
+        )
+      );
+      if (isSameTrigger) {
+        return;
+      }
     }
     setOpen(true);
   }, []);

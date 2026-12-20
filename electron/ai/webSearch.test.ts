@@ -5,6 +5,7 @@ import {
   buildAIWebSearchAnswerForTest,
   createAIWebSearchService,
   normalizeAIWebSearchConfigForTest,
+  normalizeWebSearchEndpoint,
 } from './webSearch';
 import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import type { AISecretStore } from './secretStore';
@@ -250,5 +251,56 @@ describe('AI web search service', () => {
     expect(result.status).toBe('error');
     expect(result.message).toContain('401');
     expect(result.message).toContain('认证失败');
+  });
+
+  it('rejects non-HTTPS, embedded-credential, and loopback/link-local custom endpoints (N-1)', async () => {
+    const blockedEndpoints = [
+      'http://api.tavily.com/search',
+      'file:///C:/Windows/System32/drivers/etc/hosts',
+      'javascript:alert(1)',
+      'https://127.0.0.1:43120/v1/tools/call',
+      'https://localhost/search',
+      'https://sub.localhost/search',
+      'https://[::1]/search',
+      'https://0.0.0.0/search',
+      'https://169.254.169.254/latest/meta-data',
+      'https://user:pass@tavily.example.com/search',
+      'not-a-url',
+    ];
+    for (const bad of blockedEndpoints) {
+      expect(normalizeWebSearchEndpoint(bad)).toBeUndefined();
+      expect(
+        normalizeAIWebSearchConfigForTest({ enabled: true, provider: 'tavily', endpoint: bad }),
+      ).toEqual({
+        enabled: true,
+        provider: 'tavily',
+        endpoint: undefined,
+      });
+    }
+
+    expect(normalizeWebSearchEndpoint('https://tavily.example.com/search ')).toBe(
+      'https://tavily.example.com/search',
+    );
+  });
+
+  it('refuses to send search API keys when persisted config contains an invalid custom endpoint (N-1)', async () => {
+    const fetchMock = vi.fn();
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', {
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'http://127.0.0.1:43120/v1/tools/call',
+    });
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tavily-secret-key'),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await service.runSearch('安全检查');
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(result.message).toContain('HTTPS');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

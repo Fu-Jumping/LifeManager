@@ -19,6 +19,7 @@ const fsMock = {
   readdir: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
+  rename: vi.fn(),
   unlink: vi.fn(),
   rmdir: vi.fn(),
   rm: vi.fn(),
@@ -47,6 +48,7 @@ const journalsState = {
 
 const enqueueMainDBWriteMock = vi.fn(<T>(task: () => Promise<T>) => task());
 const broadcastDBUpdatedMock = vi.fn();
+let sqliteDbMock: unknown = null;
 
 vi.mock('node:fs/promises', () => ({
   default: fsMock,
@@ -72,6 +74,7 @@ vi.mock('electron', () => {
 
 vi.mock('./db', () => ({
   getMainDB: () => journalsState,
+  getMainSqliteDatabase: () => sqliteDbMock,
   enqueueMainDBWrite: enqueueMainDBWriteMock,
   broadcastDBUpdated: broadcastDBUpdatedMock,
 }));
@@ -86,6 +89,7 @@ describe('journal library backend', () => {
     fsMock.readdir.mockReset();
     fsMock.readFile.mockReset();
     fsMock.writeFile.mockReset();
+    fsMock.rename.mockReset();
     fsMock.unlink.mockReset();
     fsMock.rmdir.mockReset();
     fsMock.rm.mockReset();
@@ -120,10 +124,15 @@ describe('journal library backend', () => {
     await mod.syncJournalMirror(root, '2026-03-18', 'line 1\n\n- item');
 
     expect(fsMock.mkdir).toHaveBeenCalledWith(path.join(root, '2026', '2026-03'), { recursive: true });
+    const targetFile = path.join(root, '2026', '2026-03', '2026-03-18.md');
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      path.join(root, '2026', '2026-03', '2026-03-18.md'),
+      expect.stringMatching(new RegExp(`^${targetFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
       'line 1\n\n- item',
       'utf-8',
+    );
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${targetFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      targetFile,
     );
   });
 
@@ -144,10 +153,15 @@ describe('journal library backend', () => {
     await mod.syncJournalMirror(root, '2026-03-18', '', { showInLibrary: true });
 
     expect(fsMock.mkdir).toHaveBeenCalledWith(path.join(root, '2026', '2026-03'), { recursive: true });
+    const emptyTarget = path.join(root, '2026', '2026-03', '2026-03-18.md');
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      path.join(root, '2026', '2026-03', '2026-03-18.md'),
+      expect.stringMatching(new RegExp(`^${emptyTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
       '',
       'utf-8',
+    );
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${emptyTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      emptyTarget,
     );
     expect(fsMock.unlink).not.toHaveBeenCalled();
   });
@@ -222,10 +236,15 @@ describe('journal library backend', () => {
     );
 
     expect(result).toEqual({ success: true, content: '' });
+    const createdTarget = path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md');
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
+      expect.stringMatching(new RegExp(`^${createdTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
       '',
       'utf-8',
+    );
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${createdTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      createdTarget,
     );
   });
 
@@ -262,7 +281,15 @@ describe('journal library backend', () => {
     );
     expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(1);
     expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
-    expect(fsMock.writeFile).toHaveBeenCalledWith(filePath, '', 'utf-8');
+    expect(fsMock.writeFile).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${filePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      '',
+      'utf-8',
+    );
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${filePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      filePath,
+    );
     expect(fsMock.unlink).not.toHaveBeenCalled();
   });
 
@@ -426,6 +453,20 @@ describe('journal library backend', () => {
         files.set(resolved, content);
       });
 
+      fsMock.rename.mockImplementation(async (srcPath: string, destPath: string) => {
+        const src = path.resolve(srcPath);
+        const dest = path.resolve(destPath);
+        if (!files.has(src)) {
+          const err = new Error('ENOENT') as Error & { code?: string };
+          err.code = 'ENOENT';
+          throw err;
+        }
+        const content = files.get(src)!;
+        files.delete(src);
+        dirs.add(path.dirname(dest));
+        files.set(dest, content);
+      });
+
       fsMock.unlink.mockImplementation(async (filePath: string) => {
         const resolved = path.resolve(filePath);
         if (!files.has(resolved)) {
@@ -533,5 +574,81 @@ describe('journal library backend', () => {
       expect(result).toEqual({ removedFiles: 0, writtenFiles: 0 });
       expect(vfs.files.size).toBe(0);
     });
+
+    it('rejects non-calendar dates like 2026-02-31 and removes misplaced mirror copies during reconcile (FOC-19)', async () => {
+      const mod = await import('./journalLibrary');
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+
+      expect(() => mod.getJournalMirrorPath(root, '2026-02-31')).toThrow('Invalid journal date');
+
+      const vfs = createVirtualFs(
+        {
+          [path.join(root, '2026', '2026-03', '2026-04-01.md')]: 'misplaced copy',
+          [path.join(root, '2026', '2026-02', '2026-02-31.md')]: 'invalid date file',
+        },
+        [root],
+      );
+
+      const result = await mod.reconcileJournalLibraryMirror(root, {
+        '2026-04-01': { date: '2026-04-01', lifeLog: 'real april entry' },
+        '2026-02-31': { date: '2026-02-31', lifeLog: 'should be ignored' },
+      });
+
+      expect(result).toEqual({ removedFiles: 2, writtenFiles: 1 });
+      expect(vfs.files.has(path.join(root, '2026', '2026-03', '2026-04-01.md'))).toBe(false);
+      expect(vfs.files.has(path.join(root, '2026', '2026-02', '2026-02-31.md'))).toBe(false);
+      expect(vfs.files.get(path.join(root, '2026', '2026-04', '2026-04-01.md'))).toBe('real april entry');
+    });
+  });
+
+  it('skips dirty entries missing date or with invalid calendar date when building journal tree (STAT-16)', async () => {
+    const mod = await import('./journalLibrary');
+    const tree = mod.buildJournalTree({
+      '2026-04-01': { date: '2026-04-01', lifeLog: 'valid entry' },
+      'dirty-missing': { date: undefined as unknown as string, lifeLog: 'missing date' },
+      '2026-02-31': { date: '2026-02-31', lifeLog: 'invalid calendar date' },
+    });
+
+    expect(tree).toHaveLength(1);
+    expect(tree[0]?.title).toBe('2026');
+    expect(tree[0]?.children?.[0]?.children?.map((node) => node.title)).toEqual(['2026-04-01.md']);
+  });
+
+  it('syncs fts_records after journal-library:write-file and journal-library:upsert-entry when sqlite db is available', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { ensureSchema } = await import('./storage/schema');
+    const { createFtsIndexRepository } = await import('./storage/ftsIndexRepository');
+    const memDb = new Database(':memory:');
+    ensureSchema(memDb);
+    sqliteDbMock = memDb;
+
+    try {
+      fsMock.mkdir.mockResolvedValue(undefined);
+      fsMock.writeFile.mockResolvedValue(undefined);
+
+      const mod = await import('./journalLibrary');
+      mod.setupJournalLibraryHandlers();
+
+      const writeRes = await handlers.get('journal-library:write-file')!(
+        null,
+        'C:\\Documents\\LifeManager\\Journals\\2026\\2026-12\\2026-12-19.md',
+        '青柠汽水与晨跑记录',
+      );
+      expect(writeRes.success).toBe(true);
+
+      const ftsRepo = createFtsIndexRepository(memDb);
+      expect(ftsRepo.searchRecords({ query: '青柠汽水' }).some((r) => r.recordKey === 'journal:2026-12-19')).toBe(true);
+
+      const upsertRes = await handlers.get('journal-library:upsert-entry')!(null, {
+        date: '2026-12-20',
+        lifeLog: '琥珀晚霞散步笔记',
+        showInLibrary: true,
+      });
+      expect(upsertRes.success).toBe(true);
+      expect(ftsRepo.searchRecords({ query: '琥珀晚霞' }).some((r) => r.recordKey === 'journal:2026-12-20')).toBe(true);
+    } finally {
+      sqliteDbMock = null;
+      memDb.close();
+    }
   });
 });

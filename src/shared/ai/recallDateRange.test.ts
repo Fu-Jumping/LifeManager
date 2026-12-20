@@ -203,6 +203,17 @@ describe('2026-11-17 回看链路：resolveRecallSingleDayDateRange（过去侧�
   it('无效锚点与超界日期返回 null', () => {
     expect(resolveRecallSingleDayDateRange('昨天', 'not-a-date')).toBeNull();
     expect(resolveRecallSingleDayDateRange('13月40日的记录', ANCHOR)).toBeNull();
+    expect(resolveRecallSingleDayDateRange('回看2月30日', ANCHOR)).toBeNull();
+    expect(resolveRecallSingleDayDateRange('回看2024-03-10', ANCHOR)).toEqual({
+      label: '当日',
+      start: '2024-03-10',
+      end: '2024-03-10',
+    });
+    expect(resolveRecallSingleDayDateRange('31号写了什么', '2026-03-10')).toEqual({
+      label: '当日',
+      start: '2026-01-31',
+      end: '2026-01-31',
+    });
   });
 });
 

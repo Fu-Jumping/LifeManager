@@ -3,8 +3,10 @@ import { Popconfirm } from 'antd';
 import { DSButton, DSGhostButton, DSTag } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
+import { getProjectEffectiveRange, getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -12,6 +14,8 @@ type TaskManagerGanttViewProps = {
   tasks: Task[];
   taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
   settings?: AppSettings | null;
+  logicalDate?: string;
+  dayStartHour?: number;
   onView: (task: Task) => void;
   onAddTask?: () => void;
   onTaskUpdate?: (task: Task) => void | Promise<void>;
@@ -27,11 +31,28 @@ const GANTT_VISIBLE_DAY_OFFSETS = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TOD
 const GANTT_BACK_STEP_DAYS = 30;
 const GANTT_FORWARD_STEP_DAYS = 10;
 
-const getDefaultGanttStartDate = () => dayjs().subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
+const getDefaultGanttStartDate = (todayDate: dayjs.Dayjs) => (
+  todayDate.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day')
+);
 
-const getTodayAnchoredPastGanttStartDate = () => dayjs().startOf('day').subtract(GANTT_VISIBLE_DAY_OFFSETS, 'day');
+const getTodayAnchoredPastGanttStartDate = (todayDate: dayjs.Dayjs) => (
+  todayDate.startOf('day').subtract(GANTT_VISIBLE_DAY_OFFSETS, 'day')
+);
 
-const getTaskDateBounds = (task: Task) => {
+const getTaskDateBounds = (task: Task, contextDate: string, dayStartHour?: number) => {
+  if (isProjectTask(task)) {
+    const range = getProjectEffectiveRange(task, contextDate, dayStartHour);
+    const startValue = range.startDate || range.endDate;
+    const endValue = range.endDate || range.startDate;
+    if (!startValue || !endValue) return null;
+    const start = dayjs(startValue).startOf('day');
+    const end = dayjs(endValue).startOf('day');
+    if (!start.isValid() || !end.isValid()) return null;
+    return end.isBefore(start, 'day')
+      ? { start: end, end: start }
+      : { start, end };
+  }
+
   const startValue = task.startDate || task.planDate || task.endDate;
   const endValue = task.endDate || task.startDate || task.planDate;
   if (!startValue || !endValue) return null;
@@ -54,12 +75,17 @@ const overlapsRange = (
 const getInitialGanttStartDate = (
   tasks: Task[],
   taskOccurrences: NonNullable<DBData['taskOccurrences']>,
+  todayKey: string,
+  dayStartHour?: number,
+  startOfWeek?: 0 | 1,
 ) => {
-  const defaultStart = getDefaultGanttStartDate();
+  const todayDate = dayjs(todayKey).startOf('day');
+  const defaultStart = getDefaultGanttStartDate(todayDate);
   const defaultEnd = defaultStart.add(GANTT_VISIBLE_DAY_OFFSETS, 'day');
   const activeTasks = tasks.filter((task) => !task.deletedAt);
   const datedBounds = activeTasks
-    .map(getTaskDateBounds)
+    .filter((task) => task.dateMode !== 'recurring')
+    .map((task) => getTaskDateBounds(task, todayKey, dayStartHour))
     .filter((bounds): bounds is NonNullable<ReturnType<typeof getTaskDateBounds>> => Boolean(bounds));
 
   const hasDirectDefaultRangeTask = datedBounds.some((bounds) => overlapsRange(bounds, defaultStart, defaultEnd));
@@ -71,6 +97,7 @@ const getInitialGanttStartDate = (
     {
       startDate: defaultStart.format('YYYY-MM-DD'),
       endDate: defaultEnd.format('YYYY-MM-DD'),
+      startOfWeek,
     },
   ).length > 0;
 
@@ -97,7 +124,7 @@ const getInitialGanttStartDate = (
       return earliestFutureStart.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
     }
 
-    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate();
+    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate(todayDate);
     if (!latestPastEnd.isBefore(todayAnchoredPastStart, 'day')) {
       return todayAnchoredPastStart;
     }
@@ -106,7 +133,7 @@ const getInitialGanttStartDate = (
   }
 
   if (latestPastEnd) {
-    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate();
+    const todayAnchoredPastStart = getTodayAnchoredPastGanttStartDate(todayDate);
     if (!latestPastEnd.isBefore(todayAnchoredPastStart, 'day')) {
       return todayAnchoredPastStart;
     }
@@ -125,6 +152,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   tasks,
   taskOccurrences = [],
   settings,
+  logicalDate,
+  dayStartHour,
   onView,
   onAddTask,
   onTaskUpdate,
@@ -134,9 +163,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const hasUserChangedRangeRef = useRef(false);
+  const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour;
+  const startOfWeek = settings?.schedule?.startOfWeek;
+  const todayKey = logicalDate || formatLogicalDate(undefined, resolvedDayStartHour);
+  const todayDate = useMemo(() => dayjs(todayKey).startOf('day'), [todayKey]);
   const initialStartDateKey = useMemo(
-    () => getInitialGanttStartDate(tasks, taskOccurrences).format('YYYY-MM-DD'),
-    [taskOccurrences, tasks],
+    () => getInitialGanttStartDate(tasks, taskOccurrences, todayKey, resolvedDayStartHour, startOfWeek).format('YYYY-MM-DD'),
+    [resolvedDayStartHour, startOfWeek, taskOccurrences, tasks, todayKey],
   );
   const [startDate, setStartDate] = useState(() => dayjs(initialStartDateKey));
   const visibleDayOffsets = GANTT_VISIBLE_DAY_OFFSETS;
@@ -187,6 +220,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       {
         startDate: startDate.format('YYYY-MM-DD'),
         endDate: viewEnd.format('YYYY-MM-DD'),
+        startOfWeek,
       },
     );
 
@@ -201,14 +235,16 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     }, new Map());
 
     const buildSegment = (task: Task) => {
-      const bounds = getTaskDateBounds(task);
+      const bounds = getTaskDateBounds(task, todayKey, resolvedDayStartHour);
       if (!bounds) return null;
 
       const { start: taskStart, end: taskEnd } = bounds;
       if (taskEnd.isBefore(startDate, 'day') || taskStart.isAfter(viewEnd, 'day')) return null;
 
-      const visibleStart = taskStart.isBefore(startDate, 'day') ? startDate : taskStart;
-      const visibleEnd = taskEnd.isAfter(viewEnd, 'day') ? viewEnd : taskEnd;
+      const clippedLeft = taskStart.isBefore(startDate, 'day');
+      const clippedRight = taskEnd.isAfter(viewEnd, 'day');
+      const visibleStart = clippedLeft ? startDate : taskStart;
+      const visibleEnd = clippedRight ? viewEnd : taskEnd;
       const startOffset = visibleStart.diff(startDate, 'day');
       const durationDays = Math.max(1, visibleEnd.diff(visibleStart, 'day') + 1);
       const normalizedStartValue = taskStart.format('YYYY-MM-DD');
@@ -216,11 +252,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       return {
         id: task.id,
         task,
+        clippedLeft,
+        clippedRight,
         startValue: normalizedStartValue,
         startOffset,
         endOffset: startOffset + durationDays - 1,
-        left: labelColumnWidth + startOffset * cellWidth + 4,
-        width: Math.max(durationDays * cellWidth - 8, 12),
+        left: labelColumnWidth + startOffset * cellWidth + (clippedLeft ? 0 : 4),
+        width: Math.max(durationDays * cellWidth - (clippedLeft ? 0 : 4) - (clippedRight ? 0 : 4), 12),
       };
     };
 
@@ -281,7 +319,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         || left.task.title.localeCompare(right.task.title)
         || left.task.id.localeCompare(right.task.id)
       ));
-  }, [baseRowHeight, cellWidth, labelColumnWidth, rowPaddingY, segmentGap, segmentHeight, startDate, taskOccurrences, tasks, viewEnd]);
+  }, [baseRowHeight, cellWidth, labelColumnWidth, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
 
   const gridWidth = labelColumnWidth + allDates.length * cellWidth;
   const rowsHeight = rows.reduce((sum, row) => sum + row.rowHeight, 0);
@@ -375,7 +413,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   };
 
   return (
-    <section className="task-manager-gantt">
+    <section
+      className="task-manager-gantt"
+      style={{ '--task-manager-gantt-label-width': `${labelColumnWidth}px` } as React.CSSProperties}
+    >
       <div className="task-manager-gantt__controls">
         <DSButton
           mode="outlined"
@@ -390,7 +431,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           mode="outlined"
           intent="solid"
           aria-label="今天"
-          onClick={() => setUserStartDate(getDefaultGanttStartDate())}
+          onClick={() => setUserStartDate(getDefaultGanttStartDate(todayDate))}
         >
           今天
         </DSButton>
@@ -419,8 +460,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           style={{
             width: gridWidth,
             height: contentHeight,
-            '--task-manager-gantt-label-width': `${labelColumnWidth}px`,
-          } as React.CSSProperties}
+          }}
         >
           <div
             data-testid="task-gantt-grid-background"
@@ -431,17 +471,23 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               className="task-manager-gantt__label-bg task-manager-gantt__material"
               style={{ width: labelColumnWidth }}
             />
-            {allDates.map((date) => (
-              <div
-                key={date.format('YYYY-MM-DD')}
-                className={[
-                  'task-manager-gantt__grid-day',
-                  date.day() === 0 || date.day() === 6 ? 'task-manager-gantt__grid-day--weekend' : '',
-                  date.isSame(dayjs(), 'day') ? 'task-manager-gantt__grid-day--today' : '',
-                ].filter(Boolean).join(' ')}
-                style={{ width: cellWidth }}
-              />
-            ))}
+            {allDates.map((date) => {
+              const isWeekend = date.day() === 0 || date.day() === 6;
+              const isFirstDay = date.date() === 1;
+              const isToday = date.isSame(todayDate, 'day');
+              return (
+                <div
+                  key={date.format('YYYY-MM-DD')}
+                  className={[
+                    'task-manager-gantt__grid-day',
+                    isWeekend ? 'task-manager-gantt__grid-day--weekend' : '',
+                    isToday ? 'task-manager-gantt__grid-day--today' : '',
+                    isFirstDay ? 'task-manager-gantt__grid-day--month-start' : '',
+                  ].filter(Boolean).join(' ')}
+                  style={{ width: cellWidth }}
+                />
+              );
+            })}
           </div>
           <div className="task-manager-gantt__header" style={{ height: headerHeight }}>
             <div
@@ -455,18 +501,21 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                 role="separator"
                 aria-label="调整任务列宽"
                 aria-orientation="vertical"
+                title="拖动调整列宽，双击恢复默认"
                 className="task-manager-gantt__resize-handle"
                 onPointerDown={handleLabelPointerDown}
                 onMouseDown={handleLabelMouseDown}
+                onDoubleClick={() => setLabelColumnWidth(DEFAULT_GANTT_LABEL_COLUMN_WIDTH)}
               />
             </div>
             {allDates.map((date) => {
               const isWeekend = date.day() === 0 || date.day() === 6;
               const isFirstDay = date.date() === 1;
-              const isToday = date.isSame(dayjs(), 'day');
+              const isToday = date.isSame(todayDate, 'day');
               return (
                 <div
                   key={date.format('YYYY-MM-DD')}
+                  title={date.format('YYYY-MM-DD')}
                   className={[
                     'task-manager-gantt__header-day',
                     'task-manager-gantt__material',
@@ -476,8 +525,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                   ].filter(Boolean).join(' ')}
                   style={{ width: cellWidth }}
                 >
-                  <strong>{date.format('DD')}</strong>
-                  <span>{weekDayLabels[date.day()]}</span>
+                  <strong>{isFirstDay ? `${date.month() + 1}月` : date.format('DD')}</strong>
+                  <span>{isFirstDay ? '1日' : weekDayLabels[date.day()]}</span>
                 </div>
               );
             })}
@@ -485,8 +534,16 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           <div className="task-manager-gantt__rows">
             {rows.map((row) => {
               const segmentTopBase = (row.rowHeight - row.blockHeight) / 2;
+              const rowCompleted = isProjectTask(row.task)
+                ? getProjectStatus(row.task, todayKey, resolvedDayStartHour) === 'completed'
+                : row.task.status === 'completed';
+
               return (
-                <div key={row.id} className="task-manager-gantt__row" style={{ height: row.rowHeight }}>
+                <div
+                  key={row.id}
+                  className={`task-manager-gantt__row${rowCompleted ? ' task-manager-gantt__row--completed' : ''}`}
+                  style={{ height: row.rowHeight }}
+                >
                   <div
                     data-testid={`task-gantt-row-label-${row.task.id}`}
                     className="task-manager-gantt__row-label task-manager-gantt__material"
@@ -505,11 +562,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           size="sm"
                           iconOnly
                           icon="check-circle"
-                          title={row.task.status === 'completed' ? '标记为未完成' : '标记为完成'}
-                          aria-label={row.task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+                          className={rowCompleted ? 'task-manager-action-completed' : undefined}
+                          aria-pressed={rowCompleted}
+                          title={rowCompleted ? '标记为未完成' : '标记为完成'}
+                          aria-label={rowCompleted ? '标记为未完成' : '标记为完成'}
                           onClick={(event) => {
                             event.stopPropagation();
-                            const nextStatus = row.task.status === 'completed' ? 'todo' : 'completed';
+                            const nextStatus = rowCompleted ? 'todo' : 'completed';
                             onTaskUpdate?.({ ...row.task, status: nextStatus });
                           }}
                         />
@@ -532,27 +591,39 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                       ) : null}
                     </div>
                   </div>
-                  {row.segments.map((segment) => (
-                    <button
-                      key={`${segment.id}-${segment.startValue}`}
-                      type="button"
-                      data-testid={`task-gantt-segment-${row.task.id}`}
-                      className="task-manager-gantt__segment"
-                      style={{
-                        left: segment.left,
-                        top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
-                        width: segment.width,
-                        height: segmentHeight,
-                        backgroundColor: segment.task.status === 'completed'
-                          ? '#52c41a'
-                          : (segment.task.color || row.task.color || 'var(--lm-paper-accent)'),
-                      }}
-                      onClick={() => onView(segment.task)}
-                      title={segment.task.title}
-                    >
-                      {segment.task.title}
-                    </button>
-                  ))}
+                  {row.segments.map((segment) => {
+                    const segmentCompleted = isProjectTask(segment.task)
+                      ? getProjectStatus(segment.task, todayKey, resolvedDayStartHour) === 'completed'
+                      : segment.task.status === 'completed';
+                    const barAccent = segmentCompleted
+                      ? 'var(--lm-ds-success-base)'
+                      : (segment.task.color || row.task.color || 'var(--lm-paper-accent)');
+
+                    return (
+                      <button
+                        key={`${segment.id}-${segment.startValue}`}
+                        type="button"
+                        data-testid={`task-gantt-segment-${row.task.id}`}
+                        className={[
+                          'task-manager-gantt__segment',
+                          segmentCompleted ? 'task-manager-gantt__segment--completed' : '',
+                          segment.clippedLeft ? 'task-manager-gantt__segment--clipped-left' : '',
+                          segment.clippedRight ? 'task-manager-gantt__segment--clipped-right' : '',
+                        ].filter(Boolean).join(' ')}
+                        style={{
+                          left: segment.left,
+                          top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
+                          width: segment.width,
+                          height: segmentHeight,
+                          '--gantt-bar-accent': barAccent,
+                        } as React.CSSProperties}
+                        onClick={() => onView(segment.task)}
+                        title={segment.task.title}
+                      >
+                        {segment.task.title}
+                      </button>
+                    );
+                  })}
                 </div>
               );
             })}

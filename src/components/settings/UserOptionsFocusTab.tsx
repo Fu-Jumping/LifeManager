@@ -2,6 +2,7 @@ import React from 'react';
 import { Form, InputNumber, Slider, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DSSegmented, DSSwitch } from '../design-system';
+import { paperFloatingPanelClassNames } from '../paper';
 
 const { Title, Text } = Typography;
 
@@ -37,7 +38,11 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   sectionTitleStyle,
 }) => {
   const cycleEnabled = Form.useWatch('pomodoroEnabled', form) as boolean | undefined;
+  const soundVolume = Form.useWatch('soundVolume', form) as number | undefined;
   const isCycleDisabled = cycleEnabled === false;
+  const displayVolume = typeof soundVolume === 'number' && Number.isFinite(soundVolume)
+    ? Math.round(soundVolume)
+    : 50;
 
   return (
     <>
@@ -63,18 +68,20 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           >
             <DSSwitch />
           </Form.Item>
-          <Form.Item name="pomodoroRounds" label="每组专注轮数">
-            <InputNumber min={1} max={12} disabled={isCycleDisabled} />
-          </Form.Item>
-          <Form.Item name="pomodoroSets" label="重复组数（0 为持续循环）">
-            <InputNumber min={0} max={12} disabled={isCycleDisabled} />
-          </Form.Item>
-          <Form.Item name="pomodoroShortBreak" label="间隔休息（分钟）">
-            <InputNumber min={1} max={60} disabled={isCycleDisabled} />
-          </Form.Item>
-          <Form.Item name="pomodoroLongBreak" label="组末长休息（分钟，0 为跳过）">
-            <InputNumber min={0} max={60} disabled={isCycleDisabled} />
-          </Form.Item>
+          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
+            <Form.Item name="pomodoroRounds" label="每组专注轮数">
+              <InputNumber min={1} max={12} disabled={isCycleDisabled} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="pomodoroSets" label="重复组数（0 为持续循环）">
+              <InputNumber min={0} max={12} disabled={isCycleDisabled} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="pomodoroShortBreak" label="间隔休息（分钟）">
+              <InputNumber min={1} max={60} disabled={isCycleDisabled} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="pomodoroLongBreak" label="组末长休息（分钟，0 为跳过）">
+              <InputNumber min={0} max={60} disabled={isCycleDisabled} style={{ width: '100%' }} />
+            </Form.Item>
+          </div>
           <Form.Item
             name="pomodoroAutoStartNext"
             label="自动进入下一段"
@@ -87,8 +94,28 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
 
         <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>声音反馈</Title>
-          <Form.Item name="soundVolume" label="提示音音量">
-            <Slider min={0} max={100} />
+          <Form.Item
+            name="soundVolume"
+            label={(
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <span>提示音音量</span>
+                <Text
+                  type="secondary"
+                  style={{ fontSize: 12, fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {displayVolume}%
+                </Text>
+              </span>
+            )}
+          >
+            <Slider
+              min={0}
+              max={100}
+              tooltip={{
+                formatter: (value) => `${value ?? 0}%`,
+                rootClassName: `${paperFloatingPanelClassNames.tooltip} settings-paper-floating`,
+              }}
+            />
           </Form.Item>
           <Form.Item name="focusSfxEnabled" label="专注计时提示音" valuePropName="checked">
             <DSSwitch />

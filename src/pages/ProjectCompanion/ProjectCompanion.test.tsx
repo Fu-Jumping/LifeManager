@@ -254,4 +254,42 @@ describe('ProjectCompanion', () => {
       Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });
     }
   });
+
+  it('supports keyboard ArrowLeft/ArrowRight navigation on tablist and closes narrow rail on Escape', async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    (globalThis as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver = undefined;
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 900, configurable: true, writable: true });
+
+    try {
+      render(
+        <AntdApp>
+          <ProjectCompanion />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('project-companion-pc-shell');
+      const tablist = screen.getByRole('group', { name: '项目陪跑板块' });
+      const progressTab = screen.getByTestId('project-companion-tab-progress');
+      progressTab.focus();
+
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(screen.getByTestId('project-companion-tab-habits')).toHaveAttribute('aria-pressed', 'true');
+      expect(document.activeElement).toBe(screen.getByTestId('project-companion-tab-habits'));
+
+      fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+      expect(progressTab).toHaveAttribute('aria-pressed', 'true');
+      expect(document.activeElement).toBe(progressTab);
+
+      // 窄屏打开抽屉后按 Escape 自动收起
+      const toggle = screen.getByTestId('project-companion-left-toggle');
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });
+    }
+  });
 });

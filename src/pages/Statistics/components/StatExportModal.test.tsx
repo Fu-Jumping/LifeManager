@@ -47,9 +47,16 @@ describe('StatExportModal', () => {
     expect(screen.queryByText('导出本周期统计总结')).not.toBeInTheDocument();
   });
 
-  it('disables confirm while exporting', () => {
-    render(<StatExportModal open exporting onConfirm={vi.fn()} onClose={vi.fn()} />);
-    expect(screen.getByTestId('stat-export-confirm')).toBeDisabled();
-    expect(screen.getByTestId('stat-export-confirm')).toHaveTextContent('正在导出…');
+  it('disables confirm, shows loading state, and blocks closing while exporting', () => {
+    const onClose = vi.fn();
+    render(<StatExportModal open exporting onConfirm={vi.fn()} onClose={onClose} />);
+    const confirmBtn = screen.getByTestId('stat-export-confirm');
+    expect(confirmBtn).toBeDisabled();
+    expect(confirmBtn).toHaveAttribute('aria-busy', 'true');
+    expect(confirmBtn).toHaveTextContent('正在导出…');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

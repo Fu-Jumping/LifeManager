@@ -65,6 +65,19 @@ describe('conversationSidebarUtils', () => {
     expect(groups[3].sessions.map((session) => session.id)).toEqual(['older']);
   });
 
+  it('AI-22：最近 7 天只覆盖 dayDiff 0..6，未来时间戳展示与分组一致', () => {
+    const groups = groupConversationsByRecency([
+      createSession({ id: 'day6', updatedAt: isoAtLocalDay(-6, 12) }),
+      createSession({ id: 'day7', updatedAt: isoAtLocalDay(-7, 12) }),
+      createSession({ id: 'future', updatedAt: isoAtLocalDay(1, 9, 15) }),
+    ], NOW_ISO);
+
+    expect(groups.find((g) => g.key === 'today')?.sessions.map((s) => s.id)).toEqual(['future']);
+    expect(groups.find((g) => g.key === 'last-7-days')?.sessions.map((s) => s.id)).toEqual(['day6']);
+    expect(groups.find((g) => g.key === 'earlier')?.sessions.map((s) => s.id)).toEqual(['day7']);
+    expect(formatConversationTime(isoAtLocalDay(1, 9, 15), NOW)).toContain('09:15');
+  });
+
   it('omits groups without sessions', () => {
     const groups = groupConversationsByRecency([
       createSession({ id: 'old', updatedAt: isoAtLocalDay(-30, 8) }),

@@ -25,8 +25,21 @@ export const useSegmentedThumb = (
   React.useLayoutEffect(() => {
     sync();
     window.addEventListener('resize', sync);
-    return () => window.removeEventListener('resize', sync);
-  }, [sync]);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      observer = new ResizeObserver(sync);
+      observer.observe(containerRef.current);
+    }
+    let cancelled = false;
+    void document.fonts?.ready?.then(() => {
+      if (!cancelled) sync();
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      window.removeEventListener('resize', sync);
+    };
+  }, [containerRef, sync]);
 
   return thumbStyle;
 };

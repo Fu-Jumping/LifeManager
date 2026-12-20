@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Popconfirm } from 'antd';
+import { App, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import type { ProgressRecord, Task } from '../../../types';
@@ -11,10 +11,11 @@ import { softDeleteTask } from '../../../commands/tasks';
 import {
   getProjectStatus,
   isProjectTask,
+  resolveProjectStartDate,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../../../utils/dayCountProgress';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { fromMinutes } from '../../../utils/progressTime';
 import { useProjectCompanionToast } from '../pcToastContext';
 import { PcAllGlyph, PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem } from './ProjectCompanionLeftRail';
@@ -47,8 +48,8 @@ const formatDate = (value?: string): string => {
 const advanceKindLabel = (task: Task): string => {
   const config = task.progressConfig;
   if (!config) return '计数推进';
-  if (config.type === 'time') return '时长累计';
   if (config.unit === '天') return '天数坚持';
+  if (config.type === 'time') return '时长累计';
   return '计数推进';
 };
 
@@ -107,6 +108,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   railVisible = false,
   progressSource = 'manager',
 }) => {
+  const { message } = App.useApp();
   const showPcToast = useProjectCompanionToast();
   const [filter, setFilter] = useState<ProgressFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -114,7 +116,9 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const [stepValues, setStepValues] = useState<Record<string, number>>({});
   const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
   const [noteValue, setNoteValue] = useState('');
-  const today = formatLogicalDate(undefined, dayStartHour);
+  const [actingIds, setActingIds] = useState<Set<string>>(() => new Set());
+  const actingIdsRef = useRef<Set<string>>(new Set());
+  const today = useLogicalToday(dayStartHour);
 
   const projectTasks = useMemo(
     () => tasks.filter((task) => !task.deletedAt && !task.archived && isProjectTask(task)),
@@ -127,8 +131,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), [progressRecords, projectTaskIds]);
 
   const filteredTasks = useMemo(
-    () => projectTasks.filter((task) => filter === 'all' || getProjectStatus(task, today) === filter),
-    [projectTasks, filter, today],
+    () => projectTasks.filter((task) => filter === 'all' || getProjectStatus(task, today, dayStartHour) === filter),
+    [dayStartHour, projectTasks, filter, today],
   );
 
   const summary = useMemo(() => {
@@ -137,7 +141,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     let notStartedCount = 0;
     let completedCount = 0;
     for (const task of projectTasks) {
-      const status = getProjectStatus(task, today);
+      const status = getProjectStatus(task, today, dayStartHour);
       if (status === 'in_progress') activeCount += 1;
       else if (status === 'paused') pausedCount += 1;
       else if (status === 'not_started') notStartedCount += 1;
@@ -157,7 +161,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       recordCount: sortedRecords.length,
       avgPercent,
     };
-  }, [projectTasks, sortedRecords, today]);
+  }, [dayStartHour, projectTasks, sortedRecords, today]);
 
   const selectedTask = useMemo(() => (
     filteredTasks.find((task) => task.id === selectedId) || filteredTasks[0] || null
@@ -229,11 +233,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     setStep(task, base + delta, draftKey);
   };
 
-  const isDayLimitReached = (task: Task): boolean => {
-    if (task.progressConfig?.unit !== '天') return false;
+  const getDayBlockMessage = (task: Task): string | null => {
+    if (task.progressConfig?.unit !== '天') return null;
+    const startDate = resolveProjectStartDate(task, dayStartHour);
+    const maxDays = maxDaysInclusive(startDate, today);
+    if (maxDays === 0) return '项目尚未开始';
     const metrics = resolveTaskProgressMetrics(task, today);
-    const startDate = task.startDate || task.planDate || task.createdAt?.slice(0, 10);
-    return (metrics?.currentBase ?? 0) >= maxDaysInclusive(startDate, today);
+    if ((metrics?.currentBase ?? 0) >= maxDays) return '今日天数已记录';
+    return null;
   };
 
   const handleSelectFromFeed = (taskId: string) => {
@@ -243,69 +250,113 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     setSelectedId(taskId);
   };
 
+  const beginTaskAction = (taskId: string): boolean => {
+    if (actingIdsRef.current.has(taskId)) return false;
+    actingIdsRef.current.add(taskId);
+    setActingIds(new Set(actingIdsRef.current));
+    return true;
+  };
+
+  const endTaskAction = (taskId: string) => {
+    actingIdsRef.current.delete(taskId);
+    setActingIds(new Set(actingIdsRef.current));
+  };
+
   const handleAdvance = async (task: Task) => {
-    const status = getProjectStatus(task, today);
+    const status = getProjectStatus(task, today, dayStartHour);
     if (status === 'completed') return;
-    if (isDayLimitReached(task)) {
-      showPcToast('今日天数已记录');
+    const dayBlockMessage = getDayBlockMessage(task);
+    if (dayBlockMessage) {
+      showPcToast(dayBlockMessage);
       return;
     }
-    const step = commitStepDraft(task, `list:${task.id}`);
-    if (status === 'paused') {
-      await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
+    if (!beginTaskAction(task.id)) return;
+    try {
+      const step = commitStepDraft(task, `list:${task.id}`);
+      if (status === 'paused' || status === 'not_started') {
+        await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
+      }
+      const result = await applyTaskProgress({
+        taskId: task.id,
+        date: today,
+        mode: 'delta',
+        value: step,
+        source: progressSource,
+        deltaNote: '快捷推进',
+      });
+      if (!result.changed) {
+        if (task.progressConfig?.unit === '天') showPcToast(getDayBlockMessage(task) ?? '今日天数已记录');
+        return;
+      }
+      const applied = result.record
+        ? formatRecordValue(result.record, task)
+        : { value: step, unit: task.progressConfig?.unit || '次' };
+      setSelectedId(task.id);
+      showPcToast(`${task.title} 已推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`);
+      onTaskRefresh();
+    } catch (error) {
+      console.error('Failed to advance project progress:', error);
+      message.error('推进项目进度失败，请重试');
+    } finally {
+      endTaskAction(task.id);
     }
-    const result = await applyTaskProgress({
-      taskId: task.id,
-      date: today,
-      mode: 'delta',
-      value: step,
-      source: progressSource,
-      deltaNote: '快捷推进',
-    });
-    if (!result.changed) {
-      if (task.progressConfig?.unit === '天') showPcToast('今日天数已记录');
-      return;
-    }
-    setSelectedId(task.id);
-    showPcToast(`${task.title} 已推进 +${step} ${task.progressConfig?.unit || '次'}`);
-    onTaskRefresh();
   };
 
   const handleNoteSubmit = async (task: Task) => {
-    const status = getProjectStatus(task, today);
+    const status = getProjectStatus(task, today, dayStartHour);
     const note = noteValue.trim();
     // 原型：无备注或已完成则忽略（原型行 33613-33614）。
     if (!note || status === 'completed') return;
-    if (isDayLimitReached(task)) {
-      showPcToast('今日天数已记录');
+    const dayBlockMessage = getDayBlockMessage(task);
+    if (dayBlockMessage) {
+      showPcToast(dayBlockMessage);
       return;
     }
-    const step = commitStepDraft(task, `detail:${task.id}`);
-    if (status === 'paused') {
-      await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
+    if (!beginTaskAction(task.id)) return;
+    try {
+      const step = commitStepDraft(task, `detail:${task.id}`);
+      if (status === 'paused' || status === 'not_started') {
+        await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
+      }
+      const result = await applyTaskProgress({
+        taskId: task.id,
+        date: today,
+        mode: 'delta',
+        value: step,
+        source: progressSource,
+        deltaNote: note,
+      });
+      if (!result.changed) {
+        if (task.progressConfig?.unit === '天') showPcToast(getDayBlockMessage(task) ?? '今日天数已记录');
+        return;
+      }
+      const applied = result.record
+        ? formatRecordValue(result.record, task)
+        : { value: step, unit: task.progressConfig?.unit || '次' };
+      setNoteValue('');
+      showPcToast(`已记录推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`);
+      onTaskRefresh();
+    } catch (error) {
+      console.error('Failed to record project note:', error);
+      message.error('记录推进备注失败，请重试');
+    } finally {
+      endTaskAction(task.id);
     }
-    const result = await applyTaskProgress({
-      taskId: task.id,
-      date: today,
-      mode: 'delta',
-      value: step,
-      source: progressSource,
-      deltaNote: note,
-    });
-    if (!result.changed) {
-      if (task.progressConfig?.unit === '天') showPcToast('今日天数已记录');
-      return;
-    }
-    setNoteValue('');
-    showPcToast(`已记录推进 +${step} ${task.progressConfig?.unit || '次'}`);
-    onTaskRefresh();
   };
 
   const handleDelete = async (task: Task) => {
-    await softDeleteTask(task.id);
-    if (selectedId === task.id) setSelectedId(null);
-    showPcToast(`已删除「${task.title}」`);
-    onTaskRefresh();
+    if (!beginTaskAction(task.id)) return;
+    try {
+      await softDeleteTask(task.id);
+      if (selectedId === task.id) setSelectedId(null);
+      showPcToast(`已删除「${task.title}」`);
+      onTaskRefresh();
+    } catch (error) {
+      console.error('Failed to delete project:', error);
+      message.error('删除项目失败，请重试');
+    } finally {
+      endTaskAction(task.id);
+    }
   };
 
   const renderRail = () => {
@@ -337,6 +388,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   date={formatRecordDate(record.date)}
                   title={task.title}
                   value={formatDeltaText(record, task)}
+                  negative={record.delta < 0}
                   selected={selectedTask?.id === task.id}
                   onSelect={() => handleSelectFromFeed(task.id)}
                 />
@@ -353,8 +405,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     ? sortedRecords.filter((record) => record.taskId === selectedTask.id)
     : [];
   const selectedMetrics = selectedTask ? resolveTaskProgressMetrics(selectedTask, today) : null;
-  const selectedDone = selectedTask ? getProjectStatus(selectedTask, today) === 'completed' : false;
-  const selectedDayLimitReached = selectedTask ? isDayLimitReached(selectedTask) : false;
+  const selectedDone = selectedTask ? getProjectStatus(selectedTask, today, dayStartHour) === 'completed' : false;
+  const selectedDayBlockMessage = selectedTask ? getDayBlockMessage(selectedTask) : null;
   const selectedDetailDraftKey = selectedTask ? `detail:${selectedTask.id}` : '';
   // 无截止日期时不显示「截止」段（原型格式「截止 X · 已完成 a / b 单位」）。
   const selectedDuePrefix = selectedTask?.endDate ? `截止 ${formatDate(selectedTask.endDate)} · ` : '';
@@ -385,7 +437,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
           title="还没有项目型任务"
           description="创建第一个项目后，这里会展示总体推进率和最近记录。"
           action={(
-            <DSButton icon={<FigmaIcon name="plus" size={14} aria-hidden />} onClick={onCreateProject}>
+            <DSButton icon="plus" onClick={onCreateProject}>
               创建第一个项目
             </DSButton>
           )}
@@ -422,12 +474,24 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
 
           <div className="pc-proj-list" data-testid="project-companion-progress-projects">
             {filteredTasks.length === 0 ? (
-              <div className="pc-empty">当前筛选下没有项目，点击右上角「新建项目」开始吧</div>
+              <PaperEmptyState
+                icon="metricTasks"
+                density="inline"
+                title="当前筛选下没有项目"
+                description="可以切换左侧状态筛选，或新建一个项目。"
+                action={(
+                  <DSButton size="sm" mode="outlined" intent="solid" onClick={() => setFilter('all')}>
+                    查看全部项目
+                  </DSButton>
+                )}
+              />
             ) : filteredTasks.map((task) => {
               const metrics = resolveTaskProgressMetrics(task, today);
-              const status = getProjectStatus(task, today);
+              const status = getProjectStatus(task, today, dayStartHour);
               const done = status === 'completed';
-              const dayLimitReached = isDayLimitReached(task);
+              const dayBlockMessage = getDayBlockMessage(task);
+              const isTaskActing = actingIds.has(task.id);
+              const rowControlsDisabled = done || Boolean(dayBlockMessage) || isTaskActing;
               const step = getStep(task);
               const listDraftKey = `list:${task.id}`;
               const stepDelta = stepDeltaFor(task);
@@ -450,12 +514,22 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 <div
                   className={`pc-proj-row${selectedTask?.id === task.id ? ' is-selected' : ''}`}
                   key={task.id}
+                  tabIndex={0}
+                  aria-current={selectedTask?.id === task.id ? 'true' : undefined}
                   data-testid="project-companion-progress-row"
                   data-proj-id={task.id}
                   onClick={(event) => {
                     const target = event.target as HTMLElement;
                     if (target.closest('button, input')) return;
                     setSelectedId(task.id);
+                  }}
+                  onKeyDown={(event) => {
+                    const target = event.target as HTMLElement;
+                    if (target.closest('button, input')) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setSelectedId(task.id);
+                    }
                   }}
                 >
                   <span className="pc-proj-row__bar" style={{ background: task.color || 'var(--p-accent)' }} />
@@ -479,15 +553,15 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   </div>
                   <div className="pc-proj-row__actions">
                     <div
-                      className={`pc-stepper${done ? ' is-disabled' : ''}`}
-                      title={done ? '该项目已完成' : '调整本次推进步长'}
+                      className={`pc-stepper${rowControlsDisabled ? ' is-disabled' : ''}`}
+                      title={done ? '该项目已完成' : (dayBlockMessage ?? '调整本次推进步长')}
                       onClick={(event) => event.stopPropagation()}
                     >
                       <button
                         type="button"
                         className="pc-stepper__btn"
                         aria-label="减少步长"
-                        disabled={done}
+                        disabled={rowControlsDisabled}
                         onClick={() => stepByDelta(task, listDraftKey, -stepDelta)}
                       >
                         <FigmaIcon name="minus" size={12} aria-hidden />
@@ -498,7 +572,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         min={1}
                         max={Math.max(1, task.progressConfig?.total || 1)}
                         value={stepDrafts[listDraftKey] ?? String(step)}
-                        disabled={done}
+                        disabled={rowControlsDisabled}
                         aria-label={`本次推进数量 ${task.title}`}
                         onChange={(event) => setStepDrafts((previous) => ({ ...previous, [listDraftKey]: event.target.value }))}
                         onBlur={() => commitStepDraft(task, listDraftKey)}
@@ -513,7 +587,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         type="button"
                         className="pc-stepper__btn"
                         aria-label="增加步长"
-                        disabled={done}
+                        disabled={rowControlsDisabled}
                         onClick={() => stepByDelta(task, listDraftKey, stepDelta)}
                       >
                         <FigmaIcon name="plus" size={12} aria-hidden />
@@ -523,8 +597,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       size="sm"
                       mode={done ? 'secondary' : 'primary'}
                       className={`pc-proj-advance-btn${done ? ' is-done' : ''}`}
-                      disabled={done || dayLimitReached}
-                      title={!done && dayLimitReached ? '今日天数已记录' : undefined}
+                      disabled={rowControlsDisabled}
+                      title={!done && dayBlockMessage ? dayBlockMessage : undefined}
                       onClick={() => void handleAdvance(task)}
                     >
                       {done ? '已完成' : '推进'}
@@ -533,12 +607,12 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       size="sm"
                       mode="outlined"
                       intent="solid"
+                      icon="bolt"
                       onClick={(event) => {
                         event.stopPropagation();
                         window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
                       }}
                     >
-                      <FigmaIcon name="bolt" size={13} aria-hidden />
                       去专注
                     </DSButton>
                     <DSGhostButton
@@ -548,6 +622,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       className="pc-icon-btn"
                       title="编辑项目"
                       aria-label={`编辑 ${task.title}`}
+                      disabled={isTaskActing}
                       onClick={(event) => {
                         event.stopPropagation();
                         onEditProject(task);
@@ -558,7 +633,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       description="项目会移入回收站，推进记录保留。"
                       okText="删除"
                       cancelText="取消"
-                      okButtonProps={{ danger: true }}
+                      okButtonProps={{ danger: true, loading: isTaskActing }}
                       classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
                       onConfirm={() => void handleDelete(task)}
                     >
@@ -570,6 +645,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         className="pc-icon-btn pc-icon-btn--danger"
                         title="删除项目"
                         aria-label={`删除 ${task.title}`}
+                        disabled={isTaskActing}
                         onClick={(event) => event.stopPropagation()}
                       />
                     </Popconfirm>
@@ -579,7 +655,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
             })}
           </div>
 
-          {selectedTask ? (
+          {selectedTask ? (() => {
+            const selectedActing = actingIds.has(selectedTask.id);
+            const selectedControlsDisabled = selectedDone || Boolean(selectedDayBlockMessage) || selectedActing;
+            return (
             <section className="pc-detail-panel" aria-label="当前项目推进与记录" data-testid="project-companion-progress-detail">
               <div className="pc-detail-panel__head">
                 <div className="pc-detail-panel__title-group">
@@ -591,10 +670,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   size="sm"
                   mode="outlined"
                   intent="solid"
+                  icon="edit"
                   className="pc-detail-edit-btn"
                   onClick={() => onView(selectedTask)}
                 >
-                  <FigmaIcon name="edit" size={13} aria-hidden />
                   编辑项目
                 </DSButton>
               </div>
@@ -606,14 +685,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 }}
               >
                 <div
-                  className={`pc-stepper${selectedDone ? ' is-disabled' : ''}`}
-                  title={selectedDone ? '该项目已完成' : undefined}
+                  className={`pc-stepper${selectedControlsDisabled ? ' is-disabled' : ''}`}
+                  title={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? undefined)}
                 >
                   <button
                     type="button"
                     className="pc-stepper__btn"
                     aria-label="减少步长"
-                    disabled={selectedDone}
+                    disabled={selectedControlsDisabled}
                     onClick={() => stepByDelta(selectedTask, selectedDetailDraftKey, -stepDeltaFor(selectedTask))}
                   >
                     <FigmaIcon name="minus" size={12} aria-hidden />
@@ -624,7 +703,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     min={1}
                     max={Math.max(1, selectedTask.progressConfig?.total || 1)}
                     value={stepDrafts[selectedDetailDraftKey] ?? String(getStep(selectedTask))}
-                    disabled={selectedDone}
+                    disabled={selectedControlsDisabled}
                     aria-label="备注推进数量"
                     onChange={(event) => setStepDrafts((previous) => ({ ...previous, [selectedDetailDraftKey]: event.target.value }))}
                     onBlur={() => commitStepDraft(selectedTask, selectedDetailDraftKey)}
@@ -639,7 +718,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     type="button"
                     className="pc-stepper__btn"
                     aria-label="增加步长"
-                    disabled={selectedDone}
+                    disabled={selectedControlsDisabled}
                     onClick={() => stepByDelta(selectedTask, selectedDetailDraftKey, stepDeltaFor(selectedTask))}
                   >
                     <FigmaIcon name="plus" size={12} aria-hidden />
@@ -648,19 +727,20 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 </div>
                 <DSInput
                   wrapperClassName="pc-note-bar__field"
+                  className="pc-note-bar__input"
                   type="text"
                   value={noteValue}
-                  disabled={selectedDone}
+                  disabled={selectedControlsDisabled}
                   required
-                  placeholder={selectedDone ? '该项目已完成' : '写一句本次推进备注，例如：完成第 7 套完形与阅读'}
+                  placeholder={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? '写一句本次推进备注，例如：完成第 7 套完形与阅读')}
                   onChange={(event) => setNoteValue(event.target.value)}
                 />
                 <DSButton
                   htmlType="submit"
                   size="sm"
-                  disabled={selectedDone || selectedDayLimitReached}
-                  title={!selectedDone && selectedDayLimitReached ? '今日天数已记录' : undefined}
-                  icon={<FigmaIcon name="plus" size={13} aria-hidden />}
+                  disabled={selectedControlsDisabled}
+                  title={!selectedDone && selectedDayBlockMessage ? selectedDayBlockMessage : undefined}
+                  icon="plus"
                 >
                   记一次推进
                 </DSButton>
@@ -682,7 +762,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 )}
               </div>
             </section>
-          ) : null}
+            );
+          })() : null}
         </>
       )}
       {renderRail()}

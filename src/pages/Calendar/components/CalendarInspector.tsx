@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
-import type { Course, CourseException, Semester, Task, TaskQuadrant, TaskScene } from '../../../types';
-import type { CalendarLayerKey } from './WeekView';
-import { layerOfTask, SCENE_COLOR } from './calendarLayers';
+import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene } from '../../../types';
+import { CAL_LAYERS, type CalendarLayerKey, layerOfTask, SCENE_COLOR, sceneColor } from './calendarLayers';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
+import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
   findFirstAvailableSlot,
+  formatCalendarTime,
+  isCourseScheduleActiveInSemesterWeek,
   isOvernightTimeRange,
   parseTimeToMinutes,
   resolveActiveCourseSessionsForWeek,
+  resolveCourseExceptionsForDate,
+  resolveEffectiveTimeRange,
+  resolveQuickSlotMinStartMinutes,
   resolveTaskIntervalsOnDate,
 } from '../utils';
 import {
@@ -17,13 +22,6 @@ import {
   DSTimeDivider,
   FigmaIcon,
 } from '../../../components/design-system';
-
-const LAYER_META: Record<CalendarLayerKey, { label: string; color: string }> = {
-  courses: { label: '大学课程', color: '#1688be' },
-  study: { label: '学习', color: '#2a8851' },
-  work: { label: '工作', color: '#1688be' },
-  life: { label: '生活', color: '#5e6c7d' },
-};
 
 export type CalendarInspectorSelection = {
   type: 'summary' | 'course' | 'task';
@@ -48,9 +46,13 @@ type CalendarInspectorProps = {
   endHour: number;
   currentSemester?: Semester;
   dayStartHour?: number;
+  logicalToday?: dayjs.Dayjs;
+  now?: dayjs.Dayjs;
+  timeFormat?: '12h' | '24h';
   courses: Course[];
   weekTasks: Task[];
   allTasks: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
   courseExceptions: CourseException[];
   layers: Record<CalendarLayerKey, boolean>;
   selected: CalendarInspectorSelection;
@@ -90,9 +92,13 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   endHour,
   currentSemester,
   dayStartHour,
+  logicalToday: logicalTodayProp,
+  now: nowProp,
+  timeFormat,
   courses,
   weekTasks,
   allTasks,
+  taskOccurrences = [],
   courseExceptions,
   layers,
   selected,
@@ -118,20 +124,17 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
-  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
+  const effectiveNow = nowProp ?? dayjs();
+  const logicalToday = logicalTodayProp ?? resolveLogicalDate(effectiveNow, dayStartHour);
+  const logicalTodayStr = logicalToday.format('YYYY-MM-DD');
   const course = selected.type === 'course'
     ? courses.find((item) => item.id === selected.id) ?? null
     : null;
-  const task = selected.type === 'task'
-    ? (weekTasks.find((item) => item.id === selected.id && !item.deletedAt)
-      ?? allTasks.find((item) => item.id === selected.id && !item.deletedAt)
-      ?? null)
-    : null;
 
-  const visibleTasks = useMemo(() => weekTasks.filter((item) => (
-    !item.deletedAt && layers[layerOfTask(item)]
-  )), [weekTasks, layers]);
-  const timedTasks = useMemo(() => visibleTasks.filter((item) => Boolean(item.startTime)), [visibleTasks]);
+  const prevWeekDayStr = useMemo(
+    () => (weekDays[0] ? weekDays[0].subtract(1, 'day').format('YYYY-MM-DD') : ''),
+    [weekDays],
+  );
   const allScheduleTasks = useMemo(() => {
     const byId = new Map<string, Task>();
     weekTasks.forEach((item) => {
@@ -142,8 +145,26 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         byId.set(item.id, item);
       }
     });
+    if (prevWeekDayStr) {
+      const prevRecurring = resolveTasksForDateRange(
+        { tasks: allTasks, taskOccurrences },
+        { startDate: prevWeekDayStr, endDate: prevWeekDayStr },
+      );
+      prevRecurring.forEach((item) => {
+        if (
+          !item.deletedAt
+          && Boolean(resolveEffectiveTimeRange(item.startTime, item.endTime, item.estimatedTime)?.isOvernight)
+          && !byId.has(item.id)
+        ) {
+          byId.set(item.id, item);
+        }
+      });
+    }
     return Array.from(byId.values());
-  }, [allTasks, weekTasks]);
+  }, [allTasks, prevWeekDayStr, taskOccurrences, weekTasks]);
+  const task = selected.type === 'task'
+    ? (allScheduleTasks.find((item) => item.id === selected.id && !item.deletedAt) ?? null)
+    : null;
   const visibleScheduleTimedTasks = useMemo(
     () => allScheduleTasks.filter((item) => Boolean(item.startTime) && layers[layerOfTask(item)]),
     [allScheduleTasks, layers],
@@ -161,6 +182,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       work: 0,
       life: 0,
     };
+    const activeWeekTimedTaskIds = new Set<string>();
     const loads = weekDays.map((day) => {
       const dateStr = day.format('YYYY-MM-DD');
       const prevDateStr = day.subtract(1, 'day').format('YYYY-MM-DD');
@@ -184,36 +206,40 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         const layerKey = layerOfTask(item);
         resolveTaskIntervalsOnDate(item, dateStr, prevDateStr).forEach(([intervalStart, intervalEnd]) => {
           const delta = Math.max(0, intervalEnd - intervalStart);
+          if (delta > 0) {
+            activeWeekTimedTaskIds.add(item.id);
+          }
           minutes += delta;
           mixMinutes[layerKey] += delta;
         });
       });
       return { dateStr, minutes };
     });
+    const scheduledTimedTasks = visibleScheduleTimedTasks.filter((item) => activeWeekTimedTaskIds.has(item.id));
     const totalMins = loads.reduce((sum, item) => sum + item.minutes, 0);
-    const completed = timedTasks.filter((item) => item.status === 'completed').length;
+    const completed = scheduledTimedTasks.filter((item) => item.status === 'completed').length;
     const peak = Math.max(60, ...loads.map((item) => item.minutes));
     const peakValue = Math.max(...loads.map((item) => item.minutes));
     const peakIndex = loads.findIndex((item) => item.minutes === peakValue);
-    const mix = (Object.keys(LAYER_META) as CalendarLayerKey[]).map((key) => ({
-      ...LAYER_META[key],
-      minutes: mixMinutes[key],
+    const mix = CAL_LAYERS.map((layer) => ({
+      label: layer.name,
+      color: layer.color,
+      minutes: mixMinutes[layer.key],
     }));
     return {
       loads,
       totalMins,
       completed,
-      total: timedTasks.length,
+      total: scheduledTimedTasks.length,
       peak,
       peakIndex,
       peakValue,
       mix,
       averageHours: totalMins / 7 / 60,
     };
-  }, [weekDays, courseSlots, visibleScheduleTimedTasks, timedTasks]);
+  }, [weekDays, courseSlots, visibleScheduleTimedTasks]);
 
-  const inspectorColor = course?.color
-    || (task ? (task.color || SCENE_COLOR[task.scene || ''] || '#2a8851') : undefined);
+  const inspectorColor = course?.color || (task ? sceneColor(task) : undefined);
 
   const activeSchedule = useMemo(() => (
     course
@@ -225,16 +251,17 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     const isoDay = activeSchedule.dayOfWeek;
     return weekDays.find((day) => ((day.day() + 6) % 7) + 1 === isoDay);
   }, [activeSchedule, weekDays]);
-  const skipException = useMemo(() => {
+  const resolvedCourseException = useMemo(() => {
     if (!course || !scheduleDate) return undefined;
-    const dateStr = scheduleDate.format('YYYY-MM-DD');
-    return courseExceptions.find((exception) => (
-      exception.courseId === course.id
-      && exception.originalDate === dateStr
-      && exception.type === 'cancel'
-      && !exception.deletedAt
-    ));
+    return resolveCourseExceptionsForDate(
+      courseExceptions,
+      course.id,
+      scheduleDate.format('YYYY-MM-DD'),
+    );
   }, [course, courseExceptions, scheduleDate]);
+  const skipException = resolvedCourseException?.cancel;
+  const modifyException = resolvedCourseException?.modify;
+  const noteException = resolvedCourseException?.note;
   const linkedTasks = useMemo(() => (
     (course?.linkedTaskIds ?? [])
       .map((taskId) => allTasks.find((item) => item.id === taskId && !item.deletedAt))
@@ -248,10 +275,12 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     )).slice(0, 80)
   ), [allTasks, course?.linkedTaskIds]);
 
+  const quickTargetDate = weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
+  const quickTargetDateStr = quickTargetDate.format('YYYY-MM-DD');
+  const isQuickTargetLogicalToday = quickTargetDateStr === logicalTodayStr;
+
   const quickSlot = useMemo(() => {
     if (!task || task.startTime) return null;
-    const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
-    const dateStr = targetDate.format('YYYY-MM-DD');
     const duration = Math.max(15, Math.min(180, Math.round(task.estimatedTime || 45)));
     const activeSessions = resolveActiveCourseSessionsForWeek(
       courses,
@@ -260,15 +289,35 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       courseExceptions,
       activeSemester,
     );
+    const minStartMinutes = resolveQuickSlotMinStartMinutes({
+      dateStr: quickTargetDateStr,
+      logicalTodayStr,
+      now: effectiveNow,
+      startHour,
+    });
     return findFirstAvailableSlot({
-      dateStr,
+      dateStr: quickTargetDateStr,
       durationMinutes: duration,
       startHour,
       endHour,
       courseSessions: activeSessions,
       tasks: allScheduleTasks,
+      minStartMinutes,
     });
-  }, [activeSemester, allScheduleTasks, courseExceptions, courses, endHour, logicalToday, startHour, task, weekDays, weekNum]);
+  }, [
+    activeSemester,
+    allScheduleTasks,
+    courseExceptions,
+    courses,
+    effectiveNow,
+    endHour,
+    logicalTodayStr,
+    quickTargetDateStr,
+    startHour,
+    task,
+    weekDays,
+    weekNum,
+  ]);
 
   useEffect(() => {
     setCourseNote(course?.note ?? '');
@@ -356,8 +405,28 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const renderCourse = () => {
     if (!course) return renderSummary();
     const schedule = activeSchedule;
+    const effectiveStartTime = modifyException?.newStartTime || schedule?.startTime;
+    const effectiveEndTime = modifyException?.newEndTime || schedule?.endTime;
+    const effectiveLocation = modifyException?.newLocation
+      || noteException?.newLocation
+      || schedule?.location
+      || course.defaultLocation
+      || '未填写';
+    const weekStatusLabel = activeSemester
+      ? (weekNum >= 1 && weekNum <= activeSemester.totalWeeks ? `第 ${weekNum} 周` : '学期外')
+      : '本周';
+    const isScheduleActiveThisWeek = schedule
+      ? isCourseScheduleActiveInSemesterWeek(schedule, weekNum, activeSemester)
+      : false;
+    const scheduleStatusText = !isScheduleActiveThisWeek
+      ? '本周无课'
+      : skipException
+        ? '已调休'
+        : modifyException && effectiveStartTime && effectiveEndTime
+          ? `已调课（${formatCalendarTime(effectiveStartTime, timeFormat)}–${formatCalendarTime(effectiveEndTime, timeFormat)}）`
+          : '正常行课';
     const scheduleLabel = schedule
-      ? `每${WEEKDAY_LABELS[((schedule.dayOfWeek % 7) + 7) % 7]} · ${schedule.startTime} – ${schedule.endTime} · 第 ${schedule.startWeek}–${schedule.endWeek} 周`
+      ? `每${WEEKDAY_LABELS[((schedule.dayOfWeek % 7) + 7) % 7]} · ${formatCalendarTime(effectiveStartTime ?? '', timeFormat)} – ${formatCalendarTime(effectiveEndTime ?? '', timeFormat)} · 第 ${schedule.startWeek}–${schedule.endWeek} 周`
       : '未设置上课时段';
     return (
       <>
@@ -370,19 +439,25 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           开始专注
         </button>
         <div className="cal-props">
-          <div className="cal-prop"><span className="cal-prop__label">地点</span><span className="cal-prop__value">{schedule?.location || course.defaultLocation || '未填写'}</span></div>
+          <div className="cal-prop"><span className="cal-prop__label">地点</span><span className="cal-prop__value">{effectiveLocation}</span></div>
           <div className="cal-prop"><span className="cal-prop__label">教师</span><span className="cal-prop__value">{course.teacher || '未填写'}</span></div>
-          <div className="cal-prop"><span className="cal-prop__label">全部时段</span><span className="cal-prop__value">{course.schedule.map((item) => `${WEEKDAY_LABELS[((item.dayOfWeek % 7) + 7) % 7]} ${item.startTime}`).join(' / ') || '未填写'}</span></div>
-          <div className="cal-prop"><span className="cal-prop__label">第 {weekNum} 周</span><span className={`cal-prop__value${skipException ? ' is-muted' : ''}`}>{skipException ? '已调休' : '正常行课'}</span></div>
+          <div className="cal-prop"><span className="cal-prop__label">全部时段</span><span className="cal-prop__value">{course.schedule.map((item) => `${WEEKDAY_LABELS[((item.dayOfWeek % 7) + 7) % 7]} ${formatCalendarTime(item.startTime, timeFormat)}`).join(' / ') || '未填写'}</span></div>
+          <div className="cal-prop"><span className="cal-prop__label">{weekStatusLabel}</span><span className={`cal-prop__value${skipException || !isScheduleActiveThisWeek ? ' is-muted' : ''}`}>{scheduleStatusText}</span></div>
         </div>
         <div className="cal-insp-field">
-          <span className="cal-insp-eyebrow">课程备注</span>
+          <span className="cal-insp-eyebrow">课程长期备注</span>
           <textarea
             value={courseNote}
             onChange={(event) => setCourseNote(event.target.value)}
-            placeholder="记录课堂重点或作业要求"
+            placeholder="记录该课程通用重点或长期要求"
           />
         </div>
+        {noteException?.note ? (
+          <div className="cal-insp-field">
+            <span className="cal-insp-eyebrow">本节课堂备注</span>
+            <div className="cal-insp-sub">{noteException.note}</div>
+          </div>
+        ) : null}
         <div className="cal-insp-field">
           <span className="cal-insp-eyebrow">关联任务（{linkedTasks.length}/3）</span>
           <div className="cal-course-tasks">
@@ -439,8 +514,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <button
             type="button"
             className="cal-mini-btn"
+            disabled={!scheduleDate || !isScheduleActiveThisWeek}
             onClick={() => {
-              if (!scheduleDate) return;
+              if (!scheduleDate || !isScheduleActiveThisWeek) return;
               onToggleCourseSkip(course, scheduleDate.format('YYYY-MM-DD'), Boolean(skipException), skipException);
             }}
           >
@@ -456,10 +532,11 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     if (!task) return renderSummary();
     const isBacklog = !task.startTime;
     const dateStr = task.startDate || task.planDate;
-    const sceneChips: Array<{ key: TaskScene; label: string }> = [
-      { key: 'study', label: '学习' },
-      { key: 'internship', label: '工作' },
-      { key: 'life', label: '生活' },
+    const activeLayer = layerOfTask(task);
+    const sceneChips: Array<{ key: TaskScene; layer: CalendarLayerKey; label: string }> = [
+      { key: 'study', layer: 'study', label: '学习' },
+      { key: 'internship', layer: 'work', label: '工作' },
+      { key: 'life', layer: 'life', label: '生活' },
     ];
     return (
       <>
@@ -476,10 +553,12 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 event.currentTarget.blur();
               }
               if (event.key === 'Escape') {
+                event.preventDefault();
                 event.stopPropagation();
                 setTaskTitle(task.title);
                 event.currentTarget.blur();
@@ -497,12 +576,12 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 {task.startTime && task.endTime ? (
                   <DSTimeDivider
                     size={12}
-                    start={task.startTime}
-                    end={task.endTime}
+                    start={formatCalendarTime(task.startTime, timeFormat)}
+                    end={formatCalendarTime(task.endTime, timeFormat)}
                     data-testid="cal-insp-task-time"
                   />
                 ) : (
-                  <span>{task.startTime || ''}</span>
+                  <span>{task.startTime ? formatCalendarTime(task.startTime, timeFormat) : ''}</span>
                 )}
               </>
             )}
@@ -520,7 +599,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 <button
                   key={chip.key}
                   type="button"
-                  className={`cal-scene-chip${task.scene === chip.key ? ' is-on' : ''}`}
+                  className={`cal-scene-chip${activeLayer === chip.layer ? ' is-on' : ''}`}
                   style={{ '--chip-color': SCENE_COLOR[chip.key] } as React.CSSProperties}
                   onClick={() => onTaskSceneChange(task, chip.key)}
                 >
@@ -539,11 +618,11 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           {isBacklog ? (
             quickSlot ? (
               <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onQuickSchedule(task)}>
-                排入 {quickSlot.date.slice(5).replace('-', '/')} {quickSlot.start}–{quickSlot.end}
+                排入 {quickSlot.date.slice(5).replace('-', '/')} {formatCalendarTime(quickSlot.start, timeFormat)}–{formatCalendarTime(quickSlot.end, timeFormat)}
               </button>
             ) : (
               <button type="button" className="cal-mini-btn" onClick={() => onQuickSchedule(task)}>
-                今日已排满
+                {isQuickTargetLogicalToday ? '今日剩余时段已排满' : '当日已排满'}
               </button>
             )
           ) : (
@@ -573,10 +652,10 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     >
       <header className="cal-insp-head">
         <span className="cal-insp-kind" id="cal-insp-kind">
-          {selected.type === 'course'
+          {course
             ? '课程详情'
-            : selected.type === 'task'
-              ? (task?.startTime ? '已排时段' : '待排任务')
+            : task
+              ? (task.startTime ? '已排时段' : '待排任务')
               : '本周概览'}
         </span>
         <button type="button" className="cal-icon-btn" id="cal-insp-close-btn" aria-label="收起面板" title="收起面板" onClick={onClose}>

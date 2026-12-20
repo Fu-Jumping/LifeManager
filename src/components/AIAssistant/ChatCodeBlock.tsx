@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { HLJSApi } from 'highlight.js';
-import { CopyIcon } from './aiWorkbenchIcons';
+import { CheckIcon, CopyIcon } from './aiWorkbenchIcons';
 import './chatRichContent.css';
 
 /**
@@ -182,11 +182,11 @@ export const ChatCodeBlock = ({
           data-copied={copied || undefined}
           onClick={() => void handleCopy()}
         >
-          <CopyIcon size={12} strokeWidth={2.1} />
+          {copied ? <CheckIcon size={12} strokeWidth={2.2} /> : <CopyIcon size={12} strokeWidth={2.1} />}
           <span>{copied ? '已复制' : '复制'}</span>
         </button>
       </div>
-      <pre className="aiwb-codeblock__pre">
+      <pre className="aiwb-codeblock__pre aiwb-scroll">
         {highlightedHtml ? (
           <code
             className="aiwb-codeblock__code"

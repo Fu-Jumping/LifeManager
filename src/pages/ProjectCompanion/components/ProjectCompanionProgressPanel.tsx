@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { formatLogicalDate, normalizeDayStartHour } from '../../../utils/logicalDate';
+import { normalizeDayStartHour } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import TaskEditModal from '../../../components/TaskEditModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
@@ -31,6 +32,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
   const [dayStartHour, setDayStartHour] = useState<number>(0);
+  const logicalToday = useLogicalToday(dayStartHour);
   // 弹窗「单步步长」为组件态（不落库），下传行内步进器沿用。
   const [stepOverrides, setStepOverrides] = useState<Record<string, number>>({});
   const [lastSavedStep, setLastSavedStep] = useState<{ taskId: string; step: number; seq: number } | null>(null);
@@ -173,6 +175,8 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         <TaskEditModal
           visible={isTaskEditModalVisible}
           task={editingTask}
+          initialDate={logicalToday}
+          dayStartHour={dayStartHour}
           onCancel={closeEditor}
           onSuccess={() => {
             closeEditor();
@@ -185,7 +189,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         <ProgressTaskInfoModal
           open
           task={viewingTask}
-          todayDate={formatLogicalDate(undefined, dayStartHour)}
+          todayDate={logicalToday}
           dayStartHour={dayStartHour}
           onClose={() => setViewingTaskId(null)}
           onEdit={(task) => {

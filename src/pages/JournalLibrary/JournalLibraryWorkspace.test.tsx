@@ -530,7 +530,6 @@ describe('JournalLibraryWorkspace', () => {
   });
 
   it('omits top inline notice and informs via toast when clearing journal body or clicking more delete', async () => {
-    const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
     readDirMock
       .mockResolvedValueOnce({
         success: true,
@@ -564,9 +563,9 @@ describe('JournalLibraryWorkspace', () => {
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
     fireEvent.change(editor, { target: { value: '' } });
 
-    expect(infoSpy).toHaveBeenCalledWith(
-      '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。',
-    );
+    expect(
+      await screen.findByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(writeFileMock).toHaveBeenCalledWith(
@@ -586,7 +585,11 @@ describe('JournalLibraryWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
     const deleteMenuItem = await screen.findByText('删除');
     fireEvent.click(deleteMenuItem);
-    expect(infoSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(
+        screen.getAllByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+      ).toHaveLength(2);
+    });
   });
 
   it('renders an entry back to notes and navigates there', async () => {
@@ -1032,5 +1035,95 @@ describe('JournalLibraryWorkspace', () => {
     const heading2 = within(outline2).getByTestId('notes-outline-link');
     expect(heading2).toHaveTextContent('第二节');
     expect(heading2).not.toHaveClass('is-active');
+  });
+
+  it('queues follow-up write when content changes during in-flight write, wires reveal, guards empty template, and skips redundant mood clicks', async () => {
+    let resolveFirstWrite!: (val: { success: boolean }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise<{ success: boolean }>((resolve) => {
+        resolveFirstWrite = resolve;
+      }),
+    );
+
+    getMetaMock.mockResolvedValue({
+      success: true,
+      meta: { version: 1, entries: { '2026-03-18': { mood: '平静', starred: false } } },
+    });
+    readFileMock.mockResolvedValue({ success: true, content: '初始内容' });
+
+    const { unmount } = renderWorkspace();
+    await clickOpenToday();
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+
+    // Trigger first auto-save write while typing
+    fireEvent.change(editor, { target: { value: '第一版修改' } });
+    await waitFor(() => {
+      expect(writeFileMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Undo back to initial content while first write is still in flight
+    fireEvent.change(editor, { target: { value: '初始内容' } });
+
+    await act(async () => {
+      resolveFirstWrite({ success: true });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(writeFileMock).toHaveBeenCalledTimes(2);
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      '初始内容',
+    );
+
+    // Clicking already-selected mood ('平静') is a no-op
+    fireEvent.click(screen.getByRole('button', { name: '切换当日心情' }));
+    const calmOption = await screen.findByRole('menuitem', { name: /平静/ });
+    fireEvent.click(calmOption);
+    expect(updateMetaMock).not.toHaveBeenCalled();
+
+    // Empty body blocks saving template
+    fireEvent.change(editor, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '用当前内容更新模板' }));
+    expect(await screen.findByText('当前日记正文为空，无法保存为空模板')).toBeInTheDocument();
+
+    // More menu wires reveal API
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('在资源管理器中打开'));
+    await waitFor(() => {
+      expect(revealMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+
+    // Sidebar resize cleans up listeners on blur and unmount
+    const separator = screen.getByRole('separator', { name: '调整侧栏宽度' });
+    fireEvent.mouseDown(separator, { clientX: 248 });
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 300, buttons: 1 }));
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+    fireEvent(window, new Event('blur'));
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 360, buttons: 1 }));
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+
+    fireEvent.mouseDown(separator, { clientX: 300 });
+    unmount();
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 400, buttons: 1 }));
+  });
+
+  it('clears cached serverTodayDate when dayStartHour changes via DB_UPDATED_EVENT settings', async () => {
+    // Clock is 2026-03-18 12:00, test DB_UPDATED_EVENT with settings triggers settings re-read
+    const readSettingsSpy = vi.spyOn(settingsSnapshot, 'readSettingsSnapshot').mockResolvedValue(DEFAULT_SETTINGS);
+    renderWorkspace();
+    await screen.findByRole('button', { name: /打开今日日记/ });
+
+    readSettingsSpy.mockResolvedValue(mergeSettings({ dayStartHour: 6 }));
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { table: 'settings' } }));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(readSettingsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
   });
 });

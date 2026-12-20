@@ -16,6 +16,7 @@
 
 import type { DBData } from '../types';
 import { addDays, parseDateKey } from '../shared/ai/datePhraseLexicon';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 
 export type RecordDensitySource =
   | 'journal'
@@ -82,6 +83,8 @@ export interface RecordDensityOptions {
   window?: { from: string; to: string };
   /** 只聚合指定来源（2026-11-12 D10 日记专项问法）；缺省全部六源。 */
   sources?: readonly RecordDensitySource[];
+  /** 逻辑日换日小时（0..12），缺省 0。 */
+  dayStartHour?: number;
 }
 
 export const DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS = 90;
@@ -160,13 +163,25 @@ export const summarizeRecordDensity = (
   snapshot: RecordDensitySnapshot,
   options: RecordDensityOptions,
 ): RecordDensityResult => {
-  const activeDate = parseDateKey(options.activeDate)
-    ? options.activeDate.trim()
-    : new Date().toISOString().slice(0, 10);
+  const rawActiveDate = options.activeDate?.trim() ?? '';
+  const activeDate = isValidCalendarDate(rawActiveDate)
+    ? rawActiveDate
+    : formatLogicalDate(undefined, options.dayStartHour);
   const lookbackDays = Math.max(1, options.lookbackDays ?? DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS);
   const topN = Math.max(1, options.topN ?? 5);
-  const from = options.window?.from ?? (addDays(activeDate, -(lookbackDays - 1)) ?? activeDate);
-  const to = options.window?.to ?? activeDate;
+  const rawWindowFrom = options.window?.from?.trim();
+  const rawWindowTo = options.window?.to?.trim();
+  const hasValidWindow = Boolean(
+    rawWindowFrom
+    && rawWindowTo
+    && isValidCalendarDate(rawWindowFrom)
+    && isValidCalendarDate(rawWindowTo)
+    && rawWindowFrom <= rawWindowTo,
+  );
+  const from = hasValidWindow
+    ? rawWindowFrom!
+    : (addDays(activeDate, -(lookbackDays - 1)) ?? activeDate);
+  const to = hasValidWindow ? rawWindowTo! : activeDate;
 
   const selectedSources = options.sources && options.sources.length > 0
     ? SOURCE_ORDER.filter((source) => options.sources!.includes(source))
@@ -247,12 +262,12 @@ export const describeRecordDensity = (
   options: { topicLabel?: string } = {},
 ): string => {
   const topicLabel = options.topicLabel ?? '记录';
-  const windowDays = Math.max(
-    1,
-    Math.round(
-      (Date.parse(`${result.to}T00:00:00Z`) - Date.parse(`${result.from}T00:00:00Z`)) / 86_400_000,
-    ) + 1,
-  );
+  const fromMs = Date.parse(`${result.from}T00:00:00Z`);
+  const toMs = Date.parse(`${result.to}T00:00:00Z`);
+  const rawWindowDays = Number.isFinite(fromMs) && Number.isFinite(toMs)
+    ? Math.round((toMs - fromMs) / 86_400_000) + 1
+    : 1;
+  const windowDays = Math.max(1, rawWindowDays);
 
   if (result.topDays.length === 0) {
     return `最近 ${windowDays} 天（${result.from} 至 ${result.to}）没有找到任何本地${topicLabel}。`;

@@ -724,4 +724,85 @@ describe('FocusFloatingWindowApp', () => {
     expect(focusFloatingWindowCss).not.toContain('grid-template-rows: auto minmax(0, 1fr)');
     expect(focusFloatingWindowCss).not.toMatch(/\.focus-floating-window__time strong\s*\{[^}]*overflow:\s*hidden;/s);
   });
+
+  it('syncs theme and color-mode live to documentElement and body including system preference changes', async () => {
+    let darkMatches = false;
+    const listeners = new Set<() => void>();
+    const matchMediaMock = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('dark') ? darkMatches : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn((_type: string, cb: () => void) => listeners.add(cb)),
+      removeEventListener: vi.fn((_type: string, cb: () => void) => listeners.delete(cb)),
+      dispatchEvent: vi.fn(),
+    }));
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: matchMediaMock });
+
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({
+      interface: {
+        colorModePref: 'system',
+        themeAccent: 'sky',
+        themeTimeAuto: false,
+      },
+    }));
+
+    const { emitDbUpdated } = mountFloatingApp();
+    await flushEffects();
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+    expect(document.body).toHaveAttribute('data-color-mode', 'light');
+    expect(document.documentElement.style.colorScheme).toBe('light');
+    expect(document.querySelector('.focus-floating-window__time')).not.toHaveAttribute('aria-live');
+
+    darkMatches = true;
+    await act(async () => {
+      listeners.forEach((cb) => cb());
+    });
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+    expect(document.body).toHaveAttribute('data-color-mode', 'dark');
+    expect(document.documentElement.style.colorScheme).toBe('dark');
+
+    await act(async () => {
+      emitDbUpdated({
+        key: 'settings',
+        value: mergeSettings({
+          interface: {
+            colorModePref: 'light',
+            themeAccent: 'sunset',
+            themeTimeAuto: false,
+          },
+        }),
+      });
+      await Promise.resolve();
+    });
+
+    expect(document.documentElement).toHaveAttribute('data-theme', 'sunset');
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+  });
+
+  it('FOC-20: refreshes schedule color mode across minute boundary using self-aligning timeout', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 6, 18, 59, 58, 200));
+
+    readSettingsSnapshotMock.mockResolvedValue(mergeSettings({
+      interface: {
+        colorModePref: 'schedule',
+        themeAccent: 'emerald',
+        themeTimeAuto: false,
+      },
+    }));
+
+    mountFloatingApp();
+    await flushEffects();
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
+    });
+
+    expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+  });
 });

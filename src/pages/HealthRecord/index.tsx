@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
@@ -8,9 +8,9 @@ import type {
   AIAssistantHealthRecordSourceState,
   AIAssistantLaunchRequest,
 } from '../../types/ai';
+import { useLogicalToday } from '../../hooks/useLogicalToday';
 import {
   formatLogicalDate,
-  isLogicalToday,
   normalizeDayStartHour,
   resolveLogicalDate,
 } from '../../utils/logicalDate';
@@ -68,8 +68,19 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
     () => restoredSection ?? resolveStoredSection(),
   );
   const [dayStartHour, setDayStartHour] = useState<number>(0);
+  const hookTodayText = useLogicalToday(dayStartHour);
+  const todayText = useMemo(
+    () => formatLogicalDate(undefined, dayStartHour),
+    [dayStartHour, hookTodayText],
+  );
   const [selectedDate, setSelectedDate] = useState(() => resolveInitialSelectedDate(restoreState, 0));
   const hasCustomDateRef = useRef(Boolean(restoreState?.selectedDate));
+
+  useEffect(() => {
+    if (!hasCustomDateRef.current) {
+      setSelectedDate((prev) => (prev.format('YYYY-MM-DD') === todayText ? prev : dayjs(todayText)));
+    }
+  }, [todayText]);
 
   const syncDayStartHour = useCallback((nextRawHour?: number) => {
     const nextHour = normalizeDayStartHour(nextRawHour);
@@ -140,8 +151,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   }, [dayStartHour]);
 
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
-  const todayText = formatLogicalDate(undefined, dayStartHour);
-  const isToday = isLogicalToday(selectedDateText, dayStartHour);
+  const isToday = selectedDateText === todayText;
 
   useEffect(() => {
     onAIContextStateChange?.({

@@ -348,4 +348,45 @@ describe('recurringTasks', () => {
     expect(resolveRecurringOccurrenceTask(snapshot, 'series-skip', '2026-05-12')).toBeUndefined();
     expect(resolveRecurringOccurrenceTask(snapshot, 'series-skip', '2026-05-13')?.id).toBe('series-skip:2026-05-13');
   });
+
+  it('aligns biweekly tasks by calendar week startOfWeek, normalizes byDay 7->0, and clamps month/year end (D-04)', () => {
+    const biweekly = createTask({
+      id: 'biweekly',
+      dateMode: 'recurring',
+      startDate: '2026-05-06', // Wednesday
+      recurringRule: { frequency: 'weekly', interval: 2, byDay: [1, 3, 5] },
+    });
+    expect(matchesRecurringTaskOnDate(biweekly, '2026-05-11', { startOfWeek: 1 })).toBe(false);
+    expect(matchesRecurringTaskOnDate(biweekly, '2026-05-18', { startOfWeek: 1 })).toBe(true);
+    expect(matchesRecurringTaskOnDate(biweekly, '2026-05-20', { startOfWeek: 1 })).toBe(true);
+
+    const sundayTask = createTask({
+      id: 'sunday-7',
+      dateMode: 'recurring',
+      startDate: '2026-05-03', // Sunday
+      recurringRule: { frequency: 'weekly', interval: 2, byDay: [7] },
+    });
+    expect(matchesRecurringTaskOnDate(sundayTask, '2026-05-10', { startOfWeek: 0 })).toBe(false);
+    expect(matchesRecurringTaskOnDate(sundayTask, '2026-05-17', { startOfWeek: 0 })).toBe(true);
+
+    const monthly31 = createTask({
+      id: 'monthly-31',
+      dateMode: 'recurring',
+      startDate: '2026-01-31',
+      recurringRule: { frequency: 'monthly', interval: 1 },
+    });
+    expect(matchesRecurringTaskOnDate(monthly31, '2026-02-28')).toBe(true);
+    expect(matchesRecurringTaskOnDate(monthly31, '2026-04-30')).toBe(true);
+    expect(matchesRecurringTaskOnDate(monthly31, '2026-03-31')).toBe(true);
+
+    const yearlyLeap = createTask({
+      id: 'yearly-leap',
+      dateMode: 'recurring',
+      startDate: '2024-02-29',
+      recurringRule: { frequency: 'yearly', interval: 1 },
+    });
+    expect(matchesRecurringTaskOnDate(yearlyLeap, '2025-02-28')).toBe(true);
+    expect(matchesRecurringTaskOnDate(yearlyLeap, '2028-02-29')).toBe(true);
+    expect(matchesRecurringTaskOnDate(yearlyLeap, '2028-02-28')).toBe(false);
+  });
 });

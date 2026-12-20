@@ -498,4 +498,99 @@ describe('NotesPage UI', () => {
     unmount();
     fireEvent(window, new MouseEvent('mousemove', { clientX: 400, buttons: 1 }));
   });
+
+  it('persists fontFamily, fontSize, and showTags preferences to localStorage', async () => {
+    hookState.activeFile = 'C:\\notes\\active.md';
+    hookState.fileTree = [{ key: 'C:\\notes\\active.md', title: 'active.md', isLeaf: true, type: 'file' }];
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText(/衬线字体/));
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText(/大号字/));
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示标签'));
+
+    await waitFor(() => {
+      expect(localStorage.getItem('notesWorkspaceFontFamily')).toBe('serif');
+      expect(localStorage.getItem('notesWorkspaceFontSize')).toBe('lg');
+      expect(localStorage.getItem('notesShowTags')).toBe('true');
+    });
+  });
+
+  it('gates NotesOutlineRail when activeFile is null and clears search on rootPath switch', async () => {
+    localStorage.setItem('notesOutlineOpen', 'true');
+    hookState.activeFile = null;
+    hookState.rootPath = 'C:\\notes-a';
+    const { rerender } = render(<NotesPage />);
+
+    expect(screen.queryByTestId('notes-outline-rail')).not.toBeInTheDocument();
+
+    const searchInput = openSearchBox();
+    fireEvent.change(searchInput, { target: { value: '重点' } });
+    expect(searchInput).toHaveValue('重点');
+
+    hookState.rootPath = 'C:\\notes-b';
+    rerender(<NotesPage />);
+
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText('搜索笔记标题或正文…')).not.toBeInTheDocument();
+    });
+    expect(openSearchBox()).toHaveValue('');
+  });
+
+  it('trims ## prefix, prevents duplicate tags, and guards Enter during IME composition', async () => {
+    const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
+    hookState.activeFile = 'C:\\notes\\active.md';
+    hookState.fileTree = [{ key: 'C:\\notes\\active.md', title: 'active.md', isLeaf: true, type: 'file' }];
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示标签'));
+
+    const tagInput = await screen.findByRole('textbox', { name: '添加标签' });
+    fireEvent.change(tagInput, { target: { value: '##工作' } });
+    fireEvent.keyDown(tagInput, { key: 'Enter', keyCode: 229 });
+    expect(writeMetaMock).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledWith({
+        version: 1,
+        docs: { 'active.md': { tags: ['工作'] } },
+      });
+    });
+
+    fireEvent.change(tagInput, { target: { value: '工作' } });
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+    expect(infoSpy).toHaveBeenCalledWith('标签「工作」已存在');
+  });
+
+  it('guards inline folder Enter during IME composition and submits create note modal on Enter', async () => {
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建文件夹' }));
+    const folderInput = screen.getByRole('textbox', { name: '新文件夹名称' }) as HTMLInputElement;
+    expect(folderInput).toBeTruthy();
+
+    fireEvent.change(folderInput, { target: { value: '新目录' } });
+    fireEvent.keyDown(folderInput, { key: 'Enter', keyCode: 229 });
+    expect(hookState.createFile).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(folderInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(hookState.createFile).toHaveBeenCalledWith('C:\\notes\\新目录', 'directory');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '新建笔记' }));
+    const nameInput = await screen.findByPlaceholderText('输入笔记名称（自动补全 .md）');
+    fireEvent.change(nameInput, { target: { value: '回车新建' } });
+    fireEvent.keyDown(nameInput, { key: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect(hookState.createFile).toHaveBeenCalledWith('C:\\notes\\回车新建.md', 'file');
+    });
+  });
 });

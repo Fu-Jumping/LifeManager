@@ -1,0 +1,234 @@
+import type { FocusLog } from '../types';
+
+export const EXTERNAL_CLIENT_IDS = [
+  'antigravity',
+  'codex',
+  'claude',
+  'workbuddy',
+  'zcode',
+] as const;
+
+export type ExternalClientId = (typeof EXTERNAL_CLIENT_IDS)[number];
+
+export type BridgeScope = 'read' | 'write_r1' | 'write_r2_trusted_snapshot';
+
+export type ExternalBridgeMode = 'gui' | 'headless';
+
+export type ExternalAgentLeaseMode =
+  | 'idle'
+  | 'active_write_lease'
+  | 'deferred_focus_active'
+  | 'rolling_back';
+
+export type ExternalRiskLevel = 'R0' | 'R1' | 'R2' | 'R3';
+
+export type McpToolDomainGroup =
+  | 'all'
+  | 'core'
+  | 'notes'
+  | 'wellness'
+  | 'focus'
+  | 'memory'
+  | 'system';
+
+export interface ExternalClientMeta {
+  id: ExternalClientId;
+  displayName: string;
+  shortName: string;
+  configFormat: 'json' | 'toml';
+  fileName: string;
+  targetPathHint: string;
+}
+
+export const EXTERNAL_CLIENT_META: Record<ExternalClientId, ExternalClientMeta> = {
+  antigravity: {
+    id: 'antigravity',
+    displayName: 'Google Antigravity',
+    shortName: 'Antigravity',
+    configFormat: 'json',
+    fileName: 'mcp_config.json',
+    targetPathHint: '~/.gemini/config/mcp_config.json',
+  },
+  codex: {
+    id: 'codex',
+    displayName: 'OpenAI Codex',
+    shortName: 'Codex',
+    configFormat: 'toml',
+    fileName: 'config.toml',
+    targetPathHint: '~/.codex/config.toml',
+  },
+  claude: {
+    id: 'claude',
+    displayName: 'Claude (Desktop / Code / Cowork)',
+    shortName: 'Claude',
+    configFormat: 'json',
+    fileName: 'claude_desktop_config.json',
+    targetPathHint: '%APPDATA%/Claude/claude_desktop_config.json 或项目 .mcp.json',
+  },
+  workbuddy: {
+    id: 'workbuddy',
+    displayName: '腾讯 WorkBuddy',
+    shortName: 'WorkBuddy',
+    configFormat: 'json',
+    fileName: 'mcp.json',
+    targetPathHint: '~/.workbuddy/mcp.json',
+  },
+  zcode: {
+    id: 'zcode',
+    displayName: '智谱 Z Code',
+    shortName: 'Z Code',
+    configFormat: 'json',
+    fileName: 'config.json',
+    targetPathHint: '~/.zcode/cli/config.json',
+  },
+};
+
+export interface FocusDeferralItem {
+  id: string;
+  enqueuedAt: string;
+  focusLog: Omit<FocusLog, 'id'>;
+  summary?: string;
+}
+
+export interface ExternalAgentLeaseState {
+  mode: ExternalAgentLeaseMode;
+  leaseId: string | null;
+  batchId: string | null;
+  clientId: ExternalClientId | string | null;
+  clientDisplayName?: string | null;
+  currentActionSummary?: string | null;
+  startedAt?: string | null;
+  lastHeartbeatAt?: string | null;
+  expiresAt?: string | null;
+  readCountActive: number;
+  deferredFocusCount: number;
+  deferredFocusItems?: FocusDeferralItem[];
+  dirtySourceIds?: string[];
+  lastError?: string | null;
+}
+
+export interface BridgeDiscoveryRecord {
+  pid: number;
+  port: number;
+  host: string;
+  mode: ExternalBridgeMode;
+  token: string;
+  protocolVersion: string;
+  startedAt: string;
+  userDataDir?: string;
+}
+
+export interface BridgeClientPolicy {
+  clientId: ExternalClientId;
+  enabled: boolean;
+  scope: BridgeScope;
+  allowedGroups?: McpToolDomainGroup[];
+  tokenId?: string;
+  updatedAt: string;
+}
+
+export interface BatchMutationEntry {
+  seq: number;
+  toolName: string;
+  riskLevel: ExternalRiskLevel;
+  summary: string;
+  undoToken?: string;
+  mutatedCollections?: string[];
+  affectedPaths?: string[];
+  executedAt: string;
+}
+
+export interface BatchUndoRecord {
+  batchId: string;
+  clientId: ExternalClientId | string;
+  scope: BridgeScope;
+  status: 'open' | 'committed' | 'undone' | 'rolled_back';
+  startedAt: string;
+  committedAt?: string | null;
+  undoneAt?: string | null;
+  summary: string;
+  snapshotDir?: string | null;
+  hasFullSnapshot: boolean;
+  entries: BatchMutationEntry[];
+  affectedCollections: string[];
+  affectedPaths: string[];
+  undoAvailable: boolean;
+}
+
+export interface ExternalAuditEntry {
+  id: string;
+  timestamp: string;
+  clientId: ExternalClientId | string;
+  toolName: string;
+  riskLevel: ExternalRiskLevel;
+  scope: BridgeScope;
+  batchId?: string | null;
+  outcome: 'ok' | 'blocked' | 'failed' | 'dry_run';
+  summary: string;
+  durationMs: number;
+  errorCode?: string;
+}
+
+export interface ExternalBridgeStatusSnapshot {
+  running: boolean;
+  mode: ExternalBridgeMode;
+  host: string;
+  port: number | null;
+  protocolVersion: string;
+  startedAt: string | null;
+  idleTimeoutMs: number;
+  leaseState: ExternalAgentLeaseState;
+  clientPolicies: Record<ExternalClientId, BridgeClientPolicy>;
+  recentBatches: BatchUndoRecord[];
+  recentAuditEntries?: ExternalAuditEntry[];
+}
+
+export interface GeneratedClientConfigSnippet {
+  clientId: ExternalClientId;
+  displayName: string;
+  scope: BridgeScope;
+  group: McpToolDomainGroup;
+  format: 'json' | 'toml';
+  fileName: string;
+  targetPathHint: string;
+  content: string;
+  commandPreview?: string;
+  notes?: string[];
+}
+
+export interface DryRunFieldDiff {
+  target: string;
+  collection?: string;
+  entityId?: string;
+  path?: string;
+  field?: string;
+  changeType: 'added' | 'modified' | 'removed';
+  before: unknown;
+  after: unknown;
+}
+
+export interface DryRunDiffSummary {
+  dryRun: true;
+  toolName: string;
+  riskLevel: ExternalRiskLevel;
+  willRequireLease: boolean;
+  affectedCollections: string[];
+  affectedPaths: string[];
+  summary: string;
+  diffs: DryRunFieldDiff[];
+}
+
+export interface DirtyRendererStateReport {
+  dirtySourceIds: string[];
+  isDirty: boolean;
+  updatedAt: string;
+}
+
+export interface ExternalWriteReceipt {
+  batchId: string;
+  clientId: ExternalClientId | string | null;
+  clientDisplayName?: string | null;
+  actionSummary?: string | null;
+  mutatedCount: number;
+  completedAt: string;
+}

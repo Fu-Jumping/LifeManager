@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PaperPage } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import type { ProjectCompanionSectionKey } from './components/ProjectCompanionSections';
@@ -46,29 +46,53 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const [leftOpen, setLeftOpen] = useState<boolean>(() => !getInitialNarrow());
   const [railNode, setRailNode] = useState<HTMLElement | null>(null);
   const [toastText, setToastText] = useState('');
+  const [toastVisible, setToastVisible] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const lastNarrowRef = useRef<boolean>(isNarrow);
-  const toastTimerRef = useRef<number | null>(null);
+  const toastHideTimerRef = useRef<number | null>(null);
+  const toastClearTimerRef = useRef<number | null>(null);
+  const sectionScrollTopRef = useRef<Record<ProjectCompanionSectionKey, number>>({
+    progress: 0,
+    habits: 0,
+    countdowns: 0,
+  });
 
   const showPcToast = useCallback((message: string) => {
     setToastText(message);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    // 原型 showPcToast：is-show 2.2s 后移除（原型行 33317-33325）。
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastText('');
-      toastTimerRef.current = null;
+    setToastVisible(true);
+    if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
+    if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
+    // 2.2s 后先淡出，再清空文案，避免淡出动画中途文字突然消失。
+    toastHideTimerRef.current = window.setTimeout(() => {
+      setToastVisible(false);
+      toastHideTimerRef.current = null;
     }, 2200);
+    toastClearTimerRef.current = window.setTimeout(() => {
+      setToastText('');
+      toastClearTimerRef.current = null;
+    }, 2400);
   }, []);
 
   useEffect(() => () => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
+    if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
   }, []);
 
   const handleSectionChange = (nextSection: ProjectCompanionSectionKey) => {
     if (nextSection === activeSection) return;
+    if (stageRef.current) {
+      sectionScrollTopRef.current[activeSection] = stageRef.current.scrollTop;
+    }
     setTransitionDirection(sectionIndex(nextSection) > sectionIndex(activeSection) ? 'from-right' : 'from-left');
     setActiveSection(nextSection);
   };
+
+  useLayoutEffect(() => {
+    if (stageRef.current) {
+      stageRef.current.scrollTop = sectionScrollTopRef.current[activeSection] ?? 0;
+    }
+  }, [activeSection]);
 
   const handleToggleLeft = useCallback(() => {
     setLeftOpen((open) => !open);
@@ -78,8 +102,8 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     window.dispatchEvent(new CustomEvent(PROJECT_COMPANION_CREATE_EVENT, { detail: { section: activeSection } }));
   }, [activeSection]);
 
-  // 监听 .pc-shell 容器宽度，使遮罩显隐与 CSS @container pc-stage (inline-size < 980px) 同步。
-  useEffect(() => {
+  // 监听 .pc-shell 容器宽度，首帧布局前即完成窄屏判定，使遮罩显隐与 CSS @container pc-stage (inline-size < 980px) 同步。
+  useLayoutEffect(() => {
     const node = shellRef.current;
     const applyWidth = (width: number) => {
       const nowNarrow = width < NARROW_CONTAINER_BREAKPOINT;
@@ -120,14 +144,26 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const narrow = leftOpen && isNarrow;
+
+  // 窄屏浮层抽屉支持 Escape 收起。
+  useEffect(() => {
+    if (!narrow) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLeftOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [narrow]);
+
   const attachRail = useCallback((node: HTMLElement | null) => {
     setRailNode(node);
   }, []);
 
   const railScrollbar = useTransientScrollbar();
   const stageScrollbar = useTransientScrollbar();
-
-  const narrow = leftOpen && isNarrow;
 
   return (
     <ProjectCompanionToastContext.Provider value={showPcToast}>
@@ -162,6 +198,13 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
               data-testid="project-companion-left-rail"
               hidden={!leftOpen}
               onScroll={railScrollbar.handleScroll}
+              onClick={(event) => {
+                if (!narrow) return;
+                const target = event.target as HTMLElement;
+                if (target.closest('.pc-rail__item, .pc-feed-row')) {
+                  setLeftOpen(false);
+                }
+              }}
               ref={attachRail}
             />
             <div
@@ -169,6 +212,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
               id="pc-center-stage"
               data-testid="project-companion-center-stage"
               onScroll={stageScrollbar.handleScroll}
+              ref={stageRef}
             >
               <div className="pc-stage__inner" id="pc-stage-inner" data-testid="project-companion-stage-inner">
                 <div
@@ -196,7 +240,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
                     role="tabpanel"
                     aria-label="习惯打卡"
                   >
-                    <HabitTracker embedded railNode={railNode} railVisible={activeSection === 'habits'} />
+                    <HabitTracker embedded active={activeSection === 'habits'} railNode={railNode} railVisible={activeSection === 'habits'} />
                   </section>
                   <section
                     id="project-companion-panel-countdowns"
@@ -216,7 +260,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           </div>
 
           <div
-            className={`pc-toast${toastText ? ' is-show' : ''}`}
+            className={`pc-toast${toastVisible ? ' is-show' : ''}`}
             id="pc-toast"
             role="status"
             aria-live="polite"

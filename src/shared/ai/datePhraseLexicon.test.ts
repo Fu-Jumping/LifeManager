@@ -157,3 +157,18 @@ describe('明早/今早/今儿/明儿 日期词（2026-11-17 口语化探索轮�
     expect(resolveRelativeOffsetDate('明儿有啥安排', ANCHOR)).toBe('2026-10-13');
   });
 });
+
+describe('AI-07/AI-20 补齐与修复回归', () => {
+  it('优先匹配四位年、支持星期/礼拜前缀、排除量词后的数字范围、周日不跳下周末', () => {
+    expect(resolveFirstDatePhrase('2027年8月10日返校', ANCHOR)).toBe('2027-08-10');
+    expect(resolveFirstDatePhrase('下星期三交材料', ANCHOR)).toBe('2026-10-21');
+    expect(resolveFirstDatePhrase('下礼拜五开会', ANCHOR)).toBe('2026-10-23');
+    expect(resolveFirstDatePhrase('明天完成1-2章作业', ANCHOR)).toBe('2026-10-13');
+    expect(resolveFirstDatePhrase('本周末大扫除', '2026-10-18')).toBe('2026-10-18');
+    expect(resolveFirstDatePhrase('2月29日提醒', '2027-12-01')).toBe('2028-02-29');
+    expect(resolveFirstDatePhrase('29号缴费', '2026-01-31')).toBe('2026-03-29');
+    expect(resolveFirstDatePhrase('昨夜记录', ANCHOR)).toBe('2026-10-11');
+    expect(resolveFirstDatePhrase('今日待办', ANCHOR)).toBe(ANCHOR);
+    expect(resolveFirstDatePhrase('明日复盘', ANCHOR)).toBe('2026-10-13');
+  });
+});

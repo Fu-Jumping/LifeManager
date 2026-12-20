@@ -10,7 +10,7 @@ import {
   softDeleteDietFavorite,
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { isLogicalToday } from '../../../utils/logicalDate';
+import { isLogicalToday, toLogicalDayMinutes } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import type { HealthToastAction } from '../../HealthRecord/components/HealthToastContext';
 
@@ -20,15 +20,32 @@ import type { HealthToastAction } from '../../HealthRecord/components/HealthToas
 
 /** 从真实饮食记录派生每道常吃最近一次的餐次（DietFavorite 无餐次字段，不加同步字段，
     取同名记录中日期/时间最近一条的 type；无匹配返回 null）。 */
-export const buildLatestMealTypeMap = (favorites: DietFavorite[], dietRecords: DietRecord[]): Map<string, MealType> => {
+export const buildLatestMealTypeMap = (
+  favorites: DietFavorite[],
+  dietRecords: DietRecord[],
+  dayStartHour = 0,
+): Map<string, MealType> => {
   const map = new Map<string, MealType>();
   favorites.forEach((favorite) => {
+    if (favorite.deletedAt) {
+      return;
+    }
     const latest = dietRecords
-      .filter((record) => !record.deletedAt && record.name === favorite.name && !favorite.deletedAt)
-      .sort((left, right) => (
-        right.date.localeCompare(left.date)
-        || right.time.localeCompare(left.time)
-      ))[0];
+      .filter((record) => !record.deletedAt && record.name === favorite.name)
+      .sort((left, right) => {
+        const dateCmp = right.date.localeCompare(left.date);
+        if (dateCmp !== 0) {
+          return dateCmp;
+        }
+        const leftMin = toLogicalDayMinutes(left.time, dayStartHour);
+        const rightMin = toLogicalDayMinutes(right.time, dayStartHour);
+        if (leftMin === rightMin) {
+          return 0;
+        }
+        if (!Number.isFinite(leftMin)) return 1;
+        if (!Number.isFinite(rightMin)) return -1;
+        return rightMin - leftMin;
+      })[0];
     if (latest) {
       map.set(favorite.name, latest.type);
     }
@@ -79,6 +96,10 @@ export const useDietFavorites = ({
   const [latestMealTypes, setLatestMealTypes] = useState<Map<string, MealType>>(new Map());
   const [dayStartHour, setDayStartHour] = useState(0);
   const fetchSeqRef = useRef(0);
+  const addingRef = useRef(false);
+  const renamingRef = useRef(false);
+  const removingIdsRef = useRef<Set<string>>(new Set());
+  const quickLoggingIdsRef = useRef<Set<string>>(new Set());
 
   const fetchFavorites = useCallback(async () => {
     const requestId = ++fetchSeqRef.current;
@@ -87,13 +108,15 @@ export const useDietFavorites = ({
       if (fetchSeqRef.current !== requestId) {
         return;
       }
+      const nextDayStartHour = db.settings?.schedule?.dayStartHour ?? 0;
       const activeFavorites = (db.dietFavorites ?? []).filter(isActiveSyncEntity);
       setFavorites(sortDietFavorites(activeFavorites));
       setLatestMealTypes(buildLatestMealTypeMap(
         activeFavorites,
         (db.dietRecords ?? []).filter(isActiveSyncEntity),
+        nextDayStartHour,
       ));
-      setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
+      setDayStartHour(nextDayStartHour);
     } catch (error) {
       if (fetchSeqRef.current === requestId) {
         console.error('Failed to fetch diet favorites:', error);
@@ -137,11 +160,15 @@ export const useDietFavorites = ({
 
   /** 新增常吃（重名拦截照原型 JS 32537-32548）。 */
   const addFavorite = useCallback(async (rawName: string, feeling?: DietFavorite['feeling']) => {
+    if (addingRef.current) {
+      return false;
+    }
     const trimmed = rawName.trim();
     if (!trimmed) {
       message.warning('请输入常吃名称');
       return false;
     }
+    addingRef.current = true;
     try {
       const db = await getDB();
       const existing = (db.dietFavorites ?? []).find(
@@ -170,6 +197,8 @@ export const useDietFavorites = ({
       console.error('Failed to add diet favorite:', error);
       message.error('保存常吃失败');
       return false;
+    } finally {
+      addingRef.current = false;
     }
   }, [fetchFavorites, message, showToast]);
 
@@ -180,6 +209,9 @@ export const useDietFavorites = ({
   }, []);
 
   const commitRename = useCallback(async (favorite: DietFavorite) => {
+    if (renamingRef.current) {
+      return;
+    }
     const nextName = renameValue.trim();
     if (!nextName) {
       message.warning('请输入常吃名称');
@@ -190,8 +222,9 @@ export const useDietFavorites = ({
       setRenameValue('');
       return;
     }
+    renamingRef.current = true;
+    setRenaming(true);
     try {
-      setRenaming(true);
       const db = await getDB();
       const hasDuplicateInState = favorites.some(
         (item) => item.id !== favorite.id && !item.deletedAt && item.name === nextName,
@@ -212,6 +245,7 @@ export const useDietFavorites = ({
       console.error('Failed to rename diet favorite:', error);
       message.error('重命名失败');
     } finally {
+      renamingRef.current = false;
       setRenaming(false);
     }
   }, [favorites, message, renameValue, showToast]);
@@ -223,6 +257,10 @@ export const useDietFavorites = ({
 
   /** 软删除（确认弹窗在视图层触发后调用）。 */
   const removeFavorite = useCallback(async (favorite: DietFavorite) => {
+    if (removingIdsRef.current.has(favorite.id)) {
+      return;
+    }
+    removingIdsRef.current.add(favorite.id);
     try {
       const result = await softDeleteDietFavorite(favorite.id);
       if (result.changed) {
@@ -231,11 +269,17 @@ export const useDietFavorites = ({
     } catch (error) {
       console.error('Failed to delete diet favorite:', error);
       message.error('删除常吃失败');
+    } finally {
+      removingIdsRef.current.delete(favorite.id);
     }
   }, [message, showToast]);
 
   /** 快记：餐次优先取该常吃最近一次真实记录的餐次，回退按当前时刻推断（原型按 fav.type）。 */
   const quickLogFavorite = useCallback(async (favorite: DietFavorite) => {
+    if (quickLoggingIdsRef.current.has(favorite.id)) {
+      return;
+    }
+    quickLoggingIdsRef.current.add(favorite.id);
     const isToday = isLogicalToday(quickLogDate, dayStartHour);
     const mealType = latestMealTypes.get(favorite.name)
       ?? (isToday ? inferMealTypeByHour(dayjs().hour()) : 'lunch' as MealType);
@@ -262,6 +306,8 @@ export const useDietFavorites = ({
     } catch (error) {
       console.error('Failed to quick log diet favorite:', error);
       message.error('记入失败');
+    } finally {
+      quickLoggingIdsRef.current.delete(favorite.id);
     }
   }, [dayStartHour, latestMealTypes, message, quickLogDate, showToast]);
 
@@ -281,6 +327,7 @@ export const useDietFavorites = ({
     quickLogFavorite,
     isDuplicateName,
     latestMealTypes,
+    dayStartHour,
   }), [
     favorites,
     favoriteCount,
@@ -296,6 +343,7 @@ export const useDietFavorites = ({
     quickLogFavorite,
     isDuplicateName,
     latestMealTypes,
+    dayStartHour,
   ]);
 };
 

@@ -1,6 +1,19 @@
 import type { DailyJournal } from '../types';
 import type { JournalLibraryAPI, JournalUpsertPayload } from '../global';
 import { isDevRuntime } from './devEnv';
+import {
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+} from './externalAgentLeaseState';
+import { showGlobalToast } from './globalToast';
+
+export const JOURNAL_LIBRARY_CHANGED_EVENT = 'lifemanager:journal-library-changed';
+
+export const dispatchJournalLibraryChanged = (): void => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(JOURNAL_LIBRARY_CHANGED_EVENT));
+  }
+};
 
 const FIGMA_JOURNALS_ROOT = 'G:/LifeManager/FigmaJournalsPreview';
 const FIGMA_JOURNALS_SAMPLE_PATH = `${FIGMA_JOURNALS_ROOT}/2026/2026-05-10.md`;
@@ -36,9 +49,64 @@ const shouldWarnMissingJournalLibraryAPI = () => {
   return !/jsdom/i.test(navigator.userAgent);
 };
 
+const getBlockedJournalWriteResult = (): {
+  success: false;
+  error: string;
+  code: string;
+} | null => {
+  if (!isExternalAgentWriteBlocked()) {
+    return null;
+  }
+
+  const blockedMessage = getExternalAgentWriteBlockedMessage();
+  showGlobalToast({
+    type: 'warning',
+    content: blockedMessage,
+    duration: 2.5,
+    key: 'external-agent-write-blocked',
+  });
+  return {
+    success: false,
+    error: blockedMessage,
+    code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+  };
+};
+
+const withSpectatorJournalGuard = (api: JournalLibraryAPI): JournalLibraryAPI => ({
+  ...api,
+  writeFile: async (path: string, content: string) => {
+    const blocked = getBlockedJournalWriteResult();
+    if (blocked) return blocked;
+    return api.writeFile(path, content);
+  },
+  upsertEntry: async (payload: JournalUpsertPayload) => {
+    const blocked = getBlockedJournalWriteResult();
+    if (blocked) return blocked;
+    return api.upsertEntry(payload);
+  },
+  updateMeta: async (payload: { date: string; mood?: string; starred?: boolean }) => {
+    const blocked = getBlockedJournalWriteResult();
+    if (blocked) return blocked;
+    return api.updateMeta(payload);
+  },
+  onChanged: (callback: () => void) => {
+    const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;
+    const handleEvent = () => callback();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(JOURNAL_LIBRARY_CHANGED_EVENT, handleEvent);
+    }
+    return () => {
+      disposeNative?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(JOURNAL_LIBRARY_CHANGED_EVENT, handleEvent);
+      }
+    };
+  },
+});
+
 export const getJournalLibraryAPI = (): JournalLibraryAPI => {
   if (isFigmaJournalsPreview()) {
-    return {
+    return withSpectatorJournalGuard({
       readDir: async () => ({
         success: true,
         rootPath: FIGMA_JOURNALS_ROOT,
@@ -88,18 +156,18 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
       },
       getMeta: async () => ({ success: true, meta: {} }),
       updateMeta: async () => ({ success: false }),
-    };
+    });
   }
 
   if (window.journalLibraryAPI) {
-    return window.journalLibraryAPI;
+    return withSpectatorJournalGuard(window.journalLibraryAPI);
   }
 
   if (shouldWarnMissingJournalLibraryAPI()) {
     console.warn('Journal Library API not found, using mock');
   }
 
-  return {
+  return withSpectatorJournalGuard({
     readDir: async () => ({ success: true, data: [] }),
     readFile: async () => ({ success: true, content: '' }),
     writeFile: async () => ({ success: true }),
@@ -119,5 +187,13 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
     },
     getMeta: async () => ({ success: true, meta: {} }),
     updateMeta: async () => ({ success: false }),
-  };
+  });
+};
+
+/**
+ * 订阅日记库文件镜像变更事件（同时桥接主进程 journal-library:changed 与本地刷新广播）。
+ */
+export const subscribeJournalLibraryChanged = (callback: () => void): (() => void) => {
+  const api = getJournalLibraryAPI();
+  return api.onChanged ? api.onChanged(callback) : () => undefined;
 };

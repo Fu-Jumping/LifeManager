@@ -1,10 +1,12 @@
 import dayjs from 'dayjs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DBData, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
 import {
+  accumulateFocusMinutesByHour,
   buildBedTimeDistribution,
   buildDayBuckets,
+  buildFocusHourDistribution,
   buildFocusHourSlotDistribution,
   buildFocusTagDistribution,
   buildHabitRangeStats,
@@ -18,7 +20,13 @@ import {
   buildTakeoutRate,
   buildWaterGoalStats,
 } from './statisticsMetrics';
-import { enumerateDatesInRange, isCustomRangeDateDisabled, resolveRangeDaysCount } from './statisticsRange';
+import {
+  enumerateDatesInRange,
+  isCustomRangeDateDisabled,
+  resolveInitialStatisticsRange,
+  resolveRangeDaysCount,
+  resolveStatisticsRangeForType,
+} from './statisticsRange';
 
 const today = dayjs('2026-06-21');
 
@@ -110,13 +118,26 @@ describe('buildStatBuckets（区间桶）', () => {
     expect(late[7]).toMatchObject({ hourFrom: 22, hourTo: 24 });
   });
 
-  it('splits short custom ranges by day and long ones by week', () => {
-    const byDay = buildStatBuckets('custom', [dayjs('2026-06-01'), dayjs('2026-06-05')]);
-    expect(byDay).toHaveLength(5);
+  it('splits custom ranges into daily (<=14d), weekly (15-90d), and monthly (>90d) buckets', () => {
+    const fourteenDays = buildStatBuckets('custom', [dayjs('2026-06-01'), dayjs('2026-06-14')]);
+    expect(fourteenDays).toHaveLength(14);
+    expect(fourteenDays[0]).toMatchObject({ label: '06.01', dates: ['2026-06-01'] });
 
-    const byWeek = buildStatBuckets('custom', [dayjs('2026-05-01'), dayjs('2026-06-30')]);
-    expect(byWeek.length).toBeGreaterThan(4);
-    expect(byWeek[0].label).toContain('周');
+    const fifteenDays = buildStatBuckets('custom', [dayjs('2026-06-01'), dayjs('2026-06-15')]);
+    expect(fifteenDays).toHaveLength(3);
+    expect(fifteenDays[0].label).toBe('第 1 周');
+
+    const ninetyDays = buildStatBuckets('custom', [dayjs('2026-04-01'), dayjs('2026-06-29')]);
+    expect(ninetyDays).toHaveLength(13);
+    expect(ninetyDays[0].label).toBe('第 1 周');
+
+    const ninetyOneDaysSameYear = buildStatBuckets('custom', [dayjs('2026-01-15'), dayjs('2026-04-15')]);
+    expect(ninetyOneDaysSameYear.map((bucket) => bucket.label)).toEqual(['1月', '2月', '3月', '4月']);
+    expect(ninetyOneDaysSameYear[0].dates?.[0]).toBe('2026-01-15');
+    expect(ninetyOneDaysSameYear[3].dates?.at(-1)).toBe('2026-04-15');
+
+    const crossYear = buildDayBuckets('custom', [dayjs('2025-11-10'), dayjs('2026-02-20')]);
+    expect(crossYear.map((bucket) => bucket.label)).toEqual(['25.11', '25.12', '26.01', '26.02']);
   });
 });
 
@@ -314,16 +335,21 @@ describe('专注与习惯派生', () => {
 });
 
 describe('buildFocusHourSlotDistribution（独立核对修复：固定时段桶不随区间粒度失效）', () => {
-  const slotLog = (date: string, startTime: string, duration: number): FocusLog => ({
-    id: `slot-${date}-${startTime}`,
-    date,
-    startTime,
-    endTime: '23:59',
-    duration,
-    tag: '学习',
-    createdAt: '',
-    updatedAt: '',
-  });
+  const slotLog = (date: string, startTime: string, duration: number): FocusLog => {
+    const [hh, mm] = startTime.split(':').map(Number);
+    const endTotal = hh * 60 + mm + duration;
+    const endTime = `${String(Math.floor(endTotal / 60) % 24).padStart(2, '0')}:${String(endTotal % 60).padStart(2, '0')}`;
+    return {
+      id: `slot-${date}-${startTime}`,
+      date,
+      startTime,
+      endTime,
+      duration,
+      tag: '学习',
+      createdAt: '',
+      updatedAt: '',
+    };
+  };
 
   it('aggregates slot minutes from start hours across six fixed buckets', () => {
     const slots = buildFocusHourSlotDistribution([
@@ -606,5 +632,295 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     });
     expect(model.recentProgressRecords[0].deltaText).toBe('-5 次');
     expect(model.recentProgressRecords[1].deltaText).toBe('+3 次');
+  });
+
+  it('rounds dietCostTotal cleanly and includes unique habit IDs in habitMatrix', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        habits: [
+          { id: 'h-1', title: '早起', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '' },
+          { id: 'h-2', title: '早起', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '' },
+        ],
+        dietRecords: [
+          { id: 'd1', date: '2026-06-18', time: '12:00', type: 'lunch', name: '餐1', cost: 12.1, tags: [], createdAt: '', updatedAt: '' },
+          { id: 'd2', date: '2026-06-18', time: '18:00', type: 'dinner', name: '餐2', cost: 0.2, tags: [], createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today,
+    });
+
+    expect(model.dietCostTotal).toBe(12.3);
+    expect(model.habitMatrix.map((row) => row.id)).toEqual(['h-1', 'h-2']);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('STAT-02: resolves initial, week, month and year ranges from logical day under dayStartHour', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 0, 1, 2, 0, 0));
+
+    const initial = resolveInitialStatisticsRange(1, 4);
+    expect(initial[0].format('YYYY-MM-DD')).toBe('2025-12-29');
+    expect(initial[1].format('YYYY-MM-DD')).toBe('2026-01-04');
+
+    const monthRange = resolveStatisticsRangeForType({
+      rangeType: 'month',
+      startOfWeek: 1,
+      dayStartHour: 4,
+      currentRange: initial,
+    });
+    expect(monthRange[0].format('YYYY-MM-DD')).toBe('2025-12-01');
+    expect(monthRange[1].format('YYYY-MM-DD')).toBe('2025-12-31');
+
+    const yearRange = resolveStatisticsRangeForType({
+      rangeType: 'year',
+      startOfWeek: 1,
+      dayStartHour: 4,
+      currentRange: initial,
+    });
+    expect(yearRange[0].format('YYYY-MM-DD')).toBe('2025-01-01');
+    expect(yearRange[1].format('YYYY-MM-DD')).toBe('2025-12-31');
+  });
+
+  it('STAT-03: distributes cross-hour, cross-midnight and paused focus logs proportionally and ignores invalid startTime', () => {
+    const byHour = accumulateFocusMinutesByHour([
+      { id: 'f1', date: '2026-06-15', startTime: '09:50', endTime: '11:50', duration: 120, tag: '', createdAt: '', updatedAt: '' },
+      { id: 'f2', date: '2026-06-15', startTime: '23:30', endTime: '02:30', duration: 180, tag: '', createdAt: '', updatedAt: '' },
+      { id: 'f3', date: '2026-06-15', startTime: 'bad', endTime: '10:00', duration: 30, tag: '', createdAt: '', updatedAt: '' },
+    ]);
+    expect(byHour.get(9)).toBe(10);
+    expect(byHour.get(10)).toBe(60);
+    expect(byHour.get(11)).toBe(50);
+    expect(byHour.get(23)).toBe(30);
+    expect(byHour.get(0)).toBe(60);
+    expect(byHour.get(1)).toBe(60);
+    expect(byHour.get(2)).toBe(30);
+
+    const paused = buildFocusHourDistribution([
+      { id: 'fp', date: '2026-06-15', startTime: '09:00', endTime: '11:00', duration: 60, tag: '', createdAt: '', updatedAt: '' },
+    ]);
+    expect(paused).toEqual([
+      { hour: 9, minutes: 30 },
+      { hour: 10, minutes: 30 },
+    ]);
+
+    const todayModel = buildStatisticsViewModel({
+      data: baseDb({
+        focusLogs: [
+          { id: 'fl', date: '2026-06-15', startTime: '21:30', endTime: '23:30', duration: 120, tag: '', createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-15').endOf('day')],
+      rangeLabel: '2026.06.15（今天）',
+      rangeType: 'today',
+      today: dayjs('2026-06-15'),
+    });
+    expect(todayModel.buckets.at(-1)?.label).toBe('22时');
+  });
+
+  it('STAT-06: counts only scheduled habit days and unifies numerator to record.completed', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        habits: [
+          {
+            id: 'h-mwf',
+            title: '力量训练',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'weekly', days: [1, 3, 5] },
+            archived: false,
+            createdAt: '2026-06-01T00:00:00.000Z',
+          },
+          {
+            id: 'h-dur',
+            title: '阅读时长',
+            type: 'time',
+            goal: 60,
+            unit: '分钟',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: '2026-06-01T00:00:00.000Z',
+          },
+        ],
+        habitRecords: [
+          { id: 'r1', habitId: 'h-mwf', date: '2026-06-15', value: 1, completed: true, createdAt: '', updatedAt: '' },
+          { id: 'r2', habitId: 'h-mwf', date: '2026-06-17', value: 1, completed: true, createdAt: '', updatedAt: '' },
+          { id: 'r3', habitId: 'h-mwf', date: '2026-06-19', value: 1, completed: true, createdAt: '', updatedAt: '' },
+          { id: 'r4', habitId: 'h-dur', date: '2026-06-15', value: 30, completed: false, createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    const mwfStat = model.habitStats.perHabit.find((row) => row.habitId === 'h-mwf');
+    expect(mwfStat).toMatchObject({ completedDays: 3, dueDays: 3, longestStreak: 3 });
+    expect(model.habitRanking.find((row) => row.name === '力量训练')?.percent).toBe(100);
+    expect(model.habitRanking.find((row) => row.name === '阅读时长')?.percent).toBe(0);
+    expect(model.habitStats.dueCount).toBe(10);
+  });
+
+  it('STAT-08: uses endDate for range-task overdue checks and classifies occurrenceMeta as recurring tasks', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 't-range',
+            title: '跨周区间任务',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'range',
+            startDate: '2026-06-15',
+            endDate: '2026-06-25',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+          {
+            id: 't-rec',
+            title: '每日晨会',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'recurring',
+            startDate: '2026-06-15',
+            recurringRule: { frequency: 'daily', interval: 1 },
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-18'),
+    });
+
+    expect(model.taskOverdueItems.some((item) => item.title === '跨周区间任务' && item.meta.includes('逾期'))).toBe(false);
+    expect(model.taskTypePie.find((row) => row.name === '重复任务')?.value).toBe(7);
+  });
+
+  it('STAT-11 (D-01): truncates in-progress periods to logical today and handles future custom ranges safely', () => {
+    const firstTenDates = Array.from({ length: 10 }, (_, idx) => dayjs('2026-01-01').add(idx, 'day').format('YYYY-MM-DD'));
+    const yearModel = buildStatisticsViewModel({
+      data: baseDb({
+        focusLogs: firstTenDates.map((date) => ({
+          id: `f-${date}`,
+          date,
+          startTime: '09:00',
+          endTime: '11:00',
+          duration: 120,
+          tag: '深度工作',
+          createdAt: '',
+          updatedAt: '',
+        })),
+        waterRecords: firstTenDates.map((date) => ({
+          id: `w-${date}`,
+          date,
+          amount: 2000,
+          goal: 2000,
+          goalUpdatedAt: '',
+          intakes: [],
+          createdAt: '',
+          updatedAt: '',
+        })),
+        habits: [
+          { id: 'h1', title: '早起', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '2026-01-01T00:00:00.000Z' },
+        ],
+        habitRecords: firstTenDates.map((date) => ({
+          id: `hr-${date}`,
+          habitId: 'h1',
+          date,
+          value: 1,
+          completed: true,
+          createdAt: '',
+          updatedAt: '',
+        })),
+        tasks: [
+          {
+            id: 'future-proj',
+            title: '九月项目',
+            status: 'todo',
+            isDailyPlan: false,
+            scene: 'project',
+            dateMode: 'progress',
+            startDate: '2026-09-01',
+            endDate: '2026-10-01',
+            progressConfig: { type: 'count', total: 10, currentCount: 0, unit: '章' },
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      }),
+      dateRange: [dayjs('2026-01-01'), dayjs('2026-12-31')],
+      rangeLabel: '2026 全年',
+      rangeType: 'year',
+      today: dayjs('2026-01-10'),
+    });
+
+    expect(yearModel.elapsedDaysCount).toBe(10);
+    expect(yearModel.focusMetrics.find((m) => m.id === 'daily-focus')?.value).toBe('120');
+    expect(yearModel.avgWaterPerDay).toBe(2000);
+    expect(yearModel.habitStats.dueCount).toBe(10);
+    expect(yearModel.habitStats.checkinCount).toBe(10);
+    expect(yearModel.progressProjects[0].statusLabel).toBe('未开始');
+
+    const futureModel = buildStatisticsViewModel({
+      data: baseDb({}),
+      dateRange: [dayjs('2026-09-01'), dayjs('2026-09-10')],
+      rangeLabel: '未来区间',
+      rangeType: 'custom',
+      today: dayjs('2026-01-10'),
+    });
+    expect(futureModel.elapsedDaysCount).toBe(0);
+    expect(futureModel.avgWaterPerDay).toBe(0);
+    expect(futureModel.focusMetrics.find((m) => m.id === 'daily-focus')?.value).toBe('0');
+  });
+
+  it('STAT-15: validates bedTime, uses circular mean, prevents compare overlap with time-of-day, and scopes heatmap maxValue to window', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        sleepRecords: [
+          { id: 's1', date: '2026-06-15', bedTime: '23:50', wakeTime: '07:00', duration: 430, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's2', date: '2026-06-16', bedTime: '00:10', wakeTime: '07:00', duration: 410, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's3', date: '2026-06-17', bedTime: '--:--', wakeTime: '07:00', duration: 420, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's4', date: '2026-06-18', bedTime: undefined as unknown as string, wakeTime: '07:00', duration: 420, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.sleepAvgBedTimeText).toBe('00:00');
+    expect(model.sleepBedDistribution.reduce((sum, row) => sum + row.value, 0)).toBe(2);
+
+    const compare = buildPrevRangeFocusMinutes({
+      data: { focusLogs: [] },
+      rangeType: 'custom',
+      dateRange: [dayjs('2026-06-10T18:00:00'), dayjs('2026-06-12T08:00:00')],
+    });
+    expect(compare.range[0].format('YYYY-MM-DD')).toBe('2026-06-07');
+    expect(compare.range[1].format('YYYY-MM-DD')).toBe('2026-06-09');
+
+    const cells = buildProgressHeatmapCells(
+      [
+        makeProgressRecord('2025-01-01', 100),
+        makeProgressRecord('2026-06-20', 2),
+      ],
+      '60',
+      dayjs('2026-06-21'),
+    );
+    expect(cells.find((cell) => cell.date === '2026-06-20')?.level).toBe(4);
   });
 });

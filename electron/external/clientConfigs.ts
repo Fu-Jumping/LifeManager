@@ -1,0 +1,277 @@
+import {
+  EXTERNAL_CLIENT_IDS,
+  EXTERNAL_CLIENT_META,
+  type BridgeScope,
+  type ExternalClientId,
+  type GeneratedClientConfigSnippet,
+  type McpToolDomainGroup,
+} from '../../src/shared/externalAgentTypes';
+import { resolveCliEntryPath } from './cliPaths';
+
+export interface GenerateClientConfigOptions {
+  clientId: ExternalClientId;
+  transport?: 'stdio' | 'http';
+  scopePreset?: BridgeScope;
+  group?: McpToolDomainGroup;
+  command?: string;
+  cliEntryPath?: string;
+  bridgeUrl?: string;
+  bearerToken?: string;
+  userDataDir?: string;
+}
+
+const VALID_SCOPES: ReadonlySet<BridgeScope> = new Set([
+  'read',
+  'write_r1',
+  'write_r2_trusted_snapshot',
+]);
+
+const VALID_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
+  'all',
+  'core',
+  'notes',
+  'wellness',
+  'focus',
+  'memory',
+  'system',
+]);
+
+const isValidClientId = (value: string): value is ExternalClientId =>
+  (EXTERNAL_CLIENT_IDS as readonly string[]).includes(value);
+
+const escapeTomlString = (value: string): string =>
+  value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+
+const formatTomlStringArray = (items: readonly string[]): string =>
+  `[${items.map((item) => `"${escapeTomlString(item)}"`).join(', ')}]`;
+
+const buildStdioArgs = (
+  cliEntryPath: string,
+  clientId: ExternalClientId,
+  scope: BridgeScope,
+  group: McpToolDomainGroup,
+): string[] => {
+  const args = [cliEntryPath, 'mcp-stdio', '--client', clientId, '--scope', scope];
+  if (group !== 'all') {
+    args.push('--group', group);
+  }
+  return args;
+};
+
+const buildHttpEndpointUrl = (bridgeUrl: string, group: McpToolDomainGroup): string => {
+  const trimmed = bridgeUrl.trim() || 'http://127.0.0.1:43120/mcp';
+  if (group === 'all') {
+    return trimmed;
+  }
+  const parsed = new URL(trimmed);
+  parsed.searchParams.set('group', group);
+  return parsed.toString();
+};
+
+const buildNotesForClient = (
+  clientId: ExternalClientId,
+  transport: 'stdio' | 'http',
+  scope: BridgeScope,
+  group: McpToolDomainGroup,
+): string[] => {
+  const meta = EXTERNAL_CLIENT_META[clientId];
+  const scopeLabel =
+    scope === 'read'
+      ? '只读查询预设（read）'
+      : scope === 'write_r1'
+        ? '轻写入预设（write_r1）'
+        : '操作前快照 + 整批撤销读写预设（write_r2_trusted_snapshot）';
+  const notes = [
+    `目标位置：${meta.targetPathHint}`,
+    `当前权限预设：${scopeLabel}，工具分组：${group}`,
+  ];
+  if (transport === 'stdio') {
+    notes.push('桌面端关闭时会自动按需拉起无窗口后台服务，空闲后自动退出。');
+  } else {
+    notes.push('直连本地回环地址时，请确保桌面端或无头后台服务正在运行并替换有效访问令牌。');
+  }
+  if (clientId === 'claude') {
+    notes.push('Claude Code 项目级接入可将同一份 mcpServers 写入项目根目录 .mcp.json。');
+  }
+  if (clientId === 'zcode') {
+    notes.push(
+      'Z Code 的 MCP 配置位于 JSON 的 mcp.servers.lifemanager 节点下；该文件同时包含 hooks、plugins 及其他服务，请仅合并写入 lifemanager 节点，切勿整份覆盖。',
+    );
+    notes.push('Z Code 4.2.1 及以上版本支持配置热加载，合并保存后通常 1–2 秒即可自动连接，无需重启。');
+  } else if (meta.configFormat === 'json') {
+    notes.push('若目标配置文件已存在，请仅合并 lifemanager 节点，切勿整份覆盖已有配置。');
+  }
+  return notes;
+};
+
+const renderCodexToml = (params: {
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  httpUrl: string;
+  headers: Record<string, string>;
+}): string => {
+  if (params.transport === 'stdio') {
+    const lines = [
+      '[mcp_servers.lifemanager]',
+      `command = "${escapeTomlString(params.command)}"`,
+      `args = ${formatTomlStringArray(params.args)}`,
+      'startup_timeout_sec = 20',
+    ];
+    const envEntries = Object.entries(params.env);
+    if (envEntries.length > 0) {
+      lines.push('');
+      lines.push('[mcp_servers.lifemanager.env]');
+      for (const [k, v] of envEntries) {
+        lines.push(`${k} = "${escapeTomlString(v)}"`);
+      }
+    }
+    return `${lines.join('\n')}\n`;
+  }
+
+  const headerPairs = Object.entries(params.headers)
+    .map(([key, val]) => `"${escapeTomlString(key)}" = "${escapeTomlString(val)}"`)
+    .join(', ');
+
+  return [
+    '[mcp_servers.lifemanager]',
+    `url = "${escapeTomlString(params.httpUrl)}"`,
+    `http_headers = { ${headerPairs} }`,
+    '',
+  ].join('\n');
+};
+
+const renderJsonConfig = (
+  clientId: Exclude<ExternalClientId, 'codex'>,
+  params: {
+    transport: 'stdio' | 'http';
+    command: string;
+    args: string[];
+    env: Record<string, string>;
+    httpUrl: string;
+    headers: Record<string, string>;
+  },
+): string => {
+  const hasEnv = Object.keys(params.env).length > 0;
+
+  if (params.transport === 'stdio') {
+    const entry: Record<string, unknown> = {
+      command: params.command,
+      args: params.args,
+      ...(hasEnv ? { env: params.env } : {}),
+    };
+    if (clientId === 'zcode') {
+      return JSON.stringify({ mcp: { servers: { lifemanager: entry } } }, null, 2);
+    }
+    return JSON.stringify({ mcpServers: { lifemanager: entry } }, null, 2);
+  }
+
+  let serverEntry: Record<string, unknown>;
+  if (clientId === 'antigravity') {
+    serverEntry = {
+      serverUrl: params.httpUrl,
+      headers: params.headers,
+    };
+  } else if (clientId === 'workbuddy') {
+    serverEntry = {
+      type: 'streamable-http',
+      url: params.httpUrl,
+      headers: params.headers,
+    };
+  } else {
+    serverEntry = {
+      type: 'http',
+      url: params.httpUrl,
+      headers: params.headers,
+    };
+  }
+
+  if (clientId === 'zcode') {
+    return JSON.stringify({ mcp: { servers: { lifemanager: serverEntry } } }, null, 2);
+  }
+  return JSON.stringify({ mcpServers: { lifemanager: serverEntry } }, null, 2);
+};
+
+/**
+ * 为 5 款外部桌面客户端之一生成语法合法且可直接复制使用的 MCP 接入配置。
+ */
+export const generateClientConfig = (
+  options: GenerateClientConfigOptions,
+): GeneratedClientConfigSnippet => {
+  if (!isValidClientId(options.clientId)) {
+    throw new Error(`不支持的外部客户端标识: ${String(options.clientId)}`);
+  }
+
+  const clientId = options.clientId;
+  const transport = options.transport ?? 'stdio';
+  const scope = options.scopePreset ?? 'write_r2_trusted_snapshot';
+  const group = options.group ?? 'all';
+
+  if (!VALID_SCOPES.has(scope)) {
+    throw new Error(`不支持的权限作用域预设: ${String(scope)}`);
+  }
+  if (!VALID_GROUPS.has(group)) {
+    throw new Error(`不支持的工具分组: ${String(group)}`);
+  }
+
+  const meta = EXTERNAL_CLIENT_META[clientId];
+  const command = options.command?.trim() || 'node';
+  const cliEntryPath =
+    options.cliEntryPath?.trim() || resolveCliEntryPath(import.meta.url);
+  const args = buildStdioArgs(cliEntryPath, clientId, scope, group);
+  const env: Record<string, string> = {};
+  if (options.userDataDir?.trim()) {
+    env.LM_USER_DATA_DIR = options.userDataDir.trim();
+  }
+
+  const baseBridgeUrl = options.bridgeUrl?.trim() || 'http://127.0.0.1:43120/mcp';
+  const httpUrl = buildHttpEndpointUrl(baseBridgeUrl, group);
+  const token = options.bearerToken?.trim() || '<YOUR_BRIDGE_TOKEN>';
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    'X-LM-Client-Id': clientId,
+    'X-LM-Scope': scope,
+  };
+
+  const content =
+    clientId === 'codex'
+      ? renderCodexToml({ transport, command, args, env, httpUrl, headers })
+      : renderJsonConfig(clientId, { transport, command, args, env, httpUrl, headers });
+
+  const commandPreview =
+    transport === 'stdio'
+      ? `${command} ${args.map((arg) => (arg.includes(' ') ? `"${arg}"` : arg)).join(' ')}`
+      : httpUrl;
+
+  return {
+    clientId,
+    displayName: meta.displayName,
+    scope,
+    group,
+    format: meta.configFormat,
+    fileName: meta.fileName,
+    targetPathHint: meta.targetPathHint,
+    content,
+    commandPreview,
+    notes: buildNotesForClient(clientId, transport, scope, group),
+  };
+};
+
+/**
+ * 批量生成全部 5 款目标客户端的配置片段，确保平等覆盖交付。
+ */
+export const generateAllClientConfigs = (
+  options: Omit<GenerateClientConfigOptions, 'clientId'> = {},
+): Record<ExternalClientId, GeneratedClientConfigSnippet> => {
+  const entries = EXTERNAL_CLIENT_IDS.map((clientId) => [
+    clientId,
+    generateClientConfig({ ...options, clientId }),
+  ]);
+  return Object.fromEntries(entries) as Record<ExternalClientId, GeneratedClientConfigSnippet>;
+};

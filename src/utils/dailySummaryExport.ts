@@ -1,24 +1,30 @@
 import dayjs from 'dayjs';
 
-import type { DBData, FocusLog } from '../types';
+import type { DBData, FocusLog, Task } from '../types';
 import { getDailyProjectCollections } from '../services/projectCollections';
+import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
 import { isActiveFocusLog, isActiveSyncEntity } from './syncFilters';
-import { resolveLogicalDate } from './logicalDate';
+import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 
-function sortFocusLogsBySessionTime(a: FocusLog, b: FocusLog) {
+export type DailySummaryDisplayFocusLog = FocusLog & {
+  sessionStartTime?: string;
+  sessionEndTime?: string;
+};
+
+function sortFocusLogsBySessionTime(a: FocusLog, b: FocusLog, dayStartHour = 0) {
   if (a.date !== b.date) {
     return a.date.localeCompare(b.date);
   }
 
-  return a.startTime.localeCompare(b.startTime);
+  return toLogicalDayMinutes(a.startTime, dayStartHour) - toLogicalDayMinutes(b.startTime, dayStartHour);
 }
 
-function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
-  const sorted = [...logs].sort(sortFocusLogsBySessionTime);
+function mergeFocusSessionLogs(logs: FocusLog[], dayStartHour = 0): FocusLog {
+  const sorted = [...logs].sort((a, b) => sortFocusLogsBySessionTime(a, b, dayStartHour));
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
 
@@ -38,11 +44,15 @@ export function formatDailySummaryDurationText(minutes: number) {
   return duration.unit === 'h' ? `${duration.value}h` : `${duration.value}min`;
 }
 
-export function buildDailySummaryDisplayFocusLogs(focusLogs: FocusLog[], targetDate: string): FocusLog[] {
+export function buildDailySummaryDisplayFocusLogs(
+  focusLogs: FocusLog[],
+  targetDate: string,
+  dayStartHour = 0,
+): DailySummaryDisplayFocusLog[] {
   const activeFocusLogs = focusLogs.filter(isActiveFocusLog);
   const todayFocusLogs = activeFocusLogs
     .filter((log) => log.date === targetDate)
-    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+    .sort((a, b) => toLogicalDayMinutes(a.startTime, dayStartHour) - toLogicalDayMinutes(b.startTime, dayStartHour));
 
   const focusSessionRecordMap = new Map<string, FocusLog>();
   const grouped = new Map<string, FocusLog[]>();
@@ -59,43 +69,95 @@ export function buildDailySummaryDisplayFocusLogs(focusLogs: FocusLog[], targetD
   });
 
   grouped.forEach((logs, key) => {
-    focusSessionRecordMap.set(key, mergeFocusSessionLogs(logs));
+    focusSessionRecordMap.set(key, mergeFocusSessionLogs(logs, dayStartHour));
   });
 
   return todayFocusLogs.map((log) => {
     const sessionRecord = focusSessionRecordMap.get(log.sessionId || log.id) || log;
+    const spansMultiple = sessionRecord.startTime !== log.startTime || sessionRecord.endTime !== log.endTime;
+
+    if (!spansMultiple) {
+      return { ...log };
+    }
 
     return {
       ...log,
-      startTime: sessionRecord.startTime,
-      endTime: sessionRecord.endTime,
+      sessionStartTime: sessionRecord.startTime,
+      sessionEndTime: sessionRecord.endTime,
     };
   });
 }
 
-export function buildDailySummaryExportData(data: DBData, targetDate: string) {
+export function getTomorrowPlanTasks(
+  data: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
+  targetDate: string,
+  options?: { startOfWeek?: 0 | 1 },
+): Task[] {
+  const startOfWeek = options?.startOfWeek ?? data.settings?.schedule?.startOfWeek ?? 1;
+  const tomorrow = dayjs(targetDate).add(1, 'day').format('YYYY-MM-DD');
+  const seenIds = new Set<string>();
+  const result: Task[] = [];
+
+  const pushUnique = (task: Task) => {
+    if (seenIds.has(task.id)) {
+      return;
+    }
+    seenIds.add(task.id);
+    result.push(task);
+  };
+
+  data.tasks.forEach((task) => {
+    if (
+      task.deletedAt
+      || task.archived
+      || isProjectTask(task)
+      || task.dateMode === 'recurring'
+      || task.status === 'completed'
+    ) {
+      return;
+    }
+    if (isRegularTaskVisibleOnDate(task, tomorrow)) {
+      pushUnique(task);
+    }
+  });
+
+  resolveTasksForDate(data, tomorrow, { startOfWeek }).forEach((task) => {
+    if (
+      task.deletedAt
+      || task.archived
+      || isProjectTask(task)
+      || task.status === 'completed'
+    ) {
+      return;
+    }
+    pushUnique(task);
+  });
+
+  return result;
+}
+
+export function buildDailySummaryExportData(
+  data: DBData,
+  targetDate: string,
+  dayStartHour?: number,
+) {
+  const resolvedDayStartHour = dayStartHour ?? data.settings?.schedule?.dayStartHour ?? 0;
+  const startOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
   const displayRegularTasks = [
     ...data.tasks.filter(
       (task) =>
         task.dateMode !== 'recurring'
         && isRegularTaskVisibleOnDate(task, targetDate),
     ),
-    ...resolveTasksForDate(data, targetDate),
+    ...resolveTasksForDate(data, targetDate, { startOfWeek }),
   ];
   const displayProjects = getDailyProjectCollections(data.tasks, targetDate);
   const displayTasks = [...displayRegularTasks, ...displayProjects];
-  const tomorrow = dayjs(targetDate).add(1, 'day').format('YYYY-MM-DD');
-  const tomorrowTasks = [
-    ...data.tasks.filter((task) => {
-      if (task.deletedAt || task.dateMode === 'recurring') return false;
-      return task.planDate === tomorrow;
-    }),
-    ...resolveTasksForDate(data, tomorrow),
-  ];
+  const tomorrowTasks = getTomorrowPlanTasks(data, targetDate);
 
   const activeTodayFocusLogs = data.focusLogs.filter((log) => log.date === targetDate && isActiveFocusLog(log));
   const totalFocusTime = activeTodayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
-  const focusLogs = buildDailySummaryDisplayFocusLogs(data.focusLogs, targetDate);
+  const focusLogs = buildDailySummaryDisplayFocusLogs(data.focusLogs, targetDate, resolvedDayStartHour);
   const sectionVisibility = {
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...data.settings?.dailySummary?.sections,

@@ -1,28 +1,39 @@
 // electron/main.ts
 import * as electron from 'electron';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
+import dayjs from 'dayjs';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { setupAiSecretStore } from './ai/secretStore';
+import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
 import { setupAIRunCancellation } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { setupAICoach } from './ai/coach';
 import { setupAIFreeformChat } from './ai/freeformChat';
 import { setupAIRecallAnswer } from './ai/recallAnswer';
-import { setupAIReflection } from './ai/reflection';
-import { setupAIAgent } from './ai/agentIpc';
-import { setupAIMemory } from './ai/memoryIpc';
+import { generateReflectionLetterWithAI, setupAIReflection } from './ai/reflection';
+import {
+  setExternalWriteLeaseGuard as setAIAgentExternalWriteLeaseGuard,
+  setupAIAgent,
+  type AIAgentService,
+} from './ai/agentIpc';
+import {
+  setExternalWriteLeaseGuard as setAIMemoryExternalWriteLeaseGuard,
+  setupAIMemory,
+} from './ai/memoryIpc';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
 import { createBackupService } from './backup/backupService';
 import {
+  broadcastAllDBCollections,
   getMainDB,
   getMainSqliteDatabase,
+  mutateMainDB,
   normalizeImportedDBSnapshot,
   replaceAllDBData,
+  setExternalWriteLeaseGuard as setDBExternalWriteLeaseGuard,
   setupDB,
   swapMainSqliteFile,
   updateMainDBUiZoomFactor,
@@ -30,17 +41,50 @@ import {
 import {
   getJournalRoot,
   reconcileJournalLibraryMirror,
+  setExternalWriteLeaseGuard as setJournalExternalWriteLeaseGuard,
   setupJournalLibraryHandlers,
+  syncJournalMirror,
 } from './journalLibrary';
 import {
+  collectNotesForFts,
   getNotesRoot,
-  isMarkdownFileName,
+  setExternalWriteLeaseGuard as setNotesExternalWriteLeaseGuard,
   setupNotesHandlers,
 } from './notes';
+import { createFtsIndexRepository } from './storage/ftsIndexRepository';
+import { mergeSettings, mergeSettingsPatch } from '../src/shared/settings';
+import { createExternalAuditStore } from './external/auditStore';
+import { atomicWriteFileSafe } from './external/atomicFile';
+import { createBatchUndoManager } from './external/batchUndoManager';
+import { createBridgeAuthManager, type BridgeAuthManager } from './external/bridgeAuth';
 import {
-  createFtsIndexRepository,
-  type FtsNoteIndexInput,
-} from './storage/ftsIndexRepository';
+  createExternalBridgeServer,
+  defaultClassifyToolRisk,
+  type ExternalBridgeServer,
+} from './external/bridgeServer';
+import { classifyExternalRisk } from './external/riskEngine';
+import {
+  generateClientConfig,
+  type GenerateClientConfigOptions,
+} from './external/clientConfigs';
+import { BRIDGE_PROTOCOL_VERSION } from './external/discovery';
+import { executeDryRunPreview } from './external/dryRunPlanner';
+import { resolveInternalToolName } from './external/toolNaming';
+import {
+  createFocusDeferralTray,
+  type FocusDeferralTray,
+} from './external/focusDeferralTray';
+import {
+  createHeadlessBridgeLifecycle,
+  hasHeadlessBridgeFlag,
+  type HeadlessBridgeLifecycle,
+} from './external/headlessLifecycle';
+import {
+  createExternalAgentLeaseManager,
+  type ExternalAgentLeaseManager,
+} from './external/leaseManager';
+import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer';
+import { createExternalSnapshotService } from './external/snapshotService';
 import { FOCUS_FLOATING_WINDOW_DISPLAY_KEY } from './focusFloatingWindow';
 import type { BackupRendererPrefs, BackupSafeStorePrefs } from '../src/types/backup';
 import { UPDATES_ENABLED } from './features';
@@ -65,6 +109,7 @@ import {
   listMediaFilesRecursive,
   isTrustedMediaSender,
   MEDIA_THUMBNAIL_FAILURE_TTL_MS,
+  parseHttpByteRange,
   readAuthorizedMediaRoots,
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
@@ -90,6 +135,14 @@ import {
 } from './focusFloatingWindow';
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { resolveStartupAppearance } from '../src/shared/startupTheme';
+import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack';
+import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
+import type {
+  BridgeClientPolicy,
+  DirtyRendererStateReport,
+  ExternalAgentLeaseState,
+  ExternalClientId,
+} from '../src/shared/externalAgentTypes';
 import type { StartupSnapshot, StartupThemeSnapshot } from '../src/types';
 import type {
   FocusSessionSnapshot,
@@ -102,7 +155,7 @@ import type {
   FocusFloatingWindowResizeDelta,
 } from '../src/types';
 
-const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
+const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen, powerMonitor } = electron;
 
 // 隔离验收/自动化场景：在 app ready 之前把 userData 与 documents 重定向到临时目录。
 // 未设置 LM_USER_DATA_DIR 时保持正式路径；正式启动不受影响。
@@ -135,18 +188,86 @@ if (UPDATES_ENABLED) {
   autoUpdater.autoInstallOnAppQuit = true;
 }
 
+const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
+const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
+
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
 let backupIpcRegistered = false;
+let externalAgentIpcRegistered = false;
+let guiShellInitialized = false;
+let isAppQuitting = false;
+let pendingPromoteToGuiFromSecondInstance = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
 let focusSessionRuntime: FocusSessionRuntime | null = null;
 let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
+let agentService: AIAgentService | null = null;
+let bridgeAuthManager: BridgeAuthManager | null = null;
+let focusDeferralTray: FocusDeferralTray | null = null;
+let leaseManager: ExternalAgentLeaseManager | null = null;
+let mcpHttpHandler: McpHttpHandler | null = null;
+let externalBridgeServer: ExternalBridgeServer | null = null;
+let headlessLifecycle: HeadlessBridgeLifecycle | null = null;
+let bridgeStartedAt: string | null = null;
 let focusQuitConfirmInFlight = false;
 let focusQuitConfirmed = false;
+let externalShutdownDrained = false;
+let externalShutdownDrainInFlight = false;
 let lastFocusCompletionNotificationKey: string | null = null;
+let powerResumeListenerRegistered = false;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
+
+const handlePowerResume = () => {
+  notificationManager?.tickDailySummaryReminder();
+};
+
+const sendToAllRendererWindows = (channel: string, ...args: unknown[]) => {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(channel, ...args);
+    }
+  }
+};
+
+const broadcastNotesChanged = () => {
+  sendToAllRendererWindows('notes:changed');
+};
+
+const broadcastJournalLibraryChanged = () => {
+  sendToAllRendererWindows('journal-library:changed');
+};
+
+const broadcastAllRefresh = async () => {
+  broadcastAllDBCollections(null);
+  broadcastNotesChanged();
+  broadcastJournalLibraryChanged();
+};
+
+const buildExternalAgentTrayNotice = (state: ExternalAgentLeaseState): string | null => {
+  const parts: string[] = [];
+  if (state.mode === 'active_write_lease') {
+    parts.push('AI 正在协同整理记录');
+  } else if (state.mode === 'deferred_focus_active') {
+    parts.push('AI 协同写入等待确认');
+  } else if (state.mode === 'rolling_back') {
+    parts.push('正在撤销并还原协同记录');
+  }
+  if (state.deferredFocusCount > 0) {
+    parts.push('专注完成已暂存待入库');
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
+const broadcastExternalAgentLeaseChanged = (state: ExternalAgentLeaseState) => {
+  sendToAllRendererWindows('external-agent:lease-changed', state);
+  trayManager?.setExternalAgentNotice(buildExternalAgentTrayNotice(state));
+};
+
+const emitExternalAgentHubUpdated = () => {
+  sendToAllRendererWindows('external-agent:hub-updated');
+};
 
 type RestoreMainWindowResult = {
   window: ElectronBrowserWindow | null;
@@ -379,7 +500,12 @@ const loadRendererWindowUrl = async (
 };
 
 const setupFocusSessionRuntime = () => {
-  const focusCommands = createMainProcessFocusSessionCommands();
+  const focusCommands = createMainProcessFocusSessionCommands({
+    deferFocusPersistence: () => leaseManager?.isWriteLeaseActive() ?? false,
+    onDeferFocusSession: (log) => {
+      focusDeferralTray?.enqueueFocusCompletion(log, log.tag || '专注完成');
+    },
+  });
   focusSessionRuntime = createFocusSessionRuntime({
     addFocusSession: focusCommands.addFocusSession,
     emitSnapshot: broadcastFocusSessionSnapshot,
@@ -522,6 +648,9 @@ const persistUiZoomFactor = async (
     notify: true,
     silent: options?.silent,
   });
+  if (leaseManager?.isWriteLeaseActive()) {
+    return normalized;
+  }
   await updateMainDBUiZoomFactor(normalized);
   return normalized;
 };
@@ -676,7 +805,539 @@ function createWindow () {
   return win;
 }
 
-const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, revealMainWindow);
+const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
+  const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
+  if (headlessLifecycle) {
+    void headlessLifecycle.handleSecondInstance(safeCommandLine, workingDirectory);
+    return;
+  }
+  if (!hasHeadlessBridgeFlag(safeCommandLine)) {
+    pendingPromoteToGuiFromSecondInstance = true;
+    if (!isHeadlessBridgeMode) {
+      revealMainWindow();
+    }
+  }
+});
+
+const buildAIAgentService = (): AIAgentService | null => {
+  const service = setupAIAgent({
+    getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
+    focusRuntime: focusSessionRuntime,
+    focusFloatingManager: focusFloatingWindowManager,
+    onJournalMutated: async (date, entry) => {
+      await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
+        showInLibrary: entry?.showInLibrary,
+      });
+      broadcastJournalLibraryChanged();
+    },
+    syncJournalMirror: async (date, entry) => {
+      await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
+        showInLibrary: entry?.showInLibrary,
+      });
+      broadcastJournalLibraryChanged();
+    },
+    generateReflectionLetter: async ({ weekStart, weekEnd }) => {
+      const snapshot = getMainDB().data;
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const currentDate = formatLogicalDate(new Date(), dayStartHour);
+      const resolvedWeekEnd = weekEnd ?? currentDate;
+      const resolvedWeekStart =
+        weekStart ?? dayjs(resolvedWeekEnd).subtract(6, 'day').format('YYYY-MM-DD');
+      const weekPack = buildWeeklyReflectionPack(snapshot, {
+        weekStart: resolvedWeekStart,
+        weekEnd: resolvedWeekEnd,
+      });
+      const aiSettings = snapshot.settings?.ai;
+      const apiKey = getAiSecretStore().readApiKey();
+      const result = await generateReflectionLetterWithAI(
+        {
+          providerPreset: aiSettings?.providerPreset ?? 'openai',
+          baseUrl: aiSettings?.baseUrl,
+          model: aiSettings?.model,
+          reasoningEffort: aiSettings?.reasoningEffort,
+          currentDate,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
+          weekPack,
+        },
+        { apiKey },
+      );
+      if (!result.ok) {
+        throw new Error(result.error?.message || result.message || '回顾信生成失败');
+      }
+      return {
+        ...result.letter,
+        providerModel: result.normalizedModel,
+      };
+    },
+  });
+  return service ?? null;
+};
+
+const ensureGuiShellInitialized = () => {
+  if (guiShellInitialized) {
+    return;
+  }
+  guiShellInitialized = true;
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    markMainStartupTrace('lm:main:window-created');
+  }
+
+  if (!notificationManager) {
+    notificationManager = createNotificationManager({
+      getSettings: () => getMainDB().data.settings,
+      openPage: revealPageInMainWindow,
+    });
+    notificationManager.startDailySummaryScheduler();
+  }
+
+  if (!powerResumeListenerRegistered && powerMonitor && typeof powerMonitor.on === 'function') {
+    powerMonitor.on('resume', handlePowerResume);
+    powerResumeListenerRegistered = true;
+  }
+
+  if (!trayManager) {
+    trayManager = createTrayManager({
+      getCloseAction: () => getMainDB().data.settings?.interface?.closeAction ?? 'ask',
+      saveCloseAction: async (action: Exclude<CloseAction, 'ask'>) => {
+        if (leaseManager?.isWriteLeaseActive()) {
+          return;
+        }
+        await mutateMainDB((draft) => {
+          draft.settings = mergeSettingsPatch(draft.settings ?? mergeSettings(), {
+            interface: { closeAction: action },
+          });
+          return { changedKeys: ['settings'], result: undefined };
+        });
+      },
+      confirmCloseAction: async () => {
+        const result = await dialog.showMessageBox(mainWindow ?? undefined, {
+          type: 'question',
+          buttons: ['退出程序', '隐藏到系统托盘并继续提醒'],
+          defaultId: 1,
+          cancelId: 1,
+          title: '关闭 LifeManager',
+          message: '关闭窗口后，你希望 LifeManager 如何处理？',
+          detail: '选择“隐藏到系统托盘并继续提醒”后，应用会继续在后台运行，并保留系统提醒。',
+          checkboxLabel: '记住我的选择，可在用户选项中修改',
+          noLink: true,
+        });
+
+        if (result.response !== 0 && result.response !== 1) {
+          return null;
+        }
+
+        return {
+          action: result.response === 0 ? 'quit' : 'tray',
+          remember: result.checkboxChecked,
+        };
+      },
+      quitApp: () => app.quit(),
+      restoreMainWindow,
+      iconPath: getAppIconPath(),
+    });
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    trayManager.attachWindow(mainWindow);
+  }
+  if (leaseManager) {
+    trayManager.setExternalAgentNotice(buildExternalAgentTrayNotice(leaseManager.getLeaseState()));
+  }
+
+  if (!focusFloatingWindowManager) {
+    setupFocusFloatingWindowManager();
+  }
+};
+
+function registerExternalAgentIpc () {
+  if (externalAgentIpcRegistered) return;
+  externalAgentIpcRegistered = true;
+
+  const registerExternalHandle = (
+    channel: string,
+    handler: Parameters<typeof ipcMain.handle>[1],
+  ) => {
+    ipcMain.removeHandler?.(channel);
+    ipcMain.handle(channel, handler);
+  };
+
+  registerExternalHandle('external-agent:get-status', async () => {
+    if (!leaseManager) {
+      throw new Error('External agent bridge is not initialized');
+    }
+    return leaseManager.getStatus();
+  });
+
+  registerExternalHandle('external-agent:get-lease-state', () => {
+    if (!leaseManager) {
+      throw new Error('External agent bridge is not initialized');
+    }
+    return leaseManager.getLeaseState();
+  });
+
+  registerExternalHandle('external-agent:force-abort-lease', async () => {
+    if (!leaseManager) {
+      throw new Error('External agent bridge is not initialized');
+    }
+    return leaseManager.forceAbortAndRestore();
+  });
+
+  registerExternalHandle(
+    'external-agent:report-dirty-state',
+    (_event, report: DirtyRendererStateReport) => {
+      leaseManager?.reportDirtyState(report);
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:approve-deferred-write',
+    async (_event, approve: boolean) => {
+      if (!leaseManager) {
+        throw new Error('External agent bridge is not initialized');
+      }
+      if (approve) {
+        const res = await leaseManager.approveDeferredWrite();
+        return {
+          ...res,
+          leaseState: leaseManager.getLeaseState(),
+        };
+      }
+      const nextState = leaseManager.rejectDeferredWrite();
+      return {
+        ok: true,
+        batchId: '',
+        leaseState: nextState,
+      };
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:generate-client-config',
+    (_event, options: GenerateClientConfigOptions) => {
+      const port = externalBridgeServer?.getPort() ?? null;
+      const policy = bridgeAuthManager?.getClientPolicy(options.clientId);
+      const resolveDefaultCliEntryPath = (): string => {
+        if (app.isPackaged) {
+          const unpackedFromResources =
+            typeof process.resourcesPath === 'string' && process.resourcesPath
+              ? path.join(process.resourcesPath, 'app.asar.unpacked', 'bin', 'lm.mjs')
+              : '';
+          if (unpackedFromResources) {
+            return unpackedFromResources;
+          }
+          return path.resolve(__dirname, '..', 'bin', 'lm.mjs').replace(/app\.asar([\\/])/i, 'app.asar.unpacked$1');
+        }
+        return path.resolve(__dirname, '..', 'bin', 'lm.mjs');
+      };
+      const cliEntryPath =
+        options.cliEntryPath?.trim()
+        || resolveDefaultCliEntryPath();
+
+      return generateClientConfig({
+        ...options,
+        scopePreset: options.scopePreset ?? policy?.scope,
+        cliEntryPath,
+        bridgeUrl:
+          options.bridgeUrl?.trim()
+          || (port !== null ? `http://127.0.0.1:${port}/mcp` : undefined),
+        bearerToken:
+          options.bearerToken?.trim()
+          || bridgeAuthManager?.getMasterToken(),
+        userDataDir:
+          options.userDataDir?.trim()
+          || isolatedUserDataDir
+          || undefined,
+      });
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:list-audit-batches',
+    async (_event, limit?: number) => {
+      if (!leaseManager) {
+        return [];
+      }
+      return leaseManager.listBatches(limit);
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:undo-batch',
+    async (_event, batchId: string) => {
+      if (!leaseManager) {
+        throw new Error('External agent bridge is not initialized');
+      }
+      return leaseManager.undoBatch(batchId);
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:update-client-policy',
+    (
+      _event,
+      clientId: ExternalClientId,
+      patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+    ) => {
+      if (!bridgeAuthManager) {
+        throw new Error('External agent auth manager is not initialized');
+      }
+      const updated = bridgeAuthManager.updateClientPolicy(clientId, patch);
+      store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
+      emitExternalAgentHubUpdated();
+      return updated;
+    },
+  );
+
+  registerExternalHandle('external-agent:flush-focus-tray', async () => {
+    if (!focusDeferralTray) {
+      throw new Error('Focus deferral tray is not initialized');
+    }
+    if (leaseManager?.isWriteLeaseActive()) {
+      return {
+        flushedCount: 0,
+        failedCount: 0,
+        remainingItems: focusDeferralTray.getPendingItems(),
+        errors: [
+          {
+            itemId: '',
+            error: '外部 AI 写租约尚未结束，请先完成或强制收回后再入库',
+          },
+        ],
+      };
+    }
+    const result = await focusDeferralTray.flushPendingFocusCompletions();
+    emitExternalAgentHubUpdated();
+    return result;
+  });
+}
+
+const setupExternalAgentRuntime = () => {
+  const userDataDir = app.getPath('userData');
+  let cachedSqliteDb: ReturnType<typeof getMainSqliteDatabase> = null;
+  let cachedFtsRepo: ReturnType<typeof createFtsIndexRepository> | null = null;
+  const getLiveFtsRepo = () => {
+    const sqlite = getMainSqliteDatabase();
+    if (!sqlite || !sqlite.open) {
+      cachedSqliteDb = null;
+      cachedFtsRepo = null;
+      return null;
+    }
+    if (cachedSqliteDb !== sqlite || !cachedFtsRepo) {
+      cachedSqliteDb = sqlite;
+      cachedFtsRepo = createFtsIndexRepository(sqlite);
+    }
+    return cachedFtsRepo;
+  };
+
+  const snapshotService = createExternalSnapshotService({
+    getUserDataDir: () => app.getPath('userData'),
+    getSqliteDatabase: getMainSqliteDatabase,
+    getDBData: () => getMainDB().data,
+    setDBData: async (next) => {
+      await replaceAllDBData(getMainDB(), next);
+    },
+    swapMainSqliteFile,
+    getNotesRoot,
+    getJournalRoot,
+    reconcileJournalMirror: reconcileJournalLibraryMirror,
+    getFtsRepo: getLiveFtsRepo,
+  });
+
+  const auditStore = createExternalAuditStore({
+    getUserDataDir: () => app.getPath('userData'),
+  });
+
+  const batchUndoManager = createBatchUndoManager({
+    auditStore,
+    snapshotService,
+    mutateDB: mutateMainDB,
+    getDBData: () => getMainDB().data,
+    getNotesRoot,
+    getJournalRoot,
+    reconcileJournalMirror: reconcileJournalLibraryMirror,
+    getSqliteDatabase: getMainSqliteDatabase,
+    getFtsRepo: getLiveFtsRepo,
+    onRestored: async () => {
+      await broadcastAllRefresh();
+    },
+  });
+
+  const directFocusCommands = createMainProcessFocusSessionCommands();
+  focusDeferralTray = createFocusDeferralTray({
+    persistFocusSession: directFocusCommands.addFocusSession,
+    onChange: () => {
+      if (leaseManager) {
+        const state = leaseManager.getLeaseState();
+        broadcastExternalAgentLeaseChanged(state);
+        emitExternalAgentHubUpdated();
+      }
+    },
+  });
+
+  const savedPolicies = store.get(EXTERNAL_CLIENT_POLICIES_STORE_KEY) as
+    | Partial<Record<ExternalClientId, Partial<BridgeClientPolicy>>>
+    | undefined;
+  bridgeAuthManager = createBridgeAuthManager({
+    initialPolicies: savedPolicies,
+  });
+
+  leaseManager = createExternalAgentLeaseManager({
+    auditStore,
+    snapshotService,
+    batchUndoManager,
+    focusDeferralTray,
+    executeToolCall: async (call, ctx) => {
+      const toolBus = agentService?.getToolBus();
+      if (!toolBus) {
+        return {
+          kind: 'blocked',
+          code: 'error',
+          message: 'AI 工具总线尚未初始化',
+          recoverable: true,
+        };
+      }
+      return toolBus.executeToolCall(call, ctx);
+    },
+    getToolMeta: (toolName) => {
+      const tool = agentService?.getToolBus().getTool(toolName);
+      if (!tool) {
+        return undefined;
+      }
+      return {
+        readOnly: tool.readOnly || tool.riskTier === 'read',
+      };
+    },
+    executeDryRun: (request) =>
+      executeDryRunPreview({
+        toolName: request.toolName,
+        args: request.args,
+        getSnapshot: () => getMainDB().data,
+        getNotesRoot,
+        nowIso: request.context.nowIso,
+        activeViewContext: request.context.activeViewContext,
+      }),
+    mutateDB: mutateMainDB,
+    getDBData: () => getMainDB().data,
+    getJournalRoot,
+    reconcileJournalMirror: reconcileJournalLibraryMirror,
+    getSqliteDatabase: getMainSqliteDatabase,
+    getFtsRepo: getLiveFtsRepo,
+    getFocusSnapshot: () => ({
+      status: focusSessionRuntime?.getSnapshot()?.status ?? 'idle',
+    }),
+    focusDeferralPolicy: 'auto',
+    cleanSlateSettleMs: 1_000,
+    getBridgeRuntimeInfo: () => ({
+      running: externalBridgeServer?.getPort() !== null,
+      mode: headlessLifecycle?.getMode() ?? (isHeadlessBridgeMode ? 'headless' : 'gui'),
+      host: '127.0.0.1',
+      port: externalBridgeServer?.getPort() ?? null,
+      protocolVersion: BRIDGE_PROTOCOL_VERSION,
+      startedAt: bridgeStartedAt,
+      idleTimeoutMs: headlessLifecycle?.getIdleTimeoutMs() ?? 300_000,
+      clientPolicies: bridgeAuthManager?.getClientPolicies(),
+    }),
+    broadcastAllRefresh,
+    onLeaseChanged: (state) => {
+      broadcastExternalAgentLeaseChanged(state);
+    },
+    onHubUpdated: () => {
+      emitExternalAgentHubUpdated();
+      broadcastNotesChanged();
+      broadcastJournalLibraryChanged();
+    },
+  });
+
+  const humanEditGuard = (channel: string) => {
+    leaseManager?.assertCanHumanEdit(channel);
+  };
+  setDBExternalWriteLeaseGuard(humanEditGuard);
+  setNotesExternalWriteLeaseGuard(humanEditGuard);
+  setJournalExternalWriteLeaseGuard(humanEditGuard);
+  setAIMemoryExternalWriteLeaseGuard(humanEditGuard);
+  setAIAgentExternalWriteLeaseGuard(humanEditGuard);
+
+  mcpHttpHandler = createMcpHttpHandler({
+    executor: leaseManager,
+    listToolDefinitions: () => agentService?.getToolBus().listDefinitions() ?? [],
+    getTool: (name) => agentService?.getToolBus().getTool(name),
+  });
+
+  headlessLifecycle = createHeadlessBridgeLifecycle({
+    initialMode: isHeadlessBridgeMode ? 'headless' : 'gui',
+    argv: process.argv,
+    isBusy: () => {
+      const focusStatus = focusSessionRuntime?.getSnapshot()?.status;
+      const focusBusy = focusStatus === 'running' || focusStatus === 'paused';
+      const leaseBusy = leaseManager?.isWriteLeaseActive() ?? false;
+      const readBusy = (leaseManager?.getLeaseState().readCountActive ?? 0) > 0;
+      return focusBusy || leaseBusy || readBusy;
+    },
+    onPromoteToGui: () => {
+      externalBridgeServer?.setMode('gui');
+      ensureGuiShellInitialized();
+      agentService = buildAIAgentService();
+      restoreMainWindow();
+      emitExternalAgentHubUpdated();
+    },
+    onRevealGui: () => {
+      revealMainWindow();
+    },
+    onIdleExit: () => {
+      app.quit();
+    },
+  });
+
+  externalBridgeServer = createExternalBridgeServer({
+    userDataDir,
+    mode: isHeadlessBridgeMode ? 'headless' : 'gui',
+    authManager: bridgeAuthManager,
+    executor: leaseManager,
+    resolveToolName: (rawName) =>
+      resolveInternalToolName(
+        rawName,
+        agentService?.getToolBus().listDefinitions().map((def) => def.name),
+      ),
+    classifyToolRisk: (toolName, args) => {
+      const tool = agentService?.getToolBus().getTool(toolName);
+      if (tool) {
+        return classifyExternalRisk({
+          toolName,
+          args,
+          readOnly: tool.readOnly || tool.riskTier === 'read',
+        });
+      }
+      return defaultClassifyToolRisk(toolName, args);
+    },
+    mcpHandler: (req, res, ctx) =>
+      mcpHttpHandler!.handleHttpRequest(req, res, {
+        clientId: ctx.clientId,
+        scope: ctx.scope,
+        allowedGroups: ctx.allowedGroups,
+      }),
+    onActivity: () => {
+      headlessLifecycle?.recordActivity();
+    },
+  });
+
+  if (pendingPromoteToGuiFromSecondInstance && headlessLifecycle.isHeadless()) {
+    pendingPromoteToGuiFromSecondInstance = false;
+    void headlessLifecycle.promoteHeadlessToGui();
+  }
+
+  void externalBridgeServer.start().then((started) => {
+    bridgeStartedAt = started.startedAt;
+    if (isAppQuitting) {
+      void externalBridgeServer?.stop();
+      return;
+    }
+    headlessLifecycle?.start();
+  }).catch((error) => {
+    console.error('[ExternalBridge] Failed to start loopback bridge server:', error);
+  });
+};
 
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
@@ -693,8 +1354,11 @@ if (acquiredSingleInstanceLock) {
   registerWindowIpc();
   registerFocusIpc();
   registerBackupIpc();
-  const createdWindow = createWindow();
-  markMainStartupTrace('lm:main:window-created');
+  registerExternalAgentIpc();
+
+  if (!isHeadlessBridgeMode) {
+    ensureGuiShellInitialized();
+  }
 
   setupAiSecretStore();
   setupAIRunCancellation();
@@ -707,64 +1371,14 @@ if (acquiredSingleInstanceLock) {
   setupAIFreeformChat();
   setupAIRecallAnswer();
   setupAIReflection();
-  setupAIAgent();
   setupAIMemory();
   app.setAppUserModelId('com.lifemanager.app');
-
-  notificationManager = createNotificationManager({
-    getSettings: () => getMainDB().data.settings,
-    openPage: revealPageInMainWindow,
-  });
-  notificationManager.startDailySummaryScheduler();
-
-  trayManager = createTrayManager({
-    getCloseAction: () => getMainDB().data.settings.interface.closeAction ?? 'ask',
-    saveCloseAction: async (action: Exclude<CloseAction, 'ask'>) => {
-      const db = getMainDB();
-      db.data.settings = {
-        ...db.data.settings,
-        interface: {
-          ...db.data.settings.interface,
-          closeAction: action,
-        },
-      };
-      await db.write();
-    },
-    confirmCloseAction: async () => {
-      const result = await dialog.showMessageBox(mainWindow ?? undefined, {
-        type: 'question',
-        buttons: ['退出程序', '隐藏到系统托盘并继续提醒'],
-        defaultId: 1,
-        cancelId: 1,
-        title: '关闭 LifeManager',
-        message: '关闭窗口后，你希望 LifeManager 如何处理？',
-        detail: '选择“隐藏到系统托盘并继续提醒”后，应用会继续在后台运行，并保留系统提醒。',
-        checkboxLabel: '记住我的选择，可在用户选项中修改',
-        noLink: true,
-      });
-
-      if (result.response !== 0 && result.response !== 1) {
-        return null;
-      }
-
-      return {
-        action: result.response === 0 ? 'quit' : 'tray',
-        remember: result.checkboxChecked,
-      };
-    },
-    quitApp: () => app.quit(),
-    restoreMainWindow,
-    iconPath: getAppIconPath(),
-  });
-
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    trayManager.attachWindow(mainWindow);
-  }
 
   setupJournalLibraryHandlers();
   setupNotesHandlers();
   setupFocusSessionRuntime();
-  setupFocusFloatingWindowManager();
+  agentService = buildAIAgentService();
+  setupExternalAgentRuntime();
 
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
@@ -907,66 +1521,10 @@ if (acquiredSingleInstanceLock) {
     backupIpcRegistered = true;
 
     const WEB_SEARCH_CONFIG_KEY = 'ai.webSearch.config';
-    const NOTES_META_DIR = '.lifemanager';
-    const NOTES_META_FILE = 'note-meta.json';
 
     const formatBackupTimestamp = (date: Date = new Date()): string => {
       const pad = (value: number) => String(value).padStart(2, '0');
       return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-    };
-
-    const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteIndexInput[]> => {
-      const tagsByPosixRel = new Map<string, string[]>();
-      const metaPath = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-      try {
-        const metaRaw = await fs.promises.readFile(metaPath, 'utf-8');
-        const parsedMeta = JSON.parse(metaRaw) as { docs?: Record<string, { tags?: unknown }> };
-        if (parsedMeta?.docs && typeof parsedMeta.docs === 'object') {
-          for (const [docKey, metaEntry] of Object.entries(parsedMeta.docs)) {
-            const posixKey = docKey.replace(/\\/g, '/');
-            const tags = Array.isArray(metaEntry?.tags)
-              ? metaEntry.tags.filter((tag): tag is string => typeof tag === 'string')
-              : [];
-            tagsByPosixRel.set(posixKey, tags);
-          }
-        }
-      } catch {
-        // note-meta.json is optional; proceed with empty tags.
-      }
-
-      const collected: FtsNoteIndexInput[] = [];
-      const walk = async (currentDir: string) => {
-        let entries: fs.Dirent[];
-        try {
-          entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        for (const entry of entries) {
-          if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
-          const fullPath = path.join(currentDir, entry.name);
-          if (entry.isDirectory()) {
-            await walk(fullPath);
-            continue;
-          }
-          if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
-          try {
-            const content = await fs.promises.readFile(fullPath, 'utf-8');
-            const relPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
-            collected.push({
-              notePath: relPosix,
-              title: entry.name.replace(/\.md$/i, ''),
-              content,
-              tags: tagsByPosixRel.get(relPosix) ?? [],
-            });
-          } catch {
-            // Skip unreadable markdown files during rebuild.
-          }
-        }
-      };
-
-      await walk(notesRoot);
-      return collected;
     };
 
     const backupService = createBackupService({
@@ -1046,10 +1604,12 @@ if (acquiredSingleInstanceLock) {
         _event,
         options?: { defaultDir?: string; rendererPrefs?: BackupRendererPrefs },
       ) => {
+        leaseManager?.assertCanHumanEdit('backup:export-package');
         const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'zip');
         if (!targetPath) {
           return { canceled: true, secretsExcluded: true as const };
         }
+        leaseManager?.assertCanHumanEdit('backup:export-package');
         return backupService.exportBackupPackage({
           targetPath,
           rendererPrefs: options?.rendererPrefs,
@@ -1060,10 +1620,12 @@ if (acquiredSingleInstanceLock) {
     ipcMain.handle(
       'backup:export-json',
       async (_event, options?: { defaultDir?: string }) => {
+        leaseManager?.assertCanHumanEdit('backup:export-json');
         const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'json');
         if (!targetPath) {
           return { canceled: true, secretsExcluded: true as const };
         }
+        leaseManager?.assertCanHumanEdit('backup:export-json');
         return backupService.exportJsonSnapshot({ targetPath });
       },
     );
@@ -1089,6 +1651,7 @@ if (acquiredSingleInstanceLock) {
         if (!filePath) {
           throw new Error('请选择有效的备份文件路径');
         }
+        leaseManager?.assertCanHumanEdit('backup:restore-package');
         return backupService.restoreBackupFile(filePath);
       },
     );
@@ -1206,12 +1769,12 @@ if (acquiredSingleInstanceLock) {
               thumbnailPromise = (async () => {
                 const jpegBuf = await createJpegThumbnailBuffer(resolved, thumbSize);
                 if (jpegBuf) {
-                  await fs.promises.writeFile(cachePath, jpegBuf);
+                  await atomicWriteFileSafe(cachePath, jpegBuf);
                   await fs.promises.rm(failurePath, { force: true });
                   return jpegBuf;
                 }
 
-                await fs.promises.writeFile(failurePath, JSON.stringify({ failedAt: Date.now() }), 'utf-8');
+                await atomicWriteFileSafe(failurePath, JSON.stringify({ failedAt: Date.now() }));
                 return null;
               })().finally(() => {
                 pendingThumbnailBuffers.delete(cachePath);
@@ -1249,9 +1812,17 @@ if (acquiredSingleInstanceLock) {
       const range = request.headers.get('range');
       
       if (range) {
-        const parts = range.replace(/bytes=/, "").split("-");
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : size - 1;
+        const parsedRange = parseHttpByteRange(range, size);
+        if (!parsedRange) {
+          return new Response('Range Not Satisfiable', {
+            status: 416,
+            headers: withCorsHeaders({
+              'Content-Range': `bytes */${size}`,
+              'Accept-Ranges': 'bytes',
+            }),
+          });
+        }
+        const { start, end } = parsedRange;
         const chunksize = (end - start) + 1;
         const stream = fs.createReadStream(resolved, { start, end });
 
@@ -1286,6 +1857,10 @@ if (acquiredSingleInstanceLock) {
   }
 
   app.on('activate', () => {
+    if (headlessLifecycle?.isHeadless()) {
+      void headlessLifecycle.promoteHeadlessToGui();
+      return;
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
@@ -1301,6 +1876,9 @@ if (acquiredSingleInstanceLock) {
 }
 
 app.on('window-all-closed', () => {
+  if (headlessLifecycle?.isHeadless()) {
+    return;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -1339,7 +1917,64 @@ app.on('before-quit', (event) => {
     return;
   }
 
+  const hasPendingExternalCleanup =
+    !externalShutdownDrained
+    && (Boolean(leaseManager?.isWriteLeaseActive()) || (focusDeferralTray?.getPendingCount() ?? 0) > 0);
+  if (hasPendingExternalCleanup) {
+    event.preventDefault();
+    if (externalShutdownDrainInFlight) return;
+
+    externalShutdownDrainInFlight = true;
+    const drainPromise = (async () => {
+      if (leaseManager?.isWriteLeaseActive()) {
+        await leaseManager.forceAbortAndRestore('应用退出，自动收回未提交外部写入并还原快照');
+      }
+      if ((focusDeferralTray?.getPendingCount() ?? 0) > 0) {
+        await focusDeferralTray?.flushPendingFocusCompletions();
+      }
+    })();
+    const timeoutPromise = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 5_000);
+      timer.unref?.();
+    });
+
+    void Promise.race([drainPromise, timeoutPromise])
+      .catch(() => undefined)
+      .finally(() => {
+        externalShutdownDrained = true;
+        externalShutdownDrainInFlight = false;
+        app.quit();
+      });
+    return;
+  }
+
+  isAppQuitting = true;
+  setDBExternalWriteLeaseGuard(null);
+  setNotesExternalWriteLeaseGuard(null);
+  setJournalExternalWriteLeaseGuard(null);
+  setAIMemoryExternalWriteLeaseGuard(null);
+  setAIAgentExternalWriteLeaseGuard(null);
+  headlessLifecycle?.dispose();
+  headlessLifecycle = null;
+  leaseManager?.dispose();
+  leaseManager = null;
+  focusDeferralTray = null;
+  mcpHttpHandler?.close();
+  mcpHttpHandler = null;
+  void externalBridgeServer?.stop();
+  externalBridgeServer = null;
+  bridgeAuthManager = null;
+  agentService = null;
+
   trayManager?.markQuitting();
+  if (powerResumeListenerRegistered && powerMonitor) {
+    if (typeof powerMonitor.off === 'function') {
+      powerMonitor.off('resume', handlePowerResume);
+    } else if (typeof powerMonitor.removeListener === 'function') {
+      powerMonitor.removeListener('resume', handlePowerResume);
+    }
+    powerResumeListenerRegistered = false;
+  }
   notificationManager?.dispose();
   notificationManager = null;
   focusSessionRuntime?.dispose();

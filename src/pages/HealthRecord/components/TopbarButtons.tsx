@@ -37,6 +37,7 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
 }) => {
   const { openCsvImport } = useHealthCsvImport();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const wasPickerOpenOnMouseDownRef = useRef(false);
   const tablistRef = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
 
@@ -139,6 +140,8 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
           id="health-csv-btn"
           data-testid="health-csv-btn"
           hidden={activeSection !== 'sleep'}
+          aria-label="导入 CSV"
+          title="导入 CSV"
           icon={<FigmaIcon name="download" size={15} className="i" />}
           onClick={openCsvImport}
         >
@@ -188,9 +191,19 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
             aria-label="选择日期"
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
-            onClick={() => setPickerOpen((open) => !open)}
+            onMouseDown={() => {
+              wasPickerOpenOnMouseDownRef.current = pickerOpen;
+            }}
+            onClick={() => {
+              if (wasPickerOpenOnMouseDownRef.current) {
+                wasPickerOpenOnMouseDownRef.current = false;
+                setPickerOpen(false);
+                return;
+              }
+              setPickerOpen((open) => !open);
+            }}
           />
-          <span className="health-date-picker-anchor">
+          <span className="health-date-picker-anchor" aria-hidden="true">
             <DatePicker
               value={selectedDate}
               open={pickerOpen}
@@ -199,6 +212,7 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
               format="YYYY-MM-DD"
               allowClear={false}
               inputReadOnly
+              tabIndex={-1}
               classNames={{ root: 'health-date-picker-anchor-host', popup: { root: paperFloatingPanelClassNames.datePicker } }}
               onChange={(value) => {
                 if (value) {

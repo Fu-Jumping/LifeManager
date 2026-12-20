@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { SleepRecord } from '../../../types';
+import { parseHourMinute } from '../../../utils/logicalDate';
 import {
   SLEEP_TRACK_SPAN,
   SLEEP_TRACK_START,
@@ -52,18 +53,40 @@ const toTrackMinutes = (time: string): number => {
 };
 
 const isRecordOutOfTrack = (bedTime: string, wakeTime: string): boolean => {
+  const parsedBed = parseHourMinute(bedTime, { allow24: false });
+  const parsedWake = parseHourMinute(wakeTime, { allow24: false });
+  if (!parsedBed || !parsedWake) return true;
   const bed = toTrackMinutes(bedTime);
   const wake = toTrackMinutes(wakeTime);
-  return bed > SLEEP_TRACK_END || wake > SLEEP_TRACK_END || bed >= wake;
+  return bed < SLEEP_TRACK_START || bed > SLEEP_TRACK_END || wake < SLEEP_TRACK_START || wake > SLEEP_TRACK_END || bed >= wake;
 };
 
 type SleepChipEditorKind = 'bed' | 'wake' | 'latency' | null;
 
-const clampBed = (value: number, wake: number, latencyMinutes: number): number =>
-  Math.max(SLEEP_TRACK_START, Math.min(roundToStep(value), wake - latencyMinutes - 30));
+const resolveRoundedLatency = (value?: number): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.round(value);
+};
 
-const clampWake = (value: number, bed: number, latencyMinutes: number): number =>
-  Math.min(SLEEP_TRACK_START + SLEEP_TRACK_SPAN, Math.max(roundToStep(value), bed + latencyMinutes + 30));
+const clampBed = (value: number, wake: number, latencyMinutes: number, currentBed?: number): number => {
+  const safeLatency = Math.max(0, Number.isFinite(latencyMinutes) ? latencyMinutes : 0);
+  const baseMax = Math.min(SLEEP_TRACK_END, wake - safeLatency - 30);
+  const upperBound = currentBed !== undefined && currentBed > baseMax
+    ? Math.min(SLEEP_TRACK_END, currentBed)
+    : Math.max(SLEEP_TRACK_START, baseMax);
+  return Math.max(SLEEP_TRACK_START, Math.min(roundToStep(value), upperBound));
+};
+
+const clampWake = (value: number, bed: number, latencyMinutes: number, currentWake?: number): number => {
+  const safeLatency = Math.max(0, Number.isFinite(latencyMinutes) ? latencyMinutes : 0);
+  const baseMin = Math.max(SLEEP_TRACK_START, bed + safeLatency + 30);
+  const lowerBound = currentWake !== undefined && currentWake < baseMin
+    ? Math.max(SLEEP_TRACK_START, currentWake)
+    : Math.min(SLEEP_TRACK_END, baseMin);
+  return Math.min(SLEEP_TRACK_END, Math.max(roundToStep(value), lowerBound));
+};
 
 const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   record,
@@ -72,22 +95,34 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
 }) => {
   const [bedMinutes, setBedMinutes] = useState(() => toTrackMinutes(record.bedTime));
   const [wakeMinutes, setWakeMinutes] = useState(() => toTrackMinutes(record.wakeTime));
-  const [latency, setLatency] = useState(() => Math.max(0, record.sleepLatencyMinutes ?? 0));
+  const [latency, setLatency] = useState(() => resolveRoundedLatency(record.sleepLatencyMinutes));
   const [awakenings, setAwakenings] = useState(() => record.nightAwakenings ?? 0);
   const [chipEditor, setChipEditor] = useState<SleepChipEditorKind>(null);
   const [chipDraft, setChipDraft] = useState('');
+  const [chipError, setChipError] = useState<string | null>(null);
   const dragRef = useRef<{ kind: 'bed' | 'wake'; rect: DOMRect } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const chipCommittedRef = useRef(false);
   const [dragging, setDragging] = useState<'bed' | 'wake' | null>(null);
   // 拖动期间的最新值镜像：pointerup 提交时闭包里的 state 已过期，用 ref 保证提交真实拖动结果。
   const latestRef = useRef({ bed: bedMinutes, wake: wakeMinutes, latency });
 
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
+
   const isOutOfTrack = isRecordOutOfTrack(record.bedTime, record.wakeTime);
+
+  useEffect(() => {
+    setChipError(null);
+  }, [record.id, record.bedTime, record.wakeTime, record.sleepLatencyMinutes]);
 
   useEffect(() => {
     if (dragging || chipEditor) return;
     const nextBed = toTrackMinutes(record.bedTime);
     const nextWake = toTrackMinutes(record.wakeTime);
-    const nextLatency = Math.max(0, record.sleepLatencyMinutes ?? 0);
+    const nextLatency = resolveRoundedLatency(record.sleepLatencyMinutes);
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
     setLatency(nextLatency);
@@ -125,11 +160,11 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
 
   const applyMinutes = useCallback((kind: 'bed' | 'wake', rawMinutes: number) => {
     if (kind === 'bed') {
-      const nextBed = clampBed(rawMinutes, latestRef.current.wake, latestRef.current.latency);
+      const nextBed = clampBed(rawMinutes, latestRef.current.wake, latestRef.current.latency, latestRef.current.bed);
       latestRef.current = { ...latestRef.current, bed: nextBed };
       setBedMinutes(nextBed);
     } else {
-      const nextWake = clampWake(rawMinutes, latestRef.current.bed, latestRef.current.latency);
+      const nextWake = clampWake(rawMinutes, latestRef.current.bed, latestRef.current.latency, latestRef.current.wake);
       latestRef.current = { ...latestRef.current, wake: nextWake };
       setWakeMinutes(nextWake);
     }
@@ -142,15 +177,15 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   const railRef = useRef<HTMLDivElement | null>(null);
 
   const handleRailPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (isOutOfTrack) return;
+    if (isOutOfTrack || (typeof event.button === 'number' && event.button !== 0)) return;
     if ((event.target as HTMLElement).closest('[data-handle]')) return;
     const rect = railRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || rect.width <= 0) return;
     const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
     const clicked = SLEEP_TRACK_START + ratio * SLEEP_TRACK_SPAN;
     const kind = Math.abs(clicked - bedMinutes) <= Math.abs(clicked - wakeMinutes) ? 'bed' : 'wake';
-    const nextBed = kind === 'bed' ? clampBed(clicked, wakeMinutes, latency) : bedMinutes;
-    const nextWake = kind === 'wake' ? clampWake(clicked, bedMinutes, latency) : wakeMinutes;
+    const nextBed = kind === 'bed' ? clampBed(clicked, wakeMinutes, latency, bedMinutes) : bedMinutes;
+    const nextWake = kind === 'wake' ? clampWake(clicked, bedMinutes, latency, wakeMinutes) : wakeMinutes;
     latestRef.current = { bed: nextBed, wake: nextWake, latency };
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
@@ -158,31 +193,42 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   };
 
   const startHandleDrag = (kind: 'bed' | 'wake', event: React.PointerEvent<HTMLButtonElement>) => {
-    if (isOutOfTrack) return;
+    if (isOutOfTrack || (typeof event.button === 'number' && event.button !== 0)) return;
     event.preventDefault();
     const rect = railRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || rect.width <= 0) return;
+    dragCleanupRef.current?.();
     latestRef.current = { bed: bedMinutes, wake: wakeMinutes, latency };
     dragRef.current = { kind, rect };
     setDragging(kind);
+    let committed = false;
     const onMove = (moveEvent: PointerEvent) => {
       const drag = dragRef.current;
-      if (!drag) return;
+      if (!drag || drag.rect.width <= 0) return;
       const ratio = Math.min(1, Math.max(0, (moveEvent.clientX - drag.rect.left) / drag.rect.width));
       applyMinutes(drag.kind, SLEEP_TRACK_START + ratio * SLEEP_TRACK_SPAN);
     };
-    const onUp = () => {
+    const cleanupListeners = () => {
       dragRef.current = null;
       setDragging(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (dragCleanupRef.current === cleanupListeners) {
+        dragCleanupRef.current = null;
+      }
+    };
+    const onUp = () => {
+      if (committed) return;
+      committed = true;
+      cleanupListeners();
       commitValues({
         bed: latestRef.current.bed,
         wake: latestRef.current.wake,
         latency: latestRef.current.latency,
       });
     };
+    dragCleanupRef.current = cleanupListeners;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -190,45 +236,75 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
 
   const handleHandleKeyDown = (kind: 'bed' | 'wake', event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (isOutOfTrack) return;
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (
+      event.key !== 'ArrowLeft'
+      && event.key !== 'ArrowRight'
+      && event.key !== 'ArrowUp'
+      && event.key !== 'ArrowDown'
+    ) {
+      return;
+    }
     event.preventDefault();
+    event.stopPropagation();
     const step = event.shiftKey ? 15 : 5;
-    const delta = event.key === 'ArrowRight' ? step : -step;
+    const delta = (event.key === 'ArrowRight' || event.key === 'ArrowUp') ? step : -step;
     const base = kind === 'bed' ? bedMinutes : wakeMinutes;
-    const nextBed = kind === 'bed' ? clampBed(base + delta, wakeMinutes, latency) : bedMinutes;
-    const nextWake = kind === 'wake' ? clampWake(base + delta, bedMinutes, latency) : wakeMinutes;
+    const nextBed = kind === 'bed' ? clampBed(base + delta, wakeMinutes, latency, bedMinutes) : bedMinutes;
+    const nextWake = kind === 'wake' ? clampWake(base + delta, bedMinutes, latency, wakeMinutes) : wakeMinutes;
     latestRef.current = { bed: nextBed, wake: nextWake, latency };
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
     commitValues({ bed: nextBed, wake: nextWake, latency });
   };
 
+  const maxLatencyMinutes = Math.max(0, Math.min(120, win.inBed - 30));
+
   const openChipEditor = (kind: Exclude<SleepChipEditorKind, null>) => {
     if (isOutOfTrack && kind !== 'latency') return;
+    chipCommittedRef.current = false;
+    setChipError(null);
     setChipEditor(kind);
     setChipDraft(kind === 'latency' ? String(latency) : (kind === 'bed' ? activeBedTime : activeWakeTime));
   };
 
   const commitChipEditor = () => {
+    if (chipCommittedRef.current) return;
+    chipCommittedRef.current = true;
     const kind = chipEditor;
     setChipEditor(null);
     if (!kind) return;
     if (kind === 'latency') {
-      const value = Math.max(0, Math.min(120, Number(chipDraft) || 0));
+      const parsedLatency = Number(chipDraft);
+      const roundedLatency = Number.isFinite(parsedLatency) ? Math.round(parsedLatency) : 0;
+      const value = Math.max(0, Math.min(maxLatencyMinutes, roundedLatency));
+      setChipError(null);
       latestRef.current = { bed: bedMinutes, wake: wakeMinutes, latency: value };
       setLatency(value);
       commitValues({ bed: bedMinutes, wake: wakeMinutes, latency: value });
       return;
     }
     if (isOutOfTrack) return;
-    if (!/^\d{1,2}:\d{2}$/.test(chipDraft.trim())) return;
-    const candidateBed = kind === 'bed' ? chipDraft.trim() : minToHm(bedMinutes);
-    const candidateWake = kind === 'wake' ? chipDraft.trim() : minToHm(wakeMinutes);
+    const parsedTime = parseHourMinute(chipDraft.trim(), { allow24: false });
+    if (!parsedTime) {
+      setChipError('请输入有效的 HH:mm 时间（00:00–23:59）');
+      return;
+    }
+    const normalizedTime = `${String(parsedTime.hour).padStart(2, '0')}:${String(parsedTime.minute).padStart(2, '0')}`;
+    const candidateBed = kind === 'bed' ? normalizedTime : minToHm(bedMinutes);
+    const candidateWake = kind === 'wake' ? normalizedTime : minToHm(wakeMinutes);
     const bed = toTrackMinutes(candidateBed);
     const wake = toTrackMinutes(candidateWake);
+    if (bed < SLEEP_TRACK_START || bed > SLEEP_TRACK_END || wake < SLEEP_TRACK_START || wake > SLEEP_TRACK_END || bed >= wake) {
+      setChipError(READONLY_TRACK_MESSAGE);
+      return;
+    }
     const inBed = wake - bed;
     const net = Math.max(0, inBed - latency);
-    if (inBed < 60 || inBed > 960 || net < 30) return;
+    if (inBed < 60 || inBed > 960 || net < 30) {
+      setChipError(null);
+      return;
+    }
+    setChipError(null);
     latestRef.current = { bed, wake, latency };
     setBedMinutes(bed);
     setWakeMinutes(wake);
@@ -251,7 +327,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
           className="chip"
           value={chipDraft}
           min={kind === 'latency' ? 0 : undefined}
-          max={kind === 'latency' ? 120 : undefined}
+          max={kind === 'latency' ? maxLatencyMinutes : undefined}
           step={kind === 'latency' ? 5 : undefined}
           aria-label={kind === 'latency' ? '入睡耗时（分钟）' : (kind === 'bed' ? '入睡时间' : '起床时间')}
           autoFocus
@@ -264,6 +340,8 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
               commitChipEditor();
             }
             if (event.key === 'Escape') {
+              chipCommittedRef.current = true;
+              setChipError(null);
               setChipEditor(null);
             }
           }}
@@ -334,11 +412,16 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
               />
               <button
                 type="button"
+                role="slider"
                 className={`sleep-handle${dragging === 'bed' ? ' is-dragging' : ''}`}
                 data-handle="bed"
                 data-testid="sleep-handle-bed"
                 style={{ insetInlineStart: `${bedPct}%` }}
-                aria-label="拖动或按左右方向键调整入睡时间"
+                aria-label="拖动或按方向键调整入睡时间"
+                aria-valuemin={SLEEP_TRACK_START}
+                aria-valuemax={Math.max(SLEEP_TRACK_START, bedMinutes > wakeMinutes - latency - 30 ? bedMinutes : wakeMinutes - latency - 30)}
+                aria-valuenow={bedMinutes}
+                aria-valuetext={minToHm(bedMinutes)}
                 onPointerDown={(event) => startHandleDrag('bed', event)}
                 onKeyDown={(event) => handleHandleKeyDown('bed', event)}
               >
@@ -347,11 +430,16 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
               </button>
               <button
                 type="button"
+                role="slider"
                 className={`sleep-handle${dragging === 'wake' ? ' is-dragging' : ''}`}
                 data-handle="wake"
                 data-testid="sleep-handle-wake"
                 style={{ insetInlineStart: `${wakePct}%` }}
-                aria-label="拖动或按左右方向键调整起床时间"
+                aria-label="拖动或按方向键调整起床时间"
+                aria-valuemin={Math.min(SLEEP_TRACK_END, wakeMinutes < bedMinutes + latency + 30 ? wakeMinutes : bedMinutes + latency + 30)}
+                aria-valuemax={SLEEP_TRACK_END}
+                aria-valuenow={wakeMinutes}
+                aria-valuetext={minToHm(wakeMinutes)}
                 onPointerDown={(event) => startHandleDrag('wake', event)}
                 onKeyDown={(event) => handleHandleKeyDown('wake', event)}
               >
@@ -364,6 +452,10 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
         {isOutOfTrack ? (
           <div className="sleep-track__readonly-note" data-testid="sleep-track-readonly-note">
             {READONLY_TRACK_MESSAGE}
+          </div>
+        ) : chipError ? (
+          <div className="sleep-track__readonly-note" role="alert" data-testid="sleep-chip-error">
+            {chipError}
           </div>
         ) : null}
       </div>

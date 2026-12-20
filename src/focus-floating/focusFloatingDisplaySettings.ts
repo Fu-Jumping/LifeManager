@@ -340,20 +340,29 @@ export const buildFocusFloatingResponsiveMetrics = (
     box.scale,
   );
   const estimatedCharacterCount = Math.max(1, options.primaryText.trim().length);
+  const compactBarDualClock = responsiveLayout === 'bar' && height <= 80 && options.hasSecondaryText;
+  const cappedBasePrimaryFontSize = compactBarDualClock
+    ? Math.min(basePrimaryFontSize, 16)
+    : basePrimaryFontSize;
   const maxReadableTimeWidth = responsiveLayout === 'bar'
     ? roundedLerp(78, 90, box.scale)
     : responsiveLayout === 'stack'
       ? Math.min(width - box.paddingInline * 2, Math.max(78, ringSize + 4))
       : Math.min(width - ringSize - box.paddingInline * 2 - 22, Math.max(86, ringSize + 8));
-  const primaryMaxWidth = Math.max(
+  const rawPrimaryMaxWidth = Math.max(
     40,
     Math.round(Math.min(width - box.paddingInline * 2, Math.max(ringSize - 12, maxReadableTimeWidth))),
   );
+  const longClockTightRing = ringSize <= 60 && estimatedCharacterCount >= 9;
+  const primaryMaxWidth = longClockTightRing
+    ? Math.min(rawPrimaryMaxWidth, Math.max(48, ringSize + 8))
+    : rawPrimaryMaxWidth;
+  const minPrimaryFontSize = longClockTightRing ? 10 : 12;
   const fittedFontSize = primaryMaxWidth / (estimatedCharacterCount * 0.58);
-  const primaryFontSize = Math.max(12, Math.floor(clamp(
-    Math.min(basePrimaryFontSize, fittedFontSize),
-    12,
-    basePrimaryFontSize,
+  const primaryFontSize = Math.max(minPrimaryFontSize, Math.floor(clamp(
+    Math.min(cappedBasePrimaryFontSize, fittedFontSize),
+    minPrimaryFontSize,
+    cappedBasePrimaryFontSize,
   )));
 
   return {
@@ -361,16 +370,20 @@ export const buildFocusFloatingResponsiveMetrics = (
     density,
     ringSize,
     primaryFontSize,
-    secondaryFontSize: responsiveLayout === 'bar'
-      ? roundedLerp(10, 11, box.scale)
-      : density === 'comfortable'
-        ? 12
-        : 10,
-    statusFontSize: responsiveLayout === 'bar'
-      ? roundedLerp(10, 11, box.scale)
-      : density === 'comfortable'
-        ? 12
-        : 10,
+    secondaryFontSize: compactBarDualClock
+      ? 9
+      : responsiveLayout === 'bar'
+        ? roundedLerp(10, 11, box.scale)
+        : density === 'comfortable'
+          ? 12
+          : 10,
+    statusFontSize: compactBarDualClock
+      ? 9
+      : responsiveLayout === 'bar'
+        ? roundedLerp(10, 11, box.scale)
+        : density === 'comfortable'
+          ? 12
+          : 10,
     actionSize: box.actionSize,
     gap: box.gap,
     paddingInline: box.paddingInline,

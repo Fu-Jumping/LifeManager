@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { AutoComplete, Form, Select, Space, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
+import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
+
+const ExternalAgentHubModal = React.lazy(() => import('./ExternalAgentHubModal'));
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -27,6 +30,10 @@ interface UserOptionsAiTabProps {
   aiValidationResult: AIConnectionValidationResult | null;
   aiModelDiscoveryLoading: boolean;
   aiModelDiscoveryResult: AIModelDiscoveryResult | null;
+  aiWebSearchKeyStatus: boolean | null;
+  aiWebSearchKeyDraft: string;
+  aiWebSearchKeySaving: boolean;
+  showWebSearchKey: boolean;
   onAiKeyDraftChange: (value: string) => void;
   onValidateAiConnection: () => void;
   onAiProviderPresetChange: (
@@ -36,6 +43,10 @@ interface UserOptionsAiTabProps {
   onAiBaseUrlCommit: () => void;
   onAiKeyBlur: () => void;
   onAiKeyPressEnter: () => void;
+  onAiWebSearchKeyDraftChange: (value: string) => void;
+  onToggleShowWebSearchKey: () => void;
+  onSaveWebSearchKey: () => void;
+  onClearWebSearchKey: () => void;
 }
 
 const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; secondary: string }> = {
@@ -63,6 +74,49 @@ const PROVIDER_OPTION_ORDER: readonly AIProviderPreset[] = [
   'new-api',
   'custom-openai-compatible',
 ];
+
+const renderProviderSelectedLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
+  const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
+  if (!displayMeta) {
+    return providerPreset;
+  }
+  const preset = getAIProviderPreset(providerPreset);
+  return (
+    <Space size={8} align="center" style={{ minWidth: 0 }}>
+      {preset?.logoSrc ? (
+        <img
+          src={preset.logoSrc}
+          alt=""
+          width={16}
+          height={16}
+          style={{ display: 'block', flexShrink: 0, borderRadius: 4 }}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          style={{
+            width: 16,
+            height: 16,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 4,
+            background: 'var(--lm-ds-fill-1)',
+            color: 'var(--lm-ds-label-secondary)',
+            fontSize: 8,
+            fontWeight: 600,
+            flexShrink: 0,
+          }}
+        >
+          {preset?.logoText ?? displayMeta.primary.slice(0, 2).toUpperCase()}
+        </span>
+      )}
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {displayMeta.primary}
+      </span>
+    </Space>
+  );
+};
 
 const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
   const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
@@ -271,16 +325,28 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   aiValidationResult,
   aiModelDiscoveryLoading,
   aiModelDiscoveryResult,
+  aiWebSearchKeyStatus,
+  aiWebSearchKeyDraft,
+  aiWebSearchKeySaving,
+  showWebSearchKey,
   onAiKeyDraftChange,
   onValidateAiConnection,
   onAiProviderPresetChange,
   onAiBaseUrlCommit,
   onAiKeyBlur,
   onAiKeyPressEnter,
+  onAiWebSearchKeyDraftChange,
+  onToggleShowWebSearchKey,
+  onSaveWebSearchKey,
+  onClearWebSearchKey,
 }) => {
   const [showApiKey, setShowApiKey] = useState(false);
+  const [hasOpenedExternalHub, setHasOpenedExternalHub] = useState(false);
+  const [isExternalHubOpen, setIsExternalHubOpen] = useState(false);
   const providerPreset = Form.useWatch('aiProviderPreset', form) as AIProviderPreset | undefined;
   const baseUrlPreview = Form.useWatch('aiBaseUrl', form) as string | undefined;
+  const webSearchProvider = Form.useWatch('aiWebSearchProvider', form) as 'tavily' | 'native' | undefined;
+  const isTavilySearchProvider = webSearchProvider !== 'native';
   const selectedPreset = getAIProviderPreset(providerPreset ?? 'openai');
   const endpointPreview = resolveAIEndpointProfile(
     providerPreset ?? 'openai',
@@ -328,6 +394,11 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     onAiProviderPresetChange(nextPresetId, nextPreset?.defaultBaseUrl);
   };
 
+  const handleOpenExternalHub = () => {
+    setHasOpenedExternalHub(true);
+    setIsExternalHubOpen(true);
+  };
+
   return (
     <>
       <Title level={4} style={sectionTitleStyle}>AI 助手</Title>
@@ -344,7 +415,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               placeholder="选择要接入的模型服务"
               onChange={handleProviderChange}
               options={[...providerOptions, ...fallbackProviderOptions]}
-              optionLabelProp="label"
+              labelRender={({ value }) => renderProviderSelectedLabel(value as AIProviderPreset)}
               classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
             />
           </Form.Item>
@@ -364,7 +435,22 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
             <Form.Item
               name="aiModel"
               label="模型"
-              extra={[modelDiscoveryLine?.text, providerModelHint].filter(Boolean).join(' ')}
+              extra={
+                modelDiscoveryLine || providerModelHint ? (
+                  <Space orientation="vertical" size={2} style={{ marginTop: 4 }}>
+                    {modelDiscoveryLine ? (
+                      <Text type={modelDiscoveryLine.type} style={{ fontSize: 12 }}>
+                        {modelDiscoveryLine.text}
+                      </Text>
+                    ) : null}
+                    {providerModelHint ? (
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {providerModelHint}
+                      </Text>
+                    ) : null}
+                  </Space>
+                ) : undefined
+              }
               validateStatus={modelDiscoveryLine?.type === 'danger' ? 'error' : undefined}
             >
               <AutoComplete
@@ -384,7 +470,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           </div>
 
           <Form.Item
-            label={<label htmlFor="ai-api-key-input">API Key</label>}
+            htmlFor="ai-api-key-input"
+            label="API Key"
             style={{ marginBottom: 0 }}
           >
             <DSInput
@@ -499,7 +586,127 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               ))}
           </Space>
         </section>
+
+        <ExternalAgentStatusPanel onOpenHub={handleOpenExternalHub} />
+
+        <section
+          className="user-options-paper__section-card"
+          aria-label="联网搜索设置"
+          data-testid="ai-web-search-settings"
+        >
+          <Title level={5} style={{ marginTop: 0 }}>联网搜索</Title>
+          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
+            <Form.Item
+              name="aiWebSearchEnabled"
+              label="启用联网搜索"
+              valuePropName="checked"
+              extra="仅开启「联网增强」的对话会调用外部搜索。"
+            >
+              <DSSwitch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
+            </Form.Item>
+            <Form.Item name="aiWebSearchProvider" label="搜索路径">
+              <Select
+                aria-label="搜索路径"
+                data-testid="ai-web-search-provider"
+                classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
+                options={[
+                  { value: 'tavily', label: 'Tavily 搜索服务' },
+                  { value: 'native', label: '模型原生搜索（暂未接入）', disabled: true },
+                ]}
+              />
+            </Form.Item>
+          </div>
+
+          <div
+            style={
+              isTavilySearchProvider
+                ? undefined
+                : { opacity: 0.5, pointerEvents: 'none' }
+            }
+            aria-hidden={!isTavilySearchProvider}
+          >
+            <Form.Item
+              name="aiWebSearchEndpoint"
+              label="Tavily 接口地址"
+              extra="留空默认 https://api.tavily.com/search"
+            >
+              <DSInput
+                aria-label="Tavily 接口地址"
+                placeholder="https://api.tavily.com/search"
+                disabled={!isTavilySearchProvider}
+                allowClear
+              />
+            </Form.Item>
+            <Form.Item
+              label="Tavily API Key"
+              style={{ marginBottom: 0 }}
+              extra={
+                aiWebSearchKeyStatus === null
+                  ? '密钥仅保存在本机加密存储。'
+                  : (aiWebSearchKeyStatus
+                      ? '已保存密钥（仅保存在本机加密存储），输入新值可替换。'
+                      : '尚未保存密钥；未保存时联网搜索不可用。')
+              }
+            >
+              <Space size={8} style={{ width: '100%' }} orientation="vertical">
+                <DSInput
+                  type={showWebSearchKey ? 'text' : 'password'}
+                  aria-label="Tavily API Key"
+                  data-testid="ai-web-search-key"
+                  value={aiWebSearchKeyDraft}
+                  disabled={!isTavilySearchProvider}
+                  onChange={(event) => onAiWebSearchKeyDraftChange(event.target.value)}
+                  placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
+                  autoComplete="new-password"
+                  suffix={(
+                    <DSGhostButton
+                      iconOnly
+                      size="sm"
+                      icon={showWebSearchKey ? 'eye-off' : 'eye'}
+                      aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
+                      onClick={onToggleShowWebSearchKey}
+                    />
+                  )}
+                />
+                <Space size={8} wrap>
+                  <DSButton
+                    intent="solid"
+                    mode="outlined"
+                    data-testid="ai-web-search-key-save"
+                    onClick={onSaveWebSearchKey}
+                    loading={aiWebSearchKeySaving}
+                    disabled={!isTavilySearchProvider || aiWebSearchKeyStatus === null || !aiWebSearchKeyDraft.trim()}
+                  >
+                    保存密钥
+                  </DSButton>
+                  {aiWebSearchKeyStatus ? (
+                    <DSButton
+                      intent="danger"
+                      mode="outlined"
+                      data-testid="ai-web-search-key-clear"
+                      onClick={onClearWebSearchKey}
+                      loading={aiWebSearchKeySaving}
+                      disabled={!isTavilySearchProvider}
+                    >
+                      清除密钥
+                    </DSButton>
+                  ) : null}
+                </Space>
+              </Space>
+            </Form.Item>
+          </div>
+        </section>
       </div>
+
+      {hasOpenedExternalHub ? (
+        <Suspense fallback={null}>
+          <ExternalAgentHubModal
+            open={isExternalHubOpen}
+            onClose={() => setIsExternalHubOpen(false)}
+            stackLevel={2}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 };

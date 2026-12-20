@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   CheckIcon,
@@ -37,8 +37,10 @@ export const ModelSelect = ({
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [alignEnd, setAlignEnd] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
@@ -77,7 +79,27 @@ export const ModelSelect = ({
 
   useEffect(() => {
     if (open) {
-      searchRef.current?.focus();
+      if (notConfigured) {
+        menuRef.current?.focus();
+      } else {
+        searchRef.current?.focus();
+      }
+    } else {
+      setAlignEnd(false);
+    }
+  }, [open, notConfigured]);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) {
+      return;
+    }
+    const menuRect = menuRef.current.getBoundingClientRect();
+    const boundaryEl = rootRef.current?.closest('.aiwb-workspace__main') as HTMLElement | null;
+    const rightLimit = boundaryEl
+      ? boundaryEl.getBoundingClientRect().right - 8
+      : window.innerWidth - 8;
+    if (menuRect.right > rightLimit && menuRect.width > 0) {
+      setAlignEnd(true);
     }
   }, [open]);
 
@@ -112,21 +134,26 @@ export const ModelSelect = ({
   };
 
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
       event.preventDefault();
       setOpen(true);
     }
   };
 
-  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       closeMenu();
       return;
     }
-    if (event.nativeEvent.isComposing) {
+    if (
+      event.nativeEvent.isComposing
+      || event.keyCode === 229
+      || event.key === 'Process'
+    ) {
       return;
     }
+    const isFromSearch = event.target === searchRef.current;
     if (filteredOptions.length === 0) {
       return;
     }
@@ -136,7 +163,13 @@ export const ModelSelect = ({
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setHighlightIndex((index) => Math.max(index - 1, 0));
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Home' && (!isFromSearch || keyword.length === 0)) {
+      event.preventDefault();
+      setHighlightIndex(0);
+    } else if (event.key === 'End' && (!isFromSearch || keyword.length === 0)) {
+      event.preventDefault();
+      setHighlightIndex(filteredOptions.length - 1);
+    } else if (event.key === 'Enter' || (event.key === ' ' && !isFromSearch)) {
       event.preventDefault();
       const highlighted = filteredOptions[highlightIndex];
       if (highlighted) {
@@ -161,10 +194,19 @@ export const ModelSelect = ({
       >
         <SparkleIcon size={12} strokeWidth={2.2} />
         <span className="aiwb-chip-model__label">{model}</span>
-        <ChevronDownIcon size={10} strokeWidth={2.6} />
+        <ChevronDownIcon size={12} strokeWidth={2.4} />
       </button>
       {open && (
-        <div className="aiwb-model-menu" data-testid="ai-chat-model-menu" role="dialog" aria-label="选择模型">
+        <div
+          ref={menuRef}
+          tabIndex={-1}
+          className="aiwb-model-menu"
+          data-testid="ai-chat-model-menu"
+          data-align={alignEnd ? 'end' : undefined}
+          role="dialog"
+          aria-label="选择模型"
+          onKeyDown={handleMenuKeyDown}
+        >
           {!notConfigured && (
             <div className="aiwb-model-menu__search">
               <SearchIcon size={13} strokeWidth={2.1} />
@@ -175,11 +217,10 @@ export const ModelSelect = ({
                 placeholder="搜索模型…"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
-                onKeyDown={handleSearchKeyDown}
               />
             </div>
           )}
-          <div className="aiwb-model-menu__list">
+          <div className="aiwb-model-menu__list aiwb-scroll">
             {notConfigured ? (
               <p className="aiwb-model-menu__hint" data-testid="ai-chat-model-not-configured">
                 请先在设置中完成 AI 接入配置（服务商 / 服务地址 / 访问密钥）。

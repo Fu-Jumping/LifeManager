@@ -20,15 +20,26 @@ export interface ActionProposalCardsProps {
   onInspect?: (proposalId: string) => void;
 }
 
-const getModeTag = (proposal: AIActionProposal): string => {
+const getModeTag = (
+  proposal: AIActionProposal,
+  variant: 'default' | 'reflection',
+  execution?: AIActionExecution,
+): string => {
   if (proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked') {
     return '已阻止';
   }
-
+  if (proposal.status === 'undone' || Boolean(execution?.undoneAt)) {
+    return '已撤销';
+  }
+  if (proposal.status === 'rejected') {
+    return variant === 'reflection' ? '已婉拒' : '已拒绝';
+  }
+  if (proposal.status === 'executed' || Boolean(execution)) {
+    return '已执行';
+  }
   if (proposal.riskLevel === 'high') {
     return '高风险';
   }
-
   return proposal.executionMode === 'auto' ? '自动' : '需确认';
 };
 
@@ -54,21 +65,29 @@ export const ActionProposalCards = ({
     {proposals.map((proposal) => {
       const execution = executions.find((item) => item.proposalId === proposal.id);
       const blocked = proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked';
+      const rejected = proposal.status === 'rejected';
+      const undone = proposal.status === 'undone' || Boolean(execution?.undoneAt);
       const executed = proposal.status === 'executed' || Boolean(execution);
-      const needsConfirm = !blocked && !executed && proposal.riskLevel !== 'low';
+      const terminal = blocked || executed || rejected || undone;
+      const isHighRisk = !terminal && proposal.riskLevel === 'high';
       // 侧边栏#1：自动执行失败的提案放开确认按钮——auto 提案没有对应执行记录且仍为
       // pending，即自动执行失败/未落地（数据层已同步降级 confirm），页面确认处理器
       // 本就不限 executionMode，这里补齐 UI 半边。
       const failedAutoPending = proposal.executionMode === 'auto'
         && proposal.status === 'pending'
         && !execution;
-      const canConfirm = !blocked && !executed
+      const canConfirm = !terminal
         && (proposal.executionMode === 'confirm' || failedAutoPending);
-      const canReject = !blocked && !executed;
+      const canReject = !terminal;
       const proposalBusy = Boolean(busy || busyProposalIds?.has(proposal.id));
       const executionBusy = Boolean(busy || (execution && busyExecutionIds?.has(execution.id)));
       const selected = selectedProposalId === proposal.id;
       const hasPreview = Boolean(proposal.preview?.fieldChanges?.length);
+      const tagClassName = blocked
+        ? 'aiwb-btn--state'
+        : isHighRisk
+          ? 'aiwb-btn--warn'
+          : 'aiwb-btn--tag';
 
       return (
         <section
@@ -107,12 +126,8 @@ export const ActionProposalCards = ({
               </p>
             </div>
             <div className="aiwb-card__actions">
-              <span
-                className={`aiwb-btn ${
-                  blocked ? 'aiwb-btn--state' : needsConfirm ? 'aiwb-btn--tag' : 'aiwb-btn--tag'
-                }`}
-              >
-                {getModeTag(proposal)}
+              <span className={`aiwb-btn ${tagClassName}`}>
+                {getModeTag(proposal, variant, execution)}
               </span>
               {canConfirm ? (
                 <button
@@ -162,11 +177,13 @@ export const ActionProposalCards = ({
               ) : null}
             </div>
           </div>
-          {proposal.summary ? (
+          {proposal.summary || proposal.preview ? (
             <div className="aiwb-card__body">
-              <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', marginTop: 0 }}>
-                {proposal.summary}
-              </p>
+              {proposal.summary ? (
+                <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', marginTop: 0 }}>
+                  {proposal.summary}
+                </p>
+              ) : null}
               {proposal.preview ? (
                 <div className="aiwb-diff">
                   <span className="aiwb-diff__value">{proposal.preview.targetLabel}</span>

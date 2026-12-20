@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { hmToMin, sleepChartPct } from './healthMetrics';
+import type { DailyWater, SleepRecord } from '../../../types';
+import {
+  computeDietWeekStats,
+  computeSleepKpis,
+  hmToMin,
+  resolveSleepWindow,
+  sleepChartPct,
+  sleepRegularity,
+} from './healthMetrics';
+
+const makeSleep = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
+  id: 's-1',
+  date: '2026-05-10',
+  bedTime: '23:00',
+  wakeTime: '07:00',
+  duration: 480,
+  quality: 4,
+  tags: [],
+  createdAt: '2026-05-10T00:00:00.000Z',
+  updatedAt: '2026-05-10T07:00:00.000Z',
+  deletedAt: null,
+  ...overrides,
+});
 
 describe('healthMetrics sleepChartPct (SLP-05)', () => {
   it('uses noon 12:00 as overnight boundary so 20:00-20:55 early bedtimes clamp to 0% top instead of 100% bottom', () => {
@@ -10,5 +32,72 @@ describe('healthMetrics sleepChartPct (SLP-05)', () => {
     expect(sleepChartPct(hmToMin('00:00'))).toBe(25);
     expect(sleepChartPct(hmToMin('07:00'))).toBeCloseTo(((1860 - 1260) / 720) * 100, 4);
     expect(sleepChartPct(hmToMin('09:00'))).toBe(100);
+  });
+});
+
+describe('healthMetrics resolveSleepWindow (HLTH-01)', () => {
+  it('returns 0 inBed and net for equal bed/wake or invalid times instead of 24h', () => {
+    expect(resolveSleepWindow(makeSleep({ bedTime: '23:00', wakeTime: '23:00' }))).toMatchObject({ inBed: 0, net: 0 });
+    expect(resolveSleepWindow(makeSleep({ bedTime: '', wakeTime: '' }))).toMatchObject({ inBed: 0, net: 0 });
+    expect(resolveSleepWindow(makeSleep({ bedTime: '25:99', wakeTime: '07:00' }))).toMatchObject({ inBed: 0, net: 0 });
+    expect(resolveSleepWindow(makeSleep({ bedTime: '23:30', wakeTime: '06:30', sleepLatencyMinutes: 15 }))).toMatchObject({
+      inBed: 420,
+      net: 405,
+    });
+  });
+});
+
+describe('healthMetrics circular stats (HLTH-02)', () => {
+  it('computes circular mean and std dev across midnight and noon boundaries', () => {
+    const kpis = computeSleepKpis([
+      makeSleep({ id: 's1', date: '2026-05-10', bedTime: '23:30', wakeTime: '23:30' }),
+      makeSleep({ id: 's2', date: '2026-05-09', bedTime: '00:30', wakeTime: '00:30' }),
+    ], '2026-05-10');
+    expect(kpis.avgBedMin).toBe(0);
+    expect(kpis.avgWakeMin).toBe(0);
+    expect(kpis.reg.sd).toBe(30);
+
+    const noonReg = sleepRegularity([
+      makeSleep({ id: 'n1', bedTime: '11:30', wakeTime: '14:00' }),
+      makeSleep({ id: 'n2', bedTime: '12:30', wakeTime: '15:00' }),
+    ]);
+    expect(noonReg.sd).toBe(30);
+    expect(noonReg.label).toBe('较稳定');
+  });
+});
+
+describe('healthMetrics computeDietWeekStats (HLTH-12)', () => {
+  it('prefers historical positive waterRecord.goal over global goalMl fallback', () => {
+    const waterRecords: DailyWater[] = [
+      {
+        id: 'w1',
+        date: '2026-05-09',
+        amount: 1600,
+        goal: 1500,
+        goalUpdatedAt: '2026-05-09T00:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-05-09T00:00:00.000Z',
+        updatedAt: '2026-05-09T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'w2',
+        date: '2026-05-10',
+        amount: 1600,
+        goal: 0,
+        goalUpdatedAt: '2026-05-10T00:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-05-10T00:00:00.000Z',
+        updatedAt: '2026-05-10T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const stats = computeDietWeekStats([], waterRecords, 2500, '2026-05-10');
+    const day09 = stats.days.find((d) => d.date === '2026-05-09');
+    const day10 = stats.days.find((d) => d.date === '2026-05-10');
+    expect(day09?.waterDone).toBe(true);
+    expect(day10?.waterDone).toBe(false);
+    expect(stats.waterDoneDays).toBe(1);
   });
 });

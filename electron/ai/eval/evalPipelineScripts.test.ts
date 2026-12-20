@@ -161,6 +161,59 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
       rmSync(tempEnvDir, { recursive: true, force: true });
     }
   });
+
+  it('audits V10 blindspots & advanced suites and runs dry-run with --llm-judge dual reports', () => {
+    const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-v10-eval-test-'));
+    try {
+      const blindspotsFile = path.join(repoRoot, 'docs/testing/agent-live-eval-cases-v10-blindspots.json');
+      const advancedFile = path.join(repoRoot, 'docs/testing/agent-live-eval-cases-v10-advanced.json');
+
+      for (const [casesFile, expectedCount, tag] of [
+        [blindspotsFile, 16, 'v10-blindspots-dry'],
+        [advancedFile, 12, 'v10-advanced-dry'],
+      ] as const) {
+        const audit = spawnSync(
+          process.execPath,
+          [liveEvalScript, '--cases', casesFile, '--audit-judges'],
+          { cwd: repoRoot, encoding: 'utf8' },
+        );
+        expect(audit.status).toBe(0);
+        expect(audit.stdout).toContain(`用例总数 ${expectedCount}，已注册 ${expectedCount}，缺失 0`);
+
+        const dryRun = spawnSync(
+          process.execPath,
+          [
+            liveEvalScript,
+            '--mode',
+            'dry-run',
+            '--cases',
+            casesFile,
+            '--llm-judge',
+            '--tag',
+            tag,
+            '--report-mode',
+            'full',
+            '--out-dir',
+            outRoot,
+          ],
+          { cwd: repoRoot, encoding: 'utf8' },
+        );
+        expect(dryRun.status).toBe(0);
+
+        const outJson = JSON.parse(readFileSync(path.join(outRoot, `live-${tag}.json`), 'utf8'));
+        expect(outJson.cases).toHaveLength(expectedCount);
+        expect(outJson.cases.every((c: { passed: boolean }) => c.passed)).toBe(true);
+        expect(outJson.llmJudgeSummary?.enabled).toBe(true);
+        expect(outJson.llmJudgeSummary?.judgedCount).toBe(expectedCount);
+
+        const htmlText = readFileSync(path.join(outRoot, `report-${tag}.html`), 'utf8');
+        expect(htmlText).toContain('自动语义阅卷');
+        expect(htmlText).toContain('data-filter-tier="semantic-weak"');
+      }
+    } finally {
+      rmSync(outRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 function workRootOrOutRoot(p: string) {

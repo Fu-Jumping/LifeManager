@@ -1,3 +1,5 @@
+import { isValidCalendarDate } from '../../utils/logicalDate';
+
 export const addDays = (date: string, days: number): string => {
   const value = new Date(`${date}T00:00:00.000Z`);
   value.setUTCDate(value.getUTCDate() + days);
@@ -30,10 +32,7 @@ export interface RecallDateRange {
   end: string;
 }
 
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
-
-const isValidIsoDate = (value: string): boolean =>
-  ISO_DATE_PATTERN.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`));
+const isValidIsoDate = (value: string): boolean => isValidCalendarDate(value);
 
 // 带「周X」时区间仍返回该日所在完整自然周（便于按区间过滤与展示），label 不细化到具体日。
 export const resolveRecallDateRange = (
@@ -162,47 +161,45 @@ const buildSingleDayRange = (date: string): RecallDateRange => ({
 
 const isBeforeOrEqual = (date: string, anchor: string): boolean => date <= anchor;
 
-// M月D日 / M-D：今年内就近过去（超锚点退去年）。
+// M月D日 / M-D：今年内就近过去（超锚点或当年无此日如闰日则向前退年）。
 const resolveExplicitMonthDay = (anchor: string, monthRaw: string, dayRaw: string): string | null => {
   const month = Number(monthRaw);
   const day = Number(dayRaw);
   if (!(month >= 1 && month <= 12) || !(day >= 1 && day <= 31)) {
     return null;
   }
-  const year = anchor.slice(0, 4);
+  const anchorYear = Number(anchor.slice(0, 4));
   const pad = (n: number) => String(n).padStart(2, '0');
-  const candidate = `${year}-${pad(month)}-${pad(day)}`;
-  if (isBeforeOrEqual(candidate, anchor) && !Number.isNaN(Date.parse(`${candidate}T00:00:00.000Z`))) {
-    return candidate;
-  }
-  const previousYear = `${Number(year) - 1}-${pad(month)}-${pad(day)}`;
-  if (!Number.isNaN(Date.parse(`${previousYear}T00:00:00.000Z`))) {
-    return previousYear;
+  for (let yearOffset = 0; yearOffset <= 8; yearOffset += 1) {
+    const candidate = `${anchorYear - yearOffset}-${pad(month)}-${pad(day)}`;
+    if (isValidIsoDate(candidate) && isBeforeOrEqual(candidate, anchor)) {
+      return candidate;
+    }
   }
   return null;
 };
 
-// 裸 D号：当月 D 日，超过锚点退前月（就近过去）。
+// 裸 D号：从当月向前逐月跳过无该日的月份，取 <= anchor 的最近有效日期（AI-08）。
 const resolveDayOfMonth = (anchor: string, dayRaw: string): string | null => {
   const day = Number(dayRaw);
   if (!(day >= 1 && day <= 31)) {
     return null;
   }
   const anchorValue = new Date(`${anchor}T00:00:00.000Z`);
-  const candidate = new Date(Date.UTC(
-    anchorValue.getUTCFullYear(),
-    anchorValue.getUTCMonth(),
-    day,
-  ));
-  if (isBeforeOrEqual(candidate.toISOString().slice(0, 10), anchor)) {
-    return candidate.toISOString().slice(0, 10);
+  for (let monthOffset = 0; monthOffset <= 12; monthOffset += 1) {
+    const year = anchorValue.getUTCFullYear();
+    const month = anchorValue.getUTCMonth() - monthOffset;
+    const candidate = new Date(Date.UTC(year, month, day));
+    const expectedMonth = new Date(Date.UTC(year, month, 1)).getUTCMonth();
+    if (candidate.getUTCMonth() !== expectedMonth || candidate.getUTCDate() !== day) {
+      continue;
+    }
+    const iso = candidate.toISOString().slice(0, 10);
+    if (isBeforeOrEqual(iso, anchor)) {
+      return iso;
+    }
   }
-  const previousMonth = new Date(Date.UTC(
-    anchorValue.getUTCFullYear(),
-    anchorValue.getUTCMonth() - 1,
-    day,
-  ));
-  return previousMonth.toISOString().slice(0, 10);
+  return null;
 };
 
 // 裸周X（不带 下/这/本 前缀）：向前最近含当天的该星期几。
@@ -222,6 +219,21 @@ const SINGLE_DAY_RESOLVERS: Array<{
   pattern: RegExp;
   resolve: (anchor: string, match: RegExpExecArray) => string | null;
 }> = [
+  // 四位年份规则置顶（AI-08），避免「2024-03-10」「2024年3月10日」被吞年。
+  {
+    pattern: /(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})[日号](?!\d)/u,
+    resolve: (_anchor, match) => {
+      const candidate = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+      return isValidIsoDate(candidate) ? candidate : null;
+    },
+  },
+  {
+    pattern: /(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/u,
+    resolve: (_anchor, match) => {
+      const candidate = `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+      return isValidIsoDate(candidate) ? candidate : null;
+    },
+  },
   // 长词在前防字面量包含（大前天 先于 前天）。
   { pattern: /大前天/u, resolve: (anchor) => addDays(anchor, -3) },
   { pattern: /前天/u, resolve: (anchor) => addDays(anchor, -2) },
@@ -235,20 +247,20 @@ const SINGLE_DAY_RESOLVERS: Array<{
     },
   },
   {
-    pattern: /(?<!\d)(\d{1,2})月(\d{1,2})[日号](?!\d)/u,
+    pattern: /(?<!\d)(?<!\d年)(\d{1,2})月(\d{1,2})[日号](?!\d)/u,
     resolve: (anchor, match) => resolveExplicitMonthDay(anchor, match[1], match[2]),
   },
   {
-    pattern: /(?<!\d)(\d{1,2})-(\d{1,2})(?!\d)/u,
+    pattern: /(?<!\d)(?<!\d-)(\d{1,2})-(\d{1,2})(?!\d|-\d)/u,
     resolve: (anchor, match) => resolveExplicitMonthDay(anchor, match[1], match[2]),
   },
   {
-    pattern: /(?<!\d)(\d{1,2})号(?!\d)/u,
+    pattern: /(?<!\d)(?<!\d月)(\d{1,2})号(?!\d)/u,
     resolve: (anchor, match) => resolveDayOfMonth(anchor, match[1]),
   },
   {
     // 下周五/这周五/本周五 等带前缀词面不收（前缀词属 capture 向前语义）。
-    pattern: /(?<![下这本个])(?:周|星期)([一二三四五六日天])/u,
+    pattern: /(?<![下这本个])(?:周|星期|礼拜)([一二三四五六日天])/u,
     resolve: (anchor, match) => resolveRecentPastWeekday(anchor, match[1]),
   },
 ];

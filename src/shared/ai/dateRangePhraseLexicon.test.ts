@@ -207,4 +207,32 @@ describe('dateRangePhraseLexicon 本周端点与周级时长（任务字段修�
     const matched = findFirstDateRangePhrase('本周一到本周五都在准备期末考试', ANCHOR);
     expect(matched?.phrase).toBe('本周一到本周五');
   });
+
+  it('AI-06：终点继承起点月/周、支持今日明日与礼拜、跨年闰日 2/29', () => {
+    expect(parseDateRangePhrase('11月12日到15日', '2026-10-01')).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+    expect(parseDateRangePhrase('下周一到周五', '2026-11-10')).toEqual({
+      startDate: '2026-11-16',
+      endDate: '2026-11-20',
+      days: 5,
+    });
+    expect(parseDateRangePhrase('今日到明日', ANCHOR)).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-12',
+      days: 2,
+    });
+    expect(parseDateRangePhrase('礼拜一到礼拜三', ANCHOR)).toEqual({
+      startDate: '2026-11-16',
+      endDate: '2026-11-18',
+      days: 3,
+    });
+    expect(parseDateRangePhrase('2月29日到3月2日', '2027-12-01')).toEqual({
+      startDate: '2028-02-29',
+      endDate: '2028-03-02',
+      days: 3,
+    });
+  });
 });

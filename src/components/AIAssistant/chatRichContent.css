@@ -43,6 +43,8 @@
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
+  transition: border-color var(--awb-motion-fast, 120ms) ease, background-color var(--awb-motion-fast, 120ms) ease,
+    color var(--awb-motion-fast, 120ms) ease;
 }
 
 .aiwb-codeblock__copy:hover {
@@ -315,6 +317,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   border-collapse: collapse;
   font-size: 13.5px;
   line-height: 20px;
+  font-variant-numeric: tabular-nums;
   color: var(--awb-text-body, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)));
 }
 
@@ -488,6 +491,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   background: var(--awb-surface-soft, var(--lm-paper-surface-subtle, #f6f3ee));
   font-size: 12px;
   line-height: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--awb-text-muted, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)));
   white-space: nowrap;
 }
@@ -519,8 +523,45 @@ html[data-color-mode='dark'] .aiwb-md__table tbody tr:hover td {
   background: var(--awb-surface-hover, var(--lm-paper-surface-hover, #2e2b27));
 }
 
+/* 富内容局部滚动区统一 6px 细滚动条 */
+.aiwb-codeblock__pre,
+.aiwb-md__table-wrap,
+.aiwb-md__math-block,
+.aiwb-mermaid__canvas,
+.aiwb-mermaid__modal-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--awb-scrollbar-thumb, var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18))) transparent;
+}
+
+.aiwb-codeblock__pre::-webkit-scrollbar,
+.aiwb-md__table-wrap::-webkit-scrollbar,
+.aiwb-md__math-block::-webkit-scrollbar,
+.aiwb-mermaid__canvas::-webkit-scrollbar,
+.aiwb-mermaid__modal-body::-webkit-scrollbar {
+  width: var(--awb-scrollbar-size, 6px);
+  height: var(--awb-scrollbar-size, 6px);
+}
+
+.aiwb-codeblock__pre::-webkit-scrollbar-thumb,
+.aiwb-md__table-wrap::-webkit-scrollbar-thumb,
+.aiwb-md__math-block::-webkit-scrollbar-thumb,
+.aiwb-mermaid__canvas::-webkit-scrollbar-thumb,
+.aiwb-mermaid__modal-body::-webkit-scrollbar-thumb {
+  border-radius: var(--awb-radius-pill, 9999px);
+  background: var(--awb-scrollbar-thumb, var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18)));
+}
+
+.aiwb-codeblock__pre::-webkit-scrollbar-track,
+.aiwb-md__table-wrap::-webkit-scrollbar-track,
+.aiwb-md__math-block::-webkit-scrollbar-track,
+.aiwb-mermaid__canvas::-webkit-scrollbar-track,
+.aiwb-mermaid__modal-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .aiwb-mermaid__zoom {
+  .aiwb-mermaid__zoom,
+  .aiwb-codeblock__copy {
     transition: none;
   }
 }

@@ -11,6 +11,7 @@ import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
 } from './toolContract';
+import { resolveLogicalTodayDate } from './readTools';
 import {
   CORRELATION_DIRECTION_LABELS,
   CORRELATION_STRENGTH_LABELS,
@@ -128,24 +129,6 @@ const addDays = (isoDate: string, deltaDays: number): string =>
 const diffDays = (fromDate: string, toDate: string): number =>
   Math.round((parseUtcDayMs(toDate) - parseUtcDayMs(fromDate)) / MS_PER_DAY);
 
-const formatLocalIsoDate = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const resolveTodayDate = (depsNow?: () => string, ctxNowIso?: string): string => {
-  const depValue = depsNow?.();
-  if (typeof depValue === 'string' && isValidIsoDate(depValue.slice(0, 10))) {
-    return depValue.slice(0, 10);
-  }
-  if (typeof ctxNowIso === 'string' && isValidIsoDate(ctxNowIso.slice(0, 10))) {
-    return ctxNowIso.slice(0, 10);
-  }
-  return formatLocalIsoDate(new Date());
-};
-
 const enumerateDateRange = (startDate: string, endDate: string): string[] => {
   const dates: string[] = [];
   const totalDays = diffDays(startDate, endDate) + 1;
@@ -179,21 +162,31 @@ const parseTimeToMinutes = (rawTime: string | undefined): number | null => {
   return hour * 60 + minute;
 };
 
+const TIMEZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 const extractStartHour = (startTime: string | undefined): number | null => {
   if (typeof startTime !== 'string' || !startTime.trim()) {
     return null;
   }
-  const hhmm = startTime.trim().match(/^(\d{1,2}):(\d{2})/);
+  const trimmed = startTime.trim();
+  const hhmm = trimmed.match(/^(\d{1,2}):(\d{2})/);
   if (hhmm) {
     const hour = Number(hhmm[1]);
     return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : null;
   }
-  const isoMatch = startTime.trim().match(/T(\d{2}):\d{2}/);
+  // AI-17：带时区后缀的 ISO 串优先按本地小时提取，避免 peakHours 慢 8 小时。
+  if (TIMEZONE_SUFFIX_PATTERN.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.getHours();
+    }
+  }
+  const isoMatch = trimmed.match(/T(\d{2}):\d{2}/);
   if (isoMatch) {
     const hour = Number(isoMatch[1]);
     return Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : null;
   }
-  const parsed = new Date(startTime);
+  const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
     return parsed.getHours();
   }
@@ -480,7 +473,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
       const startDate = (args.startDate as string | undefined)
-        ?? resolveTodayDate(deps.now, ctx.nowIso);
+        ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
       const rawEndDate = (args.endDate as string | undefined) ?? addDays(startDate, 6);
       if (rawEndDate < startDate) {
         return {
@@ -761,7 +754,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
       const dimensions = args.dimensions as CorrelationDimension[];
-      const today = resolveTodayDate(deps.now, ctx.nowIso);
+      const today = resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
       const endDate = (args.endDate as string | undefined) ?? today;
       const startDate = (args.startDate as string | undefined) ?? addDays(endDate, -29);
       if (startDate > endDate) {

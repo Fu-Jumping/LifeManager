@@ -1,35 +1,21 @@
 import React, { useMemo } from 'react';
-import dayjs from 'dayjs';
-import type { Task } from '../../../types';
+import type { DBData, Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { resolveTasksForDate } from '../../../services/recurringTasks';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
+import { matchesTaskTimeScope } from '../../taskManagerFilters';
 
 type TaskManagerTodayProgressProps = {
   tasks: Task[];
   logicalDate: string;
+  dayStartHour?: number;
+  taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
+  startOfWeek?: 0 | 1;
 };
 
-const isTaskOnDate = (task: Task, logicalDate: string) => {
-  if (task.deletedAt) return false;
-
-  if (task.occurrenceMeta?.occurrenceDate === logicalDate) return true;
-  if (task.planDate === logicalDate || task.startDate === logicalDate) return true;
-
-  if (task.dateMode === 'range' && task.startDate && task.endDate) {
-    const date = dayjs(logicalDate);
-    return (
-      date.isSame(task.startDate, 'day')
-      || date.isSame(task.endDate, 'day')
-      || (date.isAfter(task.startDate, 'day') && date.isBefore(task.endDate, 'day'))
-    );
-  }
-
-  return false;
-};
-
-const isTaskComplete = (task: Task) => {
+const isTaskComplete = (task: Task, logicalDate: string, dayStartHour?: number) => {
   if (isProjectTask(task)) {
-    return getProjectStatus(task) === 'completed';
+    return getProjectStatus(task, logicalDate, dayStartHour) === 'completed';
   }
 
   return task.status === 'completed';
@@ -38,14 +24,33 @@ const isTaskComplete = (task: Task) => {
 const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
   tasks,
   logicalDate,
+  dayStartHour,
+  taskOccurrences,
+  startOfWeek,
 }) => {
   const { completed, total } = useMemo(() => {
-    const todayTasks = tasks.filter((task) => isTaskOnDate(task, logicalDate));
+    const activeTasks = tasks.filter((task) => !task.deletedAt);
+    const regularTodayTasks = activeTasks.filter(
+      (task) =>
+        (task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta))
+        && matchesTaskTimeScope(task, 'today', logicalDate, dayStartHour, taskOccurrences, startOfWeek),
+    );
+    const recurringTemplates = activeTasks.filter(
+      (task) => task.dateMode === 'recurring' && !task.occurrenceMeta,
+    );
+    const recurringTodayTasks = recurringTemplates.length > 0
+      ? resolveTasksForDate(
+          { tasks: recurringTemplates, taskOccurrences },
+          logicalDate,
+          { startOfWeek },
+        )
+      : [];
+    const todayTasks = [...regularTodayTasks, ...recurringTodayTasks];
     return {
-      completed: todayTasks.filter(isTaskComplete).length,
+      completed: todayTasks.filter((task) => isTaskComplete(task, logicalDate, dayStartHour)).length,
       total: todayTasks.length,
     };
-  }, [logicalDate, tasks]);
+  }, [dayStartHour, logicalDate, startOfWeek, taskOccurrences, tasks]);
   const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
 
   return (

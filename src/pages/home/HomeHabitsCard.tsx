@@ -11,6 +11,7 @@ type HomeHabitsCardProps = {
   onToggle: (habit: Habit, recordId?: string) => void;
   onIncrement: (habit: Habit, value: number, recordId?: string) => void;
   onStartFocus: (habit: Habit) => void;
+  onManageHabits?: () => void;
 };
 
 const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
@@ -18,6 +19,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
   onToggle,
   onIncrement,
   onStartFocus,
+  onManageHabits,
 }) => (
   <HomeCardShell
     title="习惯打卡"
@@ -36,13 +38,13 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
           >
             <HomeCheckbox
               checked={habit.completed}
-              label={`完成 ${habit.title}`}
+              label={habit.completed ? `取消完成 ${habit.title}` : `完成 ${habit.title}`}
               onChange={() => onToggle(habit.habit, habit.recordId)}
               testId={`home-habit-check-${habit.id}`}
             />
             <div className="lm-home-habit__copy">
               <div className="lm-home-habit__title-row">
-                <span className="lm-home-habit__title">{habit.title}</span>
+                <span className="lm-home-habit__title" title={habit.title}>{habit.title}</span>
                 <span className="lm-home-habit__streak">
                   <img
                     src={habit.completed ? homeV1Assets.fireHot : homeV1Assets.fireMuted}
@@ -51,7 +53,9 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
                   <span>{habit.streak}</span>
                 </span>
               </div>
-              <span className="lm-home-habit__secondary">{habit.secondaryLabel}</span>
+              <span className="lm-home-habit__secondary" title={habit.secondaryLabel}>
+                {habit.secondaryLabel}
+              </span>
             </div>
             {habit.type === 'time' ? (
               <HomePill
@@ -68,7 +72,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
                 className="lm-home-habit__plus"
                 aria-label={`${habit.title} 加一`}
                 data-testid={`home-habit-plus-${habit.id}`}
-                onClick={() => onIncrement(habit.habit, Math.min(habit.goal, habit.value + 1), habit.recordId)}
+                onClick={() => onIncrement(habit.habit, Math.max(0, habit.value) + 1, habit.recordId)}
               >
                 +
               </button>
@@ -77,7 +81,12 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
         ))}
       </div>
     ) : (
-      <HomeEmpty title="今天没有到期的习惯" testId="home-habits-empty" />
+      <HomeEmpty
+        title="今天没有到期的习惯"
+        actionLabel={onManageHabits ? '管理习惯' : undefined}
+        onAction={onManageHabits}
+        testId="home-habits-empty"
+      />
     )}
   </HomeCardShell>
 );

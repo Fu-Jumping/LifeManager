@@ -84,4 +84,37 @@ describe('weekly reflection schedule', () => {
       lastPromptedDate: '2026-03-13',
     });
   });
+
+  it('CAL-01: does not prompt again on Sunday when a rolling-window letter was written on Friday', () => {
+    const fridayLetter = createLetter({ weekStart: '2026-03-07', weekEnd: '2026-03-13' });
+    expect(isWeeklyReflectionDue({ enabled: true, weekday: 'sunday' }, '2026-03-15', [fridayLetter])).toBe(false);
+
+    // 上一周自然周信（止于 03-08）与当前滚动窗口（03-09~03-15）不重叠，应正常提醒。
+    const prevWeekLetter = createLetter({ weekStart: '2026-03-02', weekEnd: '2026-03-08' });
+    expect(isWeeklyReflectionDue({ enabled: true, weekday: 'sunday' }, '2026-03-15', [prevWeekLetter])).toBe(true);
+  });
+
+  it('CAL-02: deduplicates prompts within 7 days even when weekday changes, and allows prompting after 7 days', () => {
+    expect(
+      isWeeklyReflectionDue(
+        { enabled: true, weekday: 'saturday', lastPromptedDate: '2026-03-13' },
+        '2026-03-14',
+        [],
+      ),
+    ).toBe(false);
+    expect(
+      isWeeklyReflectionDue(
+        { enabled: true, weekday: 'friday', lastPromptedDate: '2026-03-13' },
+        '2026-03-20',
+        [],
+      ),
+    ).toBe(true);
+    expect(
+      isWeeklyReflectionDue(
+        { enabled: true, weekday: 'friday', lastPromptedDate: null },
+        '2026-02-31',
+        [],
+      ),
+    ).toBe(false);
+  });
 });

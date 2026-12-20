@@ -42,6 +42,11 @@ export type FocusSessionLastEvent =
   | 'completed'
   | 'phase-changed';
 
+export interface FocusActiveSegment {
+  startMs: number;
+  endMs: number;
+}
+
 export interface FocusSessionSnapshot {
   status: FocusSessionStatus;
   mode: FocusSessionMode;
@@ -63,6 +68,12 @@ export interface FocusSessionSnapshot {
   lastEvent: FocusSessionLastEvent;
   /** 运行时恒由主进程产生；可选以兼容历史 snapshot 与测试夹具。 */
   cycle?: FocusCycleState | null;
+  /** stop 结算时本次真实累计的毫秒数（用于 UI 准确提示是否保存）。 */
+  lastStoppedElapsedMs?: number;
+  /** stop 结算时本次是否成功落库（未满 1 分钟、未勾选保存或休息段为 false）。 */
+  lastStopSaved?: boolean;
+  /** 番茄钟循环跨轮累计的专注毫秒数（休息段保留、手动停止或整场完成归零）。 */
+  cumulativeFocusMs?: number;
 }
 
 export interface FocusSessionStopOptions {

@@ -2,6 +2,7 @@ import React from 'react';
 import { Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
 import { FigmaIcon } from '../../../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 import type { NotesSaveState } from '../../types';
 import {
   getDisplayModeLabel,
@@ -53,7 +54,17 @@ const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
     { type: 'divider' as const },
     {
       key: 'width',
-      label: `${getDisplayModeLabel(displayMode)}${displayMode === 'wide' ? ' ✓' : ''}`,
+      label: (
+        <span
+          className="notes-statusbar-width-option"
+          title={displayMode === 'narrow' ? '当前为标准宽度，点击切换为全宽布局' : '当前为全宽布局，点击切换为标准宽度'}
+        >
+          <span>{getDisplayModeLabel(displayMode)}</span>
+          <span className="notes-statusbar-width-hint">
+            {displayMode === 'narrow' ? '切换全宽' : '切换标准 ✓'}
+          </span>
+        </span>
+      ),
     },
   ];
 
@@ -61,7 +72,7 @@ const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
     <div className="notes-statusbar">
       <div className="notes-statusbar-left">
         <span>{`字符: ${charCount} · 约 ${readMinutes} 分钟`}</span>
-        <span className={`notes-save-status is-${saveState}`}>
+        <span className={`notes-save-status is-${saveState}`} aria-live="polite">
           <i className="notes-save-status__dot" aria-hidden="true" />
           <span>{SAVE_STATE_LABELS[saveState]}</span>
         </span>
@@ -70,6 +81,7 @@ const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
         <Dropdown
           trigger={['click']}
           placement="topRight"
+          classNames={{ root: paperFloatingPanelClassNames.dropdown }}
           menu={{
             items: menuItems,
             onClick: ({ key }) => {
@@ -81,7 +93,12 @@ const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
             },
           }}
         >
-          <button type="button" className="notes-mode-btn" aria-haspopup="menu">
+          <button
+            type="button"
+            className="notes-mode-btn"
+            aria-haspopup="menu"
+            title="切换编辑模式与页面宽度"
+          >
             <span>{currentMode === 'source' ? 'Markdown 源码' : currentMode === 'preview' ? '实时预览' : '实时排版'}</span>
             <FigmaIcon name="chevron-down" size={12} className="i" />
           </button>

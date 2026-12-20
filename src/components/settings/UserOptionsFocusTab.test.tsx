@@ -41,6 +41,7 @@ describe('UserOptionsFocusTab - pomodoro cycle settings', () => {
     expect(screen.getByText('组末长休息（分钟，0 为跳过）')).toBeInTheDocument();
     expect(screen.getByText('自动进入下一段')).toBeInTheDocument();
     expect(screen.getByText('运行中修改在下次开始时生效')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
   });
 
   it('disables cycle detail controls when the cycle switch is off', () => {

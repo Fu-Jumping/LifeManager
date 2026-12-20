@@ -505,6 +505,7 @@ const WorkbenchEvidenceArtifactView = ({
                 borderCollapse: 'collapse',
                 fontSize: 12,
                 lineHeight: '18px',
+                fontVariantNumeric: 'tabular-nums',
               }}
             >
               <thead>
@@ -799,11 +800,13 @@ export const InspectorPanel = memo(function InspectorPanel ({
                   height: 16,
                   padding: '0 5px',
                   borderRadius: 9999,
-                  background: 'var(--awb-warn)',
-                  color: '#fff',
+                  border: '1px solid color-mix(in srgb, var(--awb-warn) 35%, var(--awb-border))',
+                  background: 'var(--awb-warn-soft)',
+                  color: 'var(--awb-warn-strong)',
                   fontSize: 12,
                   fontWeight: 600,
-                  lineHeight: '16px',
+                  fontVariantNumeric: 'tabular-nums',
+                  lineHeight: '14px',
                 }}
               >
                 {pendingProposalCount}
@@ -929,7 +932,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
           <span>展开</span>
         </button>
       ) : null}
-      <section className="aiwb-panel" data-open={open}>
+      <section className="aiwb-panel" data-open={open} inert={!open || undefined}>
         <div className="aiwb-panel__inner">
           <header className="aiwb-panel__head">
             <div className="aiwb-rail" role="tablist" aria-label="详情页签">

@@ -35,6 +35,7 @@ import {
   type DBCollection,
 } from './schema';
 import { decodeEntityRows, decodeJournals, decodeSettings } from './collectionCodec';
+import { isSqliteBusyOrLockedError } from './sqliteErrors';
 import { SqliteStore, type StoreHandle } from './sqliteStore';
 
 /** meta 表中迁移审计记录的键名。 */
@@ -232,6 +233,7 @@ export const migrateJsonToSqlite = async (
   options: MigrationOptions = {},
 ): Promise<StoreHandle> => {
   let store: SqliteStore | undefined;
+  let shouldCleanupPartialSqliteOnError = false;
 
   try {
     // 步骤 1 —— 幂等判定 / 损坏库归档
@@ -239,6 +241,9 @@ export const migrateJsonToSqlite = async (
       try {
         return SqliteStore.open(sqlitePath);
       } catch (probeError) {
+        if (isSqliteBusyOrLockedError(probeError)) {
+          throw probeError;
+        }
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
         console.error(
           `[DB Migration] Existing SQLite database at ${sqlitePath} is unreadable (${(probeError as Error).message}); archived to ${archivedTo}; re-running migration from db.json.`,
@@ -271,6 +276,7 @@ export const migrateJsonToSqlite = async (
     fs.writeFileSync(`${backupPath}.md5`, `${backupMd5}  ${path.basename(backupPath)}`, 'utf8');
 
     // 步骤 4 —— 建库并以单事务写入 raw（规范化由 setupDB 加载后的 diff 重写统一执行）
+    shouldCleanupPartialSqliteOnError = true;
     store = SqliteStore.open(sqlitePath);
     store.data = source as DBData;
     await store.write();
@@ -315,14 +321,16 @@ export const migrateJsonToSqlite = async (
       }
       store = undefined;
     }
-    try {
-      if (fs.existsSync(sqlitePath)) {
-        fs.rmSync(sqlitePath);
+    if (shouldCleanupPartialSqliteOnError) {
+      try {
+        if (fs.existsSync(sqlitePath)) {
+          fs.rmSync(sqlitePath);
+        }
+      } catch (cleanupError) {
+        console.error(
+          `[DB Migration] Failed to clean up partial SQLite database ${sqlitePath}: ${(cleanupError as Error).message}`,
+        );
       }
-    } catch (cleanupError) {
-      console.error(
-        `[DB Migration] Failed to clean up partial SQLite database ${sqlitePath}: ${(cleanupError as Error).message}`,
-      );
     }
     throw error;
   }

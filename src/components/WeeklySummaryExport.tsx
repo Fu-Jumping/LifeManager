@@ -8,8 +8,8 @@ import {
   SummaryExportTitle as Title,
 } from './SummaryExportPrimitives';
 import { 
-  PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer, 
-  LineChart, Line, XAxis, YAxis, CartesianGrid, BarChart, Bar, ReferenceLine
+  PieChart, Pie, Cell, Tooltip, ResponsiveContainer, 
+  LineChart, Line, XAxis, YAxis, CartesianGrid
 } from 'recharts';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
@@ -144,6 +144,16 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
     return d.unit === 'h' ? `${d.value}h` : `${d.value}m`;
   };
 
+  const hasFocusTrendData = dailyFocus.some((item) => Number.isFinite(item.value) && item.value > 0);
+  const sortedTagDistribution = [...tagDistribution]
+    .filter((entry) => Number.isFinite(entry.value) && entry.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const totalTagMinutes = sortedTagDistribution.reduce((acc, cur) => acc + cur.value, 0);
+  const formattedDietCost = dietStats ? Math.round(dietStats.totalCost * 100) / 100 : 0;
+  const startYear = dayjs(startDate).format('YYYY');
+  const endYear = dayjs(endDate).format('YYYY');
+  const yearSubtitle = startYear === endYear ? startYear : `${startYear} - ${endYear}`;
+
   return (
     <div id="weekly-summary-export" style={containerStyle} data-theme={theme}>
       {/* Decorative Top Bar */}
@@ -169,7 +179,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           <Title level={4} style={{ margin: 0, color: 'var(--lm-paper-text)' }}>
             {dayjs(startDate).format('MM.DD')} - {dayjs(endDate).format('MM.DD')}
           </Title>
-          <Text style={{ color: 'var(--lm-paper-text-secondary)' }}>{dayjs(endDate).format('YYYY')}</Text>
+          <Text style={{ color: 'var(--lm-paper-text-secondary)' }}>{yearSubtitle}</Text>
         </div>
       </div>
 
@@ -206,95 +216,106 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
       {/* Charts Section */}
       <Row gutter={24} style={{ marginBottom: '12px' }}>
         <Col span={16}>
-          <div style={{ ...cardStyle, height: '320px' }}>
+          <div style={{ ...cardStyle, height: '320px', display: 'flex', flexDirection: 'column' }}>
             <div style={sectionHeaderStyle}>
               <FigmaIcon name="trend-up" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
               专注趋势
             </div>
-            <ResponsiveContainer width="100%" height="85%">
-              <LineChart data={dailyFocus} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                <XAxis 
-                  dataKey="label" 
-                  tick={axisStyle} 
-                  axisLine={{ stroke: gridColor }}
-                  tickLine={false}
-                />
-                <YAxis 
-                  tick={axisStyle} 
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(val) => val >= 60 ? `${(val/60).toFixed(1)}h` : `${val}m`}
-                />
-                <Tooltip 
-                  contentStyle={{ 
-                    backgroundColor: 'var(--lm-paper-surface-elevated)',
-                    borderColor: 'var(--lm-paper-line)',
-                    color: 'var(--lm-paper-text)',
-                    borderRadius: '8px'
-                  }}
-                  formatter={(val) => {
-                    const n = typeof val === 'number' ? val : Number(val ?? 0);
-                    const safe = Number.isFinite(n) ? n : 0;
-                    return [formatDurationText(safe), '专注时长'];
-                  }}
-                />
-                <Line 
-                  type="monotone" 
-                  dataKey="value" 
-                  stroke="var(--lm-paper-accent)"
-                  strokeWidth={3}
-                  dot={{ fill: 'var(--lm-paper-surface)', stroke: 'var(--lm-paper-accent)', strokeWidth: 2, r: 4 }}
-                  activeDot={{ r: 6 }}
-                  isAnimationActive={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+            {hasFocusTrendData ? (
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={dailyFocus} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                    <XAxis 
+                      dataKey="label" 
+                      tick={axisStyle} 
+                      axisLine={{ stroke: gridColor }}
+                      tickLine={false}
+                    />
+                    <YAxis 
+                      width={44}
+                      tick={axisStyle} 
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(val) => val >= 60 ? `${(val/60).toFixed(1)}h` : `${val}m`}
+                    />
+                    <Tooltip 
+                      contentStyle={{ 
+                        backgroundColor: 'var(--lm-paper-surface-elevated)',
+                        borderColor: 'var(--lm-paper-line)',
+                        color: 'var(--lm-paper-text)',
+                        borderRadius: '8px'
+                      }}
+                      formatter={(val) => {
+                        const n = typeof val === 'number' ? val : Number(val ?? 0);
+                        const safe = Number.isFinite(n) ? n : 0;
+                        return [formatDurationText(safe), '专注时长'];
+                      }}
+                    />
+                    <Line 
+                      type="monotone" 
+                      dataKey="value" 
+                      stroke="var(--lm-paper-accent)"
+                      strokeWidth={3}
+                      dot={{ fill: 'var(--lm-paper-surface)', stroke: 'var(--lm-paper-accent)', strokeWidth: 2, r: 4 }}
+                      activeDot={{ r: 6 }}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
+                暂无趋势数据
+              </div>
+            )}
           </div>
         </Col>
         <Col span={8}>
-          <div style={{ ...cardStyle, height: '320px' }}>
+          <div style={{ ...cardStyle, height: '320px', display: 'flex', flexDirection: 'column' }}>
             <div style={sectionHeaderStyle}>
               <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
               专注分布
             </div>
-            {tagDistribution.length > 0 ? (
-              <ResponsiveContainer width="100%" height="85%">
-                <PieChart>
-                  <Pie
-                    data={tagDistribution.sort((a, b) => b.value - a.value)}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={80}
-                    paddingAngle={2}
-                    dataKey="value"
-                    isAnimationActive={false}
-                    stroke="none"
-                  >
-                    {tagDistribution.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip 
-                    contentStyle={{ 
-                      borderRadius: 8, 
-                      border: 'none', 
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.1)', 
-                      background: 'var(--lm-paper-surface-elevated)',
-                      color: 'var(--lm-paper-text)'
-                    }}
-                    itemStyle={{ color: 'var(--lm-paper-text)' }}
-                    formatter={(value) => {
-                      const n = typeof value === 'number' ? value : Number(value ?? 0);
-                      const safe = Number.isFinite(n) ? n : 0;
-                      return [formatDurationText(safe), ''];
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+            {sortedTagDistribution.length > 0 ? (
+              <div style={{ flex: 1, minHeight: 0 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={sortedTagDistribution}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={60}
+                      outerRadius={80}
+                      paddingAngle={2}
+                      dataKey="value"
+                      isAnimationActive={false}
+                      stroke="none"
+                    >
+                      {sortedTagDistribution.map((entry, index) => (
+                        <Cell key={`${entry.name}-${index}`} fill={chartColors[index % chartColors.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip 
+                      contentStyle={{ 
+                        borderRadius: 8, 
+                        border: 'none', 
+                        boxShadow: '0 4px 12px rgba(0,0,0,0.1)', 
+                        background: 'var(--lm-paper-surface-elevated)',
+                        color: 'var(--lm-paper-text)'
+                      }}
+                      itemStyle={{ color: 'var(--lm-paper-text)' }}
+                      formatter={(value) => {
+                        const n = typeof value === 'number' ? value : Number(value ?? 0);
+                        const safe = Number.isFinite(n) ? n : 0;
+                        return [formatDurationText(safe), ''];
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
                 暂无数据
               </div>
             )}
@@ -303,15 +324,14 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
       </Row>
 
       {/* Legend Row */}
-      {tagDistribution.length > 0 && (
+      {sortedTagDistribution.length > 0 && (
         <div style={{ ...cardStyle, padding: '16px 20px', marginBottom: '20px' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 24px' }}>
-                {tagDistribution.sort((a, b) => b.value - a.value).map((entry, index) => {
+                {sortedTagDistribution.map((entry, index) => {
                     const color = chartColors[index % chartColors.length];
-                    const total = tagDistribution.reduce((acc, cur) => acc + cur.value, 0);
-                    const percent = total > 0 ? Math.round((entry.value / total) * 100) : 0;
+                    const percent = totalTagMinutes > 0 ? Math.round((entry.value / totalTagMinutes) * 100) : 0;
                     return (
-                        <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div key={`${entry.name}-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
                             <Text style={{ fontSize: 12, color: 'var(--lm-paper-text-secondary)' }}>{entry.name}</Text>
                             <Text strong style={{ fontSize: 12, color: 'var(--lm-paper-text)' }}>{percent}%</Text>
@@ -338,16 +358,19 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               borderLeft: `3px solid ${habit.color || 'var(--lm-paper-accent)'}`,
               display: 'flex',
               justifyContent: 'space-between',
-              alignItems: 'center'
+              alignItems: 'center',
+              gap: '12px',
+              minWidth: 0,
+              overflow: 'hidden'
             }}>
-              <div>
-                <div style={{ fontWeight: 500, color: 'var(--lm-paper-text)', fontSize: '14px' }}>{habit.title}</div>
-                <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 500, color: 'var(--lm-paper-text)', fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{habit.title}</div>
+                <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                    目标: {habit.goal} {habit.unit}
                 </div>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                 <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--lm-paper-accent)' }}>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                 <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--lm-paper-accent)', fontVariantNumeric: 'tabular-nums' }}>
                    {habit.completedDays}
                  </div>
                  <div style={{ fontSize: '10px', color: 'var(--lm-paper-text-tertiary)' }}>天达成</div>
@@ -366,27 +389,27 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             睡眠影响因素
           </div>
           <div style={{ display: 'flex', gap: '20px' }}>
-            <div style={{ flex: 1, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px' }}>
+            <div style={{ flex: 1, minWidth: 0, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px', overflow: 'hidden' }}>
               <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>积极因素 (提升质量)</div>
               {sleepStats.influence.positive.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {sleepStats.influence.positive.slice(0, 3).map((item, index) => (
-                    <div key={index} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '13px' }}>{item.name}</span>
-                      <span style={{ fontSize: '12px', color: '#10B981', fontWeight: 600 }}>+{item.impact.toFixed(1)}%</span>
+                    <div key={`${item.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <span style={{ fontSize: '13px', color: 'var(--lm-paper-text)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                      <span style={{ fontSize: '12px', color: 'var(--lm-paper-accent-strong)', fontWeight: 600, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>+{item.impact.toFixed(1)}%</span>
                     </div>
                   ))}
                 </div>
               ) : <Text type="secondary" style={{ fontSize: '12px' }}>暂无显著积极因素</Text>}
             </div>
-            <div style={{ flex: 1, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px' }}>
+            <div style={{ flex: 1, minWidth: 0, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px', overflow: 'hidden' }}>
               <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>消极因素 (降低质量)</div>
               {sleepStats.influence.negative.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {sleepStats.influence.negative.slice(0, 3).map((item, index) => (
-                    <div key={index} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '13px' }}>{item.name}</span>
-                      <span style={{ fontSize: '12px', color: '#EF4444', fontWeight: 600 }}>{item.impact.toFixed(1)}%</span>
+                    <div key={`${item.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <span style={{ fontSize: '13px', color: 'var(--lm-paper-text)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                      <span style={{ fontSize: '12px', color: 'var(--lm-paper-danger)', fontWeight: 600, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{item.impact.toFixed(1)}%</span>
                     </div>
                   ))}
                 </div>
@@ -414,11 +437,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             </div>
             <div style={cardStyle}>
               <div style={statLabelStyle}>外卖比例</div>
-              <div style={{ ...statValueStyle, color: '#f97316' }}>{dietStats.takeoutRate}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>%</span></div>
+              <div style={{ ...statValueStyle, color: 'var(--lm-paper-warn-strong)' }}>{dietStats.takeoutRate}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>%</span></div>
             </div>
             <div style={cardStyle}>
               <div style={statLabelStyle}>饮食总支出</div>
-              <div style={{ ...statValueStyle, color: '#f59e0b' }}>{dietStats.totalCost}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>元</span></div>
+              <div style={{ ...statValueStyle, color: 'var(--lm-paper-warn)' }}>{formattedDietCost}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>元</span></div>
             </div>
           </div>
         </div>
@@ -438,12 +461,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                 const percent = metrics.percent;
                 const projectStatus = getProjectStatus(task, endDate);
                 const isCompleted = projectStatus === 'completed' || percent >= 100;
-                const kindMeta = { label: '' };
-                const statusMeta = { label: '' };
                 const dateSummary = getProjectDateSummary(task, endDate);
 
                 // Prepare sparkline data if available
                 const trendData = task.trend ? task.trend.map((val, idx) => ({ idx, val })) : [];
+                const hasSparklineData = trendData.some((point) => Number.isFinite(point.val) && point.val > 0);
 
                 return (
                   <div key={task.id} style={{ 
@@ -467,9 +489,6 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                           }}>
                               {task.title}
                           </div>
-                          <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)', marginTop: 4, display: 'none' }}>
-                              {kindMeta.label} · {statusMeta.label}
-                          </div>
                           {dateSummary && <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
                         </div>
                         <span style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
@@ -491,7 +510,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                         <div style={{ 
                             height: '100%', 
                             width: `${percent}%`, 
-                            backgroundColor: isCompleted ? '#10B981' : (task.color || 'var(--lm-paper-accent)'),
+                            backgroundColor: isCompleted ? 'var(--lm-paper-accent-strong)' : (task.color || 'var(--lm-paper-accent)'),
                             borderRadius: '3px'
                         }} />
                     </div>
@@ -500,7 +519,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                        <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)' }}>
                           {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
                        </div>
-                       {trendData.length > 0 && (
+                       {hasSparklineData && (
                          <div style={{ width: '60px', height: '20px' }}>
                             <ResponsiveContainer width="100%" height="100%">
                               <LineChart data={trendData}>
@@ -585,11 +604,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
               crossOrigin="anonymous"
             />
             <Text style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
-              LifeManager Botanical
+              LifeManager
             </Text>
         </div>
         <Text type="secondary" style={{ fontSize: '12px', color: 'var(--lm-paper-text-tertiary)' }}>
-          {username} • Generated on {dayjs().format('YYYY-MM-DD HH:mm')}
+          {username} • 生成于 {dayjs().format('YYYY-MM-DD HH:mm')}
         </Text>
       </div>
     </div>

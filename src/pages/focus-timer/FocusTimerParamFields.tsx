@@ -68,9 +68,9 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               <button
                 key={preset}
                 type="button"
-                className={`focus-chip${pomodoroMinutes === preset ? ' is-active' : ''}`}
+                className={`focus-chip${!pomoCustomOpen && pomodoroMinutes === preset ? ' is-active' : ''}`}
                 data-pomo-preset={preset}
-                aria-pressed={pomodoroMinutes === preset}
+                aria-pressed={!pomoCustomOpen && pomodoroMinutes === preset}
                 disabled={locked}
                 onClick={() => {
                   setPomoCustomOpen(false);
@@ -97,7 +97,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               className="focus-step-btn"
               data-pomo-step="-5"
               aria-label="减少五分钟"
-              disabled={locked}
+              disabled={locked || pomodoroMinutes <= POMODORO_MINUTES_MIN}
               onClick={() => onPomodoroMinutesChange?.(Math.max(POMODORO_MINUTES_MIN, pomodoroMinutes - 5))}
             >
               <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
@@ -108,7 +108,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               className="focus-step-btn"
               data-pomo-step="5"
               aria-label="增加五分钟"
-              disabled={locked}
+              disabled={locked || pomodoroMinutes >= POMODORO_MINUTES_MAX}
               onClick={() => onPomodoroMinutesChange?.(Math.min(POMODORO_MINUTES_MAX, pomodoroMinutes + 5))}
             >
               <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
@@ -124,7 +124,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 className="focus-step-btn"
                 data-rounds-step="-1"
                 aria-label="减少一轮"
-                disabled={locked}
+                disabled={locked || pomodoroRounds <= POMODORO_ROUNDS_MIN}
                 onClick={() => onPomodoroRoundsChange?.(Math.max(POMODORO_ROUNDS_MIN, pomodoroRounds - 1))}
               >
                 <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
@@ -135,7 +135,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 className="focus-step-btn"
                 data-rounds-step="1"
                 aria-label="增加一轮"
-                disabled={locked}
+                disabled={locked || pomodoroRounds >= POMODORO_ROUNDS_MAX}
                 onClick={() => onPomodoroRoundsChange?.(Math.min(POMODORO_ROUNDS_MAX, pomodoroRounds + 1))}
               >
                 <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
@@ -150,7 +150,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 className="focus-step-btn"
                 data-break-step="-1"
                 aria-label="减少一分钟休息"
-                disabled={locked}
+                disabled={locked || pomodoroBreakMinutes <= POMODORO_BREAK_MIN}
                 onClick={() => onPomodoroBreakChange?.(Math.max(POMODORO_BREAK_MIN, pomodoroBreakMinutes - 1))}
               >
                 <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
@@ -161,7 +161,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 className="focus-step-btn"
                 data-break-step="1"
                 aria-label="增加一分钟休息"
-                disabled={locked}
+                disabled={locked || pomodoroBreakMinutes >= POMODORO_BREAK_MAX}
                 onClick={() => onPomodoroBreakChange?.(Math.min(POMODORO_BREAK_MAX, pomodoroBreakMinutes + 1))}
               >
                 <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
@@ -208,7 +208,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               className="focus-step-btn"
               data-custom-step="-5"
               aria-label="减少五分钟"
-              disabled={state.hasStarted}
+              disabled={state.hasStarted || state.customMinutes <= POMODORO_MINUTES_MIN}
               onClick={() => setCustomMinutes(Math.max(5, state.customMinutes - 5))}
             >
               <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
@@ -219,7 +219,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               className="focus-step-btn"
               data-custom-step="5"
               aria-label="增加五分钟"
-              disabled={state.hasStarted}
+              disabled={state.hasStarted || state.customMinutes >= POMODORO_MINUTES_MAX}
               onClick={() => setCustomMinutes(Math.min(180, state.customMinutes + 5))}
             >
               <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />

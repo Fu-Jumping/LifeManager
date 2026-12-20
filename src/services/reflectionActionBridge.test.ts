@@ -117,6 +117,12 @@ describe('buildReflectionLetterProposal', () => {
       nowIso: '2026-03-15T21:00:00.000Z',
     }).arguments).toMatchObject({ description: '只写行为语义' });
   });
+
+  it('CAL-10: falls back safely when letter.weekEnd is invalid', () => {
+    const planDate = getReflectionActionPlanDate(createLetter({ weekEnd: '2026-02-31' }));
+    expect(planDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(planDate).not.toContain('Invalid');
+  });
 });
 
 describe('applyReflectionProposal* write-backs', () => {

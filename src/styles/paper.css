@@ -147,7 +147,8 @@
 }
 
 /* 深色暖炭纸模式（独立 data-color-mode='dark' × 六套强调色组合） */
-html[data-color-mode='dark'] {
+html[data-color-mode='dark'],
+body[data-color-mode='dark'] {
   color-scheme: dark;
   --lm-paper-bg: #161513;
   --lm-paper-surface: #1E1C1A;
@@ -201,7 +202,9 @@ html[data-color-mode='dark'] {
   --lm-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 250, 242, 0.05);
 }
 
-html[data-color-mode='dark'][data-theme='sunrise'] {
+html[data-color-mode='dark'][data-theme='sunrise'],
+body[data-color-mode='dark'][data-theme='sunrise'],
+html[data-color-mode='dark'] [data-theme='sunrise'] {
   --lm-paper-accent: #D98D1A;
   --lm-paper-accent-strong: #F2BF66;
   --lm-paper-accent-hover: #E59C2A;
@@ -216,7 +219,9 @@ html[data-color-mode='dark'][data-theme='sunrise'] {
   --chart-c6: #A89DC9;
 }
 
-html[data-color-mode='dark'][data-theme='sunset'] {
+html[data-color-mode='dark'][data-theme='sunset'],
+body[data-color-mode='dark'][data-theme='sunset'],
+html[data-color-mode='dark'] [data-theme='sunset'] {
   --lm-paper-accent: #7E54CF;
   --lm-paper-accent-strong: #BFA6F5;
   --lm-paper-accent-hover: #8B63D9;
@@ -231,7 +236,9 @@ html[data-color-mode='dark'][data-theme='sunset'] {
   --chart-c6: #98A6B8;
 }
 
-html[data-color-mode='dark'][data-theme='mist'] {
+html[data-color-mode='dark'][data-theme='mist'],
+body[data-color-mode='dark'][data-theme='mist'],
+html[data-color-mode='dark'] [data-theme='mist'] {
   --lm-paper-accent: #879AB0;
   --lm-paper-accent-strong: #B2C4D8;
   --lm-paper-accent-hover: #96A9BF;
@@ -246,7 +253,9 @@ html[data-color-mode='dark'][data-theme='mist'] {
   --chart-c6: #D6A496;
 }
 
-html[data-color-mode='dark'][data-theme='sky'] {
+html[data-color-mode='dark'][data-theme='sky'],
+body[data-color-mode='dark'][data-theme='sky'],
+html[data-color-mode='dark'] [data-theme='sky'] {
   --lm-paper-accent: #74B9F7;
   --lm-paper-accent-strong: #9FD0FC;
   --lm-paper-accent-hover: #8AC5F9;
@@ -261,7 +270,9 @@ html[data-color-mode='dark'][data-theme='sky'] {
   --chart-c6: #E8A792;
 }
 
-html[data-color-mode='dark'][data-theme='soil'] {
+html[data-color-mode='dark'][data-theme='soil'],
+body[data-color-mode='dark'][data-theme='soil'],
+html[data-color-mode='dark'] [data-theme='soil'] {
   --lm-paper-accent: #C48760;
   --lm-paper-accent-strong: #E3B391;
   --lm-paper-accent-hover: #D1966F;

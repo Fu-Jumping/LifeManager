@@ -9,17 +9,13 @@ import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
 import { upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
-import type { DBData, DailyJournal, Habit, Task, TaskScene, TaskQuadrant, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
-import ProgressTaskItem from '../components/ProgressTaskItem';
-import { QUALITY_OPTIONS, SLEEP_TAGS, WAKE_ENERGY_OPTIONS } from '../components/Sleep/constants';
-import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../constants/diet';
-import { getDailyProjectCollections } from '../services/projectCollections';
+import type { DBData, DailyJournal, Habit, Task, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { getGreetingMessage } from '../utils/timeUtils';
-import { findActiveHabitRecord, isActiveFocusLog, isActiveSyncEntity } from '../utils/syncFilters';
+import { isActiveFocusLog } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
@@ -28,9 +24,8 @@ import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLar
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
-import { isHabitDueOnDate } from './home/homeModel';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
-import { formatLogicalDate, resolveLogicalDate } from '../utils/logicalDate';
+import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -100,13 +95,14 @@ const resolveDailySummaryViewMode = (
 
 const splitGreetingText = (
   greeting: string,
+  displayName?: string,
 ): { title: string; subtitle: string } => {
   const normalized = greeting.trim();
   if (!normalized) {
     return { title: '', subtitle: '' };
   }
 
-  const sentenceMatch = normalized.match(/^(.+?[。！？!?])\s*(.+)$/u);
+  const sentenceMatch = normalized.match(/^(.+?[。！？!?])\s*(.*)$/u);
   if (sentenceMatch) {
     return {
       title: sentenceMatch[1].trim(),
@@ -116,10 +112,14 @@ const splitGreetingText = (
 
   const commaIndex = normalized.indexOf('，');
   if (commaIndex > 0 && commaIndex < normalized.length - 1) {
-    return {
-      title: normalized.slice(0, commaIndex + 1).trim(),
-      subtitle: normalized.slice(commaIndex + 1).trim(),
-    };
+    const prefix = normalized.slice(0, commaIndex).trim();
+    const trimmedName = displayName?.trim();
+    if (!trimmedName || (prefix !== trimmedName && prefix !== `@${trimmedName}`)) {
+      return {
+        title: normalized.slice(0, commaIndex + 1).trim(),
+        subtitle: normalized.slice(commaIndex + 1).trim(),
+      };
+    }
   }
 
   return {
@@ -129,74 +129,6 @@ const splitGreetingText = (
 };
 
 type DailySummaryExportComponentType = (typeof import('../components/DailySummaryExport'))['default'];
-
-type FocusDisplayEntry = {
-  item: FocusLog;
-  sessionRecord: FocusLog;
-  displayLog: FocusLog;
-};
-
-function sortFocusLogsBySessionTime(a: FocusLog, b: FocusLog) {
-  if (a.date !== b.date) {
-    return a.date.localeCompare(b.date);
-  }
-  return a.startTime.localeCompare(b.startTime);
-}
-
-function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
-  const sorted = [...logs].sort(sortFocusLogsBySessionTime);
-  const first = sorted[0];
-  const last = sorted[sorted.length - 1];
-
-  return {
-    ...first,
-    endTime: last.endTime,
-    duration: sorted.reduce((sum, log) => sum + log.duration, 0),
-  };
-}
-
-const AI_SNACK_MEAL_LABEL = '加餐';
-const sleepTagLabelMap = new Map(
-  SLEEP_TAGS.map((item) => [item.value, item.label]),
-);
-const wakeEnergyLabelMap = new Map(
-  WAKE_ENERGY_OPTIONS.map((item) => [item.value, item.label]),
-);
-
-const formatAISleepTagLabel = (tag: string): string => sleepTagLabelMap.get(tag) ?? tag.trim();
-const formatAIWakeEnergyLabel = (value?: SleepRecord['wakeEnergy']): string | null =>
-  value ? (wakeEnergyLabelMap.get(value) ?? null) : null;
-const formatAIDietMealLabel = (mealType: DietRecord['type']): string => (
-  mealType === 'snack'
-    ? AI_SNACK_MEAL_LABEL
-    : MEAL_LABELS[mealType] ?? mealType
-);
-const formatAIDietTagLabel = (tag: DietRecord['tags'][number]): string => TAG_LABELS[tag] ?? tag;
-const formatAIDietFeelingLabel = (value?: DietRecord['feeling']): string | null =>
-  value ? (FEELING_LABELS[value] ?? null) : null;
-const formatAICurrency = (value?: number): string | null => {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    return null;
-  }
-
-  return `￥${Number.isInteger(value) ? value : value.toString().replace(/(?:\.0+|(\.\d+?)0+)$/u, '$1')}`;
-};
-const formatAISleepNapHighlight = (nap: NonNullable<SleepRecord['naps']>[number]): string =>
-  `${nap.startTime}-${nap.endTime}（${nap.duration} 分钟）`;
-
-const formatCompactMinutes = (minutes: number): string => {
-  const safeMinutes = Math.max(0, Math.round(minutes));
-  const hours = Math.floor(safeMinutes / 60);
-  const remainderMinutes = safeMinutes % 60;
-
-  if (hours > 0 && remainderMinutes > 0) {
-    return `${hours}h ${remainderMinutes}m`;
-  }
-  if (hours > 0) {
-    return `${hours}h`;
-  }
-  return `${remainderMinutes}m`;
-};
 
 type PendingJournalSaveEntry = {
   journal: DailyJournal;
@@ -220,8 +152,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const initialRestoreDate = restoreState?.activeDate;
   
   type ViewMode = 'today' | 'yesterday' | 'past';
-  const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate, 0));
-  const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? resolveLogicalDate(undefined, 0).subtract(2, 'day').format('YYYY-MM-DD'));
+  const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate, dayStartHour));
+  const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? resolveLogicalDate(undefined, dayStartHour).subtract(2, 'day').format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
@@ -230,6 +162,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const dataRef = useRef<DBData | null>(null);
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
+  const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
@@ -253,11 +186,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
   const [templateContent, setTemplateContent] = useState('');
   const [showExportContent, setShowExportContent] = useState(false);
-  
-  const [editorToolbarCollapsed, setEditorToolbarCollapsed] = useState(() => {
-    const saved = localStorage.getItem('editorToolbarCollapsed');
-    return saved === 'true';
-  });
 
   const logicalToday = useMemo(
     () => formatLogicalDate(clockTick, dayStartHour),
@@ -281,23 +209,49 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [logicalToday, logicalYesterday, pastDate, viewMode]);
 
   useEffect(() => {
-    const checkLogicalDayRollover = () => {
+    const checkMinuteOrLogicalDayTick = () => {
       const nowMs = Date.now();
-      if (formatLogicalDate(nowMs, dayStartHour) !== logicalToday) {
+      const crossedDay = formatLogicalDate(nowMs, dayStartHour) !== logicalToday;
+      const crossedMinute = Math.floor(nowMs / 60_000) !== Math.floor(clockTick / 60_000);
+      if (crossedDay || crossedMinute) {
         setClockTick(nowMs);
       }
     };
 
-    const intervalId = window.setInterval(checkLogicalDayRollover, 60_000);
-    window.addEventListener('focus', checkLogicalDayRollover);
-    document.addEventListener('visibilitychange', checkLogicalDayRollover);
+    const intervalId = window.setInterval(checkMinuteOrLogicalDayTick, 60_000);
+    window.addEventListener('focus', checkMinuteOrLogicalDayTick);
+    document.addEventListener('visibilitychange', checkMinuteOrLogicalDayTick);
 
     return () => {
       window.clearInterval(intervalId);
-      window.removeEventListener('focus', checkLogicalDayRollover);
-      document.removeEventListener('visibilitychange', checkLogicalDayRollover);
+      window.removeEventListener('focus', checkMinuteOrLogicalDayTick);
+      document.removeEventListener('visibilitychange', checkMinuteOrLogicalDayTick);
     };
-  }, [dayStartHour, logicalToday]);
+  }, [clockTick, dayStartHour, logicalToday]);
+
+  useEffect(() => {
+    const element = pageRef.current;
+    const viewport = element?.closest('.lm-page-viewport--page-scroll') as HTMLElement | null;
+    if (!viewport) return undefined;
+
+    viewport.classList.add('transient-scrollbars');
+    const handleViewportScroll = () => {
+      pageScrollbar.handleScroll({ currentTarget: viewport } as unknown as React.UIEvent<HTMLElement>);
+    };
+
+    viewport.addEventListener('scroll', handleViewportScroll, { passive: true });
+    return () => {
+      viewport.removeEventListener('scroll', handleViewportScroll);
+      viewport.classList.remove('is-scrolling');
+    };
+  }, [loading, pageScrollbar.handleScroll]);
+
+  useEffect(() => {
+    const element = pageRef.current;
+    const viewport = element?.closest('.lm-page-viewport--page-scroll') as HTMLElement | null;
+    if (!viewport) return;
+    viewport.classList.toggle('is-scrolling', pageScrollbar.scrollbarClassName.includes('is-scrolling'));
+  }, [pageScrollbar.scrollbarClassName]);
 
   useEffect(() => {
       // Load template on mount
@@ -308,6 +262,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   useEffect(() => {
     const restoreDate = restoreState?.activeDate;
     if (!restoreDate) {
+      appliedRestoreDateRef.current = null;
       return;
     }
 
@@ -322,6 +277,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     onRestoreStateApplied?.();
   }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
+  const handleOpenTemplateModal = () => {
+    setTemplateContent(localStorage.getItem('dailyJournalTemplate') || '');
+    setIsTemplateModalVisible(true);
+  };
+
+  const handleCloseTemplateModal = () => {
+    setIsTemplateModalVisible(false);
+    setTemplateContent(localStorage.getItem('dailyJournalTemplate') || '');
+  };
+
   const handleSaveTemplate = () => {
       localStorage.setItem('dailyJournalTemplate', templateContent);
       setIsTemplateModalVisible(false);
@@ -329,26 +294,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleClearContent = () => {
+      const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
+      if (!currentContent.trim()) {
+        message.info('当前记录已经是空的');
+        return;
+      }
+      const targetLabel = viewMode === 'today'
+        ? '今日'
+        : viewMode === 'yesterday'
+          ? '昨日'
+          : currentDate;
       modal.confirm({
-          title: '确定清空今日记录？',
+          title: `确定清空${targetLabel}记录？`,
           content: '此操作将清除当前输入的所有内容。',
           onOk: () => handleLifeLogChange(''),
       });
   };
-
-  const toggleEditorToolbar = () => {
-    const newValue = !editorToolbarCollapsed;
-    setEditorToolbarCollapsed(newValue);
-    localStorage.setItem('editorToolbarCollapsed', String(newValue));
-  };
-
-  const emitJournalsUpdated = React.useCallback((journals: DBData['journals']) => {
-    window.dispatchEvent(
-      new CustomEvent(DB_UPDATED_EVENT, {
-        detail: { key: 'journals', value: journals },
-      }),
-    );
-  }, []);
 
   const mergeJournalsPreservingPending = React.useCallback(
     (incomingJournals: DBData['journals']): DBData['journals'] => {
@@ -369,38 +330,55 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     [],
   );
 
-  const persistJournalEntry = React.useCallback(async (journal: DailyJournal) => {
+  const persistJournalEntry = React.useCallback((journal: DailyJournal) => {
     inFlightJournalSavesRef.current.set(journal.date, journal);
-    try {
-      const result = await upsertJournalEntry({
-        date: journal.date,
-        lifeLog: journal.lifeLog,
+    const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
+
+    const task = previous
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const result = await upsertJournalEntry({
+            date: journal.date,
+            lifeLog: journal.lifeLog,
+          });
+
+          if (!result.success) {
+            throw new Error(result.error || 'Failed to save journal entry');
+          }
+
+          return result;
+        } finally {
+          if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
+            inFlightJournalSavesRef.current.delete(journal.date);
+          }
+        }
       });
 
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to save journal entry');
+    journalSaveQueueRef.current.set(journal.date, task);
+    void task.catch(() => undefined).finally(() => {
+      if (journalSaveQueueRef.current.get(journal.date) === task) {
+        journalSaveQueueRef.current.delete(journal.date);
       }
+    });
 
-      if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
-        inFlightJournalSavesRef.current.delete(journal.date);
-      }
-
-      if (result.journals) {
-        emitJournalsUpdated(result.journals);
-      }
-
-      return result;
-    } catch (error) {
-      if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
-        inFlightJournalSavesRef.current.delete(journal.date);
-      }
-      throw error;
-    }
-  }, [emitJournalsUpdated]);
+    return task;
+  }, []);
 
   const flushJournalSave = React.useCallback(async () => {
     const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
-    if (pendingEntries.length === 0) return;
+    if (pendingEntries.length === 0) {
+      const activeSaves = Array.from(journalSaveQueueRef.current.values());
+      if (activeSaves.length === 0) return;
+      const activeResults = await Promise.allSettled(activeSaves);
+      const activeFailed = activeResults.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+      if (activeFailed) {
+        console.error('Failed to await in-flight journal save:', activeFailed.reason);
+        message.error('保存失败，请重试');
+        throw activeFailed.reason;
+      }
+      return;
+    }
 
     pendingJournalSaveRef.current.clear();
     const journalsToFlush: DailyJournal[] = [];
@@ -415,10 +393,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const results = await Promise.allSettled(
       journalsToFlush.map((journal) => persistJournalEntry(journal)),
     );
-    const failed = results.find((item): item is PromiseRejectedResult => item.status === 'rejected');
-    if (failed) {
-      console.error('Failed to flush journal save:', failed.reason);
+    let firstFailure: unknown = null;
+    results.forEach((item, index) => {
+      if (item.status === 'rejected') {
+        if (firstFailure === null) {
+          firstFailure = item.reason;
+        }
+        const failedJournal = journalsToFlush[index];
+        if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
+          pendingJournalSaveRef.current.set(failedJournal.date, { journal: failedJournal });
+        }
+      }
+    });
+    if (firstFailure !== null) {
+      console.error('Failed to flush journal save:', firstFailure);
       message.error('保存失败，请重试');
+      throw firstFailure;
     }
   }, [message, persistJournalEntry]);
 
@@ -430,28 +420,43 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
   }, [message]);
 
-  const applyHabitRecords = React.useCallback((nextRecords: DBData['habitRecords']) => {
-    setData((prev) => (prev ? { ...prev, habitRecords: nextRecords } : prev));
+  const patchData = React.useCallback((updater: (prev: DBData) => DBData) => {
     if (dataRef.current) {
-      dataRef.current = { ...dataRef.current, habitRecords: nextRecords };
+      dataRef.current = updater(dataRef.current);
     }
+    setData((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      dataRef.current = next;
+      return next;
+    });
   }, []);
+
+  const applyHabitRecords = React.useCallback((nextRecords: DBData['habitRecords']) => {
+    patchData((prev) => ({ ...prev, habitRecords: nextRecords }));
+  }, [patchData]);
 
   const persistHabitValue = React.useCallback(async (
     habit: Habit,
     value: number,
     existingRecordId?: string,
   ) => {
-    const result = await upsertHabitRecord({
-      id: existingRecordId,
-      habitId: habit.id,
-      date: currentDate,
-      value,
-    });
+    try {
+      const result = await upsertHabitRecord({
+        id: existingRecordId,
+        habitId: habit.id,
+        date: currentDate,
+        value,
+      });
 
-    applyHabitRecords(result.records);
-    return result;
-  }, [applyHabitRecords, currentDate]);
+      applyHabitRecords(result.records);
+      return result;
+    } catch (error) {
+      console.error('Failed to persist habit record:', error);
+      message.error('更新习惯记录失败，请重试');
+      return null;
+    }
+  }, [applyHabitRecords, currentDate, message]);
 
   const fetchData = React.useCallback(async () => {
     const requestId = ++fetchRequestIdRef.current;
@@ -504,69 +509,53 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (!detail?.key) return;
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         const nextTasks = detail.value as Task[];
-        setData((prev) => (prev ? { ...prev, tasks: nextTasks } : prev));
-        if (dataRef.current) {
-          dataRef.current = { ...dataRef.current, tasks: nextTasks };
-        }
+        patchData((prev) => ({ ...prev, tasks: nextTasks }));
       }
       if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
         const nextOccurrences = detail.value as NonNullable<DBData['taskOccurrences']>;
-        setData((prev) => (
-          prev
-            ? {
-                ...prev,
-                taskOccurrences: nextOccurrences,
-              }
-            : prev
-        ));
-        if (dataRef.current) {
-          dataRef.current = { ...dataRef.current, taskOccurrences: nextOccurrences };
-        }
+        patchData((prev) => ({ ...prev, taskOccurrences: nextOccurrences }));
       }
       if (detail.key === 'habits' && Array.isArray(detail.value)) {
         const nextHabits = detail.value as Habit[];
-        setData((prev) => (prev ? { ...prev, habits: nextHabits } : prev));
-        if (dataRef.current) {
-          dataRef.current = { ...dataRef.current, habits: nextHabits };
-        }
+        patchData((prev) => ({ ...prev, habits: nextHabits }));
       }
       if (detail.key === 'habitRecords' && Array.isArray(detail.value)) {
         const nextHabitRecords = detail.value as DBData['habitRecords'];
-        setData((prev) => (prev ? { ...prev, habitRecords: nextHabitRecords } : prev));
-        if (dataRef.current) {
-          dataRef.current = { ...dataRef.current, habitRecords: nextHabitRecords };
-        }
+        patchData((prev) => ({ ...prev, habitRecords: nextHabitRecords }));
       }
       if (detail.key === 'journals' && detail.value) {
         const nextJournals = mergeJournalsPreservingPending(detail.value as DBData['journals']);
-        setData((prev) => (prev ? { ...prev, journals: nextJournals } : prev));
-        if (dataRef.current) {
-          dataRef.current = { ...dataRef.current, journals: nextJournals };
-        }
+        patchData((prev) => ({ ...prev, journals: nextJournals }));
       }
       if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, focusLogs: detail.value as FocusLog[] } : prev));
+        const nextFocusLogs = detail.value as FocusLog[];
+        patchData((prev) => ({ ...prev, focusLogs: nextFocusLogs }));
       }
       if (detail.key === 'sleepRecords' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, sleepRecords: detail.value as SleepRecord[] } : prev));
+        const nextSleepRecords = detail.value as SleepRecord[];
+        patchData((prev) => ({ ...prev, sleepRecords: nextSleepRecords }));
       }
       if (detail.key === 'settings' && detail.value) {
-        setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
+        const nextSettings = detail.value as DBData['settings'];
+        patchData((prev) => ({ ...prev, settings: nextSettings }));
       }
       if (detail.key === 'dietRecords' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, dietRecords: detail.value as DietRecord[] } : prev));
+        const nextDietRecords = detail.value as DietRecord[];
+        patchData((prev) => ({ ...prev, dietRecords: nextDietRecords }));
       }
       if (detail.key === 'waterRecords' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, waterRecords: detail.value as DailyWater[] } : prev));
+        const nextWaterRecords = detail.value as DailyWater[];
+        patchData((prev) => ({ ...prev, waterRecords: nextWaterRecords }));
       }
       if (detail.key === 'aiMemoryCards' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, aiMemoryCards: detail.value as DBData['aiMemoryCards'] } : prev));
+        const nextCards = detail.value as DBData['aiMemoryCards'];
+        patchData((prev) => ({ ...prev, aiMemoryCards: nextCards }));
       }
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-  }, [mergeJournalsPreservingPending]);
+  }, [mergeJournalsPreservingPending, patchData]);
 
   useEffect(() => {
     const handleOpenDetail = (e: Event) => {
@@ -672,6 +661,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         pendingJournalSaveRef.current.delete(journal.date);
         await persistJournalEntry(entry.journal);
       } catch (error) {
+        if (!pendingJournalSaveRef.current.has(journal.date)) {
+          pendingJournalSaveRef.current.set(journal.date, { journal: entry.journal });
+        }
         console.error('Failed to update journals:', error);
         message.error('保存失败，请重试');
       }
@@ -692,13 +684,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    const updatedJournals = {
-      ...currentData.journals,
-      [currentDate]: nextJournal
-    };
-    const nextData = { ...currentData, journals: updatedJournals };
-    dataRef.current = nextData;
-    setData(nextData);
+    patchData((prev) => ({
+      ...prev,
+      journals: {
+        ...prev.journals,
+        [currentDate]: nextJournal,
+      },
+    }));
     scheduleJournalsUpdate(nextJournal);
   };
 
@@ -707,8 +699,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
-    await setTaskCompleted(taskId, checked);
-    await fetchData();
+    try {
+      await setTaskCompleted(taskId, checked);
+      await fetchData();
+    } catch (error) {
+      console.error('Failed to update task status:', error);
+      message.error('更新任务状态失败，请重试');
+    }
   };
 
   const ensureExportTargetReady = React.useCallback(async () => {
@@ -726,8 +723,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const handleExport = async () => {
     const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    isProcessingRef.current = true;
     try {
-      await authorizeLocalMarkdownMedia(data?.journals[currentDate]?.lifeLog);
+      await flushJournalSave();
+      await authorizeLocalMarkdownMedia(dataRef.current?.journals[currentDate]?.lifeLog);
       const exportElement = await ensureExportTargetReady();
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
@@ -739,14 +738,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           const result = await updateDeviceSettings({
             general: { exportPath: dir },
           });
-          setData((prev) => (prev ? { ...prev, settings: result.settings } : prev));
-          if (dataRef.current) {
-            dataRef.current = { ...dataRef.current, settings: result.settings };
-          }
+          patchData((prev) => ({ ...prev, settings: result.settings }));
         };
 
         await runExportWithDefaultPath({
-          exportPath: data?.settings?.general?.exportPath,
+          exportPath: dataRef.current?.settings?.general?.exportPath,
           confirm: (config) => modal.confirm(config),
           selectFolder: () => window.electronAPI!.selectMedia!({ mode: 'folder' }),
           persistExportPath,
@@ -774,6 +770,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         message.error('导出失败');
       }
     } finally {
+      isProcessingRef.current = false;
       loadingClose?.();
       flushSync(() => {
         setShowExportContent(false);
@@ -794,31 +791,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ];
   }, [data, currentDate]);
 
-  const displayProjects = useMemo(() => {
-    if (!data) return [];
-    return getDailyProjectCollections(data.tasks, currentDate);
-  }, [data, currentDate]);
-
-  const displayTasks = useMemo(
-    () => [...displayRegularTasks, ...displayProjects],
-    [displayProjects, displayRegularTasks],
-  );
-
   const logicalTomorrowDate = useMemo(
     () => dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD'),
     [currentDate],
   );
-
-  const tomorrowTasks = useMemo(() => {
-    if (!data) return [];
-    return [
-      ...data.tasks.filter((task) => {
-        if (task.deletedAt || task.dateMode === 'recurring') return false;
-        return task.planDate === logicalTomorrowDate;
-      }),
-      ...resolveTasksForDate(data, logicalTomorrowDate),
-    ];
-  }, [data, logicalTomorrowDate]);
 
   const DailySummaryExportComponent = dailySummaryExportComponentRef.current;
 
@@ -826,107 +802,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (!data) return [];
     return data.focusLogs
       .filter((log) => log.date === currentDate && isActiveFocusLog(log))
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-  }, [data, currentDate]);
-
-  const focusSessionRecordMap = useMemo(() => {
-    if (!data) return new Map<string, FocusLog>();
-
-    const grouped = new Map<string, FocusLog[]>();
-    data.focusLogs.filter(isActiveFocusLog).forEach((log) => {
-      const key = log.sessionId || log.id;
-      const existing = grouped.get(key);
-      if (existing) {
-        existing.push(log);
-      } else {
-        grouped.set(key, [log]);
-      }
-    });
-
-    return new Map(
-      [...grouped.entries()].map(([key, logs]) => [key, mergeFocusSessionLogs(logs)]),
-    );
-  }, [data]);
-
-  const todayFocusDisplayEntries = useMemo<FocusDisplayEntry[]>(() => {
-    return todayFocusLogs.map((item) => {
-      const sessionRecord = focusSessionRecordMap.get(item.sessionId || item.id) || item;
-      return {
-        item,
-        sessionRecord,
-        displayLog: {
-          ...item,
-          startTime: sessionRecord.startTime,
-          endTime: sessionRecord.endTime,
-        },
-      };
-    });
-  }, [focusSessionRecordMap, todayFocusLogs]);
-
-  const todayFocusDisplayLogs = useMemo(
-    () => todayFocusDisplayEntries.map((entry) => entry.displayLog),
-    [todayFocusDisplayEntries],
-  );
+      .sort((a, b) => toLogicalDayMinutes(a.startTime, dayStartHour) - toLogicalDayMinutes(b.startTime, dayStartHour));
+  }, [data, currentDate, dayStartHour]);
 
   const totalFocusTime = useMemo(() => {
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
   }, [todayFocusLogs]);
 
-  const todaySleepRecord = useMemo(() => {
-    if (!data) return null;
-    return data.sleepRecords.find((record) => record.date === currentDate && isActiveSyncEntity(record)) ?? null;
-  }, [currentDate, data]);
-
-  const todayDietRecords = useMemo(() => {
-    if (!data) return [];
-    return data.dietRecords
-      .filter((record) => record.date === currentDate && isActiveSyncEntity(record))
-      .sort((a, b) => a.time.localeCompare(b.time));
-  }, [currentDate, data]);
-
-  const todayWaterRecord = useMemo(() => {
-    if (!data) return null;
-    return data.waterRecords.find((record) => record.date === currentDate && isActiveSyncEntity(record)) ?? null;
-  }, [currentDate, data]);
-
-  const todaySleepQualityLabel = useMemo(() => {
-    if (!todaySleepRecord) {
-      return null;
-    }
-
-    return QUALITY_OPTIONS.find((option) => option.value === todaySleepRecord.quality)?.label ?? null;
-  }, [todaySleepRecord]);
-
-  const todayHabitSummary = useMemo(() => {
-    if (!data) {
-      return {
-        completedCount: 0,
-        dueCount: 0,
-        pendingTitles: [] as string[],
-      };
-    }
-
-    const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate));
-    const completedCount = dueHabits.filter((habit) => {
-      const record = findActiveHabitRecord(data.habitRecords, habit.id, currentDate);
-      return record?.completed ?? false;
-    }).length;
-
-    return {
-      completedCount,
-      dueCount: dueHabits.length,
-      pendingTitles: dueHabits
-        .filter((habit) => {
-          const record = findActiveHabitRecord(data.habitRecords, habit.id, currentDate);
-          return !(record?.completed ?? false);
-        })
-        .map((habit) => habit.title),
-    };
-  }, [currentDate, data]);
-  
   const dailySummaryExportData = useMemo(
-    () => (data ? buildDailySummaryExportData(data, currentDate) : null),
-    [currentDate, data],
+    () => (showExportContent && data ? buildDailySummaryExportData(data, currentDate, dayStartHour) : null),
+    [currentDate, data, dayStartHour, showExportContent],
   );
 
   if (loading || !data) {
@@ -938,10 +823,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ...data.settings?.dailySummary?.sections,
   };
   const greetingMeta = getGreetingMessage(data.settings?.general.username, data.settings, {
+    now: new Date(clockTick),
     plannedCount: displayRegularTasks.length,
     focusMinutes: totalFocusTime,
   });
-  const { title: heroGreetingTitle } = splitGreetingText(greetingMeta.greeting);
+  const resolvedDisplayName = (
+    data.settings?.companion?.useCustomName && data.settings.companion.customName?.trim()
+      ? data.settings.companion.customName.trim()
+      : data.settings?.general.username?.trim()
+  ) ?? '';
+  const { title: heroGreetingTitle } = splitGreetingText(greetingMeta.greeting, resolvedDisplayName);
 
   return (
     <div
@@ -961,6 +852,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       <HomeDailySummaryPage
           data={data}
           currentDate={currentDate}
+          nowMs={clockTick}
           viewMode={viewMode}
           pastDate={pastDate}
           greetingTitle={heroGreetingTitle}
@@ -968,15 +860,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           sectionVisibility={sectionVisibility}
           allowManualFocusEntry={allowManualFocusEntry}
           onSelectToday={() => {
-            void flushJournalSave();
+            void flushJournalSave().catch(() => undefined);
             setViewMode('today');
           }}
           onSelectYesterday={() => {
-            void flushJournalSave();
+            void flushJournalSave().catch(() => undefined);
             setViewMode('yesterday');
           }}
           onSelectPast={(date) => {
-            void flushJournalSave();
+            void flushJournalSave().catch(() => undefined);
             setPastDate(date);
             setViewMode('past');
           }}
@@ -995,9 +887,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           }}
           onStartHabitFocus={handleStartHabitFocus}
           onOpenFocusRecord={() => setIsManualModalVisible(true)}
-          onExportJournal={handleExport}
+          onExportJournal={() => { void handleExport(); }}
           onClearJournal={handleClearContent}
-          onOpenJournalTemplate={() => setIsTemplateModalVisible(true)}
+          onOpenJournalTemplate={handleOpenTemplateModal}
           onJournalChange={handleLifeLogChange}
           onFlushJournalSave={flushJournalSave}
         />
@@ -1101,7 +993,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         title="今日记录模板设置"
         open={isTemplateModalVisible}
         subtitle="新的一天开始时自动填充"
-        onClose={() => setIsTemplateModalVisible(false)}
+        onClose={handleCloseTemplateModal}
         kind="form"
         size="wide"
         width={800}
@@ -1109,7 +1001,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         closeLabel="关闭今日记录模板设置"
         dataTestId="daily-summary-template-paper-modal"
         footer={[
-          <DSButton key="cancel" mode="outlined" onClick={() => setIsTemplateModalVisible(false)}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={handleCloseTemplateModal}>
             取消
           </DSButton>,
           <DSButton key="save" onClick={handleSaveTemplate}>
@@ -1142,7 +1034,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               <MarkdownEditor
                   value={templateContent}
                   onChange={(val) => setTemplateContent(val || '')}
-                  placeholder="输入Markdown格式的模板内容..."
+                  placeholder="输入每日记录模板内容..."
                   height={400}
                   preview="live"
               />
@@ -1161,6 +1053,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           <div ref={exportRef} style={{ width: '100%' }}>
               <DailySummaryExportComponent
                   {...dailySummaryExportData}
+                  dayStartHour={dayStartHour}
                   theme={currentTheme}
               />
           </div>

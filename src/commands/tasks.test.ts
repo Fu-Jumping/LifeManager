@@ -321,6 +321,7 @@ describe('task commands', () => {
       {
         ...existingTask,
         planDate: '2026-03-24',
+        startDate: '2026-03-24',
         updatedAt: '2026-03-23T10:00:00.000Z',
       },
     ]);
@@ -328,6 +329,7 @@ describe('task commands', () => {
     expect(result.task).toEqual({
       ...existingTask,
       planDate: '2026-03-24',
+      startDate: '2026-03-24',
       updatedAt: '2026-03-23T10:00:00.000Z',
     });
   });
@@ -909,5 +911,66 @@ describe('task commands', () => {
     const rangeResult = await commands.setTaskPlanDate('task-range', undefined, '2026-05-10T10:00:00.000Z');
     expect(rangeResult.task?.planDate).toBeUndefined();
     expect(rangeResult.task?.startDate).toBe('2026-05-10');
+  });
+
+  it('purges only soft-deleted tasks older than retentionDays (D-11)', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'expired',
+        title: 'Expired',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        deletedAt: '2026-05-01T00:00:00.000Z',
+      },
+      {
+        id: 'recent-deleted',
+        title: 'Recent Deleted',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-08T00:00:00.000Z',
+        deletedAt: '2026-05-08T00:00:00.000Z',
+      },
+      {
+        id: 'active',
+        title: 'Active',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let progressRecords = [
+      { id: 'pr-exp', taskId: 'expired', date: '2026-05-01', unitType: 'count' as const, delta: 1, createdAt: '2026-05-01T00:00:00.000Z' },
+      { id: 'pr-act', taskId: 'active', date: '2026-05-01', unitType: 'count' as const, delta: 1, createdAt: '2026-05-01T00:00:00.000Z' },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readCollection: async (key: string) => (key === 'progressRecords' ? progressRecords : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'progressRecords') progressRecords = value as typeof progressRecords;
+          return { tasks, progressRecords };
+        },
+      } as any,
+    });
+
+    const result = await commands.purgeExpiredDeletedTasks(7, '2026-05-10T00:00:00.000Z');
+    expect(result.changed).toBe(true);
+    expect(result.removedCount).toBe(1);
+    expect(tasks.map((t) => t.id)).toEqual(['recent-deleted', 'active']);
+    expect(progressRecords.map((r) => r.id)).toEqual(['pr-act']);
   });
 });

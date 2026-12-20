@@ -45,7 +45,6 @@ import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import {
     DSAvatar,
     DSButton,
-    DSGhostButton,
     DSInput,
     DSSwitch,
     FigmaIcon,
@@ -177,7 +176,14 @@ const SignatureInput: React.FC<{
         value={value}
         maxLength={maxLength}
         suffix={(
-            <span style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)', pointerEvents: 'none' }}>
+            <span
+                style={{
+                    fontSize: 12,
+                    color: 'var(--lm-ds-label-tertiary)',
+                    pointerEvents: 'none',
+                    fontVariantNumeric: 'tabular-nums',
+                }}
+            >
                 {String(value ?? '').length}/{maxLength}
             </span>
         )}
@@ -190,6 +196,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [activeTab, setActiveTab] = useState(() => normalizeUserOptionsTab(initialTab));
     const [settings, setSettings] = useState<AppSettings | null>(null);
     const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [backupBusy, setBackupBusy] = useState(false);
     const [form] = Form.useForm();
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
@@ -197,8 +205,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const pageScrollClassName = `${contentScrollbar.scrollbarClassName} user-options-paper__page-scroll`;
     const pageScrollRef = useRef<HTMLDivElement | null>(null);
     const sectionRefs = useRef<Partial<Record<UserOptionsSectionKey, HTMLElement | null>>>({});
+    const sectionTabRefs = useRef<Partial<Record<UserOptionsSectionKey, HTMLButtonElement | null>>>({});
     const programmaticScrollTimeoutRef = useRef<number | null>(null);
+    const programmaticScrollCleanupRef = useRef<(() => void) | null>(null);
     const scrollAnimationFrameRef = useRef<number | null>(null);
+    const closeConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
@@ -288,6 +299,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             };
         } else {
             form.resetFields();
+            setSaving(false);
+            setBackupBusy(false);
+            closeConfirmRef.current?.destroy();
+            closeConfirmRef.current = null;
+            if (programmaticScrollCleanupRef.current) {
+                programmaticScrollCleanupRef.current();
+                programmaticScrollCleanupRef.current = null;
+            }
+            if (programmaticScrollTimeoutRef.current !== null) {
+                window.clearTimeout(programmaticScrollTimeoutRef.current);
+                programmaticScrollTimeoutRef.current = null;
+            }
             setAvatarUrl(undefined);
             avatarDirtyRef.current = false;
             setSettings(null);
@@ -337,6 +360,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     }, [aiSecretLoading]);
 
     useEffect(() => () => {
+        if (programmaticScrollCleanupRef.current) {
+            programmaticScrollCleanupRef.current();
+            programmaticScrollCleanupRef.current = null;
+        }
         if (programmaticScrollTimeoutRef.current !== null) {
             window.clearTimeout(programmaticScrollTimeoutRef.current);
         }
@@ -346,6 +373,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (aiModelDiscoveryTimerRef.current !== null) {
             window.clearTimeout(aiModelDiscoveryTimerRef.current);
         }
+        if (aiKeyAutosaveTimerRef.current !== null) {
+            window.clearTimeout(aiKeyAutosaveTimerRef.current);
+            aiKeyAutosaveTimerRef.current = null;
+        }
+        closeConfirmRef.current?.destroy();
+        closeConfirmRef.current = null;
     }, []);
 
     useEffect(() => {
@@ -423,7 +456,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             soundVolume: currentSettings.focus.sounds.volume,
             focusSfxEnabled: currentSettings.focus.sounds.enabled ?? true,
             notifyDailySummary: currentSettings.notifications.dailySummary.enabled,
-            notifyDailySummaryTime: dayjs(currentSettings.notifications.dailySummary.time, 'HH:mm'),
+            notifyDailySummaryTime: (() => {
+                const parsed = dayjs(currentSettings.notifications.dailySummary.time, 'HH:mm');
+                return parsed.isValid() ? parsed : undefined;
+            })(),
             notifyFocusReminder: currentSettings.notifications.focusReminder.enabled,
             notifyFocusReminderInterval: currentSettings.notifications.focusReminder.interval,
             showDailySummarySleep: currentSettings.dailySummary.sections.sleep,
@@ -849,6 +885,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (scrollContainer.clientHeight === 0 && containerRect.height === 0) {
             return;
         }
+
+        const { scrollTop, clientHeight, scrollHeight } = scrollContainer;
+        if (
+            scrollHeight > 0
+            && clientHeight > 0
+            && scrollTop + clientHeight >= scrollHeight - 2
+        ) {
+            const lastSection = USER_OPTIONS_SECTION_KEYS[USER_OPTIONS_SECTION_KEYS.length - 1];
+            setActiveTab((current) => (current === lastSection ? current : lastSection));
+            return;
+        }
+
         const activationLine = containerRect.top + (scrollContainer.clientHeight * 0.34);
         let nextActiveSection: UserOptionsSectionKey = USER_OPTIONS_SECTION_KEYS[0];
 
@@ -876,15 +924,41 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
 
         setActiveTab(sectionKey);
+        if (programmaticScrollCleanupRef.current) {
+            programmaticScrollCleanupRef.current();
+            programmaticScrollCleanupRef.current = null;
+        }
         if (programmaticScrollTimeoutRef.current !== null) {
             window.clearTimeout(programmaticScrollTimeoutRef.current);
-        }
-        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
             programmaticScrollTimeoutRef.current = null;
-            updateActiveSectionFromScroll();
-        }, prefersReducedMotion() ? 80 : 360);
+        }
 
-        const nextTop = Math.max(0, sectionNode.offsetTop);
+        const finishProgrammaticScroll = () => {
+            if (programmaticScrollCleanupRef.current) {
+                programmaticScrollCleanupRef.current();
+                programmaticScrollCleanupRef.current = null;
+            }
+            if (programmaticScrollTimeoutRef.current !== null) {
+                window.clearTimeout(programmaticScrollTimeoutRef.current);
+                programmaticScrollTimeoutRef.current = null;
+            }
+            updateActiveSectionFromScroll();
+        };
+
+        const handleScrollEnd = () => {
+            finishProgrammaticScroll();
+        };
+        scrollContainer.addEventListener?.('scrollend', handleScrollEnd, { once: true });
+        programmaticScrollCleanupRef.current = () => {
+            scrollContainer.removeEventListener?.('scrollend', handleScrollEnd);
+        };
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+            finishProgrammaticScroll();
+        }, prefersReducedMotion() ? 80 : 650);
+
+        const containerRect = scrollContainer.getBoundingClientRect();
+        const sectionRect = sectionNode.getBoundingClientRect();
+        const nextTop = Math.max(0, scrollContainer.scrollTop + (sectionRect.top - containerRect.top) - 12);
         if (typeof scrollContainer.scrollTo === 'function') {
             scrollContainer.scrollTo({
                 top: nextTop,
@@ -1003,8 +1077,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 dailySummary: {
                     ...base.notifications.dailySummary,
                     enabled: values.notifyDailySummary ?? base.notifications.dailySummary.enabled,
-                    time: (values.notifyDailySummaryTime as dayjs.Dayjs | undefined)?.format('HH:mm')
-                        || base.notifications.dailySummary.time,
+                    time: (() => {
+                        const rawTime = values.notifyDailySummaryTime as dayjs.Dayjs | undefined;
+                        return rawTime && dayjs.isDayjs(rawTime) && rawTime.isValid()
+                            ? rawTime.format('HH:mm')
+                            : base.notifications.dailySummary.time;
+                    })(),
                 },
                 focusReminder: {
                     ...base.notifications.focusReminder,
@@ -1053,24 +1131,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         };
     };
 
-    const persistAIWebSearchKey = async (
+    const saveAIWebSearchKey = async (
         options: { throwOnError?: boolean; silentSuccessToast?: boolean } = {},
     ): Promise<void> => {
         const electronAPI = getElectronAPIWithAIStream();
-        if (!electronAPI?.aiSearchSecretSave || !electronAPI?.aiSearchSecretClear) {
+        if (!electronAPI?.aiSearchSecretSave) {
             return;
         }
 
         const requestedValue = aiWebSearchKeyDraft.trim();
+        if (!requestedValue) {
+            return;
+        }
         try {
             setAiWebSearchKeySaving(true);
-            const nextStatus = requestedValue
-                ? await electronAPI.aiSearchSecretSave(requestedValue) as { hasKey: boolean }
-                : await electronAPI.aiSearchSecretClear() as { hasKey: boolean };
+            const nextStatus = await electronAPI.aiSearchSecretSave(requestedValue) as { hasKey: boolean };
             setAiWebSearchKeyStatus(Boolean(nextStatus?.hasKey));
             setAiWebSearchKeyDraft('');
             if (!options.silentSuccessToast) {
-                message.success(requestedValue ? '联网搜索密钥已保存' : '联网搜索密钥已清除');
+                message.success('联网搜索密钥已保存');
             }
         } catch (error) {
             console.error('Failed to persist web search key', error);
@@ -1078,6 +1157,26 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 throw error;
             }
             message.error(toAppUserFriendlyError(error, '联网搜索密钥保存失败'));
+        } finally {
+            setAiWebSearchKeySaving(false);
+        }
+    };
+
+    const clearAIWebSearchKey = async (): Promise<void> => {
+        const electronAPI = getElectronAPIWithAIStream();
+        if (!electronAPI?.aiSearchSecretClear) {
+            return;
+        }
+
+        try {
+            setAiWebSearchKeySaving(true);
+            const nextStatus = await electronAPI.aiSearchSecretClear() as { hasKey: boolean };
+            setAiWebSearchKeyStatus(Boolean(nextStatus?.hasKey));
+            setAiWebSearchKeyDraft('');
+            message.success('联网搜索密钥已清除');
+        } catch (error) {
+            console.error('Failed to clear web search key', error);
+            message.error(toAppUserFriendlyError(error, '清除联网搜索密钥失败'));
         } finally {
             setAiWebSearchKeySaving(false);
         }
@@ -1105,6 +1204,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleSave = async (): Promise<boolean> => {
+        if (saving) {
+            return false;
+        }
+        setSaving(true);
         try {
             await flushAiApiKeyPersist();
             await form.validateFields();
@@ -1116,7 +1219,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             const values = form.getFieldsValue(true);
             const newSettings = buildSettingsFromValues(values);
             if (aiWebSearchKeyDraft.trim()) {
-                await persistAIWebSearchKey({ throwOnError: true, silentSuccessToast: true });
+                await saveAIWebSearchKey({ throwOnError: true, silentSuccessToast: true });
             }
             await persistAIWebSearchConfig(values as Record<string, unknown>);
             const result = await saveSettings(newSettings);
@@ -1137,6 +1240,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             console.error('Save failed', error);
             message.error(toAppUserFriendlyError(error, '保存失败，请检查输入'));
             return false;
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -1150,9 +1255,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return true;
         }
 
-        return typeof window === 'undefined'
-            ? true
-            : window.confirm('尚未保存修改，是否直接关闭？');
+        if (!closeConfirmRef.current) {
+            closeConfirmRef.current = modal.confirm({
+                ...confirmModalClassNames,
+                title: '尚未保存修改，是否直接关闭？',
+                content: '当前有未保存的设置更改，关闭后将不会保留这些调整。',
+                okText: '直接关闭',
+                cancelText: '继续编辑',
+                okType: 'danger',
+                onOk: () => {
+                    closeConfirmRef.current = null;
+                    finalizeClose();
+                },
+                onCancel: () => {
+                    closeConfirmRef.current = null;
+                },
+            });
+        }
+        return false;
     };
 
     const handleRequestClose = () => {
@@ -1272,6 +1392,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleExport = async () => {
+        if (backupBusy) return;
+        setBackupBusy(true);
         try {
             const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
             if (window.electronAPI?.backupExportPackage) {
@@ -1289,10 +1411,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.success('数据导出成功');
         } catch (error) {
             message.error(toAppUserFriendlyError(error, '数据导出失败'));
+        } finally {
+            setBackupBusy(false);
         }
     };
 
     const handleExportJson = async () => {
+        if (backupBusy) return;
+        setBackupBusy(true);
         try {
             const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
             if (window.electronAPI?.backupExportJson) {
@@ -1309,10 +1435,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.success('JSON 数据导出成功');
         } catch (error) {
             message.error(toAppUserFriendlyError(error, 'JSON 导出失败'));
+        } finally {
+            setBackupBusy(false);
         }
     };
 
     const handlePickAndImport = async () => {
+        if (backupBusy) return;
         const pickAndInspect = window.electronAPI?.backupPickAndInspect;
         const restorePackage = window.electronAPI?.backupRestorePackage;
         if (!pickAndInspect || !restorePackage) {
@@ -1320,6 +1449,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return;
         }
 
+        setBackupBusy(true);
         try {
             const inspection = await pickAndInspect();
             if (!inspection) {
@@ -1333,7 +1463,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
             const kindLabel = inspection.kind === 'zip' ? '完整压缩备份包 (.zip)' : 'JSON 备份文件 (.json)';
             const exportedLabel = inspection.exportedAt
-                ? dayjs(inspection.exportedAt).format('YYYY-MM-DD HH:mm:ss')
+                ? (() => {
+                      const parsed = dayjs(inspection.exportedAt);
+                      return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : '未知时间';
+                  })()
                 : '未记录';
             const summary = inspection.summary;
 
@@ -1380,10 +1513,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             });
         } catch (error) {
             message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
+        } finally {
+            setBackupBusy(false);
         }
     };
 
     const handleImport: UploadProps['beforeUpload'] = (file) => {
+        if (backupBusy) return false;
         const reader = new FileReader();
         reader.onload = async (e) => {
             try {
@@ -1402,12 +1538,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     cancelText: '取消',
                     okType: 'danger',
                     onOk: async () => {
+                        setBackupBusy(true);
                         try {
                             await replaceAllData(data);
                             message.success('数据导入成功，页面即将刷新');
                             setTimeout(() => window.location.reload(), 1500);
                         } catch (error) {
                             message.error(toAppUserFriendlyError(error, '数据导入失败，请确认文件完整有效'));
+                        } finally {
+                            setBackupBusy(false);
                         }
                     },
                 });
@@ -1474,7 +1613,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             const res = await window.electronAPI.selectMedia({ mode: 'folder' });
             const dir = getSelectedDirFromMediaSelect(res);
             if (dir) {
-                form.setFieldsValue({ exportPath: dir });
+                form.setFields([{ name: 'exportPath', value: dir, touched: true }]);
             }
         } catch (error) {
             console.error('Failed to select export directory', error);
@@ -1512,17 +1651,21 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         beforeUpload={handleAvatarUpload}
                                         accept="image/*"
                                     >
-                                        <div style={{ position: 'relative', cursor: 'pointer' }}>
+                                        <button
+                                            type="button"
+                                            aria-label="更换头像"
+                                            className="user-options-paper__avatar-trigger"
+                                        >
                                             <DSAvatar
                                                 variant="image"
                                                 size="large"
                                                 src={avatarUrl || DEFAULT_AVATAR}
                                                 style={{ width: 72, height: 72, backgroundColor: 'var(--lm-ds-theme-base)' }}
                                             />
-                                            <div className="user-options-paper__avatar-badge">
+                                            <span className="user-options-paper__avatar-badge" aria-hidden="true">
                                                 <FigmaIcon name="settings" size={12} style={{ color: 'var(--lm-ds-label-secondary)' }} />
-                                            </div>
-                                        </div>
+                                            </span>
+                                        </button>
                                     </Upload>
                                     <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                                         <Form.Item name="username" label="昵称" style={{ marginBottom: 12 }}>
@@ -1604,7 +1747,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 <UserOptionsDisplayTab
                     form={form}
                     sectionTitleStyle={sectionTitleStyle}
-                    enableDailySummaryDrag={activeTab === 'display' || normalizedInitialTab === 'display'}
+                    enableDailySummaryDrag={visible}
                 />
             ),
         },
@@ -1742,105 +1885,30 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <>
-                    <UserOptionsAiTab
-                        form={form}
-                        sectionTitleStyle={sectionTitleStyle}
-                        aiSecretStatus={aiSecretStatus}
-                        aiKeyDraft={aiKeyDraft}
-                        aiValidationLoading={aiValidationLoading}
-                        aiValidationResult={aiValidationResult}
-                        aiModelDiscoveryLoading={aiModelDiscoveryLoading}
-                        aiModelDiscoveryResult={aiModelDiscoveryResult}
-                        onAiKeyDraftChange={handleAiKeyDraftChange}
-                        onValidateAiConnection={handleValidateAiConnection}
-                        onAiProviderPresetChange={handleAiProviderPresetChange}
-                        onAiBaseUrlCommit={handleAiBaseUrlCommit}
-                        onAiKeyBlur={handleAiKeyBlur}
-                        onAiKeyPressEnter={handleAiKeyPressEnter}
-                    />
-                    <section
-                        aria-label="联网搜索设置"
-                        data-testid="ai-web-search-settings"
-                        style={{
-                            marginTop: 24,
-                            paddingTop: 16,
-                            borderTop: '1px solid var(--lm-ds-border-separator)',
-                        }}
-                    >
-                        <h3 style={sectionTitleStyle}>联网搜索</h3>
-                        <Form.Item
-                            name="aiWebSearchEnabled"
-                            label="启用联网搜索"
-                            valuePropName="checked"
-                            extra="开启后「联网增强」开启的对话会调用外部搜索服务；关闭时只使用本地记录。"
-                        >
-                            <DSSwitch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
-                        </Form.Item>
-                        <Form.Item name="aiWebSearchProvider" label="搜索路径">
-                            <Select
-                                aria-label="搜索路径"
-                                data-testid="ai-web-search-provider"
-                                classNames={selectClassNames}
-                            >
-                                <Option value="tavily">Tavily 搜索服务</Option>
-                                <Option value="native">模型原生搜索（尚未接入，选择后搜索会提示不可用）</Option>
-                            </Select>
-                        </Form.Item>
-                        <Form.Item
-                            name="aiWebSearchEndpoint"
-                            label="Tavily 接口地址"
-                            extra="留空使用默认地址 https://api.tavily.com/search。"
-                        >
-                            <DSInput
-                                aria-label="Tavily 接口地址"
-                                placeholder="https://api.tavily.com/search"
-                                allowClear
-                            />
-                        </Form.Item>
-                        <Form.Item
-                            label="Tavily API Key"
-                            extra={
-                                aiWebSearchKeyStatus === null
-                                    ? '密钥只保存在本机加密存储。'
-                                    : (aiWebSearchKeyStatus
-                                        ? '已保存密钥（只保存在本机加密存储）。输入新密钥后点击保存可更换。'
-                                        : '尚未保存密钥；未保存密钥时联网搜索不可用。')
-                            }
-                        >
-                            <Space size={8} style={{ width: '100%' }} orientation="vertical">
-                                <DSInput
-                                    type={showWebSearchKey ? 'text' : 'password'}
-                                    aria-label="Tavily API Key"
-                                    data-testid="ai-web-search-key"
-                                    value={aiWebSearchKeyDraft}
-                                    onChange={(event) => setAiWebSearchKeyDraft(event.target.value)}
-                                    placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
-                                    autoComplete="new-password"
-                                    suffix={(
-                                        <DSGhostButton
-                                            iconOnly
-                                            size="sm"
-                                            icon={showWebSearchKey ? 'eye-off' : 'eye'}
-                                            aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
-                                            onClick={() => setShowWebSearchKey((prev) => !prev)}
-                                        />
-                                    )}
-                                />
-                                <DSButton
-                                    intent="solid"
-                                    mode="outlined"
-                                    data-testid="ai-web-search-key-save"
-                                    onClick={() => void persistAIWebSearchKey()}
-                                    loading={aiWebSearchKeySaving}
-                                    disabled={aiWebSearchKeyStatus === null}
-                                >
-                                    保存密钥 / 清除（留空即清除）
-                                </DSButton>
-                            </Space>
-                        </Form.Item>
-                    </section>
-                </>
+                <UserOptionsAiTab
+                    form={form}
+                    sectionTitleStyle={sectionTitleStyle}
+                    aiSecretStatus={aiSecretStatus}
+                    aiKeyDraft={aiKeyDraft}
+                    aiValidationLoading={aiValidationLoading}
+                    aiValidationResult={aiValidationResult}
+                    aiModelDiscoveryLoading={aiModelDiscoveryLoading}
+                    aiModelDiscoveryResult={aiModelDiscoveryResult}
+                    aiWebSearchKeyStatus={aiWebSearchKeyStatus}
+                    aiWebSearchKeyDraft={aiWebSearchKeyDraft}
+                    aiWebSearchKeySaving={aiWebSearchKeySaving}
+                    showWebSearchKey={showWebSearchKey}
+                    onAiKeyDraftChange={handleAiKeyDraftChange}
+                    onValidateAiConnection={handleValidateAiConnection}
+                    onAiProviderPresetChange={handleAiProviderPresetChange}
+                    onAiBaseUrlCommit={handleAiBaseUrlCommit}
+                    onAiKeyBlur={handleAiKeyBlur}
+                    onAiKeyPressEnter={handleAiKeyPressEnter}
+                    onAiWebSearchKeyDraftChange={setAiWebSearchKeyDraft}
+                    onToggleShowWebSearchKey={() => setShowWebSearchKey((prev) => !prev)}
+                    onSaveWebSearchKey={() => void saveAIWebSearchKey()}
+                    onClearWebSearchKey={() => void clearAIWebSearchKey()}
+                />
             ),
         },
         {
@@ -1854,6 +1922,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             children: (
                 <UserOptionsDataTab
                     form={form}
+                    backupBusy={backupBusy}
                     onSelectExportPath={handleSelectExportPath}
                     onExport={handleExport}
                     onExportJson={handleExportJson}
@@ -1906,7 +1975,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     mode="primary"
                     aria-label="保存设置"
                     onClick={() => void handleSave()}
-                    disabled={loading || !settings}
+                    loading={saving}
+                    disabled={loading || !settings || saving}
                 >
                     保存设置
                 </DSButton>,
@@ -1918,13 +1988,38 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         className="user-options-paper__section-nav"
                         role="tablist"
                         aria-label="用户选项分区"
+                        aria-orientation="vertical"
+                        onKeyDown={(event) => {
+                            const currentIndex = USER_OPTIONS_SECTION_KEYS.indexOf(activeTab);
+                            let nextIndex: number | null = null;
+                            if (event.key === 'ArrowDown') {
+                                nextIndex = (currentIndex + 1) % USER_OPTIONS_SECTION_KEYS.length;
+                            } else if (event.key === 'ArrowUp') {
+                                nextIndex =
+                                    (currentIndex - 1 + USER_OPTIONS_SECTION_KEYS.length)
+                                    % USER_OPTIONS_SECTION_KEYS.length;
+                            } else if (event.key === 'Home') {
+                                nextIndex = 0;
+                            } else if (event.key === 'End') {
+                                nextIndex = USER_OPTIONS_SECTION_KEYS.length - 1;
+                            }
+                            if (nextIndex === null) return;
+                            event.preventDefault();
+                            const nextKey = USER_OPTIONS_SECTION_KEYS[nextIndex];
+                            sectionTabRefs.current[nextKey]?.focus();
+                            scrollToOptionsSection(nextKey);
+                        }}
                     >
                         {sections.map((section) => (
                             <button
                                 key={section.key}
+                                ref={(node) => {
+                                    sectionTabRefs.current[section.key] = node;
+                                }}
                                 id={`user-options-tab-${section.key}`}
                                 type="button"
                                 role="tab"
+                                tabIndex={activeTab === section.key ? 0 : -1}
                                 aria-selected={activeTab === section.key}
                                 aria-controls={`user-options-section-${section.key}`}
                                 className={`user-options-paper__section-nav-item${

@@ -41,6 +41,17 @@ describe('resolveReflectionWindow', () => {
       weekEnd: '2026-01-01',
     });
   });
+
+  it('CAL-10: falls back safely on invalid anchor dates instead of producing Invalid Date', () => {
+    const invalidWindow = resolveReflectionWindow('2026-02-31');
+    expect(invalidWindow.weekStart).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(invalidWindow.weekEnd).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(invalidWindow.weekStart).not.toContain('Invalid');
+    expect(invalidWindow.weekEnd).not.toContain('Invalid');
+
+    expect(resolveCalendarReflectionAnchor('2026-02-31', '2026-03-15')).toBe('2026-03-15');
+    expect(resolveCalendarReflectionAnchor('bad', 'bad')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
 });
 
 describe('resolveCalendarReflectionAnchor', () => {

@@ -41,6 +41,21 @@ describe('notesEditorTranslation', () => {
     expect(notesEditorTranslation('toolbar.redo', 'Redo {{shortcut}}', { shortcut: 'Ctrl+Y' })).toBe('重做 Ctrl+Y');
   });
 
+  it('covers admonitions, link, image, dialog, table, and frontmatter strings in Chinese', () => {
+    expect(notesEditorTranslation('admonitions.note', 'Note')).toBe('备注');
+    expect(notesEditorTranslation('admonitions.tip', 'Tip')).toBe('提示');
+    expect(notesEditorTranslation('admonitions.info', 'Info')).toBe('信息');
+    expect(notesEditorTranslation('admonitions.caution', 'Caution')).toBe('注意');
+    expect(notesEditorTranslation('admonitions.danger', 'Danger')).toBe('危险');
+    expect(notesEditorTranslation('createLink.url', 'URL')).toBe('链接地址');
+    expect(notesEditorTranslation('linkPreview.open', 'Open {{url}}', { url: 'https://a.com' })).toBe('在新窗口中打开 https://a.com');
+    expect(notesEditorTranslation('uploadImage.dialogTitle', 'Insert image')).toBe('插入图片');
+    expect(notesEditorTranslation('imageEditor.editImage', 'Edit image')).toBe('编辑图片');
+    expect(notesEditorTranslation('dialogControls.save', 'Save')).toBe('保存');
+    expect(notesEditorTranslation('table.deleteTable', 'Delete table')).toBe('删除表格');
+    expect(notesEditorTranslation('frontmatterEditor.title', 'Frontmatter')).toBe('编辑文档前置属性');
+  });
+
   it('falls back to interpolated default strings for unknown keys', () => {
     expect(notesEditorTranslation('unknown.key', 'Default {{name}}', { name: 'value' })).toBe('Default value');
   });

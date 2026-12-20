@@ -9,6 +9,7 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerQuadrantViewProps = {
   tasks: Task[];
+  logicalDate?: string;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -24,13 +25,14 @@ type QuadrantColumnProps = TaskManagerQuadrantViewProps & {
   showInlineEmpty: boolean;
 };
 
-const orderedQuadrants: TaskQuadrant[] = ['q1', 'q2', 'q4', 'q3', 'someday'];
+const orderedQuadrants: TaskQuadrant[] = ['q1', 'q2', 'q3', 'q4', 'someday'];
 
 const getDragCloneContainer = () => document.body;
 
 const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   quadrant,
   tasks,
+  logicalDate,
   selectedTaskId = null,
   showInlineEmpty,
   onEdit,
@@ -55,6 +57,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
             task={task}
             variant="quadrant"
             accentColor={info.color}
+            logicalDate={logicalDate}
             draggableProps={dragProvided.draggableProps}
             dragHandleProps={dragProvided.dragHandleProps}
             isDragging={snapshot.isDragging}
@@ -95,6 +98,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
                     task={task}
                     variant="quadrant"
                     accentColor={info.color}
+                    logicalDate={logicalDate}
                     draggableProps={dragProvided.draggableProps}
                     dragHandleProps={dragProvided.dragHandleProps}
                     isDragging={snapshot.isDragging}

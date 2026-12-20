@@ -370,4 +370,32 @@ describe('FocusTimer settings buttons', () => {
       window.innerWidth = originalWidth;
     }
   });
+
+  it('marks settings panel with role=dialog and keeps it open on Escape when an AntD Popconfirm is open', async () => {
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTitle('背景音设置'));
+    const panel = await screen.findByTestId('focus-settings-popover');
+    expect(panel).toHaveAttribute('role', 'dialog');
+    expect(panel).toHaveAttribute('aria-label', '背景音设置');
+    expect(panel).not.toHaveAttribute('data-dark-surface');
+
+    const popconfirm = document.createElement('div');
+    popconfirm.className = 'ant-popover';
+    document.body.appendChild(popconfirm);
+
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'open');
+    } finally {
+      popconfirm.remove();
+    }
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByTestId('focus-settings-popover')).toHaveAttribute('data-state', 'closing');
+  });
 });

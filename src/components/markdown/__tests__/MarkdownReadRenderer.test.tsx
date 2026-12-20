@@ -2,6 +2,7 @@ import '@testing-library/jest-dom';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { ThemeContext, type ThemeContextType } from '../../../context/ThemeContext';
 import MarkdownReadRenderer from '../MarkdownReadRenderer';
 import {
   markdownCompatibilityFixtures,
@@ -11,13 +12,17 @@ import { markdownCodeBlockLanguages } from '../markdownRendererPlugins';
 
 const mdxEditorProps = vi.hoisted(() => ({
   latest: null as Record<string, unknown> | null,
+  setMarkdown: vi.fn(),
 }));
 
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
   return {
-    MDXEditor: (props: Record<string, unknown>) => {
+    MDXEditor: ReactMod.forwardRef((props: Record<string, unknown>, ref: React.ForwardedRef<unknown>) => {
       mdxEditorProps.latest = props;
+      ReactMod.useImperativeHandle(ref, () => ({
+        setMarkdown: mdxEditorProps.setMarkdown,
+      }));
       const markdown = String(props.markdown ?? '');
 
       return ReactMod.createElement(
@@ -39,7 +44,7 @@ vi.mock('@mdxeditor/editor', async () => {
             )
           : null,
       );
-    },
+    }),
     headingsPlugin: () => ({ name: 'headings' }),
     listsPlugin: () => ({ name: 'lists' }),
     quotePlugin: () => ({ name: 'quote' }),
@@ -148,5 +153,59 @@ describe('MarkdownReadRenderer', () => {
     await waitFor(() => {
       expect(onRendered).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('adds dark-theme class in app mode when isDarkMode is true and omits it in export mode', () => {
+    const darkTheme: ThemeContextType = {
+      currentTheme: 'emerald',
+      resolvedTheme: 'emerald',
+      isDarkMode: true,
+      userTheme: 'emerald',
+      colorModePref: 'dark',
+      resolvedColorMode: 'dark',
+      themeAccent: 'emerald',
+      themeTimeAuto: false,
+      tempColorOverride: null,
+      setAppearanceMode: async () => undefined,
+      setThemeAccent: async () => undefined,
+      setThemeTimeAuto: async () => undefined,
+      toggleTempColorMode: async () => ({ mode: 'dark', message: '', isTempOverride: false }),
+    };
+
+    const { rerender } = render(
+      <ThemeContext.Provider value={darkTheme}>
+        <MarkdownReadRenderer markdown="# Dark" />
+      </ThemeContext.Provider>,
+    );
+    expect(screen.getByTestId('mdx-readonly')).toHaveClass('markdown-read-renderer__mdx', 'dark-theme');
+
+    rerender(
+      <ThemeContext.Provider value={darkTheme}>
+        <MarkdownReadRenderer markdown="# Export" variant="export" />
+      </ThemeContext.Provider>,
+    );
+    expect(screen.getByTestId('mdx-readonly')).not.toHaveClass('dark-theme');
+  });
+
+  it('syncs updated markdown prop via MDXEditorMethods.setMarkdown', () => {
+    mdxEditorProps.setMarkdown.mockClear();
+    const { rerender } = render(<MarkdownReadRenderer markdown="Initial" />);
+    expect(mdxEditorProps.setMarkdown).not.toHaveBeenCalled();
+
+    rerender(<MarkdownReadRenderer markdown="Updated content" />);
+    expect(mdxEditorProps.setMarkdown).toHaveBeenCalledWith('Updated content');
+  });
+
+  it('bridges MDXEditor tokens with --lm-paper-* and strips the legacy greenhouse card shadow', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const markdownReadRendererCss = readFileSync('src/components/markdown/MarkdownReadRenderer.css', 'utf8');
+    expect(markdownReadRendererCss).toContain('.markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx');
+    expect(markdownReadRendererCss).toContain('--baseTextContrast: var(--lm-paper-text)');
+    expect(markdownReadRendererCss).toContain('var(--notes-content-font');
+    expect(markdownReadRendererCss).toContain('var(--notes-content-size');
+    expect(markdownReadRendererCss).toContain('var(--notes-doc-max-width');
+    expect(markdownReadRendererCss).not.toContain('#31421f');
+    expect(markdownReadRendererCss).not.toContain('border-radius: 18px');
   });
 });

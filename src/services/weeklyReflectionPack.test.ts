@@ -548,4 +548,79 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     });
     expect(withoutExclusions.excludedDomains).toEqual([]);
   });
+
+  it('CAL-19: forwards explicit weekStart to sleep, water and diet trend summaries', () => {
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      sleepRecords: [
+        {
+          id: 'sleep-outside',
+          date: '2026-03-08',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          createdAt: '2026-03-08T00:00:00.000Z',
+          updatedAt: '2026-03-08T00:00:00.000Z',
+        },
+        {
+          id: 'sleep-inside',
+          date: '2026-03-10',
+          bedTime: '23:30',
+          wakeTime: '07:00',
+          duration: 450,
+          quality: 4,
+          createdAt: '2026-03-10T00:00:00.000Z',
+          updatedAt: '2026-03-10T00:00:00.000Z',
+        },
+      ],
+      waterRecords: [
+        {
+          id: 'water-outside',
+          date: '2026-03-08',
+          amount: 2200,
+          goal: 2000,
+          createdAt: '2026-03-08T00:00:00.000Z',
+          updatedAt: '2026-03-08T00:00:00.000Z',
+        },
+        {
+          id: 'water-inside',
+          date: '2026-03-11',
+          amount: 2000,
+          goal: 2000,
+          createdAt: '2026-03-11T00:00:00.000Z',
+          updatedAt: '2026-03-11T00:00:00.000Z',
+        },
+      ],
+      dietRecords: [
+        {
+          id: 'diet-outside',
+          date: '2026-03-08',
+          type: 'breakfast',
+          name: '豆浆油条',
+          time: '08:00',
+          createdAt: '2026-03-08T00:00:00.000Z',
+          updatedAt: '2026-03-08T00:00:00.000Z',
+        },
+        {
+          id: 'diet-inside',
+          date: '2026-03-12',
+          type: 'breakfast',
+          name: '燕麦',
+          time: '08:00',
+          createdAt: '2026-03-12T00:00:00.000Z',
+          updatedAt: '2026-03-12T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, {
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-13',
+    });
+
+    expect(pack.sleepSummary).toContain('记录天数 1');
+    expect(pack.waterSummary).toContain('记录天数 1');
+    expect(pack.dietSummary).toContain('早餐有记录 1 天');
+  });
 });

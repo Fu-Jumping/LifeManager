@@ -377,4 +377,35 @@ describe('Figma design system library', () => {
     expect(uncontrolledWarnings).toEqual([]);
     errorSpy.mockRestore();
   });
+
+  it('hides clear button on readOnly DSInput, refocuses after clear, handles avatar image fallback, icon widget roles, unknown FigmaIcon, and opaque checkmark', () => {
+    const onClear = vi.fn();
+    const { container } = render(
+      <div>
+        <DSInput defaultValue="只读内容" allowClear readOnly aria-label="只读输入" />
+        <DSInput defaultValue="可清空" allowClear onClear={onClear} aria-label="可清空输入" />
+        <DSAvatar variant="image" src="https://invalid.example/avatar.png" text="LM" data-testid="fallback-avatar" />
+        <DSTimeDivider aria-label="时间分隔" data-testid="icon-time-divider" />
+        <DSCalendarWeek aria-label="周历图标" data-testid="icon-calendar-week" />
+        <FigmaIcon name={'non-existent-icon' as never} />
+      </div>
+    );
+
+    expect(screen.getAllByRole('button', { name: '清空输入内容' })).toHaveLength(1);
+    const clearableInput = screen.getByRole('textbox', { name: '可清空输入' });
+    fireEvent.click(screen.getByRole('button', { name: '清空输入内容' }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(clearableInput);
+
+    const avatar = screen.getByTestId('fallback-avatar');
+    const img = avatar.querySelector('img');
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    expect(avatar).toHaveTextContent('LM');
+
+    expect(screen.getByTestId('icon-time-divider')).toHaveAttribute('role', 'img');
+    expect(screen.getByTestId('icon-calendar-week')).toHaveAttribute('role', 'img');
+    expect(container.querySelector('[data-figma-icon="non-existent-icon"]')).toBeNull();
+    expect(FIGMA_ICON_REGISTRY.checkmark.inner).not.toContain('fill-opacity="0.7"');
+  });
 });

@@ -20,6 +20,7 @@ type TaskManagerDraggableTaskCardProps = {
   task: Task;
   variant: TaskManagerDraggableTaskCardVariant;
   accentColor?: string;
+  logicalDate?: string;
   draggableProps?: DraggableProvidedDraggableProps;
   dragHandleProps?: DraggableProvidedDragHandleProps | null;
   isDragging?: boolean;
@@ -44,6 +45,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   task,
   variant,
   accentColor,
+  logicalDate,
   draggableProps,
   dragHandleProps,
   isDragging = false,
@@ -55,11 +57,14 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   onTaskUpdate,
   onDelete,
 }, ref) => {
-  const statusMeta = isProjectTask(task)
+  const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
+  const project = isProjectTask(task);
+  const statusMeta = project
     ? null
     : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);
-  const projectStatus = isProjectTask(task) ? getProjectStatus(task) : null;
-  const metrics = isProjectTask(task) ? resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD')) : null;
+  const projectStatus = project ? getProjectStatus(task, effectiveDate) : null;
+  const isCompleted = project ? projectStatus === 'completed' : task.status === 'completed';
+  const metrics = project ? resolveTaskProgressMetrics(task, effectiveDate) : null;
   const color = task.color || accentColor || 'var(--lm-paper-accent)';
   const cardStyle: DraggableTaskCardStyle = {
     ...(draggableProps?.style as React.CSSProperties | undefined),
@@ -69,8 +74,19 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   const handleComplete = (event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
     if (!onTaskUpdate || task.dateMode === 'recurring') return;
-    const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
+    const nextStatus = isCompleted ? 'todo' : 'completed';
     void onTaskUpdate({ ...task, status: nextStatus });
+  };
+
+  const handleCardKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    const dragKeyDown = (
+      dragHandleProps as { onKeyDown?: React.KeyboardEventHandler<HTMLDivElement> } | null | undefined
+    )?.onKeyDown;
+    dragKeyDown?.(event);
+    if (!event.defaultPrevented && event.key === 'Enter') {
+      event.preventDefault();
+      onView(task);
+    }
   };
 
   const className = [
@@ -79,6 +95,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
     `task-manager-draggable-task-card--${variant}`,
     variant === 'kanban' ? 'task-manager-kanban__task' : 'task-manager-quadrant__task',
     compact ? 'task-manager-task-card--compact task-manager-draggable-task-card--compact' : '',
+    isCompleted ? 'task-manager-task-card--completed' : '',
     isSelected ? 'task-manager-task-card--selected' : '',
     isDragging ? 'task-manager-draggable-task-card--dragging' : '',
     isClone ? 'task-manager-draggable-task-card--clone' : '',
@@ -99,8 +116,9 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
         className="task-manager-draggable-task-card__handle"
         role="button"
         tabIndex={0}
-        aria-label={`拖动任务：${task.title}`}
+        aria-label={`查看或拖动任务：${task.title}`}
         onClick={() => onView(task)}
+        onKeyDown={handleCardKeyDown}
       >
         <div className="task-manager-task-card__head">
           <span
@@ -174,9 +192,11 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             size="sm"
             iconOnly
             icon="check-circle"
+            className={isCompleted ? 'task-manager-action-completed' : undefined}
+            aria-pressed={isCompleted}
             onClick={handleComplete}
-            title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
-            aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+            title={isCompleted ? '标记为未完成' : '标记为完成'}
+            aria-label={isCompleted ? '标记为未完成' : '标记为完成'}
           />
         ) : null}
         <DSGhostButton

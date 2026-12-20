@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Select, Space, Table } from 'antd';
 import { saveSleepRecordsBatch } from '../../../commands/wellness';
-import { PaperModal } from '../../../components/paper';
+import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import {
@@ -60,7 +60,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const mappingScrollbar = useTransientScrollbar();
   const previewScrollbar = useTransientScrollbar();
-  const selectClassNames = { popup: { root: 'paper-floating' } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const previewRows = useMemo(
     () => pendingDrafts.map((item, index) => ({
       ...item,
@@ -107,29 +107,35 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   };
 
   const handleFileLoad = async (file: File) => {
-    const text = await file.text();
-    const table = parseCsvTable(text);
-    if (table.headers.length === 0 || table.rows.length === 0) {
-      message.error('CSV 内容为空或格式无效');
+    try {
+      const text = await file.text();
+      const table = parseCsvTable(text);
+      if (table.headers.length === 0 || table.rows.length === 0) {
+        message.error('CSV 内容为空或格式无效');
+        clearImportSession();
+        return;
+      }
+
+      setParsedTable(table);
+      setColumnMapping(buildInitialMapping(table.headers));
+      const vendorDrafts = importVendor === 'mapped'
+        ? []
+        : parseVendorSleepCsv(importVendor, table);
+      if (vendorDrafts && vendorDrafts.length > 0) {
+        setPendingDrafts(vendorDrafts);
+        setMappingMode(false);
+        setImportReport(`已按${importVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
+        return;
+      }
+
+      setPendingDrafts([]);
+      setMappingMode(true);
+      setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
+    } catch (error) {
+      console.error('Failed to read sleep csv file', error);
+      message.error('读取 CSV 文件失败');
       clearImportSession();
-      return;
     }
-
-    setParsedTable(table);
-    setColumnMapping(buildInitialMapping(table.headers));
-    const vendorDrafts = importVendor === 'mapped'
-      ? []
-      : parseVendorSleepCsv(importVendor, table);
-    if (vendorDrafts && vendorDrafts.length > 0) {
-      setPendingDrafts(vendorDrafts);
-      setMappingMode(false);
-      setImportReport(`已按${importVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
-      return;
-    }
-
-    setPendingDrafts([]);
-    setMappingMode(true);
-    setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
   };
 
   const buildMappedPreview = () => {
@@ -161,8 +167,11 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
 
     try {
       setImporting(true);
+      const db = await getDB();
+      const latestRecords = (db.sleepRecords ?? []).filter(isActiveSyncEntity);
+      setRecords(latestRecords);
       const nowIso = new Date().toISOString();
-      const { records: toSave, result } = mergeSleepImportBatch(records, pendingDrafts, nowIso);
+      const { records: toSave, result } = mergeSleepImportBatch(latestRecords, pendingDrafts, nowIso);
 
       if (toSave.length === 0) {
         message.warning('没有可导入的新睡眠记录');
@@ -245,6 +254,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                   className="sleep-csv-filepick__input"
                   type="file"
                   accept=".csv,text/csv"
+                  aria-labelledby="sleep-csv-file-label"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (file) {

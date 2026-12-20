@@ -125,6 +125,21 @@ const MAX_LIMIT = 200;
 const LIKE_FALLBACK_SCORE = 0.01;
 const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
 const SHORT_QUERY_MAX_LEN = 2;
+const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const toLocalDateKey = (value: string | undefined): string => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return '';
+  if (PURE_DATE_RE.test(trimmed)) return trimmed;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return trimmed.slice(0, 10);
+  const date = new Date(ms);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
 
 const sha256 = (parts: readonly unknown[]): string =>
   createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -208,7 +223,7 @@ const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
     if (!task || task.deletedAt) continue;
     const rawText = extractTaskRawText(task);
     if (rawText.length === 0) continue;
-    const recordDate = task.planDate || task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : '');
+    const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
     const title = task.title ?? '';
     docs.push({
       recordKey: `task:${task.id}`,
@@ -627,42 +642,48 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const results: FtsRecordSearchResult[] = [];
     const seenKeys = new Set<string>();
 
+    let ftsFailed = false;
     if (ftsQuery !== null) {
-      const whereParts = ['fts_records MATCH ?', ...filterClauses];
-      const sql = `
-        SELECT
-          record_key,
-          source_type,
-          record_date,
-          title,
-          segmented_text,
-          bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS rank_score
-        FROM "fts_records"
-        WHERE ${whereParts.join(' AND ')}
-        ORDER BY rank_score ASC, record_date DESC
-        LIMIT ?
-      `;
-      const rows = db
-        .prepare(sql)
-        .all(ftsQuery, ...filterParams, limit) as FtsRecordQueryRow[];
+      try {
+        const whereParts = ['fts_records MATCH ?', ...filterClauses];
+        const sql = `
+          SELECT
+            record_key,
+            source_type,
+            record_date,
+            title,
+            segmented_text,
+            bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS rank_score
+          FROM "fts_records"
+          WHERE ${whereParts.join(' AND ')}
+          ORDER BY rank_score ASC, record_date DESC
+          LIMIT ?
+        `;
+        const rows = db
+          .prepare(sql)
+          .all(ftsQuery, ...filterParams, limit) as FtsRecordQueryRow[];
 
-      for (const row of rows) {
-        seenKeys.add(row.record_key);
-        results.push({
-          recordKey: row.record_key,
-          sourceType: row.source_type,
-          recordDate: row.record_date,
-          title: row.title,
-          excerpt: resolveRecordExcerpt(row, fallbackTerms),
-          score: normalizeFtsRankScore(row.rank_score),
-          matchSource: 'fts',
-        });
+        for (const row of rows) {
+          seenKeys.add(row.record_key);
+          results.push({
+            recordKey: row.record_key,
+            sourceType: row.source_type,
+            recordDate: row.record_date,
+            title: row.title,
+            excerpt: resolveRecordExcerpt(row, fallbackTerms),
+            score: normalizeFtsRankScore(row.rank_score),
+            matchSource: 'fts',
+          });
+        }
+      } catch {
+        ftsFailed = true;
       }
     }
 
     const shouldRunLikeFallback =
       fallbackTerms.length > 0 &&
-      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+      (ftsFailed ||
+        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
         (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {
@@ -720,38 +741,44 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const results: FtsNoteSearchResult[] = [];
     const seenPaths = new Set<string>();
 
+    let ftsFailed = false;
     if (ftsQuery !== null) {
-      const sql = `
-        SELECT
-          note_path,
-          title,
-          segmented_text,
-          tags_text,
-          bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0) AS rank_score
-        FROM "fts_notes"
-        WHERE fts_notes MATCH ?
-        ORDER BY rank_score ASC
-        LIMIT ?
-      `;
-      const rows = db.prepare(sql).all(ftsQuery, limit) as FtsNoteQueryRow[];
+      try {
+        const sql = `
+          SELECT
+            note_path,
+            title,
+            segmented_text,
+            tags_text,
+            bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0) AS rank_score
+          FROM "fts_notes"
+          WHERE fts_notes MATCH ?
+          ORDER BY rank_score ASC
+          LIMIT ?
+        `;
+        const rows = db.prepare(sql).all(ftsQuery, limit) as FtsNoteQueryRow[];
 
-      for (const row of rows) {
-        seenPaths.add(row.note_path);
-        const presentation = resolveNotePresentation(row, fallbackTerms);
-        results.push({
-          notePath: row.note_path,
-          title: row.title,
-          excerpt: presentation.excerpt,
-          tags: presentation.tags,
-          score: normalizeFtsRankScore(row.rank_score),
-          matchSource: 'fts',
-        });
+        for (const row of rows) {
+          seenPaths.add(row.note_path);
+          const presentation = resolveNotePresentation(row, fallbackTerms);
+          results.push({
+            notePath: row.note_path,
+            title: row.title,
+            excerpt: presentation.excerpt,
+            tags: presentation.tags,
+            score: normalizeFtsRankScore(row.rank_score),
+            matchSource: 'fts',
+          });
+        }
+      } catch {
+        ftsFailed = true;
       }
     }
 
     const shouldRunLikeFallback =
       fallbackTerms.length > 0 &&
-      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length >= 1)) ||
+      (ftsFailed ||
+        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length >= 1)) ||
         (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {

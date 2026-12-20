@@ -185,7 +185,16 @@ describe('ComposerBar', () => {
 
     // 中文输入法候选态（组合输入未上屏）：Enter 属于选词，不触发发送。
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    fireEvent.keyDown(input, { key: 'Process' });
     expect(handlers.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sets HTML disabled attribute on send button and marks data-empty when blank', () => {
+    renderComposer({ value: '', busy: false });
+    const sendBtn = screen.getByRole('button', { name: '发送' });
+    expect(sendBtn).not.toHaveAttribute('disabled');
+    expect(sendBtn).toHaveAttribute('data-empty', 'true');
   });
 
   it('keeps pre-typed draft and ignores Enter while busy (M2)', () => {

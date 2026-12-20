@@ -135,4 +135,34 @@ describe('useFocusSessionBridge', () => {
     expect(window.electronAPI?.focusFloatingShow).toHaveBeenCalledTimes(1);
     expect(window.electronAPI?.focusFloatingToggle).toHaveBeenCalledTimes(1);
   });
+
+  it('marks hydrated and prevents stale initial getSnapshot from overwriting live subscription updates', async () => {
+    let resolveInitial!: (snapshot: FocusSessionSnapshot) => void;
+    const initialPromise = new Promise<FocusSessionSnapshot>((resolve) => {
+      resolveInitial = resolve;
+    });
+    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+      focusSessionGetSnapshot: vi.fn(() => initialPromise),
+      focusSessionSubscribe: vi.fn((callback) => {
+        snapshotListener = callback;
+        return unsubscribe;
+      }),
+    };
+
+    const { result } = renderHook(() => useFocusSessionBridge());
+    expect(result.current.hydrated).toBe(false);
+
+    act(() => {
+      snapshotListener?.(runningSnapshot);
+    });
+    expect(result.current.hydrated).toBe(true);
+    expect(result.current.snapshot).toEqual(runningSnapshot);
+
+    await act(async () => {
+      resolveInitial(idleSnapshot);
+      await Promise.resolve();
+    });
+
+    expect(result.current.snapshot).toEqual(runningSnapshot);
+  });
 });

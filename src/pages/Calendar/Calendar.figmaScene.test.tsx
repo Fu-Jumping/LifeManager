@@ -243,4 +243,36 @@ describe('CalendarPage prototype workbench', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows unconfigured semester tooltip, keeps prototype CSS dark-mode/focus-visible hygiene, and resets selection on deleted items', async () => {
+    const db = buildVisualCalendarDb();
+    db.semesters = [];
+    (window as any).electronAPI.dbRead = vi.fn(async () => db);
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('calendar-paper-scene');
+    expect(document.querySelector('#cal-week-label')).toHaveTextContent('未设置学期');
+    expect(document.querySelector('#cal-week-tip')).toHaveTextContent('未设置学期（点击配置）');
+
+    const nodeFs = (
+      process as unknown as {
+        getBuiltinModule: (moduleName: 'fs') => { readFileSync: (path: string, encoding: 'utf8') => string };
+      }
+    ).getBuiltinModule('fs');
+    const protoCss = nodeFs.readFileSync('src/pages/Calendar/calendar-prototype.css', 'utf8');
+    const paperCss = nodeFs.readFileSync('src/pages/Calendar/calendar-paper.css', 'utf8');
+
+    expect(protoCss).not.toContain('--h-bg');
+    expect(protoCss).toContain("html[data-color-mode='dark'] #page-calendar .cal-event-block.is-course");
+    expect(protoCss).toContain("html[data-color-mode='dark'] #page-calendar .cal-now-pill");
+    expect(protoCss).toContain('#page-calendar .cal-allday-label');
+    expect(protoCss).toContain(':focus-visible');
+    expect(paperCss).toContain('padding-inline-end: 40px');
+    expect(paperCss).toContain('@media (max-width: 820px)');
+  });
 });

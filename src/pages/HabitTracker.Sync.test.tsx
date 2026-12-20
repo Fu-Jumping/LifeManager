@@ -382,4 +382,106 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
     expect(btn).toBeDisabled();
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
   });
+
+  it('stats modal browses months independently without mutating main selectedDate', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 0, 0));
+
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h-stats',
+        title: '统计测试习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        color: '#2a8851',
+        archived: false,
+        createdAt: '2026-11-01T00:00:00.000Z',
+      },
+    ];
+
+    render(
+      <AntdApp>
+        <HabitTracker />
+      </AntdApp>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const mainDateInput = screen.getByLabelText('选择日期') as HTMLInputElement;
+    expect(mainDateInput.value).toBe('2026年12月17日');
+
+    fireEvent.click(screen.getByRole('button', { name: '统计测试习惯统计' }));
+    const statsModal = screen.getByTestId('habit-stats-modal');
+    expect(statsModal).toBeInTheDocument();
+    expect(within(statsModal).getByText('2026年12月')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '统计上个月' }));
+    expect(within(statsModal).getByText('2026年11月')).toBeInTheDocument();
+    // 主界面选中日期保持 2026年12月17日不变
+    expect(mainDateInput.value).toBe('2026年12月17日');
+  });
+
+  it('HLTH-15, HLTH-17 & HLTH-18: supports startOfWeek=0 in stats calendar, D-04 monthly clamping, and active rollover', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 3, 30, 23, 55, 0)); // 2026-04-30 (小月月末)
+
+    (window as any).__test_db__.settings = {
+      schedule: { dayStartHour: 0, startOfWeek: 0 },
+    };
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h-month-end',
+        title: '月末复盘',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'monthly', days: [31] },
+        archived: false,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ];
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitTracker active />
+      </AntdApp>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // D-04：每月 31 日习惯在 4 月 30 日应自动吸附到期
+    expect(screen.getByTestId('habit-scene-card-h-month-end')).toBeInTheDocument();
+
+    // startOfWeek=0：主月历与统计弹窗月历均从周日开头
+    const mainHeaders = Array.from(document.querySelectorAll('.pc-habit-cal-weekday')).map((el) => el.textContent);
+    expect(mainHeaders).toEqual(['日', '一', '二', '三', '四', '五', '六']);
+
+    fireEvent.click(screen.getByRole('button', { name: '月末复盘统计' }));
+    const statsModal = screen.getByTestId('habit-stats-modal');
+    const statsHeaders = Array.from(statsModal.querySelectorAll('thead th')).map((el) => el.textContent?.trim());
+    expect(statsHeaders[0]).toBe('日');
+
+    // HLTH-18：保活失活期间跨零点，切回 active=true 自动跟进到 2026年5月1日
+    rerender(
+      <AntdApp>
+        <HabitTracker active={false} />
+      </AntdApp>,
+    );
+    act(() => {
+      vi.setSystemTime(new Date(2026, 4, 1, 0, 5, 0));
+    });
+    rerender(
+      <AntdApp>
+        <HabitTracker active />
+      </AntdApp>,
+    );
+
+    const dateInput = screen.getByLabelText('选择日期') as HTMLInputElement;
+    expect(dateInput.value).toBe('2026年5月1日');
+  });
 });

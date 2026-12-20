@@ -99,11 +99,16 @@ describe('HealthRecentRail（左栏最近记录）', () => {
     const rows = list.querySelectorAll('[data-testid="health-side-row"]');
     expect(rows).toHaveLength(7);
 
-    // 选中行高亮 + 今天标记
+    // 选中行高亮 + aria-current + 今天标记 + transient-scrollbars + 本地化餐次提示
+    expect(list).toHaveClass('transient-scrollbars');
     const selectedRow = rows[0];
     expect(selectedRow).toHaveClass('is-selected');
+    expect(selectedRow).toHaveAttribute('aria-current', 'date');
     expect(selectedRow.textContent).toContain('今天');
     expect(selectedRow.textContent).toContain('1400 mL');
+    const mealIcons = selectedRow.querySelectorAll('.ssr-meal-icon');
+    expect(mealIcons[0]).toHaveAttribute('title', '早餐 · 已记录');
+    expect(mealIcons[2]).toHaveAttribute('title', '晚餐 · 未记录');
 
     // 栏头与栏脚统计（真实派生：7 天里只有今天有数据）
     expect(list.parentElement?.textContent).toContain('最近饮食与饮水');
@@ -216,8 +221,9 @@ describe('HealthRecentRail（左栏最近记录）', () => {
       dietRecords: [],
       sleepRecords: [],
       waterRecords: [
-        waterRecord({ id: 'w-today', date: '2026-05-10', amount: 1400 }),
-        waterRecord({ id: 'w-prev', date: '2026-05-09', amount: 1400 }),
+        waterRecord({ id: 'w-today', date: '2026-05-10', amount: 1400, goal: 2000 }),
+        // HLTH-12：历史当日未设置有效正数 goal 时才回退使用全局目标（1200）
+        waterRecord({ id: 'w-prev', date: '2026-05-09', amount: 1400, goal: 0 }),
       ],
       settings: {
         diet: { dailyWaterGoal: 2000 },
@@ -250,5 +256,28 @@ describe('HealthRecentRail（左栏最近记录）', () => {
       expect(rowsAfter[0].textContent).toContain('今天');
       expect(rowsAfter[0].textContent).toContain('✓ 1400 mL');
     });
+  });
+
+  it('HLTH-09: excludes future-dated sleep records from the recent-14-days rail view', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [
+        sleepRecord({ id: 's-future', date: '2026-05-15' }),
+        sleepRecord({ id: 's-today', date: '2026-05-10' }),
+        sleepRecord({ id: 's-prev', date: '2026-05-09' }),
+      ],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('sleep');
+
+    const rows = await screen.findAllByTestId('health-side-row');
+    expect(rows.map((row) => row.getAttribute('data-date'))).toEqual(['2026-05-10', '2026-05-09']);
+
+    // 切「全部」后仍可见全部记录
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
+    const allRows = await screen.findAllByTestId('health-side-row');
+    expect(allRows).toHaveLength(3);
   });
 });

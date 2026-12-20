@@ -39,20 +39,25 @@ const parseIsoDate = (value: string): Date | null => {
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
 
-/** 条目右侧时间：今天 HH:mm / 昨天 / 今年 M月D日 / 跨年完整日期。 */
+/** 条目右侧时间：今天(含时钟回拨的未来时刻) HH:mm / 昨天 / 今年 M月D日 / 跨年完整日期。 */
 export const formatConversationTime = (iso: string, now: Date): string => {
   const date = parseIsoDate(iso);
   if (!date) {
     return '';
   }
 
-  if (startOfDay(date).getTime() === startOfDay(now).getTime()) {
+  const dayDiff = Math.round(
+    (startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000,
+  );
+  if (dayDiff === 0) {
     return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
   }
+  if (dayDiff < 0) {
+    // AI-22：时钟回拨出现未来时间戳时归入「今天」组，右侧显示一致的日期+时刻提示。
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  }
 
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (startOfDay(date).getTime() === startOfDay(yesterday).getTime()) {
+  if (dayDiff === 1) {
     return '昨天';
   }
 
@@ -78,7 +83,8 @@ const resolveConversationGroupKey = (session: AIChatSession, now: Date): Convers
   if (dayDiff === 1) {
     return 'yesterday';
   }
-  if (dayDiff <= 7) {
+  // AI-22：dayDiff 0..6 为真实 7 个自然日（原 <= 7 实际包含 8 天）。
+  if (dayDiff <= 6) {
     return 'last-7-days';
   }
   return 'earlier';

@@ -18,8 +18,10 @@ import {
 } from './focusFloatingWindowChrome';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
+import { resolveStartupAppearance } from '../shared/startupTheme';
 import type {
   AppSettings,
+  ColorModePreference,
   FocusDisplaySettings,
   FocusFloatingDisplaySettings,
 } from '../types';
@@ -65,17 +67,82 @@ const getPrimaryButtonMeta = (
   };
 };
 
-const useOverflowMarquee = (text: string) => {
+const readSystemPrefersDark = (): boolean => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  } catch {
+    return false;
+  }
+};
+
+const readReducedMotion = (): boolean => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+};
+
+const applyDomAppearance = (
+  settings: AppSettings | null | undefined,
+): { colorModePref: ColorModePreference; themeTimeAuto: boolean } => {
+  const appearance = resolveStartupAppearance(settings, new Date(), readSystemPrefersDark());
+  const { documentElement, body } = document;
+
+  documentElement.setAttribute('data-theme', appearance.theme);
+  documentElement.setAttribute('data-color-mode', appearance.colorMode);
+  documentElement.style.colorScheme = appearance.colorMode;
+
+  if (body) {
+    body.setAttribute('data-theme', appearance.theme);
+    body.setAttribute('data-color-mode', appearance.colorMode);
+    body.style.colorScheme = appearance.colorMode;
+  }
+
+  return {
+    colorModePref: appearance.colorModePref,
+    themeTimeAuto: appearance.themeTimeAuto,
+  };
+};
+
+const useOverflowMarquee = (text: string, enabled: boolean) => {
   const ref = React.useRef<HTMLDivElement | null>(null);
   const [isOverflowing, setIsOverflowing] = React.useState(false);
 
   React.useEffect(() => {
     const element = ref.current;
-    if (!element) return undefined;
+    if (!enabled || !element) {
+      setIsOverflowing(false);
+      return undefined;
+    }
 
     const update = () => {
-      element.style.setProperty('--focus-floating-target-width', `${element.clientWidth}px`);
-      setIsOverflowing(element.scrollWidth > element.clientWidth + 1);
+      if (readReducedMotion()) {
+        setIsOverflowing(false);
+        element.style.removeProperty('--focus-floating-target-width');
+        return;
+      }
+
+      const computed = window.getComputedStyle(element);
+      const horizontalPadding = (
+        (Number.parseFloat(computed.paddingLeft || '0') || 0)
+        + (Number.parseFloat(computed.paddingRight || '0') || 0)
+      );
+      const visibleWidth = Math.max(0, element.clientWidth - horizontalPadding);
+      element.style.setProperty('--focus-floating-target-width', `${visibleWidth}px`);
+
+      const span = element.firstElementChild as HTMLElement | null;
+      const extraMarqueePadding = element.classList.contains('is-marquee') && span
+        ? Number.parseFloat(window.getComputedStyle(span).paddingRight || '0') || 0
+        : 0;
+      const contentWidth = element.scrollWidth - extraMarqueePadding;
+      setIsOverflowing(contentWidth > element.clientWidth + 1);
     };
 
     update();
@@ -91,7 +158,7 @@ const useOverflowMarquee = (text: string) => {
       window.removeEventListener('resize', update);
       element.style.removeProperty('--focus-floating-target-width');
     };
-  }, [text]);
+  }, [enabled, text]);
 
   return { ref, isOverflowing };
 };
@@ -177,9 +244,13 @@ const FocusFloatingWindowApp: React.FC = () => {
     );
   const [currentTime, setCurrentTime] = React.useState(() => dayjs());
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
+  const [colorModePref, setColorModePref] = React.useState<ColorModePreference>('light');
+  const [themeTimeAuto, setThemeTimeAuto] = React.useState(false);
+  const latestSettingsRef = React.useRef<AppSettings | null | undefined>(undefined);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
   const targetLabel = getTargetLabel(snapshot.selection);
-  const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel);
+  const showTargetName = floatingDisplaySettings.showTargetName;
+  const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel, showTargetName);
   const progress = clampProgress(snapshot.progressPercent);
   const strokeOffset = RING_CIRCUMFERENCE * (1 - progress / 100);
   const primary = getPrimaryButtonMeta(snapshot.status);
@@ -187,7 +258,6 @@ const FocusFloatingWindowApp: React.FC = () => {
     () => buildFocusTimeDisplay(snapshot, displaySettings, currentTime),
     [snapshot, displaySettings, currentTime],
   );
-  const showTargetName = floatingDisplaySettings.showTargetName;
   const viewportSize = useFocusFloatingViewportSize(floatingDisplaySettings);
   const responsiveSettings = React.useMemo(
     () => normalizeFocusFloatingDisplaySettings({
@@ -241,8 +311,31 @@ const FocusFloatingWindowApp: React.FC = () => {
   ]);
 
   const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
+    latestSettingsRef.current = settings;
     setDisplaySettings(normalizeFocusDisplaySettings(settings?.focus?.display));
+    const appearanceMeta = applyDomAppearance(settings);
+    setColorModePref(appearanceMeta.colorModePref);
+    setThemeTimeAuto(appearanceMeta.themeTimeAuto);
   }, []);
+
+  React.useEffect(() => {
+    if (colorModePref !== 'system' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = () => {
+      applyDomAppearance(latestSettingsRef.current);
+    };
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+
+    mediaQuery.addListener?.(handleChange);
+    return () => mediaQuery.removeListener?.(handleChange);
+  }, [colorModePref]);
 
   React.useEffect(() => {
     const hadHtmlClass = document.documentElement.classList.contains('focus-floating-window-html');
@@ -308,23 +401,54 @@ const FocusFloatingWindowApp: React.FC = () => {
     };
   }, []);
 
+  const currentMinuteKey = currentTime.format('YYYY-MM-DD HH:mm');
+  React.useEffect(() => {
+    if (colorModePref !== 'schedule' && !themeTimeAuto) {
+      return undefined;
+    }
+    if (latestSettingsRef.current === undefined) {
+      return undefined;
+    }
+
+    const syncAppearance = () => {
+      applyDomAppearance(latestSettingsRef.current);
+    };
+
+    syncAppearance();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncAppearance();
+      }
+    };
+
+    window.addEventListener('focus', syncAppearance);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', syncAppearance);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [colorModePref, themeTimeAuto, currentMinuteKey]);
+
   React.useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let disposed = false;
 
-    const syncToSecond = () => {
-      const delay = 1000 - dayjs().millisecond();
+    const tick = () => {
+      if (disposed) return;
+      const delay = 1000 - (Date.now() % 1000);
       timeoutId = setTimeout(() => {
+        if (disposed) return;
         setCurrentTime(dayjs());
-        intervalId = setInterval(() => setCurrentTime(dayjs()), 1000);
+        tick();
       }, delay);
     };
 
-    syncToSecond();
+    tick();
 
     return () => {
+      disposed = true;
       if (timeoutId) clearTimeout(timeoutId);
-      if (intervalId) clearInterval(intervalId);
     };
   }, []);
 
@@ -465,7 +589,7 @@ const FocusFloatingWindowApp: React.FC = () => {
             strokeDashoffset={strokeOffset}
           />
         </svg>
-        <div className="focus-floating-window__time" aria-live="polite">
+        <div className="focus-floating-window__time">
           <strong
             data-time-size={timeDisplay.timeSize}
             style={{ fontFamily: timeDisplay.fontFamily }}

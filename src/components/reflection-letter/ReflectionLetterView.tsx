@@ -3,6 +3,7 @@ import { DSButton, DSTag } from '../design-system';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { ReflectionLetter } from '../../types';
+import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { ReflectionLetterBody } from './ReflectionLetterBody';
 
 dayjs.extend(isoWeek);
@@ -18,7 +19,14 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   onOpenActionModal,
   onUndoAction,
 }) => {
-  const actionPlanDate = dayjs(letter.weekEnd).add(1, 'day').format('YYYY-MM-DD');
+  const parsedWeekEnd = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
+  const actionPlanDate = (parsedWeekEnd.isValid() ? parsedWeekEnd : dayjs(formatLogicalDate()))
+    .add(1, 'day')
+    .format('YYYY-MM-DD');
+  const parsedGeneratedAt = dayjs(letter.generatedAt);
+  const generatedDateLabel = parsedGeneratedAt.isValid()
+    ? parsedGeneratedAt.format('YYYY-MM-DD')
+    : letter.generatedAt.slice(0, 10);
 
   return (
     <article className="weekly-reflection-letter" data-testid="weekly-reflection-letter">
@@ -27,7 +35,7 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
         <p>
           {letter.weekStart} 至 {letter.weekEnd}
           {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
-          {` · ${letter.generatedAt.slice(0, 10)}`}
+          {` · ${generatedDateLabel}`}
         </p>
       </header>
 

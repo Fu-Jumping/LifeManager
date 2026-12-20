@@ -1,4 +1,5 @@
 import { AI_ACTION_REGISTRY } from '../shared/ai/actionRegistry';
+import { formatLocalDateFromIso } from '../utils/logicalDate';
 import type {
   AIReflectionOperationDigest,
   AIReflectionOperationDigestItem,
@@ -8,13 +9,20 @@ import type {
 export interface AIOperationDigestWindow {
   weekStart: string;
   weekEnd: string;
+  dayStartHour?: number;
 }
 
-const executionDate = (executedAt: string): string => executedAt.slice(0, 10);
+const executionDate = (executedAt: string, dayStartHour?: number): string =>
+  formatLocalDateFromIso(executedAt, dayStartHour);
 
-const isWithinWeek = (executedAt: string, weekStart: string, weekEnd: string): boolean => {
-  const date = executionDate(executedAt);
-  return date >= weekStart && date <= weekEnd;
+const isWithinWeek = (
+  executedAt: string,
+  weekStart: string,
+  weekEnd: string,
+  dayStartHour?: number,
+): boolean => {
+  const date = executionDate(executedAt, dayStartHour);
+  return Boolean(date) && date >= weekStart && date <= weekEnd;
 };
 
 const resolveCommandLabel = (commandName: string): string =>
@@ -24,10 +32,13 @@ export const buildAIOperationDigest = (
   snapshot: Pick<DBData, 'aiActionExecutions'>,
   window: AIOperationDigestWindow,
 ): AIReflectionOperationDigest => {
-  const { weekStart, weekEnd } = window;
+  const { weekStart, weekEnd, dayStartHour } = window;
 
   const weekExecutions = (snapshot.aiActionExecutions ?? [])
-    .filter((execution) => !execution.clearedAt && isWithinWeek(execution.executedAt, weekStart, weekEnd))
+    .filter((execution) => (
+      !execution.clearedAt
+      && isWithinWeek(execution.executedAt, weekStart, weekEnd, dayStartHour)
+    ))
     .sort((left, right) => left.executedAt.localeCompare(right.executedAt));
 
   const items: AIReflectionOperationDigestItem[] = weekExecutions.map((execution) => ({

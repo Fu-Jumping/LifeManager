@@ -126,4 +126,36 @@ describe('countdown metrics', () => {
       },
     });
   });
+
+  it('treats UTC midnight ISO strings as local all-day dates and honors explicit isAllDay=false at 00:00', () => {
+    const utcMidnight = getCountdownMetrics(
+      '2026-08-29T00:00:00.000Z',
+      dayjs('2026-08-29 10:00:00'),
+    );
+    expect(utcMidnight.isAllDay).toBe(true);
+    expect(utcMidnight.isToday).toBe(true);
+    expect(utcMidnight.isPast).toBe(false);
+
+    const pureDate = getCountdownMetrics('2026-08-29', dayjs('2026-08-29 10:00:00'));
+    expect(pureDate.isAllDay).toBe(true);
+    expect(pureDate.isToday).toBe(true);
+    expect(pureDate.isPast).toBe(false);
+
+    const explicitTimedMidnight = getCountdownMetrics(
+      '2027-01-01 00:00:00',
+      dayjs('2026-12-31 23:30:00'),
+      false,
+    );
+    expect(explicitTimedMidnight.isAllDay).toBe(false);
+    expect(explicitTimedMidnight.isWithin24Hours).toBe(true);
+    expect(explicitTimedMidnight).toMatchObject({ days: 0, hours: 0, minutes: 30, seconds: 0 });
+
+    const progressSummary = getCountdownProgressSummary(
+      '2026-12-31 00:00:00',
+      '2027-01-01 00:00:00',
+      { now: dayjs('2026-12-31 23:30:00'), isAllDay: false },
+    );
+    expect(progressSummary.metrics.isAllDay).toBe(false);
+    expect(progressSummary.metrics.isWithin24Hours).toBe(true);
+  });
 });

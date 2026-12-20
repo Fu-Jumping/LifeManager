@@ -20,9 +20,3 @@
   background: var(--lm-paper-accent-soft) !important;
   color: var(--lm-paper-accent-strong) !important;
 }
-
-@media (max-width: 980px) {
-  .lm-sidebar-brand-text {
-    font-size: 15px;
-  }
-}

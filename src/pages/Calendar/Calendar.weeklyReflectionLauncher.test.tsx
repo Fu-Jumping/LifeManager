@@ -320,4 +320,121 @@ describe('CalendarPage weekly reflection launcher', () => {
     // 逻辑今天是 2026-03-15（周日）-> 最近 7 天滚动窗口为 2026-03-09 至 2026-03-15
     expect(launcher.textContent).toContain('2026-03-09 至 2026-03-15');
   });
+
+  it('uses DSTextarea, disables confirm on empty draft, uses semantic status tag color, and exposes single visible confirm CTA', async () => {
+    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+
+    const statusTag = await screen.findByTestId('weekly-reflection-letter-status-letter-1');
+    expect(statusTag).toHaveClass('lm-ds-tag--yellow');
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-letter-view-letter-1'));
+    // 展开态使用顶部唯一确认按钮，CSS 隐藏信件内重复 CTA 且保留两者 data-testid
+    expect(screen.getByTestId('weekly-reflection-letter-confirm-letter-1')).toBeInTheDocument();
+    expect(document.querySelector('[data-testid="weekly-reflection-open-action-modal"]')).toBeInTheDocument();
+    const nodeFs = (
+      process as unknown as {
+        getBuiltinModule: (moduleName: 'fs') => { readFileSync: (path: string, encoding: 'utf8') => string };
+      }
+    ).getBuiltinModule('fs');
+    const launcherCss = nodeFs.readFileSync('src/pages/Calendar/components/WeeklyReflectionLauncherModal.css', 'utf8');
+    expect(launcherCss).toMatch(/\.calendar-reflection-launcher__letter-detail\s+\[data-testid='weekly-reflection-open-action-modal'\]\s*\{[^}]*display:\s*none;/s);
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
+    const input = await screen.findByTestId('weekly-reflection-launcher-action-title-input');
+    expect(input).toHaveClass('lm-ds-textarea-el');
+
+    const submitBtn = screen.getByTestId('weekly-reflection-launcher-confirm-action');
+    expect(submitBtn).toBeEnabled();
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(submitBtn).toBeDisabled();
+  });
+
+  it('CAL-02 & CAL-04: preserves lastPromptedDate when toggling schedule and renders generatedAt in local date', async () => {
+    const localMorningIso = new Date(2026, 2, 16, 7, 30, 0).toISOString();
+    listActiveReflectionLettersMock.mockResolvedValue([
+      createLetter({ generatedAt: localMorningIso }),
+    ]);
+    (window as any).electronAPI.dbRead.mockResolvedValue(
+      buildCalendarDb({
+        settings: {
+          general: { username: 'Tester' },
+          schedule: {
+            startHour: 8,
+            endHour: 22,
+            startOfWeek: 1,
+            dayStartHour: 4,
+            timeFormat: '24h',
+            dateFormat: 'YYYY-MM-DD',
+            dateSeparator: '-',
+          },
+          ai: {
+            weeklyReflectionSchedule: {
+              enabled: true,
+              weekday: 'sunday',
+              lastPromptedDate: '2026-03-15',
+            },
+          },
+        },
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+    expect(await screen.findByText(/2026-03-16 生成/)).toBeInTheDocument();
+    expect(launcher.textContent).not.toContain('2026-03-15 生成');
+
+    fireEvent.click(screen.getByTestId('weekly-reflection-schedule-switch'));
+    await waitFor(() => {
+      expect(updateDeviceSettingsMock).toHaveBeenCalledWith({
+        ai: {
+          weeklyReflectionSchedule: {
+            enabled: false,
+            weekday: 'sunday',
+            lastPromptedDate: '2026-03-15',
+          },
+        },
+      });
+    });
+  });
+
+  it('CAL-05: uses logical today rather than selected weekday when opening weekly reflection', async () => {
+    class WednesdayDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return new RealDate(2026, 2, 18, 12, 0, 0); // 周三
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return new RealDate(2026, 2, 18, 12, 0, 0).getTime();
+      }
+    }
+    globalThis.Date = WednesdayDate as unknown as DateConstructor;
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+    // 即使选中周一 03-16，真实今天为周三 03-18 -> 滚动窗口 03-12 至 03-18
+    expect(launcher.textContent).toContain('2026-03-12 至 2026-03-18');
+  });
 });

@@ -2,50 +2,113 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App, Calendar, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs, { type Dayjs } from 'dayjs';
+import updateLocale from 'dayjs/plugin/updateLocale';
+import 'dayjs/locale/zh-cn';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { archiveHabit, saveHabit, upsertHabitRecord } from '../commands/habits';
 import type { AppSettings, DBData, Habit, HabitRecord } from '../types';
 import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
-import { normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
+import { calculateHabitStreak, isHabitDueOnDate } from '../utils/habitSchedule';
+import { formatLogicalDate, normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
 import { PaperModal } from '../components/paper';
+import { FigmaIcon } from '../components/design-system';
 import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
 
+dayjs.extend(updateLocale);
+
 interface HabitTrackerProps {
   onNavigate?: (key: string) => void;
   embedded?: boolean;
+  active?: boolean;
   railNode?: HTMLElement | null;
   railVisible?: boolean;
 }
 
-const MAX_STREAK_LOOKBACK_DAYS = 730;
+const normalizeStartOfWeek = (value: unknown): 0 | 1 => (value === 0 ? 0 : 1);
 const getHabitCheckInKey = (habitId: string, dateStr: string) => `${habitId}::${dateStr}`;
 const isFocusSnapshotActive = (snapshot: FocusSessionSnapshot | null | undefined): boolean =>
   snapshot?.status === 'running' || snapshot?.status === 'paused';
 
-const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode = null, railVisible = false }) => {
+const HabitTracker: React.FC<HabitTrackerProps> = ({
+  embedded = false,
+  active = true,
+  railNode = null,
+  railVisible = false,
+}) => {
   const { message } = App.useApp();
   const showPcToast = useProjectCompanionToast();
   const [habits, setHabits] = useState<Habit[]>([]);
   const [records, setRecords] = useState<HabitRecord[]>([]);
   const [dayStartHour, setDayStartHour] = useState<number>(0);
+  const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
   const [loading, setLoading] = useState(true);
   const hasUserChangedDateRef = useRef(false);
+  const hookLogicalToday = useLogicalToday(dayStartHour);
+  const [activationToday, setActivationToday] = useState<{ hour: number; base: string; date: string } | null>(null);
+  const logicalTodayStr = useMemo(
+    () => (
+      activationToday && activationToday.hour === dayStartHour && activationToday.base === hookLogicalToday
+        ? activationToday.date
+        : formatLogicalDate(undefined, dayStartHour)
+    ),
+    [activationToday, dayStartHour, hookLogicalToday],
+  );
+  const logicalToday = useMemo(() => dayjs(logicalTodayStr), [logicalTodayStr]);
+  const prevActiveRef = useRef(active);
   const [selectedDate, setSelectedDate] = useState<Dayjs>(() => resolveLogicalDate(undefined, 0));
   const [focusActive, setFocusActive] = useState(false);
   const pendingCheckInsRef = useRef<Set<string>>(new Set());
   const [pendingCheckInKeys, setPendingCheckInKeys] = useState<Set<string>>(() => new Set());
+  const deletingHabitIdsRef = useRef<Set<string>>(new Set());
+  const [deletingHabitIds, setDeletingHabitIds] = useState<Set<string>>(() => new Set());
   const [isFormVisible, setIsFormVisible] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'manage'>('dashboard');
   const [statsVisible, setStatsVisible] = useState(false);
-  const [selectedStatsHabit, setSelectedStatsHabit] = useState<Habit | null>(null);
+  const [selectedStatsHabitId, setSelectedStatsHabitId] = useState<string | null>(null);
+  const [statsMonth, setStatsMonth] = useState<Dayjs>(() => resolveLogicalDate(undefined, 0).startOf('month'));
   const visibleHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
+  const selectedStatsHabit = useMemo(
+    () => (selectedStatsHabitId ? visibleHabits.find((habit) => habit.id === selectedStatsHabitId) ?? null : null),
+    [selectedStatsHabitId, visibleHabits],
+  );
+
+  const applyScheduleSettings = useCallback((schedule?: AppSettings['schedule']) => {
+    const nextDayStartHour = normalizeDayStartHour(schedule?.dayStartHour);
+    const nextStartOfWeek = normalizeStartOfWeek(schedule?.startOfWeek);
+    setDayStartHour(nextDayStartHour);
+    setStartOfWeek(nextStartOfWeek);
+    dayjs.updateLocale('zh-cn', { weekStart: nextStartOfWeek });
+    if (!hasUserChangedDateRef.current) {
+      setSelectedDate(resolveLogicalDate(undefined, nextDayStartHour));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active && !prevActiveRef.current) {
+      const freshToday = formatLogicalDate(undefined, dayStartHour);
+      if (freshToday !== hookLogicalToday) {
+        setActivationToday({ hour: dayStartHour, base: hookLogicalToday, date: freshToday });
+      }
+      if (!hasUserChangedDateRef.current) {
+        setSelectedDate((prev) => (prev.format('YYYY-MM-DD') === freshToday ? prev : dayjs(freshToday)));
+      }
+    }
+    prevActiveRef.current = active;
+  }, [active, dayStartHour, hookLogicalToday]);
+
+  useEffect(() => {
+    if (!hasUserChangedDateRef.current) {
+      setSelectedDate((prev) => (prev.format('YYYY-MM-DD') === logicalTodayStr ? prev : dayjs(logicalTodayStr)));
+    }
+  }, [logicalTodayStr]);
 
   const fetchData = useCallback(async (showLoading = true) => {
     if (showLoading) {
@@ -55,11 +118,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
       const db = await getDB();
       setHabits(db.habits || []);
       setRecords(db.habitRecords || []);
-      const nextDayStartHour = normalizeDayStartHour(db.settings?.schedule?.dayStartHour);
-      setDayStartHour(nextDayStartHour);
-      if (!hasUserChangedDateRef.current) {
-        setSelectedDate(resolveLogicalDate(undefined, nextDayStartHour));
-      }
+      applyScheduleSettings(db.settings?.schedule);
     } catch (error) {
       console.error('Failed to load habits:', error);
       message.error('加载习惯数据失败');
@@ -68,7 +127,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
         setLoading(false);
       }
     }
-  }, [message]);
+  }, [applyScheduleSettings, message]);
 
   useEffect(() => {
     void fetchData(true);
@@ -83,11 +142,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
           if (Array.isArray(snapshot.habits)) setHabits(snapshot.habits);
           if (Array.isArray(snapshot.habitRecords)) setRecords(snapshot.habitRecords);
           if (snapshot.settings && typeof snapshot.settings === 'object') {
-            const nextDayStartHour = normalizeDayStartHour((snapshot.settings as AppSettings).schedule?.dayStartHour);
-            setDayStartHour(nextDayStartHour);
-            if (!hasUserChangedDateRef.current) {
-              setSelectedDate(resolveLogicalDate(undefined, nextDayStartHour));
-            }
+            applyScheduleSettings((snapshot.settings as AppSettings).schedule);
           }
         } else {
           void fetchData(false);
@@ -106,11 +161,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
       }
       if (key === 'settings') {
         if (value && typeof value === 'object') {
-          const nextDayStartHour = normalizeDayStartHour((value as AppSettings).schedule?.dayStartHour);
-          setDayStartHour(nextDayStartHour);
-          if (!hasUserChangedDateRef.current) {
-            setSelectedDate(resolveLogicalDate(undefined, nextDayStartHour));
-          }
+          applyScheduleSettings((value as AppSettings).schedule);
         } else {
           void fetchData(false);
         }
@@ -131,7 +182,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
       window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
       unsubscribeIpc?.();
     };
-  }, [fetchData]);
+  }, [applyScheduleSettings, fetchData]);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,20 +223,10 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
     return () => window.removeEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
   }, []);
 
-  const isHabitDue = useCallback((habit: Habit, date: Dayjs) => {
-    if (!habit?.frequency || !isActiveHabit(habit)) return false;
-    const { type, days, interval } = habit.frequency;
-    if (type === 'daily') return true;
-    if (type === 'weekly') return days?.includes(date.day()) ?? false;
-    if (type === 'monthly') return days?.includes(date.date()) ?? false;
-    if (type === 'custom' && typeof interval === 'number' && interval >= 1) {
-      const createdStart = dayjs(habit.createdAt).startOf('day');
-      if (!createdStart.isValid()) return false;
-      const diff = date.startOf('day').diff(createdStart, 'day');
-      return diff >= 0 && diff % interval === 0;
-    }
-    return false;
-  }, []);
+  const isHabitDue = useCallback(
+    (habit: Habit, date: Dayjs) => isHabitDueOnDate(habit, date, dayStartHour),
+    [dayStartHour],
+  );
 
   const getRecord = useCallback(
     (habitId: string, date: Dayjs) => findActiveHabitRecord(records, habitId, date.format('YYYY-MM-DD')),
@@ -195,50 +236,26 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
   const calculateStreak = useCallback((habitId: string) => {
     const habit = visibleHabits.find((item) => item.id === habitId);
     if (!habit) return 0;
-
-    const logicalToday = resolveLogicalDate(undefined, dayStartHour);
-    const createdDate = habit.createdAt ? dayjs(habit.createdAt).startOf('day') : null;
-    const hasValidCreatedDate = Boolean(createdDate && createdDate.isValid());
-    if (habit.frequency?.type === 'custom' && hasValidCreatedDate && logicalToday.isBefore(createdDate!, 'day')) {
-      return 0;
-    }
-
-    const isTodayDue = isHabitDue(habit, logicalToday);
-    const isTodayCompleted = Boolean(getRecord(habitId, logicalToday)?.completed);
-    let current = isTodayDue && !isTodayCompleted ? logicalToday.subtract(1, 'day') : logicalToday;
-    let streak = 0;
-
-    for (let scanned = 0; scanned < MAX_STREAK_LOOKBACK_DAYS; scanned += 1) {
-      if (habit.frequency?.type === 'custom' && hasValidCreatedDate && current.isBefore(createdDate!, 'day')) {
-        break;
-      }
-      if (!isHabitDue(habit, current)) {
-        current = current.subtract(1, 'day');
-        continue;
-      }
-      if (!getRecord(habitId, current)?.completed) {
-        break;
-      }
-      streak += 1;
-      current = current.subtract(1, 'day');
-    }
-
-    return streak;
-  }, [visibleHabits, dayStartHour, isHabitDue, getRecord]);
+    return calculateHabitStreak(habit, records, logicalTodayStr, dayStartHour);
+  }, [visibleHabits, records, logicalTodayStr, dayStartHour]);
 
   const handleDateChange = useCallback((date: Dayjs) => {
-    const logicalToday = resolveLogicalDate(undefined, dayStartHour);
+    const currentLogicalToday = dayjs(logicalTodayStr);
     const normalized = date.startOf('day');
     hasUserChangedDateRef.current = true;
-    setSelectedDate(normalized.isAfter(logicalToday, 'day') ? logicalToday : normalized);
-  }, [dayStartHour]);
+    setSelectedDate(normalized.isAfter(currentLogicalToday, 'day') ? currentLogicalToday : normalized);
+  }, [logicalTodayStr]);
 
   const handleCheckIn = async (habit: Habit, value?: number, date?: Dayjs) => {
-    // 七天点阵可点本周期任意一天（过去/今天）；缺省仍写选中日。
-    const logicalToday = resolveLogicalDate(undefined, dayStartHour);
+    // 七天点阵可点本周期任意排期日（过去/今天）；缺省仍写选中日。
+    const currentLogicalToday = dayjs(logicalTodayStr);
     const targetDate = (date ?? selectedDate).startOf('day');
-    if (targetDate.isAfter(logicalToday, 'day')) {
+    if (targetDate.isAfter(currentLogicalToday, 'day')) {
       message.warning('未来日期不可打卡');
+      return;
+    }
+    if (!isHabitDue(habit, targetDate)) {
+      message.info('休息日无需打卡');
       return;
     }
 
@@ -260,6 +277,13 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
         value: nextValue,
       });
       setRecords(result.records);
+      if (nextValue >= habit.goal) {
+        showPcToast(`已完成「${habit.title}」打卡`);
+      } else if (nextValue > 0) {
+        showPcToast(`已记录「${habit.title}」进度`);
+      } else {
+        showPcToast(`已取消「${habit.title}」打卡`);
+      }
     } catch (error) {
       console.error('Failed to check in habit:', error);
       message.error('打卡保存失败，请重试');
@@ -270,13 +294,23 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
   };
 
   const handleDeleteHabit = async (habit: Habit) => {
+    if (deletingHabitIdsRef.current.has(habit.id)) return;
+    deletingHabitIdsRef.current.add(habit.id);
+    setDeletingHabitIds(new Set(deletingHabitIdsRef.current));
     try {
       const result = await archiveHabit(habit.id);
       if (result.habits) setHabits(result.habits);
+      if (selectedStatsHabitId === habit.id) {
+        setStatsVisible(false);
+        setSelectedStatsHabitId(null);
+      }
       showPcToast(`已删除习惯「${habit.title}」`);
     } catch (error) {
       console.error('Failed to archive habit:', error);
       message.error('删除习惯失败，请重试');
+    } finally {
+      deletingHabitIdsRef.current.delete(habit.id);
+      setDeletingHabitIds(new Set(deletingHabitIdsRef.current));
     }
   };
 
@@ -306,6 +340,12 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
     }
   };
 
+  const statsCalendarLocale = useMemo(() => ({
+    ...zhCN,
+    Calendar: zhCN.Calendar ? { ...zhCN.Calendar } : undefined,
+    DatePicker: zhCN.DatePicker ? { ...zhCN.DatePicker } : undefined,
+  }), [startOfWeek]);
+
   if (loading) {
     return (
       <div className="habit-tracker-page" data-testid="habit-tracker-page" data-material="paper">
@@ -314,7 +354,6 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
     );
   }
 
-  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
   const selectedRecords = selectedStatsHabit
     ? records.filter((record) => record.habitId === selectedStatsHabit.id && isActiveHabitRecord(record))
     : [];
@@ -331,12 +370,18 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
         records={records}
         selectedDate={selectedDate}
         dayStartHour={dayStartHour}
+        startOfWeek={startOfWeek}
         pendingCheckInKeys={pendingCheckInKeys}
+        deletingHabitIds={deletingHabitIds}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onDateChange={handleDateChange}
         onCheckIn={handleCheckIn}
-        onViewStats={(habit) => { setSelectedStatsHabit(habit); setStatsVisible(true); }}
+        onViewStats={(habit) => {
+          setSelectedStatsHabitId(habit.id);
+          setStatsMonth(selectedDate.startOf('month'));
+          setStatsVisible(true);
+        }}
         onStartFocus={(habit) => {
           if (focusActive) {
             message.warning('请先结束当前专注');
@@ -362,65 +407,100 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
         initialValues={editingHabit}
       />
 
-      {selectedStatsHabit ? (
-        <PaperModal
-          title={selectedStatsHabit.title}
-          subtitle="习惯统计"
-          open={statsVisible}
-          onClose={() => setStatsVisible(false)}
-          kind="detail"
-          size="standard"
-          width={560}
-          dataTestId="habit-stats-modal"
-          closeLabel="关闭习惯统计"
-        >
-          <div className="habit-stats-grid">
-            <div className="habit-stats-cell">
-              <strong className="habit-stats-value habit-stats-value--current">
-                {calculateStreak(selectedStatsHabit.id)}
-              </strong>
-              <span className="habit-stats-label">当前连续</span>
+      {selectedStatsHabit ? (() => {
+        const canGoNextStatsMonth = statsMonth.isBefore(logicalToday.startOf('month'), 'month');
+        const statsAccent = selectedStatsHabit.color || 'var(--lm-paper-accent)';
+        return (
+          <PaperModal
+            title={selectedStatsHabit.title}
+            subtitle="习惯统计"
+            open={statsVisible}
+            onClose={() => setStatsVisible(false)}
+            kind="detail"
+            size="standard"
+            width={560}
+            dataTestId="habit-stats-modal"
+            closeLabel="关闭习惯统计"
+          >
+            <div className="habit-stats-grid">
+              <div className="habit-stats-cell">
+                <strong className="habit-stats-value habit-stats-value--current">
+                  {calculateStreak(selectedStatsHabit.id)}
+                </strong>
+                <span className="habit-stats-label">当前连续</span>
+              </div>
+              <div className="habit-stats-cell">
+                <strong className="habit-stats-value">
+                  {selectedCompletedCount}
+                </strong>
+                <span className="habit-stats-label">累计打卡</span>
+              </div>
             </div>
-            <div className="habit-stats-cell">
-              <strong className="habit-stats-value">
-                {selectedCompletedCount}
-              </strong>
-              <span className="habit-stats-label">累计打卡</span>
-            </div>
-          </div>
-          <div className="habit-stats-section-head">打卡日历</div>
-          <ConfigProvider locale={zhCN}>
-            <Calendar
-              fullscreen={false}
-              headerRender={() => null}
-              value={selectedDate}
-              disabledDate={(date) => date.isAfter(logicalToday, 'day')}
-              onSelect={(date) => handleDateChange(date)}
-              fullCellRender={(date) => (
-                <div
-                  className="habit-stats-day"
-                  data-done={getRecord(selectedStatsHabit.id, date)?.completed ? 'true' : 'false'}
-                  style={{
-                    background: getRecord(selectedStatsHabit.id, date)?.completed
-                      ? `${selectedStatsHabit.color || '#206236'}30`
-                      : 'transparent',
+            <div className="habit-stats-section-head">
+              <span>打卡日历</span>
+              <div className="habit-stats-month-nav">
+                <button
+                  type="button"
+                  className="pc-icon-btn"
+                  aria-label="统计上个月"
+                  onClick={() => setStatsMonth((prev) => prev.subtract(1, 'month'))}
+                >
+                  <FigmaIcon name="chevron-left" size={13} aria-hidden />
+                </button>
+                <span className="habit-stats-month-label">{statsMonth.format('YYYY年M月')}</span>
+                <button
+                  type="button"
+                  className="pc-icon-btn"
+                  aria-label="统计下个月"
+                  disabled={!canGoNextStatsMonth}
+                  onClick={() => {
+                    if (!canGoNextStatsMonth) return;
+                    const nextMonth = statsMonth.add(1, 'month');
+                    setStatsMonth(nextMonth.isAfter(logicalToday, 'month') ? logicalToday.startOf('month') : nextMonth);
                   }}
                 >
-                  {date.date()}
-                </div>
-              )}
-            />
-          </ConfigProvider>
-          {selectedRecords.length === 0 ? (
-            <PaperEmptyState
-              icon="cardHabits"
-              density="inline"
-              className="habit-tracker-page__stats-empty"
-              title="暂无记录"
-            />
-          ) : null}
-        </PaperModal>
-      ) : null}
+                  <FigmaIcon name="chevron-right" size={13} aria-hidden />
+                </button>
+              </div>
+            </div>
+            <ConfigProvider locale={statsCalendarLocale}>
+              <Calendar
+                key={`habit-stats-calendar-${startOfWeek}`}
+                fullscreen={false}
+                headerRender={() => null}
+                value={statsMonth}
+                disabledDate={(date) => date.isAfter(logicalToday, 'day')}
+                onSelect={(date) => setStatsMonth(date.startOf('month'))}
+                fullCellRender={(date) => {
+                  const dayRecord = getRecord(selectedStatsHabit.id, date);
+                  const done = Boolean(dayRecord?.completed);
+                  const partial = Boolean(dayRecord && !dayRecord.completed && dayRecord.value > 0);
+                  const isToday = date.isSame(logicalToday, 'day');
+                  const isOutside = !date.isSame(statsMonth, 'month');
+                  const isFuture = date.isAfter(logicalToday, 'day');
+                  return (
+                    <div
+                      className={`habit-stats-day${done ? ' is-done' : ''}${partial ? ' is-partial' : ''}${isToday ? ' is-today' : ''}${isOutside ? ' is-outside-month' : ''}${isFuture ? ' is-future' : ''}`}
+                      data-done={done ? 'true' : 'false'}
+                      style={{ '--habit-stats-accent': statsAccent } as React.CSSProperties}
+                    >
+                      {date.date()}
+                    </div>
+                  );
+                }}
+              />
+            </ConfigProvider>
+            {selectedRecords.length === 0 ? (
+              <PaperEmptyState
+                icon="cardHabits"
+                density="inline"
+                className="habit-tracker-page__stats-empty"
+                title="暂无记录"
+              />
+            ) : null}
+          </PaperModal>
+        );
+      })() : null}
     </div>
   );
 };

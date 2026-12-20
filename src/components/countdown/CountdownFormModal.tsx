@@ -1,11 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DatePicker, Form, Select, TimePicker } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
+import 'dayjs/locale/zh-cn';
 import type { Countdown } from '../../types';
 import type { CountdownSaveInput } from '../../commands/countdowns';
+import { isCountdownAllDay } from '../../services/countdownMetrics';
+import { isValidCalendarDate } from '../../utils/logicalDate';
 
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 import { DSButton, DSCheckbox, DSInput } from '../design-system';
+
+const PURE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
+
+const parseCountdownTarget = (value: string): dayjs.Dayjs => {
+  const trimmed = value.trim();
+  if (PURE_DATE_PATTERN.test(trimmed)) {
+    if (!isValidCalendarDate(trimmed)) return dayjs(NaN);
+    const [year, month, day] = trimmed.split('-').map(Number);
+    return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+  }
+  const utcMidnightMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
+  if (utcMidnightMatch) {
+    const ymd = utcMidnightMatch[1];
+    if (!isValidCalendarDate(ymd)) return dayjs(NaN);
+    const [year, month, day] = ymd.split('-').map(Number);
+    return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+  }
+  return dayjs(trimmed);
+};
 
 export const COUNTDOWN_CATEGORIES = [
   { label: '重要日', value: 'Anniversary', color: '#f50' },
@@ -36,8 +60,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   const [isAllDay, setIsAllDay] = useState(true);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [snapshotCountdown, setSnapshotCountdown] = useState<Countdown | null>(countdown ?? null);
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+  const displayCountdown = open ? (countdown ?? null) : snapshotCountdown;
+  const isEditing = Boolean(displayCountdown);
 
   useEffect(() => {
     if (!open) {
@@ -46,12 +73,15 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       return;
     }
 
+    setSnapshotCountdown(countdown ?? null);
+    form.resetFields();
+
     if (countdown) {
-      const parsedTarget = dayjs(countdown.targetDate);
+      const parsedTarget = parseCountdownTarget(countdown.targetDate);
       const fallbackTarget = dayjs().add(1, 'day').startOf('day');
       const target = parsedTarget.isValid() ? parsedTarget : fallbackTarget;
       const nextIsAllDay = parsedTarget.isValid()
-        ? (target.hour() === 0 && target.minute() === 0 && target.second() === 0)
+        ? isCountdownAllDay(countdown.targetDate, countdown.isAllDay)
         : true;
       const isStandardCategory = COUNTDOWN_CATEGORIES.some((item) => item.value === countdown.category);
       setIsAllDay(nextIsAllDay);
@@ -63,16 +93,14 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         category: isStandardCategory ? countdown.category : 'Other',
         customCategory: isStandardCategory ? '' : countdown.category,
         motto: countdown.motto ?? '',
-        color: countdown.color,
       });
       return;
     }
 
     setIsAllDay(true);
-    form.resetFields();
     form.setFieldsValue({
-      date: dayjs().add(1, 'day'),
-      time: dayjs().startOf('day'),
+      date: dayjs().add(1, 'day').startOf('day'),
+      time: dayjs().hour(9).minute(0).second(0).millisecond(0),
       isAllDay: true,
       category: 'Life',
       customCategory: '',
@@ -85,15 +113,18 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
     setSaving(true);
     try {
       const values = await form.validateFields();
-      let targetDate = dayjs(values.date);
+      const dateValue = dayjs(values.date);
+      let formattedTargetDate: string;
       if (isAllDay) {
-        targetDate = targetDate.startOf('day');
+        formattedTargetDate = dateValue.format('YYYY-MM-DD');
       } else {
         const time = dayjs(values.time);
-        targetDate = targetDate
+        formattedTargetDate = dateValue
           .hour(time.hour())
           .minute(time.minute())
-          .second(time.second());
+          .second(0)
+          .millisecond(0)
+          .format('YYYY-MM-DD HH:mm:ss');
       }
 
       const trimmedTitle = String(values.title ?? '').trim();
@@ -107,13 +138,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       const input: CountdownSaveInput = {
         id: countdown?.id,
         title: trimmedTitle,
-        targetDate: targetDate.format('YYYY-MM-DD HH:mm:ss'),
+        targetDate: formattedTargetDate,
+        isAllDay,
         category: finalCategory,
         motto: typeof values.motto === 'string' ? values.motto.trim() || undefined : undefined,
       };
-      if (typeof values.color === 'string' && values.color.length > 0) {
-        input.color = values.color;
-      }
       await onSave(input);
     } catch (error) {
       if (!(error as { errorFields?: unknown })?.errorFields) {
@@ -127,15 +156,16 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
   return (
     <PaperModal
-      title={countdown ? '编辑重要日子' : '新建重要日子'}
+      title={isEditing ? '编辑重要日子' : '新建重要日子'}
       open={open}
       onClose={onClose}
       kind="form"
       size="compact"
       fixedFooter
+      closeLabel={isEditing ? '关闭编辑重要日子' : '关闭新建重要日子'}
       footer={(
         <div className="paper-compact-actions">
-          <DSButton mode="outlined" onClick={onClose} disabled={saving}>取消</DSButton>
+          <DSButton mode="outlined" intent="solid" onClick={onClose} disabled={saving}>取消</DSButton>
           <DSButton loading={saving} disabled={saving} onClick={() => void handleSave()}>保存</DSButton>
         </div>
       )}
@@ -150,27 +180,53 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
             { whitespace: true, message: '标题不能为空白字符' },
           ]}
         >
-          <DSInput placeholder="例如：期末考试、纪念日" maxLength={20} />
+          <DSInput placeholder="例如：期末考试、纪念日" maxLength={20} onPressEnter={() => void handleSave()} />
         </Form.Item>
 
         <Form.Item label="目标时间" required className="paper-section-card">
           <div className="pc-dlg-grid" style={{ marginBottom: 12 }}>
             <Form.Item name="date" noStyle rules={[{ required: true, message: '请选择日期' }]}>
-              <DatePicker classNames={datePickerClassNames} />
+              <DatePicker
+                showToday={false}
+                locale={zhCN.DatePicker}
+                placeholder="选择日期"
+                classNames={datePickerClassNames}
+              />
             </Form.Item>
             <Form.Item name="time" noStyle rules={[{ required: !isAllDay, message: '请选择时间' }]}>
-              <TimePicker classNames={datePickerClassNames} disabled={isAllDay} />
+              <TimePicker
+                allowClear={false}
+                showNow={false}
+                format="HH:mm"
+                locale={zhCN.DatePicker}
+                placeholder="选择时间"
+                classNames={datePickerClassNames}
+                disabled={isAllDay}
+              />
             </Form.Item>
           </div>
           <Form.Item name="isAllDay" valuePropName="checked" noStyle>
-            <DSCheckbox onChange={(checked) => setIsAllDay(checked)}>
-              全天 (相距时间按该天0点算，已过去时间按该天24点算)
+            <DSCheckbox
+              onChange={(checked) => {
+                setIsAllDay(checked);
+                if (checked) {
+                  form.setFields([{ name: 'time', errors: [] }]);
+                } else {
+                  const currentTime = form.getFieldValue('time');
+                  const parsed = currentTime ? dayjs(currentTime) : null;
+                  if (!parsed || !parsed.isValid() || (parsed.hour() === 0 && parsed.minute() === 0 && parsed.second() === 0 && parsed.millisecond() === 0)) {
+                    form.setFieldValue('time', dayjs().hour(9).minute(0).second(0).millisecond(0));
+                  }
+                }
+              }}
+            >
+              全天（按自然日计算天数）
             </DSCheckbox>
           </Form.Item>
         </Form.Item>
 
         <Form.Item label="分类" required style={{ marginBottom: 0 }}>
-          <Form.Item name="category" rules={[{ required: true }]}>
+          <Form.Item name="category" rules={[{ required: true, message: '请选择分类' }]}>
             <Select classNames={selectClassNames}>
               {COUNTDOWN_CATEGORIES.map((category) => (
                 <Select.Option key={category.value} value={category.value}>
@@ -181,15 +237,23 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
           </Form.Item>
           <Form.Item noStyle shouldUpdate={(previous, current) => previous.category !== current.category}>
             {({ getFieldValue }) => getFieldValue('category') === 'Other' ? (
-              <Form.Item name="customCategory" label="自定义分类名称">
-                <DSInput placeholder="请输入自定义分类" />
+              <Form.Item
+                name="customCategory"
+                label="自定义分类名称"
+                rules={[{ max: 16, message: '分类名称最多 16 个字符' }]}
+              >
+                <DSInput
+                  placeholder="请输入自定义分类"
+                  maxLength={16}
+                  onPressEnter={() => void handleSave()}
+                />
               </Form.Item>
             ) : null}
           </Form.Item>
         </Form.Item>
 
         <Form.Item name="motto" label="一句话备忘">
-          <DSInput placeholder="例如：稳步每天一套题" maxLength={60} />
+          <DSInput placeholder="例如：稳步每天一套题" maxLength={60} onPressEnter={() => void handleSave()} />
         </Form.Item>
       </Form>
     </PaperModal>

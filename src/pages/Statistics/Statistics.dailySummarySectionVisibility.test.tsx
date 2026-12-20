@@ -266,7 +266,9 @@ describe('Statistics daily summary export section visibility', () => {
       expect.objectContaining({
         date: '2026-04-12',
         startTime: '23:50',
-        endTime: '00:10',
+        endTime: '00:00',
+        sessionStartTime: '23:50',
+        sessionEndTime: '00:10',
         duration: 10,
       }),
     ]);

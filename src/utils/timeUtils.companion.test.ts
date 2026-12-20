@@ -200,4 +200,50 @@ describe('getGreetingMessage companion mode', () => {
       expect(outputs.size).toBeGreaterThanOrEqual(minimumByTone[tone]);
     });
   });
+
+  it('uses afternoon_steady in the afternoon and aligns early-morning boundaries with dayStartHour', () => {
+    const afternoon = getGreetingMessage('小满', buildSettings({ schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 0, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' } }), {
+      now: new Date('2026-03-20T15:00:00'),
+      plannedCount: 2,
+      focusMinutes: 0,
+    });
+    expect(afternoon.scene).toBe('afternoon_steady');
+    expect(afternoon.greeting).not.toContain('早上好');
+
+    const earlyNoLateCare = getGreetingMessage('小满', buildSettings({
+      companion: {
+        useCustomName: false,
+        customName: '',
+        tone: 'gentle',
+        nameUsage: 'balanced',
+        lateNightCare: false,
+        focusCare: true,
+      },
+      schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 0, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+    }), {
+      now: new Date('2026-03-20T03:00:00'),
+      plannedCount: 2,
+      focusMinutes: 0,
+    });
+    expect(earlyNoLateCare.scene).not.toBe('day_open');
+    expect(earlyNoLateCare.greeting).not.toContain('早上好');
+
+    const afterDayStart5 = getGreetingMessage('小满', buildSettings({
+      schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 5, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+    }), {
+      now: new Date('2026-03-20T05:30:00'),
+      plannedCount: 2,
+      focusMinutes: 0,
+    });
+    expect(afterDayStart5.scene).toBe('day_open');
+
+    const beforeDayStart8 = getGreetingMessage('小满', buildSettings({
+      schedule: { startHour: 7, endHour: 23, startOfWeek: 1, dayStartHour: 8, timeFormat: '24h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+    }), {
+      now: new Date('2026-03-20T07:00:00'),
+      plannedCount: 2,
+      focusMinutes: 0,
+    });
+    expect(beforeDayStart8.scene).toBe('late_night');
+  });
 });

@@ -176,4 +176,35 @@ describe('useFocusTimerMedia', () => {
     expect(fakeAudio.removeAttribute).toHaveBeenCalledWith('src');
     expect(fakeAudio.load).toHaveBeenCalled();
   });
+
+  it('excludes currentBg in randomBackground when multiple backgrounds exist', async () => {
+    localStorage.setItem(
+      'customBackgrounds',
+      JSON.stringify([
+        { id: 'bg-custom-1', name: 'bg1.png', path: 'D:\\bg1.png', isCustom: true },
+      ]),
+    );
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0);
+
+    const { result } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError: vi.fn(),
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.backgrounds.length).toBeGreaterThanOrEqual(2);
+    });
+
+    const firstId = result.current.backgrounds[0].id;
+    act(() => {
+      result.current.setCurrentBg(firstId);
+    });
+    act(() => {
+      result.current.randomBackground();
+    });
+
+    expect(result.current.currentBg).not.toBe(firstId);
+    randomSpy.mockRestore();
+  });
 });

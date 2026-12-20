@@ -92,4 +92,24 @@ describe('projectMigration', () => {
     expect(changed).toBe(false);
     expect(tasks[0].projectMeta).toBeUndefined();
   });
+
+  it('uses local logical date instead of UTC slice when migrating completedAt', () => {
+    const earlyMorningLocalIso = new Date(2026, 4, 11, 2, 0, 0).toISOString();
+    const completedLegacy = makeTask({
+      id: 'legacy-done',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      updatedAt: earlyMorningLocalIso,
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 5,
+      },
+    });
+
+    const { tasks } = migrateTasksToProjectModel([completedLegacy], '2026-05-10', 4);
+    expect(tasks[0].projectMeta?.completedAt).toBe('2026-05-10');
+  });
 });

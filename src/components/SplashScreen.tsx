@@ -94,6 +94,10 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const coreSpirit = useCoreSpirit();
   const [isExiting, setIsExiting] = useState(false);
   const onFinishRef = useRef(onFinish);
+  const prefersReducedMotion =
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   useEffect(() => {
     onFinishRef.current = onFinish;
@@ -107,6 +111,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     let minReached = false;
     let readinessSettled = false;
     let finished = false;
+    const exitDelay = prefersReducedMotion ? 0 : EXIT_MS;
 
     const beginExit = () => {
       if (finished || exitTimer !== undefined) return;
@@ -118,7 +123,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         finished = true;
         markStartupTrace('lm:renderer:splash-exit-end');
         onFinishRef.current();
-      }, EXIT_MS);
+      }, exitDelay);
     };
 
     const minTimer = window.setTimeout(() => {
@@ -145,18 +150,44 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     });
 
     return () => {
+      finished = true;
       window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
       if (exitTimer !== undefined) {
         window.clearTimeout(exitTimer);
       }
     };
-  }, []);
+  }, [prefersReducedMotion]);
+
+  const rootVariants: Variants = prefersReducedMotion
+    ? { hidden: { opacity: 1 }, exit: { opacity: 0, transition: { duration: 0.01 } } }
+    : containerVariants;
+  const resolvedTreeContainerVariants: Variants = prefersReducedMotion
+    ? { hidden: {}, visible: {} }
+    : treeContainerVariants;
+  const resolvedDrawVariants: Variants = prefersReducedMotion
+    ? { hidden: { pathLength: 1, opacity: 1 }, visible: { pathLength: 1, opacity: 1 } }
+    : drawVariants;
+  const resolvedLeafVariants: Variants = prefersReducedMotion
+    ? { hidden: { scale: 1, opacity: 1 }, visible: { scale: 1, opacity: 1 } }
+    : leafVariants;
+  const resolvedFloatVariants: Variants = prefersReducedMotion
+    ? { hidden: {}, visible: {} }
+    : floatVariants;
+  const resolvedTextContainerVariants: Variants = prefersReducedMotion
+    ? { hidden: {}, visible: {} }
+    : textContainerVariants;
+  const resolvedTextItemVariants: Variants = prefersReducedMotion
+    ? { hidden: { opacity: 1, y: 0 }, visible: { opacity: 1, y: 0 } }
+    : textItemVariants;
+
+  const rootStrokeColor = 'color-mix(in srgb, #96571E 65%, var(--lm-paper-text, #1B1C1A))';
+  const trunkStrokeColor = 'color-mix(in srgb, #B56E2A 68%, var(--lm-paper-text, #1B1C1A))';
 
   return (
     <motion.div
-      variants={containerVariants}
-      initial="hidden"
+      variants={rootVariants}
+      initial={prefersReducedMotion ? false : 'hidden'}
       animate={isExiting ? 'exit' : 'hidden'}
       style={{
         position: 'fixed',
@@ -191,87 +222,87 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           viewBox="0 0 200 200"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          variants={treeContainerVariants}
-          initial="hidden"
+          variants={resolvedTreeContainerVariants}
+          initial={prefersReducedMotion ? false : 'hidden'}
           animate="visible"
           style={{ willChange: 'transform' }}
         >
           <motion.path
             d="M85 180 C95 185 105 185 115 180"
-            stroke="#78350f"
+            stroke={rootStrokeColor}
             strokeWidth="4"
             strokeLinecap="round"
-            variants={drawVariants}
+            variants={resolvedDrawVariants}
             style={{ willChange: 'stroke-dashoffset' }}
           />
 
           <motion.path
             d="M100 180 V100"
-            stroke="#92400e"
+            stroke={trunkStrokeColor}
             strokeWidth="8"
             strokeLinecap="round"
-            variants={drawVariants}
+            variants={resolvedDrawVariants}
             style={{ willChange: 'stroke-dashoffset' }}
           />
 
           <motion.path
             d="M100 140 L75 115"
-            stroke="#92400e"
+            stroke={trunkStrokeColor}
             strokeWidth="6"
             strokeLinecap="round"
-            variants={drawVariants}
+            variants={resolvedDrawVariants}
             style={{ willChange: 'stroke-dashoffset' }}
           />
 
           <motion.path
             d="M100 115 L125 90"
-            stroke="#92400e"
+            stroke={trunkStrokeColor}
             strokeWidth="6"
             strokeLinecap="round"
-            variants={drawVariants}
+            variants={resolvedDrawVariants}
             style={{ willChange: 'stroke-dashoffset' }}
           />
 
-          <motion.g variants={floatVariants} style={{ transformOrigin: '100px 80px' }}>
+          <motion.g variants={resolvedFloatVariants} style={{ transformOrigin: '100px 80px' }}>
             <motion.circle
               cx="100"
               cy="80"
               r="40"
               fill="var(--lm-paper-accent)"
-              variants={leafVariants}
+              variants={resolvedLeafVariants}
               style={{ transformOrigin: '100px 80px', willChange: 'transform, opacity' }}
             />
           </motion.g>
 
-          <motion.g variants={floatVariants} style={{ transformOrigin: '70px 90px' }}>
+          <motion.g variants={resolvedFloatVariants} style={{ transformOrigin: '70px 90px' }}>
             <motion.circle
               cx="70"
               cy="90"
               r="30"
               fill="var(--lm-paper-accent-hover)"
-              variants={leafVariants}
+              variants={resolvedLeafVariants}
               style={{ transformOrigin: '70px 90px', willChange: 'transform, opacity' }}
             />
           </motion.g>
 
-          <motion.g variants={floatVariants} style={{ transformOrigin: '130px 90px' }}>
+          <motion.g variants={resolvedFloatVariants} style={{ transformOrigin: '130px 90px' }}>
             <motion.circle
               cx="130"
               cy="90"
               r="30"
               fill="var(--lm-paper-accent-hover)"
-              variants={leafVariants}
+              variants={resolvedLeafVariants}
               style={{ transformOrigin: '130px 90px', willChange: 'transform, opacity' }}
             />
           </motion.g>
 
-          <motion.g variants={floatVariants} style={{ transformOrigin: '100px 50px' }}>
+          <motion.g variants={resolvedFloatVariants} style={{ transformOrigin: '100px 50px' }}>
             <motion.circle
               cx="100"
               cy="50"
               r="35"
               fill="var(--lm-paper-accent-hover)"
-              variants={leafVariants}
+              variants={resolvedLeafVariants}
               style={{ transformOrigin: '100px 50px', willChange: 'transform, opacity' }}
             />
           </motion.g>
@@ -279,8 +310,8 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       </div>
 
       <motion.div
-        variants={textContainerVariants}
-        initial="hidden"
+        variants={resolvedTextContainerVariants}
+        initial={prefersReducedMotion ? false : 'hidden'}
         animate="visible"
         style={{
           marginTop: 0,
@@ -292,7 +323,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           alignItems: 'center',
         }}
       >
-        <motion.div variants={textItemVariants} style={{ willChange: 'transform, opacity, filter' }}>
+        <motion.div variants={resolvedTextItemVariants} style={{ willChange: 'transform, opacity, filter' }}>
           <Space size={12} align="center" style={{ marginBottom: 16 }}>
             <img
               src={appIconUrl}
@@ -308,7 +339,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         </motion.div>
 
         <motion.div
-          variants={textItemVariants}
+          variants={resolvedTextItemVariants}
           style={{ width: '100%', display: 'flex', justifyContent: 'center', willChange: 'transform, opacity, filter' }}
         >
           <Title
@@ -318,8 +349,8 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               fontFamily: '"Noto Serif SC", "Songti SC", serif',
               fontWeight: 700,
               marginBottom: 8,
-              fontSize: 32,
-              whiteSpace: 'nowrap',
+              fontSize: 'clamp(20px, 4vw, 32px)',
+              maxWidth: '100%',
               textShadow: '0 2px 10px var(--lm-paper-ink-soft)',
             }}
           >

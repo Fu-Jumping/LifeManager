@@ -12,21 +12,16 @@ import { FocusTimerParamFields } from './FocusTimerParamFields';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
 import { useSegmentedThumb } from './useSegmentedThumb';
 import { FocusIconImmersiveEnter, FocusIconImmersiveExit } from './prototypeIcons';
-import type { FocusTimeDisplayState } from './focusDisplaySettings';
+import { resolveFocusTimeFont, type FocusTimeDisplayState } from './focusDisplaySettings';
 import type {
   FocusAchievementView,
+  FocusSettingsPanelKey,
   FocusTimerControllerState,
   FocusTimerMode,
   UseFocusTimerControllerResult,
   UseFocusTimerMediaResult,
 } from './types';
 import type { FocusTodayStats } from './useFocusTodayStats';
-
-const resolveTimeFont = (fontFamily: string): 'mono' | 'sans' | 'serif' => {
-  if (/georgia|times|serif/i.test(fontFamily)) return 'serif';
-  if (/jetbrains|roboto|mono/i.test(fontFamily)) return 'mono';
-  return 'sans';
-};
 
 export interface FocusCanvasProps {
   state: FocusTimerControllerState;
@@ -52,9 +47,11 @@ export interface FocusCanvasProps {
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
+  activeSettingsPanel?: FocusSettingsPanelKey | null;
   toastMessage: string | null;
   onToast: (message: string) => void;
   onPopoverOpenChange?: (open: boolean) => void;
+  onCanvasClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
 
 export const FocusCanvas: React.FC<FocusCanvasProps> = ({
@@ -80,9 +77,11 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
+  activeSettingsPanel = null,
   toastMessage,
   onToast,
   onPopoverOpenChange,
+  onCanvasClick,
 }) => {
   const showToast = onToast;
   const toast = toastMessage;
@@ -146,13 +145,13 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
     taskPopover.toggle(event);
   };
 
-  const handleRingClick = () => {
+  const handleRingClick = (event?: { target: EventTarget | null; currentTarget?: EventTarget | null }) => {
     if (state.hasStarted) {
       showToast('计时进行中，可在底部查看计时设置');
       return;
     }
     setTimerRingAnchored(true);
-    timerPopover.show();
+    timerPopover.toggle(event);
   };
 
   const selectionLabel = state.selection?.label?.trim() || '选择专注目标';
@@ -191,6 +190,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
       data-focus-background-asset={getFocusBackgroundAssetName(photoBackgroundUrl)}
       data-focus-background-source={photoBackgroundUrl || ''}
       style={photoBackgroundUrl ? { backgroundImage: `url("${photoBackgroundUrl}")` } : undefined}
+      onClick={onCanvasClick}
     >
       <header className="focus-topbar">
         <div className="focus-topbar__left">
@@ -280,7 +280,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               data-testid="focus-pill-indicator"
             />
             <span className="focus-task-pill__meta">{pillMeta}</span>
-            <span className="focus-task-pill__label">{selectionLabel}</span>
+            <span className="focus-task-pill__label" title={selectionLabel}>{selectionLabel}</span>
             <FigmaIcon name="chevron-down" size={12} className="i focus-task-pill__caret" aria-hidden={true} />
           </button>
 
@@ -290,7 +290,8 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             role="button"
             tabIndex={0}
             aria-label="打开计时设置"
-            onClick={handleRingClick}
+            aria-expanded={timerPopover.open}
+            onClick={(event) => handleRingClick(event)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
@@ -305,13 +306,13 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               timeSeconds={state.timeSeconds}
               status={state.status}
             />
-            <div className="focus-ring-center" aria-hidden="true">
+            <div className="focus-ring-center">
               <div
                 className="focus-digits"
                 id="focus-timer-digits"
                 data-testid="focus-digits"
                 data-size={timeDisplay.timeSize}
-                data-font={resolveTimeFont(timeDisplay.fontFamily)}
+                data-font={resolveFocusTimeFont(timeDisplay.fontFamily)}
               >
                 {timeDisplay.primaryText}
               </div>
@@ -323,7 +324,12 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               <div className="focus-clock-sub" id="focus-clock-sub" data-testid="focus-clock-sub">
                 {state.hasStarted || timeDisplay.clockMode !== 'timer'
                   ? timeDisplay.modeStatusText
-                  : buildFocusIdleClockSub(state.mode, state.initialTimeSeconds)}
+                  : buildFocusIdleClockSub(
+                      state.mode,
+                      state.initialTimeSeconds,
+                      undefined,
+                      timeDisplay.clockHourCycle ?? '24h',
+                    )}
               </div>
             </div>
           </div>
@@ -352,6 +358,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
         onOpenAudioPanel={onOpenAudioPanel}
         onOpenBackgroundPanel={onOpenBackgroundPanel}
         onOpenDisplayPanel={onOpenDisplayPanel}
+        activeSettingsPanel={activeSettingsPanel}
         onToggleFloating={onToggleFloating}
         onFloatingUnavailable={onStartUnavailable}
         canOpenFloating={state.hasStarted || state.canStart}

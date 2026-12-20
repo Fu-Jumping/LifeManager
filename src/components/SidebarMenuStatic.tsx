@@ -24,11 +24,20 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
           key={item.key}
           title={collapsed ? item.label : ''}
           placement="right"
-          trigger={collapsed ? ['hover'] : []}
+          trigger={collapsed ? ['hover', 'focus'] : []}
           mouseEnterDelay={0.1}
         >
           <div
+            role="button"
+            tabIndex={0}
+            aria-current={currentKey === item.key ? 'page' : undefined}
             onClick={() => onNavigate(item.key)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onNavigate(item.key);
+              }
+            }}
             className={`sidebar-item ${sidebarStateClass}${item.key === '11' ? ' sidebar-item--ai' : ''} ${currentKey === item.key ? 'active' : ''}`}
             data-testid={`sidebar-nav-${item.key}`}
             style={{

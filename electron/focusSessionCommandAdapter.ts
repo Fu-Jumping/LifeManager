@@ -1,17 +1,93 @@
+import { randomUUID } from 'node:crypto';
+import dayjs from 'dayjs';
 import { createFocusCommands, type FocusCommands } from '../src/commands/focus';
 import type { AppRepository } from '../src/repositories/appRepository';
 import type { FocusRepository } from '../src/repositories/focusRepository';
 import type { HabitRepository } from '../src/repositories/habitRepository';
 import type { ProgressRepository } from '../src/repositories/progressRepository';
 import type { TaskRepository } from '../src/repositories/taskRepository';
+import type { FocusActiveSegment } from '../src/shared/focusSessionTypes';
 import type { DBData, FocusLog, HabitRecord, ProgressRecord, Task } from '../src/types';
+import { normalizeDayStartHour, resolveLogicalDate } from '../src/utils/logicalDate';
 import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB, mutateMainDB } from './db';
 
-interface MainProcessFocusCommandOptions {
+export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
+  segments?: FocusActiveSegment[];
+};
+
+export interface MainProcessFocusSessionCommands extends Omit<FocusCommands, 'addFocusSession'> {
+  addFocusSession: (log: MainProcessFocusPersistInput) => Promise<void>;
+}
+
+export interface MainProcessFocusCommandOptions {
   createId?: () => string;
   now?: () => string;
   getDayStartHour?: () => number;
+  deferFocusPersistence?: boolean | (() => boolean);
+  onDeferFocusSession?: (log: MainProcessFocusPersistInput) => Promise<void> | void;
 }
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+interface RawActiveSlice {
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+  minutes: number;
+}
+
+const splitSegmentsIntoLogicalDaySlices = (
+  segments: FocusActiveSegment[],
+  totalDurationMinutes: number,
+  dayStartHour: number,
+): RawActiveSlice[] => {
+  const safeHour = normalizeDayStartHour(dayStartHour);
+  const slices: RawActiveSlice[] = [];
+
+  for (const segment of segments) {
+    let cursorMs = segment.startMs;
+    const endMs = segment.endMs;
+    while (cursorMs < endMs) {
+      const logicalDay = resolveLogicalDate(cursorMs, safeHour);
+      const nextBoundaryMs = logicalDay
+        .add(1, 'day')
+        .hour(safeHour)
+        .minute(0)
+        .second(0)
+        .millisecond(0)
+        .valueOf();
+      const sliceEndMs = nextBoundaryMs > cursorMs && nextBoundaryMs < endMs ? nextBoundaryMs : endMs;
+      slices.push({
+        startMs: cursorMs,
+        endMs: sliceEndMs,
+        durationMs: sliceEndMs - cursorMs,
+        minutes: 0,
+      });
+      cursorMs = sliceEndMs;
+    }
+  }
+
+  const totalMs = slices.reduce((sum, slice) => sum + slice.durationMs, 0);
+  if (slices.length === 0 || totalMs <= 0) {
+    return [];
+  }
+
+  const targetMinutes = Math.max(1, Math.round(totalDurationMinutes));
+  const remainders = slices.map((slice, index) => {
+    const exact = (slice.durationMs / totalMs) * targetMinutes;
+    const floored = Math.floor(exact);
+    slice.minutes = floored;
+    return { index, remainder: exact - floored };
+  });
+  let deficit = targetMinutes - slices.reduce((sum, slice) => sum + slice.minutes, 0);
+  remainders.sort((a, b) => (b.remainder - a.remainder) || (a.index - b.index));
+  for (let i = 0; i < remainders.length && deficit > 0; i += 1) {
+    slices[remainders[i]!.index]!.minutes += 1;
+    deficit -= 1;
+  }
+
+  return slices.filter((slice) => slice.minutes > 0);
+};
 
 const cloneDBValue = <T>(value: T): T => {
   if (value === undefined) return value;
@@ -107,7 +183,7 @@ const createMainProcessAppRepository = (): AppRepository => ({
 
 export const createMainProcessFocusSessionCommands = (
   options: MainProcessFocusCommandOptions = {},
-): FocusCommands => {
+): MainProcessFocusSessionCommands => {
   const appRepo = createMainProcessAppRepository();
   const focusRepo: Pick<FocusRepository, 'writeAll'> = {
     writeAll: async (logs: FocusLog[]) => {
@@ -146,5 +222,63 @@ export const createMainProcessFocusSessionCommands = (
     getDayStartHour,
   };
 
-  return createFocusCommands(deps);
+  const commands = createFocusCommands(deps);
+  const persistFocusSessionDirect = commands.addFocusSession;
+  const shouldDeferPersistence = (): boolean => {
+    if (typeof options.deferFocusPersistence === 'function') {
+      return Boolean(options.deferFocusPersistence());
+    }
+    return Boolean(options.deferFocusPersistence);
+  };
+
+  return {
+    ...commands,
+    addFocusSession: async (log: MainProcessFocusPersistInput) => {
+      if (options.onDeferFocusSession && shouldDeferPersistence()) {
+        await options.onDeferFocusSession(cloneDBValue(log));
+        return;
+      }
+
+      const { segments, ...baseLog } = log;
+      const validSegments = Array.isArray(segments)
+        ? segments.filter(
+            (seg) =>
+              seg
+              && Number.isFinite(seg.startMs)
+              && Number.isFinite(seg.endMs)
+              && seg.endMs > seg.startMs,
+          )
+        : [];
+      const sortedSegments = validSegments.sort((a, b) => a.startMs - b.startMs);
+      const shouldSplitSegments = sortedSegments.length > 1
+        || (sortedSegments.length === 1 && sortedSegments[0]!.endMs - sortedSegments[0]!.startMs >= MS_PER_DAY);
+
+      if (!shouldSplitSegments) {
+        await persistFocusSessionDirect(baseLog);
+        return;
+      }
+
+      const slices = splitSegmentsIntoLogicalDaySlices(
+        sortedSegments,
+        baseLog.duration,
+        getDayStartHour(),
+      );
+      if (slices.length === 0) {
+        await persistFocusSessionDirect(baseLog);
+        return;
+      }
+
+      const sessionId = baseLog.sessionId || randomUUID();
+      for (const slice of slices) {
+        await persistFocusSessionDirect({
+          ...baseLog,
+          sessionId,
+          date: dayjs(slice.startMs).format('YYYY-MM-DD'),
+          startTime: dayjs(slice.startMs).format('HH:mm'),
+          endTime: dayjs(slice.endMs).format('HH:mm'),
+          duration: slice.minutes,
+        });
+      }
+    },
+  };
 };

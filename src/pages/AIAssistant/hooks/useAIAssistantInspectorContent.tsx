@@ -536,6 +536,23 @@ export function useAIAssistantInspectorContent({
           aria-label="本地回看输入"
           value={recallQuery}
           onChange={(event) => setRecallQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.nativeEvent.isComposing
+              || event.keyCode === 229
+              || event.key === 'Process'
+            ) {
+              return;
+            }
+            if (event.key !== 'Enter') {
+              return;
+            }
+            if (!recallQuery.trim() || interactionBusy || isRecalling) {
+              return;
+            }
+            event.preventDefault();
+            void handleRecallSearch();
+          }}
           placeholder={RECALL_INPUT_PLACEHOLDER}
           disabled={interactionBusy || isRecalling}
         />

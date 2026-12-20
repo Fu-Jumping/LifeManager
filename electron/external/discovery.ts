@@ -1,0 +1,200 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  BridgeDiscoveryRecord,
+  ExternalBridgeMode,
+} from '../../src/shared/externalAgentTypes';
+
+export const BRIDGE_DISCOVERY_FILENAME = 'bridge-discovery.json';
+export const BRIDGE_PROTOCOL_VERSION = '2025-11-25';
+
+function resolveDefaultUserDataDir(): string {
+  const fromEnv = process.env.LM_USER_DATA_DIR?.trim();
+  if (fromEnv) {
+    return fromEnv;
+  }
+  if (process.platform === 'win32') {
+    const appData =
+      process.env.APPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'lifemanager');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'lifemanager');
+  }
+  const configHome =
+    process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
+  return path.join(configHome, 'lifemanager');
+}
+
+export function getBridgeDiscoveryPath(userDataDir?: string): string {
+  const resolvedDir = userDataDir?.trim() || resolveDefaultUserDataDir();
+  return path.join(resolvedDir, BRIDGE_DISCOVERY_FILENAME);
+}
+
+function tryChmodOwnerOnly(filePath: string): void {
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // Ignore platforms/filesystems where POSIX mode bits are not enforced.
+  }
+}
+
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_RETRY_DELAYS_MS = [20, 40, 80] as const;
+
+const sleepSyncMs = (delayMs: number): void => {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  } catch {
+    const deadline = Date.now() + delayMs;
+    while (Date.now() < deadline) {
+      // Fallback busy wait only when Atomics.wait is unavailable.
+    }
+  }
+};
+
+const renameWithTransientRetrySync = (tmpPath: string, targetPath: string): void => {
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      fs.renameSync(tmpPath, targetPath);
+      return;
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '')
+          : '';
+      if (attempt < RENAME_RETRY_DELAYS_MS.length && RETRYABLE_RENAME_CODES.has(code)) {
+        sleepSyncMs(RENAME_RETRY_DELAYS_MS[attempt]!);
+        continue;
+      }
+      throw error;
+    }
+  }
+};
+
+export function writeBridgeDiscoveryFile(
+  discoveryPath: string,
+  record: BridgeDiscoveryRecord,
+): string {
+  const dir = path.dirname(discoveryPath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(discoveryPath)}.${process.pid}.${Date.now()}.${Math.random()
+      .toString(16)
+      .slice(2, 8)}.tmp`,
+  );
+
+  const payload = `${JSON.stringify(record, null, 2)}\n`;
+
+  try {
+    fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    tryChmodOwnerOnly(tmpPath);
+    renameWithTransientRetrySync(tmpPath, discoveryPath);
+    tryChmodOwnerOnly(discoveryPath);
+    return discoveryPath;
+  } catch (error) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw error;
+  }
+}
+
+function isValidMode(mode: unknown): mode is ExternalBridgeMode {
+  return mode === 'gui' || mode === 'headless';
+}
+
+export function readBridgeDiscoveryFile(
+  discoveryPath: string,
+): BridgeDiscoveryRecord | null {
+  try {
+    if (!fs.existsSync(discoveryPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(discoveryPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<BridgeDiscoveryRecord> | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    if (
+      typeof parsed.pid !== 'number' ||
+      !Number.isInteger(parsed.pid) ||
+      parsed.pid <= 0 ||
+      typeof parsed.port !== 'number' ||
+      !Number.isInteger(parsed.port) ||
+      parsed.port <= 0 ||
+      typeof parsed.host !== 'string' ||
+      !parsed.host.trim() ||
+      !isValidMode(parsed.mode) ||
+      typeof parsed.token !== 'string' ||
+      !parsed.token.trim() ||
+      typeof parsed.protocolVersion !== 'string' ||
+      !parsed.protocolVersion.trim() ||
+      typeof parsed.startedAt !== 'string' ||
+      !parsed.startedAt.trim()
+    ) {
+      return null;
+    }
+
+    return {
+      pid: parsed.pid,
+      port: parsed.port,
+      host: parsed.host,
+      mode: parsed.mode,
+      token: parsed.token,
+      protocolVersion: parsed.protocolVersion,
+      startedAt: parsed.startedAt,
+      ...(typeof parsed.userDataDir === 'string'
+        ? { userDataDir: parsed.userDataDir }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function removeBridgeDiscoveryFile(
+  discoveryPath: string,
+  expectedPid?: number,
+): boolean {
+  try {
+    if (!fs.existsSync(discoveryPath)) {
+      return false;
+    }
+    if (expectedPid !== undefined) {
+      const existing = readBridgeDiscoveryFile(discoveryPath);
+      if (existing && existing.pid !== expectedPid) {
+        return false;
+      }
+    }
+    fs.rmSync(discoveryPath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'EPERM'
+    ) {
+      return true;
+    }
+    return false;
+  }
+}

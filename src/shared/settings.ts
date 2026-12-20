@@ -1,3 +1,4 @@
+import { normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -280,6 +281,66 @@ const normalizeAIBaseUrl = (value: unknown): string | undefined => {
 const normalizeBoolean = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
 
+export const normalizeHHmmTime = (value: unknown, fallback: string): string => {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+
+  const parsed = parseHourMinute(value, { allow24: false });
+  if (!parsed) {
+    return fallback;
+  }
+
+  return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`;
+};
+
+export const normalizeScheduleSettings = (
+  schedule: Partial<AppSettings['schedule']> | undefined,
+  fallback?: AppSettings['schedule'],
+): AppSettings['schedule'] => {
+  const base = fallback ?? DEFAULT_USER_SETTINGS.schedule;
+  const startOfWeek: 0 | 1 =
+    schedule?.startOfWeek === 0 || schedule?.startOfWeek === 1
+      ? schedule.startOfWeek
+      : (base.startOfWeek === 0 || base.startOfWeek === 1 ? base.startOfWeek : 1);
+
+  const isValidStartHour = (val: unknown): val is number =>
+    typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 23;
+  const isValidEndHour = (val: unknown): val is number =>
+    typeof val === 'number' && Number.isInteger(val) && val >= 1 && val <= 24;
+
+  const baseStartHour = isValidStartHour(base.startHour) ? base.startHour : DEFAULT_USER_SETTINGS.schedule.startHour;
+  const baseEndHour = isValidEndHour(base.endHour) ? base.endHour : DEFAULT_USER_SETTINGS.schedule.endHour;
+
+  let startHour = isValidStartHour(schedule?.startHour) ? schedule.startHour : baseStartHour;
+  let endHour = isValidEndHour(schedule?.endHour) ? schedule.endHour : baseEndHour;
+
+  if (startHour >= endHour) {
+    if (baseStartHour < baseEndHour) {
+      startHour = baseStartHour;
+      endHour = baseEndHour;
+    } else {
+      startHour = DEFAULT_USER_SETTINGS.schedule.startHour;
+      endHour = DEFAULT_USER_SETTINGS.schedule.endHour;
+    }
+  }
+
+  const timeFormat: AppSettings['schedule']['timeFormat'] =
+    schedule?.timeFormat === '12h' || schedule?.timeFormat === '24h'
+      ? schedule.timeFormat
+      : (base.timeFormat === '12h' || base.timeFormat === '24h' ? base.timeFormat : DEFAULT_USER_SETTINGS.schedule.timeFormat);
+
+  return {
+    ...base,
+    ...schedule,
+    startOfWeek,
+    startHour,
+    endHour,
+    dayStartHour: normalizeDayStartHour(schedule?.dayStartHour ?? base.dayStartHour),
+    timeFormat,
+  };
+};
+
 const REFLECTION_SCHEDULE_WEEKDAY_VALUES = new Set(['monday', 'friday', 'saturday', 'sunday']);
 
 const normalizeWeeklyReflectionSchedule = (
@@ -541,10 +602,7 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       ...base.companion,
       ...settings?.companion,
     },
-    schedule: {
-      ...base.schedule,
-      ...settings?.schedule,
-    },
+    schedule: normalizeScheduleSettings(settings?.schedule, base.schedule),
     focus: {
       ...base.focus,
       ...settings?.focus,
@@ -564,10 +622,20 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     notifications: {
       ...base.notifications,
       ...settings?.notifications,
-      dailySummary: {
-        ...base.notifications.dailySummary,
-        ...settings?.notifications?.dailySummary,
-      },
+      dailySummary: (() => {
+        const fallbackTime = normalizeHHmmTime(
+          base.notifications.dailySummary.time,
+          DEFAULT_USER_SETTINGS.notifications.dailySummary.time,
+        );
+        const mergedTime = settings?.notifications?.dailySummary?.time !== undefined
+          ? normalizeHHmmTime(settings.notifications.dailySummary.time, fallbackTime)
+          : fallbackTime;
+        return {
+          ...base.notifications.dailySummary,
+          ...settings?.notifications?.dailySummary,
+          time: mergedTime,
+        };
+      })(),
       focusReminder: {
         ...base.notifications.focusReminder,
         ...settings?.notifications?.focusReminder,
@@ -625,9 +693,23 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         // it must mirror the snapshot timestamp instead of drifting independently.
         lastValidatedAt: lastValidation?.testedAt ?? normalizedLastValidatedAt,
         lastValidation,
-        weeklyReflectionSchedule: normalizeWeeklyReflectionSchedule(
-          settings?.ai?.weeklyReflectionSchedule ?? base.ai?.weeklyReflectionSchedule,
-        ),
+        weeklyReflectionSchedule: (() => {
+          const baseSchedule = base.ai?.weeklyReflectionSchedule;
+          const patchSchedule = settings?.ai?.weeklyReflectionSchedule;
+          if (!baseSchedule && !patchSchedule) {
+            return normalizeWeeklyReflectionSchedule(undefined);
+          }
+          const hasExplicitLastPrompted = Boolean(
+            patchSchedule && Object.prototype.hasOwnProperty.call(patchSchedule, 'lastPromptedDate'),
+          );
+          return normalizeWeeklyReflectionSchedule({
+            enabled: patchSchedule?.enabled ?? baseSchedule?.enabled ?? false,
+            weekday: patchSchedule?.weekday ?? baseSchedule?.weekday ?? 'sunday',
+            lastPromptedDate: hasExplicitLastPrompted
+              ? (patchSchedule?.lastPromptedDate ?? null)
+              : (baseSchedule?.lastPromptedDate ?? null),
+          });
+        })(),
       };
     })(),
   };

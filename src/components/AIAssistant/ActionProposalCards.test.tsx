@@ -185,4 +185,50 @@ describe('ActionProposalCards', () => {
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled();
   });
+
+  it('hides confirm/reject for rejected/undone/executed terminal proposals, styles high-risk with warn, and renders preview without summary', () => {
+    render(
+      <ActionProposalCards
+        proposals={[
+          {
+            ...proposal,
+            id: 'proposal-rejected',
+            title: '被拒绝的提案',
+            status: 'rejected',
+            summary: '',
+            preview: {
+              targetLabel: '目标任务',
+              fieldChanges: [{ field: 'title', label: '标题', before: 'A', after: 'B' }],
+            },
+          },
+          {
+            ...proposal,
+            id: 'proposal-undone',
+            title: '已撤销的提案',
+            status: 'undone',
+          },
+          {
+            ...proposal,
+            id: 'proposal-high-risk',
+            title: '高风险变更',
+            riskLevel: 'high',
+            status: 'pending',
+          },
+        ]}
+        executions={[]}
+        onConfirm={vi.fn()}
+        onReject={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('已拒绝')).toBeInTheDocument();
+    expect(screen.getByText('已撤销')).toBeInTheDocument();
+    const warnTag = screen.getByText('高风险');
+    expect(warnTag).toHaveClass('aiwb-btn--warn');
+    expect(screen.getByText('A → B')).toBeInTheDocument();
+    // 只有高风险 pending 提案保留确认/拒绝按钮。
+    expect(screen.getAllByRole('button', { name: '确认' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: '拒绝' })).toHaveLength(1);
+  });
 });

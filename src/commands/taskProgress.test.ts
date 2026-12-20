@@ -452,4 +452,55 @@ describe('task progress commands', () => {
     expect(result.changed).toBe(true);
     expect(result.record?.date).toBe('2026-04-17');
   });
+
+  it('uses planDate fallback via resolveProjectStartDate for day-unit progress clamping', async () => {
+    const task: Task = {
+      id: 'task-plan-only',
+      title: 'Plan date project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      planDate: '2026-04-17',
+      createdAt: '2026-04-01T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '天',
+        currentCount: 0,
+      },
+    };
+    const writeProgressRecords = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => tasks,
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => {
+          writeProgressRecords(records);
+          return records;
+        },
+      },
+    });
+
+    const result = await commands.applyTaskProgress(
+      {
+        taskId: 'task-plan-only',
+        date: '2026-04-17',
+        mode: 'absolute',
+        value: 5,
+        source: 'manager',
+      },
+      '2026-04-17T12:00:00.000Z',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.task?.progressConfig?.currentCount).toBe(1);
+    expect(result.record?.delta).toBe(1);
+    expect(writeProgressRecords).toHaveBeenCalledTimes(1);
+  });
 });

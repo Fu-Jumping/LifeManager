@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteFileSafe } from './external/atomicFile';
 
 export type SaveImageResult = {
   canceled: boolean;
@@ -30,14 +31,51 @@ export const normalizeImageExportDir = (defaultPath: string) => {
   return dir;
 };
 
+const DATA_URL_BASE64_PREFIX_RE = /^data:image\/[a-zA-Z0-9.+-]+;base64,/i;
+const WINDOWS_ILLEGAL_FILENAME_CHARS_RE = /[<>:"/\\|?*]/g;
+
+const stripControlChars = (value: string): string => {
+  let result = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) {
+      result += value[i];
+    }
+  }
+  return result;
+};
+
+export const sanitizeExportFileName = (fileName: string): { name: string; ext: string } => {
+  const rawBase = path.basename(typeof fileName === 'string' ? fileName : '');
+  const cleaned = stripControlChars(rawBase)
+    .replace(WINDOWS_ILLEGAL_FILENAME_CHARS_RE, '')
+    .trim()
+    .replace(/[. ]+$/, '');
+
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return { name: 'image', ext: '.png' };
+  }
+
+  const parsed = path.parse(cleaned);
+  if (!parsed.ext && parsed.name.startsWith('.') && IMAGE_EXTENSIONS.has(parsed.name.toLowerCase())) {
+    return { name: 'image', ext: parsed.name };
+  }
+  const ext = parsed.ext ? parsed.ext : '.png';
+  const name = parsed.name.trim().replace(/[. ]+$/, '');
+  if (!name || name === '.' || name === '..') {
+    return { name: 'image', ext };
+  }
+  return { name, ext };
+};
+
 export const writeBase64ImageFile = async (filePath: string, data: string) => {
-  const base64Data = data.replace(/^data:image\/\w+;base64,/, '');
+  const base64Data = data.replace(DATA_URL_BASE64_PREFIX_RE, '');
   const buffer = Buffer.from(base64Data, 'base64');
-  await fs.promises.writeFile(filePath, buffer);
+  await atomicWriteFileSafe(filePath, buffer);
 };
 
 async function resolveAvailableImagePath(dir: string, fileName: string) {
-  const parsed = path.parse(fileName);
+  const parsed = sanitizeExportFileName(fileName);
   let index = 1;
 
   while (true) {

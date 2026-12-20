@@ -56,6 +56,7 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key !== 'Enter') return;
     event.preventDefault();
     const value = keyword.trim();
@@ -112,7 +113,7 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
             onClick={() => handleSelect(option)}
           >
             <span className="focus-task-option__dot" style={{ background: 'var(--lm-paper-accent)' }} aria-hidden="true" />
-            <span className="focus-task-option__label">{option.label}</span>
+            <span className="focus-task-option__label" title={option.label}>{option.label}</span>
             <span className="focus-task-option__meta">{option.kind === 'task' ? '任务' : '习惯'}</span>
           </button>
         ))}

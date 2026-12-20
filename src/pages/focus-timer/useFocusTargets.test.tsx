@@ -370,4 +370,31 @@ describe('useFocusTargets', () => {
     expect(result.current.state.dbLoaded).toBe(true);
     expect(result.current.state.tasks.map((task) => task.title)).toEqual(['凌晨逻辑昨天任务']);
   });
+
+  it('FOC-13: aligns custom-interval habit due dates to logical created day via shared habitSchedule', async () => {
+    const customHabit = createHabit({
+      id: 'habit-every-2-days',
+      title: '隔日复盘',
+      frequency: { type: 'custom', interval: 2 },
+      createdAt: '2026-04-10T18:00:00',
+    });
+    const db = createDb({
+      habits: [customHabit],
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+    });
+
+    const day0 = renderTargets(db, { currentDate: '2026-04-10' });
+    await waitFor(() => expect(day0.result.current.state.dbLoaded).toBe(true));
+    expect(day0.result.current.state.habits.map((h) => h.id)).toEqual(['habit-every-2-days']);
+    day0.unmount();
+
+    const day1 = renderTargets(db, { currentDate: '2026-04-11' });
+    await waitFor(() => expect(day1.result.current.state.dbLoaded).toBe(true));
+    expect(day1.result.current.state.habits).toEqual([]);
+    day1.unmount();
+
+    const day2 = renderTargets(db, { currentDate: '2026-04-12' });
+    await waitFor(() => expect(day2.result.current.state.dbLoaded).toBe(true));
+    expect(day2.result.current.state.habits.map((h) => h.id)).toEqual(['habit-every-2-days']);
+  });
 });

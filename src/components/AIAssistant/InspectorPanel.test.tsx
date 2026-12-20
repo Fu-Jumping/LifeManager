@@ -912,4 +912,34 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
   });
+
+  it('marks collapsed panel inert and removes inert when reopened', () => {
+    const { container, rerender } = render(
+      <InspectorPanel
+        open={false}
+        selection={{ tab: 'candidates' }}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    const panel = container.querySelector('.aiwb-panel');
+    expect(panel).toHaveAttribute('inert');
+
+    rerender(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates' }}
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+    expect(panel).not.toHaveAttribute('inert');
+  });
 });

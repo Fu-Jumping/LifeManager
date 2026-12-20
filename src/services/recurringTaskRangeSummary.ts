@@ -1,6 +1,7 @@
 import type { DBData, Task } from '../types';
 import {
   buildTaskOccurrenceRecordId,
+  matchesRecurringTaskOnDate,
   resolveTasksForDateRange,
 } from './recurringTasks';
 import { isProjectTask } from './projectRules';
@@ -10,6 +11,7 @@ type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'>;
 export type TaskRangeOptions = {
   startDate: string;
   endDate: string;
+  startOfWeek?: 0 | 1;
 };
 
 export type TaskRangeSummary = {
@@ -25,6 +27,16 @@ const isTaskInRange = (
 ): boolean => {
   if (task.deletedAt || task.dateMode === 'recurring') {
     return false;
+  }
+
+  if (
+    (task.dateMode === 'range' && task.startDate && task.endDate)
+    || (task.startDate && task.endDate && task.startDate !== task.endDate)
+  ) {
+    const [start, end] = task.startDate <= task.endDate
+      ? [task.startDate, task.endDate]
+      : [task.endDate, task.startDate];
+    return end >= options.startDate && start <= options.endDate;
   }
 
   const taskDate = task.startDate || task.planDate;
@@ -60,6 +72,7 @@ export const buildTaskRangeSummary = (
   const includeTask = filters?.includeTask ?? (() => true);
   const visibleTasks = getTaskDateRangeViews(snapshot, options)
     .filter((task) => includeTask(task));
+  const visibleIds = new Set(visibleTasks.map((task) => task.id));
 
   const skippedRecurringCount = (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
     if (
@@ -92,13 +105,16 @@ export const buildTaskRangeSummary = (
       return count;
     }
 
+    if (!matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: options.startOfWeek })) {
+      return count;
+    }
+
     const displayDate = occurrence.effectiveDate ?? occurrence.occurrenceDate;
     if (displayDate < options.startDate || displayDate > options.endDate) {
       return count;
     }
 
     const occurrenceId = buildTaskOccurrenceRecordId(occurrence.taskId, occurrence.occurrenceDate);
-    const visibleIds = new Set(visibleTasks.map((task) => task.id));
     if (visibleIds.has(occurrenceId)) {
       return count;
     }

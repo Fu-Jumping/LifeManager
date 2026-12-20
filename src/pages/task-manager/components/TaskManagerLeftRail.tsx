@@ -4,16 +4,11 @@ import { TASK_SCENES } from '../../../utils/constants';
 import { DSSwitch, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { TaskManagerScopeCounts, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
-import { TASK_MANAGER_TIME_SCOPE_META, type TaskManagerVisibleViewKey } from '../taskManagerViewMeta';
-
-const SCENE_DOT_COLORS: Record<TaskScene, string> = {
-  life: 'var(--chart-c1, var(--lm-paper-accent))',
-  study: 'var(--chart-c4, #567D9C)',
-  internship: 'var(--chart-c3, #B08963)',
-  club: 'var(--chart-c6, #C07A58)',
-  self_growth: 'var(--chart-c5, #8F7BA8)',
-  finance: 'var(--chart-c2, #7A8B74)',
-};
+import {
+  TASK_MANAGER_TIME_SCOPE_META,
+  TASK_SCENE_COLOR_MAP,
+  type TaskManagerVisibleViewKey,
+} from '../taskManagerViewMeta';
 
 type TaskManagerLeftRailProps = {
   open: boolean;
@@ -81,7 +76,7 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
             >
               <span className="task-manager-left-rail__item-left">
                 <FigmaIcon name={item.icon} size={15} className="task-manager-left-rail__icon" />
-                <span className="task-manager-left-rail__label">{item.label}</span>
+                <span className="task-manager-left-rail__label" title={item.label}>{item.label}</span>
               </span>
               <span
                 className={[
@@ -118,10 +113,10 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
               <span className="task-manager-left-rail__item-left">
                 <span
                   className="task-manager-left-rail__scene-dot"
-                  style={{ backgroundColor: SCENE_DOT_COLORS[sceneKey] }}
+                  style={{ backgroundColor: TASK_SCENE_COLOR_MAP[sceneKey] }}
                   aria-hidden="true"
                 />
-                <span className="task-manager-left-rail__label">{meta.label}</span>
+                <span className="task-manager-left-rail__label" title={meta.label}>{meta.label}</span>
               </span>
               <span className="task-manager-left-rail__count">{count}</span>
             </button>

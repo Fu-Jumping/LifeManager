@@ -313,4 +313,23 @@ describe('focus floating display settings', () => {
     expect(metrics.primaryFontSize * '12:59:59 PM'.length * 0.58)
       .toBeLessThanOrEqual(metrics.primaryMaxWidth + 1);
   });
+
+  it('uses a 10px floor for >=9 char clock strings when ringSize <= 60 and tightens 220x72 both-mode metrics', () => {
+    const metrics = buildFocusFloatingResponsiveMetrics({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 220,
+      height: 72,
+    }, {
+      primaryText: '12:59:59 PM',
+      timeSize: 'normal',
+      hasSecondaryText: true,
+      showTargetName: true,
+    });
+
+    expect(metrics.ringSize).toBe(56);
+    expect(metrics.primaryFontSize).toBe(10);
+    expect(metrics.secondaryFontSize).toBe(9);
+    expect(metrics.statusFontSize).toBe(9);
+  });
 });

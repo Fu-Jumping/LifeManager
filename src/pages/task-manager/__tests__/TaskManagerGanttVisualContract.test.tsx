@@ -7,6 +7,17 @@ import TaskManagerGanttView from '../components/TaskManagerGanttView';
 import type { Task } from '../../../types';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+const ganttSceneCss = nodeFs
+  .readFileSync('src/pages/task-manager/TaskManagerScene.css', 'utf8')
+  .replace(/\r\n/g, '\n');
+
 const tasks: Task[] = [
   {
     id: 'task-1',
@@ -87,7 +98,7 @@ describe('TaskManagerGanttView visual contract', () => {
 
     const segment = await screen.findByTestId('task-gantt-segment-task-1');
     const marker = screen.getByTestId('task-gantt-row-label-task-1').querySelector('.task-manager-gantt__row-copy > span');
-    expect(segment).toHaveStyle({ backgroundColor: 'var(--lm-paper-accent)' });
+    expect(segment.style.getPropertyValue('--gantt-bar-accent')).toBe('var(--lm-paper-accent)');
     expect(marker).toHaveStyle({ backgroundColor: 'var(--lm-paper-accent)' });
   });
 
@@ -163,5 +174,71 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(headerLabel).not.toHaveClass('task-manager-gantt__header-label--resizing');
 
     unmount();
+  });
+
+  it('aligns gantt border-box geometry, fixes dark-contrast bars, supports continuous projects, and resets width on double-click (P0-2 & P1-7)', async () => {
+    const today = '2026-06-20';
+    const monthStartTask: Task = {
+      id: 'clipped-task',
+      title: '跨月任务',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 0,
+      startDate: '2026-06-10',
+      endDate: '2026-08-10',
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const continuousProject: Task = {
+      id: 'proj-cont',
+      title: '持续型项目条',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-06-19',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+
+    const { container } = render(
+      <TaskManagerGanttView
+        tasks={[monthStartTask, continuousProject]}
+        logicalDate={today}
+        onView={vi.fn()}
+      />,
+    );
+
+    const ganttSection = container.querySelector('.task-manager-gantt') as HTMLElement;
+    expect(ganttSection.style.getPropertyValue('--task-manager-gantt-label-width')).toBe('200px');
+
+    const completedSegment = await screen.findByTestId('task-gantt-segment-clipped-task');
+    expect(completedSegment).toHaveClass(
+      'task-manager-gantt__segment--completed',
+      'task-manager-gantt__segment--clipped-left',
+      'task-manager-gantt__segment--clipped-right',
+    );
+    expect(completedSegment.style.getPropertyValue('--gantt-bar-accent')).toBe('var(--lm-ds-success-base)');
+
+    const projectSegment = screen.getByTestId('task-gantt-segment-proj-cont');
+    expect(parseFloat(projectSegment.style.width)).toBe(72);
+
+    expect(container.querySelector('.task-manager-gantt__header-day--month-start')).toHaveTextContent('7月');
+    expect(container.querySelector('.task-manager-gantt__grid-day--month-start')).toBeInTheDocument();
+
+    const handle = screen.getByTestId('task-gantt-label-resize-handle');
+    fireEvent.mouseDown(handle, { clientX: 200 });
+    fireEvent.mouseMove(window, { clientX: 280 });
+    fireEvent.mouseUp(window);
+    expect(screen.getByTestId('task-gantt-header-label')).toHaveStyle({ width: '280px' });
+
+    fireEvent.doubleClick(handle);
+    expect(screen.getByTestId('task-gantt-header-label')).toHaveStyle({ width: '200px' });
+
+    expect(ganttSceneCss).toContain('box-shadow: inset 2px 0 0 var(--lm-paper-accent);');
+    expect(ganttSceneCss).not.toContain('border-left: 2px solid');
+    expect(ganttSceneCss).not.toContain('#52c41a');
   });
 });

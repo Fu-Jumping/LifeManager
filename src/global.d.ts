@@ -49,6 +49,18 @@ import type {
   ChatCollectionReadRequest,
   ChatCollectionReadResult,
 } from './shared/ai/chatCollections';
+import type {
+  BatchUndoRecord,
+  BridgeClientPolicy,
+  BridgeScope,
+  DirtyRendererStateReport,
+  ExternalAgentLeaseState,
+  ExternalBridgeStatusSnapshot,
+  ExternalClientId,
+  FocusDeferralItem,
+  GeneratedClientConfigSnippet,
+  McpToolDomainGroup,
+} from './shared/externalAgentTypes';
 
 export {};
 
@@ -126,6 +138,7 @@ export interface NotesAPI {
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; error?: string; code?: string }>;
   writeMeta: (meta: NotesLibraryMeta) => Promise<{ success: boolean; error?: string; code?: string }>;
+  onChanged?: (callback: () => void) => (() => void);
 }
 
 export interface FocusSessionIdlePreview {
@@ -170,6 +183,42 @@ export interface JournalLibraryAPI {
   }>;
   getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
+  onChanged?: (callback: () => void) => (() => void);
+}
+
+export interface ExternalAgentClientConfigOptions {
+  clientId: ExternalClientId;
+  transport?: 'stdio' | 'http';
+  scopePreset?: BridgeScope;
+  group?: McpToolDomainGroup;
+  bridgeUrl?: string;
+  bearerToken?: string;
+}
+
+export interface ExternalAgentForceAbortResult {
+  ok: boolean;
+  restored: boolean;
+  batchId?: string | null;
+  errorMessage?: string;
+}
+
+export interface ExternalAgentBatchOperationResult {
+  ok: boolean;
+  batchId: string;
+  record?: BatchUndoRecord;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface ExternalAgentApproveDeferredWriteResult extends ExternalAgentBatchOperationResult {
+  leaseState?: ExternalAgentLeaseState;
+}
+
+export interface ExternalAgentFlushFocusTrayResult {
+  flushedCount: number;
+  failedCount: number;
+  remainingItems: FocusDeferralItem[];
+  errors: Array<{ itemId: string; error: string }>;
 }
 
 declare global {
@@ -293,6 +342,27 @@ declare global {
       setZoomFactor?: (factor: number, options?: { silent?: boolean }) => Promise<number>;
       onZoomChanged?: (callback: (payload: { factor: number; percent: number; silent?: boolean }) => void) => (() => void) | void;
       onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
+      externalAgentGetStatus?: () => Promise<ExternalBridgeStatusSnapshot>;
+      externalAgentGetLeaseState?: () => Promise<ExternalAgentLeaseState>;
+      externalAgentForceAbortLease?: () => Promise<ExternalAgentForceAbortResult>;
+      externalAgentReportDirtyState?: (report: DirtyRendererStateReport) => Promise<void>;
+      externalAgentApproveDeferredWrite?: (
+        approve: boolean,
+      ) => Promise<ExternalAgentApproveDeferredWriteResult>;
+      externalAgentGenerateClientConfig?: (
+        options: ExternalAgentClientConfigOptions,
+      ) => Promise<GeneratedClientConfigSnippet>;
+      externalAgentListAuditBatches?: (limit?: number) => Promise<BatchUndoRecord[]>;
+      externalAgentUndoBatch?: (batchId: string) => Promise<ExternalAgentBatchOperationResult>;
+      externalAgentUpdateClientPolicy?: (
+        clientId: ExternalClientId,
+        patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+      ) => Promise<BridgeClientPolicy>;
+      externalAgentFlushFocusTray?: () => Promise<ExternalAgentFlushFocusTrayResult>;
+      externalAgentSubscribeLeaseState?: (
+        listener: (state: ExternalAgentLeaseState) => void,
+      ) => (() => void);
+      externalAgentSubscribeHubUpdated?: (listener: () => void) => (() => void);
       // Auto Update
       checkForUpdates: () => Promise<any>;
       quitAndInstall: () => Promise<void>;

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { DatePicker, Form, InputNumber, Popconfirm, Select, TimePicker, message } from 'antd';
+import { App, DatePicker, Form, InputNumber, message as staticMessage, Popconfirm, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
+import { formatLogicalDate, resolveLogicalDate, resolveLogicalDateTime } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
@@ -19,12 +20,22 @@ interface FocusRecordDetailModalProps {
 }
 
 const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible, onCancel, onSuccess, record }) => {
+  const { message: messageApi } = App.useApp();
+  const notifyMessage = (type: 'success' | 'error', text: string) => {
+    const fn = messageApi?.[type];
+    if (typeof fn === 'function') {
+      fn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  };
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [form] = Form.useForm();
   const [content, setContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
+  const [dayStartHour, setDayStartHour] = useState(0);
 
   useEffect(() => {
     if (!visible) {
@@ -40,6 +51,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     const fetchOptions = async () => {
       const dbData = await getDB();
       if (cancelled) return;
+      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
       setHabits((dbData.habits || []).filter(isActiveHabit));
     };
@@ -83,16 +95,18 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
     if ('startTime' in changedValues || 'endTime' in changedValues || 'allowCrossMidnight' in changedValues) {
       if (startTime && endTime) {
-        const startMinutes = startTime.hour() * 60 + startTime.minute();
-        const endMinutes = endTime.hour() * 60 + endTime.minute();
-        let diff = endMinutes - startMinutes;
-        if (diff < 0 && allValues.allowCrossMidnight) {
-          diff += 24 * 60;
-        }
-
-        if (diff > 0) {
-          form.setFieldsValue({ duration: diff });
-          setLastDurationType('auto');
+        const dateStr = allValues.date?.format?.('YYYY-MM-DD') || formatLogicalDate(undefined, dayStartHour);
+        const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
+        let endAt = resolveLogicalDateTime(dateStr, endTime.format('HH:mm'), dayStartHour, 'logical');
+        if (startAt.isValid() && endAt.isValid()) {
+          if (endAt.isBefore(startAt) && allValues.allowCrossMidnight) {
+            endAt = endAt.add(1, 'day');
+          }
+          const diff = endAt.diff(startAt, 'minute');
+          if (diff > 0 && diff <= 1439) {
+            form.setFieldsValue({ duration: diff });
+            setLastDurationType('auto');
+          }
         }
       } else if ((startTime || endTime) && (!duration || lastDurationType === 'auto')) {
         form.setFieldsValue({ duration: 30 });
@@ -110,55 +124,64 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       const date = values.date.format('YYYY-MM-DD');
 
       if (!values.startTime && !values.endTime) {
-        message.error('请至少填写开始时间或结束时间');
+        notifyMessage('error', '请至少填写开始时间或结束时间');
         setConfirmLoading(false);
         return;
       }
 
-      const updatedDraft = buildFocusLogDraftFromForm({
-        date,
-        startTime: values.startTime ? values.startTime.format('HH:mm') : null,
-        endTime: values.endTime ? values.endTime.format('HH:mm') : null,
-        duration: values.duration,
-        tag: values.tag,
-        content,
-        taskId: values.taskId || undefined,
-        habitId: values.habitId || undefined,
-        sessionId: record.sessionId,
-        isConcurrent: values.isConcurrent,
-        allowCrossMidnight: Boolean(values.allowCrossMidnight),
-      });
+      const latestDb = !values.isConcurrent ? await getDB() : null;
+      const activeDayStartHour = latestDb?.settings?.schedule?.dayStartHour ?? dayStartHour;
 
-      if (isFocusLogDraftInFuture(updatedDraft, dayjs())) {
-        message.error('不能补录未来的记录');
+      const updatedDraft = buildFocusLogDraftFromForm(
+        {
+          date,
+          startTime: values.startTime ? values.startTime.format('HH:mm') : null,
+          endTime: values.endTime ? values.endTime.format('HH:mm') : null,
+          duration: values.duration,
+          tag: values.tag,
+          content,
+          taskId: values.taskId || undefined,
+          habitId: values.habitId || undefined,
+          sessionId: record.sessionId,
+          isConcurrent: values.isConcurrent,
+          allowCrossMidnight: Boolean(values.allowCrossMidnight),
+        },
+        {
+          dayStartHour: activeDayStartHour,
+          dateKind: 'logical',
+        },
+      );
+
+      if (isFocusLogDraftInFuture(updatedDraft, dayjs(), { dayStartHour: activeDayStartHour, dateKind: 'logical' })) {
+        notifyMessage('error', '不能补录未来的记录');
         setConfirmLoading(false);
         return;
       }
 
-      if (!values.isConcurrent) {
-        const dbData = await getDB();
-        const conflicts = findFocusLogConflicts(updatedDraft, dbData.focusLogs, {
+      if (!values.isConcurrent && latestDb) {
+        const conflicts = findFocusLogConflicts(updatedDraft, latestDb.focusLogs, {
           excludeIds: [record.id],
-          excludeSessionIds: record.sessionId ? [record.sessionId] : [],
+          dayStartHour: activeDayStartHour,
+          draftDateKind: 'logical',
         });
         if (conflicts.length > 0) {
-          message.error(`与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
+          notifyMessage('error', `与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
           setConfirmLoading(false);
           return;
         }
       }
 
-      await replaceFocusSession(record.id, updatedDraft);
+      await replaceFocusSession(record.id, updatedDraft, { dateKind: 'logical' });
 
-      message.success('记录已更新');
+      notifyMessage('success', '记录已更新');
       onSuccess();
     } catch (error: any) {
       if (error?.errorFields) {
         const firstFieldError = error.errorFields?.[0]?.errors?.[0];
-        message.error(firstFieldError || '请填写完整信息');
+        notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Update failed:', error);
-        message.error('更新失败');
+        notifyMessage('error', '更新失败');
       }
     } finally {
       setConfirmLoading(false);
@@ -171,11 +194,11 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     try {
       setConfirmLoading(true);
       await deleteFocusSession(record.id);
-      message.success('记录已删除');
+      notifyMessage('success', '记录已删除');
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
-      message.error('删除失败');
+      notifyMessage('error', '删除失败');
     } finally {
       setConfirmLoading(false);
     }
@@ -186,7 +209,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
   return (
     <>
-      <Form form={form} component={false} />
+      {!visible ? <Form form={form} component={false} /> : null}
       <PaperModal
         className="focus-log-paper-modal"
         title="专注记录详情"
@@ -194,7 +217,6 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         subtitle={record?.date ?? undefined}
         onClose={onCancel}
         kind="form"
-        size="wide"
         width={560}
         fixedFooter
         closeLabel="关闭专注记录详情"
@@ -203,6 +225,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           <Popconfirm
             key="delete"
             title="确定要删除这条记录吗？"
+            disabled={confirmLoading}
             onConfirm={handleDelete}
             okText="删除"
             cancelText="取消"
@@ -213,12 +236,13 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               intent="danger"
               mode="secondary"
               icon="trash"
+              disabled={confirmLoading}
               className="task-edit-paper-form__delete"
             >
               删除
             </DSButton>
           </Popconfirm>,
-          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
             取消
           </DSButton>,
           <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} onClick={handleUpdate}>
@@ -232,13 +256,14 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
                 style={{ width: '100%' }}
-                disabledDate={(current) => current && current > dayjs().endOf('day')}
+                disabledDate={(current) => Boolean(current && current > resolveLogicalDate(undefined, dayStartHour).endOf('day'))}
                 classNames={datePickerClassNames}
               />
             </Form.Item>
             <Form.Item
               name="startTime"
               label="开始时间"
+              dependencies={['endTime']}
               rules={[
                 {
                   validator: async (_, value) => {
@@ -266,13 +291,17 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                       return Promise.reject(new Error('开始时间和结束时间至少填写一个'));
                     }
                     if (startTime && value) {
-                      const startStr = startTime.format('HH:mm');
-                      const endStr = value.format('HH:mm');
-                      if (startStr === endStr) {
-                        return Promise.reject(new Error('开始时间与结束时间不能相同'));
-                      }
-                      if (endStr < startStr && !allowCrossMidnight) {
-                        return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
+                      const dateStr = form.getFieldValue('date')?.format?.('YYYY-MM-DD')
+                        || formatLogicalDate(undefined, dayStartHour);
+                      const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
+                      const endAt = resolveLogicalDateTime(dateStr, value.format('HH:mm'), dayStartHour, 'logical');
+                      if (startAt.isValid() && endAt.isValid()) {
+                        if (endAt.isSame(startAt)) {
+                          return Promise.reject(new Error('开始时间与结束时间不能相同'));
+                        }
+                        if (endAt.isBefore(startAt) && !allowCrossMidnight) {
+                          return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
+                        }
                       }
                     }
                     return Promise.resolve();
@@ -296,10 +325,10 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               label="时长(分钟)"
               rules={[{ required: true }]}
             >
-              <InputNumber min={1} style={{ width: '100%' }} />
+              <InputNumber min={1} max={1439} style={{ width: '100%' }} />
             </Form.Item>
 
-            <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
+            <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
               <DSInput />
             </Form.Item>
           </div>
@@ -339,12 +368,12 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
           <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
-              <DSCheckbox>允许与其他任务时间重叠</DSCheckbox>
+              <DSCheckbox>允许时间重叠</DSCheckbox>
             </Form.Item>
           </section>
 
           <section className="paper-section-card">
-            <Form.Item label="内容/笔记" style={{ marginBottom: 0 }}>
+            <Form.Item label="记录内容/笔记" style={{ marginBottom: 0 }}>
               <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={160} />
             </Form.Item>
           </section>

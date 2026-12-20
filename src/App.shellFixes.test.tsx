@@ -4,6 +4,12 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
 import { resetRawDbSnapshotForTests } from './services/dbSnapshot';
+import {
+  getExternalAgentLeaseState,
+  isExternalAgentWriteBlocked,
+  resetExternalAgentLeaseStateForTests,
+} from './services/externalAgentLeaseState';
+import type { ExternalAgentLeaseState } from './shared/externalAgentTypes';
 
 const nodeFs = (
   process as unknown as {
@@ -121,6 +127,7 @@ describe('App shell bug fixes', () => {
 
   beforeEach(() => {
     resetRawDbSnapshotForTests();
+    resetExternalAgentLeaseStateForTests();
     statisticsConsumedCallbacks.length = 0;
     healthRecordContextTrigger = undefined;
     latestAIAssistantEntry = null;
@@ -170,6 +177,7 @@ describe('App shell bug fixes', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    resetExternalAgentLeaseStateForTests();
     document.body.innerHTML = '';
     sessionStorage.clear();
     localStorage.clear();
@@ -350,5 +358,305 @@ describe('App shell bug fixes', () => {
     expect(indexCss).toContain('@media print');
     expect(indexCss).toContain('[data-testid="notes-export-root"]');
     expect(indexCss).toContain('overflow: visible !important;');
+  });
+
+  it('WAVE3-HUB: subscribes external lease state + hub updates, toggles SpectatorModeBanner, keeps navigation & DB events unblocked, and cleans up on unmount', async () => {
+    let leaseCallback: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let hubCallback: (() => void) | undefined;
+    const leaseUnsubscribeMock = vi.fn();
+    const hubUnsubscribeMock = vi.fn();
+
+    const buildLease = (overrides: Partial<ExternalAgentLeaseState> = {}): ExternalAgentLeaseState => ({
+      mode: 'idle',
+      leaseId: null,
+      batchId: null,
+      clientId: null,
+      clientDisplayName: null,
+      currentActionSummary: null,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      expiresAt: null,
+      readCountActive: 0,
+      deferredFocusCount: 0,
+      deferredFocusItems: [],
+      dirtySourceIds: [],
+      lastError: null,
+      ...overrides,
+    });
+
+    const getLeaseStateMock = vi.fn(async () =>
+      buildLease({
+        mode: 'active_write_lease',
+        leaseId: 'lease-init',
+        batchId: 'batch-init',
+        clientId: 'codex',
+        currentActionSummary: '批量整理任务进度',
+        deferredFocusCount: 2,
+      }),
+    );
+    const listAuditBatchesMock = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          batchId: 'batch-init',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'open',
+          startedAt: '2026-12-18T08:00:00.000Z',
+          summary: '批量整理任务进度',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }, { seq: 2 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          batchId: 'batch-init',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'open',
+          startedAt: '2026-12-18T08:00:00.000Z',
+          summary: '批量整理任务进度',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }, { seq: 2 }, { seq: 3 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ]);
+    const forceAbortMock = vi.fn(async () => ({
+      ok: true,
+      restored: true,
+      batchId: 'batch-init',
+    }));
+    const approveDeferredMock = vi.fn(async (approve: boolean) => ({
+      ok: true,
+      batchId: 'batch-defer',
+      leaseState: buildLease(
+        approve
+          ? {
+              mode: 'active_write_lease',
+              leaseId: 'lease-defer',
+              batchId: 'batch-defer',
+              clientId: 'claude',
+              currentActionSummary: '已放行写入',
+            }
+          : { mode: 'idle' },
+      ),
+    }));
+
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: getLeaseStateMock,
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+        leaseCallback = cb;
+        return leaseUnsubscribeMock;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn((cb: () => void) => {
+        hubCallback = cb;
+        return hubUnsubscribeMock;
+      }),
+      externalAgentListAuditBatches: listAuditBatchesMock,
+      externalAgentForceAbortLease: forceAbortMock,
+      externalAgentApproveDeferredWrite: approveDeferredMock,
+    };
+
+    const dbListener = vi.fn();
+    window.addEventListener(DB_UPDATED_EVENT, dbListener);
+
+    const { unmount } = render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await waitForSidebarMenuToSettle();
+
+    // 初始拉取租约状态 -> 展示 SpectatorModeBanner 并同步写拦截镜像
+    const banner = await screen.findByTestId('spectator-mode-banner');
+    expect(banner).toHaveAttribute('data-lease-mode', 'active_write_lease');
+    expect(banner).toHaveTextContent('OpenAI Codex');
+    expect(banner).toHaveTextContent('批量整理任务进度');
+    expect(banner).toHaveTextContent('专注暂存 2 条');
+    await waitFor(() => {
+      expect(screen.getByTestId('spectator-banner-mutated-count')).toHaveTextContent('已改 2 条');
+    });
+    expect(isExternalAgentWriteBlocked()).toBe(true);
+
+    // hub-updated 通知会刷新当前批次变更条数，同时 dbSubscribeUpdated 仍能共存分发
+    act(() => {
+      hubCallback?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('spectator-banner-mutated-count')).toHaveTextContent('已改 3 条');
+    });
+    act(() => {
+      dbSubscribedCallback?.({ key: 'tasks', value: [{ id: 't-ext' }] });
+    });
+    expect(dbListener).toHaveBeenCalledTimes(1);
+
+    // 观战模式下侧栏导航仍可正常切换页面（不遮挡、不阻塞）
+    fireEvent.click(screen.getByTestId('sidebar-nav-4'));
+    await screen.findByTestId('statistics-page');
+    expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
+
+    // 点击「一键强制收回并还原」触发 externalAgentForceAbortLease
+    fireEvent.click(screen.getByTestId('spectator-banner-force-abort'));
+    await waitFor(() => {
+      expect(forceAbortMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 推送 deferred_focus_active 状态并点击「放行写入」
+    act(() => {
+      leaseCallback?.(
+        buildLease({
+          mode: 'deferred_focus_active',
+          batchId: 'batch-defer',
+          clientId: 'claude',
+          currentActionSummary: '等待放行专注期间写入',
+        }),
+      );
+    });
+    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute(
+      'data-lease-mode',
+      'deferred_focus_active',
+    );
+    fireEvent.click(screen.getByTestId('spectator-banner-approve'));
+    await waitFor(() => {
+      expect(approveDeferredMock).toHaveBeenCalledWith(true);
+    });
+
+    // 推送 idle 状态后横幅自动隐藏且解除本地写拦截
+    act(() => {
+      leaseCallback?.(buildLease({ mode: 'idle' }));
+    });
+    expect(screen.queryByTestId('spectator-mode-banner')).not.toBeInTheDocument();
+    expect(getExternalAgentLeaseState().mode).toBe('idle');
+    expect(isExternalAgentWriteBlocked()).toBe(false);
+
+    unmount();
+    expect(leaseUnsubscribeMock).toHaveBeenCalledTimes(1);
+    expect(hubUnsubscribeMock).toHaveBeenCalledTimes(1);
+    expect(dbUnsubscribeMock).toHaveBeenCalledTimes(1);
+    window.removeEventListener(DB_UPDATED_EVENT, dbListener);
+  });
+
+  it('WAVE1-POLISH: stacks weekly-reflection banner below SpectatorModeBanner, keeps semantic user button, translates external-agent errors, and avoids stale lease overwrite', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    isWeeklyReflectionDueMock.mockReturnValue(true);
+
+    let resolveInitialLease: ((s: ExternalAgentLeaseState) => void) | undefined;
+    let leaseCallback: ((s: ExternalAgentLeaseState) => void) | undefined;
+
+    const buildLease = (overrides: Partial<ExternalAgentLeaseState> = {}): ExternalAgentLeaseState => ({
+      mode: 'idle',
+      leaseId: null,
+      batchId: null,
+      clientId: null,
+      clientDisplayName: null,
+      currentActionSummary: null,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      expiresAt: null,
+      readCountActive: 0,
+      deferredFocusCount: 0,
+      deferredFocusItems: [],
+      dirtySourceIds: [],
+      lastError: null,
+      ...overrides,
+    });
+
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(
+        () =>
+          new Promise<ExternalAgentLeaseState>((resolve) => {
+            resolveInitialLease = resolve;
+          }),
+      ),
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+        leaseCallback = cb;
+        return () => undefined;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+      externalAgentListAuditBatches: vi.fn(async () => []),
+    };
+
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    // 1. Live push arrives before initial getLeaseState resolves; stale initial response must not clobber live state.
+    act(() => {
+      leaseCallback?.(
+        buildLease({
+          mode: 'active_write_lease',
+          batchId: 'batch-live',
+          clientId: 'codex',
+          currentActionSummary: '最新协同操作',
+        }),
+      );
+    });
+    await act(async () => {
+      resolveInitialLease?.(buildLease({ mode: 'idle' }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'active_write_lease');
+
+    // 2. Weekly reflection banner stacks below SpectatorModeBanner (top: 116px instead of 52px)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    const reflectionBanner = await screen.findByTestId('weekly-reflection-due-banner');
+    expect(reflectionBanner).toHaveStyle({ top: '116px' });
+
+    // 3. Semantic button & accessible float button
+    expect(screen.getByTestId('lm-sidebar-user-entry').tagName).toBe('BUTTON');
+    expect(screen.getByTestId('lm-sidebar-user-entry')).toHaveAttribute('type', 'button');
+    expect(screen.getByTestId('global-ai-float-button')).toHaveAttribute('aria-label', '打开 AI 助手');
+
+    // 4. External-agent IPC errors translate to friendly Chinese
+    const { toAppUserFriendlyError } = await import('./shared/userFacingErrors');
+    expect(toAppUserFriendlyError('External agent bridge is not initialized')).toContain('外部协作桥接服务');
+    expect(toAppUserFriendlyError('External agent auth manager is not initialized')).toContain('外部协作认证服务');
+    expect(toAppUserFriendlyError('Focus deferral tray is not initialized')).toContain('专注暂存托盘');
+  });
+
+  it('CORE-05: caches reflection logicalToday for launch and clears stale banner on next logical day', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // 周一凌晨 01:30，dayStartHour = 4 => 逻辑今天为周日 2026-04-12
+    vi.setSystemTime(new Date(2026, 3, 13, 1, 30, 0));
+    isWeeklyReflectionDueMock.mockReturnValue(true);
+
+    render(<App />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+
+    const banner = await screen.findByTestId('weekly-reflection-due-banner');
+    expect(banner).toBeInTheDocument();
+
+    // 跨过 04:00 换日点到逻辑日 2026-04-13，且不再到期 => 自动清除陈旧横幅
+    vi.setSystemTime(new Date(2026, 3, 13, 4, 5, 0));
+    isWeeklyReflectionDueMock.mockReturnValue(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('weekly-reflection-due-banner')).not.toBeInTheDocument();
+    });
+
+    // 重新模拟命中，点击「去复盘」时即使系统已跨过 04:00 仍复用触发时缓存的逻辑日
+    // 注意 advanceTimersByTimeAsync(30m) 会同步推进系统时间，因此从 03:15 开始，检查命中时为 03:45（逻辑日 2026-04-12）
+    vi.setSystemTime(new Date(2026, 3, 13, 3, 15, 0));
+    isWeeklyReflectionDueMock.mockReturnValue(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+    });
+    const relaunchedBanner = await screen.findByTestId('weekly-reflection-due-banner');
+    vi.setSystemTime(new Date(2026, 3, 13, 4, 10, 0));
+    fireEvent.click(relaunchedBanner.querySelector('button.lm-ds-btn--primary') ?? relaunchedBanner.querySelector('button')!);
+    await screen.findByTestId('ai-assistant-page');
+    expect(latestAIAssistantEntry?.activeDate).toBe('2026-04-12');
   });
 });

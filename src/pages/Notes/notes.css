@@ -239,10 +239,11 @@
   z-index: 20;
   width: min(320px, calc(100vw - 64px));
   padding: 14px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--lm-paper-surface-elevated), transparent 4%);
-  box-shadow: var(--lm-paper-shadow-float);
+  border: 1px solid var(--lm-floating-panel-border);
+  border-radius: var(--lm-floating-panel-radius);
+  background: var(--lm-floating-panel-bg);
+  color: var(--lm-floating-panel-text);
+  box-shadow: var(--lm-floating-panel-shadow);
 }
 
 .notes-workspace-panel-label {
@@ -250,6 +251,10 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--lm-paper-text-secondary);
+}
+
+.notes-workspace-panel .lm-ds-input-wrap {
+  margin-bottom: 12px;
 }
 
 .notes-workspace-panel-path.ant-input {
@@ -857,7 +862,7 @@
   --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
   --notes-inline-code-bg: color-mix(in srgb, var(--lm-paper-bg), var(--lm-ds-grey-10) 18%);
   --notes-inline-code-border: color-mix(in srgb, var(--lm-paper-line), var(--lm-ds-grey-1) 10%);
-  --notes-inline-code-text: color-mix(in srgb, var(--lm-paper-accent), var(--lm-ds-grey-1) 22%);
+  --notes-inline-code-text: var(--lm-paper-accent-strong);
   --notes-blockquote-bg: color-mix(in srgb, var(--lm-paper-accent), var(--notes-editor-panel-bg) 86%);
   --notes-blockquote-border: color-mix(in srgb, var(--lm-paper-accent), var(--lm-ds-grey-1) 16%);
   --notes-blockquote-text: color-mix(in srgb, var(--lm-paper-text), var(--lm-paper-accent) 16%);
@@ -919,12 +924,35 @@
   overflow: visible !important;
   pointer-events: none;
   z-index: 7000 !important;
-  --color-bg-popup: var(--lm-paper-surface-elevated);
-  --color-text-popup: var(--lm-paper-text);
+  --accentBase: var(--lm-paper-accent-soft);
+  --accentBgSubtle: var(--lm-paper-accent-soft);
+  --accentBg: var(--lm-paper-accent-soft);
+  --accentBgHover: var(--lm-paper-accent-soft);
+  --accentBgActive: var(--lm-paper-accent-soft);
+  --accentLine: var(--lm-paper-accent-line);
+  --accentBorder: var(--lm-paper-accent-line);
+  --accentBorderHover: var(--lm-paper-accent);
+  --accentSolid: var(--lm-paper-accent);
+  --accentSolidHover: var(--lm-paper-accent-strong);
+  --accentText: var(--lm-paper-accent-strong);
+  --accentTextContrast: var(--lm-paper-on-accent, var(--lm-paper-text-inverse));
+  --basePageBg: var(--lm-paper-surface);
+  --baseBase: var(--lm-paper-surface);
+  --baseBgSubtle: var(--lm-paper-surface-subtle);
+  --baseBg: var(--lm-paper-surface-subtle);
+  --baseBgHover: var(--lm-paper-surface-hover);
+  --baseBgActive: var(--lm-paper-accent-soft);
+  --baseLine: var(--lm-paper-line);
+  --baseBorder: var(--lm-paper-line);
+  --baseBorderHover: var(--lm-paper-line-strong);
+  --baseSolid: var(--lm-paper-text-tertiary);
+  --baseSolidHover: var(--lm-paper-text-secondary);
+  --baseText: var(--lm-paper-text-secondary);
+  --baseTextContrast: var(--lm-paper-text);
   --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg);
   --notes-editor-tooltip-text: var(--lm-passive-bubble-text);
-  --notes-editor-tooltip-border: transparent;
-  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
+  --notes-editor-tooltip-border: var(--lm-passive-bubble-border);
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow);
 }
 
 .mdxeditor-popup-container > * {
@@ -932,34 +960,74 @@
 }
 
 .notes-mdxeditor-dark-mode {
-  --color-bg-popup: color-mix(in srgb, var(--lm-paper-bg), var(--lm-ds-grey-10) 14%);
-  --color-text-popup: var(--lm-paper-text);
   --notes-editor-tooltip-bg: var(--lm-passive-bubble-bg);
   --notes-editor-tooltip-text: var(--lm-passive-bubble-text);
-  --notes-editor-tooltip-border: transparent;
-  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow, 0 14px 30px rgba(78, 96, 45, 0.18));
+  --notes-editor-tooltip-border: var(--lm-passive-bubble-border);
+  --notes-editor-tooltip-shadow: var(--lm-passive-bubble-shadow);
 }
 
 .mdxeditor-popup-container [role="dialog"],
 .mdxeditor-popup-container [role="listbox"],
-.mdxeditor-popup-container [class*="content"] {
-  background-color: var(--lm-paper-surface-elevated) !important;
+.mdxeditor-popup-container .mdxeditor-select-content,
+.mdxeditor-popup-container [class*='dialogContent'],
+.mdxeditor-popup-container [class*='largeDialogContent'],
+.mdxeditor-popup-container [class*='popoverContent'],
+.mdxeditor-popup-container [class*='linkDialogPopoverContent'],
+.mdxeditor-popup-container [class*='tableColumnEditorPopoverContent'],
+.mdxeditor-popup-container [class*='selectContent'],
+.mdxeditor-popup-container [class*='DropdownContainer'] {
+  background-color: var(--lm-floating-panel-bg) !important;
+  color: var(--lm-floating-panel-text) !important;
+  border: 1px solid var(--lm-paper-line-strong);
+  border-radius: var(--lm-floating-panel-radius);
+  box-shadow: var(--lm-floating-panel-shadow);
+}
+
+.mdxeditor-popup-container [class*='textInput'],
+.mdxeditor-popup-container [class*='propertyEditorInput'] {
+  background-color: var(--lm-paper-surface) !important;
   color: var(--lm-paper-text) !important;
-  border: 1px solid var(--lm-paper-line);
+  border: 1px solid var(--lm-paper-line-strong) !important;
+}
+
+.mdxeditor-popup-container [class*='primaryButton'] {
+  background-color: var(--lm-paper-accent) !important;
+  color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse)) !important;
+  border: 1px solid var(--lm-paper-accent) !important;
+  cursor: pointer;
+}
+
+.mdxeditor-popup-container [class*='secondaryButton'] {
+  background-color: var(--lm-paper-surface) !important;
+  color: var(--lm-paper-text) !important;
+  border: 1px solid var(--lm-paper-line-strong) !important;
+  cursor: pointer;
+}
+
+.mdxeditor-popup-container [class*='dialogCloseButton'],
+.mdxeditor-popup-container [class*='actionButton'],
+.mdxeditor-popup-container [class*='iconButton'] {
+  color: var(--lm-paper-text-secondary);
+  cursor: pointer;
 }
 
 .notes-mdxeditor .mdxeditor-toolbar [role="tooltip"],
 .mdxeditor-popup-container [role="tooltip"],
-.mdxeditor-popup-container [class*='tooltip'],
+.mdxeditor-popup-container [class*='tooltipContent'],
 .notes-mdxeditor-dark-mode .mdxeditor-popup-container [role="tooltip"],
-.notes-mdxeditor-dark-mode .mdxeditor-popup-container [class*='tooltip'] {
-  background: var(--notes-editor-tooltip-bg) !important;
-  color: var(--notes-editor-tooltip-text) !important;
-  border: none !important;
-  box-shadow: var(--notes-editor-tooltip-shadow);
-  border-radius: 999px !important;
+.notes-mdxeditor-dark-mode .mdxeditor-popup-container [class*='tooltipContent'] {
+  background: var(--lm-passive-bubble-bg) !important;
+  color: var(--lm-passive-bubble-text) !important;
+  border: 1px solid var(--lm-passive-bubble-border) !important;
+  box-shadow: var(--lm-passive-bubble-shadow) !important;
+  border-radius: var(--lm-passive-bubble-radius) !important;
   padding: 6px 10px !important;
   line-height: 1.25;
+}
+
+.mdxeditor-popup-container [role="tooltip"] svg,
+.mdxeditor-popup-container [class*='tooltipContent'] svg {
+  fill: var(--lm-passive-bubble-bg) !important;
 }
 
 .notes-toolbar-tooltip .ant-tooltip-container,
@@ -1740,31 +1808,41 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 
 .notes-mdxeditor div[class*='admonition'] {
   border-radius: 8px;
-  border-left: 4px solid;
+  border-left: 4px solid var(--lm-paper-accent);
   margin: 1em 0;
   padding: 12px 16px;
   background-color: color-mix(in srgb, var(--lm-paper-surface-elevated), transparent 50%);
+  color: var(--lm-paper-text);
 }
 
-.notes-mdxeditor div[class*='admonition-note'] {
-  background-color: color-mix(in srgb, var(--lm-paper-accent), transparent 90%);
+.notes-mdxeditor div[class*='admonitionNote'] {
+  background-color: color-mix(in srgb, var(--lm-paper-text-tertiary), transparent 88%);
+  border-left-color: var(--lm-paper-text-secondary);
+  color: var(--lm-paper-text);
+}
+
+.notes-mdxeditor div[class*='admonitionTip'] {
+  background-color: color-mix(in srgb, var(--lm-paper-accent), transparent 88%);
   border-left-color: var(--lm-paper-accent);
   color: var(--lm-paper-text);
 }
 
-.notes-mdxeditor div[class*='admonition-tip'] {
+.notes-mdxeditor div[class*='admonitionInfo'] {
   background-color: color-mix(in srgb, var(--lm-paper-accent), transparent 90%);
-  border-left-color: var(--lm-paper-accent);
+  border-left-color: var(--lm-paper-accent-strong);
+  color: var(--lm-paper-text);
 }
 
-.notes-mdxeditor div[class*='admonition-warning'] {
-  background-color: color-mix(in srgb, var(--lm-paper-warn), transparent 90%);
+.notes-mdxeditor div[class*='admonitionCaution'] {
+  background-color: color-mix(in srgb, var(--lm-paper-warn), transparent 88%);
   border-left-color: var(--lm-paper-warn);
+  color: var(--lm-paper-text);
 }
 
-.notes-mdxeditor div[class*='admonition-danger'] {
-  background-color: color-mix(in srgb, var(--lm-paper-danger), transparent 90%);
+.notes-mdxeditor div[class*='admonitionDanger'] {
+  background-color: color-mix(in srgb, var(--lm-paper-danger), transparent 88%);
   border-left-color: var(--lm-paper-danger);
+  color: var(--lm-paper-text);
 }
 
 .notes-mdxeditor div[class*='admonition'] strong {
@@ -1852,12 +1930,40 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
     box-shadow: none !important;
   }
 
+  :root,
+  html,
+  body,
+  #page-notes,
   .notes-mdxeditor {
-    --notes-editor-fg: black !important;
-    --notes-editor-bg: white !important;
-    --color-text-main: black !important;
-    /* 打印与 PDF 导出固定为白纸黑字，这里的灰色仅服务静态印刷，不参与屏幕主题联动。 */
-    --color-text-secondary: #666 !important;
+    color-scheme: light !important;
+    --lm-paper-bg: #ffffff !important;
+    --lm-paper-surface: #ffffff !important;
+    --lm-paper-surface-subtle: #f7f7f7 !important;
+    --lm-paper-surface-elevated: #ffffff !important;
+    --lm-paper-text: #111111 !important;
+    --lm-paper-text-secondary: #444444 !important;
+    --lm-paper-text-tertiary: #666666 !important;
+    --lm-paper-line: #d9d9d9 !important;
+    --lm-paper-line-strong: #bdbdbd !important;
+    --n-bg: #ffffff !important;
+    --n-subtle: #f7f7f7 !important;
+    --n-text: #111111 !important;
+    --n-text-2: #444444 !important;
+    --n-text-3: #666666 !important;
+    --n-line: #d9d9d9 !important;
+    --notes-editor-fg: #111111 !important;
+    --notes-editor-bg: #ffffff !important;
+    --notes-editor-panel-bg: #ffffff !important;
+    --notes-blockquote-bg: #f7f7f7 !important;
+    --notes-blockquote-text: #333333 !important;
+    --notes-table-border: #d9d9d9 !important;
+    --notes-table-header-bg: #f3f4f6 !important;
+    --notes-table-cell-bg: #ffffff !important;
+    --notes-table-header-text: #111111 !important;
+    --notes-code-block-bg: #f7f7f7 !important;
+    --notes-code-block-header-bg: #efefef !important;
+    --notes-inline-code-bg: #f3f4f6 !important;
+    --notes-inline-code-text: #111111 !important;
   }
 
   body {
@@ -2388,13 +2494,19 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   outline: none;
 }
 
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper'],
+#page-notes .notes-tree-scroll,
+#page-notes .notes-outline-list,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'],
 .notes-paper-scene .notes-tree,
 .notes-outline-rail__scroll {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--notes-line-strong) 72%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--lm-paper-line-strong) 72%, transparent) transparent;
 }
 
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
+#page-notes .notes-tree-scroll::-webkit-scrollbar,
+#page-notes .notes-outline-list::-webkit-scrollbar,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
 .notes-paper-scene .notes-tree::-webkit-scrollbar,
 .notes-outline-rail__scroll::-webkit-scrollbar {
@@ -2403,6 +2515,15 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   background: transparent;
 }
 
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track,
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track-piece,
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-corner,
+#page-notes .notes-tree-scroll::-webkit-scrollbar-track,
+#page-notes .notes-tree-scroll::-webkit-scrollbar-track-piece,
+#page-notes .notes-tree-scroll::-webkit-scrollbar-corner,
+#page-notes .notes-outline-list::-webkit-scrollbar-track,
+#page-notes .notes-outline-list::-webkit-scrollbar-track-piece,
+#page-notes .notes-outline-list::-webkit-scrollbar-corner,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track-piece,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-corner,
@@ -2416,12 +2537,15 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   border: 0;
 }
 
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
+#page-notes .notes-tree-scroll::-webkit-scrollbar-thumb,
+#page-notes .notes-outline-list::-webkit-scrollbar-thumb,
 .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
 .notes-paper-scene .notes-tree::-webkit-scrollbar-thumb,
 .notes-outline-rail__scroll::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--notes-line-strong) 72%, transparent);
+  background: color-mix(in srgb, var(--lm-paper-line-strong) 72%, transparent);
   background-clip: content-box;
 }
 
@@ -2605,50 +2729,54 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 }
 
 /* 深色暖炭：顶栏、侧栏、大纲、代码块、引用块与滚动条 */
-html[data-color-mode='dark'] .notes-paper-scene .notes-topbar {
+html[data-color-mode='dark'] #page-notes .notes-topbar {
   background: var(--lm-paper-bg);
   border-bottom-color: var(--lm-paper-line);
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-sidebar,
+html[data-color-mode='dark'] #page-notes .notes-left-rail,
+html[data-color-mode='dark'] #page-notes .notes-right-rail,
 html[data-color-mode='dark'] .notes-outline-rail {
   background: color-mix(in srgb, var(--lm-paper-surface-subtle) 78%, var(--lm-paper-bg));
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-sidebar-header,
-html[data-color-mode='dark'] .notes-paper-scene .notes-titlebar,
-html[data-color-mode='dark'] .notes-paper-scene .notes-statusbar {
-  background: transparent;
+html[data-color-mode='dark'] #page-notes .notes-statusbar {
+  background: var(--lm-paper-surface);
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .notes-editor-content-body blockquote {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor {
+  --notes-inline-code-text: var(--lm-paper-accent-strong);
+}
+
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor .notes-editor-content-body blockquote {
   border-inline-start-color: color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-line-strong));
   background: color-mix(in srgb, var(--lm-paper-accent) 16%, var(--lm-paper-surface));
   color: var(--lm-paper-text);
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-content-editable pre {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor .mdxeditor-content-editable pre {
   border-color: var(--lm-paper-line-strong);
   background: color-mix(in srgb, var(--lm-paper-bg) 76%, var(--lm-paper-surface));
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-content-editable :not(pre) > code {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor .mdxeditor-content-editable :not(pre) > code,
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor .mdxeditor-content-editable [class*='_code_'] {
   border-color: var(--lm-paper-line-strong);
   background: color-mix(in srgb, var(--lm-paper-surface-subtle) 82%, var(--lm-paper-bg));
-  color: color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-text));
+  color: var(--notes-inline-code-text);
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-toolbar,
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor [class*='toolbarRoot'] {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor .mdxeditor-toolbar,
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='toolbarRoot'] {
   background: var(--lm-paper-surface);
   border-bottom-color: var(--lm-paper-line);
 }
 
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'] {
-  background: var(--notes-surface);
+#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper'] {
+  background: var(--n-bg, var(--lm-paper-surface));
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'] {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper'] {
   background: var(--lm-paper-surface);
 }
 
@@ -2661,16 +2789,41 @@ html[data-color-mode='dark'] .transient-scrollbars.is-scrolling::-webkit-scrollb
   background: var(--lm-scrollbar-thumb);
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-tree::-webkit-scrollbar,
-html[data-color-mode='dark'] .notes-paper-scene .notes-outline-rail__scroll::-webkit-scrollbar {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
+html[data-color-mode='dark'] #page-notes .notes-tree-scroll::-webkit-scrollbar,
+html[data-color-mode='dark'] #page-notes .notes-outline-list::-webkit-scrollbar,
+html[data-color-mode='dark'] .notes-outline-rail__scroll::-webkit-scrollbar {
   width: 8px;
   background: transparent;
 }
 
-html[data-color-mode='dark'] .notes-paper-scene .notes-tree::-webkit-scrollbar-thumb,
-html[data-color-mode='dark'] .notes-paper-scene .notes-outline-rail__scroll::-webkit-scrollbar-thumb {
+html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
+html[data-color-mode='dark'] #page-notes .notes-tree-scroll::-webkit-scrollbar-thumb,
+html[data-color-mode='dark'] #page-notes .notes-outline-list::-webkit-scrollbar-thumb,
+html[data-color-mode='dark'] .notes-outline-rail__scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
   background: rgba(244, 240, 234, 0.24);
+  background-clip: content-box;
   border-radius: 999px;
+}
+
+.notes-more-dropdown .ant-dropdown-menu {
+  max-height: min(440px, calc(100vh - 96px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notes-statusbar-width-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
+}
+
+.notes-statusbar-width-hint {
+  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
 }
 
 @media (max-width: 1280px) {

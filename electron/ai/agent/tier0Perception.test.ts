@@ -46,20 +46,31 @@ describe('tier0Perception', () => {
   });
 
   describe('getCircadianWindow', () => {
-    it('maps every circadian boundary accurately from ISO timestamps', () => {
-      expect(getCircadianWindow('2026-12-11T05:00:00+08:00')).toBe('early_morning');
-      expect(getCircadianWindow('2026-12-11T07:59:59Z')).toBe('early_morning');
-      expect(getCircadianWindow('2026-12-11T08:00:00+08:00')).toBe('morning');
-      expect(getCircadianWindow('2026-12-11T11:30:00Z')).toBe('morning');
-      expect(getCircadianWindow('2026-12-11T12:00:00+08:00')).toBe('midday');
+    it('maps every circadian boundary accurately from ISO timestamps (timezone-aware converts to local hour)', () => {
+      const localHourWindow = (iso: string) => {
+        const h = new Date(Date.parse(iso)).getHours();
+        if (h >= 5 && h <= 7) return 'early_morning';
+        if (h >= 8 && h <= 11) return 'morning';
+        if (h >= 12 && h <= 13) return 'midday';
+        if (h >= 14 && h <= 17) return 'afternoon';
+        if (h >= 18 && h <= 22) return 'evening';
+        return 'late_night';
+      };
+
+      expect(getCircadianWindow('2026-12-11T05:00:00+08:00')).toBe(localHourWindow('2026-12-11T05:00:00+08:00'));
+      expect(getCircadianWindow('2026-12-11T07:59:59Z')).toBe(localHourWindow('2026-12-11T07:59:59Z'));
+      expect(getCircadianWindow('2026-12-11T08:00:00+08:00')).toBe(localHourWindow('2026-12-11T08:00:00+08:00'));
+      expect(getCircadianWindow('2026-12-11T11:30:00Z')).toBe(localHourWindow('2026-12-11T11:30:00Z'));
+      expect(getCircadianWindow('2026-12-11T12:00:00+08:00')).toBe(localHourWindow('2026-12-11T12:00:00+08:00'));
+      // 无时区后缀保持按字面本地小时解析
       expect(getCircadianWindow('2026-12-11T13:59:00')).toBe('midday');
-      expect(getCircadianWindow('2026-12-11T14:00:00+08:00')).toBe('afternoon');
-      expect(getCircadianWindow('2026-12-11T17:45:00Z')).toBe('afternoon');
-      expect(getCircadianWindow('2026-12-11T18:00:00+08:00')).toBe('evening');
-      expect(getCircadianWindow('2026-12-11T22:59:59Z')).toBe('evening');
-      expect(getCircadianWindow('2026-12-11T23:00:00+08:00')).toBe('late_night');
-      expect(getCircadianWindow('2026-12-11T00:15:00Z')).toBe('late_night');
-      expect(getCircadianWindow('2026-12-11T04:59:00+08:00')).toBe('late_night');
+      expect(getCircadianWindow('2026-12-11T14:00:00+08:00')).toBe(localHourWindow('2026-12-11T14:00:00+08:00'));
+      expect(getCircadianWindow('2026-12-11T17:45:00Z')).toBe(localHourWindow('2026-12-11T17:45:00Z'));
+      expect(getCircadianWindow('2026-12-11T18:00:00+08:00')).toBe(localHourWindow('2026-12-11T18:00:00+08:00'));
+      expect(getCircadianWindow('2026-12-11T22:59:59Z')).toBe(localHourWindow('2026-12-11T22:59:59Z'));
+      expect(getCircadianWindow('2026-12-11T23:00:00+08:00')).toBe(localHourWindow('2026-12-11T23:00:00+08:00'));
+      expect(getCircadianWindow('2026-12-11T00:15:00Z')).toBe(localHourWindow('2026-12-11T00:15:00Z'));
+      expect(getCircadianWindow('2026-12-11T04:59:00+08:00')).toBe(localHourWindow('2026-12-11T04:59:00+08:00'));
     });
 
     it('falls back to local clock when nowIso is omitted', () => {
@@ -228,6 +239,9 @@ describe('tier0Perception', () => {
 
       expect(tail).toContain('[动态运行上下文]');
       expect(tail).toContain('2026-12-11T09:15:00+08:00');
+      expect(tail).toContain('- 本地时间:');
+      expect(tail).toContain('- 逻辑今日:');
+      expect(tail).toContain('- 本周区间:');
       expect(tail).toContain('morning');
       expect(tail).toContain('stressed');
       expect(tail).toContain('/tasks');

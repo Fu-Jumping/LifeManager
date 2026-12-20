@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CourseDetailModal from './CourseDetailModal';
 import { updateDB } from '../../../services/db';
@@ -50,47 +51,49 @@ describe('CourseDetailModal command wiring', () => {
 
   it('updates a course task status through task command', async () => {
     render(
-      <CourseDetailModal
-        visible
-        onCancel={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          color: '#1677ff',
-          schedule: [],
-          semesterId: 'semester-1',
-          createdAt: '2026-03-01T00:00:00.000Z',
-        }}
-        schedule={{
-          id: 'schedule-1',
-          dayOfWeek: 1,
-          startTime: '09:00',
-          endTime: '10:00',
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: 20,
-        }}
-        date="2026-03-16"
-        exceptions={[]}
-        tasks={[
-          {
-            id: 'course-task-1',
-            title: 'Preview notes',
-            status: 'todo',
-            isDailyPlan: false,
-            timeSpent: 0,
-            startDate: '2026-03-16',
-            planDate: '2026-03-16',
-            startTime: '09:15',
-            endTime: '09:45',
-            createdAt: '2026-03-15T00:00:00.000Z',
-            updatedAt: '2026-03-15T00:00:00.000Z',
-          },
-        ]}
-        onEditCourse={() => undefined}
-        onAddTask={() => undefined}
-        onRefresh={() => undefined}
-      />,
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[
+            {
+              id: 'course-task-1',
+              title: 'Preview notes',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              startDate: '2026-03-16',
+              planDate: '2026-03-16',
+              startTime: '09:15',
+              endTime: '09:45',
+              createdAt: '2026-03-15T00:00:00.000Z',
+              updatedAt: '2026-03-15T00:00:00.000Z',
+            },
+          ]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
     );
 
     fireEvent.click(await screen.findByTestId('course-detail-task-toggle-course-task-1'));
@@ -102,34 +105,36 @@ describe('CourseDetailModal command wiring', () => {
 
   it('saves a course note through calendar command instead of direct db write', async () => {
     render(
-      <CourseDetailModal
-        visible
-        onCancel={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          color: '#1677ff',
-          schedule: [],
-          semesterId: 'semester-1',
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-        }}
-        schedule={{
-          id: 'schedule-1',
-          dayOfWeek: 1,
-          startTime: '09:00',
-          endTime: '10:00',
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: 20,
-        }}
-        date="2026-03-16"
-        exceptions={[]}
-        tasks={[]}
-        onEditCourse={() => undefined}
-        onAddTask={() => undefined}
-        onRefresh={() => undefined}
-      />,
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
     );
 
     await waitFor(() => {
@@ -161,45 +166,47 @@ describe('CourseDetailModal command wiring', () => {
 
   it('soft deletes an existing course note through calendar command', async () => {
     render(
-      <CourseDetailModal
-        visible
-        onCancel={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          color: '#1677ff',
-          schedule: [],
-          semesterId: 'semester-1',
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-        }}
-        schedule={{
-          id: 'schedule-1',
-          dayOfWeek: 1,
-          startTime: '09:00',
-          endTime: '10:00',
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: 20,
-        }}
-        date="2026-03-16"
-        exceptions={[
-          {
-            id: 'exception-1',
-            courseId: 'course-1',
-            originalDate: '2026-03-16',
-            type: 'note',
-            note: 'Old note',
-            createdAt: '2026-03-16T07:00:00.000Z',
-            updatedAt: '2026-03-16T07:00:00.000Z',
-            deletedAt: null,
-          },
-        ]}
-        tasks={[]}
-        onEditCourse={() => undefined}
-        onAddTask={() => undefined}
-        onRefresh={() => undefined}
-      />,
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[
+            {
+              id: 'exception-1',
+              courseId: 'course-1',
+              originalDate: '2026-03-16',
+              type: 'note',
+              note: 'Old note',
+              createdAt: '2026-03-16T07:00:00.000Z',
+              updatedAt: '2026-03-16T07:00:00.000Z',
+              deletedAt: null,
+            },
+          ]}
+          tasks={[]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
     );
 
     await waitFor(() => {
@@ -224,34 +231,36 @@ describe('CourseDetailModal command wiring', () => {
 
   it('uses theme-aware note styles and wraps course meta rows responsively', async () => {
     render(
-      <CourseDetailModal
-        visible
-        onCancel={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          color: '#1677ff',
-          schedule: [],
-          semesterId: 'semester-1',
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-        }}
-        schedule={{
-          id: 'schedule-1',
-          dayOfWeek: 1,
-          startTime: '09:00',
-          endTime: '10:00',
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: 20,
-        }}
-        date="2026-03-16"
-        exceptions={[]}
-        tasks={[]}
-        onEditCourse={() => undefined}
-        onAddTask={() => undefined}
-        onRefresh={() => undefined}
-      />,
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
     );
 
     const timeText = await screen.findByText('09:00 - 10:00');
@@ -270,65 +279,251 @@ describe('CourseDetailModal command wiring', () => {
 
   it('CAL-09: excludes soft-deleted tasks from course detail associated tasks', async () => {
     render(
-      <CourseDetailModal
-        visible
-        onCancel={() => undefined}
-        course={{
-          id: 'course-1',
-          name: 'Linear Algebra',
-          color: '#1677ff',
-          schedule: [],
-          semesterId: 'semester-1',
-          createdAt: '2026-03-01T00:00:00.000Z',
-          updatedAt: '2026-03-01T00:00:00.000Z',
-        }}
-        schedule={{
-          id: 'schedule-1',
-          dayOfWeek: 1,
-          startTime: '09:00',
-          endTime: '10:00',
-          weekType: 'all',
-          startWeek: 1,
-          endWeek: 20,
-        }}
-        date="2026-03-16"
-        exceptions={[]}
-        tasks={[
-          {
-            id: 'deleted-course-task',
-            title: 'Deleted preview task',
-            status: 'todo',
-            isDailyPlan: false,
-            timeSpent: 0,
-            startDate: '2026-03-16',
-            planDate: '2026-03-16',
-            startTime: '09:15',
-            endTime: '09:45',
-            createdAt: '2026-03-15T00:00:00.000Z',
-            updatedAt: '2026-03-15T00:00:00.000Z',
-            deletedAt: '2026-03-16T08:00:00.000Z',
-          },
-          {
-            id: 'active-course-task',
-            title: 'Active preview task',
-            status: 'todo',
-            isDailyPlan: false,
-            timeSpent: 0,
-            startDate: '2026-03-16',
-            planDate: '2026-03-16',
-            startTime: '09:15',
-            endTime: '09:45',
-            createdAt: '2026-03-15T00:00:00.000Z',
-            updatedAt: '2026-03-15T00:00:00.000Z',
-          },
-        ]}
-        onEditCourse={() => undefined}
-        onAddTask={() => undefined}
-        onRefresh={() => undefined}
-      />,
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[
+            {
+              id: 'deleted-course-task',
+              title: 'Deleted preview task',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              startDate: '2026-03-16',
+              planDate: '2026-03-16',
+              startTime: '09:15',
+              endTime: '09:45',
+              createdAt: '2026-03-15T00:00:00.000Z',
+              updatedAt: '2026-03-15T00:00:00.000Z',
+              deletedAt: '2026-03-16T08:00:00.000Z',
+            },
+            {
+              id: 'active-course-task',
+              title: 'Active preview task',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              startDate: '2026-03-16',
+              planDate: '2026-03-16',
+              startTime: '09:15',
+              endTime: '09:45',
+              createdAt: '2026-03-15T00:00:00.000Z',
+              updatedAt: '2026-03-15T00:00:00.000Z',
+            },
+          ]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
     );
 
     expect(await screen.findByText('Active preview task')).toBeInTheDocument();
     expect(screen.queryByText('Deleted preview task')).not.toBeInTheDocument();
+  });
+
+  it('applies modify/cancel exceptions, displays course+session notes, linked/recurring tasks, and resets editing state on date change', async () => {
+    const baseProps = {
+      visible: true,
+      onCancel: () => undefined,
+      course: {
+        id: 'course-1',
+        name: 'Linear Algebra',
+        color: '#1677ff',
+        note: '携带课本和计算器',
+        linkedTaskIds: ['linked-allday'],
+        schedule: [],
+        semesterId: 'semester-1',
+        createdAt: '2026-03-01T00:00:00.000Z',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+      },
+      schedule: {
+        id: 'schedule-1',
+        dayOfWeek: 1,
+        startTime: '09:00',
+        endTime: '10:00',
+        location: 'A101',
+        weekType: 'all' as const,
+        startWeek: 1,
+        endWeek: 20,
+      },
+      date: '2026-03-16',
+      exceptions: [
+        {
+          id: 'exc-mod',
+          courseId: 'course-1',
+          originalDate: '2026-03-16',
+          type: 'modify' as const,
+          newStartTime: '14:00',
+          newEndTime: '15:30',
+          newLocation: 'B202',
+          createdAt: '2026-03-15T00:00:00.000Z',
+          updatedAt: '2026-03-15T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-note',
+          courseId: 'course-1',
+          originalDate: '2026-03-16',
+          type: 'note' as const,
+          note: '本节随堂小测',
+          createdAt: '2026-03-15T00:00:00.000Z',
+          updatedAt: '2026-03-15T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      tasks: [
+        {
+          id: 'linked-allday',
+          title: '全天关联作业',
+          status: 'todo' as const,
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single' as const,
+          startDate: '2026-03-16',
+          planDate: '2026-03-16',
+          createdAt: '2026-03-15T00:00:00.000Z',
+          updatedAt: '2026-03-15T00:00:00.000Z',
+        },
+        {
+          id: 'rec-in-slot',
+          title: '循环课堂任务',
+          status: 'todo' as const,
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring' as const,
+          startDate: '2026-03-09',
+          startTime: '14:30',
+          recurringRule: { frequency: 'weekly' as const, interval: 1 },
+          createdAt: '2026-03-09T00:00:00.000Z',
+          updatedAt: '2026-03-09T00:00:00.000Z',
+        },
+      ],
+      onEditCourse: () => undefined,
+      onAddTask: () => undefined,
+      onRefresh: () => undefined,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CourseDetailModal {...baseProps} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('14:00 - 15:30')).toBeInTheDocument();
+    expect(screen.getByText('B202')).toBeInTheDocument();
+    expect(screen.getByText('本周已调课')).toBeInTheDocument();
+    expect(screen.getByText('课程长期备注')).toBeInTheDocument();
+    expect(screen.getByText('携带课本和计算器')).toBeInTheDocument();
+    expect(screen.getByText('本节课堂备注')).toBeInTheDocument();
+    expect(screen.getByText('本节随堂小测')).toBeInTheDocument();
+    expect(screen.getByText('全天关联作业')).toBeInTheDocument();
+    expect(screen.getByText('2026-03-16')).toBeInTheDocument();
+    expect(screen.getByText('循环课堂任务')).toBeInTheDocument();
+    expect(screen.getByText('14:30 起')).toBeInTheDocument();
+
+    // 打开编辑框后切换日期，应自动重置 isEditingNote
+    fireEvent.click(screen.getByTestId('course-detail-note-edit'));
+    expect(screen.getByTestId('course-detail-note-save')).toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <CourseDetailModal {...baseProps} date="2026-03-23" />
+      </AntdApp>,
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId('course-detail-note-save')).not.toBeInTheDocument();
+    });
+  });
+
+  it('CAL-15 & CAL-21: matches overlapping and prior-night overnight tasks and formats times in 12h AM/PM', async () => {
+    render(
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          timeFormat="12h"
+          onCancel={() => undefined}
+          course={{
+            id: 'course-overlap',
+            name: 'Algorithms',
+            color: '#1677ff',
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-overlap',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[
+            {
+              id: 'early-overlap',
+              title: 'Early overlap prep',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              dateMode: 'single',
+              startDate: '2026-03-16',
+              planDate: '2026-03-16',
+              startTime: '08:30',
+              endTime: '09:30',
+              createdAt: '2026-03-15T00:00:00.000Z',
+              updatedAt: '2026-03-15T00:00:00.000Z',
+            },
+            {
+              id: 'non-overlap',
+              title: 'Before class task',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              dateMode: 'single',
+              startDate: '2026-03-16',
+              planDate: '2026-03-16',
+              startTime: '08:00',
+              endTime: '09:00',
+              createdAt: '2026-03-15T00:00:00.000Z',
+              updatedAt: '2026-03-15T00:00:00.000Z',
+            },
+          ]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('09:00 AM - 10:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Early overlap prep')).toBeInTheDocument();
+    expect(screen.getByText('08:30 AM - 09:30 AM')).toBeInTheDocument();
+    expect(screen.queryByText('Before class task')).not.toBeInTheDocument();
   });
 });

@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Select } from 'antd';
-import { PaperModal } from '../../../components/paper';
+import dayjs from 'dayjs';
+import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 import ReflectionLetterView from '../../../components/reflection-letter/ReflectionLetterView';
 import {
   DSButton,
   DSGhostButton,
   DSSwitch,
   DSTag,
+  DSTextarea,
   FigmaIcon,
+  type DSTagColor,
 } from '../../../components/design-system';
 import {
     REFLECTION_SCHEDULE_WEEKDAY_OPTIONS,
@@ -40,6 +43,13 @@ const ACTION_STATUS_LABELS: Record<string, string> = {
     rejected: '本周先不做',
 };
 
+const ACTION_STATUS_COLORS: Record<string, DSTagColor> = {
+    suggested: 'yellow',
+    confirmed: 'green',
+    rewritten: 'blue',
+    rejected: 'grey',
+};
+
 interface WeeklyReflectionLauncherModalProps {
     visible: boolean;
     onClose: () => void;
@@ -56,6 +66,11 @@ interface WeeklyReflectionLauncherModalProps {
 
 const formatLetterStatus = (letter: ReflectionLetter): string =>
     ACTION_STATUS_LABELS[letter.suggestedAction.status] ?? letter.suggestedAction.status;
+
+const formatLocalGeneratedDate = (generatedAt: string): string => {
+    const parsed = dayjs(generatedAt);
+    return parsed.isValid() ? parsed.format('YYYY-MM-DD') : generatedAt.slice(0, 10);
+};
 
 export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherModalProps> = ({
     visible,
@@ -76,6 +91,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const [actionError, setActionError] = useState<string | null>(null);
     const [scheduleEnabled, setScheduleEnabled] = useState(false);
     const [scheduleWeekday, setScheduleWeekday] = useState<ReflectionScheduleWeekday>('sunday');
+    const [scheduleLastPromptedDate, setScheduleLastPromptedDate] = useState<string | null>(null);
     const [scheduleSaving, setScheduleSaving] = useState(false);
     const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number | undefined>(dayStartHour);
 
@@ -95,6 +111,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const refreshLetters = useCallback(async () => {
         try {
             setLetters(await listActiveReflectionLetters());
+        } catch (error) {
+            setActionError(toAppUserFriendlyError(error, '加载历史复盘失败'));
         } finally {
             setLoading(false);
         }
@@ -114,6 +132,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 const schedule = settings.ai.weeklyReflectionSchedule;
                 setScheduleEnabled(schedule?.enabled ?? false);
                 setScheduleWeekday(schedule?.weekday ?? 'sunday');
+                setScheduleLastPromptedDate(schedule?.lastPromptedDate ?? null);
                 if (typeof settings.schedule?.dayStartHour === 'number') {
                     setResolvedDayStartHour(settings.schedule.dayStartHour);
                 }
@@ -190,10 +209,13 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             return;
         }
         setActionBusy(true);
+        setActionError(null);
         try {
             await applyReflectionProposalRejected(selectedLetter.id);
             setActionModalOpen(false);
             await refreshLetters();
+        } catch (error) {
+            setActionError(toAppUserFriendlyError(error, '更新行动状态失败'));
         } finally {
             setActionBusy(false);
         }
@@ -229,6 +251,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     weeklyReflectionSchedule: {
                         enabled: nextEnabled,
                         weekday: nextWeekday,
+                        ...(scheduleLastPromptedDate ? { lastPromptedDate: scheduleLastPromptedDate } : {}),
                     },
                 },
             });
@@ -238,6 +261,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 const settings = await readSettingsSnapshot();
                 setScheduleEnabled(settings.ai.weeklyReflectionSchedule?.enabled ?? false);
                 setScheduleWeekday(settings.ai.weeklyReflectionSchedule?.weekday ?? 'sunday');
+                setScheduleLastPromptedDate(settings.ai.weeklyReflectionSchedule?.lastPromptedDate ?? null);
             } catch {
                 // 忽略二次失败，保留当前界面值。
             }
@@ -289,7 +313,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         <p
                             className="calendar-reflection-launcher__paragraph calendar-reflection-launcher__paragraph--muted"
                         >
-                            这一周已有过一份复盘（{currentWindowLetter.generatedAt.slice(0, 10)} 生成），
+                            这一周已有过一份复盘（{formatLocalGeneratedDate(currentWindowLetter.generatedAt)} 生成），
                             重新发起会替换掉原来的那一份。
                         </p>
                     )}
@@ -309,6 +333,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             value={scheduleWeekday}
                             disabled={!scheduleEnabled || scheduleSaving}
                             style={{ minWidth: 120 }}
+                            aria-label="选择每周复盘提醒星期"
+                            classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
                             options={REFLECTION_SCHEDULE_WEEKDAY_OPTIONS}
                             onChange={(value: ReflectionScheduleWeekday) => handleScheduleChange(scheduleEnabled, value)}
                             data-testid="weekly-reflection-schedule-weekday"
@@ -336,10 +362,10 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                         {letter.weekStart} 至 {letter.weekEnd}
                                     </span>
                                     <span className="calendar-reflection-launcher__hint">
-                                        {letter.generatedAt.slice(0, 10)} 生成
+                                        {formatLocalGeneratedDate(letter.generatedAt)} 生成
                                     </span>
                                     <DSTag
-                                        color="green"
+                                        color={ACTION_STATUS_COLORS[letter.suggestedAction.status] ?? 'grey'}
                                         size="sm"
                                         data-testid={`weekly-reflection-letter-status-${letter.id}`}
                                     >
@@ -427,6 +453,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         </DSButton>
                         <DSButton
                             loading={actionBusy}
+                            disabled={!actionDraftTitle.trim()}
                             onClick={() => void handleConfirmAction()}
                             data-testid="weekly-reflection-launcher-confirm-action"
                         >
@@ -440,11 +467,13 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         确认后会把这条小行动加入待办（计划日期为本周复盘结束后的第二天），只保存行动内容本身，不带复盘感想。
                         你也可以先改成更适合自己的说法；添加后随时都能撤销（任务会移入回收站）。
                     </p>
-                    <textarea
+                    <DSTextarea
                         className="weekly-reflection-action-input"
                         value={actionDraftTitle}
                         onChange={(event) => setActionDraftTitle(event.target.value)}
                         rows={2}
+                        placeholder="输入想要写入待办的行动内容"
+                        aria-label="行动内容"
                         data-testid="weekly-reflection-launcher-action-title-input"
                     />
                     {actionError && (

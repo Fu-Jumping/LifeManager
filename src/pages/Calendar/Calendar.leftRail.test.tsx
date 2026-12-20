@@ -285,4 +285,32 @@ describe('CalendarLeftRail', () => {
     expect(container.querySelector('.cal-layer__count')).toHaveTextContent('0');
     expect(screen.getByTestId('calendar-mini-day-2026-05-18')).not.toHaveClass('is-has-item');
   });
+
+  it('differentiates courses vs work colors, sets aria-current on today, guards backlog quick-button keydown, and cleans dragging class on unmount', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 5, 12));
+    try {
+      const onBacklogClick = vi.fn();
+      const { container, unmount } = renderRail({ onBacklogClick });
+
+      const layerLabels = Array.from(container.querySelectorAll<HTMLElement>('.cal-layer'));
+      expect(layerLabels[0].getAttribute('style')).toContain('#3d6cb9');
+      expect(layerLabels[2].getAttribute('style')).toContain('#c97a2b');
+
+      expect(screen.getByTestId('calendar-mini-day-2026-05-05')).toHaveAttribute('aria-current', 'date');
+      expect(screen.getByTestId('calendar-mini-day-2026-05-06')).not.toHaveAttribute('aria-current');
+
+      const quickBtn = screen.getByRole('button', { name: '快捷排入空档' });
+      fireEvent.keyDown(quickBtn, { key: 'Enter' });
+      expect(onBacklogClick).not.toHaveBeenCalled();
+
+      const card = container.querySelector('.cal-backlog-card')!;
+      fireEvent.dragStart(card, { dataTransfer: { effectAllowed: '', setData: vi.fn() } });
+      expect(document.body).toHaveClass('is-cal-dragging');
+      unmount();
+      expect(document.body).not.toHaveClass('is-cal-dragging');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

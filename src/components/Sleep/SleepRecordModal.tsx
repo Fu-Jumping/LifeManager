@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
+  App,
   Form,
   TimePicker,
-  message,
   Space,
   Typography,
   InputNumber,
@@ -53,11 +54,19 @@ interface SleepFormValues {
   naps?: NapFormValue[];
 }
 
-const resolveDurationMinutes = (start: Dayjs, end: Dayjs): number => {
+const MAX_NAP_DURATION_MINUTES = 8 * 60;
+
+const resolveMainSleepDurationMinutes = (start: Dayjs, end: Dayjs): number => {
   const startMinutes = start.hour() * 60 + start.minute();
   const endMinutes = end.hour() * 60 + end.minute();
   const raw = endMinutes - startMinutes;
   return raw < 0 ? raw + 24 * 60 : raw;
+};
+
+const resolveNapDurationMinutes = (start: Dayjs, end: Dayjs): number => {
+  const startMinutes = start.hour() * 60 + start.minute();
+  const endMinutes = end.hour() * 60 + end.minute();
+  return endMinutes - startMinutes;
 };
 
 const normalizeOptionalNumber = (value: unknown): number | undefined => {
@@ -107,10 +116,29 @@ const buildNapSessions = (values: NapFormValue[] | undefined): SleepNapSession[]
     id: item.id ?? uuidv4(),
     startTime,
     endTime,
-    duration: resolveDurationMinutes(item.startTime, item.endTime),
+    duration: resolveNapDurationMinutes(item.startTime, item.endTime),
     note: item.note?.trim() || undefined,
     source: 'manual',
   }];
+});
+
+const serializeFormSnapshot = (
+  values: Partial<SleepFormValues>,
+  tags: string[],
+): string => JSON.stringify({
+  bedTime: values.bedTime ? values.bedTime.format('HH:mm') : '',
+  wakeTime: values.wakeTime ? values.wakeTime.format('HH:mm') : '',
+  quality: values.quality ?? 3,
+  wakeEnergy: normalizeOptionalNumber(values.wakeEnergy) ?? null,
+  sleepLatencyMinutes: normalizeOptionalNumber(values.sleepLatencyMinutes) ?? null,
+  nightAwakenings: normalizeOptionalNumber(values.nightAwakenings) ?? null,
+  memo: (values.memo ?? '').trim(),
+  tags: [...tags].sort(),
+  naps: (values.naps ?? []).map((nap) => ({
+    startTime: nap?.startTime ? nap.startTime.format('HH:mm') : '',
+    endTime: nap?.endTime ? nap.endTime.format('HH:mm') : '',
+    note: (nap?.note ?? '').trim(),
+  })),
 });
 
 const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
@@ -119,29 +147,47 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   onSuccess,
   currentDate,
 }) => {
+  const { message: appMessage, modal: appModal } = App.useApp();
+  const safeMessage = {
+    success: (content: string) => appMessage?.success?.(content),
+    error: (content: string) => appMessage?.error?.(content),
+  };
+  const safeModalConfirm = appModal?.confirm;
   const [form] = Form.useForm<SleepFormValues>();
   const modalBodyScrollbar = useTransientScrollbar();
   const [loading, setLoading] = useState(false);
   const [duration, setDuration] = useState('0h 0m');
+  const [durationMinutesState, setDurationMinutesState] = useState(0);
+  const [latencyMinutesState, setLatencyMinutesState] = useState<number | undefined>(undefined);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [quality, setQuality] = useState<number>(3);
   const [existingRecord, setExistingRecord] = useState<SleepRecord | null>(null);
   const [isFormReady, setIsFormReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const initialSnapshotRef = useRef<string | null>(null);
+  const qualityOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (!visible) {
       form.resetFields();
       setDuration('0h 0m');
+      setDurationMinutesState(0);
+      setLatencyMinutesState(undefined);
       setSelectedTags([]);
       setQuality(3);
       setExistingRecord(null);
       setIsFormReady(false);
+      setLoadError(null);
+      initialSnapshotRef.current = null;
       return;
     }
 
     let cancelled = false;
     const loadData = async () => {
       setIsFormReady(false);
+      setLoadError(null);
+      initialSnapshotRef.current = null;
       try {
         const db = await getDB();
         if (cancelled) {
@@ -155,11 +201,9 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         if (record) {
           const bedTime = dayjs(record.bedTime, 'HH:mm');
           const wakeTime = dayjs(record.wakeTime, 'HH:mm');
-          setExistingRecord(record);
-          setQuality(record.quality);
-          setSelectedTags(record.tags || []);
-          setDuration(formatDurationLabel(resolveDurationMinutes(bedTime, wakeTime)));
-          form.setFieldsValue({
+          const initialNaps = mapNapsToFormValues(record.naps);
+          const initialTags = record.tags || [];
+          const initialValues: SleepFormValues = {
             bedTime,
             wakeTime,
             quality: record.quality,
@@ -167,19 +211,24 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             sleepLatencyMinutes: record.sleepLatencyMinutes,
             nightAwakenings: record.nightAwakenings,
             memo: record.memo,
-            naps: mapNapsToFormValues(record.naps),
-          });
+            naps: initialNaps,
+          };
+          const resolvedDuration = resolveMainSleepDurationMinutes(bedTime, wakeTime);
+          setExistingRecord(record);
+          setQuality(record.quality);
+          setSelectedTags(initialTags);
+          setDurationMinutesState(resolvedDuration);
+          setLatencyMinutesState(normalizeOptionalNumber(record.sleepLatencyMinutes));
+          setDuration(formatDurationLabel(resolvedDuration));
+          form.setFieldsValue(initialValues);
+          initialSnapshotRef.current = serializeFormSnapshot(initialValues, initialTags);
           setIsFormReady(true);
           return;
         }
 
         const defaultBed = dayjs('23:00', 'HH:mm');
         const defaultWake = dayjs('07:00', 'HH:mm');
-        setExistingRecord(null);
-        setQuality(3);
-        setSelectedTags([]);
-        setDuration(formatDurationLabel(resolveDurationMinutes(defaultBed, defaultWake)));
-        form.setFieldsValue({
+        const defaultValues: SleepFormValues = {
           bedTime: defaultBed,
           wakeTime: defaultWake,
           quality: 3,
@@ -188,10 +237,22 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           nightAwakenings: undefined,
           memo: '',
           naps: [],
-        });
+        };
+        const defaultDuration = resolveMainSleepDurationMinutes(defaultBed, defaultWake);
+        setExistingRecord(null);
+        setQuality(3);
+        setSelectedTags([]);
+        setDurationMinutesState(defaultDuration);
+        setLatencyMinutesState(undefined);
+        setDuration(formatDurationLabel(defaultDuration));
+        form.setFieldsValue(defaultValues);
+        initialSnapshotRef.current = serializeFormSnapshot(defaultValues, []);
         setIsFormReady(true);
       } catch (error) {
-        console.error('Failed to load sleep record', error);
+        if (!cancelled) {
+          console.error('Failed to load sleep record', error);
+          setLoadError('加载睡眠记录失败，请检查后重试');
+        }
       }
     };
 
@@ -199,13 +260,18 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [currentDate, form, visible]);
+  }, [currentDate, form, reloadTick, visible]);
 
   const handleValuesChange = (changed: Partial<SleepFormValues>, all: SleepFormValues) => {
     if (changed.bedTime || changed.wakeTime) {
       if (all.bedTime && all.wakeTime) {
-        setDuration(formatDurationLabel(resolveDurationMinutes(all.bedTime, all.wakeTime)));
+        const nextMinutes = resolveMainSleepDurationMinutes(all.bedTime, all.wakeTime);
+        setDurationMinutesState(nextMinutes);
+        setDuration(formatDurationLabel(nextMinutes));
       }
+    }
+    if ('sleepLatencyMinutes' in changed) {
+      setLatencyMinutesState(normalizeOptionalNumber(all.sleepLatencyMinutes));
     }
     if (changed.quality) {
       setQuality(changed.quality);
@@ -227,13 +293,39 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       const bedTimeText = values.bedTime.format('HH:mm');
       const wakeTimeText = values.wakeTime.format('HH:mm');
       if (bedTimeText === wakeTimeText) {
-        message.error('入睡时间与起床时间不能相同');
+        safeMessage.error('入睡时间与起床时间不能相同');
         return;
       }
 
       const nowIso = new Date().toISOString();
+      const durationMinutes = resolveMainSleepDurationMinutes(values.bedTime, values.wakeTime);
+      const normalizedLatency = normalizeOptionalNumber(values.sleepLatencyMinutes);
+      if (normalizedLatency !== undefined) {
+        if (normalizedLatency < 0) {
+          safeMessage.error('入睡耗时不能为负数');
+          return;
+        }
+        if (normalizedLatency >= durationMinutes) {
+          safeMessage.error('入睡耗时必须小于在床总时长');
+          return;
+        }
+      }
+      for (const nap of values.naps ?? []) {
+        if (!nap?.startTime || !nap?.endTime) {
+          safeMessage.error('请补全午睡的开始和结束时间，或删除空白午睡项');
+          return;
+        }
+        const napDuration = resolveNapDurationMinutes(nap.startTime, nap.endTime);
+        if (napDuration <= 0) {
+          safeMessage.error('午睡结束时间必须晚于开始时间');
+          return;
+        }
+        if (napDuration > MAX_NAP_DURATION_MINUTES) {
+          safeMessage.error('午睡时长不能超过 8 小时，请检查起止时间');
+          return;
+        }
+      }
       const naps = buildNapSessions(values.naps);
-      const durationMinutes = resolveDurationMinutes(values.bedTime, values.wakeTime);
 
       const record: SleepRecord = {
         id: existingRecord?.id || uuidv4(),
@@ -244,7 +336,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         quality: (values.quality ?? quality ?? 3) as SleepRecord['quality'],
         tags: selectedTags,
         memo: values.memo?.trim() || undefined,
-        sleepLatencyMinutes: normalizeOptionalNumber(values.sleepLatencyMinutes),
+        sleepLatencyMinutes: normalizedLatency,
         nightAwakenings: normalizeOptionalNumber(values.nightAwakenings),
         wakeEnergy: normalizeOptionalNumber(values.wakeEnergy) as SleepRecord['wakeEnergy'],
         naps,
@@ -256,14 +348,14 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       };
 
       await saveSleepRecord(record, nowIso);
-      message.success('睡眠记录已保存');
+      safeMessage.success('睡眠记录已保存');
       onSuccess();
     } catch (error) {
       if (typeof error === 'object' && error && 'errorFields' in error) {
         return;
       }
       console.error(error);
-      message.error('保存失败');
+      safeMessage.error('保存失败');
     } finally {
       setLoading(false);
     }
@@ -277,17 +369,72 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     try {
       setLoading(true);
       await softDeleteSleepRecord(existingRecord.id);
-      message.success('睡眠记录已删除');
+      safeMessage.success('睡眠记录已删除');
       onSuccess();
     } catch (error) {
       console.error(error);
-      message.error('删除失败');
+      safeMessage.error('删除失败');
     } finally {
       setLoading(false);
     }
   };
 
-  const canSave = isFormReady;
+  const isDirty = useCallback((): boolean => {
+    if (!isFormReady || Boolean(loadError) || !initialSnapshotRef.current) {
+      return false;
+    }
+    const currentValues = form.getFieldsValue(true) as Partial<SleepFormValues>;
+    return serializeFormSnapshot(currentValues, selectedTags) !== initialSnapshotRef.current;
+  }, [form, isFormReady, loadError, selectedTags]);
+
+  const handleBeforeClose = useCallback((): boolean => {
+    if (loading) {
+      return false;
+    }
+    if (!isDirty()) {
+      return true;
+    }
+    if (typeof safeModalConfirm !== 'function') {
+      return true;
+    }
+    safeModalConfirm({
+      title: '放弃未保存的修改？',
+      content: '当前睡眠记录有未保存的内容，关闭后将不会保留。',
+      okText: '放弃修改',
+      okType: 'danger',
+      cancelText: '继续编辑',
+      onOk: () => onCancel(),
+    });
+    return false;
+  }, [isDirty, loading, onCancel, safeModalConfirm]);
+
+  const handleRequestCancel = useCallback(() => {
+    if (handleBeforeClose()) {
+      onCancel();
+    }
+  }, [handleBeforeClose, onCancel]);
+
+  const handleQualityKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (currentIndex + 1) % QUALITY_OPTIONS.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (currentIndex - 1 + QUALITY_OPTIONS.length) % QUALITY_OPTIONS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = QUALITY_OPTIONS.length - 1;
+    }
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const nextOption = QUALITY_OPTIONS[nextIndex];
+    setQuality(nextOption.value);
+    form.setFieldsValue({ quality: nextOption.value });
+    qualityOptionRefs.current[nextIndex]?.focus();
+  };
+
+  const canSave = isFormReady && !loadError;
   const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
@@ -298,6 +445,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         title={existingRecord ? '编辑睡眠' : '记录睡眠'}
         subtitle={currentDate}
         open={visible}
+        onBeforeClose={handleBeforeClose}
         onClose={onCancel}
         kind="form"
         size="standard"
@@ -319,7 +467,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               删除记录
             </DSButton>
           ) : null,
-          <DSButton key="cancel" mode="outlined" intent="solid" onClick={onCancel} disabled={loading}>
+          <DSButton key="cancel" mode="outlined" intent="solid" onClick={handleRequestCancel} disabled={loading}>
             取消
           </DSButton>,
           <DSButton
@@ -337,12 +485,30 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
           className={`sleep-record-paper-scroll ${modalBodyScrollbar.scrollbarClassName}`}
           onScroll={modalBodyScrollbar.handleScroll}
         >
-          <Form<SleepFormValues>
-            form={form}
-            layout="vertical"
-            className="sleep-record-paper-form"
-            onValuesChange={handleValuesChange}
-          >
+          {loadError ? (
+            <Alert
+              type="error"
+              showIcon
+              data-testid="sleep-record-load-error"
+              title={loadError}
+              action={(
+                <DSButton
+                  size="sm"
+                  mode="outlined"
+                  intent="solid"
+                  onClick={() => setReloadTick((tick) => tick + 1)}
+                >
+                  重试
+                </DSButton>
+              )}
+            />
+          ) : (
+            <Form<SleepFormValues>
+              form={form}
+              layout="vertical"
+              className="sleep-record-paper-form"
+              onValuesChange={handleValuesChange}
+            >
             <Form.Item label="夜间睡眠时间" required className="sleep-record-paper-form__night-time" style={{ marginBottom: 0 }}>
               <Space align="baseline" className="sleep-record-paper-form__time-row">
                 <Form.Item name="bedTime" rules={[{ required: true, message: '请选择入睡时间' }]}>
@@ -380,30 +546,83 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             </Form.Item>
 
             <div className="sleep-record-paper-form__duration">
-              <Text type="secondary">睡眠时长: </Text>
+              <Text type="secondary">在床时长: </Text>
               <Text strong>{duration}</Text>
+              {durationMinutesState > 0 ? (() => {
+                const safeLatency = latencyMinutesState !== undefined && latencyMinutesState > 0
+                  ? latencyMinutesState
+                  : 0;
+                const invalidLatency = safeLatency >= durationMinutesState;
+                return (
+                  <Text
+                    type={invalidLatency ? 'danger' : 'secondary'}
+                    data-testid="sleep-record-net-duration"
+                  >
+                    {invalidLatency
+                      ? '（入睡耗时须小于在床总时长）'
+                      : `（净睡眠 ${formatDurationLabel(Math.max(0, durationMinutesState - safeLatency))}）`}
+                  </Text>
+                );
+              })() : null}
             </div>
 
             <Form.Item label="睡眠质量" name="quality" rules={[{ required: true }]} className="sleep-record-paper-form__quality">
-              <div className="sleep-record-paper-form__quality-grid">
-                {QUALITY_OPTIONS.map((option) => (
-                  <div
-                    key={option.value}
-                    className={`sleep-record-paper-form__quality-option${quality === option.value ? ' is-selected' : ''}`}
-                    onClick={() => {
-                      setQuality(option.value);
-                      form.setFieldsValue({ quality: option.value });
-                    }}
-                  >
-                    <GeneratedIcon name={option.iconName} size={24} label={option.label} decorative />
-                    <div style={{ fontSize: 12 }}>{option.label}</div>
-                  </div>
-                ))}
+              <div
+                className="sleep-record-paper-form__quality-grid"
+                role="radiogroup"
+                aria-label="睡眠质量"
+              >
+                {QUALITY_OPTIONS.map((option, index) => {
+                  const selected = quality === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      ref={(el) => {
+                        qualityOptionRefs.current[index] = el;
+                      }}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      tabIndex={selected ? 0 : -1}
+                      className={`sleep-record-paper-form__quality-option${selected ? ' is-selected' : ''}`}
+                      onClick={() => {
+                        setQuality(option.value);
+                        form.setFieldsValue({ quality: option.value });
+                      }}
+                      onKeyDown={(event) => handleQualityKeyDown(event, index)}
+                    >
+                      <GeneratedIcon name={option.iconName} size={24} label={option.label} decorative />
+                      <span className="sleep-record-paper-form__quality-label">{option.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </Form.Item>
 
             <div className="sleep-record-paper-form__metric-grid">
-              <Form.Item label="入睡耗时(分钟)" name="sleepLatencyMinutes">
+              <Form.Item
+                label="入睡耗时(分钟)"
+                name="sleepLatencyMinutes"
+                dependencies={['bedTime', 'wakeTime']}
+                rules={[
+                  {
+                    validator: async (_, value: unknown) => {
+                      const numeric = normalizeOptionalNumber(value);
+                      if (numeric === undefined) return;
+                      if (numeric < 0) {
+                        throw new Error('入睡耗时不能为负数');
+                      }
+                      const bed = form.getFieldValue('bedTime') as Dayjs | undefined;
+                      const wake = form.getFieldValue('wakeTime') as Dayjs | undefined;
+                      if (!bed || !wake) return;
+                      const inBedMinutes = resolveMainSleepDurationMinutes(bed, wake);
+                      if (inBedMinutes > 0 && numeric >= inBedMinutes) {
+                        throw new Error('入睡耗时必须小于在床总时长');
+                      }
+                    },
+                  },
+                ]}
+              >
                 <InputNumber min={0} max={360} precision={0} style={{ width: '100%' }} placeholder="选填" />
               </Form.Item>
               <Form.Item label="夜醒次数" name="nightAwakenings">
@@ -477,6 +696,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         <Form.Item
                           name={[field.name, 'startTime']}
                           label={index === 0 ? '开始' : undefined}
+                          rules={[{ required: true, message: '请选择开始时间' }]}
                           style={{ marginBottom: 0 }}
                         >
                           <TimePicker
@@ -489,6 +709,23 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         <Form.Item
                           name={[field.name, 'endTime']}
                           label={index === 0 ? '结束' : undefined}
+                          dependencies={[['naps', field.name, 'startTime']]}
+                          rules={[
+                            { required: true, message: '请选择结束时间' },
+                            {
+                              validator: async (_, value: Dayjs | undefined) => {
+                                const start = form.getFieldValue(['naps', field.name, 'startTime']) as Dayjs | undefined;
+                                if (!start || !value) return;
+                                const napDuration = resolveNapDurationMinutes(start, value);
+                                if (napDuration <= 0) {
+                                  throw new Error('午睡结束时间必须晚于开始时间');
+                                }
+                                if (napDuration > MAX_NAP_DURATION_MINUTES) {
+                                  throw new Error('午睡时长不能超过 8 小时，请检查起止时间');
+                                }
+                              },
+                            },
+                          ]}
                           style={{ marginBottom: 0 }}
                         >
                           <TimePicker
@@ -508,6 +745,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         <DSButton
                           mode="outlined"
                           intent="danger"
+                          aria-label={`删除第 ${index + 1} 条午睡记录`}
                           onClick={() => {
                             remove(field.name);
                           }}
@@ -516,6 +754,35 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                           删除
                         </DSButton>
                       </div>
+                      <Form.Item
+                        noStyle
+                        shouldUpdate={(prev, curr) => (
+                          prev?.naps?.[field.name]?.startTime !== curr?.naps?.[field.name]?.startTime
+                          || prev?.naps?.[field.name]?.endTime !== curr?.naps?.[field.name]?.endTime
+                        )}
+                      >
+                        {({ getFieldValue }) => {
+                          const start = getFieldValue(['naps', field.name, 'startTime']) as Dayjs | undefined;
+                          const end = getFieldValue(['naps', field.name, 'endTime']) as Dayjs | undefined;
+                          if (!start || !end) return null;
+                          const napMinutes = resolveNapDurationMinutes(start, end);
+                          const isInvalid = napMinutes <= 0 || napMinutes > MAX_NAP_DURATION_MINUTES;
+                          const previewText = napMinutes <= 0
+                            ? '时间无效（结束须晚于开始）'
+                            : napMinutes > MAX_NAP_DURATION_MINUTES
+                              ? `时长 ${formatDurationLabel(napMinutes)}（超过 8 小时上限）`
+                              : `午睡时长 ${formatDurationLabel(napMinutes)}`;
+                          return (
+                            <div
+                              className="sleep-record-paper-form__nap-duration"
+                              data-testid={`sleep-nap-duration-${index}`}
+                              style={{ marginTop: 6, fontSize: 12 }}
+                            >
+                              <Text type={isInvalid ? 'danger' : 'secondary'}>{previewText}</Text>
+                            </div>
+                          );
+                        }}
+                      </Form.Item>
                     </div>
                   ))}
                   <DSButton
@@ -536,6 +803,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               <DSTextarea rows={2} placeholder="例如：梦醒次数多，早起偏困。" maxLength={200} />
             </Form.Item>
           </Form>
+          )}
         </div>
       </PaperModal>
     </>

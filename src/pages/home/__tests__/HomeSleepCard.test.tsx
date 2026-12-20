@@ -61,4 +61,40 @@ describe('HomeSleepCard', () => {
     expect(within(firstCompareCell).getByText('比昨天少睡')).toBeInTheDocument();
     expect(within(firstCompareCell).getByText('30')).toBeInTheDocument();
   });
+
+  it('compares sleep duration against weekAverageMinutes for the week trend icon', () => {
+    const baseRecord = buildSleepView().record!;
+    const { container, rerender } = render(
+      <HomeSleepCard
+        view={buildSleepView({
+          record: { ...baseRecord, duration: 480 },
+          duration: buildHomeDuration(480),
+          weekAverageMinutes: 450,
+          weekAverageDuration: buildHomeDuration(450),
+        })}
+        onOpenHealth={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.lm-home-sleep__week-trend')).not.toBeNull();
+
+    rerender(
+      <HomeSleepCard
+        view={buildSleepView({
+          record: { ...baseRecord, duration: 450 },
+          duration: buildHomeDuration(450),
+          weekAverageMinutes: 450,
+          weekAverageDuration: buildHomeDuration(450),
+        })}
+        onOpenHealth={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.lm-home-sleep__week-trend')).toBeNull();
+  });
+
+  it('D-02: labels the rolling 7-day sleep average as 近 7 天平均', () => {
+    render(<HomeSleepCard view={buildSleepView()} onOpenHealth={vi.fn()} />);
+
+    expect(screen.getByText('近 7 天平均')).toBeInTheDocument();
+    expect(screen.queryByText('本周平均')).not.toBeInTheDocument();
+  });
 });

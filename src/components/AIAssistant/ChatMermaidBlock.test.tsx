@@ -126,27 +126,43 @@ describe('ChatMermaidBlock', () => {
     expect(parseMock).toHaveBeenLastCalledWith('graph TD\nA-->B');
   });
 
-  it('opens an accessible zoom modal and closes via button or Escape key', async () => {
-    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
-
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+  it('opens an accessible zoom modal portaled to body, stops Escape propagation, and prevents duplicate SVG ids', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: '<svg id="mermaid-dup-1" data-testid="mock-mermaid-svg"><defs><marker id="arrow-head" /></defs><path marker-end="url(#arrow-head)" /></svg>',
+      bindFunctions: undefined,
     });
+    const parentEscapeSpy = vi.fn();
+    window.addEventListener('keydown', parentEscapeSpy);
 
-    const zoomButton = screen.getByRole('button', { name: '放大查看图表' });
-    fireEvent.click(zoomButton);
+    try {
+      const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
 
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toBeInTheDocument();
-    expect(dialog.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+      await waitFor(() => {
+        expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+      });
 
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
+      const zoomButton = screen.getByRole('button', { name: '放大查看图表' });
+      fireEvent.click(zoomButton);
 
-    fireEvent.click(zoomButton);
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toBeInTheDocument();
+      expect(dialog.parentElement).toBe(document.body);
+      expect(dialog.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+      expect(document.querySelectorAll('[id="mermaid-dup-1"]')).toHaveLength(1);
+      expect(document.querySelectorAll('[id="arrow-head"]')).toHaveLength(1);
+      expect(dialog.querySelector('[id="aiwb-mermaid-modal-arrow-head"]')).not.toBeNull();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(parentEscapeSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(zoomButton);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      window.removeEventListener('keydown', parentEscapeSpy);
+    }
   });
 
   it('re-initializes mermaid with dark theme variables when data-color-mode is dark', async () => {

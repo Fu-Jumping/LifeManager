@@ -230,4 +230,83 @@ describe('executeAgentUndoToken', () => {
     );
     expect(invalid.ok).toBe(false);
   });
+
+  it('undoes parity collections (taskOccurrences, dietFavorites, progressRecords softDelete, water goal/restore, sleep batch, settings, reflectionLetters) and calls syncJournalMirror', async () => {
+    const h = createHarness();
+    const syncJournalMirror = vi.fn();
+
+    const jRes = await h.execTool('journal.update_meta', {
+      date: '2026-12-11',
+      mood: 'happy',
+      starred: true,
+    });
+    expect(jRes.kind).toBe('ok');
+    if (jRes.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().journals['2026-12-11']?.mood).toBe('happy');
+    const jUndo = await executeAgentUndoToken(
+      { undoToken: jRes.undoToken! },
+      { mutateDB: h.mutateDB, syncJournalMirror },
+    );
+    expect(jUndo.ok).toBe(true);
+    expect(h.getDb().journals['2026-12-11']?.mood).toBe('平静');
+    expect(syncJournalMirror).toHaveBeenCalledWith(
+      '2026-12-11',
+      expect.objectContaining({ date: '2026-12-11' }),
+    );
+
+    const favRes = await h.execTool('dietFavorite.upsert', {
+      name: '黑咖啡',
+      icons: ['☕'],
+      tags: ['drink'],
+    });
+    expect(favRes.kind).toBe('ok');
+    if (favRes.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().dietFavorites).toHaveLength(1);
+    await executeAgentUndoToken({ undoToken: favRes.undoToken! }, { mutateDB: h.mutateDB });
+    expect(h.getDb().dietFavorites).toHaveLength(0);
+
+    const waterGoalRes = await h.execTool('water.set_goal', {
+      date: '2026-12-11',
+      goal: 2600,
+    });
+    expect(waterGoalRes.kind).toBe('ok');
+    if (waterGoalRes.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().waterRecords.find((r) => r.date === '2026-12-11')?.goal).toBe(2600);
+    await executeAgentUndoToken({ undoToken: waterGoalRes.undoToken! }, { mutateDB: h.mutateDB });
+    expect(h.getDb().waterRecords.find((r) => r.date === '2026-12-11')).toBeUndefined();
+
+    // When a water record already exists, setting goal and undoing restores the previous goal
+    await h.execTool('water.setAmount', { date: '2026-12-11', amount: 300 });
+    const waterGoalRes2 = await h.execTool('water.set_goal', {
+      date: '2026-12-11',
+      goal: 2600,
+    });
+    expect(waterGoalRes2.kind).toBe('ok');
+    if (waterGoalRes2.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().waterRecords.find((r) => r.date === '2026-12-11')?.goal).toBe(2600);
+    await executeAgentUndoToken({ undoToken: waterGoalRes2.undoToken! }, { mutateDB: h.mutateDB });
+    expect(h.getDb().waterRecords.find((r) => r.date === '2026-12-11')?.goal).toBe(2000);
+
+    const sleepBatchRes = await h.execTool(
+      'sleep.batch_upsert',
+      {
+        records: [{ date: '2026-12-11', bedTime: '23:30', wakeTime: '07:00', quality: 4 }],
+      },
+      true,
+    );
+    expect(sleepBatchRes.kind).toBe('ok');
+    if (sleepBatchRes.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().sleepRecords).toHaveLength(1);
+    await executeAgentUndoToken({ undoToken: sleepBatchRes.undoToken! }, { mutateDB: h.mutateDB });
+    expect(h.getDb().sleepRecords).toHaveLength(0);
+
+    const settingsRes = await h.execTool('settings.update_public', {
+      patch: { general: { username: '测试员' } },
+    });
+    expect(settingsRes.kind).toBe('ok');
+    if (settingsRes.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().settings?.general.username).toBe('测试员');
+    await executeAgentUndoToken({ undoToken: settingsRes.undoToken! }, { mutateDB: h.mutateDB });
+    expect(h.getDb().settings?.general.username).toBe('用户');
+  });
 });

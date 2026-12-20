@@ -90,6 +90,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
       dayStartHour: settings?.schedule?.dayStartHour,
+      taskOccurrences,
+      startOfWeek: settings?.schedule?.startOfWeek,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
       projectStatusFilter: viewState.projectStatusFilter,
@@ -100,6 +102,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     activeTasks,
     scopeCounts,
     settings?.schedule?.dayStartHour,
+    settings?.schedule?.startOfWeek,
+    taskOccurrences,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.logicalDate,
@@ -145,6 +149,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerTaskTableView
           tasks={filteredTasks}
           settings={settings}
+          logicalDate={viewState.logicalDate}
           selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
@@ -160,6 +165,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerKanbanView
           tasks={filteredTasks}
           groupBy={viewState.kanbanGroupBy}
+          logicalDate={viewState.logicalDate}
           selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
@@ -175,6 +181,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       return (
         <TaskManagerQuadrantView
           tasks={filteredTasks}
+          logicalDate={viewState.logicalDate}
           selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
@@ -191,6 +198,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerCalendarView
           tasks={calendarViewTasks}
           settings={settings}
+          logicalDate={viewState.logicalDate}
           panelDate={viewState.calendarPanelDate ?? viewState.logicalDate}
           panelMode={viewState.calendarPanelMode ?? 'month'}
           onPanelChange={(nextDate, nextMode) => {
@@ -209,6 +217,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           tasks={filteredTasks}
           taskOccurrences={taskOccurrences}
           settings={settings}
+          logicalDate={viewState.logicalDate}
+          dayStartHour={settings?.schedule?.dayStartHour}
           onView={onViewTask}
           onTaskUpdate={onTaskUpdate}
           onDelete={onDeleteTask}
@@ -221,6 +231,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       <TaskManagerTaskTableView
         tasks={filteredTasks}
         settings={settings}
+        logicalDate={viewState.logicalDate}
         onEdit={onEditTask}
         onView={onViewTask}
         onTaskUpdate={onTaskUpdate}
@@ -267,7 +278,15 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               onProjectStatusFilterChange={viewState.setProjectStatusFilter}
               onOpenRecycleBin={onOpenRecycleBin}
               onAddTask={onAddTask}
-              todayProgress={<TaskManagerTodayProgress tasks={activeTasks} logicalDate={viewState.logicalDate} />}
+              todayProgress={(
+                <TaskManagerTodayProgress
+                  tasks={activeTasks}
+                  logicalDate={viewState.logicalDate}
+                  dayStartHour={settings?.schedule?.dayStartHour}
+                  taskOccurrences={taskOccurrences}
+                  startOfWeek={settings?.schedule?.startOfWeek}
+                />
+              )}
             />
           </header>
           <div

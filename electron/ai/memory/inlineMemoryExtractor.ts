@@ -1,3 +1,4 @@
+import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
 import type {
   AgentMemoryRepository,
   MemoryItemWithProvenance,
@@ -933,7 +934,7 @@ export const extractAndPersistInlineMemories = async (
   const invalidatedIdSet = new Set<string>();
   const proposedFieldKeys: string[] = [];
   const sourceId = input.messageId ?? input.sessionId;
-  const sourceDate = nowIso.slice(0, 10);
+  const sourceDate = formatLocalDateFromIso(nowIso) || nowIso.slice(0, 10);
 
   for (const candidate of candidates) {
     const candidateText = [

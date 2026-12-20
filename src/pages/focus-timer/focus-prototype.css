@@ -226,11 +226,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.focus-target-flat-row__copy span {
+.focus-target-flat-row__copy > span {
   display: block;
   margin-block-start: 1px;
   font-size: 10.5px;
   color: var(--lm-paper-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 目标行内操作钮组（决策 F-3：播放 / 详情 / 计次，hover 显现，与原型播放钮同规格） */
@@ -264,7 +267,7 @@
   transform: none;
 }
 .focus-target-flat-row__play:hover,
-.focus-target-flat-row__extra:hover { background: var(--lm-paper-accent-strong); }
+.focus-target-flat-row__extra:hover { background: var(--lm-paper-accent-hover); }
 
 /* 计次读数（计次习惯第 4 列，替代勾选框的信息位） */
 .focus-target-flat-row__count {
@@ -272,6 +275,7 @@
   font-size: 10.5px;
   color: var(--lm-paper-text-tertiary);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .focus-target-flat-row .lm-ds-todocheck { opacity: 0.55; transition: opacity 120ms ease; }
@@ -434,6 +438,13 @@
   background: var(--lm-paper-surface);
 }
 
+.focus-canvas.has-photo-bg {
+  background-color: var(--lm-paper-surface);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
 /* 照片背景：均匀柔和全幅暗色衬底（原型 10084-10096，决策 F-7 按原型加反转） */
 .focus-canvas.has-photo-bg::before {
   content: "";
@@ -479,6 +490,7 @@
   color: var(--lm-paper-text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   white-space: nowrap;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
@@ -570,6 +582,7 @@
   font-weight: 600;
   color: var(--lm-paper-text-tertiary);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 .focus-task-pill__label {
   min-inline-size: 0;
@@ -679,6 +692,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   line-height: 1.5;
   color: var(--lm-paper-text-tertiary);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   text-wrap: pretty;
 }
 .focus-clock-secondary {
@@ -687,6 +701,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   line-height: 1.4;
   color: var(--lm-paper-text-tertiary);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 /* 主控按钮组：桌面小圆角（原型 10254-10328） */
@@ -710,8 +725,14 @@ progress.focus-progress-ring::-moz-progress-bar {
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
 }
 .focus-primary-btn:hover {
-  background: var(--lm-paper-accent-strong);
-  border-color: var(--lm-paper-accent-strong);
+  background: var(--lm-paper-accent-hover);
+  border-color: var(--lm-paper-accent-hover);
+}
+.focus-primary-btn[data-unavailable="true"] {
+  opacity: 0.72;
+}
+.focus-primary-btn[data-unavailable="true"]:hover {
+  opacity: 0.88;
 }
 .focus-primary-btn:active { transform: scale(0.985); }
 .focus-primary-btn .i { inline-size: 16px; block-size: 16px; }
@@ -796,12 +817,20 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-text-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   white-space: nowrap;
-  transition: color 140ms ease;
+  transition: color 140ms ease, background-color 140ms ease;
 }
 .focus-dock__btn:hover { color: var(--lm-paper-text); }
 .focus-dock__btn .i { flex: none; inline-size: 14px; block-size: 14px; color: var(--lm-paper-text-tertiary); }
 .focus-dock__btn:hover .i { color: var(--lm-paper-accent-strong); }
+.focus-dock__btn.is-active {
+  background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-accent-strong);
+}
+.focus-dock__btn.is-active .i {
+  color: var(--lm-paper-accent);
+}
 
 .focus-dock__item--split { gap: 0; }
 .focus-dock__mute {
@@ -887,6 +916,10 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface progress.focus-progress-ring {
   --track-color: rgba(255, 255, 255, 0.2);
 }
+.focus-canvas[data-focus-phase="shortBreak"] progress.focus-progress-ring,
+.focus-canvas[data-focus-phase="longBreak"] progress.focus-progress-ring {
+  --fill-color: var(--lm-paper-warn);
+}
 .focus-canvas.is-dark-surface .focus-digits {
   color: var(--lm-ds-grey-1);
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
@@ -937,6 +970,16 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-dock__btn:hover .i {
   color: var(--lm-ds-grey-1);
+}
+.focus-canvas.is-dark-surface .focus-dock__btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--lm-ds-grey-1);
+}
+.focus-canvas.is-dark-surface .focus-dock__btn.is-active .i {
+  color: var(--lm-ds-grey-1);
+}
+.focus-canvas.is-dark-surface .focus-dock__mute[aria-pressed="true"] {
+  color: color-mix(in srgb, var(--lm-paper-warn) 84%, var(--lm-ds-grey-1));
 }
 
 /* 沉浸模式退出提示（原型 10520-10559） */
@@ -999,74 +1042,6 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-toast.is-visible {
   opacity: 1;
   transform: translate(-50%, 0);
-}
-
-/* 补录弹窗快捷时长行（原型 10594-10600）；弹窗挂在 body portal，字体需显式继承铁律 8 */
-.focus-manual-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-block-start: 2px;
-  font-family: var(--lm-paper-font);
-}
-.focus-manual-presets button {
-  font-family: var(--lm-paper-font);
-}
-
-/* 补录 / 详情弹窗的字段排布（挂在 body portal，需带自身作用域类名）。
-   paper-form-row / paper-form-grid 此前没有任何样式，字段全部逐行堆叠：补录弹窗高到要在弹窗内滚动，
-   底部字段被按钮区裁掉。这里让「日期 · 开始 · 结束」并成一行、其余两两成行，向原型的紧凑小窗靠拢；
-   字段一个不减（真实功能），只是不再独占整行。 */
-.supplementary-focus-paper-form .paper-form-row,
-.focus-record-detail-paper-form .paper-form-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.supplementary-focus-paper-form .paper-form-grid,
-.focus-record-detail-paper-form .paper-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-/* 补录弹窗的快捷时长行紧跟在时长输入框下面占整行（原型行 24702-24712）。 */
-.supplementary-focus-paper-form .focus-manual-presets {
-  margin-block-start: 8px;
-}
-/* 补录 / 详情弹窗按原型紧凑弹窗度量收口：头 14/18、标题 15px、正文 16/18、底 12/18、字段间距 12px、
-   标签 12px/600；控件沿用全站 32px（AntD 下拉框去掉自带的上下 4px 内边距才与输入框等高）。 */
-.paper-modal.focus-log-paper-modal .paper-modal__header {
-  min-height: 0;
-  padding: 14px 18px;
-}
-.paper-modal.focus-log-paper-modal .paper-modal__title {
-  font-size: 15px;
-  font-weight: 600;
-}
-.paper-modal.focus-log-paper-modal .paper-modal__body {
-  padding: 16px 18px;
-}
-.paper-modal.focus-log-paper-modal .paper-modal__footer {
-  min-height: 0;
-  padding: 12px 18px;
-}
-.focus-log-paper-modal .ant-form {
-  gap: 12px;
-}
-.focus-log-paper-modal .ant-form-item {
-  margin-block-end: 0;
-}
-.focus-log-paper-modal .ant-form-item-label {
-  padding: 0 0 5px;
-}
-.focus-log-paper-modal .ant-form-item-label > label {
-  height: auto;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lm-paper-text-secondary);
-}
-.paper-modal.focus-log-paper-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input) {
-  padding-block: 0;
 }
 
 /* ---------- 浮层（材质随当前画布按钮自动联动：浅色微透纸面 / 深色半透明磨砂，原型 10602-10760）
@@ -1248,6 +1223,22 @@ progress.focus-progress-ring::-moz-progress-bar {
   --slider-track-color: rgba(255, 255, 255, 0.22);
   --slider-thumb-color: var(--lm-ds-grey-1);
 }
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievements {
+  border-block-start-color: rgba(255, 255, 255, 0.12);
+}
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievement {
+  color: rgba(255, 255, 255, 0.82);
+}
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievement .i,
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievement span {
+  color: rgba(255, 255, 255, 0.58);
+}
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievement.is-unlocked {
+  color: var(--lm-ds-grey-1);
+}
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-achievement.is-unlocked .i {
+  color: color-mix(in srgb, var(--lm-paper-accent) 65%, var(--lm-ds-grey-1));
+}
 
 .focus-pop__head {
   display: flex;
@@ -1379,7 +1370,13 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-two-col .focus-stepper { inline-size: 100%; }
 
 /* 白噪音浮层（原型 10890-11007） */
-.focus-audio-pop { inline-size: 308px; }
+.focus-audio-panel__imports {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .focus-track-list {
   display: flex;
   flex-direction: column;
@@ -1394,10 +1391,10 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-track-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   inline-size: 100%;
   min-block-size: 32px;
-  padding: 6px 8px;
+  padding: 0 4px 0 0;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -1416,6 +1413,22 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-accent-strong);
   font-weight: 600;
 }
+.focus-track-row__select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 30px;
+  padding: 5px 6px 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
 .focus-track-row .i { flex: none; inline-size: 13px; block-size: 13px; color: var(--lm-paper-text-tertiary); }
 .focus-track-row.is-active .i { color: var(--lm-paper-accent); }
 .focus-track-row__name { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1427,6 +1440,29 @@ progress.focus-progress-ring::-moz-progress-bar {
   border-radius: 4px;
   background: var(--lm-paper-fill);
   color: var(--lm-paper-text-tertiary);
+}
+.focus-track-row__remove {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lm-paper-text-tertiary);
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.focus-track-row:hover .focus-track-row__remove,
+.focus-track-row__remove:focus-visible {
+  opacity: 1;
+}
+.focus-track-row__remove:hover {
+  background: var(--lm-paper-danger-soft);
+  color: var(--lm-paper-danger);
 }
 
 .focus-playmode-row {
@@ -1498,7 +1534,6 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 
 /* 专注背景浮层 + 自动轮播（原型 11009-11112） */
-.focus-bg-pop { inline-size: 312px; }
 .focus-bg-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1544,7 +1579,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-bg-rotate-chips {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 .focus-bg-rotate-chips .focus-chip {
@@ -1581,36 +1616,65 @@ progress.focus-progress-ring::-moz-progress-bar {
   block-size: 10px;
 }
 .focus-bg-rotate-input {
-  inline-size: 38px;
+  inline-size: 44px;
+  block-size: 22px;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--lm-paper-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  text-align: center;
+  outline: none;
+}
+.focus-bg-rotate-input .ant-input-number-input {
   block-size: 22px;
   padding: 0 2px;
-  border: 0;
-  border-radius: 0;
   background: transparent;
   color: var(--lm-paper-text);
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
   text-align: center;
-  outline: none;
   appearance: textfield;
   -moz-appearance: textfield;
 }
-.focus-bg-rotate-input::-webkit-inner-spin-button,
-.focus-bg-rotate-input::-webkit-outer-spin-button {
+.focus-bg-rotate-input .ant-input-number-input::-webkit-inner-spin-button,
+.focus-bg-rotate-input .ant-input-number-input::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 
-/* 时钟显示独立浮层（原型 11114-11124） */
-.focus-display-pop { inline-size: 256px; }
-
+/* 时钟显示行布局（原型 11114-11124） */
 .focus-field-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 3px 4px;
+}
+.focus-display-panel .focus-field__label {
+  flex: none;
+  white-space: nowrap;
+}
+.focus-display-size-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.focus-display-size-ctrl > div:first-child {
+  flex: 1 1 auto;
+  min-inline-size: 96px;
+}
+.focus-display-size-ctrl .ant-slider {
+  margin: 0;
 }
 .focus-chip-row--sm .focus-chip { min-block-size: 24px; padding: 2px 9px; font-size: 11px; }
 
@@ -1627,7 +1691,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   background: var(--lm-paper-bg);
   text-align: center;
 }
-.focus-growth-grid strong { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.focus-growth-grid strong { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 .focus-growth-grid span { font-size: 10.5px; color: var(--lm-paper-text-tertiary); }
 
 /* 成就三档并入成长浮层（决策 F-12：原型只画三格数字，成就进度必须保留） */
@@ -1678,9 +1742,6 @@ progress.focus-progress-ring::-moz-progress-bar {
 @supports (position-area: block-start) {
   #focus-task-pill { anchor-name: --focus-task-anchor; }
   #focus-dock-timer { anchor-name: --focus-dock-timer; }
-  #focus-dock-audio { anchor-name: --focus-dock-audio; }
-  #focus-dock-bg { anchor-name: --focus-dock-bg; }
-  #focus-dock-display { anchor-name: --focus-dock-display; }
   #focus-stat-pill { anchor-name: --focus-stat-anchor; }
   #focus-rail-more-btn { anchor-name: --focus-rail-anchor; }
 
@@ -1691,16 +1752,13 @@ progress.focus-progress-ring::-moz-progress-bar {
     margin-block-start: 8px;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
-  #focus-timer-pop,
-  #focus-audio-pop,
-  #focus-bg-pop,
-  #focus-display-pop {
+  #focus-timer-pop {
+    position-anchor: --focus-dock-timer;
     position-area: block-start;
     justify-self: anchor-center;
     margin-block-end: 10px;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
-  #focus-timer-pop { position-anchor: --focus-dock-timer; }
   #focus-timer-pop.is-ring-anchored {
     position-anchor: --focus-ring-wrap;
     inline-size: 280px;
@@ -1709,9 +1767,6 @@ progress.focus-progress-ring::-moz-progress-bar {
     margin-inline-start: 12px;
     margin-block-end: 0;
   }
-  #focus-audio-pop { position-anchor: --focus-dock-audio; }
-  #focus-bg-pop { position-anchor: --focus-dock-bg; }
-  #focus-display-pop { position-anchor: --focus-dock-display; }
   #focus-growth-pop {
     position-anchor: --focus-stat-anchor;
     position-area: block-end;
@@ -1840,9 +1895,25 @@ progress.focus-progress-ring::-moz-progress-bar {
   backdrop-filter: blur(18px) saturate(1.2);
   color: var(--lm-paper-text);
   box-shadow: 0 12px 32px rgba(34, 30, 24, 0.12), 0 2px 6px rgba(34, 30, 24, 0.05);
+  font-family: var(--lm-paper-font);
   font-size: 12px;
   transform-origin: bottom left;
   will-change: opacity, transform;
+}
+.focus-timer-panel button,
+.focus-timer-panel input,
+.focus-timer-panel textarea,
+.focus-timer-panel select {
+  font-family: var(--lm-paper-font);
+}
+.focus-timer-panel--audio {
+  width: min(320px, calc(100% - 24px));
+}
+.focus-timer-panel--background {
+  width: min(332px, calc(100% - 24px));
+}
+.focus-timer-panel--display {
+  width: min(356px, calc(100% - 24px));
 }
 .focus-timer-panel[data-state='open'] {
   opacity: 1;
@@ -1864,6 +1935,95 @@ progress.focus-progress-ring::-moz-progress-bar {
   border-color: var(--lm-paper-line-strong);
   color: var(--lm-paper-text);
 }
+.focus-timer-panel[data-dark-surface='true'] {
+  background: rgba(18, 22, 24, 0.78);
+  backdrop-filter: blur(20px) saturate(1.25);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-pop__note,
+.focus-timer-panel[data-dark-surface='true'] .focus-pop__desc,
+.focus-timer-panel[data-dark-surface='true'] .focus-field__label,
+.focus-timer-panel[data-dark-surface='true'] .focus-pop__hint,
+.focus-timer-panel[data-dark-surface='true'] .focus-volume-row > span,
+.focus-timer-panel[data-dark-surface='true'] .focus-empty-line {
+  color: rgba(255, 255, 255, 0.64);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-link-btn {
+  color: color-mix(in srgb, var(--lm-paper-accent) 45%, var(--lm-ds-grey-1));
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-link-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-chip,
+.focus-timer-panel[data-dark-surface='true'] .focus-stepper,
+.focus-timer-panel[data-dark-surface='true'] .focus-bg-card,
+.focus-timer-panel[data-dark-surface='true'] .focus-mini-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.86);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-chip:hover:not(:disabled),
+.focus-timer-panel[data-dark-surface='true'] .focus-bg-card:hover,
+.focus-timer-panel[data-dark-surface='true'] .focus-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-chip.is-active {
+  background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-step-btn,
+.focus-timer-panel[data-dark-surface='true'] .focus-volume-mute,
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row__remove {
+  color: rgba(255, 255, 255, 0.78);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-step-btn:hover:not(:disabled),
+.focus-timer-panel[data-dark-surface='true'] .focus-volume-mute:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-bg-rotate-input .ant-input-number-input {
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row {
+  color: rgba(255, 255, 255, 0.84);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row .i {
+  color: rgba(255, 255, 255, 0.56);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row.is-active {
+  background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 68%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row.is-active .i {
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-track-row__tag {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.65);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-background-panel__thumb-name {
+  color: rgba(255, 255, 255, 0.78);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-background-panel__thumb.is-selected {
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-background-panel__thumb.is-selected .focus-background-panel__thumb-name {
+  color: var(--lm-ds-grey-1);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-volume-row .ant-slider .ant-slider-rail {
+  background: rgba(255, 255, 255, 0.22);
+}
 
 /* 背景浮层缩略卡（沿用原面板类名，值走纸面 token） */
 .focus-background-panel__thumb-scroll { overflow-y: auto; }
@@ -1876,7 +2036,6 @@ progress.focus-progress-ring::-moz-progress-bar {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
   padding: 4px;
   border: 1px solid var(--lm-paper-line);
   border-radius: 8px;
@@ -1889,8 +2048,23 @@ progress.focus-progress-ring::-moz-progress-bar {
   border-color: var(--lm-paper-accent);
   box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
+.focus-background-panel__thumb-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
 .focus-background-panel__thumb-frame {
   position: relative;
+  inline-size: 100%;
   aspect-ratio: 4 / 3;
   border-radius: 5px;
   overflow: hidden;
@@ -1903,6 +2077,10 @@ progress.focus-progress-ring::-moz-progress-bar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.focus-background-panel__thumb.is-selected .focus-background-panel__thumb-name {
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+}
 .focus-background-panel__thumb-selected {
   position: absolute;
   inset: 0;
@@ -1913,16 +2091,43 @@ progress.focus-progress-ring::-moz-progress-bar {
   position: absolute;
   top: 4px;
   right: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
   width: 22px;
   height: 22px;
+  padding: 0;
+  border: 1px solid var(--lm-paper-line);
   border-radius: 6px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--lm-paper-text-secondary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.focus-background-panel__thumb:hover .focus-background-panel__thumb-remove,
+.focus-background-panel__thumb:focus-within .focus-background-panel__thumb-remove {
+  opacity: 1;
+}
+.focus-background-panel__thumb-remove:hover {
+  border-color: var(--lm-paper-danger);
+  background: var(--lm-paper-danger-soft);
+  color: var(--lm-paper-danger);
 }
 [data-color-mode='dark'] .focus-background-panel__thumb {
   background: var(--lm-paper-surface);
 }
+[data-color-mode='dark'] .focus-background-panel__thumb-remove,
+.focus-timer-panel[data-dark-surface='true'] .focus-background-panel__thumb-remove {
+  background: rgba(18, 22, 24, 0.78);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.86);
+}
 
 /* 音量滑杆（保留 AntD Slider 草稿-提交合同，外观对齐 paper-slider 细轨） */
 .focus-volume-row .ant-slider {
+  flex: 1 1 auto;
+  min-inline-size: 0;
   margin: 0;
 }
 .focus-volume-row .ant-slider .ant-slider-rail {
@@ -1936,6 +2141,23 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-volume-row .ant-slider .ant-slider-handle::after {
   box-shadow: 0 1px 4px var(--lm-paper-ink-mid);
+}
+
+/* 键盘聚焦指示（普通画布 + 设置面板） */
+.focus-shell button:focus-visible,
+.focus-shell summary:focus-visible,
+.focus-shell [role="button"]:focus-visible,
+.focus-timer-panel button:focus-visible,
+.focus-timer-panel [role="button"]:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+.focus-canvas.is-dark-surface button:focus-visible,
+.focus-canvas.is-dark-surface [role="button"]:focus-visible,
+.focus-timer-panel[data-dark-surface='true'] button:focus-visible,
+.focus-timer-panel[data-dark-surface='true'] [role="button"]:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
+  outline-offset: 2px;
 }
 
 /* AntD 删除确认（Popconfirm）/下拉等悬浮层统一走 paper-floating-panel（paperFloatingPanelClassNames），

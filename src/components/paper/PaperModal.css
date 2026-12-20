@@ -31,6 +31,12 @@
   pointer-events: none;
 }
 
+.paper-modal-root:has(.paper-modal--closing) .ant-modal-mask {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms ease;
+}
+
 .paper-modal.ant-modal {
   max-width: min(84vw, 980px);
   top: auto;
@@ -153,24 +159,13 @@
 
 .paper-modal__shell--height-transition-ready {
   transition:
-    height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1),
-    max-height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1);
+    height 240ms var(--lm-paper-ease),
+    max-height 240ms var(--lm-paper-ease);
 }
 
 .paper-modal-root .paper-modal--closing .paper-modal__shell,
 .paper-modal__shell.paper-modal__shell--closing {
-  transform: translateZ(0) scale(1);
-  transition:
-    height 1100ms cubic-bezier(0.22, 0.66, 0.28, 1),
-    transform 420ms cubic-bezier(0.34, 0, 0.62, 0.2),
-    opacity 420ms ease-in;
-}
-
-.paper-modal-root .paper-modal--close-active .paper-modal__shell,
-.paper-modal__shell.paper-modal__shell--closing.paper-modal__shell--close-active,
-.paper-modal__shell.paper-modal__shell--close-active {
-  transform: translateZ(0) scale(0.982);
-  opacity: 0;
+  transition: height 240ms var(--lm-paper-ease);
 }
 
 .paper-modal__header {
@@ -213,9 +208,11 @@
   min-height: 34px;
 }
 
-.paper-modal__header-action.ant-btn {
+.paper-modal__header-action.ant-btn,
+.paper-modal__header-action.lm-ds-ghost-btn {
   width: 34px;
   height: 34px;
+  padding: 0;
   overflow: hidden;
   color: var(--paper-modal-text);
   border: 1px solid var(--paper-modal-line-strong);
@@ -225,24 +222,30 @@
 }
 
 .paper-modal__header-action.ant-btn:hover,
-.paper-modal__header-action.ant-btn:focus-visible {
+.paper-modal__header-action.ant-btn:focus-visible,
+.paper-modal__header-action.lm-ds-ghost-btn:not(:disabled):hover,
+.paper-modal__header-action.lm-ds-ghost-btn:focus-visible {
   color: var(--paper-modal-accent);
   border-color: var(--paper-modal-accent);
   background: var(--paper-modal-accent-soft);
   box-shadow: none;
 }
 
-.paper-modal__header-action--danger.ant-btn {
+.paper-modal__header-action--danger.ant-btn,
+.paper-modal__header-action--danger.lm-ds-ghost-btn {
   color: var(--paper-modal-danger);
   border-color: var(--paper-modal-danger);
   background: var(--paper-modal-danger-soft);
 }
 
 .paper-modal__header-action--danger.ant-btn:hover,
-.paper-modal__header-action--danger.ant-btn:focus-visible {
-  color: var(--paper-modal-danger);
-  border-color: var(--paper-modal-danger);
-  background: var(--paper-modal-danger-soft);
+.paper-modal__header-action--danger.ant-btn:focus-visible,
+.paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
+.paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
+  color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
+  border-color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
+  background: color-mix(in srgb, var(--paper-modal-danger) 16%, transparent);
+  box-shadow: none;
 }
 
 .paper-modal__danger-divider {
@@ -342,14 +345,21 @@
 .paper-modal__footer .ant-btn-dangerous:focus-visible,
 .paper-modal__footer .task-edit-paper-form__delete.ant-btn:hover,
 .paper-modal__footer .task-edit-paper-form__delete.ant-btn:focus-visible {
-  border-color: var(--paper-modal-danger);
-  color: var(--paper-modal-danger);
-  background: var(--paper-modal-danger-soft);
+  border-color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
+  color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
+  background: color-mix(in srgb, var(--paper-modal-danger) 16%, transparent);
   box-shadow: none;
 }
 
+.paper-modal__footer .task-edit-paper-form__delete,
+.paper-modal__footer .sleep-record-paper-form__delete {
+  margin-right: auto;
+}
+
 .paper-modal__footer .task-edit-paper-form__delete + .ant-btn,
-.paper-modal__footer .sleep-record-paper-form__delete + .ant-btn {
+.paper-modal__footer .task-edit-paper-form__delete + .lm-ds-btn,
+.paper-modal__footer .sleep-record-paper-form__delete + .ant-btn,
+.paper-modal__footer .sleep-record-paper-form__delete + .lm-ds-btn {
   margin-left: auto;
 }
 

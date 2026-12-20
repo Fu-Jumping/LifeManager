@@ -1242,6 +1242,59 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
   background: var(--lm-paper-surface-subtle, #f6f3ee) !important;
 }
 
+.calendar-paper-review-task-btn {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lm-paper-text, #1b1c1a);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.calendar-paper-review-task-btn:hover {
+  color: var(--lm-paper-accent-strong, #2a8851);
+  text-decoration: underline;
+}
+
+.calendar-paper-review-task-btn:focus-visible {
+  outline: 2px solid var(--lm-paper-accent, #2a8851);
+  outline-offset: 2px;
+}
+
+.calendar-paper-review-task-btn.is-completed {
+  color: var(--lm-paper-text-tertiary, #77746e);
+  text-decoration: line-through;
+}
+
+@media (max-width: 820px) {
+  .calendar-paper-review-layout {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .calendar-paper-review-layout__content,
+  .calendar-paper-review-layout__preview {
+    flex: none;
+    width: 100%;
+    overflow-y: visible;
+  }
+
+  .calendar-paper-review-layout__preview {
+    border-left: 0 !important;
+    border-top: 1px solid var(--lm-paper-line, #e8e2da);
+  }
+}
+
 .calendar-paper-review-modal .ant-modal-footer {
   flex-shrink: 0;
   margin-top: 0;
@@ -1295,6 +1348,7 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
 .course-edit-paper-schedule-card {
   position: relative;
   padding: 16px;
+  padding-inline-end: 40px;
   border: 1px solid var(--lm-paper-line, #e8e2da);
   border-radius: 8px;
   background: var(--lm-paper-surface-subtle, #f6f3ee);

@@ -1,0 +1,952 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  EXTERNAL_CLIENT_IDS,
+  type BridgeDiscoveryRecord,
+  type BridgeScope,
+  type ExternalClientId,
+  type McpToolDomainGroup,
+} from '../../src/shared/externalAgentTypes';
+import type {
+  BridgeBatchOperationResult,
+  BridgeExecuteToolResponse,
+} from './bridgeContract';
+import { generateAllClientConfigs, generateClientConfig } from './clientConfigs';
+import { resolveCliEntryPath } from './cliPaths';
+import {
+  ensureBridgeOnline,
+  runMcpStdioProxy,
+  type BridgeConnectionOptions,
+  type McpStdioProxyOptions,
+} from './mcpStdioProxy';
+
+export const CLI_EXIT_CODES = {
+  SUCCESS: 0,
+  RUNTIME_ERROR: 1,
+  INVALID_ARGS: 2,
+  DEFERRED_OR_HUMAN_REQUIRED: 3,
+  FORBIDDEN_OR_SCOPE_DENIED: 4,
+  CONFLICT_OR_LOCKED: 5,
+} as const;
+
+export type CliExitCode = (typeof CLI_EXIT_CODES)[keyof typeof CLI_EXIT_CODES];
+
+export interface LmCliDeps {
+  ensureBridgeOnline?: (options?: BridgeConnectionOptions) => Promise<BridgeDiscoveryRecord>;
+  runStdioProxy?: (options?: McpStdioProxyOptions) => Promise<void>;
+  fetchFn?: typeof fetch;
+  stdout?: (text: string) => void;
+  stderr?: (text: string) => void;
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+}
+
+interface ParsedCliArgs {
+  positionals: string[];
+  flags: Map<string, string | boolean>;
+}
+
+const VALID_SCOPES: ReadonlySet<BridgeScope> = new Set([
+  'read',
+  'write_r1',
+  'write_r2_trusted_snapshot',
+]);
+
+const VALID_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
+  'all',
+  'core',
+  'notes',
+  'wellness',
+  'focus',
+  'memory',
+  'system',
+]);
+
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'dry-run',
+  'help',
+  'h',
+  'all',
+  'daily-plan',
+]);
+
+const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
+  const positionals: string[] = [];
+  const flags = new Map<string, string | boolean>();
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '-h') {
+      flags.set('help', true);
+      continue;
+    }
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+
+    const eqIdx = token.indexOf('=');
+    if (eqIdx > 2) {
+      const key = token.slice(2, eqIdx);
+      const val = token.slice(eqIdx + 1);
+      flags.set(key, val);
+      continue;
+    }
+
+    const key = token.slice(2);
+    if (BOOLEAN_FLAGS.has(key)) {
+      flags.set(key, true);
+      continue;
+    }
+
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      flags.set(key, next);
+      i += 1;
+    } else {
+      flags.set(key, true);
+    }
+  }
+
+  return { positionals, flags };
+};
+
+const getStringFlag = (flags: Map<string, string | boolean>, key: string): string | undefined => {
+  const val = flags.get(key);
+  return typeof val === 'string' ? val : undefined;
+};
+
+const hasBoolFlag = (flags: Map<string, string | boolean>, key: string): boolean =>
+  flags.get(key) === true || flags.get(key) === 'true';
+
+const parseJsonObjectArg = (
+  raw: string | undefined,
+  flagLabel = '--args',
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } => {
+  if (raw === undefined) {
+    return { ok: true, value: {} };
+  }
+  const normalized = raw.replace(/^\uFEFF/, '');
+  try {
+    const parsed = JSON.parse(normalized) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: `${flagLabel} 必须是合法的 JSON 对象` };
+    }
+    return { ok: true, value: parsed as Record<string, unknown> };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${flagLabel} JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+};
+
+const resolveArgsObjectFromFlags = async (
+  flags: Map<string, string | boolean>,
+  baseCwd?: string,
+): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; error: string }> => {
+  const hasInline = flags.has('args');
+  const hasFile = flags.has('args-file');
+  const hasBase64 = flags.has('args-base64');
+  const providedCount = Number(hasInline) + Number(hasFile) + Number(hasBase64);
+  if (providedCount > 1) {
+    return {
+      ok: false,
+      error: '--args、--args-file 与 --args-base64 不能同时传入，请仅保留一种',
+    };
+  }
+  if (hasInline) {
+    return parseJsonObjectArg(getStringFlag(flags, 'args'), '--args');
+  }
+  if (hasFile) {
+    const rawFilePath = getStringFlag(flags, 'args-file')?.trim();
+    if (!rawFilePath) {
+      return { ok: false, error: '--args-file 需要提供合法的 JSON 文件路径' };
+    }
+    const resolvedPath = path.isAbsolute(rawFilePath)
+      ? rawFilePath
+      : path.resolve(baseCwd ?? process.cwd(), rawFilePath);
+    try {
+      const content = await fs.readFile(resolvedPath, 'utf8');
+      return parseJsonObjectArg(content, '--args-file');
+    } catch (error) {
+      return {
+        ok: false,
+        error: `--args-file 读取失败（${resolvedPath}）: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+  if (hasBase64) {
+    const rawB64 = getStringFlag(flags, 'args-base64')?.trim();
+    if (!rawB64) {
+      return { ok: false, error: '--args-base64 需要提供合法的 Base64 字符串' };
+    }
+    try {
+      const decoded = Buffer.from(rawB64, 'base64').toString('utf8');
+      return parseJsonObjectArg(decoded, '--args-base64');
+    } catch (error) {
+      return {
+        ok: false,
+        error: `--args-base64 解码失败: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+  return { ok: true, value: {} };
+};
+
+const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCode => {
+  const normalized = (errorCode ?? '').toUpperCase();
+
+  if (
+    normalized === 'INVALID_ARGS'
+    || normalized === 'NOT_FOUND'
+    || httpStatus === 400
+    || httpStatus === 422
+  ) {
+    return CLI_EXIT_CODES.INVALID_ARGS;
+  }
+  if (
+    normalized === 'NEEDS_APPROVAL'
+    || normalized === 'DEFERRED_FOCUS_ACTIVE'
+    || normalized === 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED'
+    || normalized === 'DEFERRED_OR_HUMAN_REQUIRED'
+    || normalized === 'HUMAN_APPROVAL_REQUIRED'
+  ) {
+    return CLI_EXIT_CODES.DEFERRED_OR_HUMAN_REQUIRED;
+  }
+  if (
+    normalized === 'R3_FORBIDDEN'
+    || normalized === 'TIER_C_FORBIDDEN'
+    || normalized === 'SCOPE_DENIED'
+    || normalized === 'SCOPE_FORBIDDEN'
+    || normalized === 'GROUP_FORBIDDEN'
+    || normalized === 'SCOPE_INSUFFICIENT'
+    || normalized === 'CLIENT_DISABLED'
+    || normalized === 'PERMISSION_DENIED'
+    || normalized === 'TOOL_NOT_ALLOWED'
+    || normalized === 'FORBIDDEN'
+    || normalized === 'UNAUTHORIZED'
+    || httpStatus === 401
+    || httpStatus === 403
+  ) {
+    return CLI_EXIT_CODES.FORBIDDEN_OR_SCOPE_DENIED;
+  }
+  if (
+    normalized === 'DIRTY_RENDERER_STATE'
+    || normalized === 'LEASE_BUSY'
+    || normalized === 'LEASE_CONFLICT'
+    || normalized === 'VERSION_CONFLICT'
+    || normalized === 'SQLITE_BUSY'
+    || normalized === 'SQLITE_LOCKED'
+    || httpStatus === 409
+    || httpStatus === 423
+  ) {
+    return CLI_EXIT_CODES.CONFLICT_OR_LOCKED;
+  }
+
+  return CLI_EXIT_CODES.RUNTIME_ERROR;
+};
+
+const renderHelpText = (): string =>
+  [
+    'LifeManager 外部桌面协同 CLI (lm)',
+    '',
+    '用法:',
+    '  lm status [--json]',
+    '  lm snapshot [--date YYYY-MM-DD] [--json]',
+    '  lm query [--collection tasks] [--date-start YYYY-MM-DD] [--date-end YYYY-MM-DD] [--search 词] [--limit 20] [--json]',
+    '  lm tool <toolName> [--args \'<json>\' | --args-file <path> | --args-base64 <b64>] [--dry-run] [--batch <batchId>] [--group <group>] [--json]',
+    '  lm batch begin [--summary <文本>] [--scope <scope>] [--json]',
+    '  lm batch commit <batchId> [--json]',
+    '  lm batch undo <batchId> [--json]',
+    '  lm --undo <batchId> [--json]',
+    '  lm tasks list [--status todo] [--date YYYY-MM-DD] [--limit 50] [--json]',
+    '  lm tasks create --title <标题> [--plan-date YYYY-MM-DD] [--quadrant q1..someday] [--scene study] [--dry-run] [--json]',
+    '  lm tasks reschedule --ids <id1,id2> --plan-date YYYY-MM-DD [--start-time HH:MM] [--end-time HH:MM] [--dry-run] [--json]',
+    '  lm notes search --query <关键词> [--limit 20] [--json]',
+    '  lm notes read --path <相对路径> [--json]',
+    '  lm notes meta-set --path <相对路径> [--tags a,b] [--starred true|false] [--dry-run] [--json]',
+    '  lm config generate [--client antigravity|codex|claude|workbuddy|zcode | --all] [--transport stdio|http] [--scope read|write_r1|write_r2_trusted_snapshot] [--group all|core|notes|wellness|focus|memory|system] [--json]',
+    '  lm mcp-stdio [--group <group>] [--client <id>] [--scope <scope>]',
+    '',
+    'PowerShell 5.1 传参提示:',
+    '  Windows PowerShell 5.1 会剥离 --args 参数中的双引号，建议改用 --args-file <utf8.json> 或 --args-base64 <base64>，或切换至 pwsh (PowerShell 7+)。',
+    '',
+    '退出码:',
+    '  0  成功',
+    '  2  参数错误 / 非法 JSON',
+    '  3  需人工确认或专注计时延后中',
+    '  4  作用域不足、未授权或触发 R3 永久禁区',
+    '  5  界面有未保存草稿或写租约/版本冲突',
+  ].join('\n');
+
+const callBridgeJson = async <T>(
+  bridge: BridgeDiscoveryRecord,
+  pathname: string,
+  options: {
+    method: 'GET' | 'POST';
+    body?: unknown;
+    fetchFn: typeof fetch;
+    clientId?: string;
+    scope?: BridgeScope;
+  },
+): Promise<{ status: number; data: T }> => {
+  const host = bridge.host || '127.0.0.1';
+  const url = `http://${host}:${bridge.port}${pathname}`;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${bridge.token}`,
+    Accept: 'application/json',
+  };
+  if (options.clientId) {
+    headers['X-LM-Client-Id'] = options.clientId;
+  }
+  if (options.scope) {
+    headers['X-LM-Scope'] = options.scope;
+  }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const response = await options.fetchFn(url, {
+    method: options.method,
+    headers,
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+
+  const text = await response.text();
+  let parsed: unknown = {};
+  if (text.trim()) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { ok: false, errorCode: 'INVALID_RESPONSE', errorMessage: text };
+    }
+  }
+  return { status: response.status, data: parsed as T };
+};
+
+export const runCli = async (
+  argv: readonly string[],
+  deps: LmCliDeps = {},
+): Promise<CliExitCode> => {
+  const stdout = deps.stdout ?? ((text: string) => process.stdout.write(text));
+  const stderr = deps.stderr ?? ((text: string) => process.stderr.write(text));
+  const fetchFn = deps.fetchFn ?? fetch;
+  const ensureOnline = deps.ensureBridgeOnline ?? ensureBridgeOnline;
+  const runStdio = deps.runStdioProxy ?? runMcpStdioProxy;
+  const env = deps.env ?? process.env;
+
+  const { positionals, flags } = parseArgv(argv);
+  const jsonMode = hasBoolFlag(flags, 'json');
+  const dryRun = hasBoolFlag(flags, 'dry-run');
+
+  const emitJson = (payload: unknown): void => {
+    stdout(`${JSON.stringify(payload, null, 2)}\n`);
+  };
+
+  const emitError = (
+    message: string,
+    code: CliExitCode,
+    extra: Record<string, unknown> = {},
+  ): CliExitCode => {
+    if (jsonMode) {
+      emitJson({ ok: false, exitCode: code, errorMessage: message, ...extra });
+    } else {
+      stderr(`${message}\n`);
+    }
+    return code;
+  };
+
+  if (hasBoolFlag(flags, 'help') || (positionals.length === 0 && flags.get('undo') === undefined)) {
+    stdout(`${renderHelpText()}\n`);
+    return CLI_EXIT_CODES.SUCCESS;
+  }
+
+  const rawGroup = getStringFlag(flags, 'group') ?? 'all';
+  if (!VALID_GROUPS.has(rawGroup as McpToolDomainGroup)) {
+    return emitError(`不支持的分组 --group=${rawGroup}`, CLI_EXIT_CODES.INVALID_ARGS, {
+      errorCode: 'INVALID_ARGS',
+    });
+  }
+  const group = rawGroup as McpToolDomainGroup;
+
+  const rawScope = getStringFlag(flags, 'scope') ?? 'write_r2_trusted_snapshot';
+  if (!VALID_SCOPES.has(rawScope as BridgeScope)) {
+    return emitError(`不支持的作用域 --scope=${rawScope}`, CLI_EXIT_CODES.INVALID_ARGS, {
+      errorCode: 'INVALID_ARGS',
+    });
+  }
+  const scope = rawScope as BridgeScope;
+
+  const clientId = getStringFlag(flags, 'client') ?? 'lm-cli';
+  const batchIdFlag = getStringFlag(flags, 'batch') ?? getStringFlag(flags, 'batch-id');
+  const userDataDir = getStringFlag(flags, 'user-data-dir') ?? env.LM_USER_DATA_DIR;
+  const connectionOptions: BridgeConnectionOptions = {
+    ...(userDataDir ? { userDataDir } : {}),
+    env,
+    fetchFn,
+  };
+
+  const primary = positionals[0] ?? '';
+
+  // Shorthand `--undo <batchId>` or `undo <batchId>`
+  const undoFlagVal = flags.get('undo');
+  if (
+    (typeof undoFlagVal === 'string' && undoFlagVal.trim() && positionals.length === 0)
+    || primary === 'undo'
+  ) {
+    const targetBatchId =
+      typeof undoFlagVal === 'string' && undoFlagVal.trim()
+        ? undoFlagVal.trim()
+        : positionals[1]?.trim();
+    if (!targetBatchId) {
+      return emitError('请提供要撤销的批次编号 batchId', CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+    try {
+      const bridge = await ensureOnline(connectionOptions);
+      const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/undo', {
+        method: 'POST',
+        body: { batchId: targetBatchId },
+        fetchFn,
+        clientId,
+        scope,
+      });
+      if (!res.data.ok || res.status >= 400) {
+        return emitError(
+          res.data.errorMessage ?? '整批撤销失败',
+          mapErrorToExitCode(res.data.errorCode, res.status),
+          { errorCode: res.data.errorCode, batchId: targetBatchId },
+        );
+      }
+      if (jsonMode) {
+        emitJson(res.data);
+      } else {
+        stdout(`已整批撤销 ${targetBatchId}\n`);
+      }
+      return CLI_EXIT_CODES.SUCCESS;
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+      );
+    }
+  }
+
+  // `config generate` (pure local, no bridge needed)
+  if (primary === 'config') {
+    const sub = positionals[1];
+    if (sub !== 'generate') {
+      return emitError(`未知 config 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+    const transportRaw = getStringFlag(flags, 'transport') ?? 'stdio';
+    if (transportRaw !== 'stdio' && transportRaw !== 'http') {
+      return emitError(`--transport 仅支持 stdio 或 http`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+    const cliEntryPath =
+      getStringFlag(flags, 'cli-entry')
+      ?? resolveCliEntryPath(import.meta.url);
+    const bridgeUrl = getStringFlag(flags, 'bridge-url');
+    const bearerToken = getStringFlag(flags, 'token');
+
+    if (hasBoolFlag(flags, 'all') || !flags.has('client')) {
+      const allConfigs = generateAllClientConfigs({
+        transport: transportRaw,
+        scopePreset: scope,
+        group,
+        cliEntryPath,
+        bridgeUrl,
+        bearerToken,
+        userDataDir,
+      });
+      if (jsonMode) {
+        emitJson(allConfigs);
+      } else {
+        for (const id of EXTERNAL_CLIENT_IDS) {
+          const item = allConfigs[id];
+          stdout(`=== ${item.displayName} (${item.fileName}) ===\n${item.content}\n\n`);
+        }
+      }
+      return CLI_EXIT_CODES.SUCCESS;
+    }
+
+    const targetClient = getStringFlag(flags, 'client') ?? '';
+    if (!(EXTERNAL_CLIENT_IDS as readonly string[]).includes(targetClient)) {
+      return emitError(
+        `不支持的客户端 --client=${targetClient}，可选：${EXTERNAL_CLIENT_IDS.join(', ')}`,
+        CLI_EXIT_CODES.INVALID_ARGS,
+        { errorCode: 'INVALID_ARGS' },
+      );
+    }
+
+    const snippet = generateClientConfig({
+      clientId: targetClient as ExternalClientId,
+      transport: transportRaw,
+      scopePreset: scope,
+      group,
+      cliEntryPath,
+      bridgeUrl,
+      bearerToken,
+      userDataDir,
+    });
+    if (jsonMode) {
+      emitJson(snippet);
+    } else {
+      stdout(`${snippet.content}\n`);
+    }
+    return CLI_EXIT_CODES.SUCCESS;
+  }
+
+  // `mcp-stdio`
+  if (primary === 'mcp-stdio') {
+    try {
+      await runStdio({
+        ...connectionOptions,
+        group,
+        clientId,
+        scope,
+      });
+      return CLI_EXIT_CODES.SUCCESS;
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+      );
+    }
+  }
+
+  // Bridge-backed commands
+  const executeBridgeTool = async (
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<CliExitCode> => {
+    let bridge: BridgeDiscoveryRecord;
+    try {
+      bridge = await ensureOnline(connectionOptions);
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+      );
+    }
+
+    let res: { status: number; data: BridgeExecuteToolResponse };
+    try {
+      res = await callBridgeJson<BridgeExecuteToolResponse>(bridge, '/v1/tools/call', {
+        method: 'POST',
+        body: {
+          toolName,
+          args,
+          context: {
+            clientId,
+            scope,
+            group,
+            dryRun,
+            ...(batchIdFlag ? { batchId: batchIdFlag } : {}),
+          },
+        },
+        fetchFn,
+        clientId,
+        scope,
+      });
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+        { errorCode: 'NETWORK_ERROR', toolName },
+      );
+    }
+
+    if (!res.data.ok || res.status >= 400) {
+      return emitError(
+        res.data.errorMessage ?? `工具 ${toolName} 执行失败`,
+        mapErrorToExitCode(res.data.errorCode, res.status),
+        {
+          errorCode: res.data.errorCode,
+          riskLevel: res.data.riskLevel,
+          toolName,
+        },
+      );
+    }
+
+    if (jsonMode) {
+      emitJson(res.data);
+    } else if (res.data.dryRunSummary) {
+      stdout(
+        `[dry-run] ${res.data.dryRunSummary.toolName} (${res.data.dryRunSummary.riskLevel}): ${res.data.dryRunSummary.summary}\n`,
+      );
+    } else if (res.data.outcome?.kind === 'ok') {
+      stdout(`${res.data.outcome.summary}\n`);
+    } else {
+      emitJson(res.data);
+    }
+    return CLI_EXIT_CODES.SUCCESS;
+  };
+
+  if (primary === 'status') {
+    try {
+      const bridge = await ensureOnline(connectionOptions);
+      const res = await callBridgeJson<Record<string, unknown>>(bridge, '/v1/status', {
+        method: 'GET',
+        fetchFn,
+        clientId,
+        scope,
+      });
+      if (res.status >= 400) {
+        return emitError(
+          String(res.data.errorMessage ?? '读取桥接状态失败'),
+          mapErrorToExitCode(String(res.data.errorCode ?? ''), res.status),
+        );
+      }
+      if (jsonMode) {
+        emitJson(res.data);
+      } else {
+        stdout(`LifeManager 桥接在线 (${bridge.host}:${bridge.port}, mode=${bridge.mode})\n`);
+      }
+      return CLI_EXIT_CODES.SUCCESS;
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+      );
+    }
+  }
+
+  if (primary === 'snapshot') {
+    const date = getStringFlag(flags, 'date');
+    return executeBridgeTool('context.get_daily_snapshot', date ? { date } : {});
+  }
+
+  if (primary === 'query') {
+    const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
+    if (!parsedArgs.ok) {
+      return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
+    }
+    const collection = getStringFlag(flags, 'collection') ?? (parsedArgs.value.collection as string | undefined) ?? 'tasks';
+    const dateStart = getStringFlag(flags, 'date-start');
+    const dateEnd = getStringFlag(flags, 'date-end');
+    const search = getStringFlag(flags, 'search');
+    const limitRaw = getStringFlag(flags, 'limit');
+    const args: Record<string, unknown> = {
+      ...parsedArgs.value,
+      collection,
+      ...(search ? { search } : {}),
+      ...(dateStart || dateEnd
+        ? {
+            dateRange: {
+              ...(dateStart ? { start: dateStart } : {}),
+              ...(dateEnd ? { end: dateEnd } : {}),
+            },
+          }
+        : {}),
+    };
+    if (limitRaw !== undefined) {
+      const limit = Number(limitRaw);
+      if (!Number.isInteger(limit) || limit <= 0) {
+        return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      args.limit = limit;
+    }
+    return executeBridgeTool('records.query', args);
+  }
+
+  if (primary === 'tool') {
+    const toolName = positionals[1]?.trim();
+    if (!toolName) {
+      return emitError('请指定工具名称: lm tool <toolName>', CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
+    const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
+    if (!parsedArgs.ok) {
+      return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
+    }
+    return executeBridgeTool(toolName, parsedArgs.value);
+  }
+
+  if (primary === 'batch') {
+    const sub = positionals[1];
+    try {
+      const bridge = await ensureOnline(connectionOptions);
+      if (sub === 'begin') {
+        const summary = getStringFlag(flags, 'summary') ?? 'CLI batch';
+        const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/begin', {
+          method: 'POST',
+          body: { clientId, scope, summary },
+          fetchFn,
+          clientId,
+          scope,
+        });
+        if (!res.data.ok || res.status >= 400) {
+          return emitError(
+            res.data.errorMessage ?? '开启写入批次失败',
+            mapErrorToExitCode(res.data.errorCode, res.status),
+            { errorCode: res.data.errorCode },
+          );
+        }
+        if (jsonMode) {
+          emitJson(res.data);
+        } else {
+          stdout(`已开启写入批次 ${res.data.batchId}\n`);
+        }
+        return CLI_EXIT_CODES.SUCCESS;
+      }
+
+      if (sub === 'commit' || sub === 'undo') {
+        const targetBatchId = positionals[2]?.trim() ?? batchIdFlag;
+        if (!targetBatchId) {
+          return emitError(`请提供 batchId: lm batch ${sub} <batchId>`, CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+        const endpoint = sub === 'commit' ? '/v1/batch/commit' : '/v1/batch/undo';
+        const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, endpoint, {
+          method: 'POST',
+          body: { batchId: targetBatchId },
+          fetchFn,
+          clientId,
+          scope,
+        });
+        if (!res.data.ok || res.status >= 400) {
+          return emitError(
+            res.data.errorMessage ?? `批次 ${sub} 失败`,
+            mapErrorToExitCode(res.data.errorCode, res.status),
+            { errorCode: res.data.errorCode, batchId: targetBatchId },
+          );
+        }
+        if (jsonMode) {
+          emitJson(res.data);
+        } else {
+          stdout(`批次 ${targetBatchId} ${sub} 成功\n`);
+        }
+        return CLI_EXIT_CODES.SUCCESS;
+      }
+
+      return emitError(`未知 batch 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    } catch (error) {
+      return emitError(
+        error instanceof Error ? error.message : String(error),
+        CLI_EXIT_CODES.RUNTIME_ERROR,
+      );
+    }
+  }
+
+  if (primary === 'tasks') {
+    const sub = positionals[1];
+    const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
+    if (!parsedArgs.ok) {
+      return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
+    }
+
+    if (sub === 'list') {
+      const status = getStringFlag(flags, 'status');
+      const date = getStringFlag(flags, 'date');
+      const limitRaw = getStringFlag(flags, 'limit');
+      const args: Record<string, unknown> = {
+        collection: 'tasks',
+        ...parsedArgs.value,
+        ...(status ? { status } : {}),
+        ...(date ? { dateRange: { start: date, end: date } } : {}),
+      };
+      if (limitRaw !== undefined) {
+        const limit = Number(limitRaw);
+        if (!Number.isInteger(limit) || limit <= 0) {
+          return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+        args.limit = limit;
+      }
+      return executeBridgeTool('records.query', args);
+    }
+
+    if (sub === 'create') {
+      const title = getStringFlag(flags, 'title') ?? (parsedArgs.value.title as string | undefined);
+      if (!title || !title.trim()) {
+        return emitError('tasks create 必须提供 --title', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      const planDate = getStringFlag(flags, 'plan-date');
+      const quadrant = getStringFlag(flags, 'quadrant');
+      const scene = getStringFlag(flags, 'scene');
+      const estRaw = getStringFlag(flags, 'estimated-time');
+      const args: Record<string, unknown> = {
+        ...parsedArgs.value,
+        title: title.trim(),
+        ...(planDate ? { planDate } : {}),
+        ...(quadrant ? { quadrant } : {}),
+        ...(scene ? { scene } : {}),
+        ...(hasBoolFlag(flags, 'daily-plan') ? { isDailyPlan: true } : {}),
+      };
+      if (estRaw !== undefined) {
+        const est = Number(estRaw);
+        if (!Number.isFinite(est) || est < 0) {
+          return emitError('--estimated-time 必须为非负数字', CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+        args.estimatedTime = est;
+      }
+      return executeBridgeTool('task.create', args);
+    }
+
+    if (sub === 'reschedule') {
+      const idsRaw = getStringFlag(flags, 'ids');
+      const planDate = getStringFlag(flags, 'plan-date');
+      const startTime = getStringFlag(flags, 'start-time');
+      const endTime = getStringFlag(flags, 'end-time');
+      if (Array.isArray(parsedArgs.value.items)) {
+        return executeBridgeTool('tasks.batch_reschedule', parsedArgs.value);
+      }
+      if (!idsRaw || !planDate) {
+        return emitError(
+          'tasks reschedule 需要 --ids <id1,id2> 与 --plan-date <YYYY-MM-DD>（或 --args）',
+          CLI_EXIT_CODES.INVALID_ARGS,
+          { errorCode: 'INVALID_ARGS' },
+        );
+      }
+      const ids = idsRaw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (ids.length === 0) {
+        return emitError('--ids 不能为空', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      const items = ids.map((taskId) => ({
+        taskId,
+        planDate,
+        ...(startTime ? { startTime } : {}),
+        ...(endTime ? { endTime } : {}),
+      }));
+      return executeBridgeTool('tasks.batch_reschedule', { items });
+    }
+
+    return emitError(`未知 tasks 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+      errorCode: 'INVALID_ARGS',
+    });
+  }
+
+  if (primary === 'notes') {
+    const sub = positionals[1];
+    const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
+    if (!parsedArgs.ok) {
+      return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
+    }
+
+    if (sub === 'search') {
+      const query = getStringFlag(flags, 'query') ?? (parsedArgs.value.query as string | undefined);
+      if (!query || !query.trim()) {
+        return emitError('notes search 需要 --query', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      const limitRaw = getStringFlag(flags, 'limit');
+      const args: Record<string, unknown> = {
+        ...parsedArgs.value,
+        query: query.trim(),
+      };
+      if (limitRaw !== undefined) {
+        const limit = Number(limitRaw);
+        if (!Number.isInteger(limit) || limit <= 0) {
+          return emitError('--limit 必须为正整数', CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+        args.limit = limit;
+      }
+      return executeBridgeTool('notes.search', args);
+    }
+
+    if (sub === 'read') {
+      const relPath =
+        getStringFlag(flags, 'path') ?? (parsedArgs.value.relativePath as string | undefined);
+      if (!relPath || !relPath.trim()) {
+        return emitError('notes read 需要 --path <相对路径>', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      return executeBridgeTool('notes.read', {
+        ...parsedArgs.value,
+        relativePath: relPath.trim(),
+      });
+    }
+
+    if (sub === 'meta-set') {
+      const relPath =
+        getStringFlag(flags, 'path') ?? (parsedArgs.value.relativePath as string | undefined);
+      if (!relPath || !relPath.trim()) {
+        return emitError('notes meta-set 需要 --path <相对路径>', CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+      const tagsRaw = getStringFlag(flags, 'tags');
+      const starredRaw = getStringFlag(flags, 'starred');
+      const args: Record<string, unknown> = {
+        ...parsedArgs.value,
+        relativePath: relPath.trim(),
+      };
+      if (tagsRaw !== undefined) {
+        args.tags = tagsRaw
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+      }
+      if (starredRaw !== undefined) {
+        if (starredRaw !== 'true' && starredRaw !== 'false') {
+          return emitError('--starred 仅支持 true 或 false', CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+        args.starred = starredRaw === 'true';
+      }
+      return executeBridgeTool('notes.meta_set', args);
+    }
+
+    return emitError(`未知 notes 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+      errorCode: 'INVALID_ARGS',
+    });
+  }
+
+  return emitError(`未知子命令: ${primary}`, CLI_EXIT_CODES.INVALID_ARGS, {
+    errorCode: 'INVALID_ARGS',
+  });
+};
+
+const isDirectEntryExecution = (): boolean => {
+  const argv1 = process.argv[1];
+  if (!argv1) {
+    return false;
+  }
+  try {
+    const currentFile = path.resolve(fileURLToPath(import.meta.url));
+    const entryFile = path.resolve(argv1);
+    return currentFile === entryFile;
+  } catch {
+    return false;
+  }
+};
+
+if (isDirectEntryExecution()) {
+  runCli(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = CLI_EXIT_CODES.RUNTIME_ERROR;
+    });
+}

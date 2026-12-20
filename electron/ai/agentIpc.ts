@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import * as electron from 'electron';
-import type { DBData } from '../../src/types';
+import type { DailyJournal, DBData } from '../../src/types';
 import type {
   AgentExpectedVersion,
   AgentPendingActionDraft,
@@ -17,7 +17,10 @@ import type {
 } from '../../src/types/aiAgent';
 import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
 import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
-import { ensureRootExists, resolvePathInRoot } from '../notes';
+import { ensureRootExists } from '../notes';
+import { resolvePathInRoot } from '../shared/notesFsCore';
+import type { FocusFloatingWindowManager } from '../focusFloatingWindow';
+import type { FocusSessionRuntime } from '../focusSessionRuntime';
 import {
   createAgentMemoryRepository,
   type AgentMemoryRepository,
@@ -62,6 +65,7 @@ import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { verifyExpectedVersions } from './tools/hitlGate';
 import { executeAgentUndoToken } from './tools/agentUndo';
+import { createFocusControlTools } from './tools/focusControlTools';
 import { createMemoryTools } from './tools/memoryTools';
 import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
@@ -101,6 +105,15 @@ export interface CreateAIAgentServiceDeps {
   budgetMs?: number;
   now?: () => string;
   createId?: () => string;
+  getLiveFocusSnapshot?: () => unknown;
+  focusRuntime?: FocusSessionRuntime | null;
+  focusFloatingManager?: FocusFloatingWindowManager | null;
+  onJournalMutated?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
+  syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
+  generateReflectionLetter?: (input: {
+    weekStart?: string;
+    weekEnd?: string;
+  }) => Promise<unknown>;
 }
 
 export interface AIAgentService {
@@ -186,6 +199,9 @@ export const createAIAgentService = (
       ftsRepo,
       memoryRepo,
       webSearch: webSearchService,
+      getLiveFocusSnapshot:
+        deps.getLiveFocusSnapshot
+        ?? (deps.focusRuntime ? () => deps.focusRuntime!.getSnapshot() : undefined),
       now,
     });
 
@@ -199,6 +215,11 @@ export const createAIAgentService = (
       getNotesRoot: resolveNotesRoot,
       ftsRepo,
       now,
+    });
+
+    const focusControlTools = createFocusControlTools({
+      focusRuntime: deps.focusRuntime,
+      focusFloatingManager: deps.focusFloatingManager,
     });
 
     const signatureTools = createSignatureTools({
@@ -236,6 +257,8 @@ export const createAIAgentService = (
         resumeVersionsByKey.get(idempotencyKey)
         ?? (toolCallId ? resumeVersionsByToolCallId.get(toolCallId) : undefined),
       hasExecutedIdempotencyKey: (key) => committedExecutionKeys.has(key),
+      onJournalMutated: deps.onJournalMutated,
+      generateReflectionLetter: deps.generateReflectionLetter,
     });
 
     const recordCommittedExecution = (ctx: {
@@ -294,6 +317,7 @@ export const createAIAgentService = (
     const toolBus = createAgentToolRegistry([
       ...readTools,
       ...notesTools,
+      ...focusControlTools,
       ...signatureTools,
       ...skillTools,
       ...wrappedWriteTools,
@@ -367,10 +391,13 @@ export const createAIAgentService = (
       incognitoRunIds.add(runId);
     }
 
+    const scheduleSettings = getSnapshot().settings?.schedule;
     const perception = analyzeTier0Perception(input.input, {
       activeViewContext: input.activeViewContext,
       nowIso: resolvedNowIso,
       hasHistory: Array.isArray(input.history) && input.history.length > 0,
+      dayStartHour: scheduleSettings?.dayStartHour,
+      startOfWeek: scheduleSettings?.startOfWeek === 0 ? 0 : 1,
     });
     skillStatesByRun.set(runId, createRunSkillState(perception.emotionLevel));
 
@@ -558,6 +585,7 @@ export const createAIAgentService = (
   const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> =>
     executeAgentUndoToken(input, {
       mutateDB,
+      syncJournalMirror: deps.syncJournalMirror ?? deps.onJournalMutated,
       now,
     });
 
@@ -573,6 +601,20 @@ export const createAIAgentService = (
 
 let activeAgentService: AIAgentService | null = null;
 
+export type ExternalWriteLeaseGuard = (channel: string) => void;
+
+let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+
+export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
+  externalWriteLeaseGuard = guard;
+};
+
+const assertNoExternalWriteLease = (channel: string): void => {
+  externalWriteLeaseGuard?.(channel);
+};
+
+export const getSharedAIAgentService = (): AIAgentService | null => activeAgentService;
+
 export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService => {
   activeAgentService = createAIAgentService(deps);
 
@@ -582,20 +624,28 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.listPending);
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.undo);
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (_event, input: AgentRunInput) =>
-    activeAgentService!.run(input));
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (_event, input: AgentRunInput) => {
+    assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.run);
+    return activeAgentService!.run(input);
+  });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (_event, input: AgentResumeInput) =>
-    activeAgentService!.resume(input));
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (_event, input: AgentResumeInput) => {
+    assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.resume);
+    return activeAgentService!.resume(input);
+  });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (_event, input: AgentRejectInput) =>
-    activeAgentService!.reject(input));
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (_event, input: AgentRejectInput) => {
+    assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.reject);
+    return activeAgentService!.reject(input);
+  });
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.listPending, (_event, sessionId?: string) =>
     activeAgentService!.listPending(sessionId));
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (_event, input: AgentUndoInput) =>
-    activeAgentService!.undo(input));
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (_event, input: AgentUndoInput) => {
+    assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.undo);
+    return activeAgentService!.undo(input);
+  });
 
   return activeAgentService;
 };

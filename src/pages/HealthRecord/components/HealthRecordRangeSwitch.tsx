@@ -25,12 +25,14 @@ const HealthRecordRangeSwitch = <TValue extends string>({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'End') {
       event.preventDefault();
+      event.stopPropagation();
       onChange(options[1].value);
       return;
     }
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'Home') {
       event.preventDefault();
+      event.stopPropagation();
       onChange(options[0].value);
     }
   };

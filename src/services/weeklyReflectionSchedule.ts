@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import type { ReflectionLetter, ReflectionScheduleWeekday } from '../types';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 /**
  * 周复盘定时提醒（本地低频）：
@@ -49,7 +50,7 @@ export const isWeeklyReflectionDue = (
   today: string,
   letters: ReflectionLetter[] | undefined,
 ): boolean => {
-  if (!schedule?.enabled) {
+  if (!schedule?.enabled || !isValidCalendarDate(today)) {
     return false;
   }
 
@@ -58,13 +59,24 @@ export const isWeeklyReflectionDue = (
     return false;
   }
 
-  if (schedule.lastPromptedDate && schedule.lastPromptedDate >= today) {
-    return false;
+  if (schedule.lastPromptedDate) {
+    if (schedule.lastPromptedDate >= today) {
+      return false;
+    }
+    if (isValidCalendarDate(schedule.lastPromptedDate)) {
+      const daysSinceLastPrompt = dayjs(today)
+        .startOf('day')
+        .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
+      if (daysSinceLastPrompt < 7) {
+        return false;
+      }
+    }
   }
 
-  // 当周（滚动窗口含今天）已有复盘信则不再提示：每周最多一次。
+  // 当周滚动 7 天窗口内已有复盘信（与 reflectionWindow 口径对齐）则不再提示：每周最多一次。
+  const windowStart = dayjs(today).subtract(6, 'day').format('YYYY-MM-DD');
   const coveringLetter = (letters ?? []).some(
-    (letter) => !letter.deletedAt && letter.weekStart <= today && today <= letter.weekEnd,
+    (letter) => !letter.deletedAt && letter.weekEnd >= windowStart && letter.weekStart <= today,
   );
   return !coveringLetter;
 };

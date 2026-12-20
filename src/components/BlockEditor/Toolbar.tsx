@@ -41,6 +41,8 @@ const ToolbarActionButton: React.FC<ToolbarActionButtonProps> = ({
       iconOnly={iconOnly}
       icon={icon}
       aria-label={ariaLabel}
+      aria-pressed={active}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       style={style}
     >
@@ -52,6 +54,8 @@ const ToolbarActionButton: React.FC<ToolbarActionButtonProps> = ({
       iconOnly={iconOnly}
       icon={icon}
       aria-label={ariaLabel}
+      aria-pressed={active}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       style={style}
     >

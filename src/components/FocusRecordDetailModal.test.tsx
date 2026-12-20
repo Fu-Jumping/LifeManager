@@ -1,8 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { message } from 'antd';
+import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import FocusRecordDetailModal from './FocusRecordDetailModal';
 import { getDB } from '../services/db';
 import { replaceFocusSession } from '../commands/focus';
@@ -110,31 +111,43 @@ describe('FocusRecordDetailModal', () => {
           habitId: 'habit-2',
           sessionId: 'session-1',
         }),
+        { dateKind: 'logical' },
       );
     });
   });
 
   it('auto-checks cross-midnight on edit backfill when endTime < startTime and blocks invalid times without showing update failure', async () => {
-    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => undefined) as any);
+    const errorSpy = vi.fn();
+    const successSpy = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: errorSpy, success: successSpy } as any,
+      modal: {} as any,
+      notification: {} as any,
+    });
 
     const { rerender } = render(
-      <FocusRecordDetailModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={vi.fn()}
-        record={{
-          id: 'focus-cross',
-          sessionId: 'session-cross',
-          date: '2026-03-19',
-          startTime: '23:30',
-          endTime: '00:15',
-          duration: 45,
-          tag: 'Night Study',
-        }}
-      />,
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'focus-cross',
+            sessionId: 'session-cross',
+            date: '2026-03-19',
+            startTime: '23:30',
+            endTime: '00:15',
+            duration: 45,
+            tag: 'Night Study',
+          }}
+        />
+      </AntdApp>,
     );
 
     const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('专注内容')).toBeInTheDocument();
+    expect(within(modal).getByText('允许时间重叠')).toBeInTheDocument();
+    expect(within(modal).getByText('记录内容/笔记')).toBeInTheDocument();
     const crossMidnightCheckbox = within(modal).getByRole('checkbox', { name: /跨午夜/ }) as HTMLInputElement;
     expect(crossMidnightCheckbox.checked).toBe(true);
 
@@ -208,6 +221,69 @@ describe('FocusRecordDetailModal', () => {
     expect(errorSpy).not.toHaveBeenCalledWith('更新失败');
     expect(replaceFocusSession).not.toHaveBeenCalled();
 
-    errorSpy.mockRestore();
+    useAppSpy.mockRestore();
+  }, 60000);
+
+  it('FOC-01/FOC-02/FOC-03/FOC-11: preserves logical date on early-morning edit, omits excludeSessionIds, passes dayStartHour, and caps duration at 1439', async () => {
+    const futureSpy = vi.mocked(isFocusLogDraftInFuture);
+    const conflictSpy = vi.mocked(findFocusLogConflicts);
+    (getDB as any).mockResolvedValue({
+      tasks: [{ id: 'task-1', title: 'Task One', deletedAt: undefined }],
+      habits: [{ id: 'habit-1', title: 'Habit One', archived: false }],
+      focusLogs: [],
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+
+    render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'focus-night',
+            sessionId: 'session-night',
+            date: '2026-04-10',
+            startTime: '01:00',
+            endTime: '01:30',
+            duration: 30,
+            tag: 'Midnight Study',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(getDB).toHaveBeenCalled();
+    });
+    expect(within(modal).getByRole('spinbutton')).toHaveAttribute('aria-valuemax', '1439');
+
+    fireEvent.click(within(modal).getByRole('button', { name: /更\s*新/ }));
+
+    await waitFor(() => {
+      expect(replaceFocusSession).toHaveBeenCalledWith(
+        'focus-night',
+        expect.objectContaining({
+          date: '2026-04-10',
+          startTime: '01:00',
+          endTime: '01:30',
+          duration: 30,
+          sessionId: 'session-night',
+        }),
+        { dateKind: 'logical' },
+      );
+    });
+    expect(futureSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+    expect(conflictSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      [],
+      { excludeIds: ['focus-night'], dayStartHour: 4, draftDateKind: 'logical' },
+    );
+    expect(conflictSpy.mock.calls[0][2]).not.toHaveProperty('excludeSessionIds');
   }, 60000);
 });

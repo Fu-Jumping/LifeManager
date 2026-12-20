@@ -1,5 +1,7 @@
 import React from 'react';
 import type {
+  FocusAchievementView,
+  FocusSettingsPanelKey,
   UseFocusRecordsResult,
   UseFocusTargetsResult,
   UseFocusTimerControllerResult,
@@ -11,7 +13,6 @@ import { FocusLeftRail } from './FocusLeftRail';
 import { useFocusZenAndShortcuts } from './useFocusZenAndShortcuts';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import type { FocusTodayStats } from './useFocusTodayStats';
-import type { FocusAchievementView } from './types';
 import './focus-prototype.css';
 
 export interface FocusTimerPaperSceneProps {
@@ -37,6 +38,7 @@ export interface FocusTimerPaperSceneProps {
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
+  activeSettingsPanel?: FocusSettingsPanelKey | null;
   isSettingsPanelOpen?: boolean;
 }
 
@@ -67,13 +69,14 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
+  activeSettingsPanel = null,
   isSettingsPanelOpen = false,
 }) => {
   const { toast, showToast } = useFocusToast();
   const shellEl = React.useRef<HTMLDivElement | null>(null);
   const [canvasPopoverOpen, setCanvasPopoverOpen] = React.useState(false);
   const [railPopoverOpen, setRailPopoverOpen] = React.useState(false);
-  const isPopoverOpen = isSettingsPanelOpen || canvasPopoverOpen || railPopoverOpen;
+  const isPopoverOpen = isSettingsPanelOpen || Boolean(activeSettingsPanel) || canvasPopoverOpen || railPopoverOpen;
   const zen = useFocusZenAndShortcuts({
     shellEl,
     hasStarted: controller.state.hasStarted,
@@ -121,6 +124,20 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
       .map((habit) => ({ id: habit.id, title: habit.title })),
     [targets.state.habits],
   );
+
+  const handleCanvasClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!zen.leftOpen) return;
+    const width = shellEl.current?.clientWidth || window.innerWidth;
+    if (width >= 900) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement
+      && target.closest('#focus-toggle-left-btn, button, a, input, select, textarea, [role="button"], .focus-pop, .focus-dock, .focus-mode-seg')
+    ) {
+      return;
+    }
+    zen.collapseLeftRail();
+  }, [zen]);
 
   return (
     <div
@@ -174,9 +191,11 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         onOpenAudioPanel={onOpenAudioPanel}
         onOpenBackgroundPanel={onOpenBackgroundPanel}
         onOpenDisplayPanel={onOpenDisplayPanel}
+        activeSettingsPanel={activeSettingsPanel}
         toastMessage={toast}
         onToast={showToast}
         onPopoverOpenChange={setCanvasPopoverOpen}
+        onCanvasClick={handleCanvasClick}
       />
     </div>
   );

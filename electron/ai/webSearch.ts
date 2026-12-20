@@ -27,15 +27,20 @@ import {
 
 const { ipcMain } = electron;
 
-export const AI_WEB_SEARCH_DEFAULT_ENDPOINT = 'https://api.tavily.com/search';
+import {
+  AI_WEB_SEARCH_DEFAULT_ENDPOINT,
+  normalizeWebSearchConfig,
+  normalizeWebSearchEndpoint,
+  type AIWebSearchConfig,
+  type AIWebSearchProviderKind,
+} from './webSearchConfig';
 
-export type AIWebSearchProviderKind = 'native' | 'tavily';
-
-export interface AIWebSearchConfig {
-  enabled: boolean;
-  provider: AIWebSearchProviderKind;
-  endpoint?: string;
-}
+export {
+  AI_WEB_SEARCH_DEFAULT_ENDPOINT,
+  normalizeWebSearchEndpoint,
+  type AIWebSearchConfig,
+  type AIWebSearchProviderKind,
+};
 
 export type AIWebSearchRunStatus =
   | 'searched'
@@ -83,32 +88,6 @@ interface PersistentConfigStore {
 }
 
 const CONFIG_STORE_KEY = 'ai.webSearch.config';
-
-const DEFAULT_WEB_SEARCH_CONFIG: AIWebSearchConfig = {
-  enabled: false,
-  provider: 'tavily',
-  endpoint: undefined,
-};
-
-const isWebSearchProviderKind = (value: unknown): value is AIWebSearchProviderKind =>
-  value === 'native' || value === 'tavily';
-
-const normalizeWebSearchConfig = (value: unknown): AIWebSearchConfig => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { ...DEFAULT_WEB_SEARCH_CONFIG };
-  }
-
-  const raw = value as Partial<AIWebSearchConfig>;
-  const endpoint = typeof raw.endpoint === 'string' && raw.endpoint.trim()
-    ? raw.endpoint.trim()
-    : undefined;
-
-  return {
-    enabled: raw.enabled === true,
-    provider: isWebSearchProviderKind(raw.provider) ? raw.provider : 'tavily',
-    endpoint,
-  };
-};
 
 const buildResultCitations = (results: AIWebSearchRawResult[]): AIAssistantCitation[] =>
   results.map((result) => ({
@@ -312,7 +291,26 @@ export const createAIWebSearchService = (
             return buildCancelledSearchResult();
           }
 
-          const config = readConfig();
+          const rawConfig = deps.configStore?.get(CONFIG_STORE_KEY);
+          const rawEndpoint = (
+            rawConfig
+            && typeof rawConfig === 'object'
+            && !Array.isArray(rawConfig)
+            && typeof (rawConfig as { endpoint?: unknown }).endpoint === 'string'
+          )
+            ? (rawConfig as { endpoint: string }).endpoint.trim()
+            : '';
+          if (rawEndpoint && !normalizeWebSearchEndpoint(rawEndpoint)) {
+            return {
+              ok: false,
+              status: 'error',
+              message: '自定义联网搜索服务地址无效，请填写有效的 HTTPS 网址。',
+              answer: '',
+              citations: [],
+            };
+          }
+
+          const config = normalizeWebSearchConfig(rawConfig);
           if (!config.enabled) {
             return {
               ok: true,

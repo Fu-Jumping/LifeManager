@@ -49,14 +49,23 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                     <Tooltip
                       title={collapsed ? item.label : ''}
                       placement="right"
-                      trigger={collapsed ? ['hover'] : []}
+                      trigger={collapsed ? ['hover', 'focus'] : []}
                       mouseEnterDelay={0.1}
                     >
                       <div
                         ref={dragProvided.innerRef}
                         {...dragProvided.draggableProps}
                         {...dragProvided.dragHandleProps}
+                        role="button"
+                        tabIndex={dragProvided.dragHandleProps?.tabIndex ?? 0}
+                        aria-current={currentKey === item.key ? 'page' : undefined}
                         onClick={() => onNavigate(item.key)}
+                        onKeyDown={(event) => {
+                          if (!event.defaultPrevented && event.key === 'Enter') {
+                            event.preventDefault();
+                            onNavigate(item.key);
+                          }
+                        }}
                         className={`sidebar-item ${sidebarStateClass}${item.key === '11' ? ' sidebar-item--ai' : ''} ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
                         data-testid={`sidebar-nav-${item.key}`}
                         style={itemStyle}

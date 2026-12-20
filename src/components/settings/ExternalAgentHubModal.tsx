@@ -1,0 +1,942 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  EXTERNAL_CLIENT_IDS,
+  EXTERNAL_CLIENT_META,
+  type BatchUndoRecord,
+  type BridgeClientPolicy,
+  type BridgeScope,
+  type ExternalAgentLeaseMode,
+  type ExternalBridgeStatusSnapshot,
+  type ExternalClientId,
+  type GeneratedClientConfigSnippet,
+} from '../../shared/externalAgentTypes';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import {
+  DSButton,
+  DSGhostButton,
+  DSSegmented,
+  DSSwitch,
+  DSTag,
+  DSTextarea,
+} from '../design-system';
+import { PaperModal } from '../paper';
+import { copyTextSafely } from './clipboardUtils';
+import './ExternalAgentHubModal.css';
+
+export type ExternalAgentHubTab = 'clients' | 'spectator' | 'audit';
+
+export interface ExternalAgentHubModalProps {
+  open: boolean;
+  onClose: () => void;
+  initialTab?: ExternalAgentHubTab;
+  initialStatus?: ExternalBridgeStatusSnapshot | null;
+  initialBatches?: BatchUndoRecord[];
+  stackLevel?: 1 | 2;
+}
+
+const HUB_TABS: Array<{
+  value: ExternalAgentHubTab;
+  label: string;
+  tabId: string;
+  panelId: string;
+  icon: 'assistant' | 'eye' | 'history';
+}> = [
+  {
+    value: 'clients',
+    label: '客户端权限',
+    tabId: 'external-agent-hub-tab-clients',
+    panelId: 'external-agent-hub-panel-clients',
+    icon: 'assistant',
+  },
+  {
+    value: 'spectator',
+    label: '实时观战',
+    tabId: 'external-agent-hub-tab-spectator',
+    panelId: 'external-agent-hub-panel-spectator',
+    icon: 'eye',
+  },
+  {
+    value: 'audit',
+    label: '审计与撤销',
+    tabId: 'external-agent-hub-tab-audit',
+    panelId: 'external-agent-hub-panel-audit',
+    icon: 'history',
+  },
+];
+
+const SCOPE_OPTIONS: Array<{ value: BridgeScope; label: string }> = [
+  { value: 'read', label: '只读' },
+  { value: 'write_r1', label: '安全写' },
+  { value: 'write_r2_trusted_snapshot', label: '可信快照写' },
+];
+
+const COLLECTION_LABELS: Record<string, string> = {
+  tasks: '任务',
+  taskOccurrences: '重复任务记录',
+  progressRecords: '进度记录',
+  journals: '日记',
+  habits: '习惯',
+  habitRecords: '习惯打卡',
+  focusLogs: '专注记录',
+  dailyStats: '专注统计',
+  sleepRecords: '睡眠',
+  dietRecords: '饮食',
+  dietFavorites: '常用饮食',
+  waterRecords: '饮水',
+  waterIntakes: '饮水',
+  courses: '课程',
+  courseExceptions: '调停课',
+  semesters: '学期',
+  countdowns: '倒数日',
+  weeklyReviews: '周复盘',
+  reflectionLetters: '回顾信',
+  settings: '偏好设置',
+  notes: '笔记',
+  memory: '记忆',
+  memory_items: '记忆',
+};
+
+const LEASE_MODE_META: Record<
+  ExternalAgentLeaseMode,
+  { color: 'green' | 'yellow' | 'purple' | 'red'; label: string }
+> = {
+  idle: { color: 'green', label: '空闲就绪' },
+  active_write_lease: { color: 'yellow', label: '只读观战中' },
+  deferred_focus_active: { color: 'purple', label: '等待放行延后写入' },
+  rolling_back: { color: 'red', label: '正在回退还原' },
+};
+
+const BATCH_STATUS_META: Record<
+  BatchUndoRecord['status'],
+  { color: 'blue' | 'green' | 'grey' | 'yellow'; label: string }
+> = {
+  open: { color: 'blue', label: '进行中' },
+  committed: { color: 'green', label: '已提交' },
+  undone: { color: 'grey', label: '已撤销' },
+  rolled_back: { color: 'yellow', label: '已回滚' },
+};
+
+const formatDateTime = (iso?: string | null): string => {
+  if (!iso) return '未知时间';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  const sec = String(date.getSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${sec}`;
+};
+
+const formatDomains = (collections: string[], affectedPaths: string[]): string => {
+  const labels = collections.map((col) => COLLECTION_LABELS[col] ?? col);
+  if (affectedPaths.length > 0) {
+    labels.push(`笔记文件 (${affectedPaths.length})`);
+  }
+  return labels.length > 0 ? labels.join(' · ') : '暂无影响范围';
+};
+
+const buildDefaultPolicy = (clientId: ExternalClientId): BridgeClientPolicy => ({
+  clientId,
+  enabled: true,
+  scope: 'write_r2_trusted_snapshot',
+  updatedAt: '',
+});
+
+export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
+  open,
+  onClose,
+  initialTab = 'clients',
+  initialStatus,
+  initialBatches,
+  stackLevel = 2,
+}) => {
+  const [activeTab, setActiveTab] = useState<ExternalAgentHubTab>(initialTab);
+  const [status, setStatus] = useState<ExternalBridgeStatusSnapshot | null>(initialStatus ?? null);
+  const [batches, setBatches] = useState<BatchUndoRecord[]>(
+    initialBatches ?? initialStatus?.recentBatches ?? [],
+  );
+  const [generatedSnippet, setGeneratedSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
+  const [loadingHub, setLoadingHub] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const loadingHubRef = useRef(false);
+  const pendingReloadRef = useRef(false);
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    openRef.current = open;
+    if (!open) {
+      pendingReloadRef.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialStatus !== undefined) {
+      setStatus(initialStatus);
+      if (initialBatches === undefined && initialStatus?.recentBatches) {
+        setBatches(initialStatus.recentBatches);
+      }
+    }
+  }, [initialStatus, initialBatches]);
+
+  useEffect(() => {
+    if (initialBatches !== undefined) {
+      setBatches(initialBatches);
+    }
+  }, [initialBatches]);
+
+  const loadHubData = useCallback(async (options: {
+    clearErrorFeedback?: boolean;
+    trackRefreshBusy?: boolean;
+  } = {}) => {
+    const api = window.electronAPI;
+    if (!api) return;
+    if (loadingHubRef.current) {
+      pendingReloadRef.current = true;
+      return;
+    }
+    const { clearErrorFeedback = true, trackRefreshBusy = true } = options;
+    loadingHubRef.current = true;
+    setLoadingHub(true);
+    if (trackRefreshBusy) {
+      setBusyAction('refresh');
+    }
+    try {
+      const [nextStatus, nextBatches] = await Promise.all([
+        api.externalAgentGetStatus ? api.externalAgentGetStatus() : Promise.resolve(null),
+        api.externalAgentListAuditBatches
+          ? api.externalAgentListAuditBatches(30)
+          : Promise.resolve(null),
+      ]);
+      if (!mountedRef.current || !openRef.current) return;
+      if (nextStatus) setStatus(nextStatus);
+      if (nextBatches) {
+        setBatches(nextBatches);
+      } else if (nextStatus?.recentBatches) {
+        setBatches(nextStatus.recentBatches);
+      }
+      if (clearErrorFeedback) {
+        setFeedback((prev) => (prev?.type === 'error' ? null : prev));
+      }
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '读取协同状态失败'),
+      });
+    } finally {
+      loadingHubRef.current = false;
+      if (mountedRef.current) {
+        setLoadingHub(false);
+        if (trackRefreshBusy) {
+          setBusyAction((prev) => (prev === 'refresh' ? null : prev));
+        }
+      }
+      if (pendingReloadRef.current && mountedRef.current && openRef.current) {
+        pendingReloadRef.current = false;
+        void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setFeedback(null);
+      setGeneratedSnippet(null);
+      return;
+    }
+    const api = window.electronAPI;
+    if (initialStatus === undefined) {
+      void loadHubData({ clearErrorFeedback: true, trackRefreshBusy: true });
+    }
+
+    const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
+      setStatus((prev) => (prev ? { ...prev, leaseState } : prev));
+    });
+    const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
+      void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
+    });
+
+    return () => {
+      unsubscribeLease?.();
+      unsubscribeHub?.();
+    };
+  }, [open, initialStatus, loadHubData]);
+
+  useEffect(() => {
+    if (!generatedSnippet || !previewBoxRef.current) return;
+    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    previewBoxRef.current.scrollIntoView?.({
+      block: 'nearest',
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    });
+  }, [generatedSnippet]);
+
+  const handleToggleClient = async (clientId: ExternalClientId, enabled: boolean) => {
+    const api = window.electronAPI;
+    const previousPolicy = status?.clientPolicies?.[clientId];
+    setStatus((prev) => {
+      if (!prev) return prev;
+      const existing = prev.clientPolicies[clientId] ?? buildDefaultPolicy(clientId);
+      return {
+        ...prev,
+        clientPolicies: {
+          ...prev.clientPolicies,
+          [clientId]: { ...existing, enabled },
+        },
+      };
+    });
+
+    if (!api?.externalAgentUpdateClientPolicy) return;
+    setBusyAction(`policy:${clientId}`);
+    try {
+      const updated = await api.externalAgentUpdateClientPolicy(clientId, { enabled });
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              clientPolicies: {
+                ...prev.clientPolicies,
+                [clientId]: updated,
+              },
+            }
+          : prev,
+      );
+      setFeedback({
+        type: 'info',
+        text: `${EXTERNAL_CLIENT_META[clientId].shortName} 已${enabled ? '启用' : '停用'}`,
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) => {
+        if (!prev) return prev;
+        const nextPolicies = { ...prev.clientPolicies };
+        if (previousPolicy) {
+          nextPolicies[clientId] = previousPolicy;
+        } else {
+          delete nextPolicies[clientId];
+        }
+        return { ...prev, clientPolicies: nextPolicies };
+      });
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '更新客户端开关失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleScopeChange = async (clientId: ExternalClientId, scope: BridgeScope) => {
+    const api = window.electronAPI;
+    const previousPolicy = status?.clientPolicies?.[clientId];
+    setStatus((prev) => {
+      if (!prev) return prev;
+      const existing = prev.clientPolicies[clientId] ?? buildDefaultPolicy(clientId);
+      return {
+        ...prev,
+        clientPolicies: {
+          ...prev.clientPolicies,
+          [clientId]: { ...existing, scope },
+        },
+      };
+    });
+
+    if (!api?.externalAgentUpdateClientPolicy) return;
+    setBusyAction(`scope:${clientId}`);
+    try {
+      const updated = await api.externalAgentUpdateClientPolicy(clientId, { scope });
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              clientPolicies: {
+                ...prev.clientPolicies,
+                [clientId]: updated,
+              },
+            }
+          : prev,
+      );
+      setFeedback({
+        type: 'info',
+        text: `${EXTERNAL_CLIENT_META[clientId].shortName} 权限已切换`,
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) => {
+        if (!prev) return prev;
+        const nextPolicies = { ...prev.clientPolicies };
+        if (previousPolicy) {
+          nextPolicies[clientId] = previousPolicy;
+        } else {
+          delete nextPolicies[clientId];
+        }
+        return { ...prev, clientPolicies: nextPolicies };
+      });
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '更新写入权限失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleGenerateAndCopy = async (clientId: ExternalClientId, scope: BridgeScope) => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentGenerateClientConfig) return;
+    setBusyAction(`config:${clientId}`);
+    let snippet: GeneratedClientConfigSnippet;
+    try {
+      snippet = await api.externalAgentGenerateClientConfig({
+        clientId,
+        transport: 'stdio',
+        scopePreset: scope,
+        group: 'all',
+      });
+      if (!mountedRef.current || !openRef.current) return;
+      setGeneratedSnippet(snippet);
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '生成配置失败'),
+      });
+      setBusyAction(null);
+      return;
+    }
+
+    const isClientDisabled = status?.clientPolicies?.[clientId]?.enabled === false;
+    const disabledHint = isClientDisabled
+      ? '（提示：该客户端当前已停用，请先打开右侧开关再接入）'
+      : '';
+
+    try {
+      await copyTextSafely(snippet.content);
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'info',
+        text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
+      });
+    } catch {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleApproveDeferredWrite = async (approve: boolean) => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentApproveDeferredWrite) return;
+    setBusyAction(approve ? 'approve-deferred' : 'defer-deferred');
+    try {
+      const result = await api.externalAgentApproveDeferredWrite(approve);
+      if (!mountedRef.current || !openRef.current) return;
+      if (result.leaseState) {
+        setStatus((prev) => (prev ? { ...prev, leaseState: result.leaseState! } : prev));
+      }
+      setFeedback({
+        type: result.ok ? 'info' : 'error',
+        text: result.ok
+          ? (approve ? '已放行延后写入' : '已暂缓外部写入')
+          : toAppUserFriendlyError(result.errorMessage, approve ? '放行失败' : '暂缓写入失败'),
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, approve ? '放行写入失败' : '暂缓写入失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleFlushFocusTray = async () => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentFlushFocusTray) return;
+    setBusyAction('flush-tray');
+    try {
+      const result = await api.externalAgentFlushFocusTray();
+      if (!mountedRef.current || !openRef.current) return;
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              leaseState: {
+                ...prev.leaseState,
+                deferredFocusCount: result.remainingItems.length,
+                deferredFocusItems: result.remainingItems,
+              },
+            }
+          : prev,
+      );
+      const hasFailure = result.failedCount > 0 || result.errors.length > 0;
+      setFeedback({
+        type: hasFailure ? 'error' : 'info',
+        text: hasFailure
+          ? toAppUserFriendlyError(result.errors[0]?.error, '部分专注记录入库失败')
+          : `已入库 ${result.flushedCount} 条待处理专注`,
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '立即入库失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleForceAbortLease = async () => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentForceAbortLease) return;
+    setBusyAction('force-abort');
+    try {
+      const result = await api.externalAgentForceAbortLease();
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: result.ok ? 'info' : 'error',
+        text: result.ok
+          ? (result.restored ? '已强制收回锁定并还原快照' : '已强制收回写入锁定')
+          : toAppUserFriendlyError(result.errorMessage, '强制收回失败'),
+      });
+      await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '强制收回失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const handleUndoBatch = async (batchId: string) => {
+    const api = window.electronAPI;
+    if (!api?.externalAgentUndoBatch) return;
+    setBusyAction(`undo:${batchId}`);
+    try {
+      const result = await api.externalAgentUndoBatch(batchId);
+      if (!mountedRef.current || !openRef.current) return;
+      if (result.ok && result.record) {
+        setBatches((prev) =>
+          prev.map((item) => (item.batchId === batchId ? result.record! : item)),
+        );
+      }
+      setFeedback({
+        type: result.ok ? 'info' : 'error',
+        text: result.ok
+          ? '已完成整批撤销还原'
+          : toAppUserFriendlyError(result.errorMessage, '整批撤销失败'),
+      });
+    } catch (error) {
+      if (!mountedRef.current || !openRef.current) return;
+      setFeedback({
+        type: 'error',
+        text: toAppUserFriendlyError(error, '整批撤销失败'),
+      });
+    } finally {
+      if (mountedRef.current) {
+        setBusyAction(null);
+      }
+    }
+  };
+
+  const leaseState = status?.leaseState;
+  const leaseMode: ExternalAgentLeaseMode = leaseState?.mode ?? 'idle';
+  const leaseMeta = LEASE_MODE_META[leaseMode];
+  const deferredCount = leaseState?.deferredFocusCount ?? 0;
+  const deferredItems = leaseState?.deferredFocusItems ?? [];
+  const isWaitingClientsLoad = status === null && initialStatus === undefined && loadingHub;
+  const isDeferredActionBusy =
+    busyAction === 'approve-deferred' || busyAction === 'defer-deferred';
+
+  const bridgeBadge = useMemo(() => {
+    if (!status?.running) {
+      return { color: 'grey' as const, label: '未启动' };
+    }
+    if (status.mode === 'headless') {
+      return { color: 'blue' as const, label: `后台服务 · ${status.host}:${status.port ?? '-'}` };
+    }
+    return { color: 'green' as const, label: `在线 · ${status.host}:${status.port ?? '-'}` };
+  }, [status]);
+
+  const tabOptions = useMemo(
+    () =>
+      HUB_TABS.map((tab) => ({
+        value: tab.value,
+        icon: tab.icon,
+        ariaLabel: tab.label,
+        ariaControls: tab.panelId,
+        label: <span id={tab.tabId}>{tab.label}</span>,
+      })),
+    [],
+  );
+
+  return (
+    <PaperModal
+      open={open}
+      onClose={onClose}
+      kind="detail"
+      size="wide"
+      stackLevel={stackLevel}
+      fixedFooter
+      bodyClassName="external-agent-hub-body"
+      title="外部桌面 AI 协同中心"
+      subtitle="客户端权限 · 实时观战 · 整批撤销"
+      dataTestId="external-agent-hub-modal"
+      footer={(
+        <div className="external-agent-hub__footer">
+          <div className="external-agent-hub__status-strip">
+            <DSTag color={bridgeBadge.color} size="sm">
+              {bridgeBadge.label}
+            </DSTag>
+            <DSTag color={leaseMeta.color} size="sm">
+              {leaseMeta.label}
+            </DSTag>
+          </div>
+          <div className="external-agent-hub__footer-right">
+            <DSButton
+              intent="themed"
+              mode="secondary"
+              icon="refresh"
+              loading={loadingHub || busyAction === 'refresh'}
+              disabled={loadingHub || busyAction === 'refresh'}
+              onClick={() => void loadHubData({ clearErrorFeedback: true, trackRefreshBusy: true })}
+            >
+              刷新状态
+            </DSButton>
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              onClick={onClose}
+            >
+              关闭
+            </DSButton>
+          </div>
+        </div>
+      )}
+    >
+      <div className="external-agent-hub">
+        <div className="external-agent-hub__toolbar">
+          <DSSegmented
+            size="md"
+            aria-label="协同中心分页"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={tabOptions}
+          />
+          {deferredCount > 0 ? (
+            <DSTag color="purple" size="sm" icon="clock-circle">
+              {`待入库专注 ${deferredCount} 条`}
+            </DSTag>
+          ) : null}
+        </div>
+
+        {feedback ? (
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={[
+              'external-agent-hub__feedback',
+              feedback.type === 'error' ? 'external-agent-hub__feedback--error' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {feedback.text}
+          </div>
+        ) : null}
+
+        {activeTab === 'clients' ? (
+          <div
+            id="external-agent-hub-panel-clients"
+            className="external-agent-hub__list"
+            role="tabpanel"
+            aria-labelledby="external-agent-hub-tab-clients"
+          >
+            {isWaitingClientsLoad ? (
+              <div className="external-agent-hub__empty" role="status">
+                正在读取客户端权限配置…
+              </div>
+            ) : (
+              EXTERNAL_CLIENT_IDS.map((clientId) => {
+                const meta = EXTERNAL_CLIENT_META[clientId];
+                const policy = status?.clientPolicies?.[clientId] ?? buildDefaultPolicy(clientId);
+                const isPolicyBusy =
+                  busyAction === `policy:${clientId}` || busyAction === `scope:${clientId}`;
+                return (
+                  <div key={clientId} className="external-agent-hub__card">
+                    <div className="external-agent-hub__client-row">
+                      <div className="external-agent-hub__client-info">
+                        <span className="external-agent-hub__client-name">{meta.displayName}</span>
+                        <span className="external-agent-hub__client-path">{meta.targetPathHint}</span>
+                      </div>
+                      <div className="external-agent-hub__client-actions">
+                        <DSSegmented
+                          size="sm"
+                          aria-label={`${meta.shortName} 写入权限`}
+                          value={policy.scope}
+                          disabled={!policy.enabled || isPolicyBusy}
+                          onChange={(nextScope) => void handleScopeChange(clientId, nextScope)}
+                          options={SCOPE_OPTIONS}
+                        />
+                        <DSButton
+                          intent="solid"
+                          mode="outlined"
+                          size="sm"
+                          icon="copy"
+                          aria-label={`${meta.shortName} 生成并复制配置`}
+                          loading={busyAction === `config:${clientId}`}
+                          onClick={() => void handleGenerateAndCopy(clientId, policy.scope)}
+                        >
+                          生成并复制
+                        </DSButton>
+                        <DSSwitch
+                          checked={policy.enabled}
+                          disabled={isPolicyBusy}
+                          aria-label={`${meta.shortName} 启用开关`}
+                          onChange={(checked) => void handleToggleClient(clientId, checked)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            {generatedSnippet ? (
+              <div ref={previewBoxRef} className="external-agent-hub__preview-box">
+                <div className="external-agent-hub__preview-header">
+                  <div className="external-agent-hub__preview-header-meta">
+                    <span className="external-agent-hub__client-name">
+                      {`${EXTERNAL_CLIENT_META[generatedSnippet.clientId]?.shortName ?? generatedSnippet.clientId} 配置片段`}
+                    </span>
+                    <DSTag color="grey" size="sm">
+                      {generatedSnippet.fileName}
+                    </DSTag>
+                  </div>
+                  <DSGhostButton
+                    iconOnly
+                    size="sm"
+                    icon="close"
+                    aria-label="收起配置片段"
+                    onClick={() => setGeneratedSnippet(null)}
+                  />
+                </div>
+                <DSTextarea
+                  readOnly
+                  size="sm"
+                  rows={4}
+                  resizable={false}
+                  aria-label="已生成客户端配置"
+                  wrapperClassName="external-agent-panel__code-wrap"
+                  className="external-agent-panel__preview-input"
+                  value={generatedSnippet.content}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {activeTab === 'spectator' ? (
+          <div
+            id="external-agent-hub-panel-spectator"
+            className="external-agent-hub__list"
+            role="tabpanel"
+            aria-labelledby="external-agent-hub-tab-spectator"
+          >
+            <div className="external-agent-hub__card">
+              <div className="external-agent-hub__kv-grid">
+                <div className="external-agent-hub__kv-item">
+                  <span className="external-agent-hub__kv-label">协同锁定状态</span>
+                  <div className="external-agent-hub__kv-value">
+                    <DSTag color={leaseMeta.color} size="sm">
+                      {leaseMeta.label}
+                    </DSTag>
+                  </div>
+                </div>
+                <div className="external-agent-hub__kv-item">
+                  <span className="external-agent-hub__kv-label">活跃客户端</span>
+                  <span className="external-agent-hub__kv-value">
+                    {leaseState?.clientDisplayName ?? leaseState?.clientId ?? '无'}
+                  </span>
+                </div>
+                <div className="external-agent-hub__kv-item">
+                  <span className="external-agent-hub__kv-label">当前操作摘要</span>
+                  <span className="external-agent-hub__kv-value">
+                    {leaseState?.currentActionSummary ?? '无进行中操作'}
+                  </span>
+                </div>
+                <div className="external-agent-hub__kv-item">
+                  <span className="external-agent-hub__kv-label">待入库专注暂存</span>
+                  <span className="external-agent-hub__kv-value">{`${deferredCount} 条`}</span>
+                </div>
+              </div>
+
+              {deferredItems.length > 0 ? (
+                <div className="external-agent-hub__tray-list">
+                  {deferredItems.map((item) => (
+                    <div key={item.id} className="external-agent-hub__tray-item">
+                      <span>{item.summary ?? '专注完成记录'}</span>
+                      <span>{formatDateTime(item.enqueuedAt)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="external-agent-hub__action-bar">
+                <DSButton
+                  intent="themed"
+                  mode="primary"
+                  size="sm"
+                  icon="check-circle"
+                  disabled={leaseMode !== 'deferred_focus_active' || isDeferredActionBusy}
+                  loading={busyAction === 'approve-deferred'}
+                  onClick={() => void handleApproveDeferredWrite(true)}
+                >
+                  放行延后写入
+                </DSButton>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  size="sm"
+                  icon="clock-circle"
+                  disabled={leaseMode !== 'deferred_focus_active' || isDeferredActionBusy}
+                  loading={busyAction === 'defer-deferred'}
+                  onClick={() => void handleApproveDeferredWrite(false)}
+                >
+                  暂缓写入
+                </DSButton>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  size="sm"
+                  icon="clock-circle"
+                  disabled={
+                    deferredCount === 0
+                    || leaseMode === 'active_write_lease'
+                    || leaseMode === 'rolling_back'
+                  }
+                  loading={busyAction === 'flush-tray'}
+                  onClick={() => void handleFlushFocusTray()}
+                >
+                  立即入库待处理专注
+                </DSButton>
+                <DSButton
+                  intent="danger"
+                  mode="outlined"
+                  size="sm"
+                  icon="undo"
+                  disabled={leaseMode === 'idle' || leaseMode === 'rolling_back'}
+                  loading={busyAction === 'force-abort'}
+                  onClick={() => void handleForceAbortLease()}
+                >
+                  强制收回并还原
+                </DSButton>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'audit' ? (
+          <div
+            id="external-agent-hub-panel-audit"
+            className="external-agent-hub__list"
+            role="tabpanel"
+            aria-labelledby="external-agent-hub-tab-audit"
+          >
+            {batches.length === 0 ? (
+              <div className="external-agent-hub__empty">暂无外部操作批次</div>
+            ) : (
+              batches.map((batch) => {
+                const statusMeta = BATCH_STATUS_META[batch.status];
+                const clientLabel =
+                  EXTERNAL_CLIENT_META[batch.clientId as ExternalClientId]?.shortName
+                  ?? batch.clientId;
+                const canUndo =
+                  batch.undoAvailable
+                  && batch.status !== 'undone'
+                  && batch.status !== 'rolled_back';
+                const undoDisabled =
+                  !canUndo
+                  || leaseMode === 'rolling_back'
+                  || leaseMode === 'deferred_focus_active'
+                  || Boolean(busyAction)
+                  || (leaseMode === 'active_write_lease' && batch.batchId !== leaseState?.batchId);
+                return (
+                  <div key={batch.batchId} className="external-agent-hub__card">
+                    <div className="external-agent-hub__batch-header">
+                      <div className="external-agent-hub__batch-meta">
+                        <span>{formatDateTime(batch.committedAt ?? batch.startedAt)}</span>
+                        <DSTag color="blue" size="sm">
+                          {clientLabel}
+                        </DSTag>
+                        <DSTag color={statusMeta.color} size="sm">
+                          {statusMeta.label}
+                        </DSTag>
+                        <span>{`${batch.entries.length} 项变更`}</span>
+                      </div>
+                      <DSButton
+                        intent="warning"
+                        mode="outlined"
+                        size="sm"
+                        icon="undo"
+                        disabled={undoDisabled}
+                        loading={busyAction === `undo:${batch.batchId}`}
+                        onClick={() => void handleUndoBatch(batch.batchId)}
+                      >
+                        一键整批撤销
+                      </DSButton>
+                    </div>
+                    <div className="external-agent-hub__batch-summary">{batch.summary}</div>
+                    <div className="external-agent-hub__batch-meta">
+                      <span>{`影响范围：${formatDomains(batch.affectedCollections, batch.affectedPaths)}`}</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : null}
+      </div>
+    </PaperModal>
+  );
+};
+
+export default ExternalAgentHubModal;

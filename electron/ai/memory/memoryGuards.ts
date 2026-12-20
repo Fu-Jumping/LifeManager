@@ -1,3 +1,4 @@
+import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
 import type {
   AgentMemoryRepository,
   MemorySearchResult,
@@ -320,7 +321,7 @@ const buildProfileSection = (
 };
 
 const formatMemoryLine = (item: MemorySearchResult): string => {
-  const datePart = item.validFrom.slice(0, 10);
+  const datePart = formatLocalDateFromIso(item.validFrom) || item.validFrom.slice(0, 10);
   const pinnedPart = item.pinned ? ', pinned' : '';
   return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${item.title.trim()}: ${item.content.trim()}`;
 };

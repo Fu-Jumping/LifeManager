@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Form, InputNumber, Select } from 'antd';
+import { App, Form, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
 import PcColorSwatchField from './PcDialogControls';
 
-import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
 import { DSButton, DSInput, DSSegmented } from './design-system';
 
 interface HabitFormProps {
@@ -37,28 +37,58 @@ const TimeOfDaySegmented: React.FC<{
     />
 );
 
+const PRESET_COLORS = [
+    { color: '#10b981', name: '翠竹绿' },
+    { color: '#1677ff', name: '晴空蓝' },
+    { color: '#52c41a', name: '青草绿' },
+    { color: '#faad14', name: '琥珀黄' },
+    { color: '#f5222d', name: '火焰红' },
+    { color: '#722ed1', name: '罗兰紫' },
+    { color: '#eb2f96', name: '蔷薇粉' },
+    { color: '#13c2c2', name: '碧海青' },
+    { color: '#fa8c16', name: '落日橙' },
+];
+
+const serializeHabitFormValues = (values: Record<string, unknown>) => JSON.stringify({
+    title: typeof values.title === 'string' ? values.title : '',
+    type: values.type ?? 'boolean',
+    goal: values.goal ?? 1,
+    unit: typeof values.unit === 'string' ? values.unit : '',
+    frequencyType: values.frequencyType ?? 'daily',
+    frequencyDays: Array.isArray(values.frequencyDays) ? values.frequencyDays : [],
+    frequencyInterval: values.frequencyInterval ?? null,
+    timeOfDay: values.timeOfDay ?? 'any',
+    color: values.color ?? '#10b981',
+});
+
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
+    const { modal } = App.useApp();
     const [form] = Form.useForm();
     const [submitting, setSubmitting] = useState(false);
     const submittingRef = useRef(false);
+    const [snapshotHabit, setSnapshotHabit] = useState<Habit | null>(initialValues ?? null);
+    const initialSnapshotRef = useRef<string>('');
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+    const displayHabit = visible ? (initialValues ?? null) : snapshotHabit;
+    const isEditing = Boolean(displayHabit);
 
     useEffect(() => {
         if (visible) {
             submittingRef.current = false;
             setSubmitting(false);
+            setSnapshotHabit(initialValues ?? null);
             form.resetFields();
-            if (initialValues) {
-                form.setFieldsValue({
+            const nextValues = initialValues
+                ? {
                     ...initialValues,
                     timeOfDay: initialValues.timeOfDay ?? 'any',
                     color: initialValues.color ?? '#10b981',
                     frequencyType: initialValues.frequency?.type ?? 'daily',
                     frequencyDays: initialValues.frequency?.days,
                     frequencyInterval: initialValues.frequency?.interval,
-                });
-            } else {
-                form.setFieldsValue({
+                }
+                : {
+                    title: '',
                     type: 'boolean',
                     goal: 1,
                     unit: '次',
@@ -66,9 +96,10 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     frequencyDays: undefined,
                     frequencyInterval: undefined,
                     timeOfDay: 'any',
-                    color: '#10b981'
-                });
-            }
+                    color: '#10b981',
+                };
+            form.setFieldsValue(nextValues);
+            initialSnapshotRef.current = serializeHabitFormValues(nextValues);
         } else {
             submittingRef.current = false;
             setSubmitting(false);
@@ -100,7 +131,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 },
                 timeOfDay: values.timeOfDay,
                 color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.() ?? '#10b981',
-                icon: values.icon,
+                icon: initialValues?.icon,
                 id: initialValues?.id
             };
             await onSave(habitData);
@@ -112,29 +143,47 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         }
     };
 
-    // Preset colors
-    const PRESET_COLORS = [
-        { color: '#1677ff', name: '晴空蓝' },
-        { color: '#52c41a', name: '青草绿' },
-        { color: '#faad14', name: '琥珀黄' },
-        { color: '#f5222d', name: '火焰红' },
-        { color: '#722ed1', name: '罗兰紫' },
-        { color: '#eb2f96', name: '蔷薇粉' },
-        { color: '#13c2c2', name: '碧海青' },
-        { color: '#fa8c16', name: '落日橙' },
-    ];
+    const handleBeforeClose = () => {
+        if (submittingRef.current) return false;
+        const currentSerialized = serializeHabitFormValues(form.getFieldsValue(true) as Record<string, unknown>);
+        if (currentSerialized === initialSnapshotRef.current) {
+            return true;
+        }
+        const confirmModal = modal.confirm({
+            title: '放弃未保存的修改？',
+            content: '当前习惯表单有未保存的更改，关闭后将丢失。',
+            okText: '放弃并关闭',
+            cancelText: '继续编辑',
+            okButtonProps: { danger: true },
+            rootClassName: paperModalCompatClassNames.confirm,
+            onOk: () => {
+                confirmModal.destroy();
+                onCancel();
+            },
+        });
+        return false;
+    };
+
+    const handleCancelClick = () => {
+        if (handleBeforeClose()) {
+            onCancel();
+        }
+    };
 
     return (
         <PaperModal
-            title={initialValues ? "编辑习惯" : "新建习惯"}
+            className="habit-form-paper-modal"
+            title={isEditing ? "编辑习惯" : "新建习惯"}
             open={visible}
+            onBeforeClose={handleBeforeClose}
             onClose={onCancel}
             width={600}
             kind="form"
             fixedFooter
+            closeLabel={isEditing ? "关闭编辑习惯" : "关闭新建习惯"}
             footer={
                 <div className="paper-compact-actions">
-                    <DSButton intent="solid" mode="secondary" disabled={submitting} onClick={onCancel}>取消</DSButton>
+                    <DSButton intent="solid" mode="secondary" disabled={submitting} onClick={handleCancelClick}>取消</DSButton>
                     <DSButton intent="themed" mode="primary" loading={submitting} disabled={submitting} onClick={() => void handleOk()}>保存</DSButton>
                 </div>
             }
@@ -143,7 +192,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 <div className="pc-dlg-grid">
                     <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
-                            <DSInput placeholder="例如：早起、阅读、喝水" />
+                            <DSInput placeholder="例如：早起、阅读、喝水" onPressEnter={() => void handleOk()} />
                         </Form.Item>
                     </div>
                     <div>
@@ -153,7 +202,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                 </div>
 
-                <div className="pc-dlg-grid">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
                     <div>
                         <Form.Item name="type" label="打卡类型">
                             <Select classNames={selectClassNames} onChange={(value) => {
@@ -204,7 +253,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                          <Form.Item noStyle shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {({ getFieldValue }) => (
                                 <Form.Item name="unit" label="单位">
-                                    <DSInput disabled={getFieldValue('type') === 'boolean'} />
+                                    <DSInput disabled={getFieldValue('type') === 'boolean'} onPressEnter={() => void handleOk()} />
                                 </Form.Item>
                             )}
                         </Form.Item>
@@ -259,11 +308,15 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                         );
                                     }
                                     if (type === 'monthly') {
+                                        const selectedDays = getFieldValue('frequencyDays');
+                                        const hasMonthEndRisk = Array.isArray(selectedDays)
+                                            && selectedDays.some((day) => typeof day === 'number' && day >= 29);
                                         return (
                                             <Form.Item
                                                 key="monthly-days"
                                                 name="frequencyDays"
                                                 rules={[{ required: true, type: 'array', min: 1, message: '请至少选择一个日期' }]}
+                                                extra={hasMonthEndRisk ? '含 29–31 日时，遇小月或平年自动贴到当月最后一天触发。' : undefined}
                                             >
                                                 <Select mode="multiple" placeholder="选择日期" classNames={selectClassNames}>
                                                     {Array.from({ length: 31 }, (_, i) => (
@@ -291,7 +344,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                                     },
                                                 ]}
                                             >
-                                                <InputNumber min={0} precision={0} addonAfter="天" />
+                                                <InputNumber min={0} precision={0} suffix="天" style={{ width: '100%' }} />
                                             </Form.Item>
                                         );
                                     }

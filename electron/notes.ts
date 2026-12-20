@@ -3,64 +3,234 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   WebContents as ElectronWebContents,
 } from 'electron';
+import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
+import * as dbModule from './db';
+import { atomicWriteFileSafe } from './external/atomicFile';
+import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
+import {
+  createFtsIndexRepository,
+  type FtsNoteIndexInput,
+} from './storage/ftsIndexRepository';
+import {
+  NOTES_META_DIR,
+  NOTES_META_FILE,
+  assertValidMoveTarget,
+  assertWritableNoteTarget,
+  buildFileTree,
+  cleanupNotesMetaOnDelete,
+  createNotesError,
+  isMarkdownFileName,
+  migrateNotesMetaOnPathChange,
+  normalizeNotesMeta,
+  pathExists,
+  readNotesMetaFromRoot,
+  resolveAndValidateTargetPath,
+  resolvePathInRoot,
+  searchNotes,
+  validateNoteSegmentName,
+  writeNotesMetaToRoot,
+  type FileNode,
+  type NoteMetaEntry,
+  type NoteSearchResult,
+  type NotesError,
+  type NotesErrorCode,
+  type NotesLibraryMeta,
+} from './shared/notesFsCore';
+
+export {
+  NOTES_META_DIR,
+  NOTES_META_FILE,
+  assertValidMoveTarget,
+  assertWritableNoteTarget,
+  buildFileTree,
+  cleanupNotesMetaOnDelete,
+  createNotesError,
+  isMarkdownFileName,
+  migrateNotesMetaOnPathChange,
+  normalizeNotesMeta,
+  pathExists,
+  readNotesMetaFromRoot,
+  resolveAndValidateTargetPath,
+  resolvePathInRoot,
+  searchNotes,
+  validateNoteSegmentName,
+  writeNotesMetaToRoot,
+};
+
+export type {
+  FileNode,
+  NoteMetaEntry,
+  NoteSearchResult,
+  NotesError,
+  NotesErrorCode,
+  NotesLibraryMeta,
+};
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = electron;
 
-const store = new Store({ projectName: 'lifemanager' });
+let notesConfigStore: Store | null = null;
+const getNotesConfigStore = (): Store => {
+  if (!notesConfigStore) {
+    notesConfigStore = new Store({ projectName: 'lifemanager' });
+  }
+  return notesConfigStore;
+};
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export interface FileNode {
-  key: string;
-  title: string;
-  isLeaf: boolean;
-  children?: FileNode[];
-  type: 'file' | 'directory';
-  mtimeMs?: number;
-}
+let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
 
-export interface NoteSearchResult {
-  path: string;
-  title: string;
-  relativePath: string;
-  matchType: 'title' | 'content';
-  excerpt: string;
-}
+export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
+  externalWriteLeaseGuard = guard;
+};
 
-export interface NoteMetaEntry {
-  tags: string[];
-  starred?: boolean;
-}
+const assertNoExternalWriteLease = (channel: string): void => {
+  externalWriteLeaseGuard?.(channel);
+};
 
-export interface NotesLibraryMeta {
-  version: 1;
-  docs: Record<string, NoteMetaEntry>;
-}
+const getNotesFtsRepo = () => {
+  let getSqlite: (() => ReturnType<typeof dbModule.getMainSqliteDatabase>) | undefined;
+  try {
+    getSqlite = dbModule.getMainSqliteDatabase;
+  } catch {
+    return null;
+  }
+  if (typeof getSqlite !== 'function') {
+    return null;
+  }
+  try {
+    const sqliteDb = getSqlite();
+    if (!sqliteDb) {
+      return null;
+    }
+    return createFtsIndexRepository(sqliteDb);
+  } catch {
+    return null;
+  }
+};
 
-type NotesErrorCode =
-  | 'INVALID_PATH'
-  | 'NOTE_TARGET_MISSING'
-  | 'NOTE_TARGET_NOT_FILE'
-  | 'TARGET_PARENT_MISSING'
-  | 'TARGET_PARENT_NOT_DIRECTORY'
-  | 'TARGET_ALREADY_EXISTS'
-  | 'INVALID_MOVE_TARGET'
-  | 'EXPORT_VIEW_TIMEOUT'
-  | 'EXPORT_VIEW_FAILED'
-  | 'EXPORT_WINDOW_UNAVAILABLE'
-  | 'INVALID_EXPORT_TARGET'
-  | 'NOTES_UNKNOWN_ERROR';
+const toPosixRelativeNotePath = (root: string, targetPath: string): string =>
+  path.relative(root, targetPath).split(path.sep).join('/');
 
-type NotesError = Error & { code?: NotesErrorCode };
+const readNoteTagsFromRoot = async (root: string, relPosix: string): Promise<string[]> => {
+  try {
+    const meta = await readNotesMetaFromRoot(root);
+    const docs = meta?.docs;
+    if (!docs || typeof docs !== 'object') return [];
+    const normalizedKey = relPosix.replace(/\\/g, '/');
+    const windowsKey = normalizedKey.replace(/\//g, '\\');
+    const entry = docs[normalizedKey] ?? docs[windowsKey];
+    return Array.isArray(entry?.tags)
+      ? entry.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+};
 
-const createNotesError = (code: NotesErrorCode, message: string): NotesError => {
-  const error = new Error(message) as NotesError;
-  error.code = code;
-  return error;
+export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteIndexInput[]> => {
+  const tagsByPosixRel = new Map<string, string[]>();
+  const metaPath = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+  try {
+    const metaRaw = await fs.readFile(metaPath, 'utf-8');
+    const parsedMeta = JSON.parse(metaRaw) as { docs?: Record<string, { tags?: unknown }> };
+    if (parsedMeta?.docs && typeof parsedMeta.docs === 'object') {
+      for (const [docKey, metaEntry] of Object.entries(parsedMeta.docs)) {
+        const posixKey = docKey.replace(/\\/g, '/');
+        const tags = Array.isArray(metaEntry?.tags)
+          ? metaEntry.tags.filter((tag): tag is string => typeof tag === 'string')
+          : [];
+        tagsByPosixRel.set(posixKey, tags);
+      }
+    }
+  } catch {
+    // note-meta.json is optional; proceed with empty tags.
+  }
+
+  const collected: FtsNoteIndexInput[] = [];
+  const walk = async (currentDir: string) => {
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
+      try {
+        const content = await fs.readFile(fullPath, 'utf-8');
+        const relPosix = toPosixRelativeNotePath(notesRoot, fullPath);
+        collected.push({
+          notePath: relPosix,
+          title: entry.name.replace(/\.md$/i, ''),
+          content,
+          tags: tagsByPosixRel.get(relPosix) ?? [],
+        });
+      } catch {
+        // Skip unreadable markdown files during rebuild.
+      }
+    }
+  };
+
+  await walk(notesRoot);
+  return collected;
+};
+
+const syncSingleNoteFtsBestEffort = async (
+  root: string,
+  absFilePath: string,
+  contentOverride?: string,
+): Promise<void> => {
+  try {
+    if (!isMarkdownFileName(absFilePath)) return;
+    const ftsRepo = getNotesFtsRepo();
+    if (!ftsRepo) return;
+    const relPosix = toPosixRelativeNotePath(root, absFilePath);
+    const content = contentOverride !== undefined
+      ? contentOverride
+      : await fs.readFile(absFilePath, 'utf-8');
+    const tags = await readNoteTagsFromRoot(root, relPosix);
+    ftsRepo.upsertNoteIndex({
+      notePath: relPosix,
+      title: path.basename(absFilePath).replace(/\.md$/i, ''),
+      content,
+      tags,
+    });
+  } catch (error) {
+    console.warn('[Notes FTS Sync] Failed to upsert note index:', absFilePath, error);
+  }
+};
+
+const removeNoteFtsBestEffort = (root: string, absFilePath: string): void => {
+  try {
+    if (!isMarkdownFileName(absFilePath)) return;
+    const ftsRepo = getNotesFtsRepo();
+    if (!ftsRepo) return;
+    ftsRepo.removeNoteIndex(toPosixRelativeNotePath(root, absFilePath));
+  } catch (error) {
+    console.warn('[Notes FTS Sync] Failed to remove note index:', absFilePath, error);
+  }
+};
+
+const syncAllNotesFtsBestEffort = async (root: string): Promise<void> => {
+  try {
+    const ftsRepo = getNotesFtsRepo();
+    if (!ftsRepo) return;
+    const notes = await collectNotesForFts(root);
+    ftsRepo.syncNotesBatch(notes);
+  } catch (error) {
+    console.warn('[Notes FTS Sync] Failed to sync notes batch:', root, error);
+  }
 };
 
 const toErrorResult = (error: unknown, fallbackMessage: string) => {
@@ -74,124 +244,16 @@ const toErrorResult = (error: unknown, fallbackMessage: string) => {
 };
 
 export const getNotesRoot = (): string => {
-  const customPath = store.get('notesRootPath') as string | undefined;
+  const envOverride = process.env.LM_NOTES_ROOT?.trim();
+  if (envOverride) {
+    return path.resolve(envOverride);
+  }
+  const customPath = getNotesConfigStore().get('notesRootPath') as string | undefined;
   if (customPath) {
     return path.resolve(customPath);
   }
 
   return path.join(app.getPath('documents'), 'LifeManager', 'Notes');
-};
-
-export const isMarkdownFileName = (name: string): boolean => {
-  return name.toLowerCase().endsWith('.md');
-};
-
-const isRelativePathOutside = (relativePath: string): boolean =>
-  relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
-
-const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
-  const resolvedRoot = path.resolve(rootPath);
-  const resolvedTarget = path.resolve(targetPath);
-  const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return relativePath === '' || !isRelativePathOutside(relativePath);
-};
-
-const isSameResolvedPath = (leftPath: string, rightPath: string): boolean => {
-  return path.resolve(leftPath) === path.resolve(rightPath);
-};
-
-const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolean => {
-  if (process.platform !== 'win32' && process.platform !== 'darwin') {
-    return false;
-  }
-  const resolvedSource = path.resolve(sourcePath);
-  const resolvedTarget = path.resolve(targetPath);
-  return resolvedSource !== resolvedTarget && resolvedSource.toLowerCase() === resolvedTarget.toLowerCase();
-};
-
-const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
-  const resolvedCandidate = path.resolve(candidatePath);
-  const resolvedParent = path.resolve(parentPath);
-  const relativePath = path.relative(resolvedParent, resolvedCandidate);
-  return relativePath !== '' && !isRelativePathOutside(relativePath);
-};
-
-const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
-const hasControlCharacter = (value: string): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    if (value.charCodeAt(i) <= 0x1f) {
-      return true;
-    }
-  }
-  return false;
-};
-
-export const validateNoteSegmentName = (segment: string): string => {
-  if (typeof segment !== 'string') {
-    throw createNotesError('INVALID_PATH', '无效的文件或文件夹名称');
-  }
-  const trimmed = segment.trim();
-  if (
-    !trimmed ||
-    segment.includes('/') ||
-    segment.includes('\\') ||
-    trimmed === '.' ||
-    trimmed === '..' ||
-    trimmed.startsWith('.') ||
-    WINDOWS_ILLEGAL_NAME_RE.test(segment) ||
-    hasControlCharacter(segment)
-  ) {
-    throw createNotesError('INVALID_PATH', '名称不能包含非法字符或以点号开头');
-  }
-  return segment;
-};
-
-const resolveAndValidateTargetPath = (rawTargetPath: string, rootPath: string): string => {
-  if (typeof rawTargetPath !== 'string' || !rawTargetPath.trim()) {
-    throw createNotesError('INVALID_PATH', '名称不能为空');
-  }
-  if (rawTargetPath.endsWith('/') || rawTargetPath.endsWith('\\')) {
-    throw createNotesError('INVALID_PATH', '名称不能以路径分隔符结尾');
-  }
-  const lastRawSegment = rawTargetPath.split(/[\\/]/).pop() ?? '';
-  if (!lastRawSegment.trim()) {
-    throw createNotesError('INVALID_PATH', '名称不能为空');
-  }
-
-  const resolvedRoot = path.resolve(rootPath);
-  const safeTargetPath = resolvePathInRoot(rawTargetPath, resolvedRoot);
-  const relativePath = path.relative(resolvedRoot, safeTargetPath);
-  if (!relativePath) {
-    throw createNotesError('INVALID_PATH', '名称不能为空');
-  }
-
-  for (const segment of relativePath.split(path.sep)) {
-    validateNoteSegmentName(segment);
-  }
-
-  return safeTargetPath;
-};
-
-export const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
-  const resolvedRoot = path.resolve(rootPath);
-  const candidate = path.isAbsolute(inputPath)
-    ? path.resolve(inputPath)
-    : path.resolve(resolvedRoot, inputPath);
-
-  if (!isPathWithinRoot(candidate, resolvedRoot)) {
-    throw createNotesError('INVALID_PATH', 'Path is outside notes root');
-  }
-
-  return candidate;
-};
-
-export const pathExists = async (targetPath: string): Promise<boolean> => {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 export const ensureRootExists = async () => {
@@ -204,354 +266,14 @@ export const ensureRootExists = async () => {
   return root;
 };
 
-const NOTES_META_DIR = '.lifemanager';
-const NOTES_META_FILE = 'note-meta.json';
-
-const getNotesMetaPath = (root: string) => path.join(root, NOTES_META_DIR, NOTES_META_FILE);
-
-const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
-  const meta = (value && typeof value === 'object' ? value : {}) as Partial<NotesLibraryMeta>;
-  const docs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs ?? {})) {
-    if (!entry || typeof entry !== 'object') continue;
-    const tags = Array.isArray((entry as NoteMetaEntry).tags)
-      ? (entry as NoteMetaEntry).tags
-        .filter((tag): tag is string => typeof tag === 'string')
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-        .slice(0, 20)
-      : [];
-    const starred = (entry as NoteMetaEntry).starred === true;
-    if (tags.length === 0 && !starred) continue;
-    docs[key] = {
-      tags,
-      ...(starred ? { starred: true } : {}),
-    };
-  }
-  return { version: 1, docs };
-};
-
-const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
-  try {
-    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
-    return normalizeNotesMeta(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-};
-
-const migrateNotesMetaOnPathChange = async (
-  root: string,
-  oldAbsPath: string,
-  newAbsPath: string,
-): Promise<void> => {
-  const meta = await readExistingNotesMeta(root);
-  if (!meta) return;
-
-  let changed = false;
-  const nextDocs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs)) {
-    const resolvedKey = path.resolve(root, key);
-    if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
-      nextDocs[path.relative(root, newAbsPath)] = entry;
-      changed = true;
-    } else if (isNestedPath(resolvedKey, oldAbsPath)) {
-      const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
-      nextDocs[path.relative(root, relocatedAbs)] = entry;
-      changed = true;
-    } else {
-      nextDocs[key] = entry;
-    }
-  }
-
-  if (changed) {
-    await writeNotesMeta({ version: 1, docs: nextDocs });
-  }
-};
-
-const cleanupNotesMetaOnDelete = async (
-  root: string,
-  deletedAbsPath: string,
-): Promise<void> => {
-  const meta = await readExistingNotesMeta(root);
-  if (!meta) return;
-
-  let changed = false;
-  const nextDocs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs)) {
-    const resolvedKey = path.resolve(root, key);
-    if (isSameResolvedPath(resolvedKey, deletedAbsPath) || isNestedPath(resolvedKey, deletedAbsPath)) {
-      changed = true;
-      continue;
-    }
-    nextDocs[key] = entry;
-  }
-
-  if (changed) {
-    await writeNotesMeta({ version: 1, docs: nextDocs });
-  }
-};
-
 export const readNotesMeta = async (): Promise<NotesLibraryMeta> => {
   const root = await ensureRootExists();
-  try {
-    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
-    return normalizeNotesMeta(JSON.parse(raw));
-  } catch {
-    return { version: 1, docs: {} };
-  }
+  return readNotesMetaFromRoot(root);
 };
 
 export const writeNotesMeta = async (meta: NotesLibraryMeta): Promise<void> => {
   const root = await ensureRootExists();
-  const metaDir = path.join(root, NOTES_META_DIR);
-  await fs.mkdir(metaDir, { recursive: true });
-  await fs.writeFile(getNotesMetaPath(root), JSON.stringify(normalizeNotesMeta(meta), null, 2), 'utf-8');
-};
-
-const getSearchExcerpt = (content: string, matchIndex: number): string => {
-  if (!content.trim()) return '空白笔记';
-
-  const lineStart = content.lastIndexOf('\n', matchIndex);
-  const lineEnd = content.indexOf('\n', matchIndex);
-  const start = lineStart >= 0 ? lineStart + 1 : 0;
-  const end = lineEnd >= 0 ? lineEnd : content.length;
-  const rawLine = content.slice(start, end).trim();
-  const excerptSource = rawLine || content.trim();
-
-  if (excerptSource.length <= 120) {
-    return excerptSource;
-  }
-
-  const sliceStart = Math.max(0, matchIndex - 36);
-  const sliceEnd = Math.min(content.length, matchIndex + 84);
-  const snippet = content.slice(sliceStart, sliceEnd).replace(/\s+/g, ' ').trim();
-  return `${sliceStart > 0 ? '...' : ''}${snippet}${sliceEnd < content.length ? '...' : ''}`;
-};
-
-const SEARCH_TOKEN_SPLIT_REGEX = /[\s,，。、;；:：/|+]+/;
-
-interface ScoredNoteSearchResult extends NoteSearchResult {
-  hitScore: number;
-}
-
-const tokenizeSearchQuery = (normalizedQuery: string): string[] => {
-  const seen = new Set<string>();
-  const tokens: string[] = [];
-
-  for (const part of normalizedQuery.split(SEARCH_TOKEN_SPLIT_REGEX)) {
-    const token = part.trim();
-    if (!token || seen.has(token)) continue;
-    seen.add(token);
-    tokens.push(token);
-  }
-
-  return tokens;
-};
-
-const collectSearchResults = async (
-  dirPath: string,
-  rootPath: string,
-  normalizedQuery: string,
-  tokens: readonly string[],
-): Promise<ScoredNoteSearchResult[]> => {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
-  entries.sort((left, right) => {
-    if (left.isDirectory() && !right.isDirectory()) return -1;
-    if (!left.isDirectory() && right.isDirectory()) return 1;
-    return left.name.localeCompare(right.name);
-  });
-
-  const results: ScoredNoteSearchResult[] = [];
-  const requiredTokenHits = tokens.length >= 2
-    ? Math.max(2, Math.ceil(tokens.length * 0.6))
-    : 0;
-
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    if (entry.isFile() && !isMarkdownFileName(entry.name)) continue;
-
-    const fullPath = path.join(dirPath, entry.name);
-
-    if (entry.isDirectory()) {
-      results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery, tokens));
-      continue;
-    }
-
-    const content = await fs.readFile(fullPath, 'utf-8');
-    const normalizedTitle = entry.name.toLowerCase();
-    const normalizedContent = content.toLowerCase();
-    const titleMatches = normalizedTitle.includes(normalizedQuery);
-    const contentMatchIndex = normalizedContent.indexOf(normalizedQuery);
-
-    if (titleMatches || contentMatchIndex >= 0) {
-      results.push({
-        path: fullPath,
-        title: entry.name,
-        relativePath: path.relative(rootPath, fullPath),
-        matchType: titleMatches ? 'title' : 'content',
-        excerpt: getSearchExcerpt(content, Math.max(contentMatchIndex, 0)),
-        hitScore: tokens.length >= 2 ? tokens.length + 1 : 1,
-      });
-      continue;
-    }
-
-    if (tokens.length < 2) {
-      continue;
-    }
-
-    let hitCount = 0;
-    let titleTokenMatched = false;
-    let earliestContentMatchIndex = -1;
-
-    for (const token of tokens) {
-      const inTitle = normalizedTitle.includes(token);
-      const tokenContentIndex = normalizedContent.indexOf(token);
-      const inContent = tokenContentIndex >= 0;
-
-      if (!inTitle && !inContent) {
-        continue;
-      }
-
-      hitCount += 1;
-      if (inTitle) {
-        titleTokenMatched = true;
-      }
-      if (inContent && (earliestContentMatchIndex < 0 || tokenContentIndex < earliestContentMatchIndex)) {
-        earliestContentMatchIndex = tokenContentIndex;
-      }
-    }
-
-    if (hitCount < tokens.length && hitCount < requiredTokenHits) {
-      continue;
-    }
-
-    results.push({
-      path: fullPath,
-      title: entry.name,
-      relativePath: path.relative(rootPath, fullPath),
-      matchType: titleTokenMatched ? 'title' : 'content',
-      excerpt: getSearchExcerpt(content, Math.max(earliestContentMatchIndex, 0)),
-      hitScore: hitCount,
-    });
-  }
-
-  return results;
-};
-
-export const searchNotes = async (
-  rootPath: string,
-  query: string,
-  options?: { limit?: number },
-): Promise<NoteSearchResult[]> => {
-  const trimmedQuery = query.trim().toLowerCase();
-  if (!trimmedQuery) {
-    return [];
-  }
-
-  const limit = Math.max(1, Math.floor(options?.limit ?? 50));
-  const tokens = tokenizeSearchQuery(trimmedQuery);
-  const results = await collectSearchResults(rootPath, rootPath, trimmedQuery, tokens);
-
-  return results
-    .sort((left, right) => {
-      if (left.hitScore !== right.hitScore) {
-        return right.hitScore - left.hitScore;
-      }
-
-      if (left.matchType !== right.matchType) {
-        return left.matchType === 'title' ? -1 : 1;
-      }
-
-      return left.relativePath.localeCompare(right.relativePath);
-    })
-    .slice(0, limit)
-    .map((item): NoteSearchResult => ({
-      path: item.path,
-      title: item.title,
-      relativePath: item.relativePath,
-      matchType: item.matchType,
-      excerpt: item.excerpt,
-    }));
-};
-
-export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
-  entries.sort((left, right) => {
-    if (left.isDirectory() && !right.isDirectory()) return -1;
-    if (!left.isDirectory() && right.isDirectory()) return 1;
-    return left.name.localeCompare(right.name);
-  });
-
-  const nodes: FileNode[] = [];
-
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    if (entry.isFile() && !isMarkdownFileName(entry.name)) continue;
-
-    const fullPath = path.join(dirPath, entry.name);
-    let stat: { mtimeMs?: number } | null = null;
-    try {
-      stat = await fs.stat(fullPath);
-    } catch {
-      stat = null;
-    }
-    const node: FileNode = {
-      key: fullPath,
-      title: entry.name,
-      isLeaf: !entry.isDirectory(),
-      type: entry.isDirectory() ? 'directory' : 'file',
-      mtimeMs: stat?.mtimeMs,
-    };
-
-    if (entry.isDirectory()) {
-      node.children = await buildFileTree(fullPath);
-    }
-
-    nodes.push(node);
-  }
-
-  return nodes;
-};
-
-export const assertWritableNoteTarget = async (targetPath: string) => {
-  let stat;
-  try {
-    stat = await fs.stat(targetPath);
-  } catch {
-    throw createNotesError('NOTE_TARGET_MISSING', 'Note target does not exist');
-  }
-
-  if (!stat.isFile()) {
-    throw createNotesError('NOTE_TARGET_NOT_FILE', 'Note target must be a file');
-  }
-};
-
-export const assertValidMoveTarget = async (sourcePath: string, targetPath: string) => {
-  const sourceStat = await fs.stat(sourcePath);
-  const targetParentPath = path.dirname(targetPath);
-
-  let targetParentStat;
-  try {
-    targetParentStat = await fs.stat(targetParentPath);
-  } catch {
-    throw createNotesError('TARGET_PARENT_MISSING', 'Move target parent does not exist');
-  }
-
-  if (!targetParentStat.isDirectory()) {
-    throw createNotesError('TARGET_PARENT_NOT_DIRECTORY', 'Move target parent must be a directory');
-  }
-
-  if (
-    sourceStat.isDirectory() &&
-    (isSameResolvedPath(sourcePath, targetPath) || isNestedPath(targetPath, sourcePath))
-  ) {
-    throw createNotesError('INVALID_MOVE_TARGET', 'Cannot move a directory into itself or its descendant');
-  }
-
-  if (!isCaseOnlyRename(sourcePath, targetPath) && (await pathExists(targetPath))) {
-    throw createNotesError('TARGET_ALREADY_EXISTS', 'Move target already exists');
-  }
+  await writeNotesMetaToRoot(root, meta);
 };
 
 const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFilePath: string) => {
@@ -726,7 +448,10 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:write-meta', async (_event, meta: NotesLibraryMeta) => {
     try {
+      assertNoExternalWriteLease('notes:write-meta');
+      const root = await ensureRootExists();
       await writeNotesMeta(meta);
+      await syncAllNotesFtsBestEffort(root);
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write notes metadata');
@@ -757,10 +482,12 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:write-file', async (_event, filePath: string, content: string) => {
     try {
+      assertNoExternalWriteLease('notes:write-file');
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       await assertWritableNoteTarget(safePath);
-      await fs.writeFile(safePath, content, 'utf-8');
+      await atomicWriteFileSafe(safePath, content);
+      await syncSingleNoteFtsBestEffort(root, safePath, content);
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write note');
@@ -769,6 +496,7 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:create', async (_event, targetPath: string, type: 'file' | 'directory') => {
     try {
+      assertNoExternalWriteLease('notes:create');
       const root = await ensureRootExists();
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
 
@@ -781,7 +509,8 @@ export const setupNotesHandlers = () => {
         if (await pathExists(safeTargetPath)) {
           throw createNotesError('TARGET_ALREADY_EXISTS', 'Note already exists');
         }
-        await fs.writeFile(safeTargetPath, '', 'utf-8');
+        await atomicWriteFileSafe(safeTargetPath, '');
+        await syncSingleNoteFtsBestEffort(root, safeTargetPath, '');
       }
 
       return { success: true };
@@ -792,12 +521,20 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:rename', async (_event, oldPath: string, newPath: string) => {
     try {
+      assertNoExternalWriteLease('notes:rename');
       const root = await ensureRootExists();
       const safeOldPath = resolvePathInRoot(oldPath, root);
       const safeNewPath = resolveAndValidateTargetPath(newPath, root);
       await assertValidMoveTarget(safeOldPath, safeNewPath);
       await fs.rename(safeOldPath, safeNewPath);
       await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
+      const renamedStat = await fs.stat(safeNewPath).catch(() => null);
+      if (renamedStat?.isDirectory()) {
+        await syncAllNotesFtsBestEffort(root);
+      } else {
+        removeNoteFtsBestEffort(root, safeOldPath);
+        await syncSingleNoteFtsBestEffort(root, safeNewPath);
+      }
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to rename note');
@@ -806,22 +543,41 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:delete', async (_event, filePath: string) => {
     try {
+      assertNoExternalWriteLease('notes:delete');
+    } catch (error) {
+      return toErrorResult(error, 'Failed to delete note');
+    }
+
+    try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
+      const deletingStat = await fs.stat(safePath).catch(() => null);
+      const isDir = deletingStat?.isDirectory() ?? false;
       await shell.trashItem(safePath);
       await cleanupNotesMetaOnDelete(root, safePath);
+      if (isDir) {
+        await syncAllNotesFtsBestEffort(root);
+      } else {
+        removeNoteFtsBestEffort(root, safePath);
+      }
       return { success: true };
     } catch {
       try {
         const root = await ensureRootExists();
         const safePath = resolvePathInRoot(filePath, root);
         const stat = await fs.stat(safePath);
-        if (stat.isDirectory()) {
+        const isDir = stat.isDirectory();
+        if (isDir) {
           await fs.rm(safePath, { recursive: true, force: true });
         } else {
           await fs.unlink(safePath);
         }
         await cleanupNotesMetaOnDelete(root, safePath);
+        if (isDir) {
+          await syncAllNotesFtsBestEffort(root);
+        } else {
+          removeNoteFtsBestEffort(root, safePath);
+        }
         return { success: true };
       } catch (error) {
         return toErrorResult(error, 'Failed to delete note');
@@ -831,12 +587,20 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:move', async (_event, sourcePath: string, targetPath: string) => {
     try {
+      assertNoExternalWriteLease('notes:move');
       const root = await ensureRootExists();
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
       await assertValidMoveTarget(safeSourcePath, safeTargetPath);
       await fs.rename(safeSourcePath, safeTargetPath);
       await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
+      const movedStat = await fs.stat(safeTargetPath).catch(() => null);
+      if (movedStat?.isDirectory()) {
+        await syncAllNotesFtsBestEffort(root);
+      } else {
+        removeNoteFtsBestEffort(root, safeSourcePath);
+        await syncSingleNoteFtsBestEffort(root, safeTargetPath);
+      }
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to move note');
@@ -871,6 +635,7 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:import', async (_event, sourcePath: string, targetDir?: string) => {
     try {
+      assertNoExternalWriteLease('notes:import');
       const root = await ensureRootExists();
       const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
       if (!isMarkdownFileName(sourcePath)) {
@@ -893,7 +658,8 @@ export const setupNotesHandlers = () => {
         destPath = path.join(resolvedTargetDir, `${stem} (${index})${ext}`);
       }
 
-      await fs.writeFile(destPath, content, 'utf-8');
+      await atomicWriteFileSafe(destPath, content);
+      await syncSingleNoteFtsBestEffort(root, destPath, content);
       return { success: true, importedPath: destPath };
     } catch (error) {
       return toErrorResult(error, 'Failed to import markdown');
@@ -943,13 +709,15 @@ export const setupNotesHandlers = () => {
 
   registerHandle('notes:set-root', async (_event, nextRootPath: string) => {
     try {
+      assertNoExternalWriteLease('notes:set-root');
       if (!nextRootPath || typeof nextRootPath !== 'string') {
         throw createNotesError('INVALID_PATH', 'Invalid notes root path');
       }
 
       const resolvedRoot = path.resolve(nextRootPath);
       await fs.mkdir(resolvedRoot, { recursive: true });
-      store.set('notesRootPath', resolvedRoot);
+      getNotesConfigStore().set('notesRootPath', resolvedRoot);
+      await syncAllNotesFtsBestEffort(resolvedRoot);
       return { success: true, rootPath: resolvedRoot };
     } catch (error) {
       return toErrorResult(error, 'Failed to set notes root');

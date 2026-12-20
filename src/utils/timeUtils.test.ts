@@ -109,5 +109,11 @@ describe('timeUtils', () => {
         // unless we assume it's relative to the other time. 
         // But checkTimeConflict assumes absolute time on a standard day (2000-01-01).
     });
+
+    it('skips invalid time strings safely instead of producing NaN', () => {
+        expect(checkTimeConflict('bad', '10:00', existingLogs)).toEqual([]);
+        const withInvalid = [...existingLogs, { startTime: '99:99', endTime: 'bad', id: 'bad', tag: 'Bad' }];
+        expect(checkTimeConflict('10:15', '10:45', withInvalid).map((item) => item.id)).toEqual(['1']);
+    });
   });
 });

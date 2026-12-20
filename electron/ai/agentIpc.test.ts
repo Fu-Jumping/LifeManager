@@ -1274,6 +1274,46 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
     }
   });
 
+  it('blocks mutating renderer IPC handlers under active external write lease while keeping listPending and getToolBus open (K-3)', async () => {
+    const agentModule = await import('./agentIpc');
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([]);
+      const service = agentModule.setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T16:30:00.000Z',
+      });
+
+      const guardFn = (channel: string) => {
+        throw new Error(`外部 AI 正在只读观战模式写入，已拦截 ${channel}`);
+      };
+      (agentModule as { setExternalWriteLeaseGuard?: (g: ((c: string) => void) | null) => void }).setExternalWriteLeaseGuard?.(guardFn);
+      try {
+        expect(() => handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'session-1')).not.toThrow();
+        expect(service.getToolBus().listDefinitions().length).toBeGreaterThan(0);
+
+        const mutatingChannels = [
+          AI_AGENT_IPC_CHANNELS.run,
+          AI_AGENT_IPC_CHANNELS.resume,
+          AI_AGENT_IPC_CHANNELS.reject,
+          AI_AGENT_IPC_CHANNELS.undo,
+        ];
+        for (const ch of mutatingChannels) {
+          expect(() => handlers.get(ch)!({}, {})).toThrow(/只读观战模式/);
+        }
+      } finally {
+        (agentModule as { setExternalWriteLeaseGuard?: (g: ((c: string) => void) | null) => void }).setExternalWriteLeaseGuard?.(null);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
   it('allows Tier B memory.forget after loading memory-and-profile-steward while keeping memory.save_fact blocked (ISS-017)', async () => {
     const { store, notesRoot, mutateDB } = await setupRealEnvironment();
     try {

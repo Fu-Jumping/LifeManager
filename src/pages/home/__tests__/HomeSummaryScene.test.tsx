@@ -80,6 +80,56 @@ describe('HomeSummaryScene layout', () => {
     expect(sceneSource).not.toContain('lm-home-drag-band');
   });
 
+  it('filters empty columns when cards are hidden, balances two-column splits, and shows empty hint when all hidden', () => {
+    expect(buildHomeCardColumns(['goals', 'sleep'], 3)).toEqual([
+      ['goals'],
+      ['sleep'],
+    ]);
+    expect(buildHomeCardColumns(['sleep', 'goals', 'diet', 'habits'], 2)).toEqual([
+      ['sleep', 'goals'],
+      ['diet', 'habits'],
+    ]);
+    expect(buildHomeCardColumns([], 3)).toEqual([]);
+
+    const { rerender } = render(
+      <HomeSummaryScene
+        hero={<div data-testid="mock-hero" />}
+        cards={{
+          goals: <div data-testid="mock-goals" />,
+          sleep: <div data-testid="mock-sleep" />,
+        }}
+      />,
+    );
+
+    const columns = screen.getByTestId('home-summary-columns');
+    expect(columns).toHaveAttribute('data-rendered-columns', '2');
+    expect(columns).toHaveAttribute('data-lead-journal', 'false');
+    expect(columns.querySelectorAll('.lm-home-column')).toHaveLength(2);
+
+    rerender(<HomeSummaryScene hero={<div data-testid="mock-hero" />} cards={{}} />);
+    expect(screen.getByTestId('home-summary-empty')).toBeInTheDocument();
+  });
+
+  it('scopes journal body font size away from headings, removes block-content-editable min-height 100%, and preserves focus track contrast', () => {
+    const h1Block = getCssBlock(sceneCss, /\.lm-home-journal__editor \.block-h1\s*\{([\s\S]*?)\n\}/);
+    const h2Block = getCssBlock(sceneCss, /\.lm-home-journal__editor \.block-h2\s*\{([\s\S]*?)\n\}/);
+    const h3Block = getCssBlock(sceneCss, /\.lm-home-journal__editor \.block-h3\s*\{([\s\S]*?)\n\}/);
+    expect(h1Block).toContain('font-size: 20px');
+    expect(h2Block).toContain('font-size: 17px');
+    expect(h3Block).toContain('font-size: 15px');
+
+    const sharedEditorBlock = getCssBlock(
+      sceneCss,
+      /\.lm-home-journal__editor \.ProseMirror,\s*\.lm-home-journal__editor \.block-content-editable,\s*\.lm-home-journal__editor \.block-item,\s*\.lm-home-journal__editor \.block-content\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(sharedEditorBlock).not.toContain('min-height: 100%');
+    expect(sharedEditorBlock).not.toContain('font-size: 14px');
+
+    const focusSegBlock = getCssBlock(sceneCss, /\.lm-home-focus__segment\s*\{([\s\S]*?)\n\}/);
+    expect(focusSegBlock).toContain('color-mix(in srgb, var(--lm-paper-accent) 76%, var(--lm-paper-surface))');
+    expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-focus__segment");
+  });
+
   it('anchors palm shadow and theme glow to y=0, decards non-journal sections, and adapts dark warm-charcoal 4x6 themes', () => {
     const rootBlock = getCssBlock(sceneCss, /\.lm-home-summary\s*\{([\s\S]*?)\n\}/);
     expect(rootBlock).toContain('padding-top: 46px');

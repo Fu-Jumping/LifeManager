@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -130,6 +130,11 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     expect(endpointInput).toHaveValue('');
     expect(screen.getByLabelText('Tavily API Key')).toBeInTheDocument();
 
+    // 保存密钥按钮在空输入时应禁用，输入后可保存并显示独立清除按钮
+    const saveKeyBtn = screen.getByTestId('ai-web-search-key-save');
+    expect(saveKeyBtn).toBeDisabled();
+    expect(screen.queryByTestId('ai-web-search-key-clear')).not.toBeInTheDocument();
+
     // 开启联网搜索 + 填 endpoint + 保存密钥。
     fireEvent.click(enabledSwitch);
     fireEvent.change(endpointInput, {
@@ -138,11 +143,13 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     fireEvent.change(screen.getByLabelText('Tavily API Key'), {
       target: { value: 'tvly-test-key' },
     });
-    fireEvent.click(screen.getByTestId('ai-web-search-key-save'));
+    expect(saveKeyBtn).not.toBeDisabled();
+    fireEvent.click(saveKeyBtn);
 
     await waitFor(() => {
       expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-test-key');
     });
+    expect(await screen.findByTestId('ai-web-search-key-clear')).toBeInTheDocument();
 
     // 保存设置：配置写入设备本地配置槽（不进 settings JSON）。
     fireEvent.click(saveSettingsButton);
@@ -154,5 +161,111 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
       });
     });
     expect(saveSettingsMock).toHaveBeenCalled();
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
+
+  it('mounts ExternalAgentStatusPanel below connection card and lazily opens ExternalAgentHubModal', async () => {
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetStatus: vi.fn(async () => ({
+        running: true,
+        mode: 'gui',
+        host: '127.0.0.1',
+        port: 43120,
+        protocolVersion: '2025-11-25',
+        startedAt: '2026-12-18T08:00:00.000Z',
+        idleTimeoutMs: 300_000,
+        leaseState: {
+          mode: 'idle',
+          leaseId: null,
+          batchId: null,
+          clientId: null,
+          clientDisplayName: null,
+          currentActionSummary: null,
+          startedAt: null,
+          lastHeartbeatAt: null,
+          expiresAt: null,
+          readCountActive: 0,
+          deferredFocusCount: 0,
+          deferredFocusItems: [],
+          dirtySourceIds: [],
+          lastError: null,
+        },
+        clientPolicies: {
+          antigravity: {
+            clientId: 'antigravity',
+            enabled: true,
+            scope: 'write_r2_trusted_snapshot',
+            updatedAt: '2026-12-18T08:00:00.000Z',
+          },
+          codex: {
+            clientId: 'codex',
+            enabled: true,
+            scope: 'write_r1',
+            updatedAt: '2026-12-18T08:00:00.000Z',
+          },
+          claude: {
+            clientId: 'claude',
+            enabled: true,
+            scope: 'read',
+            updatedAt: '2026-12-18T08:00:00.000Z',
+          },
+          workbuddy: {
+            clientId: 'workbuddy',
+            enabled: true,
+            scope: 'write_r2_trusted_snapshot',
+            updatedAt: '2026-12-18T08:00:00.000Z',
+          },
+          zcode: {
+            clientId: 'zcode',
+            enabled: true,
+            scope: 'read',
+            updatedAt: '2026-12-18T08:00:00.000Z',
+          },
+        },
+        recentBatches: [],
+        recentAuditEntries: [],
+      })),
+      externalAgentGenerateClientConfig: vi.fn(async ({ clientId }: { clientId: string }) => ({
+        clientId,
+        displayName: clientId,
+        scope: 'write_r2_trusted_snapshot',
+        group: 'all',
+        format: 'json',
+        fileName: `${clientId}.json`,
+        targetPathHint: `~/.config/${clientId}.json`,
+        content: `{"client":"${clientId}"}`,
+      })),
+      externalAgentListAuditBatches: vi.fn(async () => []),
+      externalAgentSubscribeLeaseState: vi.fn(() => () => undefined),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+    };
+
+    await renderAiSettingsModal();
+
+    const statusPanel = await screen.findByTestId('external-agent-status-panel');
+    expect(statusPanel).toBeInTheDocument();
+    expect(statusPanel).toHaveTextContent('外部桌面 AI 协同');
+    expect(await within(statusPanel).findByText('在线')).toBeInTheDocument();
+
+    // 验证协同中心弹窗在点击前处于懒加载未挂载状态
+    expect(screen.queryByTestId('external-agent-hub-modal')).not.toBeInTheDocument();
+
+    fireEvent.click(within(statusPanel).getByRole('button', { name: '打开协同中心' }));
+
+    const hubModal = await screen.findByTestId('external-agent-hub-modal');
+    expect(hubModal).toBeInTheDocument();
+    expect(within(hubModal).getByText('外部桌面 AI 协同中心')).toBeInTheDocument();
+    expect(within(hubModal).getByRole('tab', { name: '客户端权限' })).toBeInTheDocument();
+    expect(within(hubModal).getByRole('tab', { name: '实时观战' })).toBeInTheDocument();
+    expect(within(hubModal).getByRole('tab', { name: '审计与撤销' })).toBeInTheDocument();
+
+    fireEvent.click(within(hubModal).getByRole('button', { name: '关闭' }));
+    await waitFor(() => {
+      const dialog = screen.queryByTestId('external-agent-hub-modal');
+      if (dialog) {
+        expect(dialog).not.toBeVisible();
+      }
+    });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 });

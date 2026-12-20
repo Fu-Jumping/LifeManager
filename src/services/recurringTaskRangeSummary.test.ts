@@ -152,4 +152,50 @@ describe('recurringTaskRangeSummary', () => {
       'recurring-series:2026-05-12',
     ]);
   });
+
+  it('includes overlapping range tasks (including inverted dates) and skips stale occurrence tombstones', () => {
+    const snapshot = createSnapshot();
+    snapshot.tasks = [
+      createTask({
+        id: 'spanning-range',
+        title: 'Spanning range',
+        dateMode: 'range',
+        startDate: '2026-05-01',
+        endDate: '2026-05-15',
+      }),
+      createTask({
+        id: 'inverted-range',
+        title: 'Inverted range',
+        dateMode: 'range',
+        startDate: '2026-05-12',
+        endDate: '2026-05-08',
+      }),
+      createTask({
+        id: 'edited-rule',
+        title: 'Moved start recurring',
+        dateMode: 'recurring',
+        startDate: '2026-05-20',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      }),
+    ];
+    snapshot.taskOccurrences = [
+      {
+        id: buildTaskOccurrenceRecordId('edited-rule', '2026-05-06'),
+        taskId: 'edited-rule',
+        occurrenceDate: '2026-05-06',
+        statusOverride: 'skipped',
+        createdAt: '2026-05-06T08:00:00.000Z',
+        updatedAt: '2026-05-06T08:00:00.000Z',
+      },
+    ];
+
+    const summary = buildTaskRangeSummary(snapshot, {
+      startDate: '2026-05-04',
+      endDate: '2026-05-10',
+    });
+
+    expect(summary.tasks.map((task) => task.id)).toEqual(['spanning-range', 'inverted-range']);
+    expect(summary.skipped).toBe(0);
+    expect(summary.total).toBe(2);
+  });
 });

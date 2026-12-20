@@ -10,6 +10,7 @@ const taskSelection: FocusSelection = { type: 'task', taskId: 'task-1', label: '
 const customSelection: FocusSelection = { type: 'custom', label: '阅读' };
 
 let bridgeSnapshot: FocusSessionSnapshot = focusSessionFallbackSnapshot;
+let bridgeHydrated = true;
 const bridgeStart = vi.fn();
 const bridgePause = vi.fn();
 const bridgeResume = vi.fn();
@@ -23,6 +24,7 @@ vi.mock('./useFocusSessionBridge', async (importOriginal) => {
     ...actual,
     useFocusSessionBridge: () => ({
       snapshot: bridgeSnapshot,
+      hydrated: bridgeHydrated,
       start: bridgeStart,
       pause: bridgePause,
       resume: bridgeResume,
@@ -106,6 +108,7 @@ const renderController = (
 describe('useFocusTimerController', () => {
   beforeEach(() => {
     bridgeSnapshot = focusSessionFallbackSnapshot;
+    bridgeHydrated = true;
     bridgeStart.mockResolvedValue(focusSessionFallbackSnapshot);
     bridgePause.mockResolvedValue(focusSessionFallbackSnapshot);
     bridgeResume.mockResolvedValue(focusSessionFallbackSnapshot);
@@ -513,5 +516,68 @@ describe('useFocusTimerController', () => {
 
     expect(focusSessionSetIdlePreview).toHaveBeenCalledTimes(1);
     expect(bridgeToggleFloating).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips automatic idle preview sync before bridge hydration completes', () => {
+    bridgeHydrated = false;
+    const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      focusSessionSetIdlePreview,
+    };
+
+    const { rerender } = renderController(taskSelection);
+    expect(focusSessionSetIdlePreview).not.toHaveBeenCalled();
+
+    bridgeHydrated = true;
+    rerender();
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('FOC-17: prefers lastStopSaved and lastStoppedElapsedMs returned by stop() over stale pre-stop snapshot', async () => {
+    const onInfo = vi.fn();
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 55_000,
+    });
+    const { result, rerender } = renderController(taskSelection, { onInfo });
+
+    // 主进程结算时已达到 63s 并落库：即使停止前旧快照只有 55s，也不得误弹「时间太短，不保存记录」
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      elapsedMs: 0,
+      lastStopSaved: true,
+      lastStoppedElapsedMs: 63_000,
+    }));
+    await act(async () => {
+      result.current.requestStop();
+      await Promise.resolve();
+    });
+    expect(onInfo).not.toHaveBeenCalledWith('时间太短，不保存记录');
+
+    // 主进程明确返回未保存且结算时长 < 60s 时，准确提示
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 62_000,
+    });
+    rerender();
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      elapsedMs: 0,
+      lastStopSaved: false,
+      lastStoppedElapsedMs: 45_000,
+    }));
+    await act(async () => {
+      result.current.requestStop();
+      await Promise.resolve();
+    });
+    expect(onInfo).toHaveBeenCalledWith('时间太短，不保存记录');
   });
 });

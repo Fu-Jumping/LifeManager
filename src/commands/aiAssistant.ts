@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
+import { formatLocalClockTime } from '../utils/logicalDate';
 import type {
   AIAssistantDietCandidate,
   AIAssistantFocusCandidate,
@@ -396,7 +397,7 @@ const resolveFallbackMealTime = (mealType: MealType, nowIso: string): string => 
       return '17:00';
     case 'snack':
     default:
-      return normalizeTime(nowIso.slice(11, 16), '15:00');
+      return normalizeTime(formatLocalClockTime(nowIso), '15:00');
   }
 };
 
@@ -867,29 +868,48 @@ export const createAIAssistantCommands = (
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
       const date = candidate.date ?? options.defaultDate;
-      const focusLogDraft = buildFocusLogDraftFromForm({
-        date,
-        startTime: candidate.startTime ?? null,
-        endTime: candidate.endTime ?? null,
-        duration: resolveFocusDuration(candidate),
-        tag:
-          candidate.tag?.trim()
-          || candidate.taskTargetHint?.trim()
-          || candidate.habitTargetHint?.trim()
-          || '专注记录',
-        content: candidate.content?.trim() || undefined,
-        taskId: candidate.selectedTaskId?.trim() || undefined,
-        habitId: candidate.selectedHabitId?.trim() || undefined,
-        isConcurrent: candidate.isConcurrent,
-      });
       const snapshotBeforeWrite = await readSnapshot();
+      const dayStartHour = snapshotBeforeWrite.settings?.schedule?.dayStartHour;
+      const normalizedStart = candidate.startTime ? normalizeTime(candidate.startTime, '') : '';
+      const normalizedEnd = candidate.endTime ? normalizeTime(candidate.endTime, '') : '';
+      const startMinutes = normalizedStart ? toMinuteOfDay(normalizedStart) : null;
+      const endMinutes = normalizedEnd ? toMinuteOfDay(normalizedEnd) : null;
+      const allowCrossMidnight = Boolean(
+        startMinutes !== null
+        && endMinutes !== null
+        && endMinutes < startMinutes
+        && startMinutes >= 12 * 60
+        && (endMinutes + 24 * 60 - startMinutes) <= 12 * 60,
+      );
+      const focusLogDraft = buildFocusLogDraftFromForm(
+        {
+          date,
+          startTime: candidate.startTime ?? null,
+          endTime: candidate.endTime ?? null,
+          duration: resolveFocusDuration(candidate),
+          tag:
+            candidate.tag?.trim()
+            || candidate.taskTargetHint?.trim()
+            || candidate.habitTargetHint?.trim()
+            || '专注记录',
+          content: candidate.content?.trim() || undefined,
+          taskId: candidate.selectedTaskId?.trim() || undefined,
+          habitId: candidate.selectedHabitId?.trim() || undefined,
+          isConcurrent: candidate.isConcurrent,
+          allowCrossMidnight,
+        },
+        { dayStartHour, dateKind: 'logical' },
+      );
 
-      if (isFocusLogDraftInFuture(focusLogDraft, dayjs(nowIso))) {
+      if (isFocusLogDraftInFuture(focusLogDraft, dayjs(nowIso), { dayStartHour, dateKind: 'logical' })) {
         throw new Error('不能补录未来的专注记录');
       }
 
       if (!focusLogDraft.isConcurrent) {
-        const conflicts = findFocusLogConflicts(focusLogDraft, snapshotBeforeWrite.focusLogs);
+        const conflicts = findFocusLogConflicts(focusLogDraft, snapshotBeforeWrite.focusLogs, {
+          dayStartHour,
+          draftDateKind: 'logical',
+        });
         if (conflicts.length > 0) {
           throw new Error(`与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
         }
@@ -918,6 +938,9 @@ export const createAIAssistantCommands = (
       const date = candidate.date ?? options.defaultDate;
       const bedTime = normalizeTime(candidate.bedtime, '23:00');
       const wakeTime = normalizeTime(candidate.wakeTime, '07:00');
+      if (bedTime === wakeTime) {
+        throw new Error('入睡时间与起床时间不能相同');
+      }
       const snapshot = await readSnapshot();
       const existingRecord = snapshot.sleepRecords.find((record) => (
         record.date === date && !record.deletedAt
@@ -1124,7 +1147,7 @@ export const createAIAssistantCommands = (
       }
 
       for (const [index, intake] of validIntakes.entries()) {
-        const time = normalizeTime(intake.time, normalizeTime(nowIso.slice(11, 16), '12:00'));
+        const time = normalizeTime(intake.time, normalizeTime(formatLocalClockTime(nowIso), '12:00'));
         const result = await wellnessCommands.addWaterIntake(
           {
             date,

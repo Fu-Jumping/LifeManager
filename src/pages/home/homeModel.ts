@@ -5,8 +5,10 @@ import { QUALITY_OPTIONS } from '../../components/Sleep/constants';
 import { MEAL_LABELS } from '../../constants/diet';
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { resolveTasksForDate } from '../../services/recurringTasks';
-import { isActiveHabit, isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
-import { isLogicalToday } from '../../utils/logicalDate';
+import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
+import { isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
+import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import type {
   DBData,
@@ -83,7 +85,7 @@ export type HomeHabitView = {
   recordId?: string;
 };
 
-export type HomeFocusSegment = { leftPct: number; widthPct: number };
+export type HomeFocusSegment = { leftPct: number; widthPct: number; label?: string };
 
 export type HomeFocusView = {
   totalMinutes: number;
@@ -225,23 +227,11 @@ const isRecurringTask = (task: Task): boolean => (
   || Boolean(task.occurrenceMeta)
 );
 
-export const isHabitDueOnDate = (habit: Habit, date: string): boolean => {
-  if (!isActiveHabit(habit)) return false;
-  const { type, days, interval } = habit.frequency;
-  const targetDate = dayjs(date).startOf('day');
-  if (!targetDate.isValid()) return false;
-
-  if (type === 'daily') return true;
-  if (type === 'weekly') return days?.includes(targetDate.day()) ?? false;
-  if (type === 'monthly') return days?.includes(targetDate.date()) ?? false;
-  if (type === 'custom' && interval && interval > 0) {
-    const created = dayjs(habit.createdAt).startOf('day');
-    if (!created.isValid()) return false;
-    const diff = targetDate.diff(created, 'day');
-    return diff >= 0 && diff % interval === 0;
-  }
-  return false;
-};
+export const isHabitDueOnDate = (
+  habit: Habit,
+  date: string,
+  dayStartHour = 0,
+): boolean => isHabitDueOnDateShared(habit, date, dayStartHour);
 
 const formatHabitUnit = (unit?: string): string => {
   const value = (unit ?? '').trim();
@@ -249,27 +239,6 @@ const formatHabitUnit = (unit?: string): string => {
   if (value === '分钟' || value === '分') return 'min';
   if (value === '小时' || value === '时') return 'h';
   return value;
-};
-
-const computeHabitStreak = (
-  records: HabitRecord[],
-  habitId: string,
-  date: string,
-): number => {
-  let cursor = dayjs(date);
-  const todayRecord = findActiveHabitRecord(records, habitId, cursor.format('YYYY-MM-DD'));
-  if (!todayRecord?.completed) {
-    cursor = cursor.subtract(1, 'day');
-  }
-
-  let streak = 0;
-  for (let index = 0; index < 365; index += 1) {
-    const record = findActiveHabitRecord(records, habitId, cursor.format('YYYY-MM-DD'));
-    if (!record?.completed) break;
-    streak += 1;
-    cursor = cursor.subtract(1, 'day');
-  }
-  return streak;
 };
 
 const buildHomeTasks = (data: DBData, currentDate: string): HomeTaskView[] => {
@@ -353,16 +322,21 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
   };
 };
 
-const mealIconSetForType = (type: DietRecord['type'], time: string): string[] => {
+const mealIconSetForType = (
+  type: DietRecord['type'],
+  time: string,
+  dayStartHour = 0,
+): string[] => {
   if (type === 'breakfast') return [homeV1Assets.foodToast, homeV1Assets.foodMilk];
   if (type === 'lunch') return [homeV1Assets.foodBurger, homeV1Assets.foodFries, homeV1Assets.foodChicken];
   if (type === 'dinner') return [homeV1Assets.foodHotpot, homeV1Assets.foodIceCream];
-  return time < '15:00'
+  return toLogicalDayMinutes(time, dayStartHour) < 15 * 60
     ? [homeV1Assets.foodCoffee]
     : [homeV1Assets.foodTea];
 };
 
 const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const water = data.waterRecords.find(
     (record) => record.date === currentDate && isActiveSyncEntity(record),
   ) ?? null;
@@ -377,12 +351,12 @@ const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
 
   const mealRecords = data.dietRecords
     .filter((record) => record.date === currentDate && isActiveSyncEntity(record))
-    .sort((left, right) => left.time.localeCompare(right.time));
+    .sort((left, right) => toLogicalDayMinutes(left.time, dayStartHour) - toLogicalDayMinutes(right.time, dayStartHour));
   const visibleRecords = mealRecords.slice(0, MAX_HOME_MEALS);
 
   const meals = visibleRecords.map((record) => {
     const typeLabel = MEAL_LABELS[record.type] ?? record.type;
-    const icons = mealIconSetForType(record.type, record.time).slice(0, MAX_HOME_MEAL_ICONS);
+    const icons = mealIconSetForType(record.type, record.time, dayStartHour).slice(0, MAX_HOME_MEAL_ICONS);
     return {
       id: record.id,
       time: formatHomeClock(record.time),
@@ -404,8 +378,9 @@ const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
 };
 
 const buildHomeHabits = (data: DBData, currentDate: string): HomeHabitView[] => {
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const records = data.habitRecords.filter((record) => !record.deletedAt);
-  const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate));
+  const dueHabits = data.habits.filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour));
 
   return dueHabits
     .map((habit, index) => {
@@ -413,7 +388,7 @@ const buildHomeHabits = (data: DBData, currentDate: string): HomeHabitView[] => 
       const value = record?.value ?? 0;
       const completed = record?.completed ?? false;
       const unit = formatHabitUnit(habit.unit);
-      const streak = computeHabitStreak(records, habit.id, currentDate);
+      const streak = calculateHabitStreak(habit, records, currentDate, dayStartHour);
       const secondaryLabel = habit.type === 'time'
         ? `专注 ${value}/${habit.goal}${unit}`
         : `${value}/${habit.goal} ${unit}`;
@@ -439,25 +414,49 @@ const buildHomeHabits = (data: DBData, currentDate: string): HomeHabitView[] => 
     .map(({ sortIndex: _sortIndex, ...item }) => item);
 };
 
-const parseClockMinutes = (value: string): number | null => {
-  const match = String(value ?? '').match(/^(\d{1,2}):(\d{2})/);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
-  return Math.max(0, Math.min(24 * 60, hours * 60 + minutes));
+const parseClockMinutes = (value: string): number | null => (
+  parseHourMinute(value, { allow24: true })?.totalMinutes ?? null
+);
+
+const formatMinutesClock = (totalMinutes: number): string => {
+  if (Math.round(totalMinutes) === 24 * 60) {
+    return '24:00';
+  }
+  const normalized = ((Math.round(totalMinutes) % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hours = Math.floor(normalized / 60);
+  const mins = normalized % 60;
+  return `${pad2(hours)}:${pad2(mins)}`;
 };
 
 const mergeFocusIntervals = (logs: FocusLog[]): HomeFocusSegment[] => {
   const intervals: Array<{ start: number; end: number }> = [];
 
   logs.forEach((log) => {
+    if (!Number.isFinite(log.duration) || log.duration <= 0) return;
     const start = parseClockMinutes(log.startTime);
-    if (start === null) return;
-    let end = parseClockMinutes(log.endTime);
-    if (end === null) end = start + Math.max(0, log.duration);
-    if (end <= start) end = 24 * 60;
-    intervals.push({ start, end: Math.min(24 * 60, end) });
+    if (start === null || start >= 24 * 60) return;
+    const parsedEnd = parseClockMinutes(log.endTime);
+    if (parsedEnd === null) {
+      const fallbackEnd = start + log.duration;
+      if (fallbackEnd <= start) return;
+      if (fallbackEnd > 24 * 60) {
+        intervals.push({ start, end: 24 * 60 });
+        const wrapEnd = Math.min(24 * 60, fallbackEnd - 24 * 60);
+        if (wrapEnd > 0) intervals.push({ start: 0, end: wrapEnd });
+      } else {
+        intervals.push({ start, end: fallbackEnd });
+      }
+      return;
+    }
+    if (parsedEnd === start) return;
+    if (parsedEnd < start) {
+      intervals.push({ start, end: 24 * 60 });
+      if (parsedEnd > 0) {
+        intervals.push({ start: 0, end: parsedEnd });
+      }
+      return;
+    }
+    intervals.push({ start, end: Math.min(24 * 60, parsedEnd) });
   });
 
   intervals.sort((left, right) => left.start - right.start);
@@ -474,17 +473,24 @@ const mergeFocusIntervals = (logs: FocusLog[]): HomeFocusSegment[] => {
   return merged.map((interval) => {
     const leftPct = (interval.start / (24 * 60)) * 100;
     const rawWidth = ((interval.end - interval.start) / (24 * 60)) * 100;
+    const durationText = buildHomeDuration(Math.max(0, interval.end - interval.start)).text;
     return {
       leftPct: Math.min(100, Math.max(0, leftPct)),
       widthPct: Math.min(100 - Math.min(100, Math.max(0, leftPct)), Math.max(0.35, rawWidth)),
+      label: `${formatMinutesClock(interval.start)}-${formatMinutesClock(interval.end)} · ${durationText}`,
     };
   });
 };
 
-const buildHomeFocus = (data: DBData, currentDate: string): HomeFocusView => {
+const buildHomeFocus = (
+  data: DBData,
+  currentDate: string,
+  nowMs: number = Date.now(),
+): HomeFocusView => {
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const logs = data.focusLogs
     .filter((log) => log.date === currentDate && isActiveFocusLog(log))
-    .sort((left, right) => left.startTime.localeCompare(right.startTime));
+    .sort((left, right) => toLogicalDayMinutes(left.startTime, dayStartHour) - toLogicalDayMinutes(right.startTime, dayStartHour));
   const totalMinutes = logs.reduce((sum, log) => sum + log.duration, 0);
 
   const yesterdayKey = dayjs(currentDate).subtract(1, 'day').format('YYYY-MM-DD');
@@ -493,9 +499,8 @@ const buildHomeFocus = (data: DBData, currentDate: string): HomeFocusView => {
   );
   const yesterdayTotal = yesterdayLogs.reduce((sum, log) => sum + log.duration, 0);
 
-  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
-  const isToday = isLogicalToday(currentDate, dayStartHour);
-  const now = dayjs();
+  const isToday = isLogicalToday(currentDate, dayStartHour, nowMs);
+  const now = dayjs(nowMs);
   const nowPct = isToday
     ? Math.min(100, Math.max(0, ((now.hour() * 60 + now.minute()) / (24 * 60)) * 100))
     : null;
@@ -522,31 +527,45 @@ const buildHomeJournal = (data: DBData, currentDate: string): HomeJournalView =>
   };
 };
 
-const buildTomorrowCount = (data: DBData, currentDate: string): number => {
-  const tomorrow = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
-  const planned = data.tasks.filter((task) => {
-    if (task.deletedAt || task.dateMode === 'recurring') return false;
-    return task.planDate === tomorrow;
-  });
-  return planned.length + resolveTasksForDate(data, tomorrow).length;
-};
+const buildTomorrowCount = (data: DBData, currentDate: string): number => (
+  getTomorrowPlanTasks(data, currentDate).length
+);
 
 const HOME_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+const resolveWeekNumber = (date: dayjs.Dayjs, startOfWeek: 0 | 1): number => {
+  if (startOfWeek === 1) {
+    return date.isoWeek();
+  }
+  const year = date.year();
+  const jan1Utc = Date.UTC(year, 0, 1);
+  const jan1Dow = new Date(jan1Utc).getUTCDay();
+  const firstWeekStartUtc = jan1Utc - jan1Dow * 86_400_000;
+  const currentUtc = Date.UTC(year, date.month(), date.date());
+  const currentWeekStartUtc = currentUtc - date.day() * 86_400_000;
+  return Math.floor((currentWeekStartUtc - firstWeekStartUtc) / (7 * 86_400_000)) + 1;
+};
 
 export const buildHomeSummaryModel = (
   data: DBData,
   currentDate: string,
+  nowMs: number = Date.now(),
 ): HomeSummaryModel => {
   const tasks = buildHomeTasks(data, currentDate);
-  const focus = buildHomeFocus(data, currentDate);
+  const focus = buildHomeFocus(data, currentDate, nowMs);
   const journal = buildHomeJournal(data, currentDate);
   const current = dayjs(currentDate);
+  const startOfWeek = (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+  const customName = data.settings?.companion?.useCustomName
+    ? data.settings.companion.customName?.trim()
+    : '';
+  const username = customName || data.settings?.general.username?.trim() || '';
 
   return {
     dateLabel: `${current.year()} 年 ${current.month() + 1} 月 ${current.date()} 日`,
     weekdayLabel: HOME_WEEKDAYS[current.day()] ?? '',
-    weekLabel: `第 ${current.isoWeek()} 周`,
-    username: data.settings?.general.username?.trim() ?? '',
+    weekLabel: `第 ${resolveWeekNumber(current, startOfWeek)} 周`,
+    username,
     metrics: {
       focusMinutes: focus.totalMinutes,
       completedTasks: tasks.filter((task) => task.completed).length,

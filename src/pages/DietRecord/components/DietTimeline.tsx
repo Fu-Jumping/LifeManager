@@ -5,9 +5,12 @@ import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
-import { isLogicalToday } from '../../../utils/logicalDate';
+import { isLogicalToday, toLogicalDayMinutes } from '../../../utils/logicalDate';
 import { toLifeManagerThumbnailUrl } from '../../../utils/urlUtils';
 import {
+  DEFAULT_MEAL_TIMES,
+  DIET_ICON_LABEL_MAP,
+  DIET_IMAGE_FALLBACK_URL,
   FEELING_LABELS,
   MEAL_LABELS,
   TAG_LABELS,
@@ -30,27 +33,6 @@ interface DietTimelineProps {
   showSkeletons?: boolean;
 }
 
-const DEFAULT_MEAL_TIME: Partial<Record<MealType, string>> = {
-  breakfast: '08:00',
-  lunch: '12:30',
-  dinner: '18:30',
-};
-
-const DIET_IMAGE_FALLBACK_URL =
-  'data:image/svg+xml;utf8,'
-  + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84" viewBox="0 0 84 84">'
-    + '<rect width="84" height="84" rx="8" fill="#f3ede2"/>'
-    + '<path d="M18 60l16-17 12 12 10-10 14 15H18z" fill="#d5cbb8"/>'
-    + '<circle cx="30" cy="30" r="6" fill="#d5cbb8"/>'
-    + '</svg>',
-  );
-
-const toMinutes = (value: string): number => {
-  const [hours, minutes] = value.split(':').map(Number);
-  return (hours || 0) * 60 + (minutes || 0);
-};
-
 const DietTimeline: React.FC<DietTimelineProps> = ({
   date,
   onEditRecord,
@@ -60,16 +42,28 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
 }) => {
   const [records, setRecords] = useState<DietRecord[]>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
+  const dayStartHourRef = useRef(0);
   const { message, modal } = App.useApp();
   const authorizedImageUrls = useAuthorizedLocalMediaUrls(records.map((record) => record.image));
   const latestFetchSeqRef = useRef(0);
   const activeDateRef = useRef(date);
   activeDateRef.current = date;
 
-  const applyRecords = useCallback((nextRecords: DietRecord[], targetDate = activeDateRef.current) => {
+  const applyRecords = useCallback((
+    nextRecords: DietRecord[],
+    targetDate = activeDateRef.current,
+    effectiveDayStartHour = dayStartHourRef.current,
+  ) => {
     const dayRecords = nextRecords
       .filter((record) => record.date === targetDate && !record.deletedAt)
-      .sort((left, right) => left.time.localeCompare(right.time));
+      .sort((left, right) => {
+        const leftMin = toLogicalDayMinutes(left.time, effectiveDayStartHour);
+        const rightMin = toLogicalDayMinutes(right.time, effectiveDayStartHour);
+        if (leftMin === rightMin) return 0;
+        if (!Number.isFinite(leftMin)) return 1;
+        if (!Number.isFinite(rightMin)) return -1;
+        return leftMin - rightMin;
+      });
     setRecords(dayRecords);
   }, []);
 
@@ -84,8 +78,10 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
         if (cancelled || latestFetchSeqRef.current !== requestId || activeDateRef.current !== targetDate) {
           return;
         }
-        applyRecords(db.dietRecords || [], targetDate);
-        setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
+        const nextDayStartHour = db.settings?.schedule?.dayStartHour ?? 0;
+        dayStartHourRef.current = nextDayStartHour;
+        setDayStartHour(nextDayStartHour);
+        applyRecords(db.dietRecords || [], targetDate, nextDayStartHour);
       } catch (error) {
         if (!cancelled && latestFetchSeqRef.current === requestId && activeDateRef.current === targetDate) {
           console.error('Failed to fetch diet records:', error);
@@ -129,15 +125,27 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
       ? CORE_MEAL_TYPES.filter((type) => !records.some((record) => record.type === type))
       : [];
     return [
-      ...records.map((record) => ({ kind: 'meal' as const, sortMinutes: toMinutes(record.time), record })),
-      ...missingCore.map((type) => ({
-        kind: 'skeleton' as const,
-        sortMinutes: toMinutes(DEFAULT_MEAL_TIME[type] ?? '12:30'),
-        mealType: type,
-        time: DEFAULT_MEAL_TIME[type] ?? '12:30',
+      ...records.map((record) => ({
+        kind: 'meal' as const,
+        sortMinutes: toLogicalDayMinutes(record.time, dayStartHour),
+        record,
       })),
-    ].sort((left, right) => left.sortMinutes - right.sortMinutes);
-  }, [records, showSkeletons]);
+      ...missingCore.map((type) => {
+        const time = DEFAULT_MEAL_TIMES[type] ?? '12:30';
+        return {
+          kind: 'skeleton' as const,
+          sortMinutes: toLogicalDayMinutes(time, dayStartHour),
+          mealType: type,
+          time,
+        };
+      }),
+    ].sort((left, right) => {
+      if (left.sortMinutes === right.sortMinutes) return 0;
+      if (!Number.isFinite(left.sortMinutes)) return 1;
+      if (!Number.isFinite(right.sortMinutes)) return -1;
+      return left.sortMinutes - right.sortMinutes;
+    });
+  }, [dayStartHour, records, showSkeletons]);
 
   const handleDelete = (record: DietRecord) => {
     modal.confirm({
@@ -202,7 +210,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           ? record.icons
           : (record.icon ? [record.icon] : []);
         const feelingLabel = record.feeling ? (FEELING_LABELS[record.feeling] || record.feeling) : '';
-        const tagsText = record.tags
+        const tagsText = (record.tags ?? [])
           .map((tag) => TAG_LABELS[tag] || tag)
           .filter(Boolean)
           .join(' · ');
@@ -221,8 +229,9 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                     {icons.map((iconName, iconIndex) => {
                       const IconComponent = ICON_MAP[iconName];
                       if (!IconComponent) return null;
+                      const iconLabel = DIET_ICON_LABEL_MAP[iconName] ?? iconName;
                       return (
-                        <span className="tl-icons__item" key={`${iconName}-${iconIndex}`}>
+                        <span className="tl-icons__item" key={`${iconName}-${iconIndex}`} title={iconLabel}>
                           <IconComponent size={14} color="currentColor" />
                         </span>
                       );

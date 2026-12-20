@@ -1,8 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
-import type { CalendarLayerKey } from './WeekView';
-import { CAL_LAYERS, SCENE_COLOR, layerOfTask } from './calendarLayers';
+import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './calendarLayers';
 import { getSemesterWeek, isCourseScheduleActiveInSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
@@ -14,6 +13,7 @@ type CalendarLeftRailProps = {
   month: dayjs.Dayjs;
   startOfWeek: 0 | 1;
   dayStartHour?: number;
+  logicalToday?: dayjs.Dayjs;
   weekNum: number;
   weekDays: dayjs.Dayjs[];
   courses: Course[];
@@ -48,6 +48,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   month,
   startOfWeek,
   dayStartHour,
+  logicalToday: logicalTodayProp,
   weekNum,
   weekDays,
   courses,
@@ -68,9 +69,20 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   onCreateBacklogTask,
 }) => {
   const backlogScrollbar = useTransientScrollbar();
+
+  useEffect(() => {
+    const clearBodyDragging = () => {
+      document.body.classList.remove('is-cal-dragging');
+    };
+    window.addEventListener('dragend', clearBodyDragging);
+    return () => {
+      window.removeEventListener('dragend', clearBodyDragging);
+      document.body.classList.remove('is-cal-dragging');
+    };
+  }, []);
   const rows = useMemo(() => buildMiniRows(month, startOfWeek), [month, startOfWeek]);
   const activeDates = useMemo(() => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))), [weekDays]);
-  const today = resolveLogicalDate(undefined, dayStartHour);
+  const today = logicalTodayProp ?? resolveLogicalDate(undefined, dayStartHour);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
   const unslotted = useMemo(() => backlogTasks.filter((task) => (
     task.status !== 'completed'
@@ -165,6 +177,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                       && isCourseScheduleActiveInSemesterWeek(schedule, rowWeekNum, activeSemester)
                     ))
                   ));
+                  const isToday = day.isSame(today, 'day');
                   return (
                     <button
                       key={dateStr}
@@ -172,10 +185,11 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                       className={[
                         'cal-mini-day',
                         day.month() !== month.month() ? 'is-out' : '',
-                        day.isSame(today, 'day') ? 'is-today' : '',
+                        isToday ? 'is-today' : '',
                         hasTask || hasCourse ? 'is-has-item' : '',
                       ].filter(Boolean).join(' ')}
                       aria-label={`${day.year()}年${day.month() + 1}月${day.date()}日`}
+                      aria-current={isToday ? 'date' : undefined}
                       data-testid={`calendar-mini-day-${dateStr}`}
                       onClick={() => onSelectDate(dateStr)}
                     >
@@ -233,9 +247,10 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
               tabIndex={0}
               draggable
               aria-label={`${task.title}，可拖入时间轴排期`}
-              style={{ '--ev-color': task.color || SCENE_COLOR[task.scene || ''] || '#2a8851' } as React.CSSProperties}
+              style={{ '--ev-color': sceneColor(task) } as React.CSSProperties}
               onClick={() => onBacklogClick(task)}
               onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
                   onBacklogClick(task);

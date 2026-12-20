@@ -44,13 +44,13 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
             height: 84,
             borderRadius: 20,
             marginBottom: 16,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+            boxShadow: 'var(--lm-paper-shadow-card)',
           }}
         />
-        <Title level={3} style={{ margin: 0, color: 'var(--lm-paper-accent)' }}>
+        <Title level={3} style={{ margin: 0, color: 'var(--lm-paper-accent-strong)' }}>
           LifeManager
         </Title>
-        <Text type="secondary" style={{ marginBottom: 24 }}>
+        <Text type="secondary" style={{ marginBottom: 24, fontVariantNumeric: 'tabular-nums' }}>
           v{appVersion}
         </Text>
 
@@ -67,7 +67,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           <Paragraph
             style={{
               margin: 0,
-              color: 'var(--lm-paper-accent)',
+              color: 'var(--lm-paper-accent-strong)',
               fontFamily: '"Noto Serif SC", serif',
               fontWeight: 600,
               fontSize: 18,

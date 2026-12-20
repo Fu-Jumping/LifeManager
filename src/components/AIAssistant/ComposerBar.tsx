@@ -1,6 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { EyeOff } from 'lucide-react';
 import type {
   AIAssistantDefaultToolState,
   AIModelReasoningEffort,
@@ -9,6 +8,7 @@ import type {
 import {
   BookIcon,
   BroomIcon,
+  EyeOffIcon,
   GlobeIcon,
   SendIcon,
   StopIcon,
@@ -154,11 +154,15 @@ export const ComposerBar = memo(function ComposerBar ({
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey) {
+    // 中文输入法候选态（组合输入未上屏）时 Enter 属于选词，不发送。
+    if (
+      event.nativeEvent.isComposing
+      || event.keyCode === 229
+      || event.key === 'Process'
+    ) {
       return;
     }
-    // 中文输入法候选态（组合输入未上屏）时 Enter 属于选词，不发送。
-    if (event.nativeEvent.isComposing) {
+    if (event.key !== 'Enter' || event.shiftKey) {
       return;
     }
     event.preventDefault();
@@ -234,7 +238,7 @@ export const ComposerBar = memo(function ComposerBar ({
               data-testid="ai-composer-incognito-toggle"
               onClick={onToggleIncognito}
             >
-              <EyeOff size={14} strokeWidth={2.1} aria-hidden="true" />
+              <EyeOffIcon size={14} strokeWidth={2.1} />
               <span>无痕模式</span>
             </button>
           ) : null}
@@ -279,6 +283,7 @@ export const ComposerBar = memo(function ComposerBar ({
               aria-label="发送"
               aria-busy={busy}
               data-busy={busy || undefined}
+              data-empty={!draft.trim() || undefined}
               onMouseDown={(event) => {
                 // 阻止按下发送键瞬间触发输入框 onBlur 引起父级重渲染，从而中断同一次鼠标 click。
                 event.preventDefault();

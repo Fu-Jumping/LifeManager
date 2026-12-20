@@ -111,6 +111,7 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
     }
     if (!isControlled) setInnerValue('');
     onClear?.();
+    input?.focus();
   };
 
   return (
@@ -139,7 +140,7 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
         }}
         {...rest}
       />
-      {allowClear && hasValue && !disabled ? <DSInputClearAll onClear={handleClear} /> : null}
+      {allowClear && hasValue && !disabled && !rest.readOnly ? <DSInputClearAll onClear={handleClear} /> : null}
       {suffix ? <span className="lm-ds-input-affix">{suffix}</span> : null}
     </div>
   );

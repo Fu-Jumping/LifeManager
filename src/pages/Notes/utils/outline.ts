@@ -83,12 +83,15 @@ export const findOutlineHeadingNode = (
   if (!root) return null;
   const headingNodes = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
     .filter((node) => !node.closest('[hidden]'));
-  const matches = headingNodes.filter((node) => {
-    const nodeLevel = getDomHeadingLevel(node);
-    if (nodeLevel !== heading.level) return false;
-    const text = node.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-    return text === heading.text || text.startsWith(heading.text);
-  });
+  const sameLevelNodes = headingNodes.filter((node) => getDomHeadingLevel(node) === heading.level);
+  const exactMatches = sameLevelNodes.filter(
+    (node) => (node.textContent?.replace(/\s+/g, ' ').trim() ?? '') === heading.text,
+  );
+  const matches = exactMatches.length > 0
+    ? exactMatches
+    : sameLevelNodes.filter(
+        (node) => (node.textContent?.replace(/\s+/g, ' ').trim() ?? '').startsWith(heading.text),
+      );
   const targetOccurrence = heading.occurrenceIndex ?? 0;
   return matches[targetOccurrence] ?? matches[0] ?? null;
 };

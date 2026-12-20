@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
-import type { ProjectKind, ProjectStatus, Task, TaskQuadrant, TaskScene, TaskStatus } from '../types';
+import type { ProjectKind, ProjectStatus, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene, TaskStatus } from '../types';
 import { getProjectKind, getProjectStatus, isProjectTask } from '../services/projectRules';
-import { matchesRecurringTaskOnDate } from '../services/recurringTasks';
+import { resolveTasksForDate, resolveTasksForDateRange } from '../services/recurringTasks';
 import { TASK_SCENES } from '../utils/constants';
 import { formatLogicalDate } from '../utils/logicalDate';
 
@@ -28,14 +28,19 @@ const getNormalizedDateBounds = (task: Task): { start?: string; end?: string } =
   return { start, end };
 };
 
-const isTaskScheduledOnDay = (task: Task, targetDate: string): boolean => {
+const isTaskScheduledOnDay = (
+  task: Task,
+  targetDate: string,
+  taskOccurrences?: TaskOccurrenceRecord[],
+  startOfWeek?: 0 | 1,
+): boolean => {
   if (task.occurrenceMeta) {
     const effectiveDate = task.occurrenceMeta.effectiveDate ?? task.occurrenceMeta.occurrenceDate;
     return effectiveDate === targetDate;
   }
 
   if (task.dateMode === 'recurring') {
-    return matchesRecurringTaskOnDate(task, targetDate);
+    return resolveTasksForDate({ tasks: [task], taskOccurrences }, targetDate, { startOfWeek }).length > 0;
   }
 
   if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
@@ -58,6 +63,8 @@ export function matchesTaskTimeScope(
   scope: TaskManagerTimeScopeFilter,
   currentDate?: string,
   dayStartHour?: number,
+  taskOccurrences?: TaskOccurrenceRecord[],
+  startOfWeek?: 0 | 1,
 ): boolean {
   const resolvedDate = resolveCurrentDate(currentDate, dayStartHour);
 
@@ -76,12 +83,12 @@ export function matchesTaskTimeScope(
   }
 
   if (scope === 'today') {
-    return isTaskScheduledOnDay(task, resolvedDate);
+    return isTaskScheduledOnDay(task, resolvedDate, taskOccurrences, startOfWeek);
   }
 
   if (scope === 'tomorrow') {
     const tomorrow = dayjs(resolvedDate).add(1, 'day').format('YYYY-MM-DD');
-    return isTaskScheduledOnDay(task, tomorrow);
+    return isTaskScheduledOnDay(task, tomorrow, taskOccurrences, startOfWeek);
   }
 
   if (scope === 'week') {
@@ -92,13 +99,10 @@ export function matchesTaskTimeScope(
     }
 
     if (task.dateMode === 'recurring') {
-      for (let offset = 0; offset < 7; offset += 1) {
-        const day = dayjs(resolvedDate).add(offset, 'day').format('YYYY-MM-DD');
-        if (matchesRecurringTaskOnDate(task, day)) {
-          return true;
-        }
-      }
-      return false;
+      return resolveTasksForDateRange(
+        { tasks: [task], taskOccurrences },
+        { startDate: resolvedDate, endDate: weekEnd, startOfWeek },
+      ).length > 0;
     }
 
     if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
@@ -116,7 +120,7 @@ export function matchesTaskTimeScope(
 
   // 'overdue'
   const completed = isProjectTask(task)
-    ? getProjectStatus(task, resolvedDate) === 'completed'
+    ? getProjectStatus(task, resolvedDate, dayStartHour) === 'completed'
     : task.status === 'completed';
   if (completed) {
     return false;
@@ -157,6 +161,8 @@ export function filterTaskManagerTasks(
     showCompleted: boolean;
     currentDate?: string;
     dayStartHour?: number;
+    taskOccurrences?: TaskOccurrenceRecord[];
+    startOfWeek?: 0 | 1;
     timeScopeFilter?: TaskManagerTimeScopeFilter;
     objectTypeFilter?: TaskManagerObjectFilter;
     projectKindFilter?: ProjectKind | null;
@@ -182,13 +188,23 @@ export function filterTaskManagerTasks(
     if (options.objectTypeFilter === 'task' && project) return false;
     if (options.objectTypeFilter === 'project' && !project) return false;
 
-    if (timeScope !== 'all' && !matchesTaskTimeScope(task, timeScope, resolvedDate, options.dayStartHour)) return false;
+    if (
+      timeScope !== 'all'
+      && !matchesTaskTimeScope(
+        task,
+        timeScope,
+        resolvedDate,
+        options.dayStartHour,
+        options.taskOccurrences,
+        options.startOfWeek,
+      )
+    ) return false;
     if (options.sceneFilter && task.scene !== options.sceneFilter) return false;
     if (options.quadrantFilter && task.quadrant !== options.quadrantFilter) return false;
 
     if (project) {
       if (options.projectKindFilter && getProjectKind(task) !== options.projectKindFilter) return false;
-      if (options.projectStatusFilter && getProjectStatus(task, resolvedDate) !== options.projectStatusFilter) return false;
+      if (options.projectStatusFilter && getProjectStatus(task, resolvedDate, options.dayStartHour) !== options.projectStatusFilter) return false;
     } else {
       if (shouldCheckCompleted && !options.showCompleted && task.status === 'completed') return false;
       if (options.regularStatusFilter && task.status !== options.regularStatusFilter) return false;
@@ -208,6 +224,8 @@ export function countTaskManagerScopes(
     showCompleted: boolean;
     currentDate?: string;
     dayStartHour?: number;
+    taskOccurrences?: TaskOccurrenceRecord[];
+    startOfWeek?: 0 | 1;
     objectTypeFilter?: TaskManagerObjectFilter;
     projectKindFilter?: ProjectKind | null;
     projectStatusFilter?: ProjectStatus | null;
@@ -237,11 +255,11 @@ export function countTaskManagerScopes(
   ) as Record<TaskScene, number>;
 
   baseTasks.forEach((task) => {
-    if (matchesTaskTimeScope(task, 'today', resolvedDate, options.dayStartHour)) timeScopes.today += 1;
-    if (matchesTaskTimeScope(task, 'tomorrow', resolvedDate, options.dayStartHour)) timeScopes.tomorrow += 1;
-    if (matchesTaskTimeScope(task, 'week', resolvedDate, options.dayStartHour)) timeScopes.week += 1;
-    if (matchesTaskTimeScope(task, 'overdue', resolvedDate, options.dayStartHour)) timeScopes.overdue += 1;
-    if (matchesTaskTimeScope(task, 'unscheduled', resolvedDate, options.dayStartHour)) timeScopes.unscheduled += 1;
+    if (matchesTaskTimeScope(task, 'today', resolvedDate, options.dayStartHour, options.taskOccurrences, options.startOfWeek)) timeScopes.today += 1;
+    if (matchesTaskTimeScope(task, 'tomorrow', resolvedDate, options.dayStartHour, options.taskOccurrences, options.startOfWeek)) timeScopes.tomorrow += 1;
+    if (matchesTaskTimeScope(task, 'week', resolvedDate, options.dayStartHour, options.taskOccurrences, options.startOfWeek)) timeScopes.week += 1;
+    if (matchesTaskTimeScope(task, 'overdue', resolvedDate, options.dayStartHour, options.taskOccurrences, options.startOfWeek)) timeScopes.overdue += 1;
+    if (matchesTaskTimeScope(task, 'unscheduled', resolvedDate, options.dayStartHour, options.taskOccurrences, options.startOfWeek)) timeScopes.unscheduled += 1;
 
     if (task.scene && Object.prototype.hasOwnProperty.call(scenes, task.scene)) {
       scenes[task.scene] += 1;

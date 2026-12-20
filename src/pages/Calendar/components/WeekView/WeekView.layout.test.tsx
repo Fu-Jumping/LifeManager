@@ -4,7 +4,16 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSemesterWeek, getWeekRange, resolveActiveCourseSessionsForWeek, resolveCourseExceptionsForDate } from '../../utils';
+import {
+  findFirstAvailableSlot,
+  getSemesterWeek,
+  getWeekRange,
+  isCourseScheduleActiveInSemesterWeek,
+  parseTimeToMinutes,
+  resolveActiveCourseSessionsForWeek,
+  resolveCourseExceptionsForDate,
+  resolveTaskIntervalsOnDate,
+} from '../../utils';
 import WeekView from './index';
 
 dayjs.extend(isoWeek);
@@ -152,6 +161,8 @@ describe('WeekView prototype layout', () => {
       <WeekView date={dayjs('2026-06-01')} data={buildData()} onTaskCheck={vi.fn()} onTaskClick={vi.fn()} onCourseClick={vi.fn()} onTaskDrop={vi.fn()} />,
     );
     expect(screen.queryByTestId('calendar-paper-current-time')).not.toBeInTheDocument();
+    expect(document.querySelector('.cal-now-pill')).not.toBeInTheDocument();
+    expect(document.querySelector('.cal-now-ghost')).not.toBeInTheDocument();
     unmount();
 
     render(
@@ -159,6 +170,7 @@ describe('WeekView prototype layout', () => {
     );
     expect(screen.getByTestId('calendar-paper-current-time')).toBeInTheDocument();
     expect(document.querySelector('.cal-now-pill')).toHaveTextContent('12:00');
+    expect(document.querySelectorAll('.cal-now-ghost')).toHaveLength(6);
   });
 
   it('draws course and task blocks from real records with prototype accent variables', () => {
@@ -724,9 +736,9 @@ describe('WeekView prototype layout', () => {
     expect(monSpillover).toHaveTextContent('跨夜 23:00–01:30');
   });
 
-  it('CAL-06: anchors today highlight and current-time line to logical date under dayStartHour', () => {
+  it('CAL-06 & CAL-20 (D-06): keeps today header highlight on logical day and draws current-time line on wall day', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 4, 27, 2, 30)); // 05-27 02:30 -> 逻辑今天应为 05-26
+    vi.setSystemTime(new Date(2026, 4, 27, 2, 30)); // 05-27 02:30 -> 逻辑今天应为 05-26，真实物理日为 05-27
 
     render(
       <WeekView
@@ -748,6 +760,274 @@ describe('WeekView prototype layout', () => {
     expect(todayHeaders[0]).toHaveAttribute('aria-label', '5月26日 周二');
 
     const tuesdayLane = document.querySelector('.cal-day-lane[data-date="2026-05-26"]');
-    expect(tuesdayLane?.querySelector('[data-testid="calendar-paper-current-time"]')).not.toBeNull();
+    const wednesdayLane = document.querySelector('.cal-day-lane[data-date="2026-05-27"]');
+    expect(tuesdayLane?.querySelector('[data-testid="calendar-paper-current-time"]')).toBeNull();
+    expect(wednesdayLane?.querySelector('[data-testid="calendar-paper-current-time"]')).not.toBeNull();
+  });
+
+  it('preserves full time label and drag duration for clipped tasks, supports compact courses, and guards nested keydown and IME', async () => {
+    const data = buildData();
+    data.courses = [{
+      id: 'short-course',
+      name: '短课',
+      color: '#3d6cb9',
+      schedule: [{ id: 'sc-1', dayOfWeek: 1, startTime: '09:00', endTime: '09:40', weekType: 'all' }],
+    }];
+    data.tasks = [
+      {
+        id: 'clipped-task',
+        title: '早间跨边界任务',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-05',
+        planDate: '2026-05-05',
+        startTime: '06:00',
+        endTime: '10:00',
+      },
+      {
+        id: 'short-overnight',
+        title: '短跨夜段',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-06',
+        planDate: '2026-05-06',
+        startTime: '21:30',
+        endTime: '00:35',
+      },
+    ];
+    const onTaskClick = vi.fn();
+    const onQuickCreate = vi.fn();
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={onTaskClick}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onQuickCreate={onQuickCreate}
+      />,
+    );
+
+    expect(container.querySelector('[role="grid"]')).toBeInTheDocument();
+    expect(container.querySelectorAll('[role="row"]').length).toBeGreaterThanOrEqual(3);
+    expect(container.querySelector('.cal-allday-plus svg')).not.toBeNull();
+    expect(container.querySelector('.cal-event-block.is-course')).toHaveClass('is-compact');
+
+    const clippedBlock = container.querySelector('.cal-day-lane[data-date="2026-05-05"] .cal-event-block.is-event')!;
+    expect(clippedBlock).toHaveTextContent('06:00 – 10:00');
+
+    const setDataMock = vi.fn();
+    fireEvent.dragStart(clippedBlock, {
+      dataTransfer: { effectAllowed: '', setData: setDataMock },
+    });
+    const mimeCall = setDataMock.mock.calls.find(([type]) => type === 'application/x-lifemanager-task');
+    expect(JSON.parse(mimeCall![1]).duration).toBe(240);
+
+    // 勾选框上按 Enter/Space 不触发整卡点击
+    const checkBtn = clippedBlock.querySelector('.cal-ev__check')!;
+    fireEvent.keyDown(checkBtn, { key: 'Enter' });
+    fireEvent.keyDown(checkBtn, { key: ' ' });
+    expect(onTaskClick).not.toHaveBeenCalled();
+
+    // 紧凑跨夜片段不重复显示 .cal-ev__meta
+    const overnightStart = container.querySelector('.cal-day-lane[data-date="2026-05-06"] .cal-event-block.is-overnight')!;
+    expect(overnightStart).toHaveClass('is-compact');
+    expect(overnightStart.querySelector('.cal-ev__meta')).toBeNull();
+
+    // 全天快建 IME 合成中的 Enter 不提交
+    const plusBtn = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-05"] .cal-allday-plus')!;
+    fireEvent.click(plusBtn);
+    const input = await screen.findByRole('textbox', { name: '全天事项标题' });
+    fireEvent.change(input, { target: { value: '中文输入中' } });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true });
+    expect(onQuickCreate).not.toHaveBeenCalled();
+  });
+
+  it('CAL-08 & CAL-09 & CAL-10: finds non-grid gaps, honors minStartMinutes, and guards invalid dates/times', () => {
+    // 课间 09:40-10:10 刚好 30 分钟非整刻空档
+    const slot = findFirstAvailableSlot({
+      dateStr: '2026-05-04',
+      durationMinutes: 30,
+      startHour: 8,
+      endHour: 12,
+      courseSessions: [
+        {
+          course: { id: 'c1', name: '早课', color: '#3d6cb9', schedule: [] } as any,
+          schedule: {} as any,
+          dateStr: '2026-05-04',
+          startTime: '08:00',
+          endTime: '09:40',
+          location: '',
+        },
+        {
+          course: { id: 'c2', name: '次课', color: '#3d6cb9', schedule: [] } as any,
+          schedule: {} as any,
+          dateStr: '2026-05-04',
+          startTime: '10:10',
+          endTime: '11:50',
+          location: '',
+        },
+      ],
+      tasks: [],
+    });
+    expect(slot).toEqual({ date: '2026-05-04', start: '09:40', end: '10:10' });
+
+    const lateSlot = findFirstAvailableSlot({
+      dateStr: '2026-05-04',
+      durationMinutes: 30,
+      startHour: 8,
+      endHour: 22,
+      courseSessions: [],
+      tasks: [],
+      minStartMinutes: 18 * 60 + 30,
+    });
+    expect(lateSlot).toEqual({ date: '2026-05-04', start: '18:30', end: '19:00' });
+
+    expect(parseTimeToMinutes('bad')).toBe(0);
+    expect(parseTimeToMinutes('25:99')).toBe(0);
+    expect(parseTimeToMinutes('24:00')).toBe(1440);
+    const badSemester = {
+      id: 'sem-bad', name: '坏学期', startDate: '2026-02-31', totalWeeks: 16, isCurrent: true,
+      createdAt: '', updatedAt: '', deletedAt: null,
+    };
+    expect(getSemesterWeek(dayjs('2026-05-04'), badSemester)).toBe(0);
+    expect(isCourseScheduleActiveInSemesterWeek(
+      { id: 's', dayOfWeek: 1, startTime: '08:00', endTime: '10:00', startWeek: 1, endWeek: 16, weekType: 'all' },
+      NaN,
+      badSemester,
+    )).toBe(false);
+  });
+
+  it('CAL-14: resizes tasks without endTime using estimatedTime and preserves out-of-grid end bounds', () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'est-task',
+        title: '估算两小时任务',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:00',
+        estimatedTime: 120,
+      },
+      {
+        id: 'late-task',
+        title: '晚间超范围任务',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '21:00',
+        endTime: '23:30',
+      },
+    ];
+    const onTaskResize = vi.fn();
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const blocks = container.querySelectorAll('.cal-day-lane[data-date="2026-05-04"] .cal-event-block');
+    const estBottom = blocks[0].querySelector('.cal-ev__resize[data-resize="bottom"]')!;
+    fireEvent.pointerDown(estBottom, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 113 }); // +15min (52px/hour -> 13px)
+    fireEvent.pointerUp(window);
+    expect(onTaskResize).toHaveBeenCalledWith('est-task', '09:00', '11:15');
+
+    onTaskResize.mockClear();
+    const lateBottom = blocks[1].querySelector('.cal-ev__resize[data-resize="bottom"]')!;
+    fireEvent.pointerDown(lateBottom, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 113 }); // +15min 被包络上限 23:30 钳位，不会被截短回 22:00
+    fireEvent.pointerUp(window);
+    expect(onTaskResize).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(lateBottom, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 87 }); // -15min -> 23:15（保留超范围尾端）
+    fireEvent.pointerUp(window);
+    expect(onTaskResize).toHaveBeenCalledWith('late-task', '21:00', '23:15');
+  });
+
+  it('CAL-15, CAL-17 & CAL-21: renders 12h AM/PM ticks/labels, splits estimated overnight tasks and overnight modified courses', () => {
+    const estOvernightTask = {
+      id: 'est-overnight',
+      title: '无结束跨夜估算',
+      status: 'todo' as const,
+      dateMode: 'single' as const,
+      startDate: '2026-05-05',
+      planDate: '2026-05-05',
+      startTime: '23:30',
+      estimatedTime: 90,
+    };
+    expect(resolveTaskIntervalsOnDate(estOvernightTask, '2026-05-05', '2026-05-04')).toEqual([[1410, 1440]]);
+    expect(resolveTaskIntervalsOnDate(estOvernightTask, '2026-05-06', '2026-05-05')).toEqual([[0, 60]]);
+
+    const data = buildData();
+    data.settings = {
+      schedule: { startHour: 0, endHour: 24, startOfWeek: 1, dayStartHour: 0, timeFormat: '12h', dateFormat: 'YYYY-MM-DD', dateSeparator: '-' },
+    } as any;
+    data.courses = [
+      {
+        id: 'night-course',
+        name: '夜间实验',
+        color: '#3d6cb9',
+        schedule: [{ id: 'nc-1', dayOfWeek: 1, startTime: '18:00', endTime: '20:00', weekType: 'all', startWeek: 1, endWeek: 16 }],
+      },
+    ];
+    data.courseExceptions = [
+      {
+        id: 'exc-night',
+        courseId: 'night-course',
+        originalDate: '2026-05-04',
+        type: 'modify',
+        newStartTime: '22:00',
+        newEndTime: '01:00',
+        deletedAt: null,
+      },
+    ];
+    data.tasks = [estOvernightTask];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('12 AM')).toBeInTheDocument();
+    expect(screen.getByText('1 PM')).toBeInTheDocument();
+
+    const monCourse = container.querySelector('.cal-day-lane[data-date="2026-05-04"] .cal-event-block.is-course.is-overnight');
+    const tueCourse = container.querySelector('.cal-day-lane[data-date="2026-05-05"] .cal-event-block.is-course.is-overnight');
+    expect(monCourse).toHaveAttribute('data-overnight-segment', 'start');
+    expect(tueCourse).toHaveAttribute('data-overnight-segment', 'end');
+    expect(monCourse).toHaveTextContent('10:00 PM – 次日 12:00 AM');
+    expect(tueCourse).toHaveTextContent('12:00 AM – 01:00 AM');
+
+    const tueTask = container.querySelector('.cal-day-lane[data-date="2026-05-05"] .cal-event-block.is-event.is-overnight');
+    const wedTask = container.querySelector('.cal-day-lane[data-date="2026-05-06"] .cal-event-block.is-event.is-overnight');
+    expect(tueTask).toHaveAttribute('data-overnight-segment', 'start');
+    expect(wedTask).toHaveAttribute('data-overnight-segment', 'end');
+    expect(tueTask).toHaveTextContent('跨夜 11:30 PM–01:00 AM');
+    expect(tueTask).toHaveAttribute('aria-label', expect.stringContaining('11:30 PM – 次日 12:00 AM'));
+    expect(wedTask).toHaveTextContent('12:00 AM – 01:00 AM');
   });
 });

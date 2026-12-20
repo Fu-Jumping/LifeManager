@@ -7,6 +7,7 @@ import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import {
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
+  getProjectDateSummary,
   getProjectKind,
   getProjectStatus,
   isProjectTask,
@@ -138,6 +139,26 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     ? projectStatus === 'completed'
     : task.status === 'completed';
   const currentDateValue = task.planDate || task.startDate || '';
+  const isFutureSingleTask = Boolean(
+    !isRecurringTemplate
+    && !projectTask
+    && task.dateMode !== 'range'
+    && currentDateValue
+    && currentDateValue > logicalDate,
+  );
+  const postponeDisabled = (
+    isRecurringTemplate
+    || projectTask
+    || task.dateMode === 'range'
+    || isCompleted
+    || isFutureSingleTask
+    || acting
+  );
+  const postponeDisabledReason = projectTask || task.dateMode === 'range'
+    ? '项目和范围任务请在完整编辑中调整排期'
+    : isFutureSingleTask
+      ? '任务日期晚于今天，无法推迟到明天'
+      : undefined;
   const spentMinutes = Math.max(0, Math.round(task.timeSpent || 0));
   const estMinutes = Math.max(5, Math.round(task.estimatedTime ?? 60));
   const focusPercent = Math.min(100, Math.round((spentMinutes / estMinutes) * 100));
@@ -313,7 +334,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handlePlanDateChange = (nextDate: string) => {
-    if (isRecurringTemplate || acting) return;
+    if (isRecurringTemplate || projectTask || task.dateMode === 'range' || acting) return;
     if (!nextDate) {
       void runTaskUpdate((base) => ({
         ...base,
@@ -333,7 +354,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handlePostponeToTomorrow = async () => {
-    if (isRecurringTemplate || acting || isCompleted) return;
+    if (postponeDisabled) return;
     const tomorrow = dayjs(logicalDate).add(1, 'day').format('YYYY-MM-DD');
     await runTaskUpdate((base) => ({
       ...base,
@@ -545,7 +566,17 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               <span>计划日期</span>
             </span>
             <span className="task-manager-inspector__prop-val">
-              {task.dateMode === 'range' && task.startDate && task.endDate ? (
+              {projectTask ? (
+                <button
+                  type="button"
+                  className="task-manager-inspector__date-range-btn"
+                  data-testid="task-manager-inspector-project-date"
+                  onClick={() => onEdit(task)}
+                >
+                  <span>{getProjectDateSummary(task, logicalDate) || '设置项目日期'}</span>
+                  <FigmaIcon name="edit" size={12} />
+                </button>
+              ) : task.dateMode === 'range' && task.startDate && task.endDate ? (
                 <button
                   type="button"
                   className="task-manager-inspector__date-range-btn"
@@ -647,7 +678,8 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               type="button"
               className="task-manager-inspector__focus-ghost"
               data-testid="task-manager-inspector-postpone"
-              disabled={isRecurringTemplate || isCompleted || acting}
+              disabled={postponeDisabled}
+              title={postponeDisabledReason}
               onClick={() => void handlePostponeToTomorrow()}
             >
               <FigmaIcon name="calendar-day" size={14} />

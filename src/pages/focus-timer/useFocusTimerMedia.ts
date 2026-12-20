@@ -312,8 +312,13 @@ export const useFocusTimerMedia = ({
     if (bgMode === 'random_timer' && bgTimerInterval > 0) {
       bgTimerRef.current = setInterval(() => {
         if (backgrounds.length === 0) return;
-        const next = backgrounds[Math.floor(Math.random() * backgrounds.length)];
-        if (next) setCurrentBg(next.id);
+        setCurrentBg((prev) => {
+          const candidates = backgrounds.length > 1 && prev
+            ? backgrounds.filter((background) => background.id !== prev)
+            : backgrounds;
+          const next = candidates[Math.floor(Math.random() * candidates.length)];
+          return next ? next.id : prev;
+        });
       }, bgTimerInterval * 60 * 1000);
     }
     return () => {
@@ -372,9 +377,12 @@ export const useFocusTimerMedia = ({
 
   const randomBackground = React.useCallback(() => {
     if (backgrounds.length === 0) return;
-    const next = backgrounds[Math.floor(Math.random() * backgrounds.length)];
+    const candidates = backgrounds.length > 1 && currentBg
+      ? backgrounds.filter((background) => background.id !== currentBg)
+      : backgrounds;
+    const next = candidates[Math.floor(Math.random() * candidates.length)];
     if (next) setCurrentBg(next.id);
-  }, [backgrounds]);
+  }, [backgrounds, currentBg]);
 
   const randomNoise = React.useCallback(() => {
     if (noises.length === 0) return;
@@ -524,7 +532,8 @@ export const useFocusTimerMedia = ({
     makeThumbUrl,
     setCurrentBg,
     setCurrentNoise,
-    setVolume: commitVolume,
+    setVolume,
+    commitVolume,
     setAudioMode,
     setBgMode,
     setBgTimerInterval,

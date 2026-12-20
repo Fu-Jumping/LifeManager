@@ -153,6 +153,23 @@ export const ClarificationDock = ({
                   onChange={(event) => updateDraft(state.id, {
                     freeformText: event.target.value,
                   })}
+                  onKeyDown={(event) => {
+                    if (
+                      event.nativeEvent.isComposing
+                      || event.keyCode === 229
+                      || event.key === 'Process'
+                    ) {
+                      return;
+                    }
+                    if (event.key !== 'Enter') {
+                      return;
+                    }
+                    if (!canSubmit) {
+                      return;
+                    }
+                    event.preventDefault();
+                    submitQuestion(state);
+                  }}
                 />
                 <button
                   type="button"

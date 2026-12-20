@@ -47,11 +47,25 @@ describe('ReplyLengthSelect', () => {
     const trigger = screen.getByTestId('ai-chat-reply-length-trigger');
     fireEvent.keyDown(trigger, { key: 'Enter' });
     const menu = screen.getByTestId('ai-chat-reply-length-menu');
+    expect(document.activeElement).toBe(menu);
 
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
     fireEvent.keyDown(menu, { key: 'Enter' });
     expect(onChange).toHaveBeenCalledWith('balanced');
     expect(screen.queryByTestId('ai-chat-reply-length-menu')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    const reopened = screen.getByTestId('ai-chat-reply-length-menu');
+    fireEvent.keyDown(reopened, { key: 'End' });
+    fireEvent.keyDown(reopened, { key: ' ' });
+    expect(onChange).toHaveBeenLastCalledWith('concise');
+
+    fireEvent.click(trigger);
+    const again = screen.getByTestId('ai-chat-reply-length-menu');
+    fireEvent.keyDown(again, { key: 'End' });
+    fireEvent.keyDown(again, { key: 'Home' });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith('detailed');
 
     fireEvent.click(trigger);
     fireEvent.keyDown(screen.getByTestId('ai-chat-reply-length-menu'), { key: 'Escape' });

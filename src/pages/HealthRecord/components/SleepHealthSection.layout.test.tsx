@@ -279,14 +279,18 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     renderSection();
 
     const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
-    // 近七天窗口（activeDate -6 ~ activeDate）；fixture 未覆写 duration → 三条均 460 → 平均 7h 40m
+    // D-03 / HLTH-03：顶部 KPI 与底部洞察统一按净睡眠时长计算（445 + 450 + 440) / 3 = 445 → 7h 25m
+    const expectedStart = today.subtract(6, 'day').format('MM/DD');
+    const expectedEnd = today.format('MM/DD');
     expect(trendPanel.textContent).toContain('睡眠趋势洞察');
-    expect(trendPanel.textContent).toContain('近七天');
-    expect(screen.getByTestId('sleep-trend-duration').textContent).toContain('7h 40m');
+    expect(screen.getByTestId('sleep-trend-range')).toHaveTextContent(`近七天 · ${expectedStart} – ${expectedEnd}`);
+    expect(screen.getByTestId('sleep-trend-duration').textContent).toContain('7h 25m');
     expect(trendPanel.textContent).toContain('规律性波动：入睡 ±');
     expect(trendPanel.textContent).toContain('恢复感均值 4.0 / 5');
     expect(trendPanel.textContent).toContain('结构总览：夜间');
     expect(screen.getByTestId('sleep-trend-advice').textContent).toContain('建议：');
+    expect(screen.getByTestId('sleep-trend-advice').textContent).not.toContain('建议：建议');
+    expect(trendPanel.querySelectorAll('.sleep-trend-line strong').length).toBeGreaterThanOrEqual(5);
   });
 
   it('shows the trend advice line even without any sleep records', async () => {
@@ -296,7 +300,8 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
 
     const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
     expect(trendPanel.textContent).toContain('平均睡眠时长 -');
-    expect(screen.getByTestId('sleep-trend-advice').textContent).toContain('建议先补齐几天睡眠记录');
+    expect(screen.getByTestId('sleep-trend-advice').textContent).toContain('建议：先补齐几天睡眠记录');
+    expect(screen.getByTestId('sleep-trend-advice').textContent).not.toContain('建议：建议');
   });
 
   it('switches the empty state to the average-based copy when history exists', async () => {
@@ -410,5 +415,36 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
         expect.any(String),
       );
     });
+  });
+
+  it('shows 需至少 2 晚 for single record regularity, supports keyboard chart focus with edge-clamped tip, and tracks save error state', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({ date: today.subtract(6, 'day').format('YYYY-MM-DD') }),
+      ],
+    });
+
+    renderSection({ selectedDate: today.subtract(6, 'day') });
+
+    const strip = await screen.findByTestId('health-kpi-strip');
+    expect(strip.textContent).toContain('需至少 2 晚');
+
+    // 键盘聚焦最左列 -> 显示边缘对齐的 chart-tip
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    expect(cols[0]).toHaveAttribute('tabindex', '0');
+    fireEvent.focus(cols[0]);
+    const tip = await screen.findByTestId('sleep-chart-tip');
+    expect(tip.style.insetInlineStart).toBe('0%');
+    expect(tip.style.transform).toContain('translate(0%');
+    fireEvent.blur(cols[0]);
+    expect(screen.queryByTestId('sleep-chart-tip')).not.toBeInTheDocument();
+
+    // 保存失败显示保存失败状态
+    saveSleepRecordMock.mockRejectedValueOnce(new Error('write error'));
+    fireEvent.click(screen.getByTestId('sleep-quality-seg-5'));
+    await waitFor(() => {
+      expect(screen.getByTestId('sleep-save-state')).toHaveTextContent('保存失败');
+    });
+    expect(screen.getByTestId('sleep-save-state')).toHaveClass('is-error');
   });
 });

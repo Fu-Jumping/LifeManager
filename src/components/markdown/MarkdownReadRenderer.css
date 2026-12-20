@@ -4,7 +4,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  color: var(--lm-paper-text, #1f2933);
+  color: var(--lm-paper-text, #1B1C1A);
 }
 
 .markdown-read-renderer__mdx {
@@ -15,6 +15,35 @@
   background: transparent;
 }
 
+.markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx,
+.markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx.dark-theme {
+  --accentBase: var(--lm-paper-accent-soft);
+  --accentBgSubtle: var(--lm-paper-accent-soft);
+  --accentBg: var(--lm-paper-accent-soft);
+  --accentBgHover: var(--lm-paper-accent-soft);
+  --accentBgActive: var(--lm-paper-accent-soft);
+  --accentLine: var(--lm-paper-accent-line);
+  --accentBorder: var(--lm-paper-accent-line);
+  --accentBorderHover: var(--lm-paper-accent);
+  --accentSolid: var(--lm-paper-accent);
+  --accentSolidHover: var(--lm-paper-accent-hover);
+  --accentText: var(--lm-paper-accent-strong);
+  --accentTextContrast: var(--lm-paper-accent-strong);
+  --basePageBg: var(--lm-paper-bg);
+  --baseBase: var(--lm-paper-bg);
+  --baseBgSubtle: var(--lm-paper-surface-subtle);
+  --baseBg: var(--lm-paper-surface);
+  --baseBgHover: var(--lm-paper-surface-hover);
+  --baseBgActive: var(--lm-paper-accent-soft);
+  --baseLine: var(--lm-paper-line);
+  --baseBorder: var(--lm-paper-line);
+  --baseBorderHover: var(--lm-paper-line-strong);
+  --baseSolid: var(--lm-paper-text-tertiary);
+  --baseText: var(--lm-paper-text-secondary);
+  --baseTextContrast: var(--lm-paper-text);
+  color: var(--lm-paper-text);
+}
+
 .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] {
   flex: 1 1 auto;
   min-height: 0;
@@ -23,16 +52,17 @@
   background: transparent;
 }
 
+.markdown-read-renderer:not(.markdown-read-renderer--export) .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] > div:first-child,
 .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'] > div:first-child {
   width: 100%;
   max-width: 100%;
   min-height: 100%;
   margin: 0 auto;
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--lm-paper-surface, #ffffff), transparent 8%);
-  border: 1px solid color-mix(in srgb, var(--lm-paper-line, #d8e2d0), transparent 24%);
-  border-radius: 18px;
-  box-shadow: 0 16px 42px color-mix(in srgb, #31421f, transparent 88%);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .markdown-read-renderer--export {
@@ -61,9 +91,11 @@
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
-  padding: 36px 42px 44px;
-  line-height: 1.78;
-  font-size: 15px;
+  padding: 24px 32px 44px;
+  font-family: var(--notes-content-font, var(--lm-paper-font, sans-serif));
+  font-size: var(--notes-content-size, 15px);
+  line-height: 1.8;
+  color: inherit;
   overflow-x: auto;
   overflow-y: visible;
   overflow-wrap: anywhere;
@@ -76,13 +108,66 @@
 }
 
 .markdown-read-prose--narrow > * {
-  max-width: 780px;
+  max-width: var(--notes-doc-max-width, 720px);
   margin-left: auto;
   margin-right: auto;
 }
 
 .markdown-read-prose--wide > * {
   max-width: none;
+}
+
+.markdown-read-prose h1,
+.markdown-read-prose h2,
+.markdown-read-prose h3,
+.markdown-read-prose h4 {
+  color: var(--lm-paper-text, #1B1C1A);
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 1.25em 0 0.5em;
+}
+
+.markdown-read-prose h1 {
+  font-size: 1.65em;
+}
+
+.markdown-read-prose h2 {
+  font-size: 1.35em;
+}
+
+.markdown-read-prose h3 {
+  font-size: 1.15em;
+}
+
+.markdown-read-prose p {
+  margin: 0.65em 0;
+}
+
+.markdown-read-prose ul,
+.markdown-read-prose ol {
+  margin: 0.65em 0;
+  padding-left: 1.5em;
+}
+
+.markdown-read-prose li + li {
+  margin-top: 0.25em;
+}
+
+.markdown-read-prose a {
+  color: var(--lm-paper-accent-strong, #1E6B3F);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--lm-paper-accent-line, #9FDAB3);
+}
+
+.markdown-read-prose a:hover {
+  color: var(--lm-paper-accent, #2A8851);
+}
+
+.markdown-read-prose hr {
+  border: 0;
+  border-top: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  margin: 20px 0;
 }
 
 .markdown-read-prose img {
@@ -95,17 +180,55 @@
 .markdown-read-prose table {
   width: max-content;
   min-width: 100%;
+  margin: 14px 0;
   border-collapse: separate;
   border-spacing: 0;
+  border: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  border-radius: var(--lm-paper-radius-md, 12px);
+  overflow: hidden;
+  background: var(--lm-paper-surface, #FFFFFF);
+}
+
+.markdown-read-prose th,
+.markdown-read-prose td {
+  padding: 10px 14px;
+  text-align: left;
+  border-right: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  border-bottom: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+}
+
+.markdown-read-prose th:last-child,
+.markdown-read-prose td:last-child {
+  border-right: 0;
+}
+
+.markdown-read-prose tr:last-child td {
+  border-bottom: 0;
+}
+
+.markdown-read-prose th {
+  font-weight: 600;
+  background: var(--lm-paper-surface-subtle, #F6F3EE);
+  color: var(--lm-paper-text, #1B1C1A);
 }
 
 .markdown-read-prose pre,
 .markdown-read-prose [class*='codeMirrorWrapper'] {
   max-width: 100%;
   overflow-x: auto;
+  border-radius: var(--lm-paper-radius-md, 12px);
+  border: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  background: var(--lm-paper-surface-subtle, #F6F3EE);
 }
 
 .markdown-read-prose :not(pre) > code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  background: var(--lm-paper-surface-subtle, #F6F3EE);
+  color: var(--lm-paper-accent-strong, #1E6B3F);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.88em;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -113,6 +236,12 @@
 .markdown-read-prose blockquote {
   box-sizing: border-box;
   width: 100%;
+  margin: 14px 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--lm-paper-accent, #2A8851);
+  border-radius: 0 var(--lm-paper-radius-sm, 6px) var(--lm-paper-radius-sm, 6px) 0;
+  background: var(--lm-paper-surface-subtle, #F6F3EE);
+  color: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
 }
 
 .markdown-read-prose ul.contains-task-list,
@@ -126,6 +255,6 @@
 
 @media (max-width: 900px) {
   .markdown-read-prose {
-    padding: 28px 24px 34px;
+    padding: 24px 20px 32px;
   }
 }

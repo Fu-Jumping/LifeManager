@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
+import { MEAL_LABELS } from '../../../constants/diet';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { formatLogicalDate } from '../../../utils/logicalDate';
@@ -43,6 +45,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   const [waterGoal, setWaterGoal] = useState(2000);
   const [dayStartHour, setDayStartHour] = useState<number | undefined>(undefined);
   const [showAllSleep, setShowAllSleep] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listScrollbar = useTransientScrollbar();
 
   const fetchData = useCallback(async () => {
     try {
@@ -111,14 +115,23 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   );
 
   const visibleSleep = useMemo(
-    () => (showAllSleep ? sortedSleep : sortedSleep.filter((record) => record.date >= sleepWindowStart)),
-    [showAllSleep, sleepWindowStart, sortedSleep],
+    () => (showAllSleep
+      ? sortedSleep
+      : sortedSleep.filter((record) => record.date >= sleepWindowStart && record.date <= effectiveTodayText)),
+    [effectiveTodayText, showAllSleep, sleepWindowStart, sortedSleep],
   );
 
   const sleepKpis = useMemo(
     () => computeSleepKpis(sleepRecords, effectiveTodayText),
     [sleepRecords, effectiveTodayText],
   );
+
+  useEffect(() => {
+    const selectedEl = listRef.current?.querySelector<HTMLElement>('[aria-current="date"]');
+    if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
+      selectedEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [activeSection, selectedDateText, showAllSleep, visibleSleep.length]);
 
   if (activeSection === 'sleep') {
     return (
@@ -137,15 +150,22 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
           ]}
           onChange={(value) => setShowAllSleep(value === 'all')}
         />
-        <div className="health-rail__list" data-testid={listTestId}>
+        <div
+          ref={listRef}
+          className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
+          onScroll={listScrollbar.handleScroll}
+          data-testid={listTestId}
+        >
           {visibleSleep.length ? visibleSleep.map((record) => {
             const win = resolveSleepWindow(record);
             const weekday = record.date === effectiveTodayText ? '今天' : weekdayLabel(record.date);
+            const isSelected = record.date === selectedDateText;
             return (
               <button
                 key={record.id}
                 type="button"
-                className={`health-side-row${record.date === selectedDateText ? ' is-selected' : ''}`}
+                className={`health-side-row${isSelected ? ' is-selected' : ''}`}
+                aria-current={isSelected ? 'date' : undefined}
                 data-date={record.date}
                 data-testid="health-side-row"
                 onClick={() => onSelectDate(record.date)}
@@ -195,14 +215,21 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
         <span>最近饮食与饮水</span>
         <span className="health-rail__count">7 天</span>
       </div>
-      <div className="health-rail__list" data-testid={listTestId}>
+      <div
+        ref={listRef}
+        className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
+        onScroll={listScrollbar.handleScroll}
+        data-testid={listTestId}
+      >
         {dietWeek.days.map((day) => {
           const weekday = day.date === effectiveTodayText ? '今天' : weekdayLabel(day.date);
+          const isSelected = day.date === selectedDateText;
           return (
             <button
               key={day.date}
               type="button"
-              className={`health-side-row${day.date === selectedDateText ? ' is-selected' : ''}`}
+              className={`health-side-row${isSelected ? ' is-selected' : ''}`}
+              aria-current={isSelected ? 'date' : undefined}
               data-date={day.date}
               data-testid="health-side-row"
               onClick={() => onSelectDate(day.date)}
@@ -220,11 +247,12 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
                 <span className="ssr-meal-icons" role="img" aria-label="餐次记录情况">
                   {ALL_MEAL_TYPES.map((type) => {
                     const on = day.meals.some((meal) => meal.type === type);
+                    const mealLabel = MEAL_LABELS[type] || type;
                     return (
                       <span
                         key={type}
                         className={`ssr-meal-icon${on ? ' is-on' : ''}`}
-                        title={`${type}${on ? ' · 已记录' : ' · 未记录'}`}
+                        title={`${mealLabel}${on ? ' · 已记录' : ' · 未记录'}`}
                       >
                         <MealPeriodIcon period={mealPeriodOf(type)} />
                       </span>

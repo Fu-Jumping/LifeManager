@@ -9,6 +9,8 @@ interface PageLoadingStateProps {
 const PageLoadingState: React.FC<PageLoadingStateProps> = ({ size = 48, style }) => {
   return (
     <div
+      role="status"
+      aria-label="页面加载中"
       data-testid="page-loading-state"
       className="page-loading-state"
       style={{

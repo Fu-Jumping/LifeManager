@@ -40,6 +40,127 @@ const neutralizeCssColorFunctionsInRoot = (root: HTMLElement | null | undefined)
   }
 };
 
+const SVG_COLOR_ATTRIBUTES = ['color', 'fill', 'stroke'] as const;
+const SVG_COLOR_REF_PATTERN = /var\(|currentcolor/i;
+
+const resolveSvgComputedColor = (
+  node: Element,
+  prop: (typeof SVG_COLOR_ATTRIBUTES)[number],
+  computedStyle: CSSStyleDeclaration,
+): string | null => {
+  let rawComputed = computedStyle.getPropertyValue(prop)?.trim()
+    || String((computedStyle as unknown as Record<string, unknown>)[prop] ?? '').trim();
+
+  if ((!rawComputed || /^currentcolor$/i.test(rawComputed)) && (prop === 'fill' || prop === 'stroke')) {
+    rawComputed = computedStyle.color?.trim() || computedStyle.getPropertyValue('color')?.trim() || '';
+  }
+
+  if (!rawComputed || SVG_COLOR_REF_PATTERN.test(rawComputed)) {
+    return null;
+  }
+
+  return neutralizeCssColorFunctions(rawComputed);
+};
+
+const getInlineStyleProperty = (style: CSSStyleDeclaration | undefined, prop: string): string => {
+  if (!style) return '';
+  return style.getPropertyValue(prop) || String((style as unknown as Record<string, unknown>)[prop] ?? '');
+};
+
+const rgbToHex = (rgb: string): string | null => {
+  const match = rgb.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+  if (!match) return null;
+  if (match[4] !== undefined && Number(match[4]) < 1) return null;
+  const toHex = (value: string) => Math.max(0, Math.min(255, Number(value))).toString(16).padStart(2, '0');
+  return `#${toHex(match[1])}${toHex(match[2])}${toHex(match[3])}`;
+};
+
+const setInlineStyleProperty = (
+  node: Element,
+  style: CSSStyleDeclaration | undefined,
+  prop: string,
+  value: string,
+) => {
+  if (!style) return;
+  style.setProperty(prop, value);
+  const afterSet = style.getPropertyValue(prop) ?? '';
+  if (afterSet && !SVG_COLOR_REF_PATTERN.test(afterSet)) {
+    return;
+  }
+  const hex = rgbToHex(value);
+  if (hex) {
+    style.setProperty(prop, hex);
+    const afterHex = style.getPropertyValue(prop) ?? '';
+    if (afterHex && !SVG_COLOR_REF_PATTERN.test(afterHex)) {
+      return;
+    }
+  }
+  style.removeProperty(prop);
+  node.setAttribute(prop, value);
+};
+
+// html2canvas 光栅化 SVG 时无法解析属性/内联样式中的 CSS var(...) 与 currentColor；
+// 在克隆子树清理文档类名前，从克隆视图读取计算后的具体颜色值并内联回 SVG 节点。
+const inlineSvgComputedColors = (rootElement: HTMLElement, doc: Document) => {
+  const getStyle = doc.defaultView?.getComputedStyle?.bind(doc.defaultView)
+    ?? (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle.bind(window)
+      : null);
+  if (!getStyle) return;
+
+  const svgs: Element[] = [];
+  if (rootElement.tagName.toLowerCase() === 'svg') {
+    svgs.push(rootElement);
+  }
+  rootElement.querySelectorAll('svg').forEach((svg) => {
+    svgs.push(svg);
+  });
+
+  svgs.forEach((svg) => {
+    const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))];
+    nodes.forEach((node) => {
+      const styleTarget = node as Element & { style?: CSSStyleDeclaration };
+      const hasAttrRef = SVG_COLOR_ATTRIBUTES.some((prop) => {
+        const val = node.getAttribute(prop);
+        return Boolean(val && SVG_COLOR_REF_PATTERN.test(val));
+      });
+      const hasStyleRef = Boolean(
+        styleTarget.style && SVG_COLOR_ATTRIBUTES.some((prop) => {
+          const val = getInlineStyleProperty(styleTarget.style, prop);
+          return Boolean(val && SVG_COLOR_REF_PATTERN.test(val));
+        }),
+      );
+
+      if (!hasAttrRef && !hasStyleRef) {
+        return;
+      }
+
+      const computed = getStyle(node);
+      SVG_COLOR_ATTRIBUTES.forEach((prop) => {
+        const attrValue = node.getAttribute(prop);
+        const inlineValue = getInlineStyleProperty(styleTarget.style, prop);
+        const needsAttrReplace = Boolean(attrValue && SVG_COLOR_REF_PATTERN.test(attrValue));
+        const needsInlineReplace = Boolean(inlineValue && SVG_COLOR_REF_PATTERN.test(inlineValue));
+        if (!needsAttrReplace && !needsInlineReplace) {
+          return;
+        }
+
+        const resolved = resolveSvgComputedColor(node, prop, computed);
+        if (!resolved) {
+          return;
+        }
+
+        if (needsAttrReplace) {
+          node.setAttribute(prop, resolved);
+        }
+        if (needsInlineReplace && styleTarget.style) {
+          setInlineStyleProperty(node, styleTarget.style, prop, resolved);
+        }
+      });
+    });
+  });
+};
+
 // html2canvas 在渲染前无条件解析原文档 html/body 的计算背景色（bQ）；
 // 外壳底色（--lm-sidebar-bg 等 CSS Color 4 变量）的计算值是 color(srgb …)，
 // 它解析不了会中断整次导出。截图期间把两处内联背景烘焙为同色 rgba（视觉不变），结束即恢复。
@@ -171,8 +292,9 @@ export const captureElementToPngDataUrl = async (
   let nextHtml2canvasOptions = safeScale === requestedScale
     ? html2canvasOptions
     : { ...html2canvasOptions, scale: safeScale };
+  const hasSvg = element.tagName.toLowerCase() === 'svg' || Boolean(element.querySelector('svg'));
 
-  if (exportHost || userOnclone) {
+  if (exportHost || userOnclone || hasSvg) {
     if (exportHost) {
       captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
@@ -180,8 +302,22 @@ export const captureElementToPngDataUrl = async (
     }
 
     nextHtml2canvasOptions = {
-      ...html2canvasOptions,
+      ...nextHtml2canvasOptions,
       onclone: async (clonedDocument, clonedElement) => {
+        const targetElement =
+          (clonedElement as HTMLElement | null | undefined)
+          ?? (captureId
+            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_TARGET_ATTR}="${captureId}"]`)
+            : null)
+          ?? (captureId
+            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`)
+            : null)
+          ?? clonedDocument.body;
+
+        if (targetElement) {
+          inlineSvgComputedColors(targetElement, clonedDocument);
+        }
+
         if (captureId) {
           const clonedHost = clonedDocument.querySelector<HTMLElement>(
             `[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`,
@@ -197,14 +333,17 @@ export const captureElementToPngDataUrl = async (
               if (child !== clonedHost) child.remove();
             });
             // html/body 自身的计算背景（如 --lm-sidebar-bg 的 color-mix）同样会被
-            // html2canvas 当作画布底色解析，显式改成纯白底并摘掉主题类。
+            // html2canvas 当作画布底色解析，显式改成纯色底并摘掉主题类。
             clonedDocument.documentElement.className = '';
             clonedDocument.body.className = '';
             // 克隆 iframe 会复制原文档的动态样式表（antd cssinjs 等 66 张），
             // 其中 html/body 级别规则的计算背景是 color-mix 的求值形式 color(srgb …)，
             // 普通 background 简写写不过它们；html2canvas 渲染前无条件解析这两处背景，
             // 必须用内联 !important（级联最高优先级）锁成它能解析的纯色。
-            clonedDocument.documentElement.style.setProperty('background-color', '#ffffff', 'important');
+            const resolvedDocBg = typeof nextHtml2canvasOptions.backgroundColor === 'string' && nextHtml2canvasOptions.backgroundColor
+              ? neutralizeCssColorFunctions(nextHtml2canvasOptions.backgroundColor)
+              : '#ffffff';
+            clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
             clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
             clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
             clonedDocument.body.style.setProperty('transition', 'none', 'important');
@@ -253,6 +392,17 @@ export const captureElementToPngDataUrl = async (
   }
 };
 
+const resolveDefaultBackgroundColor = (element: HTMLElement): string => {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return '#ffffff';
+  }
+  const raw = window.getComputedStyle(element).backgroundColor?.trim() ?? '';
+  if (!raw || raw === 'transparent' || raw === 'rgba(0, 0, 0, 0)') {
+    return '#ffffff';
+  }
+  return neutralizeCssColorFunctions(raw) || '#ffffff';
+};
+
 export const buildExportHtml2CanvasOptions = (
   element: HTMLElement,
   options: { scale?: number; backgroundColor?: string | null } = {},
@@ -263,9 +413,10 @@ export const buildExportHtml2CanvasOptions = (
   return {
     useCORS: true,
     scale: options.scale ?? 2,
-    // 导出长图为白底内容；显式给底色，避免 html2canvas 回退去解析
-    // html/body 的计算背景（--lm-sidebar-bg 是 color-mix，它无法解析）。
-    backgroundColor: options.backgroundColor ?? '#ffffff',
+    // 显式给底色，避免 html2canvas 回退去解析 html/body 的计算背景（--lm-sidebar-bg 是 color-mix，它无法解析）。
+    backgroundColor: options.backgroundColor !== undefined
+      ? options.backgroundColor
+      : resolveDefaultBackgroundColor(element),
     width,
     height,
     windowWidth: width,

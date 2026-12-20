@@ -1064,4 +1064,15 @@ describe('SqliteStore', () => {
     );
     expect(leftovers).toEqual([]);
   });
+
+  it('SqliteStore.open 立即配置 PRAGMA busy_timeout = 5000', () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    try {
+      const busyTimeout = store.getDatabase().pragma('busy_timeout', { simple: true });
+      expect(busyTimeout).toBe(5000);
+    } finally {
+      store.close();
+    }
+  });
 });
