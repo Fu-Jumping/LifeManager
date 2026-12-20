@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import {
   getAIProviderPreset,
   isPlaceholderProviderBaseUrl,
@@ -473,6 +474,8 @@ const buildErrorRunResult = (params: {
   error: params.error,
 });
 
+const MAX_HISTORY_ITEM_CHARS = 8_000;
+
 const normalizeInputHistory = (
   history: AgentRunInput['history'],
 ): AgentMessage[] => {
@@ -486,10 +489,11 @@ const normalizeInputHistory = (
       && (entry.role === 'user' || entry.role === 'assistant')
       && typeof entry.content === 'string'
       && entry.content.trim().length > 0
+      && (entry as { contextExcluded?: unknown }).contextExcluded !== true
     ))
     .map((entry) => ({
       role: entry.role,
-      content: entry.content.trim(),
+      content: truncateUtf16Safe(entry.content.trim(), MAX_HISTORY_ITEM_CHARS),
     }));
 };
 
@@ -501,12 +505,12 @@ const summarizeArgsText = (rawOrParsed: unknown): string => {
   if (!compact) {
     return '{}';
   }
-  return compact.length > 160 ? `${compact.slice(0, 160)}...` : compact;
+  return compact.length > 160 ? truncateUtf16Safe(compact, 160, '...') : compact;
 };
 
 const summarizeShortText = (text: string, maxChars = 200): string => {
   const compact = text.replace(/\s+/g, ' ').trim();
-  return compact.length > maxChars ? `${compact.slice(0, maxChars)}...` : compact;
+  return compact.length > maxChars ? truncateUtf16Safe(compact, maxChars, '...') : compact;
 };
 
 const parseToolArguments = (
@@ -1188,20 +1192,6 @@ const executeAgentLoopSteps = async (
       });
     }
 
-    const flushedTagTail = safetyTagFilter.flush();
-    const flushedTail = stylePolisher
-      ? `${flushedTagTail ? stylePolisher.push(flushedTagTail) : ''}${stylePolisher.flush()}`
-      : flushedTagTail;
-    if (flushedTail && stepStreamedText) {
-      emitDelta('text-delta', flushedTail);
-    }
-
-    accumulateStepUsage(state.usageSummary, stepResult.usage);
-    state.lastSurface = stepResult.surface;
-    if (stepResult.reasoning?.trim()) {
-      state.lastReasoning = stepResult.reasoning.trim();
-    }
-
     if (effectiveSignal?.aborted) {
       emitDelta('error', AI_RUN_CANCELLED_MESSAGE);
       return buildErrorRunResult({
@@ -1222,6 +1212,20 @@ const executeAgentLoopSteps = async (
           retryable: false,
         },
       });
+    }
+
+    const flushedTagTail = safetyTagFilter.flush();
+    const flushedTail = stylePolisher
+      ? `${flushedTagTail ? stylePolisher.push(flushedTagTail) : ''}${stylePolisher.flush()}`
+      : flushedTagTail;
+    if (flushedTail && stepStreamedText) {
+      emitDelta('text-delta', flushedTail);
+    }
+
+    accumulateStepUsage(state.usageSummary, stepResult.usage);
+    state.lastSurface = stepResult.surface;
+    if (stepResult.reasoning?.trim()) {
+      state.lastReasoning = stepResult.reasoning.trim();
     }
 
     if (stepResult.toolCalls.length === 0 || isSoftLanding) {
@@ -1323,10 +1327,21 @@ const executeAgentLoopSteps = async (
       };
     }
 
-    const normalizedToolCalls: AgentToolCall[] = stepResult.toolCalls.map((call, idx) => ({
-      ...call,
-      id: call.id.trim() || `call_${step}_${idx}`,
-    }));
+    const seenToolCallIds = new Set<string>(state.toolTrace.map((entry) => entry.toolCallId));
+    const normalizedToolCalls: AgentToolCall[] = stepResult.toolCalls.map((call, idx) => {
+      const baseId = call.id.trim() || `call_${step}_${idx}`;
+      let uniqueId = baseId;
+      let disambig = 1;
+      while (seenToolCallIds.has(uniqueId)) {
+        uniqueId = `${baseId}_${step}_${disambig}`;
+        disambig += 1;
+      }
+      seenToolCallIds.add(uniqueId);
+      return {
+        ...call,
+        id: uniqueId,
+      };
+    });
 
     const assistantMessage: Extract<AgentMessage, { role: 'assistant' }> = {
       role: 'assistant',
@@ -2107,14 +2122,6 @@ export const runAgentLoop = async (
             },
           });
 
-          const fastFlushedTagTail = fastSafetyTagFilter.flush();
-          const fastFlushedTail = fastStylePolisher
-            ? `${fastFlushedTagTail ? fastStylePolisher.push(fastFlushedTagTail) : ''}${fastStylePolisher.flush()}`
-            : fastFlushedTagTail;
-          if (fastFlushedTail && streamedText) {
-            emitDelta('text-delta', fastFlushedTail);
-          }
-
           if (effectiveSignal?.aborted) {
             emitDelta('error', AI_RUN_CANCELLED_MESSAGE);
             return buildErrorRunResult({
@@ -2132,6 +2139,14 @@ export const runAgentLoop = async (
                 retryable: false,
               },
             });
+          }
+
+          const fastFlushedTagTail = fastSafetyTagFilter.flush();
+          const fastFlushedTail = fastStylePolisher
+            ? `${fastFlushedTagTail ? fastStylePolisher.push(fastFlushedTagTail) : ''}${fastStylePolisher.flush()}`
+            : fastFlushedTagTail;
+          if (fastFlushedTail && streamedText) {
+            emitDelta('text-delta', fastFlushedTail);
           }
 
           accumulateStepUsage(usageSummary, stepResult.usage);

@@ -281,7 +281,7 @@ export function useAIAssistantTurnOrchestration({
   // effect 同步到 ref 供异步落库链读取。
   const chatPendingCandidatesRef = useRef<AIChatPendingCandidateRef[]>([]);
   // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
-  const chatPersistRetryRef = useRef<(ChatPersistTurnBundle & { routeId?: AIRouteId }) | null>(null);
+  const chatPersistRetryQueueRef = useRef<Array<ChatPersistTurnBundle & { routeId?: AIRouteId }>>([]);
   const [chatPersistWarning, setChatPersistWarning] = useState(false);
   // 阶段 1（T6）+ AI-07：按 ID 追踪在途集合锁（ref 同步互斥 + Set state 驱动按钮禁用）。
   const inFlightProposalIdsRef = useRef<Set<string>>(new Set());
@@ -497,8 +497,8 @@ export function useAIAssistantTurnOrchestration({
 
     if (persistFailures.length > 0) {
       // 失败分型（控制器合同联动）：落库失败不回滚上屏——正式消息保留显示，
-      // 附可见警告块与顶部重试入口；重试载荷留存（各段 upsert 幂等，可重复执行）。
-      chatPersistRetryRef.current = {
+      // 附可见警告块与顶部重试入口；使用先进先出队列保留所有未保存回合，防止新回合顶掉旧回合。
+      const retryEntry: ChatPersistTurnBundle & { routeId?: AIRouteId } = {
         userMessage,
         assistantMessage,
         proposals,
@@ -509,13 +509,23 @@ export function useAIAssistantTurnOrchestration({
           ? { clarifications: result.clarifications }
           : {}),
       };
+      const existingIdx = chatPersistRetryQueueRef.current.findIndex(
+        (item) => item.assistantMessage.id === assistantMessage.id,
+      );
+      if (existingIdx >= 0) {
+        chatPersistRetryQueueRef.current[existingIdx] = retryEntry;
+      } else {
+        chatPersistRetryQueueRef.current.push(retryEntry);
+      }
       setChatPersistWarning(true);
       return {
         userMessage,
         assistantMessage: {
           ...assistantMessage,
           blocks: [
-            ...assistantMessage.blocks,
+            ...assistantMessage.blocks.filter(
+              (b) => !(b.kind === 'warning' && b.warnings.some((w) => w.includes('保存到本地记录时部分失败'))),
+            ),
             {
               kind: 'warning' as const,
               warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已自动完成操作的撤销记录已优先保存）。可点击顶部通知条的「重试保存」。'],
@@ -529,11 +539,18 @@ export function useAIAssistantTurnOrchestration({
       };
     }
 
-    chatPersistRetryRef.current = null;
-    setChatPersistWarning(false);
+    chatPersistRetryQueueRef.current = chatPersistRetryQueueRef.current.filter(
+      (item) => item.assistantMessage.id !== assistantMessage.id,
+    );
+    setChatPersistWarning(chatPersistRetryQueueRef.current.length > 0);
     return {
       userMessage,
-      assistantMessage,
+      assistantMessage: {
+        ...assistantMessage,
+        blocks: assistantMessage.blocks.filter(
+          (b) => !(b.kind === 'warning' && b.warnings.some((w) => w.includes('保存到本地记录时部分失败'))),
+        ),
+      },
       proposals,
       executions,
       ...(result.routeId ? { routeId: result.routeId } : {}),
@@ -541,12 +558,21 @@ export function useAIAssistantTurnOrchestration({
   };
 
   const retryChatPersist = async () => {
-    const bundle = chatPersistRetryRef.current;
-    if (!bundle) {
+    const snapshotQueue = [...chatPersistRetryQueueRef.current];
+    if (snapshotQueue.length === 0) {
       setChatPersistWarning(false);
       return;
     }
-    await persistChatTurnResult(bundle);
+    for (const bundle of snapshotQueue) {
+      const outcome = await persistChatTurnResult(bundle);
+      const hasFailures = 'persistFailures' in outcome && outcome.persistFailures.length > 0;
+      if (!hasFailures) {
+        chatController.patchMessage(bundle.assistantMessage.id, (message) => ({
+          ...message,
+          blocks: outcome.assistantMessage.blocks,
+        }));
+      }
+    }
   };
 
   // 澄清状态只在此处集中写入：同步刷新 ref 镜像，再触发渲染与持久化由调用方负责。
@@ -888,23 +914,60 @@ export function useAIAssistantTurnOrchestration({
       };
     }
 
-    // 结构化留存不可断：复盘结论先落信件实体（对账锚点），聊天只是形式。
-    if (result.reflectionLetter) {
+    // 隐私模式不落库任何反思信；正式模式先保存并回填真实 letterId（避免同周重新生成产生幽灵卡片）。
+    let resolvedAssistantMessage = result.assistantMessage;
+    let resolvedProposals = result.proposals ?? [];
+    if (result.reflectionLetter && !isIncognitoTurn) {
       try {
-        await saveReflectionLetter(result.reflectionLetter);
+        const saved = await saveReflectionLetter(result.reflectionLetter);
         await refreshReflectionLetters();
+        const persistedLetterId = saved.letter.id;
+        const requestedLetterId = result.reflectionLetter.id;
+        if (persistedLetterId && requestedLetterId && persistedLetterId !== requestedLetterId) {
+          resolvedAssistantMessage = {
+            ...resolvedAssistantMessage,
+            blocks: resolvedAssistantMessage.blocks.map((block) => (
+              block.kind === 'reflection-letter' && block.letterId === requestedLetterId
+                ? { ...block, letterId: persistedLetterId }
+                : block
+            )),
+          };
+          resolvedProposals = resolvedProposals.map((proposal) => {
+            if (
+              proposal.arguments
+              && typeof proposal.arguments === 'object'
+              && (proposal.arguments as Record<string, unknown>).letterId === requestedLetterId
+            ) {
+              return {
+                ...proposal,
+                arguments: {
+                  ...(proposal.arguments as Record<string, unknown>),
+                  letterId: persistedLetterId,
+                },
+              };
+            }
+            return proposal;
+          });
+        }
       } catch (error) {
         setWriteFeedback({
           type: 'error',
           text: `复盘信保存失败：${toUserFriendlyErrorMessage(error, '请稍后重试')}`,
         });
+        resolvedAssistantMessage = {
+          ...resolvedAssistantMessage,
+          blocks: resolvedAssistantMessage.blocks.filter((block) => block.kind !== 'reflection-letter'),
+        };
+        resolvedProposals = resolvedProposals.filter(
+          (proposal) => proposal.toolName !== 'reflectionLetter.act',
+        );
       }
       if (stream?.isCancelled?.()) {
         return;
       }
     }
 
-    const candidateBlock = result.assistantMessage.blocks.find(
+    const candidateBlock = resolvedAssistantMessage.blocks.find(
       (block) => block.kind === 'candidate-set',
     );
 
@@ -943,7 +1006,7 @@ export function useAIAssistantTurnOrchestration({
 
     if (isIncognitoTurn) {
       const assistantMessage = {
-        ...result.assistantMessage,
+        ...resolvedAssistantMessage,
         sessionId: activeChatId,
       };
       return {
@@ -953,7 +1016,7 @@ export function useAIAssistantTurnOrchestration({
         },
         assistantMessage,
         proposals: replacePendingProposalMessageId(
-          (result.proposals ?? []).map((proposal) => ({
+          resolvedProposals.map((proposal) => ({
             ...proposal,
             sessionId: activeChatId,
           })),

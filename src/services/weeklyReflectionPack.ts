@@ -12,6 +12,7 @@ import {
   summarizeWaterTrend,
   summarizeDietTrend,
 } from './wellnessTrends';
+import { truncateUtf16Safe } from '../shared/textTruncate';
 import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
 
 export type {
@@ -302,7 +303,7 @@ export const buildWeeklyReflectionPack = (
     .map(([date, journal]) => ({
       date,
       length: journal.lifeLog.length,
-      ...(includeJournalExcerpts ? { excerpt: journal.lifeLog.slice(0, 120) } : {}),
+      ...(includeJournalExcerpts ? { excerpt: truncateUtf16Safe(journal.lifeLog, 120) } : {}),
     }))
     .sort((left, right) => left.date.localeCompare(right.date));
 

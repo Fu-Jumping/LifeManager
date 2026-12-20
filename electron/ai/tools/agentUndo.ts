@@ -1,3 +1,4 @@
+import { mergeSettings } from '../../../src/shared/settings';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import {
   normalizeDailyWaterRecord,
@@ -413,14 +414,17 @@ export const applyAgentUndoTokenToDraft = (
   }
 
   if (domain === 'settings' && kind === 'patch-restore') {
+    const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
     const previousPatch = isPlainRecord(parsed.previousPatch) ? parsed.previousPatch : {};
     const currentSettings = structuredClone(draft.settings ?? {}) as Record<string, unknown>;
     for (const [section, sectionValues] of Object.entries(previousPatch)) {
+      if (FORBIDDEN_KEYS.has(section)) continue;
       if (isPlainRecord(sectionValues)) {
         const nextSection = isPlainRecord(currentSettings[section])
           ? { ...(currentSettings[section] as Record<string, unknown>) }
           : {};
         for (const [key, value] of Object.entries(sectionValues)) {
+          if (FORBIDDEN_KEYS.has(key)) continue;
           if (value === null) {
             delete nextSection[key];
           } else {
@@ -434,7 +438,7 @@ export const applyAgentUndoTokenToDraft = (
         currentSettings[section] = sectionValues;
       }
     }
-    draft.settings = currentSettings as unknown as AppSettings;
+    draft.settings = mergeSettings(currentSettings as Partial<AppSettings>);
     return {
       ok: true,
       changedKeys: ['settings'],

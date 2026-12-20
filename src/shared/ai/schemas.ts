@@ -707,7 +707,7 @@ const normalizeNumber = (value: unknown): number | undefined => {
 
 const normalizePositiveNumber = (value: unknown): number | undefined => {
   const normalized = normalizeNumber(value);
-  if (normalized === undefined || normalized <= 0) {
+  if (normalized === undefined || normalized <= 0 || normalized > 1_000_000) {
     return undefined;
   }
 
@@ -717,7 +717,7 @@ const normalizePositiveNumber = (value: unknown): number | undefined => {
 /** 时长字段专用归一化（AI-10）：识别小时/h/hr 乘 60 并支持「1小时30分钟」「半小时」。 */
 const normalizeDurationMinutes = (value: unknown): number | undefined => {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? value : undefined;
+    return Number.isFinite(value) && value > 0 && value <= 1440 ? value : undefined;
   }
 
   const normalized = normalizeOptionalString(value);

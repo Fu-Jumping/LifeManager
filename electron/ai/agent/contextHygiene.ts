@@ -1,3 +1,4 @@
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import type { AgentMessage, AgentToolCall } from '../agentToolTypes';
 
 export interface PruneToolObservationsOptions {
@@ -131,7 +132,7 @@ const buildCompactToolObservation = (
   const normalizedBody = originalContent.replace(/\s+/g, ' ').trim();
   const excerptBudget = Math.min(200, Math.max(24, Math.floor(maxToolResultChars * 0.25)));
   const headExcerpt = normalizedBody.length > excerptBudget
-    ? `${normalizedBody.slice(0, excerptBudget)}...`
+    ? truncateUtf16Safe(normalizedBody, excerptBudget, '...')
     : normalizedBody;
 
   return headExcerpt ? `${header}\n${headExcerpt}` : header;
@@ -170,9 +171,12 @@ export const pruneToolObservations = (
     ? new Set(toolIndices.slice(-keepRecentToolResults))
     : new Set<number>();
 
+  const recentHardCap = Math.max(maxToolResultChars, 16_000);
+
   return messages.map((message, index) => {
     if (message.role === 'tool') {
-      if (!preservedToolIndices.has(index) && message.content.length > maxToolResultChars) {
+      const cap = preservedToolIndices.has(index) ? recentHardCap : maxToolResultChars;
+      if (message.content.length > cap) {
         return {
           role: 'tool',
           toolCallId: message.toolCallId,
@@ -180,7 +184,7 @@ export const pruneToolObservations = (
           content: buildCompactToolObservation(
             message.toolName,
             message.content,
-            maxToolResultChars,
+            cap,
           ),
         };
       }
@@ -240,7 +244,7 @@ const truncateSnippet = (text: string, maxChars: number): string => {
   if (!cleaned) {
     return '';
   }
-  return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}...` : cleaned;
+  return cleaned.length > maxChars ? truncateUtf16Safe(cleaned, maxChars, '...') : cleaned;
 };
 
 const PRIOR_DIGEST_PREFIX = '[历史对话结构化摘要]';
@@ -420,9 +424,31 @@ export const compactConversationHistory = (
   const atomicUnits = groupIntoAtomicUnits(conversationBody);
 
   if (atomicUnits.length <= keepTailTurns) {
+    // 轮次虽少但总长度已超预算时，仍对超长单条文本/工具输出执行安全裁剪，防止挤爆上下文窗口。
+    const perMessageCap = Math.max(1000, Math.floor((maxTokens * triggerRatio * 3) / Math.max(1, conversationBody.length)));
+    let trimmedAny = false;
+    const trimmedBody = conversationBody.map((msg) => {
+      if ((msg.role === 'tool' || msg.role === 'user' || msg.role === 'assistant') && msg.content.length > perMessageCap) {
+        trimmedAny = true;
+        return {
+          ...cloneAgentMessage(msg),
+          content: truncateUtf16Safe(msg.content, perMessageCap, '\n…[内容过长已截断]'),
+        };
+      }
+      return cloneAgentMessage(msg);
+    });
+    if (!trimmedAny) {
+      return {
+        messages: messages.map((msg) => cloneAgentMessage(msg)),
+        compacted: false,
+      };
+    }
     return {
-      messages: messages.map((msg) => cloneAgentMessage(msg)),
-      compacted: false,
+      messages: [
+        ...leadingSystems.map((msg) => cloneAgentMessage(msg)),
+        ...trimmedBody,
+      ],
+      compacted: true,
     };
   }
 

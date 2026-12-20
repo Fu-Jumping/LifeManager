@@ -1,4 +1,5 @@
 import * as electron from 'electron';
+import { isValidCalendarDate } from '../../src/utils/logicalDate';
 import {
   buildReflectionSystemPrompt,
   buildReflectionUserPrompt,
@@ -339,8 +340,13 @@ export const generateReflectionLetterWithAI = async (
     return buildPreflightError(input, generatedAt, 'missing-model', '请先填写模型名称');
   }
 
-  if (!input.weekPack || !input.weekPack.weekStart) {
-    return buildPreflightError(input, generatedAt, 'missing-input', '缺少本周数据汇总');
+  if (
+    !input.weekPack
+    || !isValidCalendarDate(input.weekPack.weekStart)
+    || !isValidCalendarDate(input.weekPack.weekEnd)
+    || input.weekPack.weekStart > input.weekPack.weekEnd
+  ) {
+    return buildPreflightError(input, generatedAt, 'missing-input', '缺少有效的本周数据日期范围');
   }
 
   const registry = deps.registry ?? createProviderRegistry();
@@ -379,9 +385,6 @@ export const generateReflectionLetterWithAI = async (
       if (signal?.aborted) {
         throw new ProviderRunCancelledError();
       }
-      if (deps.runId) {
-        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
-      }
 
       const normalizedLetter = normalizeAIReflectionLetterResult(
         normalizeProviderRawResult(providerResult.rawResult),
@@ -395,6 +398,9 @@ export const generateReflectionLetterWithAI = async (
 
       if (normalizedLetter.observations.length === 0
         || !normalizedLetter.suggestedAction.title) {
+        if (deps.runId) {
+          sendAIStreamDelta(deps.runId, { kind: 'error', payload: 'AI 返回的反思信缺少观察或建议行动' });
+        }
         return buildFailureResult(input, generatedAt, Date.now() - startedAt, {
           code: 'invalid-schema',
           retryable: false,
@@ -404,6 +410,10 @@ export const generateReflectionLetterWithAI = async (
           readiness: 'yellow',
           letter: normalizedLetter,
         }, providerResult.reasoning);
+      }
+
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
       }
 
       return {
@@ -449,7 +459,9 @@ export const generateReflectionLetterWithAI = async (
   });
 };
 
-let reflectionIpcInFlight = false;
+import { isReflectionGenerationInFlight, runWithReflectionLock } from './reflectionLock';
+
+export { isReflectionGenerationInFlight, runWithReflectionLock };
 
 export const setupAIReflection = (): void => {
   ipcMain.removeHandler('ai:generate-reflection-letter');
@@ -457,20 +469,18 @@ export const setupAIReflection = (): void => {
   ipcMain.handle(
     'ai:generate-reflection-letter',
     async (_event, input: AIReflectionLetterInput, runId?: string) => {
-      if (reflectionIpcInFlight) {
+      const locked = await runWithReflectionLock(async () => {
+        const apiKey = getAiSecretStore().readApiKey();
+        return await generateReflectionLetterWithAI(input, { apiKey, runId });
+      });
+      if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
         return buildFailureResult(input, new Date().toISOString(), 0, {
           code: 'unknown',
           retryable: true,
           message: '正在生成回顾信，请勿重复点击',
         });
       }
-      reflectionIpcInFlight = true;
-      try {
-        const apiKey = getAiSecretStore().readApiKey();
-        return await generateReflectionLetterWithAI(input, { apiKey, runId });
-      } finally {
-        reflectionIpcInFlight = false;
-      }
+      return locked;
     },
   );
 };

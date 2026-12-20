@@ -17,6 +17,7 @@ import type {
   AIAssistantCoachInput,
   AIAssistantCoachResponse,
 } from '../../src/types/ai';
+import { truncateUtf16Safe } from '../../src/shared/textTruncate';
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
@@ -64,7 +65,7 @@ const normalizeCoachHistory = (value: unknown): NormalizedCoachHistoryEntry[] =>
     .slice(-MAX_COACH_HISTORY_MESSAGES)
     .map((item) => ({
       role: item.role,
-      content: item.content.trim().slice(0, MAX_COACH_HISTORY_ITEM_CHARS),
+      content: truncateUtf16Safe(item.content.trim(), MAX_COACH_HISTORY_ITEM_CHARS),
     }));
 };
 
@@ -466,6 +467,9 @@ export const coachWithAI = async (
       }
 
       if (!isMeaningfulCoachPayload(normalizedPayload)) {
+        if (deps.runId) {
+          sendAIStreamDelta(deps.runId, { kind: 'error', payload: 'AI 返回的陪跑结果为空' });
+        }
         return buildFailureResult(input, coachedAt, Date.now() - startedAt, {
           code: 'invalid-schema',
           retryable: false,

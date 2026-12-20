@@ -6,7 +6,7 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
-import { setupAIRunCancellation } from './ai/runCancellation';
+import { cancelAllAIRuns, setupAIRunCancellation } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { setupAICoach } from './ai/coach';
@@ -149,7 +149,7 @@ import {
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { resolveStartupAppearance } from '../src/shared/startupTheme';
 import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack';
-import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import type {
   BridgeClientPolicy,
   DirtyRendererStateReport,
@@ -884,6 +884,7 @@ function createWindow () {
 
   win.on('closed', () => {
     unregisterMainWindowSender(win.webContents);
+    cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
     for (const [eventName, listener] of autoUpdaterHandlers) {
       autoUpdater.removeListener(eventName, listener);
@@ -951,6 +952,9 @@ const buildAIAgentService = (): AIAgentService | null => {
       const resolvedWeekEnd = weekEnd ?? currentDate;
       const resolvedWeekStart =
         weekStart ?? dayjs(resolvedWeekEnd).subtract(6, 'day').format('YYYY-MM-DD');
+      if (!isValidCalendarDate(resolvedWeekStart) || !isValidCalendarDate(resolvedWeekEnd) || resolvedWeekStart > resolvedWeekEnd) {
+        throw new Error('回顾信日期范围无效');
+      }
       const weekPack = buildWeeklyReflectionPack(snapshot, {
         weekStart: resolvedWeekStart,
         weekEnd: resolvedWeekEnd,
@@ -2363,6 +2367,7 @@ app.on('before-quit', (event) => {
   }
 
   isAppQuitting = true;
+  cancelAllAIRuns();
   if (uiZoomPersistTimer) {
     clearTimeout(uiZoomPersistTimer);
     uiZoomPersistTimer = null;

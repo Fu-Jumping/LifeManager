@@ -32,88 +32,114 @@ const parseJsonPayload = (text: string, surface: AIValidationSurface): unknown =
   }
 };
 
-const extractFirstJsonObject = (text: string): string | null => {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fencedMatch?.[1]) {
-    const fencedCandidate = fencedMatch[1].trim();
-    if (fencedCandidate) {
-      return fencedCandidate;
-    }
-  }
-
-  const firstBraceIndex = trimmed.indexOf('{');
-  if (firstBraceIndex < 0) {
-    return null;
-  }
-
+const extractBalancedJsonCandidate = (text: string, startIndex: number): { candidate: string; endIndex: number } | null => {
   let depth = 0;
   let inString = false;
   let escaped = false;
 
-  for (let index = firstBraceIndex; index < trimmed.length; index += 1) {
-    const char = trimmed[index];
-
+  for (let index = startIndex; index < text.length; index += 1) {
+    const char = text[index];
     if (inString) {
       if (escaped) {
         escaped = false;
         continue;
       }
-
       if (char === '\\') {
         escaped = true;
         continue;
       }
-
       if (char === '"') {
         inString = false;
       }
       continue;
     }
-
     if (char === '"') {
       inString = true;
       continue;
     }
-
     if (char === '{') {
       depth += 1;
       continue;
     }
-
     if (char === '}') {
       depth -= 1;
       if (depth === 0) {
-        return trimmed.slice(firstBraceIndex, index + 1);
+        return {
+          candidate: text.slice(startIndex, index + 1),
+          endIndex: index,
+        };
       }
     }
   }
-
   return null;
+};
+
+const extractJsonCandidates = (text: string): string[] => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return [];
+  }
+
+  const candidates: string[] = [];
+  const fenceRegex = /```([A-Za-z0-9_-]*)\s*\n?([\s\S]*?)```/g;
+  const preferredFences: string[] = [];
+  const otherFences: string[] = [];
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
+    const lang = (fenceMatch[1] ?? '').toLowerCase();
+    const inner = (fenceMatch[2] ?? '').trim();
+    if (!inner) continue;
+    if (lang === 'json' || lang === 'jsonc') {
+      preferredFences.push(inner);
+    } else if (inner.startsWith('{') || inner.startsWith('[')) {
+      otherFences.push(inner);
+    }
+  }
+  candidates.push(...preferredFences, ...otherFences);
+
+  // 若外层代码块内嵌套了反引号（如 Markdown 正文），从首个 `{` 开始向后扫描所有可配平对象。
+  let cursor = trimmed.indexOf('{');
+  while (cursor >= 0 && cursor < trimmed.length) {
+    const extracted = extractBalancedJsonCandidate(trimmed, cursor);
+    if (!extracted) {
+      break;
+    }
+    candidates.push(extracted.candidate);
+    cursor = trimmed.indexOf('{', cursor + 1);
+    if (candidates.length >= 24) {
+      break;
+    }
+  }
+
+  return Array.from(new Set(candidates));
 };
 
 const parseStructuredJsonText = (
   text: string,
   surface: AIValidationSurface,
 ): unknown => {
+  let firstError: ProviderValidationHttpError | null = null;
   try {
     return parseJsonPayload(text, surface);
   } catch (error) {
     if (!(error instanceof ProviderValidationHttpError)) {
       throw error;
     }
-
-    const embeddedJson = extractFirstJsonObject(text);
-    if (!embeddedJson || embeddedJson === text.trim()) {
-      throw error;
-    }
-
-    return parseJsonPayload(embeddedJson, surface);
+    firstError = error;
   }
+
+  const trimmed = text.trim();
+  const candidates = extractJsonCandidates(trimmed);
+  for (const candidate of candidates) {
+    if (candidate === trimmed) continue;
+    try {
+      return parseJsonPayload(candidate, surface);
+    } catch {
+      // 继续尝试下一个代码块或配平 JSON 候选（跳过说明文字里的 {占位符}）。
+    }
+  }
+
+  throw firstError;
 };
 
 const parseSseEvents = (text: string): ParsedSseEvent[] => {
@@ -676,7 +702,7 @@ export const parseResponsesStructuredBodyWithMeta = (
     if (completedPayload) {
       const completedText = extractResponsesOutputText(completedPayload);
       if (completedText) {
-        return parseJsonPayload(completedText, 'responses');
+        return parseStructuredJsonText(completedText, 'responses');
       }
     }
 

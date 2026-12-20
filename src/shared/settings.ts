@@ -332,16 +332,36 @@ export const normalizeScheduleSettings = (
 
   return {
     ...base,
-    ...schedule,
+    ...omitUndefinedProps(schedule),
     startOfWeek,
     startHour,
     endHour,
-    dayStartHour: normalizeDayStartHour(schedule?.dayStartHour ?? base.dayStartHour),
+    dayStartHour: resolveSafeDayStartHour(schedule?.dayStartHour, base.dayStartHour),
     timeFormat,
   };
 };
 
 const REFLECTION_SCHEDULE_WEEKDAY_VALUES = new Set(['monday', 'friday', 'saturday', 'sunday']);
+
+const omitUndefinedProps = <T extends Record<string, unknown> | undefined>(
+  value: T,
+): Partial<NonNullable<T>> => {
+  if (!value || typeof value !== 'object') {
+    return {};
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) {
+      clean[k] = v;
+    }
+  }
+  return clean as Partial<NonNullable<T>>;
+};
+
+const resolveSafeDayStartHour = (candidate: unknown, fallback: number): number =>
+  typeof candidate === 'number' && Number.isFinite(candidate)
+    ? normalizeDayStartHour(candidate)
+    : normalizeDayStartHour(fallback);
 
 const normalizeWeeklyReflectionSchedule = (
   value: AppSettings['ai']['weeklyReflectionSchedule'],
@@ -595,41 +615,41 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
   return {
     general: {
       ...base.general,
-      ...settings?.general,
+      ...omitUndefinedProps(settings?.general),
       theme: normalizeThemeAccent(settings?.general?.theme ?? base.general.theme),
     },
     companion: {
       ...base.companion,
-      ...settings?.companion,
+      ...omitUndefinedProps(settings?.companion),
     },
     schedule: normalizeScheduleSettings(settings?.schedule, base.schedule),
     focus: {
       ...base.focus,
-      ...settings?.focus,
+      ...omitUndefinedProps(settings?.focus),
       defaultDuration:
         typeof settings?.focus?.defaultDuration === 'number' && Number.isFinite(settings.focus.defaultDuration)
           ? Math.min(360, Math.max(1, Math.round(settings.focus.defaultDuration)))
-          : base.focus.defaultDuration,
+          : Math.min(360, Math.max(1, Math.round(base.focus.defaultDuration))),
       pomodoro: normalizePomodoroSettings({
         ...base.focus.pomodoro,
-        ...settings?.focus?.pomodoro,
+        ...omitUndefinedProps(settings?.focus?.pomodoro),
       }),
       sounds: {
         ...base.focus.sounds,
-        ...settings?.focus?.sounds,
+        ...omitUndefinedProps(settings?.focus?.sounds),
         volume:
           typeof settings?.focus?.sounds?.volume === 'number' && Number.isFinite(settings.focus.sounds.volume)
             ? Math.min(100, Math.max(0, Math.round(settings.focus.sounds.volume)))
-            : base.focus.sounds.volume,
+            : Math.min(100, Math.max(0, Math.round(base.focus.sounds.volume))),
       },
       display: {
         ...base.focus.display,
-        ...settings?.focus?.display,
+        ...omitUndefinedProps(settings?.focus?.display),
       },
     },
     notifications: {
       ...base.notifications,
-      ...settings?.notifications,
+      ...omitUndefinedProps(settings?.notifications),
       dailySummary: (() => {
         const fallbackTime = normalizeHHmmTime(
           base.notifications.dailySummary.time,
@@ -640,23 +660,23 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
           : fallbackTime;
         return {
           ...base.notifications.dailySummary,
-          ...settings?.notifications?.dailySummary,
+          ...omitUndefinedProps(settings?.notifications?.dailySummary),
           time: mergedTime,
         };
       })(),
       focusReminder: {
         ...base.notifications.focusReminder,
-        ...settings?.notifications?.focusReminder,
+        ...omitUndefinedProps(settings?.notifications?.focusReminder),
         interval:
           typeof settings?.notifications?.focusReminder?.interval === 'number'
           && Number.isFinite(settings.notifications.focusReminder.interval)
             ? Math.min(480, Math.max(1, Math.round(settings.notifications.focusReminder.interval)))
-            : base.notifications.focusReminder.interval,
+            : Math.min(480, Math.max(1, Math.round(base.notifications.focusReminder.interval))),
       },
     },
     interface: {
       ...base.interface,
-      ...settings?.interface,
+      ...omitUndefinedProps(settings?.interface),
       colorModePref,
       themeAccent,
       themeTimeAuto,
@@ -664,37 +684,52 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     },
     diet: {
       ...base.diet,
-      ...settings?.diet,
+      ...omitUndefinedProps(settings?.diet),
       dailyWaterGoal:
         typeof settings?.diet?.dailyWaterGoal === 'number' && Number.isFinite(settings.diet.dailyWaterGoal)
           ? Math.min(10000, Math.max(100, Math.round(settings.diet.dailyWaterGoal)))
-          : base.diet.dailyWaterGoal,
+          : Math.min(10000, Math.max(100, Math.round(base.diet.dailyWaterGoal))),
     },
     dailySummary: {
       ...base.dailySummary,
-      ...settings?.dailySummary,
+      ...omitUndefinedProps(settings?.dailySummary),
       sections: {
         ...base.dailySummary.sections,
-        ...settings?.dailySummary?.sections,
+        ...omitUndefinedProps(settings?.dailySummary?.sections),
       },
     },
     ai: (() => {
-      const lastValidation = normalizeAIConnectionValidationResult(
-        settings?.ai?.lastValidation ?? base.ai?.lastValidation,
+      const hasExplicitLastValidation = Boolean(
+        settings?.ai && Object.prototype.hasOwnProperty.call(settings.ai, 'lastValidation'),
       );
-      const normalizedLastValidatedAt =
-        normalizeNullableString(settings?.ai?.lastValidatedAt ?? base.ai?.lastValidatedAt) ?? null;
+      const hasExplicitLastValidatedAt = Boolean(
+        settings?.ai && Object.prototype.hasOwnProperty.call(settings.ai, 'lastValidatedAt'),
+      );
+      const rawLastValidation = hasExplicitLastValidation && settings?.ai?.lastValidation !== undefined
+        ? settings.ai.lastValidation
+        : base.ai?.lastValidation;
+      const lastValidation = rawLastValidation === null
+        ? null
+        : normalizeAIConnectionValidationResult(rawLastValidation);
+      const rawLastValidatedAt = hasExplicitLastValidatedAt && settings?.ai?.lastValidatedAt !== undefined
+        ? settings.ai.lastValidatedAt
+        : base.ai?.lastValidatedAt;
+      const normalizedLastValidatedAt = rawLastValidatedAt === null
+        ? null
+        : (normalizeNullableString(rawLastValidatedAt) ?? null);
 
       return {
         ...base.ai,
-        ...settings?.ai,
+        ...omitUndefinedProps(settings?.ai),
         providerPreset: normalizeAIProviderPreset(
           settings?.ai?.providerPreset ?? base.ai?.providerPreset,
         ),
         baseUrl: normalizeAIBaseUrl(settings?.ai?.baseUrl ?? base.ai?.baseUrl),
         model: normalizeOptionalString(settings?.ai?.model ?? base.ai?.model),
         enableStreaming:
-          settings?.ai?.enableStreaming ?? base.ai?.enableStreaming ?? DEFAULT_DEVICE_SETTINGS.ai.enableStreaming,
+          typeof settings?.ai?.enableStreaming === 'boolean'
+            ? settings.ai.enableStreaming
+            : (base.ai?.enableStreaming ?? DEFAULT_DEVICE_SETTINGS.ai.enableStreaming),
         allowWellnessWrites: normalizeBoolean(
           settings?.ai?.allowWellnessWrites,
           base.ai?.allowWellnessWrites ?? DEFAULT_DEVICE_SETTINGS.ai.allowWellnessWrites,

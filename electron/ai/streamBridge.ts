@@ -56,14 +56,40 @@ export interface AIStreamBridgeDeps {
   now?: () => string;
 }
 
+const MAX_SETTLED_RUN_IDS = 512;
+
 export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBridge => {
   const now = deps.now ?? (() => new Date().toISOString());
+  const settledRunIds = new Set<string>();
+
+  const markSettled = (runId: string) => {
+    settledRunIds.add(runId);
+    if (settledRunIds.size > MAX_SETTLED_RUN_IDS) {
+      const oldest = settledRunIds.values().next().value;
+      if (oldest !== undefined) {
+        settledRunIds.delete(oldest);
+      }
+    }
+  };
 
   return {
     send: (runId, input) => {
       const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
       if (!normalizedRunId) {
         return;
+      }
+
+      if (input.kind === 'reset') {
+        settledRunIds.delete(normalizedRunId);
+      } else if (
+        settledRunIds.has(normalizedRunId)
+        && (input.kind === 'text-delta' || input.kind === 'reasoning-delta')
+      ) {
+        return;
+      }
+
+      if (input.kind === 'done' || input.kind === 'error') {
+        markSettled(normalizedRunId);
       }
 
       let targetWindow: AIStreamTargetWindow | null = null;

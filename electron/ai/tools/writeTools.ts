@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { runWithReflectionLock } from '../reflectionLock';
 import { computeFocusMutationDraft } from '../../../src/commands/focus';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import { sumTaskProgress } from '../../../src/services/progressRecords';
@@ -6340,7 +6341,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             ),
           };
         }
-        const generated = await deps.generateReflectionLetter({ weekStart, weekEnd });
+        const locked = await runWithReflectionLock(() => deps.generateReflectionLetter({ weekStart, weekEnd }));
+        if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('error', '正在生成回顾信，请稍候再试。', true),
+          };
+        }
+        const generated = locked;
         if (!isPlainRecord(generated)) {
           return {
             ok: false,
@@ -6353,6 +6361,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         if (typeof letterPayload.weekEnd === 'string' && isValidIsoDate(letterPayload.weekEnd)) {
           weekEnd = letterPayload.weekEnd;
+        }
+        if (!isValidIsoDate(weekStart) || !isValidIsoDate(weekEnd) || weekStart > weekEnd) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', '回顾信日期范围无效，需为有效日历日期且起始日不晚于结束日。', true),
+          };
         }
         observations = Array.isArray(letterPayload.observations)
           ? (letterPayload.observations as ReflectionLetterObservation[])
@@ -6697,9 +6711,34 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         if (isPlainRecord(rawPatch.general.greetings)) g.greetings = rawPatch.general.greetings;
         if (Object.keys(g).length > 0) safePatch.general = g;
       }
-      if (isPlainRecord(rawPatch.companion)) safePatch.companion = rawPatch.companion;
+      if (isPlainRecord(rawPatch.companion)) {
+        const safeCompanion: Record<string, unknown> = {};
+        if (typeof rawPatch.companion.enabled === 'boolean') safeCompanion.enabled = rawPatch.companion.enabled;
+        if (typeof rawPatch.companion.name === 'string') safeCompanion.name = rawPatch.companion.name.slice(0, 64);
+        if (typeof rawPatch.companion.tone === 'string') safeCompanion.tone = rawPatch.companion.tone.slice(0, 64);
+        if (typeof rawPatch.companion.persona === 'string') safeCompanion.persona = rawPatch.companion.persona.slice(0, 64);
+        if (Object.keys(safeCompanion).length > 0) safePatch.companion = safeCompanion;
+      }
       if (isPlainRecord(rawPatch.schedule)) {
-        let safeSchedule: Record<string, unknown> = { ...rawPatch.schedule };
+        const safeSchedule: Record<string, unknown> = {};
+        if (rawPatch.schedule.startOfWeek === 0 || rawPatch.schedule.startOfWeek === 1) {
+          safeSchedule.startOfWeek = rawPatch.schedule.startOfWeek;
+        }
+        for (const hourKey of ['startHour', 'endHour'] as const) {
+          const val = rawPatch.schedule[hourKey];
+          if (val !== undefined) {
+            if (typeof val !== 'number' || !Number.isFinite(val)) {
+              return {
+                ok: false,
+                outcome: blockedOutcome('invalid_args', `schedule.${hourKey} 必须为有效数字。`, true),
+              };
+            }
+            safeSchedule[hourKey] = clampIntRange(val, 0, hourKey === 'endHour' ? 24 : 23);
+          }
+        }
+        if (rawPatch.schedule.timeFormat === '12h' || rawPatch.schedule.timeFormat === '24h') {
+          safeSchedule.timeFormat = rawPatch.schedule.timeFormat;
+        }
         if (rawPatch.schedule.dayStartHour !== undefined) {
           const rawHour =
             typeof rawPatch.schedule.dayStartHour === 'number'
@@ -6711,12 +6750,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               outcome: blockedOutcome('invalid_args', 'schedule.dayStartHour 必须为有效数字。', true),
             };
           }
-          safeSchedule = {
-            ...safeSchedule,
-            dayStartHour: normalizeDayStartHour(rawHour),
-          };
+          safeSchedule.dayStartHour = normalizeDayStartHour(rawHour);
         }
-        safePatch.schedule = safeSchedule;
+        if (Object.keys(safeSchedule).length > 0) safePatch.schedule = safeSchedule;
       }
       if (isPlainRecord(rawPatch.focus)) {
         const safeFocus: Record<string, unknown> = { ...rawPatch.focus };
@@ -6743,9 +6779,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           safeFocus.sounds = safeSounds;
         }
         if (isPlainRecord(safeFocus.pomodoro)) {
-          const safePomodoro: Record<string, unknown> = { ...safeFocus.pomodoro };
-          for (const key of ['workDuration', 'shortBreakDuration', 'longBreakDuration', 'roundsBeforeLongBreak'] as const) {
-            const val = safePomodoro[key];
+          const safePomodoro: Record<string, unknown> = {};
+          const rawPomodoro = safeFocus.pomodoro;
+          if (typeof rawPomodoro.enabled === 'boolean') safePomodoro.enabled = rawPomodoro.enabled;
+          if (typeof rawPomodoro.autoStartNext === 'boolean') safePomodoro.autoStartNext = rawPomodoro.autoStartNext;
+          const bounds: Record<string, [number, number]> = {
+            rounds: [1, 12],
+            shortBreakMinutes: [1, 60],
+            longBreakMinutes: [0, 60],
+            sets: [0, 12],
+          };
+          for (const [key, [min, max]] of Object.entries(bounds)) {
+            const val = rawPomodoro[key];
             if (val !== undefined) {
               if (typeof val !== 'number' || !Number.isFinite(val)) {
                 return {
@@ -6753,7 +6798,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                   outcome: blockedOutcome('invalid_args', `focus.pomodoro.${key} 必须为有效数字。`, true),
                 };
               }
-              safePomodoro[key] = clampIntRange(val, 1, key === 'roundsBeforeLongBreak' ? 24 : 360);
+              safePomodoro[key] = clampIntRange(val, min, max);
             }
           }
           safeFocus.pomodoro = safePomodoro;
@@ -6777,7 +6822,20 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         safePatch.notifications = safeNotifications;
       }
-      if (isPlainRecord(rawPatch.interface)) safePatch.interface = rawPatch.interface;
+      if (isPlainRecord(rawPatch.interface)) {
+        const safeInterface: Record<string, unknown> = {};
+        const rawIf = rawPatch.interface;
+        if (rawIf.colorModePref === 'system' || rawIf.colorModePref === 'light' || rawIf.colorModePref === 'dark') {
+          safeInterface.colorModePref = rawIf.colorModePref;
+        }
+        if (typeof rawIf.themeAccent === 'string') safeInterface.themeAccent = rawIf.themeAccent;
+        if (typeof rawIf.themeTimeAuto === 'boolean') safeInterface.themeTimeAuto = rawIf.themeTimeAuto;
+        if (typeof rawIf.showSplashScreen === 'boolean') safeInterface.showSplashScreen = rawIf.showSplashScreen;
+        if (typeof rawIf.uiZoomFactor === 'number' && Number.isFinite(rawIf.uiZoomFactor)) {
+          safeInterface.uiZoomFactor = Math.min(2, Math.max(0.5, rawIf.uiZoomFactor));
+        }
+        if (Object.keys(safeInterface).length > 0) safePatch.interface = safeInterface;
+      }
       if (isPlainRecord(rawPatch.diet) && rawPatch.diet.dailyWaterGoal !== undefined) {
         if (typeof rawPatch.diet.dailyWaterGoal !== 'number' || !Number.isFinite(rawPatch.diet.dailyWaterGoal)) {
           return {

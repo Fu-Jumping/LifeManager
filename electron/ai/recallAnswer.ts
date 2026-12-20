@@ -11,6 +11,7 @@ import type {
   AIRecallAnswerInput,
   AIRecallAnswerResponse,
 } from '../../src/types/ai';
+import { truncateUtf16Safe } from '../../src/shared/textTruncate';
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
@@ -77,6 +78,8 @@ const buildOnDeltaFromRunId = (runId: unknown): ProviderChatRequestWithStream['o
   };
 };
 
+const MAX_RECALL_HISTORY_ITEM_CHARS = 2000;
+
 const normalizeHistory = (value: unknown): AIRecallAnswerInput['history'] => {
   if (!Array.isArray(value)) {
     return [];
@@ -89,12 +92,13 @@ const normalizeHistory = (value: unknown): AIRecallAnswerInput['history'] => {
       && (item.role === 'user' || item.role === 'assistant')
       && typeof item.content === 'string'
       && item.content.trim().length > 0
+      && (item as { contextExcluded?: unknown }).contextExcluded !== true
     ))
+    .slice(-MAX_HISTORY_MESSAGES)
     .map((item) => ({
       role: item.role,
-      content: item.content.trim(),
-    }))
-    .slice(-MAX_HISTORY_MESSAGES);
+      content: truncateUtf16Safe(item.content.trim(), MAX_RECALL_HISTORY_ITEM_CHARS),
+    }));
 };
 
 const normalizeEvidence = (value: unknown): AIRecallAnswerInput['evidence'] => {
@@ -116,8 +120,8 @@ const normalizeEvidence = (value: unknown): AIRecallAnswerInput['evidence'] => {
         sourceType: normalizeOptionalString(typed.sourceType) || 'unknown',
         label: typed.label.trim(),
         date: normalizeOptionalString(typed.date) || undefined,
-        excerpt: normalizeOptionalString(typed.excerpt).slice(0, MAX_EVIDENCE_BODY_CHARS) || undefined,
-        summary: normalizeOptionalString(typed.summary).slice(0, MAX_EVIDENCE_BODY_CHARS) || undefined,
+        excerpt: truncateUtf16Safe(normalizeOptionalString(typed.excerpt), MAX_EVIDENCE_BODY_CHARS) || undefined,
+        summary: truncateUtf16Safe(normalizeOptionalString(typed.summary), MAX_EVIDENCE_BODY_CHARS) || undefined,
       };
     });
 };

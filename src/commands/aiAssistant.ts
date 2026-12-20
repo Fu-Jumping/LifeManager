@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import { formatLocalClockTime } from '../utils/logicalDate';
+import { formatLocalClockTime, isValidCalendarDate } from '../utils/logicalDate';
 import type {
   AIAssistantDietCandidate,
   AIAssistantFocusCandidate,
@@ -487,6 +487,14 @@ const hasTaskUpdatePatch = (
   || candidate.status,
 );
 
+const assertConfirmDate = (rawDate: string | undefined, fallbackDate: string, label: string): string => {
+  const value = (rawDate ?? fallbackDate).trim();
+  if (!isValidCalendarDate(value)) {
+    throw new Error(`${label}格式无效（需要 YYYY-MM-DD 有效日期）`);
+  }
+  return value;
+};
+
 const isNumericProjectProgressMode = (
   mode: AIAssistantProjectProgressCandidate['mode'],
 ): mode is 'delta' | 'absolute' => mode === 'delta' || mode === 'absolute';
@@ -777,15 +785,16 @@ export const createAIAssistantCommands = (
       const nowIso = options.nowIso ?? new Date().toISOString();
       const note = candidate.note?.trim() || undefined;
 
+      const date = assertConfirmDate(options.defaultDate, options.defaultDate, '项目进度日期');
       if (isNumericProjectProgressMode(candidate.mode)) {
-        if (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value)) {
-          throw new Error('项目进度候选缺少有效数值');
+        if (typeof candidate.value !== 'number' || !Number.isFinite(candidate.value) || candidate.value < 0) {
+          throw new Error('项目进度候选缺少有效非负数值');
         }
 
         const result = await taskProgressCommands.applyTaskProgress(
           {
             taskId,
-            date: options.defaultDate,
+            date,
             mode: candidate.mode,
             value: candidate.value,
             source: options.source,
@@ -840,19 +849,24 @@ export const createAIAssistantCommands = (
       input,
       nowIso = new Date().toISOString(),
     ) => {
+      const startDate = assertConfirmDate(input.startDate, input.startDate, '周复盘起始日期');
+      const endDate = assertConfirmDate(input.endDate, input.endDate, '周复盘结束日期');
+      if (startDate > endDate) {
+        throw new Error('周复盘起始日期不能晚于结束日期');
+      }
       const reviews = await weeklyReviewRepo.readAll();
       const existingReview = reviews.find(
         (review) =>
-          review.startDate === input.startDate
-          && review.endDate === input.endDate
+          review.startDate === startDate
+          && review.endDate === endDate
           && !review.deletedAt,
       );
 
       return weeklyReviewCommands.saveWeeklyReview(
         {
           id: existingReview?.id,
-          startDate: input.startDate,
-          endDate: input.endDate,
+          startDate,
+          endDate,
           content: appendTextBlock(existingReview?.content, input.draft.contentAppend ?? ''),
           nextWeekPlan: appendTextBlock(
             existingReview?.nextWeekPlan,
@@ -867,7 +881,7 @@ export const createAIAssistantCommands = (
       options,
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const date = candidate.date ?? options.defaultDate;
+      const date = assertConfirmDate(candidate.date, options.defaultDate, '专注记录日期');
       const snapshotBeforeWrite = await readSnapshot();
       const dayStartHour = snapshotBeforeWrite.settings?.schedule?.dayStartHour;
       const normalizedStart = candidate.startTime ? normalizeTime(candidate.startTime, '') : '';
@@ -935,7 +949,7 @@ export const createAIAssistantCommands = (
       }
 
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const date = candidate.date ?? options.defaultDate;
+      const date = assertConfirmDate(candidate.date, options.defaultDate, '睡眠记录日期');
       const bedTime = normalizeTime(candidate.bedtime, '23:00');
       const wakeTime = normalizeTime(candidate.wakeTime, '07:00');
       if (bedTime === wakeTime) {
@@ -987,7 +1001,7 @@ export const createAIAssistantCommands = (
       return habitCommands.upsertHabitRecord(
         {
           habitId,
-          date: candidate.date ?? options.defaultDate,
+          date: assertConfirmDate(candidate.date, options.defaultDate, '习惯打卡日期'),
           value,
           note: candidate.note?.trim() || undefined,
         },
@@ -1049,7 +1063,7 @@ export const createAIAssistantCommands = (
           habitRecordResult = await habitCommands.upsertHabitRecord(
             {
               habitId,
-              date: candidate.initialRecord.date ?? options.defaultDate,
+              date: assertConfirmDate(candidate.initialRecord.date, options.defaultDate, '习惯初始记录日期'),
               value: initialValue!,
               note: candidate.initialRecord.note?.trim() || undefined,
             },
@@ -1078,7 +1092,7 @@ export const createAIAssistantCommands = (
       options,
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const date = candidate.date ?? options.defaultDate;
+      const date = assertConfirmDate(candidate.date, options.defaultDate, '饮食记录日期');
       const mealType = candidate.mealType ?? options.defaultMealType ?? 'snack';
       const fallbackTime = resolveFallbackMealTime(mealType, nowIso);
       const requestedTime = normalizeTime(candidate.time, fallbackTime);
@@ -1120,13 +1134,13 @@ export const createAIAssistantCommands = (
       options,
     ) => {
       const nowIso = options.nowIso ?? new Date().toISOString();
-      const date = candidate.date ?? options.defaultDate;
+      const date = assertConfirmDate(candidate.date, options.defaultDate, '饮水记录日期');
       const validGoal =
         typeof candidate.goal === 'number' && Number.isFinite(candidate.goal) && candidate.goal > 0
-          ? candidate.goal
+          ? Math.min(10_000, Math.max(100, candidate.goal))
           : undefined;
       const validIntakes = candidate.intakes.filter(
-        (intake) => Number.isFinite(intake.amount) && intake.amount > 0,
+        (intake) => Number.isFinite(intake.amount) && intake.amount > 0 && intake.amount <= 5_000,
       );
       const defaultGoal = options.defaultGoal ?? validGoal ?? 2000;
       const normalizedGoal = validGoal ?? defaultGoal;
@@ -1180,10 +1194,7 @@ export const createAIAssistantCommands = (
         throw new Error('请提供要调课/停课的课程');
       }
 
-      const date = input.date.trim();
-      if (!date) {
-        throw new Error('课程例外缺少生效日期');
-      }
+      const date = assertConfirmDate(input.date, input.date, '课程例外日期');
 
       const snapshot = await readSnapshot();
       const course = snapshot.courses.find(

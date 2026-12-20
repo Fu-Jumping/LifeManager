@@ -969,9 +969,6 @@ export const parseAIInput = async (
           ]
         : buildNormalizationWarnings(normalizationReport.issues);
 
-      if (deps.runId) {
-        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
-      }
       return {
         ok: true,
         providerPreset: input.providerPreset,
@@ -1002,8 +999,8 @@ export const parseAIInput = async (
           payload: safeMsg,
         });
       }
-      return normalizeThrownError(
-        error instanceof Error && !cancelled ? new Error(safeMsg) : error,
+      const normalized = normalizeThrownError(
+        error,
         {
           ...input,
           baseUrl: validatedBaseUrl,
@@ -1016,6 +1013,11 @@ export const parseAIInput = async (
         readErrorReasoning(error) || undefined,
         signal,
       );
+      if (!cancelled && normalized.error) {
+        normalized.error.message = formatSafeErrorSnippet(normalized.error.message, [apiKey]);
+        normalized.message = formatSafeErrorSnippet(normalized.message, [apiKey]);
+      }
+      return normalized;
     }
   });
 };

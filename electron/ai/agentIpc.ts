@@ -27,7 +27,10 @@ import {
 } from '../storage/agentMemoryRepository';
 import {
   createAgentPendingRunRepository,
+  type AgentPendingRun,
   type AgentPendingRunRepository,
+  type PendingRunStatus,
+  type TransitionRunStatusResult,
 } from '../storage/agentPendingRunRepository';
 import {
   getSharedFtsIndexRepository,
@@ -171,69 +174,64 @@ export const createAIAgentService = (
   const committedExecutionKeys = new Set<string>();
   const skillStatesByRun = new Map<string, RunSkillState>();
   const incognitoRunIds = new Set<string>();
-  const ephemeralPendingRuns = new Map<string, {
-    runId: string;
-    sessionId: string;
-    assistantMessageId: string;
-    stateJson: string;
-    expectedVersions: AgentExpectedVersion[];
-    idempotencyKey: string | null;
-    status: 'awaiting_approval' | 'completed' | 'rejected' | 'expired';
-    expiresAt: string;
-    createdAt: string;
-    updatedAt: string;
-  }>();
-  const ephemeralPendingRunRepo = {
-    savePendingRun: (record: {
-      runId: string;
-      sessionId: string;
-      assistantMessageId: string;
-      stateJson: string;
-      expectedVersions: AgentExpectedVersion[];
-      idempotencyKey?: string | null;
-      status: 'awaiting_approval' | 'completed' | 'rejected' | 'expired';
-      expiresAt: string;
-      createdAt: string;
-      updatedAt: string;
-    }) => {
-      ephemeralPendingRuns.set(record.runId, {
-        ...record,
+  const ephemeralPendingRuns = new Map<string, AgentPendingRun>();
+  const ephemeralPendingRunRepo: AgentPendingRunRepository = {
+    savePendingRun: (record) => {
+      const createdAt = record.createdAt ?? now();
+      const updatedAt = record.updatedAt ?? createdAt;
+      const saved: AgentPendingRun = {
+        runId: record.runId,
+        sessionId: record.sessionId,
+        assistantMessageId: record.assistantMessageId,
+        stateJson: typeof record.stateJson === 'string'
+          ? record.stateJson
+          : JSON.stringify(record.stateJson),
+        expectedVersions: Array.isArray(record.expectedVersions)
+          ? [...record.expectedVersions]
+          : [],
         idempotencyKey: record.idempotencyKey ?? null,
-      });
+        status: record.status ?? 'awaiting_approval',
+        expiresAt: record.expiresAt ?? createdAt,
+        createdAt,
+        updatedAt,
+      };
+      ephemeralPendingRuns.set(saved.runId, saved);
+      return saved;
     },
     getPendingRun: (id: string) => {
       const hit = ephemeralPendingRuns.get(id);
-      if (!hit) return null;
-      return {
-        ...hit,
-        expectedVersionsJson: JSON.stringify(hit.expectedVersions),
-      };
+      return hit ? { ...hit } : null;
     },
-    listAwaitingRuns: (sessionId?: string) => {
-      const items = [...ephemeralPendingRuns.values()].filter(
-        (item) => item.status === 'awaiting_approval' && (!sessionId || item.sessionId === sessionId),
-      );
-      return items.map((item) => ({
-        ...item,
-        expectedVersionsJson: JSON.stringify(item.expectedVersions),
-      }));
-    },
-    updatePendingRunStatus: (
-      id: string,
-      status: 'awaiting_approval' | 'completed' | 'rejected' | 'expired',
-      updatedAt: string,
-    ) => {
-      const hit = ephemeralPendingRuns.get(id);
-      if (!hit) return null;
-      if (status !== 'awaiting_approval') {
-        ephemeralPendingRuns.delete(id);
-        return { ...hit, status, updatedAt, expectedVersionsJson: JSON.stringify(hit.expectedVersions) };
+    listAwaitingRuns: (sessionId?: string) =>
+      [...ephemeralPendingRuns.values()]
+        .filter((item) => item.status === 'awaiting_approval' && (!sessionId || item.sessionId === sessionId))
+        .map((item) => ({ ...item })),
+    transitionRunStatus: (
+      runId: string,
+      expectedStatus: PendingRunStatus,
+      nextStatus: PendingRunStatus,
+      updatedAt = now(),
+    ): TransitionRunStatusResult => {
+      const hit = ephemeralPendingRuns.get(runId);
+      if (!hit) {
+        return { ok: false, transitioned: false, reason: 'not_found', run: null };
       }
-      const next = { ...hit, status, updatedAt };
-      ephemeralPendingRuns.set(id, next);
-      return { ...next, expectedVersionsJson: JSON.stringify(next.expectedVersions) };
+      if (hit.status !== expectedStatus) {
+        return { ok: false, transitioned: false, reason: 'status_mismatch', run: { ...hit } };
+      }
+      const next: AgentPendingRun = {
+        ...hit,
+        status: nextStatus,
+        updatedAt,
+      };
+      if (nextStatus === 'rejected' || nextStatus === 'expired') {
+        ephemeralPendingRuns.delete(runId);
+      } else {
+        ephemeralPendingRuns.set(runId, next);
+      }
+      return { ok: true, transitioned: true, run: { ...next } };
     },
-    expireStaleRuns: (nowIso: string) => {
+    expireStaleRuns: (nowIso = now()) => {
       let expired = 0;
       for (const [id, item] of Array.from(ephemeralPendingRuns.entries())) {
         if (item.status === 'awaiting_approval' && item.expiresAt <= nowIso) {
@@ -242,6 +240,14 @@ export const createAIAgentService = (
         }
       }
       return expired;
+    },
+    hasIdempotencyKey: (idempotencyKey: string) => {
+      const needle = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+      if (!needle) return false;
+      for (const item of ephemeralPendingRuns.values()) {
+        if (item.idempotencyKey === needle) return true;
+      }
+      return false;
     },
   };
   const activeRunBySessionId = new Map<string, string>();
@@ -640,8 +646,8 @@ export const createAIAgentService = (
     try {
       const bundle = ensureReposBundle();
       const isEphemeral = ephemeralPendingRuns.has(input.runId);
-      const pendingRepo = isEphemeral
-        ? (ephemeralPendingRunRepo as unknown as NonNullable<typeof bundle.pendingRunRepo>)
+      const pendingRepo: AgentPendingRunRepository | undefined = isEphemeral
+        ? ephemeralPendingRunRepo
         : bundle.pendingRunRepo;
       const pending = pendingRepo?.getPendingRun(input.runId) ?? null;
       const candidateSessionKey = pending?.sessionId?.trim() || '';
@@ -702,6 +708,14 @@ export const createAIAgentService = (
           registry: deps.registry,
           toolBus: bundle.toolBus,
           pendingRunRepo: pendingRepo,
+          ...(isEphemeral
+            ? {
+                saveEphemeralPendingRun: (record) => {
+                  incognitoRunIds.add(record.runId);
+                  ephemeralPendingRunRepo.savePendingRun(record);
+                },
+              }
+            : {}),
           getDynamicAllowedTools: (activeRunId) => {
             const state = skillStatesByRun.get(activeRunId);
             return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
@@ -739,13 +753,18 @@ export const createAIAgentService = (
 
   const reject = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
     const bundle = ensureReposBundle();
-    const pendingRepo = ephemeralPendingRuns.has(input.runId)
-      ? (ephemeralPendingRunRepo as unknown as NonNullable<typeof bundle.pendingRunRepo>)
+    const isEphemeral = ephemeralPendingRuns.has(input.runId);
+    const pendingRepo: AgentPendingRunRepository | undefined = isEphemeral
+      ? ephemeralPendingRunRepo
       : bundle.pendingRunRepo;
-    return rejectPendingAgentRun(input, {
+    const outcome = await rejectPendingAgentRun(input, {
       pendingRunRepo: pendingRepo,
       now,
     });
+    if (isEphemeral && outcome.ok) {
+      incognitoRunIds.delete(input.runId);
+    }
+    return outcome;
   };
 
   const listPending = (sessionId?: string): AgentPendingRunSummary[] => {

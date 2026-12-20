@@ -156,11 +156,17 @@ export const compareChatSessionUpdatedDesc = (
   (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '')
   || (right.createdAt ?? '').localeCompare(left.createdAt ?? '');
 
+const CHAT_ROLE_SORT_RANK: Record<string, number> = {
+  user: 0,
+  assistant: 1,
+};
+
 export const compareChatMessageCreatedAsc = (
-  left: Pick<AIChatMessage, 'createdAt' | 'id'>,
-  right: Pick<AIChatMessage, 'createdAt' | 'id'>,
+  left: Pick<AIChatMessage, 'createdAt' | 'id' | 'role'>,
+  right: Pick<AIChatMessage, 'createdAt' | 'id' | 'role'>,
 ): number =>
   (left.createdAt ?? '').localeCompare(right.createdAt ?? '')
+  || ((CHAT_ROLE_SORT_RANK[left.role] ?? 2) - (CHAT_ROLE_SORT_RANK[right.role] ?? 2))
   || (left.id ?? '').localeCompare(right.id ?? '');
 
 export const applyChatSessionRetention = (

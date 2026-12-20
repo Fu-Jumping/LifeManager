@@ -380,7 +380,7 @@ const buildAntdThemeConfig = (
 };
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialSnapshot = readStartupSnapshot();
+  const [initialSnapshot] = useState(() => readStartupSnapshot());
   const initialColorModePref: ColorModePreference = isColorModePreference(initialSnapshot?.colorModePref)
     ? initialSnapshot.colorModePref
     : (initialSnapshot?.colorMode === 'dark' || initialSnapshot?.colorScheme === 'dark' ? 'dark' : 'light');
@@ -403,6 +403,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const appearanceSeqRef = useRef(0);
   const appearancePersistTimerRef = useRef<number | null>(null);
   const pendingAppearancePatchRef = useRef<Partial<AppSettings['interface']>>({});
+  const pendingGeneralThemeRef = useRef<AppSettings['general']['theme'] | undefined>(undefined);
+  const lastPersistedSnapshotRef = useRef<{
+    colorModePref: ColorModePreference;
+    themeAccent: ThemeMode;
+    themeTimeAuto: boolean;
+    userTheme: AppSettings['general']['theme'];
+  }>({
+    colorModePref: initialColorModePref,
+    themeAccent: initialThemeAccent,
+    themeTimeAuto: initialThemeTimeAuto,
+    userTheme: initialSnapshot?.userTheme ?? initialThemeAccent,
+  });
   const appearancePersistInFlightRef = useRef(false);
   const colorModePrefRef = useRef<ColorModePreference>(colorModePref);
   const resolvedColorModeRef = useRef<ResolvedColorMode>('light');
@@ -458,6 +470,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setThemeAccentState(appearance.themeAccent);
     setThemeTimeAutoState(appearance.themeTimeAuto);
     setUserTheme(settings.general?.theme ?? appearance.userTheme);
+    lastPersistedSnapshotRef.current = {
+      colorModePref: appearance.colorModePref,
+      themeAccent: appearance.themeAccent,
+      themeTimeAuto: appearance.themeTimeAuto,
+      userTheme: settings.general?.theme ?? appearance.userTheme,
+    };
     setClockTick((tick) => tick + 1);
     setTempColorOverride((prev) => {
       if (!prev) return null;
@@ -487,6 +505,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const handleDbUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
       if (detail?.key === 'settings' && detail.value) {
+        const nextStartOfWeek = syncDayjsStartOfWeek(detail.value.schedule?.startOfWeek === 0 ? 0 : 1);
+        setStartOfWeek(nextStartOfWeek);
         if (appearancePersistTimerRef.current !== null || appearancePersistInFlightRef.current) {
           return;
         }
@@ -602,24 +622,55 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const flushAppearancePersist = useCallback(async () => {
     const patch = pendingAppearancePatchRef.current;
-    if (Object.keys(patch).length === 0) {
+    const generalThemePatch = pendingGeneralThemeRef.current;
+    if (Object.keys(patch).length === 0 && generalThemePatch === undefined) {
       return;
     }
     const seq = appearanceSeqRef.current;
     pendingAppearancePatchRef.current = {};
+    pendingGeneralThemeRef.current = undefined;
     appearancePersistInFlightRef.current = true;
     try {
-      const { updateDeviceSettings } = await import('../commands/settings');
-      await updateDeviceSettings({ interface: patch });
+      const { updateDeviceSettings, updateUserSettings } = await import('../commands/settings');
+      if (Object.keys(patch).length > 0) {
+        await updateDeviceSettings({ interface: patch });
+      }
+      if (generalThemePatch !== undefined) {
+        await updateUserSettings({ general: { theme: generalThemePatch } });
+      }
+      if (seq === appearanceSeqRef.current) {
+        lastPersistedSnapshotRef.current = {
+          colorModePref: patch.colorModePref ?? lastPersistedSnapshotRef.current.colorModePref,
+          themeAccent: isResolvedThemeMode(patch.themeAccent)
+            ? patch.themeAccent
+            : lastPersistedSnapshotRef.current.themeAccent,
+          themeTimeAuto: patch.themeTimeAuto ?? lastPersistedSnapshotRef.current.themeTimeAuto,
+          userTheme: generalThemePatch ?? lastPersistedSnapshotRef.current.userTheme,
+        };
+      }
     } catch (error) {
-      if (isExternalAgentWriteBlocked()) {
-        try {
-          const persisted = await readSettingsSnapshot();
-          if (persisted && seq === appearanceSeqRef.current) {
-            syncFromSettings(persisted);
+      if (seq === appearanceSeqRef.current) {
+        if (isExternalAgentWriteBlocked()) {
+          try {
+            const persisted = await readSettingsSnapshot();
+            if (persisted && seq === appearanceSeqRef.current) {
+              syncFromSettings(persisted);
+            }
+          } catch {
+            // Ignore snapshot read failures during rollback.
           }
-        } catch {
-          // Ignore snapshot read failures during rollback.
+        } else {
+          const fallback = lastPersistedSnapshotRef.current;
+          setColorModePref(fallback.colorModePref);
+          setThemeAccentState(fallback.themeAccent);
+          setThemeTimeAutoState(fallback.themeTimeAuto);
+          setUserTheme(fallback.userTheme);
+          showGlobalToast({
+            type: 'error',
+            content: '外观设置保存失败，已恢复之前的状态',
+            duration: 2.5,
+            key: 'theme-persist-failed',
+          });
         }
       }
       void error;
@@ -627,7 +678,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (seq === appearanceSeqRef.current) {
         appearancePersistInFlightRef.current = false;
       }
-      if (Object.keys(pendingAppearancePatchRef.current).length > 0 && appearancePersistTimerRef.current === null) {
+      if (
+        (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
+        && appearancePersistTimerRef.current === null
+      ) {
         void flushAppearancePersist();
       }
     }
@@ -635,12 +689,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   flushAppearancePersistRef.current = flushAppearancePersist;
 
   const persistInterfaceAppearance = useCallback(
-    async (patch: Partial<AppSettings['interface']>) => {
+    async (
+      patch: Partial<AppSettings['interface']>,
+      options?: { generalTheme?: AppSettings['general']['theme'] },
+    ) => {
       appearanceSeqRef.current += 1;
       pendingAppearancePatchRef.current = {
         ...pendingAppearancePatchRef.current,
         ...patch,
       };
+      if (options?.generalTheme !== undefined) {
+        pendingGeneralThemeRef.current = options.generalTheme;
+      }
       if (appearancePersistTimerRef.current !== null) {
         window.clearTimeout(appearancePersistTimerRef.current);
       }
@@ -686,7 +746,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setThemeAccentState(accent);
     setThemeTimeAutoState(false);
     setUserTheme(accent);
-    await persistInterfaceAppearance({ themeAccent: accent, themeTimeAuto: false });
+    await persistInterfaceAppearance({ themeAccent: accent, themeTimeAuto: false }, { generalTheme: accent });
   }, [persistInterfaceAppearance, triggerThemeTransition]);
 
   const setThemeTimeAuto = useCallback(async (enabled: boolean) => {

@@ -1,13 +1,15 @@
 import type { AgentToolCall, AgentToolDefinition } from './agentToolTypes';
 
-const TOOL_CALL_OPEN_TAG = '<tool_call>';
+const TOOL_CALL_OPEN_TAG = '<tool_call';
+const TOOL_CALL_OPEN_REGEX = /<tool_call(?:\s[^>]*)?>/i;
 const TOOL_CALL_CLOSE_TAG = '</tool_call>';
 const TOOL_CALL_BLOCK_REGEX = /```(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*```|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
 const DSML_CALLS_BLOCK_REGEX = /```(?:xml|dsml)?\s*<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>\s*```|<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/gi;
 const DSML_INVOKE_REGEX = /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*invoke>/gi;
 const DSML_PARAMETER_REGEX = /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*parameter>/gi;
-const DSML_OPEN_TAG_REGEX = /<[｜|]DSML[｜|]/i;
-const DSML_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/i;
+const DSML_OPEN_TAG_REGEX = /<[｜|]DSML[｜|]\s*(?:(function_)?calls|invoke)\b/i;
+const DSML_CALLS_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/i;
+const DSML_INVOKE_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*invoke>/i;
 const KIMI_CALLS_BLOCK_REGEX = /```(?:xml|json|kimi)?\s*<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>\s*```|<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>/gi;
 const KIMI_SINGLE_CALL_REGEX = /<[｜|]tool_call_begin[｜|]>([^<\n]+?)<[｜|]tool_call_argument_begin[｜|]>([\s\S]*?)<[｜|]tool_call_end[｜|]>/gi;
 const KIMI_SECTION_OPEN_REGEX = /<[｜|]tool_calls?_section_begin[｜|]>/i;
@@ -476,7 +478,7 @@ export const createXmlToolTagStreamFilter = (
   onVisibleDelta: (chunk: string) => void,
 ): XmlToolTagStreamFilter => {
   let buffer = '';
-  let activeMarkupKind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single' | null = null;
+  let activeMarkupKind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single' | null = null;
 
   const OPEN_TAG_PREFIX_TARGETS = [
     TOOL_CALL_OPEN_TAG,
@@ -512,8 +514,14 @@ export const createXmlToolTagStreamFilter = (
     }
 
     const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
+    if (/^<tool_call(?:\s[^>]*)?$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
+    if (/^<[｜|]dsml[｜|]\s*[a-z_]*$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
     for (const targetTag of targets) {
-      if (tailLower.length < targetTag.length && targetTag.startsWith(tailLower)) {
+      if (tailLower.length <= targetTag.length && targetTag.startsWith(tailLower)) {
         return lastLtIndex;
       }
     }
@@ -523,7 +531,7 @@ export const createXmlToolTagStreamFilter = (
 
   const findPartialCloseTailStart = (
     candidateBuffer: string,
-    kind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single',
+    kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single',
   ): number => {
     if (kind === 'kimi-section') {
       return findPartialTagTailStart(candidateBuffer, KIMI_SECTION_CLOSE_TARGETS);
@@ -555,16 +563,20 @@ export const createXmlToolTagStreamFilter = (
   const drain = (isFlush: boolean): void => {
     for (;;) {
       if (activeMarkupKind === null) {
-        const lowerBuffer = buffer.toLowerCase();
-        const candidates: Array<{ kind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single'; index: number; length: number }> = [];
+        const candidates: Array<{ kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single'; index: number; length: number }> = [];
 
-        const xmlOpenIndex = lowerBuffer.indexOf(TOOL_CALL_OPEN_TAG);
-        if (xmlOpenIndex >= 0) {
-          candidates.push({ kind: 'xml', index: xmlOpenIndex, length: TOOL_CALL_OPEN_TAG.length });
+        const xmlOpenMatch = TOOL_CALL_OPEN_REGEX.exec(buffer);
+        if (xmlOpenMatch) {
+          candidates.push({ kind: 'xml', index: xmlOpenMatch.index, length: xmlOpenMatch[0].length });
         }
         const dsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(buffer);
         if (dsmlOpenMatch) {
-          candidates.push({ kind: 'dsml', index: dsmlOpenMatch.index, length: dsmlOpenMatch[0].length });
+          const isInvokeOnly = /invoke$/i.test(dsmlOpenMatch[0]);
+          candidates.push({
+            kind: isInvokeOnly ? 'dsml-invoke' : 'dsml-calls',
+            index: dsmlOpenMatch.index,
+            length: dsmlOpenMatch[0].length,
+          });
         }
         const kimiSectionMatch = KIMI_SECTION_OPEN_REGEX.exec(buffer);
         if (kimiSectionMatch) {
@@ -617,8 +629,15 @@ export const createXmlToolTagStreamFilter = (
           activeMarkupKind = null;
           continue;
         }
-      } else if (activeMarkupKind === 'dsml') {
-        const closeMatch = DSML_CLOSE_TAG_REGEX.exec(buffer);
+      } else if (activeMarkupKind === 'dsml-calls') {
+        const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
+        if (closeMatch) {
+          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+          activeMarkupKind = null;
+          continue;
+        }
+      } else if (activeMarkupKind === 'dsml-invoke') {
+        const closeMatch = DSML_INVOKE_CLOSE_TAG_REGEX.exec(buffer);
         if (closeMatch) {
           buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
           activeMarkupKind = null;

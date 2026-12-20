@@ -24,6 +24,7 @@ export interface AIRunRegistration {
 export interface AIRunCancellationRegistry {
   registerAIRun: (runId?: string | null) => AIRunRegistration;
   cancelAIRun: (runId?: string | null) => boolean;
+  cancelAllAIRuns: () => number;
   withRunCancellation: <T>(
     runId: string | null | undefined,
     task: (signal: AbortSignal | undefined) => Promise<T>,
@@ -148,9 +149,25 @@ export const createAIRunCancellationRegistry = (options: {
     cancelledTombstones.clear();
   };
 
+  const cancelAllAIRuns = (): number => {
+    let count = 0;
+    const expiresAt = now() + tombstoneTtlMs;
+    for (const [id, controllers] of Array.from(activeControllers.entries())) {
+      cancelledTombstones.set(id, expiresAt);
+      for (const controller of controllers) {
+        if (!controller.signal.aborted) {
+          controller.abort(new Error('cancelled'));
+          count += 1;
+        }
+      }
+    }
+    return count;
+  };
+
   return {
     registerAIRun,
     cancelAIRun,
+    cancelAllAIRuns,
     withRunCancellation,
     resetForTests,
   };
@@ -160,6 +177,7 @@ const defaultRegistry = createAIRunCancellationRegistry();
 
 export const registerAIRun = defaultRegistry.registerAIRun;
 export const cancelAIRun = defaultRegistry.cancelAIRun;
+export const cancelAllAIRuns = defaultRegistry.cancelAllAIRuns;
 export const withRunCancellation = defaultRegistry.withRunCancellation;
 export const resetAIRunCancellationForTests = defaultRegistry.resetForTests;
 

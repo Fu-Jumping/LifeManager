@@ -39,7 +39,7 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
           ...(settings.focus.allowManualEntry !== undefined
             ? { allowManualEntry: settings.focus.allowManualEntry }
             : {}),
-          ...(settings.focus.sounds
+          ...(settings.focus.sounds && settings.focus.sounds.enabled !== undefined
             ? { sounds: { enabled: settings.focus.sounds.enabled } }
             : {}),
           ...(settings.focus.pomodoro
@@ -80,7 +80,7 @@ const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettin
   ...(settings.focus
     ? {
         focus: {
-          ...(settings.focus.sounds
+          ...(settings.focus.sounds && settings.focus.sounds.volume !== undefined
             ? { sounds: { volume: settings.focus.sounds.volume } }
             : {}),
         },

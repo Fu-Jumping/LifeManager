@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { truncateUtf16Safe } from '../../shared/textTruncate';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ClarificationDock } from '../../components/AIAssistant/ClarificationDock';
@@ -463,7 +464,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (chatController.chatBusy) {
         return;
       }
-      const snippet = trimmed.length > 1500 ? `${trimmed.slice(0, 1500)}\n...` : trimmed;
+      const snippet = trimmed.length > 1500 ? truncateUtf16Safe(trimmed, 1500, '\n...') : trimmed;
       handleSendComposerMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
       );

@@ -9,6 +9,7 @@ import {
   type ReflectionLetterRepository,
 } from '../repositories/reflectionLetterRepository';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { isValidCalendarDate } from '../utils/logicalDate';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SaveReflectionLetterInput {
@@ -81,6 +82,13 @@ export const createReflectionLetterCommands = (
   return {
     saveReflectionLetter: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('reflectionLetters', async () => {
+        if (
+          !isValidCalendarDate(input.weekStart)
+          || !isValidCalendarDate(input.weekEnd)
+          || input.weekStart > input.weekEnd
+        ) {
+          throw new Error('回顾信日期范围无效，起始日期与结束日期必须为有效日期且起始日不晚于结束日');
+        }
         if (!deps.repository) {
           invalidateRawDbSnapshot();
         }
