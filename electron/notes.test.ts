@@ -384,7 +384,14 @@ describe('electron notes handlers', () => {
       expect.stringContaining('notes-export=1'),
     );
     expect(exportWindow.webContents.printToPDF).toHaveBeenCalledTimes(1);
-    expect(fsMock.writeFile).toHaveBeenCalledWith('C:\\exports\\active.pdf', Buffer.from('pdf-bytes'));
+    expect(fsMock.writeFile).toHaveBeenCalledWith(
+      expect.stringMatching(/^C:\\exports\\active\.pdf\..+\.tmp$/),
+      Buffer.from('pdf-bytes'),
+    );
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      expect.stringMatching(/^C:\\exports\\active\.pdf\..+\.tmp$/),
+      'C:\\exports\\active.pdf',
+    );
   });
 
   it('persists note tags in the .lifemanager sidecar and reads them back', async () => {

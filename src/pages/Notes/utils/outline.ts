@@ -24,12 +24,55 @@ const getDomHeadingLevel = (node: HTMLElement): 1 | 2 | 3 | 4 | null => {
   return Math.min(Number(match[1]), 4) as 1 | 2 | 3 | 4;
 };
 
-const normalizeHeadingText = (value: string): string => value
-  .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-  .replace(/[*_~`]/g, '')
+const stripEmphasisOutsideCode = (value: string): string => {
+  const segments = value.split(/(`+[^`]*?`+)/g);
+  return segments
+    .map((segment) => {
+      if (segment.startsWith('`') && segment.endsWith('`') && segment.length >= 2) {
+        return segment.slice(segment.match(/^`+/)![0].length, segment.length - segment.match(/`+$/)![0].length);
+      }
+      return segment
+        .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+        .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
+        .replace(/\*(?=\S)([^*]*?\S)\*/g, '$1')
+        .replace(/(?<![\w])_(?=\S)([^_]*?\S)_(?![\w])/g, '$1');
+    })
+    .join('');
+};
+
+const normalizeHeadingText = (value: string): string => stripEmphasisOutsideCode(
+  value
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'),
+)
   .replace(/\s+/g, ' ')
   .trim();
+
+const matchOpeningFence = (line: string): { char: '`' | '~'; length: number } | null => {
+  const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!match) return null;
+  const marker = match[1];
+  const char = marker[0] as '`' | '~';
+  const info = match[2];
+  if (char === '`' && info.includes('`')) return null;
+  return { char, length: marker.length };
+};
+
+const isClosingFence = (line: string, opening: { char: '`' | '~'; length: number }): boolean => {
+  const match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+  if (!match) return false;
+  const marker = match[1];
+  return marker[0] === opening.char && marker.length >= opening.length;
+};
+
+const matchAtxHeading = (line: string): { level: 1 | 2 | 3 | 4; rawText: string } | null => {
+  const match = line.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
+  if (!match) return null;
+  return {
+    level: Math.min(match[1].length, 4) as 1 | 2 | 3 | 4,
+    rawText: match[2],
+  };
+};
 
 export const parseNotesOutline = (markdown: string): NotesOutlineItem[] => {
   if (!markdown) return [];
@@ -37,30 +80,29 @@ export const parseNotesOutline = (markdown: string): NotesOutlineItem[] => {
   const lines = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   const outline: NotesOutlineItem[] = [];
   const seenCounts = new Map<string, number>();
-  let fenceMarker: '```' | '~~~' | null = null;
+  let openFence: { char: '`' | '~'; length: number } | null = null;
   let index = getContentStartLineIndex(lines);
 
   for (; index < lines.length; index += 1) {
     const line = lines[index];
-    const fenceMatch = line.match(/^\s*(```|~~~)/);
-
-    if (fenceMatch) {
-      const marker = fenceMatch[1] as '```' | '~~~';
-      if (fenceMarker === marker) {
-        fenceMarker = null;
-      } else if (!fenceMarker) {
-        fenceMarker = marker;
+    if (openFence) {
+      if (isClosingFence(line, openFence)) {
+        openFence = null;
       }
       continue;
     }
 
-    if (fenceMarker) continue;
+    const fence = matchOpeningFence(line);
+    if (fence) {
+      openFence = fence;
+      continue;
+    }
 
-    const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    const headingMatch = matchAtxHeading(line);
     if (!headingMatch) continue;
 
-    const level = Math.min(headingMatch[1].length, 4) as 1 | 2 | 3 | 4;
-    const text = normalizeHeadingText(headingMatch[2]);
+    const level = headingMatch.level;
+    const text = normalizeHeadingText(headingMatch.rawText);
     if (text) {
       const key = `${level}:${text}`;
       const occurrenceIndex = seenCounts.get(key) ?? 0;
@@ -119,22 +161,23 @@ const findSourceHeadingMatch = (
   const targetOccurrence = heading.occurrenceIndex ?? 0;
   let matchedCount = 0;
 
-  let fenceMarker: '```' | '~~~' | null = null;
+  let openFence: { char: '`' | '~'; length: number } | null = null;
   for (; index < rawLines.length; index += 1) {
     const line = rawLines[index];
-    const fenceMatch = line.match(/^\s*(```|~~~)/);
-    if (fenceMatch) {
-      const marker = fenceMatch[1] as '```' | '~~~';
-      if (fenceMarker === marker) fenceMarker = null;
-      else if (!fenceMarker) fenceMarker = marker;
+    if (openFence) {
+      if (isClosingFence(line, openFence)) openFence = null;
       continue;
     }
-    if (fenceMarker) continue;
+    const fence = matchOpeningFence(line);
+    if (fence) {
+      openFence = fence;
+      continue;
+    }
 
-    const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    const headingMatch = matchAtxHeading(line);
     if (!headingMatch) continue;
-    const level = Math.min(headingMatch[1].length, 4) as 1 | 2 | 3 | 4;
-    const text = normalizeHeadingText(headingMatch[2]);
+    const level = headingMatch.level;
+    const text = normalizeHeadingText(headingMatch.rawText);
     if (level === heading.level && text === heading.text) {
       if (matchedCount === targetOccurrence) {
         return {

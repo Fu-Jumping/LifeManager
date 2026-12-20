@@ -69,8 +69,15 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   return relativePath === '' || !isRelativePathOutside(relativePath);
 };
 
+const isCaseInsensitivePlatform = () =>
+  process.platform === 'win32' || process.platform === 'darwin';
+
 const isSameResolvedPath = (leftPath: string, rightPath: string): boolean => {
-  return path.resolve(leftPath) === path.resolve(rightPath);
+  const resolvedLeft = path.resolve(leftPath);
+  const resolvedRight = path.resolve(rightPath);
+  return isCaseInsensitivePlatform()
+    ? resolvedLeft.toLowerCase() === resolvedRight.toLowerCase()
+    : resolvedLeft === resolvedRight;
 };
 
 const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolean => {
@@ -226,7 +233,9 @@ const getNotesMetaPath = (root: string): string =>
 export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
   const meta = (value && typeof value === 'object' ? value : {}) as Partial<NotesLibraryMeta>;
   const docs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs ?? {})) {
+  const dedupKeyToActual = new Map<string, string>();
+  const caseInsensitive = isCaseInsensitivePlatform();
+  for (const [rawKey, entry] of Object.entries(meta.docs ?? {})) {
     if (!entry || typeof entry !== 'object') continue;
     const tags = Array.isArray((entry as NoteMetaEntry).tags)
       ? (entry as NoteMetaEntry).tags
@@ -237,7 +246,15 @@ export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
       : [];
     const starred = (entry as NoteMetaEntry).starred === true;
     if (tags.length === 0 && !starred) continue;
-    docs[key] = {
+    const dedupKey = caseInsensitive
+      ? rawKey.replace(/[\\/]+/g, '/').toLowerCase()
+      : rawKey.replace(/[\\/]+/g, '/');
+    const existingActualKey = dedupKeyToActual.get(dedupKey);
+    if (existingActualKey && existingActualKey !== rawKey) {
+      delete docs[existingActualKey];
+    }
+    dedupKeyToActual.set(dedupKey, rawKey);
+    docs[rawKey] = {
       tags,
       ...(starred ? { starred: true } : {}),
     };
@@ -372,12 +389,33 @@ const isSkippableFsError = (error: unknown): boolean => {
   return typeof code === 'string' && SKIPPABLE_FS_CODES.has(code);
 };
 
+const MAX_NOTES_TREE_DEPTH = 20;
+const MAX_SEARCH_FILE_BYTES = 5 * 1024 * 1024;
+
+const normalizeVisitedRealDir = async (dirPath: string): Promise<string> => {
+  const realDir = typeof fs.realpath === 'function'
+    ? await Promise.resolve(fs.realpath(dirPath)).catch(() => path.resolve(dirPath))
+    : path.resolve(dirPath);
+  return isCaseInsensitivePlatform() ? realDir.toLowerCase() : realDir;
+};
+
 const collectSearchResults = async (
   dirPath: string,
   rootPath: string,
   normalizedQuery: string,
   tokens: readonly string[],
+  depth = 0,
+  visitedRealDirs: Set<string> = new Set(),
 ): Promise<ScoredNoteSearchResult[]> => {
+  if (depth > MAX_NOTES_TREE_DEPTH) {
+    return [];
+  }
+  const realDirKey = await normalizeVisitedRealDir(dirPath);
+  if (visitedRealDirs.has(realDirKey)) {
+    return [];
+  }
+  visitedRealDirs.add(realDirKey);
+
   let entries;
   try {
     entries = await fs.readdir(dirPath, { withFileTypes: true });
@@ -406,11 +444,19 @@ const collectSearchResults = async (
     const fullPath = path.join(dirPath, entry.name);
 
     if (entry.isDirectory()) {
-      results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery, tokens));
+      results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery, tokens, depth + 1, visitedRealDirs));
       continue;
     }
 
     if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
+
+    const fileStat = typeof fs.stat === 'function'
+      ? await Promise.resolve(fs.stat(fullPath)).catch(() => null)
+      : null;
+    if (typeof fileStat?.size === 'number' && fileStat.size > MAX_SEARCH_FILE_BYTES) {
+      console.warn(`[notesFsCore] Skipping oversized file during search (${fullPath}): ${fileStat.size} bytes`);
+      continue;
+    }
 
     let content: string;
     try {
@@ -518,7 +564,20 @@ export const searchNotes = async (
     }));
 };
 
-export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
+export const buildFileTree = async (
+  dirPath: string,
+  depth = 0,
+  visitedRealDirs: Set<string> = new Set(),
+): Promise<FileNode[]> => {
+  if (depth > MAX_NOTES_TREE_DEPTH) {
+    return [];
+  }
+  const realDirKey = await normalizeVisitedRealDir(dirPath);
+  if (visitedRealDirs.has(realDirKey)) {
+    return [];
+  }
+  visitedRealDirs.add(realDirKey);
+
   let entries;
   try {
     entries = await fs.readdir(dirPath, { withFileTypes: true });
@@ -559,7 +618,7 @@ export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
     };
 
     if (entry.isDirectory()) {
-      node.children = await buildFileTree(fullPath);
+      node.children = await buildFileTree(fullPath, depth + 1, visitedRealDirs);
     }
 
     nodes.push(node);

@@ -1,4 +1,12 @@
 import React, { useRef, useLayoutEffect } from 'react';
+import { isSafeImageSrc } from '../../utils/urlUtils';
+
+const escapeHtml = (value: string): string => value
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#039;');
 import { useAuthorizedLocalMediaUrl } from '../../services/mediaAuthorization';
 import type { Block, BlockType } from '../../utils/markdownUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
@@ -171,6 +179,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         }
 
         const nextCaretOffset = Math.max(0, caretOffset - shortcut.prefixLength);
+        const escapedContent = escapeHtml(shortcut.content);
         pendingShortcutCaretRef.current = nextCaretOffset;
         e.currentTarget.textContent = shortcut.content;
         e.currentTarget.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
@@ -178,7 +187,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
         updateBlock(block.id, {
           type: shortcut.type,
-          content: shortcut.content,
+          content: escapedContent,
           ...(shortcut.checked !== undefined ? { checked: shortcut.checked } : {}),
         });
         return;
@@ -229,9 +238,8 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
       const range = selection.getRangeAt(0);
       
-      // Ensure we insert into the correct contentRef
-      if (!contentRef.current?.contains(range.startContainer)) {
-           // Fallback if selection is weirdly outside
+      // Ensure both ends of selection belong to this contentRef
+      if (!contentRef.current?.contains(range.startContainer) || !contentRef.current.contains(range.endContainer)) {
            addBlock(block.id);
            return;
       }
@@ -282,7 +290,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
               const range = selection.getRangeAt(0);
               // Check if we are at the start of the contentEditable
               const preCaretRange = range.cloneRange();
-              if (contentRef.current) {
+              if (contentRef.current && contentRef.current.contains(range.endContainer)) {
                   preCaretRange.selectNodeContents(contentRef.current);
                   preCaretRange.setEnd(range.endContainer, range.endOffset);
                   // Check if text length is 0 (ignore invisible HTML tags if any, but usually at start means start)
@@ -374,7 +382,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
           focusBlock(block.id);
         }}
       >
-        {block.src ? (
+        {block.src && isSafeImageSrc(authorizedImageSrc) ? (
           <img 
               src={authorizedImageSrc} 
               alt={block.alt || ''}
@@ -384,7 +392,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
           />
         ) : (
           <div style={{ padding: 16, borderRadius: 8, border: '1px dashed var(--lm-paper-line-strong)', color: 'var(--lm-paper-text-tertiary)' }}>
-            图片未设置地址
+            {block.src ? '图片地址无效或受限' : '图片未设置地址'}
           </div>
         )}
       </div>
@@ -402,11 +410,77 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly || block.type === 'image') return;
+    const plainText = e.clipboardData?.getData('text/plain');
+    if (typeof plainText !== 'string') return;
+    e.preventDefault();
+    if (!plainText) return;
+
+    const normalized = plainText.replace(/\r\n?/g, '\n');
+    const lines = normalized.split('\n');
+    const el = contentRef.current;
+    if (lines.length === 1) {
+      const escaped = escapeHtml(lines[0]);
+      if (el) {
+        const selection = window.getSelection();
+        if (selection && selection.rangeCount > 0 && el.contains(selection.getRangeAt(0).startContainer) && el.contains(selection.getRangeAt(0).endContainer)) {
+          const range = selection.getRangeAt(0);
+          range.deleteContents();
+          const textNode = document.createTextNode(lines[0]);
+          range.insertNode(textNode);
+          range.setStartAfter(textNode);
+          range.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else {
+          el.appendChild(document.createTextNode(lines[0]));
+        }
+        const nextHtml = el.innerHTML;
+        el.setAttribute('data-empty', nextHtml.trim() === '' ? 'true' : 'false');
+        updateBlock(block.id, { content: nextHtml });
+      } else {
+        updateBlock(block.id, { content: (block.content || '') + escaped });
+      }
+      return;
+    }
+
+    // 多行纯文本粘贴：在光标处拆分并安全转义，避免整段 HTML 注入或换行合并。
+    if (el) {
+      const selection = window.getSelection();
+      if (selection && selection.rangeCount > 0) {
+        const range = selection.getRangeAt(0);
+        if (el.contains(range.startContainer) && el.contains(range.endContainer)) {
+          const leftRange = range.cloneRange();
+          leftRange.selectNodeContents(el);
+          leftRange.setEnd(range.startContainer, range.startOffset);
+          const leftDiv = document.createElement('div');
+          leftDiv.appendChild(leftRange.cloneContents());
+          const rightRange = range.cloneRange();
+          rightRange.selectNodeContents(el);
+          rightRange.setStart(range.endContainer, range.endOffset);
+          const rightDiv = document.createElement('div');
+          rightDiv.appendChild(rightRange.cloneContents());
+
+          const firstHtml = leftDiv.innerHTML + escapeHtml(lines[0]);
+          const lastHtml = escapeHtml(lines[lines.length - 1]) + rightDiv.innerHTML;
+          el.innerHTML = firstHtml;
+          el.setAttribute('data-empty', firstHtml.trim() === '' ? 'true' : 'false');
+          const restParts = [...lines.slice(1, -1).map(escapeHtml), lastHtml];
+          splitBlock(block.id, firstHtml, restParts.join('\n'));
+          return;
+        }
+      }
+    }
+    splitBlock(block.id, (block.content || '') + escapeHtml(lines[0]), lines.slice(1).map(escapeHtml).join('\n'));
+  };
+
   const commonProps = {
     ref: contentRef,
     contentEditable: !readOnly,
     className: `block-content-editable block-${block.type}`,
     onInput: handleInput,
+    onPaste: handlePaste,
     onKeyDown: handleKeyDown,
     suppressContentEditableWarning: true,
     'data-placeholder': getPlaceholder(),

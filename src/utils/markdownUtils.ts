@@ -132,19 +132,22 @@ export const serializeMarkdown = (blocks: Block[]): string => {
     // <b>text</b> -> **text**
     let content = block.content || '';
     
-    // Replace <b> and <strong> with **
-    content = content.replace(/<(?:strong|b)>(.*?)<\/(?:strong|b)>/g, '**$1**');
-    
-    // Remove other HTML tags (sanitization/filtering)
-    // Keep text content of other tags
-    content = content.replace(/<(?!\/?(strong|b))[^>]+>/g, '');
-    
-    // Decode HTML entities if necessary? contentEditable might escape < >
-    // But usually innerHTML gives us tags.
-    // We might need to handle &nbsp; -> space
-    content = content.replace(/&nbsp;/g, ' ');
+    // Replace <b> / <strong> (with optional attributes) with **, dropping empty bold tags.
+    content = content.replace(/<span\b[^>]*style\s*=\s*(["'])[^"']*font-weight\s*:\s*(?:bold|[6-9]00)\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi, '<strong>$2</strong>');
+    content = content.replace(/<(?:strong|b)(?:\s[^>]*)?>([\s\S]*?)<\/(?:strong|b)>/gi, (_match, inner: string) => {
+      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
+      return cleaned.trim() ? `**${cleaned}**` : '';
+    });
 
-    // Decode entities
+    // Convert trailing/inline <br> cleanly before stripping remaining tags.
+    content = content.replace(/(?:<br\s*\/?>\s*)+$/gi, '');
+    content = content.replace(/<br\s*\/?>/gi, ' ');
+
+    // Remove other HTML tags with a proper tag-name boundary so <br>, <blockquote>, etc. cannot leak.
+    content = content.replace(/<(?!\/?(?:strong|b)(?=[\s/>]))[^>]+>/gi, '');
+
+    // Replace &nbsp; -> space and decode entities.
+    content = content.replace(/&nbsp;/g, ' ');
     content = content
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")

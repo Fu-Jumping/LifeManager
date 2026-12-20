@@ -37,13 +37,22 @@ const resolveActiveEditorHook = (): (() => LexicalEditor | null) => {
 
 const useResolvedActiveEditor = resolveActiveEditorHook();
 
-export const NotesHistoryStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const NotesHistoryStateProvider: React.FC<{
+  children: React.ReactNode;
+  activeEditorRef?: React.MutableRefObject<LexicalEditor | null>;
+}> = ({ children, activeEditorRef }) => {
   const activeEditor = useResolvedActiveEditor();
   const historyByEditorRef = React.useRef<WeakMap<object, { canUndo: boolean; canRedo: boolean }>>(new WeakMap());
   const [historyState, setHistoryState] = React.useState<{ canUndo: boolean; canRedo: boolean }>({
     canUndo: false,
     canRedo: false,
   });
+
+  React.useEffect(() => {
+    if (activeEditorRef) {
+      activeEditorRef.current = activeEditor;
+    }
+  }, [activeEditor, activeEditorRef]);
 
   React.useEffect(() => {
     if (!activeEditor) {

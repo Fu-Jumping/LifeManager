@@ -254,84 +254,89 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
   // Split block at cursor position (handled by BlockItem calling this)
   const splitBlock = (id: string, leftContent: string, rightContent: string) => {
-      const newId = uuidv4();
       const prev = blocksRef.current;
       const index = prev.findIndex(b => b.id === id);
       if (index === -1) return;
-          
+
       const currentBlock = prev[index];
-          
-      // Update current block with left content
       const updatedCurrent = { ...currentBlock, content: leftContent };
-          
-      // Determine new type
+
       let newType = currentBlock.type;
       if (['h1', 'h2', 'h3'].includes(newType)) {
           newType = 'p';
       }
-          
-      const newBlock: Block = { id: newId, type: newType, content: rightContent };
-      if (newType === 'checkbox') {
-          newBlock.checked = false; // Reset checkbox
-      }
+
+      const isMultiLinePaste = rightContent.includes('\n');
+      const parts = isMultiLinePaste ? rightContent.split('\n') : [rightContent];
+      const insertedBlocks: Block[] = parts.map((part, partIndex) => {
+        const blockType: BlockType = partIndex === 0 ? newType : 'p';
+        const nextBlock: Block = { id: uuidv4(), type: blockType, content: part };
+        if (blockType === 'checkbox') {
+          nextBlock.checked = false;
+        }
+        return nextBlock;
+      });
 
       const newBlocks = [...prev];
       newBlocks[index] = updatedCurrent;
-      newBlocks.splice(index + 1, 0, newBlock);
-          
+      newBlocks.splice(index + 1, 0, ...insertedBlocks);
+
       blocksRef.current = newBlocks;
       setBlocks(newBlocks);
       emitChange(newBlocks);
-      requestProgrammaticFocus(newId, 'start');
+      const focusTargetId = insertedBlocks[insertedBlocks.length - 1].id;
+      requestProgrammaticFocus(focusTargetId, isMultiLinePaste ? 'end' : 'start');
   };
 
   // Merge block with previous
   const mergeBlock = (id: string) => {
-      // Find prev ID for focus
-      const index = blocks.findIndex(b => b.id === id);
-      if (index <= 0) return;
-      const prevId = blocks[index - 1].id;
-
       const prev = blocksRef.current;
       const idx = prev.findIndex(b => b.id === id);
       if (idx <= 0) return;
-          
+
       const currentBlock = prev[idx];
       const prevBlock = prev[idx - 1];
-          
-      // Don't merge if previous is image or current is image?
+      const prevId = prevBlock.id;
+
+      // Don't merge if previous is image or current is image
       if (prevBlock.type === 'image' || currentBlock.type === 'image') {
           if (!currentBlock.content) {
               const newBlocks = prev.filter(b => b.id !== id);
               blocksRef.current = newBlocks;
               setBlocks(newBlocks);
               emitChange(newBlocks);
+              requestProgrammaticFocus(prevId, 'start');
               return;
           }
-          // Focus previous but don't merge content
+          // Focus previous DOM node without merging content
           if (mergeFocusTimerRef.current !== null) {
               window.clearTimeout(mergeFocusTimerRef.current);
           }
           mergeFocusTimerRef.current = window.setTimeout(() => {
               mergeFocusTimerRef.current = null;
-              setFocusedBlockId(prevId);
+              requestProgrammaticFocus(prevId, 'start');
           }, 0);
           return;
       }
 
-      // Merge content: prev + current
-      // Important: We need to append current content to previous content
+      const prevEl = editorRef.current?.querySelector(`[data-block-id="${prevId}"]`) as HTMLElement | null;
+      let prevTextLen = prevEl?.textContent?.length ?? 0;
+      if (!prevEl) {
+        const temp = document.createElement('div');
+        temp.innerHTML = prevBlock.content;
+        prevTextLen = temp.textContent?.length ?? 0;
+      }
+
       const newContent = prevBlock.content + currentBlock.content;
-          
       const updatedPrev = { ...prevBlock, content: newContent };
       const newBlocks = [...prev];
       newBlocks[idx - 1] = updatedPrev;
-      newBlocks.splice(idx, 1); // Remove current
-          
+      newBlocks.splice(idx, 1);
+
       blocksRef.current = newBlocks;
       setBlocks(newBlocks);
       emitChange(newBlocks);
-      requestProgrammaticFocus(prevId, 'end');
+      requestProgrammaticFocus(prevId, 'start', prevTextLen);
   };
 
   const removeBlock = (id: string) => {
@@ -384,15 +389,17 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
   // Toolbar handlers
   const handleToggleType = (type: BlockType) => {
+    const liveBlocks = blocksRef.current;
     let targetId = focusedBlockId;
-    if (!targetId && blocks.length > 0) {
-      targetId = blocks[0].id;
+    if (!targetId && liveBlocks.length > 0) {
+      targetId = liveBlocks[0].id;
       setFocusedBlockId(targetId);
     }
     if (!targetId) return;
 
-    const currentBlock = blocks.find(b => b.id === targetId);
-    if (currentBlock && currentBlock.type === type) {
+    const currentBlock = liveBlocks.find(b => b.id === targetId);
+    if (!currentBlock || currentBlock.type === 'image') return;
+    if (currentBlock.type === type) {
       updateBlock(targetId, { type: 'p' });
     } else {
       updateBlock(targetId, type === 'checkbox' ? { type, checked: false } : { type });
@@ -638,10 +645,55 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     const startEl = editorRef.current?.querySelector(`[data-block-id="${startBlockId}"]`) as HTMLElement | null;
     const endEl = editorRef.current?.querySelector(`[data-block-id="${endBlockId}"]`) as HTMLElement | null;
     if (!startEl || !endEl) return;
-    if (!isEditableElement(startEl) || !isEditableElement(endEl)) return;
 
     e.preventDefault();
     e.stopPropagation();
+
+    const startEditable = isEditableElement(startEl);
+    const endEditable = isEditableElement(endEl);
+
+    if (!startEditable && !endEditable) {
+      const newBlocks = [...prevBlocks];
+      newBlocks.splice(from, to - from + 1);
+      if (newBlocks.length === 0) {
+        const replacementId = uuidv4();
+        newBlocks.push({ id: replacementId, type: 'p', content: '' });
+      }
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(newBlocks[Math.min(from, newBlocks.length - 1)].id, 'start');
+      return;
+    }
+
+    if (!startEditable && endEditable) {
+      const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
+      const rightHtml = getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset);
+      endEl.innerHTML = rightHtml;
+      const updatedEnd = { ...prevBlocks[to], content: rightHtml };
+      const newBlocks = [...prevBlocks];
+      newBlocks.splice(from, to - from + 1, updatedEnd);
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(updatedEnd.id, 'start', 0);
+      return;
+    }
+
+    if (startEditable && !endEditable) {
+      const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
+      const { html: leftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
+      startEl.innerHTML = leftHtml;
+      const updatedStart = { ...prevBlocks[from], content: leftHtml };
+      const newBlocks = [...prevBlocks];
+      newBlocks[from] = updatedStart;
+      newBlocks.splice(from + 1, to - from);
+      blocksRef.current = newBlocks;
+      setBlocks(newBlocks);
+      emitChange(newBlocks);
+      requestProgrammaticFocus(startBlockId, 'start', leftTextLen);
+      return;
+    }
 
     const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
     const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
@@ -652,9 +704,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
     // Manually update DOM to bypass BlockItem's activeElement protection
     // This ensures the visual state reflects the merge immediately
-    if (startEl) {
-      startEl.innerHTML = merged;
-    }
+    startEl.innerHTML = merged;
 
     const updatedStart = { ...prevBlocks[from], content: merged };
     const newBlocks = [...prevBlocks];
@@ -795,12 +845,16 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         forward = anchorIndex !== -1 && focusIndex !== -1 ? focusIndex >= anchorIndex : true;
       }
 
-      if (forward) {
-        r.setStart(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
-        r.setEnd(focusRange.startContainer, focusRange.startOffset);
-      } else {
-        r.setStart(focusRange.startContainer, focusRange.startOffset);
-        r.setEnd(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
+      try {
+        if (forward) {
+          r.setStart(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
+          r.setEnd(focusRange.startContainer, focusRange.startOffset);
+        } else {
+          r.setStart(focusRange.startContainer, focusRange.startOffset);
+          r.setEnd(anchorRangeNow.startContainer, anchorRangeNow.startOffset);
+        }
+      } catch {
+        return;
       }
 
       try {

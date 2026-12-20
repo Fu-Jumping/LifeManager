@@ -92,13 +92,24 @@ export const isSamePath = (left: string, right: string): boolean => {
   return normalizeForComparison(left) === normalizeForComparison(right);
 };
 
+export const isExactSamePath = (left: string, right: string): boolean => {
+  const separatorLeft = isWindowsLikePath(left) ? '\\' : '/';
+  const separatorRight = isWindowsLikePath(right) ? '\\' : '/';
+  const normLeft = trimTrailingSeparators(left).replace(/[\\/]+/g, separatorLeft);
+  const normRight = trimTrailingSeparators(right).replace(/[\\/]+/g, separatorRight);
+  return normLeft === normRight;
+};
+
 export const isDescendantPath = (candidatePath: string, parentPath: string): boolean => {
   const normalizedCandidate = normalizeForComparison(candidatePath);
   const normalizedParent = normalizeForComparison(parentPath);
   if (!normalizedCandidate || !normalizedParent) return false;
   if (normalizedCandidate === normalizedParent) return false;
   const separator = getPathSeparator(parentPath);
-  return normalizedCandidate.startsWith(`${normalizedParent}${separator}`);
+  const prefix = normalizedParent.endsWith(separator)
+    ? normalizedParent
+    : `${normalizedParent}${separator}`;
+  return normalizedCandidate.startsWith(prefix);
 };
 
 export const rewritePathPrefix = (pathValue: string, oldPrefix: string, newPrefix: string): string => {

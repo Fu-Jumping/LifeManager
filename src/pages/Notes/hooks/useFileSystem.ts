@@ -89,6 +89,7 @@ export const useFileSystem = () => {
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
   const treeLoadSeqRef = useRef(0);
+  const externalRefreshSeqRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
@@ -143,18 +144,19 @@ export const useFileSystem = () => {
         if (res.rootPath) {
           setRootPath(res.rootPath);
         }
-        if (!activeFileRef.current) {
+        if (!activeFileRef.current && !openingTargetPathRef.current) {
           const previewDefault = isFigmaNotesPreview()
             ? getFigmaNotesPreviewDefaultFile(res.data)
             : null;
           const targetDefaultFile = previewDefault
             ?? findMatchingLeafPath(res.data, readLastActiveFile('notes'));
           if (targetDefaultFile) {
+            const openSeq = openRequestIdRef.current;
             const fileRes = await api.readFile(targetDefaultFile);
-            if (seq !== treeLoadSeqRef.current) {
+            if (seq !== treeLoadSeqRef.current || openSeq !== openRequestIdRef.current) {
               return null;
             }
-            if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current) {
+            if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current && !openingTargetPathRef.current) {
               syncActiveFile(targetDefaultFile);
               syncDraftContent(fileRes.content);
               syncPersistedContent(fileRes.content);
@@ -679,17 +681,36 @@ export const useFileSystem = () => {
   }, [loadTree]);
 
   useEffect(() => {
+    const hasPathInTree = (nodes: FileNode[], targetPath: string): boolean => (
+      nodes.some((node) => (
+        isSamePath(node.key, targetPath)
+        || (Array.isArray(node.children) && hasPathInTree(node.children, targetPath))
+      ))
+    );
     const unsubscribe = api.onChanged?.(() => {
+      const refreshSeq = ++externalRefreshSeqRef.current;
       void (async () => {
         try {
-          await loadTreeNodes();
+          const nextTree = await loadTreeNodes();
+          if (refreshSeq !== externalRefreshSeqRef.current) return;
           const currentPath = activeFileRef.current;
           const isClean =
             draftContentRef.current === persistedContentRef.current
             && pendingSaveRef.current.size === 0
             && !currentWritePromiseRef.current;
           if (!currentPath || !isClean) return;
+          if (nextTree && !hasPathInTree(nextTree, currentPath)) {
+            syncActiveFile(null);
+            syncDraftContent('');
+            syncPersistedContent('');
+            setSaveState('idle');
+            return;
+          }
+          const openSeq = openRequestIdRef.current;
           const res = await api.readFile(currentPath);
+          if (refreshSeq !== externalRefreshSeqRef.current || openSeq !== openRequestIdRef.current) {
+            return;
+          }
           if (
             res.success
             && typeof res.content === 'string'
@@ -712,7 +733,7 @@ export const useFileSystem = () => {
     return () => {
       unsubscribe?.();
     };
-  }, [api, loadTreeNodes, syncDraftContent, syncPersistedContent]);
+  }, [api, loadTreeNodes, syncActiveFile, syncDraftContent, syncPersistedContent]);
 
   useEffect(() => {
     return () => {

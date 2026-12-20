@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AdmonitionDirectiveDescriptor,
   BoldItalicUnderlineToggles,
@@ -29,7 +29,9 @@ import {
   toolbarPlugin,
 } from '@mdxeditor/editor';
 import type { MDXEditorMethods } from '@mdxeditor/editor';
+import { CLEAR_HISTORY_COMMAND, type LexicalEditor } from 'lexical';
 import { markdownCodeBlockLanguages } from '../../../../components/markdown/markdownRendererPlugins';
+import { localImagePreviewHandler } from '../../../../components/markdown/localImagePreview';
 import { isSafeExternalLinkUrl } from '../../../../utils/urlUtils';
 import { NotesBlockTypeControls } from './NotesBlockTypeControls';
 import { notesCodeMirrorExtensions } from './notesCodeMirrorExtensions';
@@ -48,6 +50,7 @@ interface NotesEditableMdxSurfaceProps {
   editorRef: React.RefObject<MDXEditorMethods | null>;
   onPasteCapture: React.ClipboardEventHandler<HTMLDivElement>;
   onChange: (markdown: string) => void;
+  onSwitchToSourceMode?: () => void;
 }
 
 const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
@@ -60,30 +63,57 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   editorRef,
   onPasteCapture,
   onChange,
+  onSwitchToSourceMode,
 }) => {
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
+  const [parseError, setParseError] = useState<string | null>(null);
+  const activeEditorRef = useRef<LexicalEditor | null>(null);
   const lastSyncedMarkdownRef = useRef(markdown);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
   const surfaceInnerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const wasHiddenRef = useRef(hidden);
 
+  const clearUndoHistory = () => {
+    try {
+      activeEditorRef.current?.dispatchCommand?.(CLEAR_HISTORY_COMMAND, undefined);
+    } catch {
+      // 忽略编辑器卸载或模拟环境下缺少撤销命令的异常。
+    }
+  };
+
   useEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
       lastSessionKeyRef.current = effectiveSessionKey;
       lastSyncedMarkdownRef.current = markdown;
       savedScrollTopRef.current = 0;
+      setParseError(null);
+      return;
+    }
+
+    // N-04: 隐藏态（如源码模式输入中途）不同步 setMarkdown，避免未闭合标签触发解析错误冻结保存。
+    if (hidden) {
       return;
     }
 
     if (markdown !== lastSyncedMarkdownRef.current) {
       editorRef.current?.setMarkdown?.(markdown);
       lastSyncedMarkdownRef.current = markdown;
+      setParseError(null);
+      // N-07: 外部刷新后清空 Lexical 撤销栈，防止 Ctrl+Z 覆盖外部修改。
+      if (!wasHiddenRef.current) {
+        clearUndoHistory();
+      }
     }
-  }, [editorRef, effectiveSessionKey, markdown]);
+  }, [editorRef, effectiveSessionKey, hidden, markdown]);
 
   useLayoutEffect(() => {
     if (wasHiddenRef.current && !hidden) {
+      if (markdown !== lastSyncedMarkdownRef.current) {
+        editorRef.current?.setMarkdown?.(markdown);
+        lastSyncedMarkdownRef.current = markdown;
+        setParseError(null);
+      }
       const scrollContainer = surfaceInnerRef.current?.querySelector<HTMLElement>(
         "[class*='rootContentEditableWrapper']",
       );
@@ -92,7 +122,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       }
     }
     wasHiddenRef.current = hidden;
-  }, [hidden]);
+  }, [editorRef, hidden, markdown]);
 
   return (
     <div
@@ -121,12 +151,56 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         flexDirection: 'column',
       }}
     >
+      {parseError ? (
+        <div
+          role="alert"
+          className="notes-editor-parse-error"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '8px 12px',
+            marginBottom: 8,
+            borderRadius: 6,
+            border: '1px solid var(--lm-ds-danger-base, #d9534f)',
+            background: 'var(--lm-ds-bg-secondary, rgba(217, 83, 79, 0.08))',
+            color: 'var(--lm-ds-label-primary)',
+            fontSize: 13,
+          }}
+        >
+          <span>当前文档包含无法直接解析的语法，继续编辑可能不会自动保存：{parseError}</span>
+          {onSwitchToSourceMode ? (
+            <button
+              type="button"
+              onClick={onSwitchToSourceMode}
+              style={{
+                flexShrink: 0,
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--lm-ds-border-separator)',
+                background: 'var(--lm-ds-bg-primary, transparent)',
+                color: 'inherit',
+                cursor: 'pointer',
+              }}
+            >
+              切换至源码模式
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <MDXEditor
         ref={editorRef}
         key={effectiveSessionKey}
         markdown={markdown}
-        onChange={(nextMarkdown) => {
+        onError={(payload) => {
+          setParseError(payload?.error || 'Markdown 解析失败');
+        }}
+        onChange={(nextMarkdown, initialMarkdownNormalize) => {
           lastSyncedMarkdownRef.current = nextMarkdown;
+          if (initialMarkdownNormalize === true) {
+            return;
+          }
           onChange(nextMarkdown);
         }}
         className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
@@ -139,7 +213,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         thematicBreakPlugin(),
         linkPlugin({ validateUrl: isSafeExternalLinkUrl }),
         linkDialogPlugin(),
-        imagePlugin(),
+        imagePlugin({ imagePreviewHandler: localImagePreviewHandler }),
         tablePlugin(),
         frontmatterPlugin(),
         codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),
@@ -152,7 +226,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         markdownShortcutPlugin(),
         toolbarPlugin({
           toolbarContents: () => (
-            <NotesHistoryStateProvider>
+            <NotesHistoryStateProvider activeEditorRef={activeEditorRef}>
               <ConditionalContents
                 options={[
                   {

@@ -420,7 +420,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     [],
   );
 
-  const persistJournalEntry = React.useCallback((journal: DailyJournal) => {
+  const persistJournalEntry = React.useCallback((
+    journal: DailyJournal,
+    options?: { createIfMissing?: boolean },
+  ) => {
     inFlightJournalSavesRef.current.set(journal.date, journal);
     const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
 
@@ -431,6 +434,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           const result = await upsertJournalEntry({
             date: journal.date,
             lifeLog: journal.lifeLog,
+            ...(options?.createIfMissing ? { createIfMissing: true } : {}),
           });
 
           if (!result.success) {
@@ -761,9 +765,26 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return;
     }
 
-    void persistJournalEntry(newJournal).catch((error) => {
-      console.error('Failed to initialize today journal', error);
-    });
+    void persistJournalEntry(newJournal, { createIfMissing: true })
+      .then((result) => {
+        const persisted = result?.journal;
+        if (persisted && persisted.date === newJournal.date && persisted.lifeLog !== newJournal.lifeLog) {
+          setData((prev) => (
+            prev
+              ? { ...prev, journals: { ...prev.journals, [persisted.date]: persisted } }
+              : prev
+          ));
+          if (dataRef.current) {
+            dataRef.current = {
+              ...dataRef.current,
+              journals: { ...dataRef.current.journals, [persisted.date]: persisted },
+            };
+          }
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to initialize today journal', error);
+      });
   }, [currentDate, data, persistJournalEntry, viewMode]);
 
   // Sync viewingTask with data.tasks

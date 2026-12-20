@@ -163,6 +163,20 @@ const MdxEditorWrapper: React.FC<Props> = ({
     if (isPreviewMode || isSourceMode) {
       return;
     }
+    const target = event.target;
+    if (
+      target instanceof Element
+      && (
+        target.closest('.cm-editor, .cm-content, input, textarea, [role="dialog"]')
+        || (
+          Boolean(event.currentTarget.querySelector('.mdxeditor-root-contenteditable'))
+          && target !== event.currentTarget
+          && !target.closest('.mdxeditor-root-contenteditable')
+        )
+      )
+    ) {
+      return;
+    }
 
     const clipboardData = event.clipboardData;
     if (!clipboardData) {
@@ -231,6 +245,10 @@ const MdxEditorWrapper: React.FC<Props> = ({
           editorRef={editorRef}
           onPasteCapture={handleEditablePasteCapture}
           onChange={onChange}
+          onSwitchToSourceMode={() => {
+            setIsPreviewMode(false);
+            setIsSourceMode(true);
+          }}
         />
         {isSourceMode ? (
           <textarea

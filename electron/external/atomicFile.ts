@@ -26,19 +26,31 @@ export const atomicWriteFileSafe = async (
   const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${suffix}.tmp`;
 
   try {
-    const openHandle = await fs.open(tempPath, 'w', options?.mode);
-    try {
-      const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
-      await openHandle.writeFile(buffer);
-      await openHandle.datasync().catch(() => undefined);
-    } finally {
-      await openHandle.close();
+    if (typeof fs.open === 'function') {
+      const openHandle = await fs.open(tempPath, 'w', options?.mode);
+      try {
+        const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+        await openHandle.writeFile(buffer);
+        await openHandle.datasync?.().catch(() => undefined);
+      } finally {
+        await openHandle.close();
+      }
+    } else if (options?.mode !== undefined) {
+      if (typeof content === 'string') {
+        await fs.writeFile(tempPath, content, { encoding: 'utf-8', mode: options.mode });
+      } else {
+        await fs.writeFile(tempPath, content, { mode: options.mode });
+      }
+    } else if (typeof content === 'string') {
+      await fs.writeFile(tempPath, content, 'utf-8');
+    } else {
+      await fs.writeFile(tempPath, content);
     }
 
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         await fs.rename(tempPath, targetPath);
-        if (options?.mode !== undefined && process.platform !== 'win32') {
+        if (options?.mode !== undefined && process.platform !== 'win32' && typeof fs.chmod === 'function') {
           await fs.chmod(targetPath, options.mode).catch(() => undefined);
         }
         return;
@@ -53,7 +65,9 @@ export const atomicWriteFileSafe = async (
       }
     }
   } catch (error) {
-    await fs.rm(tempPath, { force: true }).catch(() => {});
+    if (typeof fs.rm === 'function') {
+      await Promise.resolve(fs.rm(tempPath, { force: true })).catch(() => {});
+    }
     throw error;
   }
 };

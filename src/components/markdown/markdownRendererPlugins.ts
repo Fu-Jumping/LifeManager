@@ -13,6 +13,7 @@ import {
   tablePlugin,
   thematicBreakPlugin,
 } from '@mdxeditor/editor';
+import { localImagePreviewHandler } from './localImagePreview';
 
 export const markdownCodeBlockLanguages: Record<string, string> = {
   txt: 'Plain text',
@@ -51,7 +52,7 @@ export const createMarkdownReadPlugins = () => [
   thematicBreakPlugin(),
   linkPlugin(),
   linkDialogPlugin(),
-  imagePlugin(),
+  imagePlugin({ imagePreviewHandler: localImagePreviewHandler }),
   tablePlugin(),
   frontmatterPlugin(),
   codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),

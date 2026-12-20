@@ -179,14 +179,46 @@ const getNotesFtsRepo = () => {
 const toPosixRelativeNotePath = (root: string, targetPath: string): string =>
   path.relative(root, targetPath).split(path.sep).join('/');
 
+const MAX_NOTES_FTS_DEPTH = 20;
+const MAX_NOTES_FTS_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_NOTE_OPEN_BYTES = 20 * 1024 * 1024;
+
+const isCaseInsensitiveNotesPlatform = () =>
+  process.platform === 'win32' || process.platform === 'darwin';
+
+const normalizeMetaLookupKey = (relPath: string): string => {
+  const posix = relPath.replace(/\\/g, '/');
+  return isCaseInsensitiveNotesPlatform() ? posix.toLowerCase() : posix;
+};
+
+const decodeMarkdownBuffer = (raw: Buffer | string): string => {
+  if (typeof raw === 'string') {
+    return raw.replace(/^\uFEFF/, '');
+  }
+  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
+    return raw.subarray(2).toString('utf16le').replace(/^\uFEFF/, '');
+  }
+  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+    const body = Buffer.from(raw.subarray(2));
+    if (body.length >= 2) {
+      body.swap16();
+    }
+    return body.toString('utf16le').replace(/^\uFEFF/, '');
+  }
+  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+    return raw.subarray(3).toString('utf-8');
+  }
+  return raw.toString('utf-8');
+};
+
 const readNoteTagsFromRoot = async (root: string, relPosix: string): Promise<string[]> => {
   try {
     const meta = await readNotesMetaFromRoot(root);
     const docs = meta?.docs;
     if (!docs || typeof docs !== 'object') return [];
-    const normalizedKey = relPosix.replace(/\\/g, '/');
-    const windowsKey = normalizedKey.replace(/\//g, '\\');
-    const entry = docs[normalizedKey] ?? docs[windowsKey];
+    const lookupKey = normalizeMetaLookupKey(relPosix);
+    const matchedKey = Object.keys(docs).find((key) => normalizeMetaLookupKey(key) === lookupKey);
+    const entry = matchedKey ? docs[matchedKey] : undefined;
     return Array.isArray(entry?.tags)
       ? entry.tags.filter((tag): tag is string => typeof tag === 'string')
       : [];
@@ -196,18 +228,17 @@ const readNoteTagsFromRoot = async (root: string, relPosix: string): Promise<str
 };
 
 export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteIndexInput[]> => {
-  const tagsByPosixRel = new Map<string, string[]>();
+  const tagsByLookupKey = new Map<string, string[]>();
   const metaPath = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
   try {
     const metaRaw = await fs.readFile(metaPath, 'utf-8');
     const parsedMeta = JSON.parse(metaRaw) as { docs?: Record<string, { tags?: unknown }> };
     if (parsedMeta?.docs && typeof parsedMeta.docs === 'object') {
       for (const [docKey, metaEntry] of Object.entries(parsedMeta.docs)) {
-        const posixKey = docKey.replace(/\\/g, '/');
         const tags = Array.isArray(metaEntry?.tags)
           ? metaEntry.tags.filter((tag): tag is string => typeof tag === 'string')
           : [];
-        tagsByPosixRel.set(posixKey, tags);
+        tagsByLookupKey.set(normalizeMetaLookupKey(docKey), tags);
       }
     }
   } catch {
@@ -215,7 +246,20 @@ export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteInde
   }
 
   const collected: FtsNoteIndexInput[] = [];
-  const walk = async (currentDir: string) => {
+  const visitedRealDirs = new Set<string>();
+  const walk = async (currentDir: string, depth: number) => {
+    if (depth > MAX_NOTES_FTS_DEPTH) {
+      return;
+    }
+    const realDir = typeof fs.realpath === 'function'
+      ? await Promise.resolve(fs.realpath(currentDir)).catch(() => path.resolve(currentDir))
+      : path.resolve(currentDir);
+    const dirKey = isCaseInsensitiveNotesPlatform() ? realDir.toLowerCase() : realDir;
+    if (visitedRealDirs.has(dirKey)) {
+      return;
+    }
+    visitedRealDirs.add(dirKey);
+
     let entries: Dirent[];
     try {
       entries = await fs.readdir(currentDir, { withFileTypes: true });
@@ -226,18 +270,25 @@ export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteInde
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
-        await walk(fullPath);
+        await walk(fullPath, depth + 1);
         continue;
       }
       if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
       try {
+        const stat = typeof fs.stat === 'function'
+          ? await Promise.resolve(fs.stat(fullPath)).catch(() => null)
+          : null;
+        if (typeof stat?.size === 'number' && stat.size > MAX_NOTES_FTS_FILE_BYTES) {
+          console.warn(`[notes] Skipping oversized note for FTS (${fullPath}): ${stat.size} bytes`);
+          continue;
+        }
         const content = await fs.readFile(fullPath, 'utf-8');
         const relPosix = toPosixRelativeNotePath(notesRoot, fullPath);
         collected.push({
           notePath: relPosix,
           title: entry.name.replace(/\.md$/i, ''),
           content,
-          tags: tagsByPosixRel.get(relPosix) ?? [],
+          tags: tagsByLookupKey.get(normalizeMetaLookupKey(relPosix)) ?? [],
         });
       } catch {
         // Skip unreadable markdown files during rebuild.
@@ -245,7 +296,7 @@ export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteInde
     }
   };
 
-  await walk(notesRoot);
+  await walk(notesRoot, 0);
   return collected;
 };
 
@@ -737,7 +788,16 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
-      const content = await runInNotesRootQueue(root, () => fs.readFile(safePath, 'utf-8'));
+      const content = await runInNotesRootQueue(root, async () => {
+        const stat = await fs.stat(safePath).catch(() => null);
+        if (stat && typeof stat.isFile === 'function' && !stat.isFile()) {
+          throw createNotesError('INVALID_PATH', '目标不是有效的笔记文件');
+        }
+        if (typeof stat?.size === 'number' && stat.size > MAX_NOTE_OPEN_BYTES) {
+          throw createNotesError('INVALID_PATH', '笔记文件过大（超过 20 MB），暂不支持在应用内打开');
+        }
+        return fs.readFile(safePath, 'utf-8');
+      });
       return { success: true, content };
     } catch (error) {
       return toErrorResult(error, 'Failed to read note');
@@ -825,37 +885,43 @@ export const setupNotesHandlers = () => {
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
       return await runInNotesRootQueue(root, async () => {
+        const deletingStat = await fs.stat(safePath).catch(() => null);
+        const isDir = deletingStat?.isDirectory() ?? false;
+        let trashed = false;
         try {
-          const deletingStat = await fs.stat(safePath).catch(() => null);
-          const isDir = deletingStat?.isDirectory() ?? false;
           await shell.trashItem(safePath);
-          await cleanupNotesMetaOnDelete(root, safePath);
-          if (isDir) {
-            await syncAllNotesFtsBestEffort(root);
-          } else {
-            removeNoteFtsBestEffort(root, safePath);
-          }
-          return { success: true };
+          trashed = true;
         } catch (trashError) {
-          // 文件被占用或无权限时禁止回退到永久删除，避免误删用户笔记。
-          if (isRetryableFsLockError(trashError)) {
-            return toErrorResult(trashError, '文件正被占用或无权限，暂时无法删除，请稍后重试');
+          // Windows/macOS 上或占用/权限错误时严禁静默回退到永久删除，避免误删用户笔记。
+          if (
+            process.platform === 'win32'
+            || process.platform === 'darwin'
+            || isRetryableFsLockError(trashError)
+          ) {
+            return toErrorResult(trashError, '移至回收站失败，文件未被永久删除，请检查文件占用或回收站权限');
           }
           const stat = await fs.stat(safePath);
-          const isDir = stat.isDirectory();
-          if (isDir) {
+          if (stat.isDirectory()) {
             await fs.rm(safePath, { recursive: true, force: true });
           } else {
             await fs.unlink(safePath);
           }
-          await cleanupNotesMetaOnDelete(root, safePath);
+          trashed = true;
+        }
+
+        if (trashed) {
+          try {
+            await cleanupNotesMetaOnDelete(root, safePath);
+          } catch (metaError) {
+            console.warn('[notes] Metadata cleanup after delete failed:', metaError);
+          }
           if (isDir) {
             await syncAllNotesFtsBestEffort(root);
           } else {
             removeNoteFtsBestEffort(root, safePath);
           }
-          return { success: true };
         }
+        return { success: true };
       });
     } catch (error) {
       return toErrorResult(error, 'Failed to delete note');
@@ -936,7 +1002,15 @@ export const setupNotesHandlers = () => {
 
       const resolvedSourcePath = path.resolve(sourcePath);
       const baseName = validateNoteSegmentName(path.basename(resolvedSourcePath));
-      const content = await fs.readFile(resolvedSourcePath, 'utf-8');
+      const sourceStat = await fs.stat(resolvedSourcePath).catch(() => null);
+      if (sourceStat && typeof sourceStat.isFile === 'function' && !sourceStat.isFile()) {
+        throw createNotesError('INVALID_PATH', '仅支持导入 Markdown 文件');
+      }
+      if (typeof sourceStat?.size === 'number' && sourceStat.size > MAX_NOTE_OPEN_BYTES) {
+        throw createNotesError('INVALID_PATH', '导入文件过大（超过 20 MB），暂不支持导入');
+      }
+      const rawContent = await fs.readFile(resolvedSourcePath);
+      const content = decodeMarkdownBuffer(rawContent);
 
       const destPath = await runInNotesRootQueue(root, async () => {
         await fs.mkdir(resolvedTargetDir, { recursive: true });
@@ -945,8 +1019,11 @@ export const setupNotesHandlers = () => {
           const ext = path.extname(baseName);
           const stem = baseName.slice(0, baseName.length - ext.length);
           let index = 1;
-          while (await pathExists(path.join(resolvedTargetDir, `${stem} (${index})${ext}`))) {
+          while (index <= 10_000 && await pathExists(path.join(resolvedTargetDir, `${stem} (${index})${ext}`))) {
             index += 1;
+          }
+          if (index > 10_000) {
+            throw createNotesError('TARGET_ALREADY_EXISTS', '同名导入文件过多，请先重命名后再导入');
           }
           nextDestPath = path.join(resolvedTargetDir, `${stem} (${index})${ext}`);
         }

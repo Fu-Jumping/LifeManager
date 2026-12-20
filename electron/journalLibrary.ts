@@ -256,8 +256,9 @@ const syncJournalMirrorUnlocked = async (
   lifeLog: string,
   options: JournalMirrorOptions = {},
 ): Promise<string> => {
+  const safeLifeLog = typeof lifeLog === 'string' ? lifeLog : '';
   const filePath = getJournalMirrorPath(rootPath, date);
-  const trimmedContent = lifeLog.trim();
+  const trimmedContent = safeLifeLog.trim();
   const keepVisibleWhenEmpty = options.showInLibrary === true;
 
   if (!trimmedContent && !keepVisibleWhenEmpty) {
@@ -271,7 +272,7 @@ const syncJournalMirrorUnlocked = async (
     return filePath;
   }
 
-  await atomicWriteFileSafe(filePath, trimmedContent ? lifeLog : '');
+  await atomicWriteFileSafe(filePath, trimmedContent ? safeLifeLog : '');
   return filePath;
 };
 
@@ -523,13 +524,15 @@ const ensureMirrorForEntry = async (rootPath: string, date: string, entry: Daily
   if (!isJournalVisibleInLibrary(entry)) {
     throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
   }
-  await syncJournalMirror(rootPath, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
+  const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
+  await ensureJournalRootExists();
+  await syncJournalMirror(rootPath, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
 };
 
 export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:read-dir', async () => {
     try {
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const tree = buildJournalTree(getMainDB().data.journals || {}, root);
       return { success: true, rootPath: root, data: tree, todayDate: resolveLogicalTodayDate() };
     } catch (error) {
@@ -539,11 +542,20 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle('journal-library:read-file', async (_event, filePath: string) => {
     try {
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const date = getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
-      await ensureMirrorForEntry(root, date, entry);
-      return { success: true, content: entry!.lifeLog };
+      if (!isJournalVisibleInLibrary(entry)) {
+        throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
+      }
+      const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
+      try {
+        await ensureJournalRootExists();
+        await syncJournalMirror(root, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
+      } catch (mirrorError) {
+        console.warn('[journal-library] read-file mirror sync failed:', mirrorError);
+      }
+      return { success: true, content: safeLifeLog };
     } catch (error) {
       return toErrorResult(error, 'Failed to read journal');
     }
@@ -552,7 +564,7 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:write-file', async (_event, filePath: string, content: string) => {
     try {
       assertNoExternalWriteLease('journal-library:write-file');
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const date = getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
@@ -586,6 +598,7 @@ export const setupJournalLibraryHandlers = () => {
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
       try {
+        await ensureJournalRootExists();
         await syncJournalMirror(root, date, content, { showInLibrary });
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
@@ -611,7 +624,7 @@ export const setupJournalLibraryHandlers = () => {
     ) => {
     try {
       assertNoExternalWriteLease('journal-library:upsert-entry');
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const date = resolveTargetJournalDate(payload?.date);
       const outcome = await runSerializedDBWrite(async () => {
         const db = getMainDB();
@@ -661,6 +674,7 @@ export const setupJournalLibraryHandlers = () => {
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
       try {
+        await ensureJournalRootExists();
         filePath = await syncJournalMirror(root, date, outcome.journal.lifeLog, {
           showInLibrary: outcome.journal.showInLibrary,
         });
@@ -747,7 +761,7 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle('journal-library:search', async (_event, query: string, options?: { limit?: number }) => {
     try {
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const results = searchJournalEntries(getMainDB().data.journals || {}, query, options, root);
       return { success: true, results };
     } catch (error) {

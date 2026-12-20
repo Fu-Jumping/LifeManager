@@ -22,6 +22,7 @@ import {
   getDirname,
   getPathSeparator,
   isDescendantPath,
+  isExactSamePath,
   isSamePath,
   joinPath,
   normalizeNoteFileName,
@@ -270,6 +271,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const noteTagsRef = useRef<Record<string, string[]>>(noteTags);
   const starredPathsRef = useRef<Set<string>>(starredPaths);
   const metaQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const metaLoadedRef = useRef(false);
+  const metaReadPromiseRef = useRef<Promise<void>>(Promise.resolve());
+  const loadedDiskMetaRef = useRef<{ tags: Record<string, string[]>; starred: Set<string> } | null>(null);
+  const pendingMetaWritesRef = useRef(0);
   const metaReadSeqRef = useRef(0);
   const skipInlineFolderBlurRef = useRef(false);
   const inlineFolderCreatingRef = useRef(false);
@@ -363,19 +368,54 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       };
       const capturedRootPath = rootPath;
       const capturedEpoch = metaWorkspaceEpochRef.current;
-      const docs = buildDocs(nextTags, nextStarred);
+      const wasLoadedBeforeMutation = metaLoadedRef.current;
+      pendingMetaWritesRef.current += 1;
       const task = async () => {
-        if (
-          metaWorkspaceEpochRef.current !== capturedEpoch
-          || !isSamePath(rootPathRef.current, capturedRootPath)
-        ) {
-          return;
-        }
         try {
+          if (!metaLoadedRef.current) {
+            await metaReadPromiseRef.current;
+          }
+          if (
+            metaWorkspaceEpochRef.current !== capturedEpoch
+            || !isSamePath(rootPathRef.current, capturedRootPath)
+          ) {
+            return;
+          }
+          let mergedTags = nextTags;
+          let mergedStarred = nextStarred;
+          const diskMeta = loadedDiskMetaRef.current;
+          if (!wasLoadedBeforeMutation && diskMeta) {
+            const localTagKeys = new Set(Object.keys(nextTags).map((p) => normalizePathKey(p)));
+            const localPrevTagKeys = new Set(Object.keys(prevTagsSnapshot).map((p) => normalizePathKey(p)));
+            const localStarKeys = new Set(Array.from(nextStarred).map((p) => normalizePathKey(p)));
+            const localPrevStarKeys = new Set(Array.from(prevStarredSnapshot).map((p) => normalizePathKey(p)));
+            const nextMergedTags: Record<string, string[]> = { ...nextTags };
+            Object.entries(diskMeta.tags).forEach(([absPath, tags]) => {
+              const key = normalizePathKey(absPath);
+              if (!localTagKeys.has(key) && !localPrevTagKeys.has(key)) {
+                nextMergedTags[absPath] = tags;
+              }
+            });
+            const nextMergedStarred = new Set(nextStarred);
+            diskMeta.starred.forEach((absPath) => {
+              const key = normalizePathKey(absPath);
+              if (!localStarKeys.has(key) && !localPrevStarKeys.has(key)) {
+                nextMergedStarred.add(absPath);
+              }
+            });
+            mergedTags = nextMergedTags;
+            mergedStarred = nextMergedStarred;
+            noteTagsRef.current = mergedTags;
+            starredPathsRef.current = mergedStarred;
+            setNoteTags(mergedTags);
+            setStarredPaths(mergedStarred);
+          }
+          const docs = buildDocs(mergedTags, mergedStarred);
           const res = await notesAPI.writeMeta!({ version: 1, docs });
           if (res && typeof res === 'object' && 'success' in res && !res.success) {
             throw new Error((res as { error?: string }).error || '保存笔记元数据失败');
           }
+          loadedDiskMetaRef.current = { tags: mergedTags, starred: new Set(mergedStarred) };
         } catch (error) {
           if (
             metaWorkspaceEpochRef.current === capturedEpoch
@@ -387,6 +427,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             setStarredPaths(prevStarredSnapshot);
           }
           messageApi.error(toAppUserFriendlyError(error, '保存标签或星标失败'));
+        } finally {
+          pendingMetaWritesRef.current = Math.max(0, pendingMetaWritesRef.current - 1);
         }
       };
       metaQueueRef.current = metaQueueRef.current.then(task, task);
@@ -486,40 +528,71 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, []);
 
   useEffect(() => {
-    metaWorkspaceEpochRef.current += 1;
+    const capturedEpoch = ++metaWorkspaceEpochRef.current;
+    metaLoadedRef.current = false;
+    loadedDiskMetaRef.current = null;
     const seq = ++metaReadSeqRef.current;
     noteTagsRef.current = {};
     starredPathsRef.current = new Set();
     setNoteTags({});
     setStarredPaths(new Set());
     if (!rootPath) {
+      metaLoadedRef.current = true;
+      metaReadPromiseRef.current = Promise.resolve();
       return undefined;
     }
     let cancelled = false;
-    if (!notesAPI.readMeta) return undefined;
-    void notesAPI.readMeta().then((result) => {
-      if (cancelled || seq !== metaReadSeqRef.current || !result.success || !result.meta) return;
-      const nextTags: Record<string, string[]> = {};
-      const nextStarred = new Set<string>();
-      Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
-        const absPath = joinPath(rootPath, relativePath);
-        if (!isDescendantPath(absPath, rootPath)) {
-          return;
+    if (!notesAPI.readMeta) {
+      metaLoadedRef.current = true;
+      metaReadPromiseRef.current = Promise.resolve();
+      return undefined;
+    }
+
+    const applyReadMeta = async (expectedSeq: number) => {
+      try {
+        const result = await notesAPI.readMeta!();
+        if (cancelled || capturedEpoch !== metaWorkspaceEpochRef.current || !result.success || !result.meta) return;
+        const nextTags: Record<string, string[]> = {};
+        const nextStarred = new Set<string>();
+        Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
+          const absPath = joinPath(rootPath, relativePath);
+          if (!isDescendantPath(absPath, rootPath)) {
+            return;
+          }
+          if (entry.tags?.length) {
+            nextTags[absPath] = entry.tags;
+          }
+          if (entry.starred) {
+            nextStarred.add(absPath);
+          }
+        });
+        loadedDiskMetaRef.current = { tags: nextTags, starred: new Set(nextStarred) };
+        if (expectedSeq !== metaReadSeqRef.current) return;
+        noteTagsRef.current = nextTags;
+        starredPathsRef.current = nextStarred;
+        setNoteTags(nextTags);
+        setStarredPaths(nextStarred);
+      } catch {
+        // 忽略读取元信息时的瞬时错误
+      } finally {
+        if (!cancelled) {
+          metaLoadedRef.current = true;
         }
-        if (entry.tags?.length) {
-          nextTags[absPath] = entry.tags;
-        }
-        if (entry.starred) {
-          nextStarred.add(absPath);
-        }
-      });
-      noteTagsRef.current = nextTags;
-      starredPathsRef.current = nextStarred;
-      setNoteTags(nextTags);
-      setStarredPaths(nextStarred);
-    }).catch(() => undefined);
+      }
+    };
+
+    const initialPromise = applyReadMeta(seq);
+    metaReadPromiseRef.current = initialPromise;
+
+    const unsubscribeChanged = notesAPI.onChanged?.(() => {
+      if (cancelled || pendingMetaWritesRef.current > 0) return;
+      const refreshSeq = ++metaReadSeqRef.current;
+      void applyReadMeta(refreshSeq);
+    });
+
     return () => {
       cancelled = true;
+      unsubscribeChanged?.();
     };
   }, [notesAPI, rootPath]);
 
@@ -815,7 +888,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       name: getBasename(path).replace(/\.md$/i, ''),
     };
     const nextPath = buildRenamedPath(target, nextName);
-    if (isSamePath(nextPath, path)) return true;
+    if (isExactSamePath(nextPath, path)) return true;
     const lockPaths = [path, nextPath];
     if (hasOverlappingPendingPath(lockPaths)) {
       return false;
@@ -1334,7 +1407,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (nextTitle === previousTitle) return;
     const target: RenameTarget = { path: sourceFile, type: 'file', name: previousTitle };
     const nextPath = buildRenamedPath(target, nextTitle);
-    if (isSamePath(nextPath, sourceFile)) return;
+    if (isExactSamePath(nextPath, sourceFile)) return;
     const lockPaths = [sourceFile, nextPath];
     if (hasOverlappingPendingPath(lockPaths)) return;
     isRenamingTitleRef.current = true;
@@ -1853,7 +1926,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                       name: stripMarkdownExtension(getBasename(sourceFile)),
                     };
                     const nextPath = buildRenamedPath(target, newName);
-                    if (isSamePath(nextPath, sourceFile)) return true;
+                    if (isExactSamePath(nextPath, sourceFile)) return true;
                     const lockPaths = [sourceFile, nextPath];
                     if (hasOverlappingPendingPath(lockPaths)) return false;
                     isRenamingTitleRef.current = true;

@@ -172,6 +172,7 @@ describe('DailySummary journal library integration', () => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
         date: '2026-03-18',
         lifeLog: '模板内容',
+        createIfMissing: true,
       });
     });
 
