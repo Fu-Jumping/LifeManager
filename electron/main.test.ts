@@ -328,6 +328,7 @@ vi.mock('./db', () => ({
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
     capturedDbWriteGuard = guard;
   }),
+  setBackupOperationInFlight: vi.fn(),
   normalizeImportedDBSnapshot: vi.fn((raw: unknown) => raw),
   normalizeStoredDBSnapshot: vi.fn((raw: unknown) => raw),
   replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => {
