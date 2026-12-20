@@ -18,8 +18,8 @@ type TaskManagerGanttViewProps = {
   dayStartHour?: number;
   onView: (task: Task) => void;
   onAddTask?: () => void;
-  onTaskUpdate?: (task: Task) => void | Promise<void>;
-  onDelete?: (task: Task) => void | Promise<void>;
+  onTaskUpdate?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
 };
 
 const DEFAULT_GANTT_LABEL_COLUMN_WIDTH = 200;

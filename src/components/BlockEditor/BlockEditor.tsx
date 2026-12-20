@@ -77,6 +77,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const lastCrossBlockRangeRef = useRef<Range | null>(null);
   const selectionRafIdRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const mergeFocusTimerRef = useRef<number | null>(null);
   const isAddingImageRef = useRef(false);
 
   // Initialize blocks from value
@@ -102,6 +104,14 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       if (selectionRafIdRef.current !== null) {
         cancelAnimationFrame(selectionRafIdRef.current);
         selectionRafIdRef.current = null;
+      }
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+      if (mergeFocusTimerRef.current !== null) {
+        window.clearTimeout(mergeFocusTimerRef.current);
+        mergeFocusTimerRef.current = null;
       }
     };
   }, []);
@@ -160,7 +170,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     pendingCaretRef.current = caret;
     pendingTextOffsetRef.current = textOffset;
     setFocusedBlockId(id);
-    setTimeout(() => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
       if (pendingFocusIdRef.current !== id) return;
       const el = editorRef.current?.querySelector(`[data-block-id="${id}"]`) as HTMLElement | null;
       if (!el) return;
@@ -295,7 +309,13 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
               return;
           }
           // Focus previous but don't merge content
-          setTimeout(() => setFocusedBlockId(prevId), 0);
+          if (mergeFocusTimerRef.current !== null) {
+              window.clearTimeout(mergeFocusTimerRef.current);
+          }
+          mergeFocusTimerRef.current = window.setTimeout(() => {
+              mergeFocusTimerRef.current = null;
+              setFocusedBlockId(prevId);
+          }, 0);
           return;
       }
 

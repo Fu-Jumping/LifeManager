@@ -76,7 +76,7 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
         onScroll={scrollbar.handleScroll}
       >
         {tasks.map((task) => {
-          const projectStatus = isProjectTask(task) ? getProjectStatus(task, dateKey) : null;
+          const projectStatus = isProjectTask(task) ? getProjectStatus(task, dateKey, settings?.schedule?.dayStartHour ?? 0) : null;
           const statusMeta = projectStatus
             ? PROJECT_STATUS_META[projectStatus]
             : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);

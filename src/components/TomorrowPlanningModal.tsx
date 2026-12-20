@@ -69,10 +69,13 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   onSuccess,
   targetDate,
 }) => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskOccurrences, setTaskOccurrences] = useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
+  const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
+  const addTaskDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const addTaskDirtyRef = useRef(false);
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [isSavingTask, setIsSavingTask] = useState(false);
@@ -112,6 +115,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         setTasks(dbData.tasks ?? []);
         setTaskOccurrences(dbData.taskOccurrences ?? []);
         setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+        setStartOfWeek(dbData.settings?.schedule?.startOfWeek === 0 ? 0 : 1);
       }
     } catch (error) {
       if (requestId !== fetchRequestIdRef.current) {
@@ -125,8 +129,19 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   useEffect(() => {
     if (visible) {
       void fetchTasks();
+    } else {
+      fetchRequestIdRef.current += 1;
+      addTaskDiscardConfirmRef.current?.destroy();
+      addTaskDiscardConfirmRef.current = null;
+      addTaskDirtyRef.current = false;
     }
   }, [visible]);
+
+  useEffect(() => () => {
+    fetchRequestIdRef.current += 1;
+    addTaskDiscardConfirmRef.current?.destroy();
+    addTaskDiscardConfirmRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (isAddTaskModalVisible) {
@@ -191,7 +206,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   }, [isAddTaskModalVisible]);
 
   const { poolTasks, editableTomorrowTasks, readonlyTomorrowTasks, tomorrowCount } = useMemo(() => {
-    const unifiedTomorrow = getTomorrowPlanTasks({ tasks, taskOccurrences }, planAnchorDate);
+    const unifiedTomorrow = getTomorrowPlanTasks({ tasks, taskOccurrences }, planAnchorDate, { startOfWeek });
     const editableList: Task[] = [];
     const readonlyList: Task[] = [];
 
@@ -750,8 +765,35 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             open={isAddTaskModalVisible}
             subtitle={tomorrow}
             closeDisabled={isSavingTask}
+            onBeforeClose={() => {
+                if (isSavingTaskRef.current) return false;
+                if (!addTaskDirtyRef.current && !addTaskForm.isFieldsTouched()) {
+                    return true;
+                }
+                if (!addTaskDiscardConfirmRef.current) {
+                    addTaskDiscardConfirmRef.current = modal.confirm({
+                        title: '尚未保存新任务，是否直接关闭？',
+                        content: '关闭后将丢失已填写的新任务内容。',
+                        okText: '直接关闭',
+                        cancelText: '继续编辑',
+                        okType: 'danger',
+                        onOk: () => {
+                            addTaskDiscardConfirmRef.current = null;
+                            addTaskDirtyRef.current = false;
+                            isAddTaskOpenRef.current = false;
+                            setIsAddTaskModalVisible(false);
+                            addTaskForm.resetFields();
+                        },
+                        onCancel: () => {
+                            addTaskDiscardConfirmRef.current = null;
+                        },
+                    });
+                }
+                return false;
+            }}
             onClose={() => {
                 if (isSavingTaskRef.current) return;
+                addTaskDirtyRef.current = false;
                 isAddTaskOpenRef.current = false;
                 setIsAddTaskModalVisible(false);
                 addTaskForm.resetFields();
@@ -770,8 +812,32 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                     mode="secondary"
                     disabled={isSavingTask}
                     onClick={() => {
-                        setIsAddTaskModalVisible(false);
-                        addTaskForm.resetFields();
+                        if (isSavingTaskRef.current) return;
+                        if (!addTaskDirtyRef.current && !addTaskForm.isFieldsTouched()) {
+                            isAddTaskOpenRef.current = false;
+                            setIsAddTaskModalVisible(false);
+                            addTaskForm.resetFields();
+                            return;
+                        }
+                        if (!addTaskDiscardConfirmRef.current) {
+                            addTaskDiscardConfirmRef.current = modal.confirm({
+                                title: '尚未保存新任务，是否直接关闭？',
+                                content: '关闭后将丢失已填写的新任务内容。',
+                                okText: '直接关闭',
+                                cancelText: '继续编辑',
+                                okType: 'danger',
+                                onOk: () => {
+                                    addTaskDiscardConfirmRef.current = null;
+                                    addTaskDirtyRef.current = false;
+                                    isAddTaskOpenRef.current = false;
+                                    setIsAddTaskModalVisible(false);
+                                    addTaskForm.resetFields();
+                                },
+                                onCancel: () => {
+                                    addTaskDiscardConfirmRef.current = null;
+                                },
+                            });
+                        }
                     }}
                 >
                     取消
@@ -788,7 +854,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 </DSButton>,
             ]}
         >
-            <Form form={addTaskForm} layout="vertical" className="paper-form-stack tomorrow-add-task-paper-form" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
+            <Form form={addTaskForm} layout="vertical" className="paper-form-stack tomorrow-add-task-paper-form" onValuesChange={() => { addTaskDirtyRef.current = true; }} initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
                 <section className="paper-section-card">
                 <div className="paper-form-row">
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>

@@ -15,12 +15,13 @@ type TaskManagerKanbanViewProps = {
   tasks: Task[];
   groupBy: 'status' | 'scene';
   logicalDate?: string;
+  dayStartHour?: number;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onDragEnd: (result: DropResult) => void;
-  onTaskUpdate?: (task: Task) => void;
-  onDelete?: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
   onAddTask: () => void;
 };
 
@@ -28,13 +29,14 @@ type TaskManagerKanbanColumnProps = {
   column: { id: string; title: React.ReactNode; color: string };
   groupBy: 'status' | 'scene';
   logicalDate?: string;
+  dayStartHour?: number;
   tasks: Task[];
   selectedTaskId?: string | null;
   showInlineEmpty: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
-  onTaskUpdate?: (task: Task) => void;
-  onDelete?: (task: Task) => void;
+  onTaskUpdate?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
 };
 
 const getDragCloneContainer = () => document.body;
@@ -43,6 +45,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
   groupBy,
   logicalDate,
+  dayStartHour = 0,
   tasks,
   selectedTaskId = null,
   showInlineEmpty,
@@ -68,6 +71,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
             variant="kanban"
             accentColor={column.color}
             logicalDate={logicalDate}
+            dayStartHour={dayStartHour}
             draggableProps={dragProvided.draggableProps}
             dragHandleProps={dragProvided.dragHandleProps}
             isDragging={snapshot.isDragging}
@@ -117,6 +121,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
                       variant="kanban"
                       accentColor={column.color}
                       logicalDate={logicalDate}
+                      dayStartHour={dayStartHour}
                       draggableProps={dragProvided.draggableProps}
                       dragHandleProps={dragProvided.dragHandleProps}
                       isDragging={dragSnapshot.isDragging}
@@ -146,9 +151,9 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   );
 };
 
-const resolveKanbanStatusColumn = (task: Task, logicalDate: string): TaskStatus => {
+const resolveKanbanStatusColumn = (task: Task, logicalDate: string, dayStartHour = 0): TaskStatus => {
   if (isProjectTask(task)) {
-    const projectStatus = getProjectStatus(task, logicalDate);
+    const projectStatus = getProjectStatus(task, logicalDate, dayStartHour);
     if (projectStatus === 'completed') return 'completed';
     if (projectStatus === 'paused') return 'blocked';
     return 'todo';
@@ -160,6 +165,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   tasks,
   groupBy,
   logicalDate,
+  dayStartHour = 0,
   selectedTaskId = null,
   onEdit,
   onView,
@@ -213,12 +219,12 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
 
     tasks.forEach((task) => {
       const key = groupBy === 'status'
-        ? resolveKanbanStatusColumn(task, effectiveDate)
+        ? resolveKanbanStatusColumn(task, effectiveDate, dayStartHour)
         : (task.scene && map[task.scene] ? task.scene : 'other');
       (map[key] ?? map.todo ?? []).push(task);
     });
     return map;
-  }, [columns, effectiveDate, groupBy, tasks]);
+  }, [columns, dayStartHour, effectiveDate, groupBy, tasks]);
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
@@ -234,6 +240,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
               column={col}
               groupBy={groupBy}
               logicalDate={effectiveDate}
+              dayStartHour={dayStartHour}
               tasks={tasksByGroup[col.id] ?? []}
               selectedTaskId={selectedTaskId}
               showInlineEmpty={tasks.length > 0}

@@ -73,6 +73,7 @@ export function useTaskManagerData({
 
     window.addEventListener('focus', handleFocus);
     return () => {
+      fetchSeqRef.current += 1;
       window.removeEventListener('focus', handleFocus);
     };
   }, [fetchTasks]);

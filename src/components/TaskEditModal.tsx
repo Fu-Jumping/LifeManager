@@ -84,12 +84,14 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   initialEndTime,
   dayStartHour,
 }) => {
-  const { message: appMessage } = App.useApp();
+  const { message: appMessage, modal } = App.useApp();
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
   const submittingRef = useRef(false);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const formDirtyRef = useRef(false);
   const [description, setDescription] = useState('');
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
@@ -144,6 +146,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   useEffect(() => {
     if (!visible) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      formDirtyRef.current = false;
       hasUserChangedColorRef.current = false;
       hasUserChangedDateRef.current = false;
       initializedKeyRef.current = null;
@@ -155,6 +160,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       return;
     }
     initializedKeyRef.current = initKey;
+    formDirtyRef.current = false;
     hasUserChangedColorRef.current = false;
     hasUserChangedDateRef.current = false;
     if (task) {
@@ -292,7 +298,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           dayStartHour !== undefined
             ? normalizeDayStartHour(dayStartHour)
             : normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour ?? resolvedDayStartHour);
-        const currentTask = dbData.tasks.find((item) => item.id === task.id) ?? task;
+        const currentTask = dbData.tasks.find((item) => item.id === task.id && !item.deletedAt);
+        if (!currentTask) {
+          notifyMessage('error', '该任务已被删除');
+          onCancel();
+          return;
+        }
         const nextTask = finalizeTaskForSave(
           {
             ...currentTask,
@@ -320,6 +331,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         await saveTask(newTask);
       }
       notifyMessage('success', task ? '任务更新成功' : '任务创建成功');
+      formDirtyRef.current = false;
       onSuccess();
     } catch (error: any) {
       if (!error?.errorFields) {
@@ -365,6 +377,42 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     { color: '#fa8c16', name: '落日橙' },
   ];
 
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (submittingRef.current) return false;
+    if (!formDirtyRef.current && !form.isFieldsTouched()) {
+      return true;
+    }
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的任务内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          formDirtyRef.current = false;
+          onCancel();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestCancel = () => {
+    if (confirmBeforeClose()) {
+      onCancel();
+    }
+  };
+
   return (
     <>
       {!visible ? <Form form={form} component={false} /> : null}
@@ -372,6 +420,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         title={task ? '编辑任务' : '新建任务'}
         open={visible}
         closeDisabled={isSaving}
+        onBeforeClose={confirmBeforeClose}
         onClose={onCancel}
         kind="form"
         size="wide"
@@ -395,7 +444,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </DSButton>
             </Popconfirm>
           ),
-          <DSButton key="cancel" intent="solid" mode="secondary" disabled={isSaving} onClick={onCancel}>
+          <DSButton key="cancel" intent="solid" mode="secondary" disabled={isSaving} onClick={handleRequestCancel}>
             取消
           </DSButton>,
           <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} disabled={isSaving} onClick={handleOk} aria-label="保存任务" data-testid="task-edit-submit">
@@ -408,6 +457,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           layout="vertical"
           className="task-edit-paper-form"
           onValuesChange={(changedValues) => {
+            formDirtyRef.current = true;
             if ('color' in changedValues) {
               hasUserChangedColorRef.current = true;
             }

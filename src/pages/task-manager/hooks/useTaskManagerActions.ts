@@ -1,5 +1,4 @@
 import { useCallback, useRef } from 'react';
-import dayjs from 'dayjs';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import { patchTask, saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
@@ -9,12 +8,14 @@ import {
   syncProjectTask,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
+import { formatLogicalDate, normalizeDayStartHour } from '../../../utils/logicalDate';
+import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 
 export const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
 
-export const hasProjectReachedTarget = (task: Task, date: string): boolean => {
+export const hasProjectReachedTarget = (task: Task, date: string, dayStartHour = 0): boolean => {
   if (!isProjectTask(task)) return false;
-  const metrics = resolveTaskProgressMetrics(task, date);
+  const metrics = resolveTaskProgressMetrics(task, date, dayStartHour);
   return Boolean(metrics && metrics.totalBase > 0 && metrics.currentBase >= metrics.totalBase);
 };
 
@@ -23,8 +24,10 @@ type UseTaskManagerActionsOptions = {
   setTasks: (tasks: Task[]) => void;
   kanbanGroupBy?: 'status' | 'scene';
   logicalDate?: string;
+  dayStartHour?: number;
   onDeleteSuccess?: (task: Task) => void;
   onWarning?: (messageText: string) => void;
+  onError?: (messageText: string) => void;
   onRefreshData?: () => void | Promise<void>;
 };
 
@@ -33,19 +36,22 @@ export function useTaskManagerActions({
   setTasks,
   kanbanGroupBy = 'status',
   logicalDate,
+  dayStartHour = 0,
   onDeleteSuccess,
   onWarning,
+  onError,
   onRefreshData,
 }: UseTaskManagerActionsOptions) {
   const updatingTaskIdsRef = useRef<Set<string>>(new Set());
-  const resolveToday = () => logicalDate || dayjs().format('YYYY-MM-DD');
+  const normalizedDayStartHour = normalizeDayStartHour(dayStartHour);
+  const resolveToday = () => logicalDate || formatLogicalDate(undefined, normalizedDayStartHour);
 
-  const handleTaskUpdate = useCallback(async (task: Task) => {
+  const handleTaskUpdate = useCallback(async (task: Task): Promise<boolean> => {
     if (task.dateMode === 'recurring') {
-      return;
+      return false;
     }
     if (updatingTaskIdsRef.current.has(task.id)) {
-      return;
+      return false;
     }
     updatingTaskIdsRef.current.add(task.id);
 
@@ -56,9 +62,9 @@ export function useTaskManagerActions({
 
       if (originalTask && isProjectTask(originalTask)) {
         if (task.status !== originalTask.status) {
-          if (task.status !== 'completed' && hasProjectReachedTarget(originalTask, today)) {
+          if (task.status !== 'completed' && hasProjectReachedTarget(originalTask, today, normalizedDayStartHour)) {
             onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
-            return;
+            return false;
           }
           nextTask = applyManualProjectStatus(
             { ...originalTask, ...task },
@@ -66,7 +72,7 @@ export function useTaskManagerActions({
             today,
           );
         } else {
-          nextTask = syncProjectTask(task, today).task;
+          nextTask = syncProjectTask(task, today, normalizedDayStartHour).task;
         }
       } else if (
         originalTask
@@ -86,7 +92,7 @@ export function useTaskManagerActions({
         if (patchResult.tasks) {
           setTasks(patchResult.tasks);
         }
-        return;
+        return true;
       }
 
       const result = await saveTask(nextTask);
@@ -95,24 +101,36 @@ export function useTaskManagerActions({
       } else {
         await onRefreshData?.();
       }
+      return true;
+    } catch (error) {
+      console.error('Failed to update task:', error);
+      onError?.(toAppUserFriendlyError(error, '更新任务失败，请重试'));
+      return false;
     } finally {
       updatingTaskIdsRef.current.delete(task.id);
     }
-  }, [logicalDate, onRefreshData, onWarning, setTasks, tasks]);
+  }, [logicalDate, normalizedDayStartHour, onError, onRefreshData, onWarning, setTasks, tasks]);
 
-  const handleDelete = useCallback(async (task: Task) => {
-    const result = await softDeleteTask(task.id);
-    if (!result.changed) {
-      return;
+  const handleDelete = useCallback(async (task: Task): Promise<boolean> => {
+    try {
+      const result = await softDeleteTask(task.id);
+      if (!result.changed) {
+        return false;
+      }
+      if (result.tasks && !task.occurrenceMeta) {
+        setTasks(result.tasks);
+      }
+      if (task.occurrenceMeta) {
+        await onRefreshData?.();
+      }
+      onDeleteSuccess?.(task);
+      return true;
+    } catch (error) {
+      console.error('Failed to delete task:', error);
+      onError?.(toAppUserFriendlyError(error, '删除任务失败，请重试'));
+      return false;
     }
-    if (result.tasks && !task.occurrenceMeta) {
-      setTasks(result.tasks);
-    }
-    if (task.occurrenceMeta) {
-      await onRefreshData?.();
-    }
-    onDeleteSuccess?.(task);
-  }, [onDeleteSuccess, onRefreshData, setTasks]);
+  }, [onDeleteSuccess, onError, onRefreshData, setTasks]);
 
   const onDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -154,7 +172,7 @@ export function useTaskManagerActions({
           if (newStatus === 'completed') {
             return applyManualProjectStatus(latest, 'completed', today);
           }
-          if (hasProjectReachedTarget(latest, today)) {
+          if (hasProjectReachedTarget(latest, today, normalizedDayStartHour)) {
             blocked = true;
             return null;
           }
@@ -162,6 +180,7 @@ export function useTaskManagerActions({
           return syncProjectTask(
             applyManualProjectStatus(latest, nextProjectStatus, today),
             today,
+            normalizedDayStartHour,
           ).task;
         });
         if (blocked) {
@@ -184,10 +203,13 @@ export function useTaskManagerActions({
       if (patchResult.tasks) {
         setTasks(patchResult.tasks);
       }
+    } catch (error) {
+      console.error('Failed to move task:', error);
+      onError?.(toAppUserFriendlyError(error, '移动任务失败，请重试'));
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [kanbanGroupBy, logicalDate, onRefreshData, onWarning, setTasks, tasks]);
+  }, [kanbanGroupBy, logicalDate, normalizedDayStartHour, onError, onRefreshData, onWarning, setTasks, tasks]);
 
   const onQuadrantDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -214,10 +236,13 @@ export function useTaskManagerActions({
       if (patchResult.tasks) {
         setTasks(patchResult.tasks);
       }
+    } catch (error) {
+      console.error('Failed to update task quadrant:', error);
+      onError?.(toAppUserFriendlyError(error, '更新四象限失败，请重试'));
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [onRefreshData, setTasks, tasks]);
+  }, [onError, onRefreshData, setTasks, tasks]);
 
   return {
     handleTaskUpdate,

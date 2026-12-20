@@ -115,10 +115,15 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
     if (visible) {
       void fetchDeletedTasks({ purgeExpired: true });
     } else {
+      fetchSeqRef.current += 1;
       setPreviewTask(null);
       setOpenConfirmKey(null);
     }
   }, [fetchDeletedTasks, visible]);
+
+  useEffect(() => () => {
+    fetchSeqRef.current += 1;
+  }, []);
 
   useEffect(() => {
     if (!previewTask) return;

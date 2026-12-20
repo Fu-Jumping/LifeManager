@@ -33,6 +33,23 @@ import type {
 
 import { PaperModal } from '../components/paper';
 import PageLoadingState from '../components/PageLoadingState';
+import { safeLocalStorageSetItem } from '../utils/storage';
+import {
+  clearRendererDirty,
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+  markRendererDirty,
+  subscribeExternalAgentLeaseState,
+} from '../services/externalAgentLeaseState';
+
+const isExternalWriteLeaseError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; message?: unknown };
+  if (record.code === 'EXTERNAL_WRITE_LEASE_ACTIVE' || record.code === 'EXTERNAL_AGENT_WRITE_LOCKED') {
+    return true;
+  }
+  return typeof record.message === 'string' && record.message.includes('只读观战模式');
+};
 
 dayjs.locale('zh-cn');
 
@@ -143,13 +160,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 }) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
-  const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const initialRestoreDate = restoreState?.activeDate;
+  const [templateInitialContent, setTemplateInitialContent] = useState('');
+  const templateDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const [, setExternalLeaseBlocked] = useState(() => isExternalAgentWriteBlocked());
   
   type ViewMode = 'today' | 'yesterday' | 'past';
   const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate, dayStartHour));
@@ -196,14 +215,25 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [showExportContent, setShowExportContent] = useState(false);
 
   useEffect(() => () => {
+    fetchRequestIdRef.current += 1;
     clearConfirmRef.current?.destroy();
     clearConfirmRef.current = null;
+    templateDiscardConfirmRef.current?.destroy();
+    templateDiscardConfirmRef.current = null;
+    clearRendererDirty('daily-summary-journal');
+  }, []);
+
+  useEffect(() => {
+    return subscribeExternalAgentLeaseState(() => {
+      setExternalLeaseBlocked(isExternalAgentWriteBlocked());
+    });
   }, []);
 
   const logicalToday = useMemo(
     () => formatLogicalDate(clockTick, dayStartHour),
     [clockTick, dayStartHour],
   );
+  const quote = useDailyQuote(logicalToday);
   const logicalYesterday = useMemo(
     () => resolveLogicalDate(clockTick, dayStartHour).subtract(1, 'day').format('YYYY-MM-DD'),
     [clockTick, dayStartHour],
@@ -291,19 +321,56 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
   const handleOpenTemplateModal = () => {
-    setTemplateContent(localStorage.getItem('dailyJournalTemplate') || '');
+    const saved = localStorage.getItem('dailyJournalTemplate') || '';
+    setTemplateInitialContent(saved);
+    setTemplateContent(saved);
     setIsTemplateModalVisible(true);
   };
 
-  const handleCloseTemplateModal = () => {
+  const closeTemplateModalNow = () => {
     setIsTemplateModalVisible(false);
-    setTemplateContent(localStorage.getItem('dailyJournalTemplate') || '');
+    const saved = localStorage.getItem('dailyJournalTemplate') || '';
+    setTemplateInitialContent(saved);
+    setTemplateContent(saved);
+  };
+
+  const confirmCloseTemplateModal = (): boolean => {
+    if (templateContent === templateInitialContent) {
+      return true;
+    }
+    if (!templateDiscardConfirmRef.current) {
+      templateDiscardConfirmRef.current = modal.confirm({
+        title: '尚未保存模板修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的模板内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          templateDiscardConfirmRef.current = null;
+          closeTemplateModalNow();
+        },
+        onCancel: () => {
+          templateDiscardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleCloseTemplateModal = () => {
+    if (confirmCloseTemplateModal()) {
+      closeTemplateModalNow();
+    }
   };
 
   const handleSaveTemplate = () => {
       if (!isTemplateModalVisibleRef.current) return;
+      if (!safeLocalStorageSetItem('dailyJournalTemplate', templateContent)) {
+        message.error('模板保存失败，本地存储空间可能已满');
+        return;
+      }
       isTemplateModalVisibleRef.current = false;
-      localStorage.setItem('dailyJournalTemplate', templateContent);
+      setTemplateInitialContent(templateContent);
       setIsTemplateModalVisible(false);
       message.success('模板已保存');
   };
@@ -375,6 +442,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
+          if (pendingJournalSaveRef.current.size === 0 && inFlightJournalSavesRef.current.size === 0) {
+            clearRendererDirty('daily-summary-journal');
+          }
         }
       });
 
@@ -423,12 +493,22 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           firstFailure = item.reason;
         }
         const failedJournal = journalsToFlush[index];
-        if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
+        if (isExternalWriteLeaseError(item.reason) || isExternalAgentWriteBlocked()) {
+          pendingJournalSaveRef.current.delete(failedJournal.date);
+          clearRendererDirty('daily-summary-journal');
+        } else if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
           pendingJournalSaveRef.current.set(failedJournal.date, { journal: failedJournal });
         }
       }
     });
     if (firstFailure !== null) {
+      if (isExternalWriteLeaseError(firstFailure) || isExternalAgentWriteBlocked()) {
+        message.warning({
+          key: 'external-agent-write-blocked',
+          content: getExternalAgentWriteBlockedMessage(),
+        });
+        return;
+      }
       console.error('Failed to flush journal save:', firstFailure);
       message.error('保存失败，请重试');
       throw firstFailure;
@@ -508,6 +588,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (!defaultViewModeInitializedRef.current) {
         defaultViewModeInitializedRef.current = true;
         setViewMode('today');
+        if (!initialRestoreDate) {
+          setPastDate(resolveLogicalDate(undefined, resolvedDayStartHour).subtract(2, 'day').format('YYYY-MM-DD'));
+        }
       } else if (appliedRestoreDateRef.current && !restoreViewAlignedRef.current) {
         restoreViewAlignedRef.current = true;
         setViewMode(resolveDailySummaryViewMode(appliedRestoreDateRef.current, resolvedDayStartHour));
@@ -674,6 +757,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       };
     }
 
+    if (isExternalAgentWriteBlocked()) {
+      return;
+    }
+
     void persistJournalEntry(newJournal).catch((error) => {
       console.error('Failed to initialize today journal', error);
     });
@@ -683,7 +770,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   useEffect(() => {
       if (viewingTask && data) {
           const updated = data.tasks.find(t => t.id === viewingTask.id);
-          if (updated && updated !== viewingTask) {
+          if (!updated || updated.deletedAt) {
+              setViewingTask(null);
+          } else if (updated !== viewingTask) {
               setViewingTask(updated);
           }
       }
@@ -694,6 +783,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
       if (pendingEntries.length === 0) return;
       pendingJournalSaveRef.current.clear();
+      if (isExternalAgentWriteBlocked()) {
+        pendingEntries.forEach((entry) => {
+          if (entry.timer) clearTimeout(entry.timer);
+        });
+        clearRendererDirty('daily-summary-journal');
+        return;
+      }
       pendingEntries.forEach((entry) => {
         if (entry.timer) {
           clearTimeout(entry.timer);
@@ -722,6 +818,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (existing?.timer) {
       clearTimeout(existing.timer);
     }
+    markRendererDirty('daily-summary-journal', '今日记录');
     const entry: PendingJournalSaveEntry = { journal };
     entry.timer = setTimeout(async () => {
       try {
@@ -730,6 +827,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         pendingJournalSaveRef.current.delete(journal.date);
         await persistJournalEntry(entry.journal);
       } catch (error) {
+        if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
+          pendingJournalSaveRef.current.delete(journal.date);
+          clearRendererDirty('daily-summary-journal');
+          message.warning({
+            key: 'external-agent-write-blocked',
+            content: getExternalAgentWriteBlockedMessage(),
+          });
+          return;
+        }
         if (!pendingJournalSaveRef.current.has(journal.date)) {
           pendingJournalSaveRef.current.set(journal.date, { journal: entry.journal });
         }
@@ -741,6 +847,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog'>>) => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
     const currentData = dataRef.current;
     if (!currentData) return;
     const currentJournal = currentData.journals[currentDate] || {
@@ -1042,6 +1155,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               open={!!viewingTask}
               task={viewingTask}
               todayDate={currentDate}
+              dayStartHour={dayStartHour}
               onClose={() => setViewingTask(null)}
               onEdit={(t) => {
                 setViewingTask(null);
@@ -1091,7 +1205,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         title="今日记录模板设置"
         open={isTemplateModalVisible}
         subtitle="新的一天开始时自动填充"
-        onClose={handleCloseTemplateModal}
+        onBeforeClose={confirmCloseTemplateModal}
+        onClose={closeTemplateModalNow}
         kind="form"
         size="wide"
         width={800}

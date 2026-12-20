@@ -21,6 +21,7 @@ type TaskManagerDraggableTaskCardProps = {
   variant: TaskManagerDraggableTaskCardVariant;
   accentColor?: string;
   logicalDate?: string;
+  dayStartHour?: number;
   draggableProps?: DraggableProvidedDraggableProps;
   dragHandleProps?: DraggableProvidedDragHandleProps | null;
   isDragging?: boolean;
@@ -29,8 +30,8 @@ type TaskManagerDraggableTaskCardProps = {
   compact?: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
-  onTaskUpdate?: (task: Task) => MaybePromise<void>;
-  onDelete?: (task: Task) => MaybePromise<void>;
+  onTaskUpdate?: (task: Task) => MaybePromise<boolean | void>;
+  onDelete?: (task: Task) => MaybePromise<boolean | void>;
 };
 
 const stopActionEvent = (event: React.MouseEvent<HTMLElement>) => {
@@ -46,6 +47,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   variant,
   accentColor,
   logicalDate,
+  dayStartHour = 0,
   draggableProps,
   dragHandleProps,
   isDragging = false,
@@ -62,9 +64,9 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   const statusMeta = project
     ? null
     : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);
-  const projectStatus = project ? getProjectStatus(task, effectiveDate) : null;
+  const projectStatus = project ? getProjectStatus(task, effectiveDate, dayStartHour) : null;
   const isCompleted = project ? projectStatus === 'completed' : task.status === 'completed';
-  const metrics = project ? resolveTaskProgressMetrics(task, effectiveDate) : null;
+  const metrics = project ? resolveTaskProgressMetrics(task, effectiveDate, dayStartHour) : null;
   const color = task.color || accentColor || 'var(--lm-paper-accent)';
   const cardStyle: DraggableTaskCardStyle = {
     ...(draggableProps?.style as React.CSSProperties | undefined),

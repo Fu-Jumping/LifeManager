@@ -343,4 +343,33 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
 
     expect(await screen.findByText('导出时间：未知时间')).toBeInTheDocument();
   });
+
+  it('E-02: dirty guard uses isFieldsTouched() (any field) and protects edits from DB updates and accidental close', async () => {
+    const onClose = vi.fn();
+    const dbData = await getDBMock();
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    fireEvent.change(usernameInput, { target: { value: 'EditedOnlyOneField' } });
+
+    act(() => {
+      dispatchDBUpdated('settings', {
+        ...dbData.settings,
+        general: { ...dbData.settings.general, username: 'BackgroundOverwrite' },
+      });
+    });
+
+    expect(usernameInput).toHaveValue('EditedOnlyOneField');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(usernameInput).toHaveValue('EditedOnlyOneField');
+  });
 });

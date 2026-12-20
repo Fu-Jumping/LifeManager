@@ -21,7 +21,7 @@ import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../servi
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { parseMarkdown, type Block } from '../utils/markdownUtils';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
-import { resolveLocalMediaDisplayUrl } from '../utils/urlUtils';
+import { isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../utils/urlUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
 import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater, DailySummarySections } from '../types';
 import type { ThemeMode } from '../context/ThemeContext';
@@ -277,7 +277,7 @@ const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => 
         continue;
       }
       const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
-      if (!resolvedSrc || /^javascript:/i.test(resolvedSrc)) {
+      if (!resolvedSrc || !isSafeImageSrc(resolvedSrc)) {
         continue;
       }
       elements.push(
@@ -676,7 +676,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderProjectProgress = () => {
     const resolvedProjects = progressTasks
-      .map((task) => ({ task, metrics: resolveTaskProgressMetrics(task, date) }))
+      .map((task) => ({ task, metrics: resolveTaskProgressMetrics(task, date, dayStartHour) }))
       .filter((item): item is { task: Task; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } => (
         item.metrics !== null
       ));
@@ -687,9 +687,9 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           <div className="daily-summary-export-projects">
             {resolvedProjects.map(({ task, metrics }) => {
               const percent = Math.max(0, Math.min(100, metrics.percent));
-              const projectStatus = getProjectStatus(task, date);
+              const projectStatus = getProjectStatus(task, date, dayStartHour);
               const isCompleted = projectStatus === 'completed' || percent >= 100;
-              const dateSummary = getProjectDateSummary(task, date);
+              const dateSummary = getProjectDateSummary(task, date, dayStartHour);
               return (
                 <div className="daily-summary-export-project" key={task.id}>
                   <div className="daily-summary-export-project__top">

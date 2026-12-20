@@ -60,6 +60,7 @@ export interface WeeklySummaryExportProps {
   progressTasks?: (Task & { trend?: number[] })[];
   theme?: ThemeMode;
   username?: string;
+  dayStartHour?: number;
 }
 
 // 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
@@ -79,6 +80,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   progressTasks,
   theme = 'emerald',
   username = '用户',
+  dayStartHour = 0,
 }) => {
   const { isDarkMode } = useTheme();
   const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
@@ -456,12 +458,12 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
             {progressTasks.map(task => {
-                const metrics = resolveTaskProgressMetrics(task, endDate);
+                const metrics = resolveTaskProgressMetrics(task, endDate, dayStartHour);
                 if (!metrics) return null;
                 const percent = metrics.percent;
-                const projectStatus = getProjectStatus(task, endDate);
+                const projectStatus = getProjectStatus(task, endDate, dayStartHour);
                 const isCompleted = projectStatus === 'completed' || percent >= 100;
-                const dateSummary = getProjectDateSummary(task, endDate);
+                const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
 
                 // Prepare sparkline data if available
                 const trendData = task.trend ? task.trend.map((val, idx) => ({ idx, val })) : [];

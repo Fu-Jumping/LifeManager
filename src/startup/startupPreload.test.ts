@@ -55,6 +55,7 @@ describe('startupPreload', () => {
     expect(posted[0]?.options).toEqual({
       priority: 'user-blocking',
       delay: 120,
+      signal: expect.any(AbortSignal),
     });
 
     posted[0]?.callback();
@@ -118,9 +119,12 @@ describe('startupPreload', () => {
     const posted: PostedTask[] = [];
     installImmediateScheduler(posted);
 
-    preloadImage('/assets/garden-ground.png', { priority: 'high', delayMs: 0 });
+    const cleanup = preloadImage('/assets/garden-ground.png', { priority: 'high', delayMs: 0 });
 
-    expect(posted[0]?.options).toEqual({ priority: 'user-blocking' });
+    expect(posted[0]?.options).toEqual({
+      priority: 'user-blocking',
+      signal: expect.any(AbortSignal),
+    });
     posted[0]?.callback();
     await Promise.resolve();
     await Promise.resolve();
@@ -128,5 +132,7 @@ describe('startupPreload', () => {
     const link = document.head.querySelector<HTMLLinkElement>('link[rel="preload"]');
     expect(link?.getAttribute('as')).toBe('image');
     expect(link?.href).toContain('/assets/garden-ground.png');
+    cleanup();
+    expect(document.head.querySelector('link[rel="preload"]')).toBeNull();
   });
 });

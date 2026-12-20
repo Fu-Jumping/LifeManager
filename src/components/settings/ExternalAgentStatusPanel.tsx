@@ -266,6 +266,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       } else {
         await copyTextSafely(previewContent);
       }
+      if (!mountedRef.current) return;
       setCopied(true);
       setCopyWarning(
         currentPolicy?.enabled === false
@@ -278,6 +279,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
         copyTimerRef.current = null;
       }, 1800);
     } catch (error) {
+      if (!mountedRef.current) return;
       setCopied(false);
       setCopyWarning(null);
       setCopyError(toAppUserFriendlyError(error, '自动复制失败，请手动复制上方配置'));

@@ -272,6 +272,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (!open) {
       setFeedback(null);
       setGeneratedSnippet(null);
+      let cleared = false;
+      for (const key of Array.from(busyActionsRef.current)) {
+        if (key.startsWith('config:')) {
+          busyActionsRef.current.delete(key);
+          cleared = true;
+        }
+      }
+      if (cleared && mountedRef.current) {
+        setBusyActions(new Set(busyActionsRef.current));
+      }
       return;
     }
     const api = window.electronAPI;
@@ -426,44 +436,45 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (!api?.externalAgentGenerateClientConfig) return;
     const seq = ++generateSeqRef.current;
     setBusyFlag(configKey, true);
-    let snippet: GeneratedClientConfigSnippet;
     try {
-      snippet = await api.externalAgentGenerateClientConfig({
-        clientId,
-        transport: 'stdio',
-        scopePreset: scope,
-        group: 'all',
-      });
-      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
-      setGeneratedSnippet(snippet);
-    } catch (error) {
-      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
-      setFeedback({
-        type: 'error',
-        text: toAppUserFriendlyError(error, '生成配置失败'),
-      });
-      setBusyFlag(configKey, false);
-      return;
-    }
+      let snippet: GeneratedClientConfigSnippet;
+      try {
+        snippet = await api.externalAgentGenerateClientConfig({
+          clientId,
+          transport: 'stdio',
+          scopePreset: scope,
+          group: 'all',
+        });
+        if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
+        setGeneratedSnippet(snippet);
+      } catch (error) {
+        if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
+        setFeedback({
+          type: 'error',
+          text: toAppUserFriendlyError(error, '生成配置失败'),
+        });
+        return;
+      }
 
-    const isClientDisabled = status?.clientPolicies?.[clientId]?.enabled === false;
-    const disabledHint = isClientDisabled
-      ? '（提示：该客户端当前已停用，请先打开右侧开关再接入）'
-      : '';
+      const isClientDisabled = status?.clientPolicies?.[clientId]?.enabled === false;
+      const disabledHint = isClientDisabled
+        ? '（提示：该客户端当前已停用，请先打开右侧开关再接入）'
+        : '';
 
-    try {
-      await copyTextSafely(snippet.content);
-      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
-      setFeedback({
-        type: 'info',
-        text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
-      });
-    } catch {
-      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
-      setFeedback({
-        type: 'error',
-        text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
-      });
+      try {
+        await copyTextSafely(snippet.content);
+        if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
+        setFeedback({
+          type: 'info',
+          text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
+        });
+      } catch {
+        if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
+        setFeedback({
+          type: 'error',
+          text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
+        });
+      }
     } finally {
       setBusyFlag(configKey, false);
     }

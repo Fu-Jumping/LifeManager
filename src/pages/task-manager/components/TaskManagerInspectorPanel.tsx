@@ -30,10 +30,11 @@ import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/const
 type TaskManagerInspectorPanelProps = {
   task: Task | null;
   logicalDate: string;
+  dayStartHour?: number;
   onClose: () => void;
   onEdit: (task: Task) => void;
-  onTaskUpdate: (task: Task) => void | Promise<void>;
-  onDelete: (task: Task) => void | Promise<void>;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete: (task: Task) => boolean | void | Promise<boolean | void>;
   onTaskRefresh: () => void | Promise<void>;
 };
 
@@ -66,6 +67,7 @@ const formatRecurringSummary = (task: Task): string => {
 const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   task,
   logicalDate,
+  dayStartHour = 0,
   onClose,
   onEdit,
   onTaskUpdate,
@@ -125,12 +127,12 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const isRecurringTemplate = Boolean(task && task.dateMode === 'recurring' && !task.occurrenceMeta);
   const isRecurringOccurrence = Boolean(task && task.occurrenceMeta?.source === 'resolved-recurring-occurrence');
   const projectStatus = useMemo(
-    () => (task && projectTask ? getProjectStatus(task, logicalDate) : null),
-    [logicalDate, projectTask, task],
+    () => (task && projectTask ? getProjectStatus(task, logicalDate, dayStartHour) : null),
+    [dayStartHour, logicalDate, projectTask, task],
   );
   const progressMetrics = useMemo(
-    () => (task && projectTask ? resolveTaskProgressMetrics(task, logicalDate) : null),
-    [logicalDate, projectTask, task],
+    () => (task && projectTask ? resolveTaskProgressMetrics(task, logicalDate, dayStartHour) : null),
+    [dayStartHour, logicalDate, projectTask, task],
   );
 
   if (!task) {
@@ -189,23 +191,56 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const runTaskUpdate = (nextTaskOrUpdater: Task | ((baseTask: Task) => Task)): Promise<void> | void => {
-    const currentBase = mergePendingDrafts(latestTaskRef.current ?? task);
+    const previousTask = latestTaskRef.current ?? task;
+    const currentBase = mergePendingDrafts(previousTask);
     const resolvedNextTask = typeof nextTaskOrUpdater === 'function'
       ? nextTaskOrUpdater(currentBase)
       : nextTaskOrUpdater;
     latestTaskRef.current = resolvedNextTask;
 
+    const rollbackIfStillCurrent = () => {
+      if (latestTaskRef.current === resolvedNextTask && previousTask) {
+        latestTaskRef.current = previousTask;
+        if (prevTaskIdRef.current === previousTask.id) {
+          setTitleDraft(previousTask.title);
+          setDescDraft(previousTask.description ?? '');
+          setEstDraft(String(previousTask.estimatedTime ?? 60));
+        }
+      }
+    };
+
     const execute = (): Promise<void> | void => {
-      const maybeUpdate = onTaskUpdate(resolvedNextTask);
-      const isThenable = Boolean(maybeUpdate && typeof (maybeUpdate as Promise<void>).then === 'function');
-      if (!isThenable && !resolvedNextTask.occurrenceMeta) {
+      let maybeUpdate: boolean | void | Promise<boolean | void>;
+      try {
+        maybeUpdate = onTaskUpdate(resolvedNextTask);
+      } catch (error) {
+        rollbackIfStillCurrent();
+        console.error('Failed to update task:', error);
+        notifyMessage('error', '更新任务失败，请重试');
         return undefined;
       }
-      return Promise.resolve(maybeUpdate).then(async () => {
-        if (resolvedNextTask.occurrenceMeta) {
-          await onTaskRefresh();
+      const isThenable = Boolean(maybeUpdate && typeof (maybeUpdate as Promise<boolean | void>).then === 'function');
+      if (!isThenable && !resolvedNextTask.occurrenceMeta) {
+        if (maybeUpdate === false) {
+          rollbackIfStillCurrent();
         }
-      });
+        return undefined;
+      }
+      return Promise.resolve(maybeUpdate)
+        .then(async (result) => {
+          if (result === false) {
+            rollbackIfStillCurrent();
+            return;
+          }
+          if (resolvedNextTask.occurrenceMeta) {
+            await onTaskRefresh();
+          }
+        })
+        .catch((error) => {
+          rollbackIfStillCurrent();
+          console.error('Failed to update task:', error);
+          notifyMessage('error', '更新任务失败，请重试');
+        });
     };
 
     if (!updateQueueRef.current) {
@@ -287,7 +322,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     const baseCompleted = projectTask
       ? projectStatus === 'completed'
       : baseTask.status === 'completed';
-    if (projectTask && baseCompleted && hasProjectReachedTarget(baseTask, logicalDate)) {
+    if (projectTask && baseCompleted && hasProjectReachedTarget(baseTask, logicalDate, dayStartHour)) {
       notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
       return;
     }
@@ -298,7 +333,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const handleStatusChange = async (value: string) => {
     if (isRecurringTemplate || actingRef.current) return;
     if (projectTask) {
-      if (value !== 'completed' && hasProjectReachedTarget(latestTaskRef.current ?? task, logicalDate)) {
+      if (value !== 'completed' && hasProjectReachedTarget(latestTaskRef.current ?? task, logicalDate, dayStartHour)) {
         notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
         return;
       }
@@ -599,7 +634,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                   data-testid="task-manager-inspector-project-date"
                   onClick={() => onEdit(task)}
                 >
-                  <span>{getProjectDateSummary(task, logicalDate) || '设置项目日期'}</span>
+                  <span>{getProjectDateSummary(task, logicalDate, dayStartHour) || '设置项目日期'}</span>
                   <FigmaIcon name="edit" size={12} />
                 </button>
               ) : task.dateMode === 'range' && task.startDate && task.endDate ? (
@@ -731,11 +766,16 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             description={isRecurringOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : '任务可在 7 天内从回收站恢复。'}
             onConfirm={() => {
               const deletingTaskId = task.id;
-              return Promise.resolve(onDelete(task)).then(() => {
-                if (prevTaskIdRef.current === deletingTaskId) {
-                  onClose();
-                }
-              });
+              return Promise.resolve(onDelete(task))
+                .then((result) => {
+                  if (result !== false && prevTaskIdRef.current === deletingTaskId) {
+                    onClose();
+                  }
+                })
+                .catch((error) => {
+                  console.error('Failed to delete task:', error);
+                  notifyMessage('error', '删除任务失败，请重试');
+                });
             }}
             okText={isRecurringOccurrence ? '跳过此次' : '移入回收站'}
             cancelText="取消"

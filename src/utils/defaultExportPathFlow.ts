@@ -1,4 +1,5 @@
 import { getSelectedDirFromMediaSelect, normalizeExportDir, type MediaSelectResult } from './exportPath';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 export type SaveImageResult = {
   canceled: boolean;
@@ -122,6 +123,9 @@ export async function runExportWithDefaultPath(opts: {
           successMessage: '设置成功并已导出！',
           notify: opts.notify,
         });
+      } catch (error) {
+        confirmRef?.destroy();
+        opts.notify('error', toAppUserFriendlyError(error, '导出失败，请稍后重试'));
       } finally {
         resolveConfirm?.();
       }
@@ -136,6 +140,9 @@ export async function runExportWithDefaultPath(opts: {
           successMessage: '导出成功！',
           notify: opts.notify,
         });
+      } catch (error) {
+        confirmRef?.destroy();
+        opts.notify('error', toAppUserFriendlyError(error, '导出失败，请稍后重试'));
       } finally {
         resolveConfirm?.();
       }

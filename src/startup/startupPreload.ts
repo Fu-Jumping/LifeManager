@@ -58,7 +58,7 @@ const scheduleTaskOnHost = (
       scheduler?: {
         postTask?: (
           callback: () => void,
-          options?: { priority?: 'user-blocking' | 'user-visible' | 'background'; delay?: number },
+          options?: { priority?: 'user-blocking' | 'user-visible' | 'background'; delay?: number; signal?: AbortSignal },
         ) => Promise<unknown>;
       };
     }
@@ -68,6 +68,7 @@ const scheduleTaskOnHost = (
     const controller = new AbortController();
     schedulerApi.postTask(task, {
       priority: priority === 'high' ? 'user-blocking' : 'background',
+      signal: controller.signal,
       ...(delayMs > 0 ? { delay: delayMs } : {}),
     }).catch(() => undefined);
     return () => controller.abort();
@@ -138,7 +139,7 @@ export const preloadImage = (
   options: StartupPreloadOptions = {},
 ): (() => void) => {
   let disposed = false;
-  let image: HTMLImageElement | null = null;
+  let linkEl: HTMLLinkElement | null = null;
 
   const cleanup = scheduleStartupPreload(() => {
     if (disposed) return;
@@ -148,12 +149,13 @@ export const preloadImage = (
     link.setAttribute('as', 'image');
     link.href = url;
     document.head.appendChild(link);
-    image = link as unknown as HTMLImageElement;
+    linkEl = link;
   }, options);
 
   return () => {
     disposed = true;
-    image = null;
+    linkEl?.remove();
+    linkEl = null;
     cleanup();
   };
 };

@@ -33,6 +33,11 @@ import {
   resolveThemeAccentByTime,
 } from '../shared/startupTheme';
 import { formatLogicalDate } from '../utils/logicalDate';
+import {
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+} from '../services/externalAgentLeaseState';
+import { showGlobalToast } from '../services/globalToast';
 
 dayjs.extend(updateLocale);
 dayjs.locale('zh-cn');
@@ -606,8 +611,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const { updateDeviceSettings } = await import('../commands/settings');
       await updateDeviceSettings({ interface: patch });
-    } catch {
-      // Ignore persistence failures in isolated renderer-only contexts.
+    } catch (error) {
+      if (isExternalAgentWriteBlocked()) {
+        try {
+          const persisted = await readSettingsSnapshot();
+          if (persisted && seq === appearanceSeqRef.current) {
+            syncFromSettings(persisted);
+          }
+        } catch {
+          // Ignore snapshot read failures during rollback.
+        }
+      }
+      void error;
     } finally {
       if (seq === appearanceSeqRef.current) {
         appearancePersistInFlightRef.current = false;
@@ -616,7 +631,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void flushAppearancePersist();
       }
     }
-  }, []);
+  }, [syncFromSettings]);
   flushAppearancePersistRef.current = flushAppearancePersist;
 
   const persistInterfaceAppearance = useCallback(
@@ -638,6 +653,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const setAppearanceMode = useCallback(async (mode: ColorModePreference) => {
+    if (isExternalAgentWriteBlocked()) {
+      showGlobalToast({
+        type: 'warning',
+        content: getExternalAgentWriteBlockedMessage(),
+        duration: 2.5,
+        key: 'external-agent-write-blocked',
+      });
+      return;
+    }
     triggerThemeTransition();
     setClockTick((tick) => tick + 1);
     colorModePrefRef.current = mode;
@@ -649,6 +673,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [persistInterfaceAppearance, triggerThemeTransition]);
 
   const setThemeAccent = useCallback(async (accent: ThemeMode) => {
+    if (isExternalAgentWriteBlocked()) {
+      showGlobalToast({
+        type: 'warning',
+        content: getExternalAgentWriteBlockedMessage(),
+        duration: 2.5,
+        key: 'external-agent-write-blocked',
+      });
+      return;
+    }
     triggerThemeTransition();
     setThemeAccentState(accent);
     setThemeTimeAutoState(false);
@@ -657,6 +690,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [persistInterfaceAppearance, triggerThemeTransition]);
 
   const setThemeTimeAuto = useCallback(async (enabled: boolean) => {
+    if (isExternalAgentWriteBlocked()) {
+      showGlobalToast({
+        type: 'warning',
+        content: getExternalAgentWriteBlockedMessage(),
+        duration: 2.5,
+        key: 'external-agent-write-blocked',
+      });
+      return;
+    }
     triggerThemeTransition();
     setClockTick((tick) => tick + 1);
     setThemeTimeAutoState(enabled);
@@ -723,6 +765,21 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         mode: nextMode,
         message: `已临时切为「${nextLabel}」（再点一次恢复跟随系统）`,
         isTempOverride: true,
+      };
+    }
+
+    if (isExternalAgentWriteBlocked()) {
+      const blockedMsg = getExternalAgentWriteBlockedMessage();
+      showGlobalToast({
+        type: 'warning',
+        content: blockedMsg,
+        duration: 2.5,
+        key: 'external-agent-write-blocked',
+      });
+      return {
+        mode: resolvedColorModeRef.current,
+        message: blockedMsg,
+        isTempOverride: Boolean(currentOverride),
       };
     }
 

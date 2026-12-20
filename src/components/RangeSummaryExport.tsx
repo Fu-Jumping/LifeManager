@@ -66,6 +66,7 @@ export interface RangeSummaryExportProps {
   progressTasks?: (Task & { trend?: number[] })[];
   theme?: ThemeMode;
   username?: string;
+  dayStartHour?: number;
 }
 
 // 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
@@ -83,6 +84,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   progressTasks,
   theme = 'emerald',
   username = '用户',
+  dayStartHour = 0,
 }) => {
   const { isDarkMode } = useTheme();
   const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
@@ -483,13 +485,13 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
             {progressTasks.map((task) => {
-              const metrics = resolveTaskProgressMetrics(task, endDate);
+              const metrics = resolveTaskProgressMetrics(task, endDate, dayStartHour);
               if (!metrics) {
                 return null;
               }
               const percent = metrics.percent;
-              const isCompleted = getProjectStatus(task, endDate) === 'completed' || percent >= 100;
-              const dateSummary = getProjectDateSummary(task, endDate);
+              const isCompleted = getProjectStatus(task, endDate, dayStartHour) === 'completed' || percent >= 100;
+              const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
 
               return (
                 <div

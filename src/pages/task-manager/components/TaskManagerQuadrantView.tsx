@@ -10,12 +10,13 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 type TaskManagerQuadrantViewProps = {
   tasks: Task[];
   logicalDate?: string;
+  dayStartHour?: number;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onDragEnd: (result: DropResult) => void;
-  onTaskUpdate?: (task: Task) => void | Promise<void>;
-  onDelete?: (task: Task) => void | Promise<void>;
+  onTaskUpdate?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
   onAddTask: () => void;
 };
 
@@ -33,6 +34,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   quadrant,
   tasks,
   logicalDate,
+  dayStartHour = 0,
   selectedTaskId = null,
   showInlineEmpty,
   onEdit,
@@ -58,6 +60,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
             variant="quadrant"
             accentColor={info.color}
             logicalDate={logicalDate}
+            dayStartHour={dayStartHour}
             draggableProps={dragProvided.draggableProps}
             dragHandleProps={dragProvided.dragHandleProps}
             isDragging={snapshot.isDragging}
@@ -99,6 +102,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
                     variant="quadrant"
                     accentColor={info.color}
                     logicalDate={logicalDate}
+                    dayStartHour={dayStartHour}
                     draggableProps={dragProvided.draggableProps}
                     dragHandleProps={dragProvided.dragHandleProps}
                     isDragging={snapshot.isDragging}

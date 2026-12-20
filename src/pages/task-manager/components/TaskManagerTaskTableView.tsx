@@ -27,11 +27,12 @@ type TaskManagerTaskTableViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
   logicalDate?: string;
+  dayStartHour?: number;
   selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
-  onTaskUpdate: (task: Task) => void | Promise<void>;
-  onDelete: (task: Task) => void | Promise<void>;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete: (task: Task) => boolean | void | Promise<boolean | void>;
   onAddTask: () => void;
 };
 
@@ -61,6 +62,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   tasks,
   settings,
   logicalDate,
+  dayStartHour,
   selectedTaskId = null,
   onEdit,
   onView,
@@ -69,6 +71,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   onAddTask,
 }) => {
   const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
+  const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour ?? 0;
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
@@ -78,8 +81,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
   const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
   const sortedTasks = useMemo(
-    () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate),
-    [effectiveDate, sort.direction, sort.key, tasks],
+    () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate, resolvedDayStartHour),
+    [effectiveDate, resolvedDayStartHour, sort.direction, sort.key, tasks],
   );
   const tableMinWidth = useMemo(
     () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 48),
@@ -224,7 +227,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       return <span className="task-manager-table-row__muted">-</span>;
     }
 
-    const metrics = resolveTaskProgressMetrics(task, effectiveDate);
+    const metrics = resolveTaskProgressMetrics(task, effectiveDate, resolvedDayStartHour);
     if (!metrics) return <span className="task-manager-table-row__muted">-</span>;
 
     return (
@@ -247,11 +250,11 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   };
 
   const renderStatus = (task: Task) => {
-    const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate) : null;
+    const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) : null;
     const statusColor = projectStatus
       ? getProjectStatusColor(projectStatus)
       : getTaskStatusColor(task.status);
-    const statusLabel = getTaskStatusLabel(task, effectiveDate);
+    const statusLabel = getTaskStatusLabel(task, effectiveDate, resolvedDayStartHour);
 
     return (
       <span
@@ -381,7 +384,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                 const quadrantLabel = getTaskQuadrantLabel(task);
                 const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
                 const isCompleted = isProjectTask(task)
-                  ? getProjectStatus(task, effectiveDate) === 'completed'
+                  ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) === 'completed'
                   : task.status === 'completed';
 
                 return (

@@ -60,9 +60,9 @@ export const getTaskTimeValue = (task: Task) => {
   return `${date}T${task.startTime || '00:00'}`;
 };
 
-export const getTaskProgressSortValue = (task: Task, logicalDate?: string) => {
+export const getTaskProgressSortValue = (task: Task, logicalDate?: string, dayStartHour = 0) => {
   if (!isProjectTask(task)) return -1;
-  const metrics = resolveTaskProgressMetrics(task, logicalDate || dayjs().format('YYYY-MM-DD'));
+  const metrics = resolveTaskProgressMetrics(task, logicalDate || dayjs().format('YYYY-MM-DD'), dayStartHour);
   return metrics?.percent ?? -1;
 };
 
@@ -71,6 +71,7 @@ export const sortTaskManagerTableTasks = (
   sortKey: TaskManagerTableSortKey,
   direction: 'ascend' | 'descend',
   logicalDate?: string,
+  dayStartHour = 0,
 ) => {
   const multiplier = direction === 'ascend' ? 1 : -1;
   const resolvedDate = logicalDate || dayjs().format('YYYY-MM-DD');
@@ -82,14 +83,14 @@ export const sortTaskManagerTableTasks = (
     } else if (sortKey === 'time') {
       result = getTaskTimeValue(left).localeCompare(getTaskTimeValue(right));
     } else if (sortKey === 'progress') {
-      result = getTaskProgressSortValue(left, resolvedDate) - getTaskProgressSortValue(right, resolvedDate);
+      result = getTaskProgressSortValue(left, resolvedDate, dayStartHour) - getTaskProgressSortValue(right, resolvedDate, dayStartHour);
     } else if (sortKey === 'scene') {
       result = (SCENE_SORT_ORDER[left.scene ?? ''] ?? 99) - (SCENE_SORT_ORDER[right.scene ?? ''] ?? 99);
     } else if (sortKey === 'quadrant') {
       result = (QUADRANT_SORT_ORDER[left.quadrant ?? ''] ?? 99) - (QUADRANT_SORT_ORDER[right.quadrant ?? ''] ?? 99);
     } else if (sortKey === 'status') {
-      const leftStatus = isProjectTask(left) ? getProjectStatus(left, resolvedDate) : left.status;
-      const rightStatus = isProjectTask(right) ? getProjectStatus(right, resolvedDate) : right.status;
+      const leftStatus = isProjectTask(left) ? getProjectStatus(left, resolvedDate, dayStartHour) : left.status;
+      const rightStatus = isProjectTask(right) ? getProjectStatus(right, resolvedDate, dayStartHour) : right.status;
       result = (STATUS_SORT_ORDER[leftStatus] ?? 99) - (STATUS_SORT_ORDER[rightStatus] ?? 99);
     }
 
@@ -130,9 +131,9 @@ export const getTaskQuadrantLabel = (task: Task) => {
   return TASK_QUADRANTS[task.quadrant]?.label ?? '-';
 };
 
-export const getTaskStatusLabel = (task: Task, logicalDate?: string) => {
+export const getTaskStatusLabel = (task: Task, logicalDate?: string, dayStartHour = 0) => {
   if (isProjectTask(task)) {
-    const status = getProjectStatus(task, logicalDate);
+    const status = getProjectStatus(task, logicalDate, dayStartHour);
     return PROJECT_STATUS_META[status]?.label ?? PROJECT_STATUS_META.in_progress.label;
   }
   return TASK_STATUSES[task.status]?.label ?? TASK_STATUSES.todo.label;

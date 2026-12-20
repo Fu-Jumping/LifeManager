@@ -220,6 +220,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const aiValidationRequestIdRef = useRef(0);
     const aiWebSearchKeySavingRef = useRef(false);
     const avatarLoadSeqRef = useRef(0);
+    const settingsLoadSeqRef = useRef(0);
+    const webSearchLoadSeqRef = useRef(0);
+    const avatarReaderRef = useRef<FileReader | null>(null);
+    const importReaderRef = useRef<FileReader | null>(null);
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
@@ -254,8 +258,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const watchedAiModel = Form.useWatch('aiModel', form);
 
     const fetchAIWebSearchConfig = async () => {
+        const seq = ++webSearchLoadSeqRef.current;
         const electronAPI = getElectronAPIWithAIStream();
         if (!electronAPI?.aiWebSearchReadConfig || !electronAPI?.aiSearchSecretRead) {
+            if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
             setAiWebSearchKeyStatus(null);
             setAiWebSearchKeyDraft('');
             return;
@@ -263,18 +269,65 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
         try {
             const config = await electronAPI.aiWebSearchReadConfig();
+            if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
             form.setFieldsValue({
                 aiWebSearchEnabled: config?.enabled ?? false,
                 aiWebSearchProvider: config?.provider ?? 'tavily',
                 aiWebSearchEndpoint: config?.endpoint ?? '',
             });
             const keySnapshot = await electronAPI.aiSearchSecretRead();
+            if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
             setAiWebSearchKeyStatus(Boolean(keySnapshot?.apiKey));
             setAiWebSearchKeyDraft('');
         } catch (error) {
+            if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
             console.error('Failed to load web search config', error);
             setAiWebSearchKeyStatus(null);
             setAiWebSearchKeyDraft('');
+        }
+    };
+
+    const cleanupModalTransientResources = () => {
+        closeConfirmRef.current?.destroy();
+        closeConfirmRef.current = null;
+        clearConfirmRef.current?.destroy();
+        clearConfirmRef.current = null;
+        browserImportConfirmRef.current?.destroy();
+        browserImportConfirmRef.current = null;
+        if (avatarReaderRef.current) {
+            try { avatarReaderRef.current.abort(); } catch { /* ignore */ }
+            avatarReaderRef.current = null;
+        }
+        if (importReaderRef.current) {
+            try { importReaderRef.current.abort(); } catch { /* ignore */ }
+            importReaderRef.current = null;
+        }
+        aiValidationRequestIdRef.current += 1;
+        aiValidationInFlightRef.current = false;
+        aiModelDiscoveryRequestIdRef.current += 1;
+        avatarLoadSeqRef.current += 1;
+        importLoadSeqRef.current += 1;
+        settingsLoadSeqRef.current += 1;
+        webSearchLoadSeqRef.current += 1;
+        if (programmaticScrollCleanupRef.current) {
+            programmaticScrollCleanupRef.current();
+            programmaticScrollCleanupRef.current = null;
+        }
+        if (programmaticScrollTimeoutRef.current !== null) {
+            window.clearTimeout(programmaticScrollTimeoutRef.current);
+            programmaticScrollTimeoutRef.current = null;
+        }
+        if (scrollAnimationFrameRef.current !== null) {
+            window.cancelAnimationFrame(scrollAnimationFrameRef.current);
+            scrollAnimationFrameRef.current = null;
+        }
+        if (aiModelDiscoveryTimerRef.current !== null) {
+            window.clearTimeout(aiModelDiscoveryTimerRef.current);
+            aiModelDiscoveryTimerRef.current = null;
+        }
+        if (aiKeyAutosaveTimerRef.current !== null) {
+            window.clearTimeout(aiKeyAutosaveTimerRef.current);
+            aiKeyAutosaveTimerRef.current = null;
         }
     };
 
@@ -300,7 +353,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 if (detail?.key !== 'settings' || !detail.value) {
                     return;
                 }
-                const isDirty = form.isFieldsTouched(true) || avatarDirtyRef.current;
+                const isDirty = form.isFieldsTouched() || avatarDirtyRef.current;
                 applySettingsSnapshot(detail.value, { onlyUntouched: isDirty });
             };
             window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
@@ -315,26 +368,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 backupBusyRef.current = false;
                 setBackupBusy(false);
             }
-            closeConfirmRef.current?.destroy();
-            closeConfirmRef.current = null;
-            clearConfirmRef.current?.destroy();
-            clearConfirmRef.current = null;
-            browserImportConfirmRef.current?.destroy();
-            browserImportConfirmRef.current = null;
+            cleanupModalTransientResources();
             selectingExportPathRef.current = false;
-            aiValidationRequestIdRef.current += 1;
-            aiValidationInFlightRef.current = false;
             aiWebSearchKeySavingRef.current = false;
-            avatarLoadSeqRef.current += 1;
-            importLoadSeqRef.current += 1;
-            if (programmaticScrollCleanupRef.current) {
-                programmaticScrollCleanupRef.current();
-                programmaticScrollCleanupRef.current = null;
-            }
-            if (programmaticScrollTimeoutRef.current !== null) {
-                window.clearTimeout(programmaticScrollTimeoutRef.current);
-                programmaticScrollTimeoutRef.current = null;
-            }
             setAvatarUrl(undefined);
             avatarDirtyRef.current = false;
             setSettings(null);
@@ -354,19 +390,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setShowWebSearchKey(false);
             setAiValidationLoading(false);
             setAiValidationResult(null);
-            aiModelDiscoveryRequestIdRef.current += 1;
             aiModelDiscoveryHandledKeyRef.current = null;
             aiModelDiscoverySkipNextEffectRef.current = false;
-            if (aiModelDiscoveryTimerRef.current !== null) {
-                window.clearTimeout(aiModelDiscoveryTimerRef.current);
-                aiModelDiscoveryTimerRef.current = null;
-            }
             setAiModelDiscoveryLoading(false);
             setAiModelDiscoveryResult(null);
-            if (aiKeyAutosaveTimerRef.current !== null) {
-                window.clearTimeout(aiKeyAutosaveTimerRef.current);
-                aiKeyAutosaveTimerRef.current = null;
-            }
         }
         return undefined;
     }, [visible, normalizedInitialTab, form]);
@@ -384,25 +411,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     }, [aiSecretLoading]);
 
     useEffect(() => () => {
-        if (programmaticScrollCleanupRef.current) {
-            programmaticScrollCleanupRef.current();
-            programmaticScrollCleanupRef.current = null;
-        }
-        if (programmaticScrollTimeoutRef.current !== null) {
-            window.clearTimeout(programmaticScrollTimeoutRef.current);
-        }
-        if (scrollAnimationFrameRef.current !== null) {
-            window.cancelAnimationFrame(scrollAnimationFrameRef.current);
-        }
-        if (aiModelDiscoveryTimerRef.current !== null) {
-            window.clearTimeout(aiModelDiscoveryTimerRef.current);
-        }
-        if (aiKeyAutosaveTimerRef.current !== null) {
-            window.clearTimeout(aiKeyAutosaveTimerRef.current);
-            aiKeyAutosaveTimerRef.current = null;
-        }
-        closeConfirmRef.current?.destroy();
-        closeConfirmRef.current = null;
+        visibleRef.current = false;
+        cleanupModalTransientResources();
     }, []);
 
     useEffect(() => {
@@ -528,17 +538,21 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const fetchSettings = async () => {
+        const seq = ++settingsLoadSeqRef.current;
         try {
             setLoading(true);
             const dbData = await getDB();
-            if (dbData.settings && visibleRef.current) {
+            if (dbData.settings && visibleRef.current && seq === settingsLoadSeqRef.current) {
                 applySettingsSnapshot(dbData.settings);
             }
         } catch (error) {
+            if (!visibleRef.current || seq !== settingsLoadSeqRef.current) return;
             console.error('Failed to load settings', error);
             message.error('设置加载失败');
         } finally {
-            setLoading(false);
+            if (visibleRef.current && seq === settingsLoadSeqRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -676,13 +690,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     }
 
                     const nextStatus = await aiSecretStore.save(nextValue);
-                    setAiSecretStatus(nextStatus);
+                    if (visibleRef.current) {
+                        setAiSecretStatus(nextStatus);
+                    }
                     aiCommittedKeyValueRef.current = nextValue;
-                    setAiCommittedKeyValue(nextValue);
-                    invalidateAiValidationState();
-                    resetAiModelDiscoveryState();
-                    if (nextStatus.hasKey) {
-                        discoverAiModels({ secretStatus: nextStatus });
+                    if (visibleRef.current) {
+                        setAiCommittedKeyValue(nextValue);
+                        invalidateAiValidationState();
+                        resetAiModelDiscoveryState();
+                        if (nextStatus.hasKey) {
+                            discoverAiModels({ secretStatus: nextStatus });
+                        }
                     }
                 }
             } catch (error) {
@@ -690,12 +708,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     pendingAiKeyValueRef.current = null;
                 }
                 console.error('Failed to persist AI API key', error);
-                message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
+                if (visibleRef.current) {
+                    message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
+                }
             } finally {
                 finished = true;
                 aiKeyPersistInFlightRef.current = null;
                 aiSecretLoadingRef.current = false;
-                setAiSecretLoading(false);
+                if (visibleRef.current) {
+                    setAiSecretLoading(false);
+                }
             }
         };
 
@@ -1296,7 +1318,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return false;
         }
         const hasPendingWebSearchKeyDraft = aiWebSearchKeyDraft.trim().length > 0;
-        if (!form.isFieldsTouched(true) && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
+        if (!form.isFieldsTouched() && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
             return true;
         }
 
@@ -1428,7 +1450,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const handleAvatarUpload: UploadProps['beforeUpload'] = (file) => {
         const seq = ++avatarLoadSeqRef.current;
+        if (avatarReaderRef.current) {
+            try { avatarReaderRef.current.abort(); } catch { /* ignore */ }
+            avatarReaderRef.current = null;
+        }
         const reader = new FileReader();
+        avatarReaderRef.current = reader;
+        reader.onerror = () => {
+            if (avatarReaderRef.current === reader) avatarReaderRef.current = null;
+        };
+        reader.onloadend = () => {
+            if (avatarReaderRef.current === reader) avatarReaderRef.current = null;
+        };
         reader.readAsDataURL(file);
         reader.onload = () => {
             if (seq !== avatarLoadSeqRef.current || !visibleRef.current) {
@@ -1522,6 +1555,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         let confirmOpened = false;
         try {
             const inspection = await pickAndInspect();
+            if (!visibleRef.current) {
+                return;
+            }
             if (!inspection) {
                 return;
             }
@@ -1596,6 +1632,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 },
             });
         } catch (error) {
+            if (!visibleRef.current) return;
             message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
         } finally {
             if (!confirmOpened && !reloadingAfterMutationRef.current) {
@@ -1611,8 +1648,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         const seq = ++importLoadSeqRef.current;
         backupBusyRef.current = true;
         setBackupBusy(true);
+        if (importReaderRef.current) {
+            try { importReaderRef.current.abort(); } catch { /* ignore */ }
+            importReaderRef.current = null;
+        }
         const reader = new FileReader();
+        importReaderRef.current = reader;
+        reader.onloadend = () => {
+            if (importReaderRef.current === reader) importReaderRef.current = null;
+        };
         reader.onerror = () => {
+            if (importReaderRef.current === reader) importReaderRef.current = null;
             if (seq !== importLoadSeqRef.current || !visibleRef.current) return;
             if (!reloadingAfterMutationRef.current) {
                 backupBusyRef.current = false;

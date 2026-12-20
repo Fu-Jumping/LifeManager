@@ -20,6 +20,7 @@ import {
   getExternalAgentLeaseState,
   setExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
+import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
 import { SpectatorModeBanner } from './components/SpectatorModeBanner';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
@@ -581,8 +582,8 @@ const AppInner: React.FC = () => {
           && savedVersion !== SIDEBAR_ORDER_VERSION
           && isSameKeyOrder(orderKeys, LEGACY_DEFAULT_SIDEBAR_ORDER)
         ) {
-          localStorage.setItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
-          localStorage.removeItem(SIDEBAR_ORDER_STORAGE_KEY);
+          safeLocalStorageSetItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
+          safeLocalStorageRemoveItem(SIDEBAR_ORDER_STORAGE_KEY);
           return sidebarItems;
         }
 
@@ -930,9 +931,9 @@ const AppInner: React.FC = () => {
         if (task) {
             setCurrentKey('3');
             if (task.id) {
-                localStorage.setItem('pendingFocusTaskId', String(task.id));
+                safeLocalStorageSetItem('pendingFocusTaskId', String(task.id));
             }
-            localStorage.setItem('focus_initial_task', JSON.stringify(task));
+            safeLocalStorageSetItem('focus_initial_task', JSON.stringify(task));
             window.dispatchEvent(new CustomEvent('focus-timer-start-task', { detail: task }));
         }
     };
@@ -955,9 +956,9 @@ const AppInner: React.FC = () => {
         if (habit) {
             setCurrentKey('3');
             if (habit.id) {
-                localStorage.setItem('pendingFocusHabitId', String(habit.id));
+                safeLocalStorageSetItem('pendingFocusHabitId', String(habit.id));
             }
-            localStorage.setItem('focus_initial_habit', JSON.stringify(habit));
+            safeLocalStorageSetItem('focus_initial_habit', JSON.stringify(habit));
             window.dispatchEvent(new CustomEvent('focus-timer-start-habit', { detail: habit }));
         }
     };
@@ -1024,7 +1025,7 @@ const AppInner: React.FC = () => {
 
   const handleCollapse = (value: boolean) => {
       setCollapsed(value);
-      localStorage.setItem('sidebarCollapsed', String(value));
+      safeLocalStorageSetItem('sidebarCollapsed', String(value));
   };
 
   const handleMinimize = () => {
@@ -1047,8 +1048,8 @@ const AppInner: React.FC = () => {
     items.splice(result.destination.index, 0, reorderedItem);
 
     setMenuItems(items);
-    localStorage.setItem(SIDEBAR_ORDER_STORAGE_KEY, JSON.stringify(items.map((i) => i.key)));
-    localStorage.setItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
+    safeLocalStorageSetItem(SIDEBAR_ORDER_STORAGE_KEY, JSON.stringify(items.map((i) => i.key)));
+    safeLocalStorageSetItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
   };
 
   const handleNavigate = (key: string) => {

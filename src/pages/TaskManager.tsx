@@ -85,14 +85,23 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       staticMessage.warning(text);
     }
   }, [message]);
+  const handleActionError = useCallback((text: string) => {
+    if (typeof message?.error === 'function') {
+      message.error(text);
+    } else {
+      staticMessage.error(text);
+    }
+  }, [message]);
   const handleSilentRefresh = useCallback(() => data.fetchTasks({ silent: true }), [data.fetchTasks]);
   const actions = useTaskManagerActions({
     tasks: data.tasks,
     setTasks: data.setTasks,
     kanbanGroupBy: viewState.kanbanGroupBy,
     logicalDate: viewState.logicalDate,
+    dayStartHour,
     onDeleteSuccess: handleDeleteSuccess,
     onWarning: handleActionWarning,
+    onError: handleActionError,
     onRefreshData: handleSilentRefresh,
   });
 
