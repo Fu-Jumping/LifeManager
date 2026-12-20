@@ -69,6 +69,7 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
   const [onlyToday, setOnlyToday] = React.useState(true);
   const [quickValue, setQuickValue] = React.useState('');
   const quickInputRef = React.useRef<HTMLInputElement | null>(null);
+  const quickSubmittingRef = React.useRef(false);
   const isTasksTab = targets.activeTab === 'tasks';
   const tablistRef = React.useRef<HTMLDivElement | null>(null);
   const tabThumbStyle = useSegmentedThumb(tablistRef, isTasksTab ? 0 : 1);
@@ -104,9 +105,10 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
   const doneTasks = scopeTasks.filter((task) => task.completed);
 
   const handleQuickSubmit = async (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
     if (event.key !== 'Enter') return;
     event.preventDefault();
+    if (quickSubmittingRef.current) return;
     const value = quickValue.trim();
     if (!value) return;
 
@@ -120,21 +122,30 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
       return;
     }
 
+    quickSubmittingRef.current = true;
     setQuickValue('');
-    const nowIso = new Date().toISOString();
-    const result = await saveTask({
-      id: uuidv4(),
-      title: value,
-      status: 'todo',
-      isDailyPlan: false,
-      timeSpent: 0,
-      planDate: currentDate,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-    await refreshTargets();
-    setSelection({ type: 'task', taskId: result.task.id, label: value });
-    void quickInputRef.current?.focus();
+    try {
+      const nowIso = new Date().toISOString();
+      const result = await saveTask({
+        id: uuidv4(),
+        title: value,
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        planDate: currentDate,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await refreshTargets();
+      setSelection({ type: 'task', taskId: result.task.id, label: value });
+      void quickInputRef.current?.focus();
+    } catch (error) {
+      console.error('Quick create focus task failed:', error);
+      setQuickValue(value);
+      onToast('新建任务失败，请重试');
+    } finally {
+      quickSubmittingRef.current = false;
+    }
   };
 
   const selectRow = (view: { kind: 'task' | 'habit'; id: string; label: string }) => {

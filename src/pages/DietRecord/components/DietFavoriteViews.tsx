@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { App } from 'antd';
 import type { DietFavorite } from '../../../types';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
@@ -43,14 +43,29 @@ const confirmRemoveFavorite = (
   api: { removeFavorite: (favorite: DietFavorite) => Promise<void> },
   favorite: DietFavorite,
   modal: { confirm: (config: Record<string, unknown>) => void },
+  confirmOpenRef: React.MutableRefObject<boolean>,
 ) => {
+  if (confirmOpenRef.current) return;
+  confirmOpenRef.current = true;
   modal.confirm({
     title: '确认删除',
     content: `确定要移出常吃「${favorite.name}」吗？`,
     okText: '删除',
     okType: 'danger',
     cancelText: '取消',
-    onOk: () => api.removeFavorite(favorite),
+    onOk: async () => {
+      try {
+        await api.removeFavorite(favorite);
+      } finally {
+        confirmOpenRef.current = false;
+      }
+    },
+    onCancel: () => {
+      confirmOpenRef.current = false;
+    },
+    afterClose: () => {
+      confirmOpenRef.current = false;
+    },
   });
 };
 
@@ -58,6 +73,7 @@ const confirmRemoveFavorite = (
 export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, onAfterAction }) => {
   const { modal } = App.useApp();
   const [addValue, setAddValue] = useState('');
+  const removeConfirmOpenRef = useRef(false);
 
   const submitAdd = async () => {
     const added = await api.addFavorite(addValue);
@@ -156,7 +172,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                   className="fav-del"
                   aria-label={`移除 ${favorite.name}`}
                   data-testid={`fav-remove-${favorite.id}`}
-                  onClick={() => confirmRemoveFavorite(api, favorite, modal)}
+                  onClick={() => confirmRemoveFavorite(api, favorite, modal, removeConfirmOpenRef)}
                 >
                   ×
                 </button>

@@ -122,10 +122,21 @@ export const useFocusTimerMedia = ({
 
   const bgTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const onErrorRef = React.useRef(onError);
+  const importingMediaRef = React.useRef(false);
+  const backgroundsRef = React.useRef(backgrounds);
+  const noisesRef = React.useRef(noises);
   const loadedAudioSourceRef = React.useRef<{ element: HTMLAudioElement | null; src: string | null }>({
     element: null,
     src: null,
   });
+
+  React.useEffect(() => {
+    backgroundsRef.current = backgrounds;
+  }, [backgrounds]);
+
+  React.useEffect(() => {
+    noisesRef.current = noises;
+  }, [noises]);
 
   React.useEffect(() => {
     onErrorRef.current = onError;
@@ -177,6 +188,8 @@ export const useFocusTimerMedia = ({
 
       const nextBackgrounds = [...DEFAULT_BACKGROUNDS, ...customBackgrounds];
       const nextNoises = [...DEFAULT_NOISES, ...customNoises];
+      backgroundsRef.current = nextBackgrounds;
+      noisesRef.current = nextNoises;
       setBackgrounds(nextBackgrounds);
       setNoises(nextNoises);
 
@@ -392,9 +405,10 @@ export const useFocusTimerMedia = ({
 
   const addBackgroundsFromPaths = React.useCallback((filePaths: string[], baseDir: string | null) => {
     const skipped: Array<{ name: string; reason: string }> = [];
-    const existingPaths = new Set(backgrounds.map((background) => resolveCustomMediaUrl(background.path)));
-    const existingNames = new Set(backgrounds.map((background) => background.name));
-    const next = [...backgrounds];
+    const currentBackgrounds = backgroundsRef.current;
+    const existingPaths = new Set(currentBackgrounds.map((background) => resolveCustomMediaUrl(background.path)));
+    const existingNames = new Set(currentBackgrounds.map((background) => background.name));
+    const next = [...currentBackgrounds];
     let added = 0;
 
     for (const path of filePaths) {
@@ -416,6 +430,7 @@ export const useFocusTimerMedia = ({
       added += 1;
     }
 
+    backgroundsRef.current = next;
     setBackgrounds(next);
     localStorage.setItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
     if (baseDir) localStorage.setItem('focusImportLastPathBg', baseDir);
@@ -424,13 +439,14 @@ export const useFocusTimerMedia = ({
       if (dir) localStorage.setItem('focusImportLastPathBg', dir);
     }
     return { added, skipped };
-  }, [backgrounds]);
+  }, []);
 
   const addNoisesFromPaths = React.useCallback((filePaths: string[], baseDir: string | null) => {
     const skipped: Array<{ name: string; reason: string }> = [];
-    const existingPaths = new Set(noises.map((noise) => resolveCustomMediaUrl(noise.path)));
-    const existingNames = new Set(noises.map((noise) => noise.name));
-    const next = [...noises];
+    const currentNoises = noisesRef.current;
+    const existingPaths = new Set(currentNoises.map((noise) => resolveCustomMediaUrl(noise.path)));
+    const existingNames = new Set(currentNoises.map((noise) => noise.name));
+    const next = [...currentNoises];
     let added = 0;
 
     for (const path of filePaths) {
@@ -452,6 +468,7 @@ export const useFocusTimerMedia = ({
       added += 1;
     }
 
+    noisesRef.current = next;
     setNoises(next);
     localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
     if (baseDir) localStorage.setItem('focusImportLastPathAudio', baseDir);
@@ -460,22 +477,28 @@ export const useFocusTimerMedia = ({
       if (dir) localStorage.setItem('focusImportLastPathAudio', dir);
     }
     return { added, skipped };
-  }, [noises]);
+  }, []);
 
   const importMedia = React.useCallback(async (kind: 'background' | 'audio', mode: 'files' | 'folder') => {
+    if (importingMediaRef.current) return;
     const lastKey = kind === 'background' ? 'focusImportLastPathBg' : 'focusImportLastPathAudio';
     const defaultPath = localStorage.getItem(lastKey) || undefined;
     if (!window.electronAPI?.selectMedia) {
       onError('导入功能仅在桌面端可用');
       return;
     }
-    const result = await window.electronAPI.selectMedia({ kind, mode, defaultPath });
-    if (!result || result.canceled) return;
-    rememberAuthorizedLocalMedia(result.filePaths);
-    const importResult = kind === 'background'
-      ? addBackgroundsFromPaths(result.filePaths, result.baseDir)
-      : addNoisesFromPaths(result.filePaths, result.baseDir);
-    onImportFeedback(kind === 'background' ? '背景图导入结果' : '背景音导入结果', importResult.added, importResult.skipped);
+    importingMediaRef.current = true;
+    try {
+      const result = await window.electronAPI.selectMedia({ kind, mode, defaultPath });
+      if (!result || result.canceled) return;
+      rememberAuthorizedLocalMedia(result.filePaths);
+      const importResult = kind === 'background'
+        ? addBackgroundsFromPaths(result.filePaths, result.baseDir)
+        : addNoisesFromPaths(result.filePaths, result.baseDir);
+      onImportFeedback(kind === 'background' ? '背景图导入结果' : '背景音导入结果', importResult.added, importResult.skipped);
+    } finally {
+      importingMediaRef.current = false;
+    }
   }, [addBackgroundsFromPaths, addNoisesFromPaths, onError, onImportFeedback]);
 
   const removeBackground = React.useCallback((id: string) => {
@@ -483,20 +506,18 @@ export const useFocusTimerMedia = ({
       setCurrentBg(getDefaultFocusBackgroundId());
       return;
     }
-    setBackgrounds((prev) => {
-      const next = prev.filter((background) => background.id !== id);
-      localStorage.setItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
-      return next;
-    });
+    const next = backgroundsRef.current.filter((background) => background.id !== id);
+    backgroundsRef.current = next;
+    setBackgrounds(next);
+    localStorage.setItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
     setCurrentBg((prev) => (prev === id ? getDefaultFocusBackgroundId() : prev));
   }, []);
 
   const removeNoise = React.useCallback((id: string) => {
-    setNoises((prev) => {
-      const next = prev.filter((noise) => noise.id !== id);
-      localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
-      return next;
-    });
+    const next = noisesRef.current.filter((noise) => noise.id !== id);
+    noisesRef.current = next;
+    setNoises(next);
+    localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
     if (currentNoise === id) {
       pauseNoise();
       setCurrentNoise(null);

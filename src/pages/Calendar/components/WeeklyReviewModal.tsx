@@ -145,14 +145,22 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const [nextWeekPlanNotes, setNextWeekPlanNotes] = useState('');
     const [reviewId, setReviewId] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
     const exportRef = useRef<HTMLDivElement>(null);
     const weeklySummaryExportComponentRef = useRef<WeeklySummaryExportComponentType | null>(null);
     const [activeExportMode, setActiveExportMode] = useState<'current' | 'last-week' | null>(null);
+    const [exporting, setExporting] = useState(false);
+    const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(() => new Set());
     const contentRef = useRef('');
     const reviewIdRef = useRef<string | null>(null);
     const initialContentRef = useRef('');
     const nextWeekPlanNotesRef = useRef('');
     const initialNextWeekPlanNotesRef = useRef('');
+    const savingRef = useRef(false);
+    const exportingRef = useRef(false);
+    const loadSeqRef = useRef(0);
+    const dirtyConfirmOpenRef = useRef(false);
+    const pendingTaskIdsRef = useRef<Set<string>>(new Set());
     
     // View State
     const [currentViewStart, setCurrentViewStart] = useState(startDate);
@@ -220,13 +228,17 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, [nextWeekPlanNotes]);
 
     const loadData = async (options?: { preserveDraft?: boolean }) => {
+        const seq = ++loadSeqRef.current;
+        const targetStartStr = startStr;
+        const targetEndStr = endStr;
         try {
             setLoading(true);
             const dbData = await getDB();
+            if (seq !== loadSeqRef.current) return;
             setData(dbData);
 
             // Check if review exists for current VIEW
-            const existingReview = findActiveWeeklyReview(dbData.weeklyReviews, startStr, endStr);
+            const existingReview = findActiveWeeklyReview(dbData.weeklyReviews, targetStartStr, targetEndStr);
             const nextReviewId = existingReview?.id ?? null;
             const shouldPreserveContentDraft =
                 options?.preserveDraft
@@ -251,10 +263,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 initialNextWeekPlanNotesRef.current = nextNotes;
             }
         } catch (error) {
+            if (seq !== loadSeqRef.current) return;
             console.error(error);
             message.error('数据加载失败');
         } finally {
-            setLoading(false);
+            if (seq === loadSeqRef.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -412,27 +427,46 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, [currentViewReview?.nextWeekPlan, isReadOnly, nextWeekPlanDocument]);
 
     const handleTaskDelete = async (taskId: string) => {
-        if (!data) return;
-        await softDeleteTask(taskId);
-        loadData({ preserveDraft: true }); // Refresh tasks without clobbering unsaved review text
+        if (!data || pendingTaskIdsRef.current.has(taskId)) return;
+        pendingTaskIdsRef.current.add(taskId);
+        setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+        try {
+            const result = await softDeleteTask(taskId);
+            if (!result.changed) return;
+            await loadData({ preserveDraft: true }); // Refresh tasks without clobbering unsaved review text
+        } finally {
+            pendingTaskIdsRef.current.delete(taskId);
+            setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+        }
     };
 
     const handleTaskStatusChange = async (taskId: string, checked: boolean) => {
-        if (!data) return;
-        await setTaskCompleted(taskId, checked);
-        loadData({ preserveDraft: true });
+        if (!data || pendingTaskIdsRef.current.has(taskId)) return;
+        pendingTaskIdsRef.current.add(taskId);
+        setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+        try {
+            await setTaskCompleted(taskId, checked);
+            await loadData({ preserveDraft: true });
+        } finally {
+            pendingTaskIdsRef.current.delete(taskId);
+            setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+        }
     };
 
     // Manual update of baseline after save
     const handleSave = async (): Promise<boolean> => {
-        if (!data) return false;
+        if (!data || savingRef.current) return false;
+        savingRef.current = true;
+        setSaving(true);
         try {
             setLoading(true);
             const now = new Date().toISOString();
+            const targetStartStr = startStr;
+            const targetEndStr = endStr;
             const result = await saveWeeklyReview({
                 id: reviewId || undefined,
-                startDate: startStr,
-                endDate: endStr,
+                startDate: targetStartStr,
+                endDate: targetEndStr,
                 content,
                 nextWeekPlan: nextWeekPlanDocument,
                 statsSnapshot: {
@@ -442,6 +476,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 }
             }, now);
 
+            loadSeqRef.current += 1;
             setData(current => current ? {
                 ...current,
                 weeklyReviews: result.reviews,
@@ -460,6 +495,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             message.error('保存失败');
             return false;
         } finally {
+            savingRef.current = false;
+            setSaving(false);
             setLoading(false);
         }
     };
@@ -469,10 +506,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         || nextWeekPlanNotes !== initialNextWeekPlanNotesRef.current;
 
     const navigateWeek = (nextViewStart: dayjs.Dayjs) => {
+        if (savingRef.current || exportingRef.current) return;
         if (!isDirty || isReadOnly) {
             setCurrentViewStart(nextViewStart);
             return;
         }
+        if (dirtyConfirmOpenRef.current) return;
+        dirtyConfirmOpenRef.current = true;
         const confirmModal = modal.confirm({
             title: '未保存的内容',
             content: '您有未保存的复盘或下周计划补充内容，是否保存后再切换周次？',
@@ -481,20 +521,31 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             rootClassName: 'calendar-paper-confirm-root',
             className: 'calendar-paper-confirm',
             onOk: async () => {
-                const saved = await handleSave();
-                if (saved) {
-                    setCurrentViewStart(nextViewStart);
+                try {
+                    const saved = await handleSave();
+                    if (saved) {
+                        setCurrentViewStart(nextViewStart);
+                    }
+                } finally {
+                    dirtyConfirmOpenRef.current = false;
                 }
             },
             onCancel: () => {
+                dirtyConfirmOpenRef.current = false;
                 confirmModal.destroy();
                 setCurrentViewStart(nextViewStart);
+            },
+            afterClose: () => {
+                dirtyConfirmOpenRef.current = false;
             },
         });
     };
 
     const handleBeforeClose = () => {
+        if (savingRef.current || exportingRef.current) return false;
         if (isDirty && !isReadOnly) {
+            if (dirtyConfirmOpenRef.current) return false;
+            dirtyConfirmOpenRef.current = true;
             const confirmModal = modal.confirm({
                 title: '未保存的内容',
                 content: '您有未保存的复盘或下周计划补充内容，是否保存？',
@@ -504,16 +555,24 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 rootClassName: 'calendar-paper-confirm-root',
                 className: 'calendar-paper-confirm',
                 onOk: async () => {
-                    const saved = await handleSave();
-                    if (saved) {
-                        onCancel();
+                    try {
+                        const saved = await handleSave();
+                        if (saved) {
+                            onCancel();
+                        }
+                    } finally {
+                        dirtyConfirmOpenRef.current = false;
                     }
                 },
                 onCancel: () => {
+                    dirtyConfirmOpenRef.current = false;
                     // Force destroy confirm modal then close parent
                     confirmModal.destroy();
                     onCancel();
-                }
+                },
+                afterClose: () => {
+                    dirtyConfirmOpenRef.current = false;
+                },
             });
             return false;
         }
@@ -628,6 +687,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, []);
 
     const handleExport = async () => {
+        if (exportingRef.current || loading) return;
         let filenameDate = `${startStr}_${endStr}`;
         let targetMode: 'current' | 'last-week' = 'current';
 
@@ -641,6 +701,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             filenameDate = `${lastWeekExportData.startDate}_${lastWeekExportData.endDate}`;
         }
 
+        exportingRef.current = true;
+        setExporting(true);
         const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
 
         try {
@@ -659,6 +721,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
                 await runExportWithDefaultPath({
                     exportPath: data?.settings?.general?.exportPath,
+                    awaitConfirm: true,
                     confirm: (config) => modal.confirm(config),
                     selectFolder: () => window.electronAPI?.selectMedia
                         ? window.electronAPI.selectMedia({ mode: 'folder' })
@@ -689,6 +752,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             }
         } finally {
             loadingClose?.();
+            exportingRef.current = false;
+            setExporting(false);
             flushSync(() => {
                 setActiveExportMode(null);
             });
@@ -714,6 +779,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             open={visible}
             onBeforeClose={handleBeforeClose}
             onClose={onCancel}
+            closeDisabled={saving || exporting}
             kind="form"
             size="wide"
             width={900}
@@ -732,6 +798,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         iconOnly
                         icon="chevron-left"
                         aria-label="查看上一周"
+                        disabled={saving || exporting}
                         onClick={() => navigateWeek(currentViewStart.subtract(1, 'week'))}
                     />
                     <span style={{ fontSize: 16, fontWeight: 600 }}>
@@ -744,7 +811,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         icon="chevron-right"
                         aria-label="查看下一周"
                         onClick={() => navigateWeek(currentViewStart.add(1, 'week'))}
-                        disabled={!canNavigateForward}
+                        disabled={!canNavigateForward || saving || exporting}
                     />
                 </div>
             )}
@@ -752,13 +819,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 <div className="calendar-paper-review-footer">
                     <Space>
                         {!isReadOnly && (
-                            <DSButton intent="themed" mode="primary" icon="save" onClick={handleSave} loading={loading}>
+                            <DSButton intent="themed" mode="primary" icon="save" onClick={handleSave} loading={loading} disabled={loading || saving || exporting}>
                                 保存
                             </DSButton>
                         )}
                         <Tooltip title={exportButtonText} classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}>
                             <span>
-                                <DSButton intent="solid" mode="outlined" data-testid="weekly-review-export-button" icon="download" onClick={handleExport}>
+                                <DSButton intent="solid" mode="outlined" data-testid="weekly-review-export-button" icon="download" loading={exporting} disabled={exporting || saving || loading} onClick={handleExport}>
                                     {exportButtonText}
                                 </DSButton>
                             </span>
@@ -870,6 +937,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                 <div style={{ marginRight: 8, display: 'inline-flex', alignItems: 'center' }}>
                                                                     <DSCheckbox
                                                                         checked={item.status === 'completed'}
+                                                                        disabled={pendingTaskIds.has(item.id)}
                                                                         data-testid={`weekly-review-plan-toggle-${item.id}`}
                                                                         onChange={checked => void handleTaskStatusChange(item.id, checked)}
                                                                     />
@@ -897,6 +965,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     size="sm"
                                                                     iconOnly
                                                                     icon="edit"
+                                                                    disabled={pendingTaskIds.has(item.id)}
                                                                     aria-label={`编辑 ${item.title}`}
                                                                     onClick={() => {
                                                                         setEditingTask(item);
@@ -907,7 +976,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     title="确定删除吗？"
                                                                     okText="删除"
                                                                     cancelText="取消"
-                                                                    okButtonProps={{ danger: true }}
+                                                                    okButtonProps={{ danger: true, loading: pendingTaskIds.has(item.id), disabled: pendingTaskIds.has(item.id) }}
                                                                     onConfirm={() => handleTaskDelete(item.id)}
                                                                     classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
                                                                 >
@@ -916,6 +985,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                         iconOnly
                                                                         intent="danger"
                                                                         icon="trash"
+                                                                        disabled={pendingTaskIds.has(item.id)}
                                                                         aria-label={`删除 ${item.title}`}
                                                                         data-testid={`weekly-review-plan-delete-${item.id}`}
                                                                     />

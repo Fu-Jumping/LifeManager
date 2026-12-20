@@ -149,10 +149,10 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(screen.getByText('编辑项目')).toBeInTheDocument();
     expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('英语六级真题冲刺');
 
-    // 关闭动画期间（open=false 且父组件把 task 清空为 null）保留上次编辑标题与删除按钮不闪变
+    // 关闭动画期间（open=false 且父组件把 task 清空为 null）保留上次编辑标题与删除按钮不闪变（inert 阻止交互）
     rerender(<ProjectQuickEditModal open={false} task={null} onClose={onClose} onSaved={onSaved} />);
     expect(screen.getByText('编辑项目')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除', hidden: true })).toBeInTheDocument();
 
     // 重新以新建态打开时清空标题和状态
     rerender(<ProjectQuickEditModal open task={null} onClose={onClose} onSaved={onSaved} />);

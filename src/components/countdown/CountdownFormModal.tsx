@@ -68,11 +68,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
   useEffect(() => {
     if (!open) {
-      savingRef.current = false;
-      setSaving(false);
       return;
     }
 
+    savingRef.current = false;
+    setSaving(false);
     setSnapshotCountdown(countdown ?? null);
     form.resetFields();
 
@@ -108,7 +108,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   }, [countdown, form, open]);
 
   const handleSave = async () => {
-    if (savingRef.current) return;
+    if (!open || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -135,8 +135,9 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         ? (trimmedCustomCategory || 'Other')
         : values.category;
 
+      const targetCountdown = countdown ?? snapshotCountdown;
       const input: CountdownSaveInput = {
-        id: countdown?.id,
+        id: targetCountdown?.id,
         title: trimmedTitle,
         targetDate: formattedTargetDate,
         isAllDay,
@@ -159,6 +160,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       title={isEditing ? '编辑重要日子' : '新建重要日子'}
       open={open}
       onClose={onClose}
+      closeDisabled={saving}
       kind="form"
       size="compact"
       fixedFooter
@@ -171,7 +173,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       )}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical" className="paper-form-stack">
+      <Form form={form} layout="vertical" disabled={saving} className="paper-form-stack">
         <Form.Item
           name="title"
           label="标题"
@@ -180,7 +182,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
             { whitespace: true, message: '标题不能为空白字符' },
           ]}
         >
-          <DSInput placeholder="例如：期末考试、纪念日" maxLength={20} onPressEnter={() => void handleSave()} />
+          <DSInput disabled={saving} placeholder="例如：期末考试、纪念日" maxLength={20} onPressEnter={() => void handleSave()} />
         </Form.Item>
 
         <Form.Item label="目标时间" required className="paper-section-card">
@@ -243,6 +245,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
                 rules={[{ max: 16, message: '分类名称最多 16 个字符' }]}
               >
                 <DSInput
+                  disabled={saving}
                   placeholder="请输入自定义分类"
                   maxLength={16}
                   onPressEnter={() => void handleSave()}
@@ -253,7 +256,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         </Form.Item>
 
         <Form.Item name="motto" label="一句话备忘">
-          <DSInput placeholder="例如：稳步每天一套题" maxLength={60} onPressEnter={() => void handleSave()} />
+          <DSInput disabled={saving} placeholder="例如：稳步每天一套题" maxLength={60} onPressEnter={() => void handleSave()} />
         </Form.Item>
       </Form>
     </PaperModal>

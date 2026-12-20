@@ -68,6 +68,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     const submittingRef = useRef(false);
     const [snapshotHabit, setSnapshotHabit] = useState<Habit | null>(initialValues ?? null);
     const initialSnapshotRef = useRef<string>('');
+    const discardConfirmOpenRef = useRef(false);
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
     const displayHabit = visible ? (initialValues ?? null) : snapshotHabit;
     const isEditing = Boolean(displayHabit);
@@ -76,6 +77,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         if (visible) {
             submittingRef.current = false;
             setSubmitting(false);
+            discardConfirmOpenRef.current = false;
             setSnapshotHabit(initialValues ?? null);
             form.resetFields();
             const nextValues = initialValues
@@ -100,25 +102,25 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 };
             form.setFieldsValue(nextValues);
             initialSnapshotRef.current = serializeHabitFormValues(nextValues);
-        } else {
-            submittingRef.current = false;
-            setSubmitting(false);
         }
     }, [visible, initialValues, form]);
 
     const handleOk = async () => {
-        if (submittingRef.current) return;
+        if (!visible || submittingRef.current) return;
+        submittingRef.current = true;
+        setSubmitting(true);
         let values: Record<string, any>;
         try {
             values = await form.validateFields();
         } catch {
+            submittingRef.current = false;
+            setSubmitting(false);
             return;
         }
 
-        submittingRef.current = true;
-        setSubmitting(true);
         try {
             const frequencyType = values.frequencyType as Habit['frequency']['type'];
+            const targetHabit = initialValues ?? snapshotHabit;
             const habitData = {
                 title: typeof values.title === 'string' ? values.title.trim() : values.title,
                 type: values.type,
@@ -131,8 +133,8 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 },
                 timeOfDay: values.timeOfDay,
                 color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.() ?? '#10b981',
-                icon: initialValues?.icon,
-                id: initialValues?.id
+                icon: targetHabit?.icon,
+                id: targetHabit?.id
             };
             await onSave(habitData);
         } catch {
@@ -149,6 +151,10 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         if (currentSerialized === initialSnapshotRef.current) {
             return true;
         }
+        if (discardConfirmOpenRef.current) {
+            return false;
+        }
+        discardConfirmOpenRef.current = true;
         const confirmModal = modal.confirm({
             title: '放弃未保存的修改？',
             content: '当前习惯表单有未保存的更改，关闭后将丢失。',
@@ -157,8 +163,15 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             okButtonProps: { danger: true },
             rootClassName: paperModalCompatClassNames.confirm,
             onOk: () => {
+                discardConfirmOpenRef.current = false;
                 confirmModal.destroy();
                 onCancel();
+            },
+            onCancel: () => {
+                discardConfirmOpenRef.current = false;
+            },
+            afterClose: () => {
+                discardConfirmOpenRef.current = false;
             },
         });
         return false;
@@ -177,6 +190,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             open={visible}
             onBeforeClose={handleBeforeClose}
             onClose={onCancel}
+            closeDisabled={submitting}
             width={600}
             kind="form"
             fixedFooter
@@ -188,11 +202,11 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 </div>
             }
         >
-            <Form form={form} layout="vertical" className="paper-form-stack">
+            <Form form={form} layout="vertical" disabled={submitting} className="paper-form-stack">
                 <div className="pc-dlg-grid">
                     <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
-                            <DSInput placeholder="例如：早起、阅读、喝水" onPressEnter={() => void handleOk()} />
+                            <DSInput disabled={submitting} placeholder="例如：早起、阅读、喝水" onPressEnter={() => void handleOk()} />
                         </Form.Item>
                     </div>
                     <div>
@@ -253,7 +267,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                          <Form.Item noStyle shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {({ getFieldValue }) => (
                                 <Form.Item name="unit" label="单位">
-                                    <DSInput disabled={getFieldValue('type') === 'boolean'} onPressEnter={() => void handleOk()} />
+                                    <DSInput disabled={submitting || getFieldValue('type') === 'boolean'} onPressEnter={() => void handleOk()} />
                                 </Form.Item>
                             )}
                         </Form.Item>

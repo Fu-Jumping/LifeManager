@@ -227,7 +227,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             const isDue = isHabitDue(habit, date);
             const isRestDay = !isDue;
             const dotPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${dateStr}`));
-            const dotDisabled = isFuture || dotPending || isRestDay;
+            const dotDisabled = isFuture || dotPending || isRestDay || isDeleting;
             // 当日数值只进入无障碍名与 tooltip（原型格子下方无小字，原型行 33729-33749）。
             const valueLabel = dayRecord ? formatRecordValue(dayRecord.value) : '—';
             const dotTooltip = isRestDay
@@ -355,7 +355,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               className="pc-icon-btn"
               title={`开始${habit.title}专注`}
               aria-label={`开始${habit.title}专注`}
-              disabled={focusActive}
+              disabled={focusActive || isDeleting}
               onClick={() => onStartFocus(habit)}
             >
               <FigmaIcon name="play" size={13} aria-hidden />
@@ -366,6 +366,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             className="pc-icon-btn"
             title="习惯统计"
             aria-label={`${habit.title}统计`}
+            disabled={isDeleting}
             onClick={() => onViewStats(habit)}
           >
             <FigmaIcon name="chart-pie" size={13} aria-hidden />
@@ -375,6 +376,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             className="pc-icon-btn"
             title="编辑习惯"
             aria-label={`编辑 ${habit.title}`}
+            disabled={isDeleting}
             onClick={() => onEditHabit(habit)}
           >
             <FigmaIcon name="edit" size={13} aria-hidden />
@@ -384,7 +386,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             description="删除后将停止该习惯提醒，历史记录保留。"
             okText="删除"
             cancelText="取消"
-            okButtonProps={{ danger: true, loading: isDeleting }}
+            okButtonProps={{ danger: true, loading: isDeleting, disabled: isDeleting }}
             classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
             onConfirm={() => onDeleteHabit(habit)}
           >
@@ -433,7 +435,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 key={habit.id}
                 title={habit.title}
                 value={`${streak} 天`}
-                onSelect={() => onEditHabit(habit)}
+                onSelect={() => {
+                  if (!deletingHabitIds?.has(habit.id)) onEditHabit(habit);
+                }}
                 ariaLabel={`编辑 ${habit.title}`}
               />
             ))}
@@ -577,7 +581,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
       </div>
       {activeHabits.length ? (
         <div className="pc-manage-list">
-          {activeHabits.map((habit) => (
+          {activeHabits.map((habit) => {
+            const isDeleting = Boolean(deletingHabitIds?.has(habit.id));
+            return (
             <div className="pc-manage-row" key={habit.id}>
               <div className="pc-manage-row__info">
                 <strong>{habit.title}</strong>
@@ -589,6 +595,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                   className="pc-icon-btn"
                   title="统计"
                   aria-label={`${habit.title}统计`}
+                  disabled={isDeleting}
                   onClick={() => onViewStats(habit)}
                 >
                   <FigmaIcon name="chart-pie" size={13} aria-hidden />
@@ -598,6 +605,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                   className="pc-icon-btn"
                   title="编辑"
                   aria-label={`编辑 ${habit.title}`}
+                  disabled={isDeleting}
                   onClick={() => onEditHabit(habit)}
                 >
                   <FigmaIcon name="edit" size={13} aria-hidden />
@@ -607,7 +615,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                   description="删除后将停止该习惯提醒，历史记录保留。"
                   okText="删除"
                   cancelText="取消"
-                  okButtonProps={{ danger: true, loading: Boolean(deletingHabitIds?.has(habit.id)) }}
+                  okButtonProps={{ danger: true, loading: isDeleting, disabled: isDeleting }}
                   classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
                   onConfirm={() => onDeleteHabit(habit)}
                 >
@@ -616,14 +624,15 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                     className="pc-icon-btn pc-icon-btn--danger"
                     title="删除"
                     aria-label={`删除 ${habit.title}`}
-                    disabled={Boolean(deletingHabitIds?.has(habit.id))}
+                    disabled={isDeleting}
                   >
                     <FigmaIcon name="trash" size={13} aria-hidden />
                   </button>
                 </Popconfirm>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <PaperEmptyState

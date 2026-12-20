@@ -47,10 +47,13 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   const [showAllSleep, setShowAllSleep] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listScrollbar = useTransientScrollbar();
+  const fetchSeqRef = useRef(0);
 
   const fetchData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const db = await getDB();
+      if (seq !== fetchSeqRef.current) return;
       setDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
       setSleepRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
       setWaterRecords((db.waterRecords ?? []).filter(isActiveSyncEntity));

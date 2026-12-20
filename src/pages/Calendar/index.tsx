@@ -7,9 +7,9 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
-import { saveTask, setTaskCompleted } from '../../commands/tasks';
+import { saveTask, setTaskCompleted, updateTaskFields } from '../../commands/tasks';
 import {
-  saveCourse,
+  patchCourse,
   saveCourseException,
   softDeleteCourseException,
 } from '../../commands/calendar';
@@ -142,6 +142,15 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const toastTimerRef = useRef<number | null>(null);
   const hasInitialDateAlignedRef = useRef(Boolean(initialRestoredDate));
   const hasUserNavigatedRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const checkingTaskIdsRef = useRef<Set<string>>(new Set());
+  const togglingSkipKeysRef = useRef<Set<string>>(new Set());
+  const [togglingSkipKeys, setTogglingSkipKeys] = useState<Set<string>>(() => new Set());
+  const updatingCourseIdsRef = useRef<Set<string>>(new Set());
+  const [updatingCourseIds, setUpdatingCourseIds] = useState<Set<string>>(() => new Set());
+  const quickScheduleQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const quickSchedulingIdsRef = useRef<Set<string>>(new Set());
+  const [quickSchedulingIds, setQuickSchedulingIds] = useState<Set<string>>(() => new Set());
 
   const showToast = (text: string) => {
     const toast = document.getElementById('cal-toast');
@@ -174,9 +183,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   }, [layers]);
 
   const fetchData = async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       if (!data) setLoading(true);
       const dbData = await getDB();
+      if (seq !== fetchSeqRef.current) return;
       setData(dbData);
       if (!hasInitialDateAlignedRef.current && !hasUserNavigatedRef.current) {
         hasInitialDateAlignedRef.current = true;
@@ -186,10 +197,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         setMiniMonth(initialLogicalToday.startOf('month'));
       }
     } catch (error) {
+      if (seq !== fetchSeqRef.current) return;
       console.error(error);
       message.error(toAppUserFriendlyError(error, '加载日历数据失败，请稍后重试'));
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -202,24 +216,31 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
       if (detail.key === 'settings' && detail.value) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
       }
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
       }
       if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, taskOccurrences: detail.value as NonNullable<DBData['taskOccurrences']> } : prev));
       }
       if (detail.key === 'courses' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, courses: detail.value as Course[] } : prev));
       }
       if (detail.key === 'courseExceptions' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, courseExceptions: detail.value as CourseException[] } : prev));
       }
       if (detail.key === 'semesters' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, semesters: detail.value as DBData['semesters'] } : prev));
       }
       if (detail.key === 'weeklyReviews' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, weeklyReviews: detail.value as DBData['weeklyReviews'] } : prev));
       }
     };
@@ -368,20 +389,87 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
-    if (!data) return;
-    const prevData = data;
-    const newTasks = data.tasks.map((task) => (
-      task.id === taskId
-        ? { ...task, status: (checked ? 'completed' : 'todo') as TaskStatus, updatedAt: new Date().toISOString() }
-        : task
-    ));
-    setData({ ...data, tasks: newTasks });
+    if (!data || checkingTaskIdsRef.current.has(taskId)) return;
+    checkingTaskIdsRef.current.add(taskId);
+    const nowIso = new Date().toISOString();
+    const isRecurring = taskId.includes(':');
+    const [baseTaskId, occurrenceDate] = isRecurring ? taskId.split(':') : ['', ''];
+    let previousTask: Task | undefined;
+    let previousOccurrence: NonNullable<DBData['taskOccurrences']>[number] | undefined;
+
+    fetchSeqRef.current += 1;
+    setData((prev) => {
+      if (!prev) return prev;
+      if (isRecurring && baseTaskId && occurrenceDate) {
+        const occurrences = [...(prev.taskOccurrences ?? [])];
+        const idx = occurrences.findIndex(
+          (item) => item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate && !item.deletedAt,
+        );
+        if (idx >= 0) {
+          previousOccurrence = occurrences[idx];
+          occurrences[idx] = {
+            ...occurrences[idx],
+            statusOverride: checked ? 'completed' : 'todo',
+            updatedAt: nowIso,
+          };
+        } else {
+          occurrences.push({
+            id: `optimistic:${baseTaskId}:${occurrenceDate}`,
+            taskId: baseTaskId,
+            occurrenceDate,
+            statusOverride: checked ? 'completed' : 'todo',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+        return { ...prev, taskOccurrences: occurrences };
+      }
+      return {
+        ...prev,
+        tasks: prev.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          previousTask = task;
+          return {
+            ...task,
+            status: (checked ? 'completed' : 'todo') as TaskStatus,
+            updatedAt: nowIso,
+          };
+        }),
+      };
+    });
+
     try {
       await setTaskCompleted(taskId, checked);
     } catch (error) {
-      setData(prevData);
+      setData((prev) => {
+        if (!prev) return prev;
+        if (isRecurring && baseTaskId && occurrenceDate) {
+          const occurrences = prev.taskOccurrences ?? [];
+          if (previousOccurrence) {
+            return {
+              ...prev,
+              taskOccurrences: occurrences.map((item) => (
+                item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate ? previousOccurrence! : item
+              )),
+            };
+          }
+          return {
+            ...prev,
+            taskOccurrences: occurrences.filter(
+              (item) => item.id !== `optimistic:${baseTaskId}:${occurrenceDate}`,
+            ),
+          };
+        }
+        if (!previousTask) return prev;
+        return {
+          ...prev,
+          tasks: prev.tasks.map((task) => (task.id === taskId ? previousTask! : task)),
+        };
+      });
       console.error(error);
       message.error(toAppUserFriendlyError(error, '更新任务状态失败，请稍后重试'));
+    } finally {
+      checkingTaskIdsRef.current.delete(taskId);
     }
   };
 
@@ -478,7 +566,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskRename = async (task: Task, title: string) => {
     try {
-      await saveTask({ ...task, title, updatedAt: new Date().toISOString() });
+      if (task.id.includes(':')) {
+        await saveTask({ ...task, title, updatedAt: new Date().toISOString() });
+      } else {
+        await updateTaskFields(task.id, { title });
+      }
       await fetchData();
       showToast('已更新日程标题');
     } catch (error) {
@@ -489,7 +581,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskSceneChange = async (task: Task, scene: NonNullable<Task['scene']>) => {
     try {
-      await saveTask({ ...task, scene, updatedAt: new Date().toISOString() });
+      if (task.id.includes(':')) {
+        await saveTask({ ...task, scene, updatedAt: new Date().toISOString() });
+      } else {
+        await updateTaskFields(task.id, { scene });
+      }
       await fetchData();
       showToast('已更新任务分类');
     } catch (error) {
@@ -500,12 +596,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskUnslot = async (task: Task) => {
     try {
-      await saveTask({
-        ...task,
-        startTime: undefined,
-        endTime: undefined,
-        updatedAt: new Date().toISOString(),
-      });
+      if (task.id.includes(':')) {
+        await saveTask({
+          ...task,
+          startTime: undefined,
+          endTime: undefined,
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        await updateTaskFields(task.id, { startTime: undefined, endTime: undefined });
+      }
       await fetchData();
       setSelection({ type: 'task', id: task.id });
       showToast('已移回待排任务');
@@ -515,15 +615,32 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     }
   };
 
-  const handleCourseUpdate = async (course: Course) => {
+  const handleCoursePatch = async (courseId: string, updater: (latest: Course) => Course) => {
+    if (updatingCourseIdsRef.current.has(courseId)) return;
+    updatingCourseIdsRef.current.add(courseId);
+    setUpdatingCourseIds(new Set(updatingCourseIdsRef.current));
     try {
-      await saveCourse(course);
-      await fetchData();
-      showToast('课程信息已更新');
+      const result = await patchCourse(courseId, updater);
+      if (result.changed) {
+        fetchSeqRef.current += 1;
+        setData((prev) => (prev ? { ...prev, courses: result.courses } : prev));
+        showToast('课程信息已更新');
+      }
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '更新课程信息失败，请稍后重试'));
+    } finally {
+      updatingCourseIdsRef.current.delete(courseId);
+      setUpdatingCourseIds(new Set(updatingCourseIdsRef.current));
     }
+  };
+
+  const handleCourseUpdate = async (course: Course) => {
+    await handleCoursePatch(course.id, (latest) => ({
+      ...latest,
+      ...(course.note !== undefined ? { note: course.note } : {}),
+      ...(course.linkedTaskIds !== undefined ? { linkedTaskIds: course.linkedTaskIds } : {}),
+    }));
   };
 
   const handleStartFocusCourse = (course: Course) => {
@@ -551,11 +668,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     skipped: boolean,
     exception?: CourseException,
   ) => {
+    const lockKey = `${course.id}::${date}`;
+    if (togglingSkipKeysRef.current.has(lockKey)) return;
+    togglingSkipKeysRef.current.add(lockKey);
+    setTogglingSkipKeys(new Set(togglingSkipKeysRef.current));
     try {
       if (skipped && exception) {
-        await softDeleteCourseException(exception.id);
+        const result = await softDeleteCourseException(exception.id);
         await fetchData();
-        showToast('已恢复本周行课');
+        if (result.changed) {
+          showToast('已恢复本周行课');
+        }
         return;
       }
       await saveCourseException({
@@ -571,6 +694,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '更新调休状态失败，请稍后重试'));
+    } finally {
+      togglingSkipKeysRef.current.delete(lockKey);
+      setTogglingSkipKeys(new Set(togglingSkipKeysRef.current));
     }
   };
 
@@ -755,78 +881,110 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     }));
   };
 
-  const handleQuickSchedule = async (task: Task) => {
-    if (!data) return;
-    const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day'))
-      ? logicalToday
-      : weekDays[0];
-    const duration = clampNumber(Math.round(task.estimatedTime || 45), 15, 180);
-    const startHour = data.settings?.schedule.startHour ?? 8;
-    const endHour = data.settings?.schedule.endHour ?? 22;
-    const dateStr = targetDate.format('YYYY-MM-DD');
-    const prevDateStr = targetDate.subtract(1, 'day').format('YYYY-MM-DD');
-    const currentWeekStartStr = weekStart.format('YYYY-MM-DD');
-    const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
-    const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
+  const handleQuickSchedule = (task: Task) => {
+    if (quickSchedulingIdsRef.current.has(task.id)) return Promise.resolve();
+    quickSchedulingIdsRef.current.add(task.id);
+    setQuickSchedulingIds(new Set(quickSchedulingIdsRef.current));
 
-    const activeSessions = resolveActiveCourseSessionsForWeek(
-      activeCourses,
-      weekDays,
-      weekNum,
-      data.courseExceptions || [],
-      currentSemester,
-    );
-    const prevDayTasks = prevDateStr < currentWeekStartStr
-      ? [
-          ...data.tasks.filter((entry) => !entry.deletedAt && entry.dateMode !== 'recurring'),
-          ...resolveTasksForDateRange(data, { startDate: prevDateStr, endDate: prevDateStr }),
-        ]
-      : [];
-    const combinedTasks = Array.from(
-      new Map([...prevDayTasks, ...weekTasks].filter((item) => !item.deletedAt).map((item) => [item.id, item])).values(),
-    );
-    const minStartMinutes = resolveQuickSlotMinStartMinutes({
-      dateStr,
-      logicalTodayStr: currentLogicalTodayStr,
-      now,
-      startHour,
+    const run = quickScheduleQueueRef.current.then(async () => {
+      try {
+        const latestDb = await getDB();
+        const latestTask = latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt) ?? task;
+        if (latestTask.startTime) return;
+        const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day'))
+          ? logicalToday
+          : weekDays[0];
+        const duration = clampNumber(Math.round(latestTask.estimatedTime || 45), 15, 180);
+        const startHour = latestDb.settings?.schedule.startHour ?? 8;
+        const endHour = latestDb.settings?.schedule.endHour ?? 22;
+        const dateStr = targetDate.format('YYYY-MM-DD');
+        const prevDateStr = targetDate.subtract(1, 'day').format('YYYY-MM-DD');
+        const currentWeekStartStr = weekStart.format('YYYY-MM-DD');
+        const currentWeekEndStr = weekEnd.format('YYYY-MM-DD');
+        const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
+        const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
+
+        const latestCourses = (latestDb.courses ?? []).filter((course) => !course.deletedAt);
+        const latestSemester = pickActiveCurrentSemester(latestDb.semesters);
+        const activeSessions = resolveActiveCourseSessionsForWeek(
+          latestCourses,
+          weekDays,
+          weekNum,
+          latestDb.courseExceptions || [],
+          latestSemester,
+        );
+        const latestWeekBaseTasks = latestDb.tasks.filter((entry) => {
+          if (entry.deletedAt || entry.dateMode === 'recurring') return false;
+          const taskDate = entry.startDate || entry.planDate;
+          if (!taskDate) return false;
+          if (taskDate >= currentWeekStartStr && taskDate <= currentWeekEndStr) return true;
+          if (entry.dateMode === 'range' && entry.endDate) {
+            return taskDate <= currentWeekEndStr && entry.endDate >= currentWeekStartStr;
+          }
+          return false;
+        });
+        const latestWeekRecurring = resolveTasksForDateRange(latestDb, {
+          startDate: currentWeekStartStr,
+          endDate: currentWeekEndStr,
+        });
+        const prevDayTasks = prevDateStr < currentWeekStartStr
+          ? [
+              ...latestDb.tasks.filter((entry) => !entry.deletedAt && entry.dateMode !== 'recurring'),
+              ...resolveTasksForDateRange(latestDb, { startDate: prevDateStr, endDate: prevDateStr }),
+            ]
+          : [];
+        const combinedTasks = Array.from(
+          new Map([...prevDayTasks, ...latestWeekBaseTasks, ...latestWeekRecurring].filter((item) => !item.deletedAt).map((item) => [item.id, item])).values(),
+        );
+        const minStartMinutes = resolveQuickSlotMinStartMinutes({
+          dateStr,
+          logicalTodayStr: currentLogicalTodayStr,
+          now: dayjs(),
+          startHour,
+        });
+
+        const slot = findFirstAvailableSlot({
+          dateStr,
+          durationMinutes: duration,
+          startHour,
+          endHour,
+          courseSessions: activeSessions,
+          tasks: combinedTasks,
+          minStartMinutes,
+        });
+
+        if (!slot) {
+          message.warning(
+            isTargetLogicalToday
+              ? '今日剩余时段已排满，请手动换一天或调整时间'
+              : '该日已排满，请手动换一天或调整时间',
+          );
+          return;
+        }
+
+        const result = await saveTask({
+          ...latestTask,
+          startDate: slot.date,
+          planDate: slot.date,
+          dateMode: 'single',
+          startTime: slot.start,
+          endTime: slot.end,
+          updatedAt: new Date().toISOString(),
+        });
+        fetchSeqRef.current += 1;
+        setData((prev) => (prev ? { ...prev, tasks: result.tasks } : prev));
+        showToast(`已排入 ${slot.date.slice(5).replace('-', '/')} ${formatCalendarTime(slot.start, timeFormat)}–${formatCalendarTime(slot.end, timeFormat)}`);
+        openInspector({ type: 'task', id: latestTask.id });
+      } catch (error) {
+        console.error(error);
+        message.error(toAppUserFriendlyError(error, '排期失败，请稍后重试'));
+      } finally {
+        quickSchedulingIdsRef.current.delete(task.id);
+        setQuickSchedulingIds(new Set(quickSchedulingIdsRef.current));
+      }
     });
-
-    const slot = findFirstAvailableSlot({
-      dateStr,
-      durationMinutes: duration,
-      startHour,
-      endHour,
-      courseSessions: activeSessions,
-      tasks: combinedTasks,
-      minStartMinutes,
-    });
-
-    if (!slot) {
-      message.warning(
-        isTargetLogicalToday
-          ? '今日剩余时段已排满，请手动换一天或调整时间'
-          : '该日已排满，请手动换一天或调整时间',
-      );
-      return;
-    }
-
-    try {
-      await saveTask({
-        ...task,
-        startDate: slot.date,
-        planDate: slot.date,
-        dateMode: 'single',
-        startTime: slot.start,
-        endTime: slot.end,
-        updatedAt: new Date().toISOString(),
-      });
-      showToast(`已排入 ${slot.date.slice(5).replace('-', '/')} ${formatCalendarTime(slot.start, timeFormat)}–${formatCalendarTime(slot.end, timeFormat)}`);
-      openInspector({ type: 'task', id: task.id });
-    } catch (error) {
-      console.error(error);
-      message.error(toAppUserFriendlyError(error, '排期失败，请稍后重试'));
-    }
+    quickScheduleQueueRef.current = run.catch(() => undefined);
+    return run;
   };
 
   if (loading || !data) {
@@ -976,6 +1134,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           courseExceptions={data.courseExceptions || []}
           layers={layers}
           quickSchedulingTaskId={selection.type === 'task' ? selection.id : null}
+          quickSchedulingIds={quickSchedulingIds}
           onMonthChange={(nextMonth) => {
             hasUserNavigatedRef.current = true;
             setMiniMonth(nextMonth);
@@ -1075,6 +1234,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setIsCourseDetailModalVisible(true);
             }}
             onCourseUpdate={(nextCourse) => void handleCourseUpdate(nextCourse)}
+            onCoursePatch={handleCoursePatch}
+            courseUpdating={selection.type === 'course' && Boolean(selection.id && updatingCourseIds.has(selection.id))}
+            courseSkipPendingKeys={togglingSkipKeys}
+            quickSchedulingIds={quickSchedulingIds}
             onToggleCourseSkip={(nextCourse, date, skipped, exception) => {
               void handleToggleCourseSkip(nextCourse, date, skipped, exception);
             }}

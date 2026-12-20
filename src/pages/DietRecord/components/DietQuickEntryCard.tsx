@@ -150,6 +150,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const savingRecordRef = useRef(false);
   const savingFavoriteRef = useRef(false);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const selectingImageRef = useRef(false);
+  const [selectingImage, setSelectingImage] = useState(false);
   const skipNextFavoriteHydrateIdRef = useRef<string | null>(null);
   const hasUserChangedTimeRef = useRef(false);
   const hasUserChangedTypeRef = useRef(false);
@@ -405,7 +407,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   };
 
   const handleSelectImage = async () => {
+    if (selectingImageRef.current) return;
     if (window.electronAPI?.selectMedia) {
+      selectingImageRef.current = true;
+      setSelectingImage(true);
       try {
         const result = await window.electronAPI.selectMedia({ kind: 'background' });
         if (!result.canceled && result.filePaths.length > 0) {
@@ -414,6 +419,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       } catch (error) {
         console.error('Failed to select image:', error);
         message.error('选择图片失败');
+      } finally {
+        selectingImageRef.current = false;
+        setSelectingImage(false);
       }
       return;
     }
@@ -530,20 +538,20 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       return;
     }
 
-    const values = await form.validateFields(['name']).catch(() => null);
-    if (!values) {
-      return;
-    }
-
-    const trimmedName = String(values.name ?? '').trim();
-    if (!trimmedName) {
-      message.warning('请输入常吃名称');
-      return;
-    }
-
     savingFavoriteRef.current = true;
     setSavingFavorite(true);
     try {
+      const values = await form.validateFields(['name']).catch(() => null);
+      if (!values) {
+        return;
+      }
+
+      const trimmedName = String(values.name ?? '').trim();
+      if (!trimmedName) {
+        message.warning('请输入常吃名称');
+        return;
+      }
+
       const db = await getDB();
       const activeId = effectiveActiveFavorite?.id;
       const hasDuplicateInState = favoritesApi.favorites.some(
@@ -746,6 +754,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 data-testid="diet-save-fav"
                 onClick={() => void handleSaveFavorite()}
                 loading={savingFavorite}
+                disabled={savingFavorite}
               >
                 ☆ {effectiveActiveFavorite ? '更新常吃' : '存为常吃'}
               </DSButton>
@@ -851,6 +860,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 <DSButton
                   mode="outlined"
                   intent="solid"
+                  loading={selectingImage}
+                  disabled={selectingImage}
                   icon={<FigmaIcon name="camera" size={14} className="i" aria-hidden={true} />}
                   onClick={() => void handleSelectImage()}
                   data-testid="diet-photo-select"

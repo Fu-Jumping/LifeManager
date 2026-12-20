@@ -73,10 +73,17 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const inFlightCountRef = useRef(0);
   const hasBatchErrorRef = useRef(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const fetchSeqRef = useRef(0);
+  const quickRecordingRef = useRef(false);
+  const selectedDateRef = useRef(selectedDateText);
+  selectedDateRef.current = selectedDateText;
+  const pendingMemoRef = useRef<{ value: string; record: SleepRecord } | null>(null);
 
   const fetchSleepRecords = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const db = await getDB();
+      if (seq !== fetchSeqRef.current) return;
       setRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
     } catch (error) {
       console.error('Failed to fetch sleep records', error);
@@ -94,6 +101,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       }
 
       if (Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
         const incoming = (detail.value as SleepRecord[]).filter(isActiveSyncEntity);
         const pending = pendingRecordRef.current;
         if (inFlightCountRef.current > 0 && pending) {
@@ -113,6 +121,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   useEffect(() => () => {
     window.clearTimeout(saveTimerRef.current);
     window.clearTimeout(memoTimerRef.current);
+    pendingMemoRef.current = null;
   }, []);
 
   const selectedRecord = useMemo(
@@ -123,6 +132,71 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   useEffect(() => {
     setMemoDraft(null);
   }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
+
+  /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
+  const commitSleepPatch = useCallback((patchOrUpdater: SleepPatchInput, targetRecordOverride?: SleepRecord) => {
+    const baseCandidate = targetRecordOverride ?? selectedRecord;
+    const currentBase =
+      pendingRecordRef.current &&
+      baseCandidate &&
+      pendingRecordRef.current.id === baseCandidate.id &&
+      pendingRecordRef.current.date === baseCandidate.date
+        ? pendingRecordRef.current
+        : baseCandidate;
+    if (!currentBase) return;
+    const nowIso = new Date().toISOString();
+    const patch = typeof patchOrUpdater === 'function'
+      ? patchOrUpdater(currentBase)
+      : patchOrUpdater;
+    const nextRecord: SleepRecord = {
+      ...currentBase,
+      ...patch,
+      source: currentBase.source ?? 'manual',
+      sourceUpdatedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (selectedDateRef.current === nextRecord.date) {
+      pendingRecordRef.current = nextRecord;
+    }
+    setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
+    inFlightCountRef.current += 1;
+    window.clearTimeout(saveTimerRef.current);
+    setSaveState('saving');
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        await saveSleepRecord(nextRecord, nowIso);
+      } catch (error) {
+        console.error('Failed to save sleep record', error);
+        hasBatchErrorRef.current = true;
+        message.error('保存失败');
+      } finally {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) {
+          window.clearTimeout(saveTimerRef.current);
+          if (hasBatchErrorRef.current) {
+            hasBatchErrorRef.current = false;
+            setSaveState('error');
+          } else {
+            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+          }
+        }
+      }
+    });
+  }, [message, selectedRecord]);
+
+  useEffect(() => {
+    const pendingMemo = pendingMemoRef.current;
+    if (pendingMemo && pendingMemo.record.date !== selectedDateText) {
+      window.clearTimeout(memoTimerRef.current);
+      memoTimerRef.current = 0;
+      pendingMemoRef.current = null;
+      commitSleepPatch({ memo: pendingMemo.value.trim() || undefined }, pendingMemo.record);
+    }
+  }, [commitSleepPatch, selectedDateText]);
+
+  const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
+    commitSleepPatch(patch);
+  }, [commitSleepPatch]);
 
   useEffect(() => {
     if (!selectedRecord) {
@@ -153,71 +227,27 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   );
   const previousNet = previousRecord ? resolveSleepWindow(previousRecord).net : null;
 
-  /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
-  const commitSleepPatch = useCallback((patchOrUpdater: SleepPatchInput) => {
-    const currentBase =
-      pendingRecordRef.current &&
-      selectedRecord &&
-      pendingRecordRef.current.id === selectedRecord.id &&
-      pendingRecordRef.current.date === selectedRecord.date
-        ? pendingRecordRef.current
-        : selectedRecord;
-    if (!currentBase) return;
-    const nowIso = new Date().toISOString();
-    const patch = typeof patchOrUpdater === 'function'
-      ? patchOrUpdater(currentBase)
-      : patchOrUpdater;
-    const nextRecord: SleepRecord = {
-      ...currentBase,
-      ...patch,
-      source: currentBase.source ?? 'manual',
-      sourceUpdatedAt: nowIso,
-      updatedAt: nowIso,
-    };
-    pendingRecordRef.current = nextRecord;
-    setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
-    inFlightCountRef.current += 1;
-    window.clearTimeout(saveTimerRef.current);
-    setSaveState('saving');
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
-      try {
-        await saveSleepRecord(nextRecord, nowIso);
-      } catch (error) {
-        console.error('Failed to save sleep record', error);
-        hasBatchErrorRef.current = true;
-        message.error('保存失败');
-      } finally {
-        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
-        if (inFlightCountRef.current === 0) {
-          window.clearTimeout(saveTimerRef.current);
-          if (hasBatchErrorRef.current) {
-            hasBatchErrorRef.current = false;
-            setSaveState('error');
-          } else {
-            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
-          }
-        }
-      }
-    });
-  }, [message, selectedRecord]);
-
-  const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
-    commitSleepPatch(patch);
-  }, [commitSleepPatch]);
-
   /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
-  const commitMemo = useCallback((value: string) => {
-    commitSleepPatch({ memo: value.trim() || undefined });
+  const commitMemo = useCallback((value: string, targetRecord?: SleepRecord) => {
+    pendingMemoRef.current = null;
+    commitSleepPatch({ memo: value.trim() || undefined }, targetRecord);
   }, [commitSleepPatch]);
 
   const handleMemoChange = (value: string) => {
     setMemoDraft(value);
     window.clearTimeout(memoTimerRef.current);
-    memoTimerRef.current = window.setTimeout(() => commitMemo(value), 600);
+    const targetRecord = pendingRecordRef.current?.date === selectedDateText
+      ? pendingRecordRef.current
+      : selectedRecord;
+    if (!targetRecord) return;
+    pendingMemoRef.current = { value, record: targetRecord };
+    memoTimerRef.current = window.setTimeout(() => commitMemo(value, targetRecord), 600);
   };
 
   /** 空态快速补记（原型 quickRecordSleep 33151-33172，按近期均值或默认作息写真实记录）。 */
   const quickRecordSleep = useCallback(async () => {
+    if (quickRecordingRef.current) return;
+    quickRecordingRef.current = true;
     const hasHistory = kpis.count > 0;
     const net = hasHistory ? Math.max(60, Math.round(kpis.avgNet / 5) * 5) : 465;
     const latencyMinutes = 15;
@@ -243,17 +273,32 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       deletedAt: null,
     };
     window.clearTimeout(saveTimerRef.current);
+    inFlightCountRef.current += 1;
     setSaveState('saving');
-    try {
-      await saveSleepRecord(record, nowIso);
-      showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
-    } catch (error) {
-      console.error('Failed to quick record sleep', error);
-      message.error('保存失败');
-      setSaveState('error');
-    }
+    const run = saveQueueRef.current.then(async () => {
+      try {
+        await saveSleepRecord(record, nowIso);
+        showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
+      } catch (error) {
+        console.error('Failed to quick record sleep', error);
+        hasBatchErrorRef.current = true;
+        message.error('保存失败');
+      } finally {
+        quickRecordingRef.current = false;
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) {
+          window.clearTimeout(saveTimerRef.current);
+          if (hasBatchErrorRef.current) {
+            hasBatchErrorRef.current = false;
+            setSaveState('error');
+          } else {
+            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+          }
+        }
+      }
+    });
+    saveQueueRef.current = run;
+    await run;
   }, [kpis, message, selectedDateText, showToast]);
 
   const chartDays = useMemo(() => {

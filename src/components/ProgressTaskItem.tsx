@@ -98,7 +98,13 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
     return task.startDate ? `${dayjs(task.startDate).format('MM-DD')} \u5f00\u59cb` : '';
   }, [isOverdue, projectKind, task.endDate, task.startDate]);
 
+  const [isActing, setIsActing] = useState(false);
+  const actingRef = React.useRef(false);
+
   const handleUpdateProgress = async (opts: { mode: 'absolute' | 'delta'; value: number }) => {
+    if (actingRef.current) return;
+    actingRef.current = true;
+    setIsActing(true);
     try {
       const result = await applyTaskProgress({
         taskId: task.id,
@@ -123,6 +129,9 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
     } catch (error) {
       console.error('Failed to update task progress:', error);
       message.error('更新进度失败，请重试');
+    } finally {
+      actingRef.current = false;
+      setIsActing(false);
     }
   };
 
@@ -138,6 +147,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   };
 
   const handleConfirmInlineEdit = async () => {
+    if (actingRef.current) return;
     const submittedValue = editValue ?? 0;
     const submittedMode = editMode;
     setIsEditOpen(false);
@@ -232,6 +242,8 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     intent="themed"
                     mode="primary"
                     size="sm"
+                    loading={isActing}
+                    disabled={isActing}
                     className={`${editorClassName}__actions`}
                     onClick={() => void handleConfirmInlineEdit()}
                   >
@@ -241,20 +253,20 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               }
               title={TEXT.supplement}
               trigger="click"
-              open={isEditOpen}
+              open={isEditOpen && !isActing}
               onOpenChange={(nextOpen) => {
-                if (nextOpen) openEditor();
+                if (nextOpen && !actingRef.current) openEditor();
                 else setIsEditOpen(false);
               }}
             >
-              <DSButton size="sm" intent="solid" mode="outlined" icon="clock-circle" aria-label="project-supplement-trigger">
+              <DSButton size="sm" intent="solid" mode="outlined" icon="clock-circle" disabled={isActing} aria-label="project-supplement-trigger">
                 {TEXT.supplement}
               </DSButton>
             </PaperPopover>
           </Space>
         ) : (
           <div className="progress-task-item__count-actions">
-            <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`减少${task.title}进度`} icon="minus" onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
+            <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`减少${task.title}进度`} icon="minus" onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0 || isActing} />
             <PaperPopover
               content={
                 <div className={`${editorClassName} ${editorClassName}--count`}>
@@ -270,6 +282,8 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       intent="themed"
                       mode="primary"
                       size="sm"
+                      loading={isActing}
+                      disabled={isActing}
                       className={`${editorClassName}__actions`}
                       onClick={() => void handleConfirmInlineEdit()}
                     >
@@ -280,13 +294,13 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               }
               title={TEXT.editProgress}
               trigger="click"
-              open={isEditOpen}
+              open={isEditOpen && !isActing}
               onOpenChange={(nextOpen) => {
-                if (nextOpen) openEditor();
+                if (nextOpen && !actingRef.current) openEditor();
                 else setIsEditOpen(false);
               }}
             >
-              <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`修改${task.title}进度`} icon="edit" />
+              <DSButton size="sm" intent="solid" mode="outlined" iconOnly disabled={isActing} aria-label={`修改${task.title}进度`} icon="edit" />
             </PaperPopover>
             <DSButton
               size="sm"
@@ -295,7 +309,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               iconOnly
               aria-label={`增加${task.title}进度`}
               title={isDayBlocked ? dayBlockedMessage : undefined}
-              disabled={isDayBlocked}
+              disabled={isDayBlocked || isActing}
               icon="plus"
               onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })}
             />

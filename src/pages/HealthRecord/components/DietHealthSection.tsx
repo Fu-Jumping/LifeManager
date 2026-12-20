@@ -225,7 +225,11 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));
   };
 
+  const favoritingRecordIdsRef = React.useRef<Set<string>>(new Set());
+
   const handleFavoriteRecord = async (record: DietRecord) => {
+    if (favoritingRecordIdsRef.current.has(record.id)) return;
+    favoritingRecordIdsRef.current.add(record.id);
     try {
       const db = await getDB();
       const icons = record.icons && record.icons.length > 0
@@ -254,6 +258,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     } catch (error) {
       console.error('Failed to favorite diet record:', error);
       message.error('收藏常吃失败');
+    } finally {
+      favoritingRecordIdsRef.current.delete(record.id);
     }
   };
 

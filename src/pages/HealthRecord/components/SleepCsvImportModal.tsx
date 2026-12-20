@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Select, Space, Table } from 'antd';
 import { saveSleepRecordsBatch } from '../../../commands/wellness';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
@@ -56,6 +56,8 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     wakeTime: '',
   });
   const [importing, setImporting] = useState(false);
+  const importingRef = useRef(false);
+  const fileLoadSeqRef = useRef(0);
   const [importReport, setImportReport] = useState<string>('');
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const mappingScrollbar = useTransientScrollbar();
@@ -102,13 +104,17 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   };
 
   const handleClose = () => {
+    if (importingRef.current) return;
+    fileLoadSeqRef.current += 1;
     clearImportSession();
     onClose();
   };
 
   const handleFileLoad = async (file: File) => {
+    const seq = ++fileLoadSeqRef.current;
     try {
       const text = await file.text();
+      if (seq !== fileLoadSeqRef.current) return;
       const table = parseCsvTable(text);
       if (table.headers.length === 0 || table.rows.length === 0) {
         message.error('CSV 内容为空或格式无效');
@@ -132,6 +138,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       setMappingMode(true);
       setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
     } catch (error) {
+      if (seq !== fileLoadSeqRef.current) return;
       console.error('Failed to read sleep csv file', error);
       message.error('读取 CSV 文件失败');
       clearImportSession();
@@ -160,11 +167,13 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   };
 
   const handleConfirmImport = async () => {
+    if (!open || importingRef.current) return;
     if (pendingDrafts.length === 0) {
       message.warning('请先生成可导入的记录预览');
       return;
     }
 
+    importingRef.current = true;
     try {
       setImporting(true);
       const db = await getDB();
@@ -188,6 +197,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       console.error('Failed to import sleep csv', error);
       message.error('导入失败');
     } finally {
+      importingRef.current = false;
       setImporting(false);
     }
   };
@@ -198,6 +208,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       title="导入手表 / 手环睡眠 CSV"
       open={open}
       onClose={handleClose}
+      closeDisabled={importing}
       kind="form"
       size="compact"
       width={520}
@@ -205,13 +216,13 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       dataTestId="sleep-csv-import-paper-modal"
       fixedFooter
       footer={[
-        <DSButton key="cancel" mode="outlined" intent="solid" onClick={handleClose}>
+        <DSButton key="cancel" mode="outlined" intent="solid" disabled={importing} onClick={handleClose}>
           取消
         </DSButton>,
         <DSButton
           key="confirm"
           icon={<FigmaIcon name="refresh" size={14} />}
-          disabled={pendingDrafts.length === 0}
+          disabled={pendingDrafts.length === 0 || importing}
           loading={importing}
           onClick={() => void handleConfirmImport()}
           data-testid="sleep-csv-import-confirm"

@@ -48,6 +48,9 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   const latestFetchSeqRef = useRef(0);
   const activeDateRef = useRef(date);
   activeDateRef.current = date;
+  const deleteConfirmOpenRef = useRef(false);
+  const favoritingIdsRef = useRef<Set<string>>(new Set());
+  const [favoritingIds, setFavoritingIds] = useState<Set<string>>(() => new Set());
 
   const applyRecords = useCallback((
     nextRecords: DietRecord[],
@@ -148,6 +151,8 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   }, [dayStartHour, records, showSkeletons]);
 
   const handleDelete = (record: DietRecord) => {
+    if (deleteConfirmOpenRef.current) return;
+    deleteConfirmOpenRef.current = true;
     modal.confirm({
       title: '确认删除',
       content: '确定要删除这条饮食记录吗？',
@@ -156,11 +161,21 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
       cancelText: '取消',
       onOk: async () => {
         try {
-          await softDeleteDietRecord(record.id);
-          message.success('已删除');
+          const result = await softDeleteDietRecord(record.id);
+          if (result.changed) {
+            message.success('已删除');
+          }
         } catch (error) {
           message.error('删除失败');
+        } finally {
+          deleteConfirmOpenRef.current = false;
         }
+      },
+      onCancel: () => {
+        deleteConfirmOpenRef.current = false;
+      },
+      afterClose: () => {
+        deleteConfirmOpenRef.current = false;
       },
     });
   };
@@ -270,7 +285,16 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                   className="tl-act"
                   data-testid={`diet-timeline-favorite-${record.id}`}
                   title="设为常吃"
-                  onClick={() => onFavoriteRecord?.(record)}
+                  disabled={favoritingIds.has(record.id)}
+                  onClick={() => {
+                    if (favoritingIdsRef.current.has(record.id)) return;
+                    favoritingIdsRef.current.add(record.id);
+                    setFavoritingIds(new Set(favoritingIdsRef.current));
+                    Promise.resolve(onFavoriteRecord?.(record)).finally(() => {
+                      favoritingIdsRef.current.delete(record.id);
+                      setFavoritingIds(new Set(favoritingIdsRef.current));
+                    });
+                  }}
                 >
                   ☆ 常吃
                 </button>

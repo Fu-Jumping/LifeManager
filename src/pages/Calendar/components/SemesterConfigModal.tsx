@@ -1,5 +1,5 @@
 // src/pages/Calendar/components/SemesterConfigModal.tsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { App, DatePicker, Form, InputNumber } from 'antd';
 import dayjs from 'dayjs';
 import { saveSemesterConfig } from '../../../commands/calendar';
@@ -33,11 +33,15 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (!visible) {
       return;
     }
+
+    submittingRef.current = false;
+    setLoading(false);
 
     if (currentSemester) {
       form.setFieldsValue({
@@ -57,8 +61,11 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
   }, [visible, currentSemester, form, startOfWeek, dayStartHour]);
 
   const handleOk = async () => {
+    if (!visible || submittingRef.current) return;
+    submittingRef.current = true;
+    setLoading(true);
+    let succeeded = false;
     try {
-      setLoading(true);
       const values = await form.validateFields();
 
       await saveSemesterConfig({
@@ -69,6 +76,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         isCurrent: true,
       });
 
+      succeeded = true;
       message.success('学期配置已保存');
       onSuccess();
     } catch (error) {
@@ -78,7 +86,10 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       console.error(error);
       message.error('保存失败');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -93,6 +104,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         open={visible}
         subtitle="设置当前周历学期范围"
         onClose={onCancel}
+        closeDisabled={loading}
         kind="form"
         size="compact"
         width={560}
@@ -103,12 +115,12 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           <DSButton key="cancel" mode="outlined" onClick={onCancel} disabled={loading}>
             取消
           </DSButton>,
-          <DSButton key="save" loading={loading} onClick={handleOk}>
+          <DSButton key="save" loading={loading} disabled={loading} onClick={handleOk}>
             保存
           </DSButton>,
         ]}
       >
-        <Form form={form} layout="vertical" className="paper-form-stack semester-config-paper-form">
+        <Form form={form} layout="vertical" disabled={loading} className="paper-form-stack semester-config-paper-form">
           <section className="paper-section-card">
           <Form.Item
             name="name"

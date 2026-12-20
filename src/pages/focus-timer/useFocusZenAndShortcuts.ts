@@ -246,6 +246,7 @@ export const useFocusZenAndShortcuts = (
       if (hasVisibleFocusOverlay()) return;
 
       if (event.key === 'Escape') {
+        if (event.repeat) return;
         if (isPopoverOpen) return;
         if (stateRef.current.immersive) {
           onToggleImmersive();
@@ -258,6 +259,7 @@ export const useFocusZenAndShortcuts = (
       }
 
       if (event.code === 'Space') {
+        if (event.repeat) return;
         if (target instanceof HTMLElement && target.closest('button, [role="button"]')) return;
         event.preventDefault();
         onToggleRun();
@@ -284,12 +286,14 @@ export const useFocusZenAndShortcuts = (
       }
 
       if (event.key === 'm' || event.key === 'M') {
+        if (event.repeat) return;
         event.preventDefault();
         onToggleMute();
         return;
       }
 
       if (event.key === 'f' || event.key === 'F') {
+        if (event.repeat) return;
         event.preventDefault();
         onToggleImmersive();
       }

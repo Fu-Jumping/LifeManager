@@ -25,6 +25,7 @@ type CalendarLeftRailProps = {
   courseExceptions?: CourseException[];
   layers: Record<CalendarLayerKey, boolean>;
   quickSchedulingTaskId?: string | null;
+  quickSchedulingIds?: Set<string>;
   onMonthChange: (month: dayjs.Dayjs) => void;
   onSelectDate: (date: string) => void;
   onToggleLayer: (layer: CalendarLayerKey) => void;
@@ -60,6 +61,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   courseExceptions = [],
   layers,
   quickSchedulingTaskId,
+  quickSchedulingIds,
   onMonthChange,
   onSelectDate,
   onToggleLayer,
@@ -285,8 +287,10 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                 className="cal-backlog-card__quick"
                 aria-label="快捷排入空档"
                 title="快捷排入空档"
+                disabled={Boolean(quickSchedulingIds?.has(task.id))}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (quickSchedulingIds?.has(task.id)) return;
                   onQuickSchedule(task);
                 }}
               >

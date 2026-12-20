@@ -282,9 +282,10 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   };
 
   const handleSave = async () => {
-    if (savingRef.current || deletingRef.current) return;
+    if (!open || savingRef.current || deletingRef.current) return;
     savingRef.current = true;
     setSaving(true);
+    let succeeded = false;
     try {
       commitNumberDraft('total', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
       commitNumberDraft('step', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
@@ -296,10 +297,11 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       const clampedTotal = clampNumber(values.total, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
       const clampedStep = clampNumber(values.step, MIN_STEPPER_VALUE, clampedTotal);
       const nextKind: ProjectKind = endDate ? 'stage' : 'continuous';
+      const targetTask = task ?? snapshotTask;
 
-      if (task) {
-        const latestTask = await taskRepository.findById(task.id).catch(() => undefined);
-        const dbTask = latestTask && !latestTask.deletedAt ? latestTask : task;
+      if (targetTask) {
+        const latestTask = await taskRepository.findById(targetTask.id).catch(() => undefined);
+        const dbTask = latestTask && !latestTask.deletedAt ? latestTask : targetTask;
         const prevKind = kindFromTask(dbTask);
         const prevConfig = dbTask.progressConfig;
         const prevIsTime = prevConfig?.type === 'time' && prevConfig?.unit !== '天';
@@ -339,6 +341,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         };
         const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
         await saveTask(synced);
+        succeeded = true;
         onSaved(clampedStep, synced.id);
       } else {
         const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, 0);
@@ -364,6 +367,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         };
         const synced = syncProjectTask(created, logicalToday, dayStartHour).task;
         await saveTask(synced);
+        succeeded = true;
         onSaved(clampedStep, synced.id);
       }
     } catch (error) {
@@ -372,24 +376,34 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         message.error('保存项目失败，请重试');
       }
     } finally {
-      savingRef.current = false;
-      setSaving(false);
+      if (!succeeded) {
+        savingRef.current = false;
+        setSaving(false);
+      }
     }
   };
 
   const handleDelete = async () => {
-    if (!displayTask || deletingRef.current || savingRef.current) return;
+    if (!open || !displayTask || deletingRef.current || savingRef.current) return;
     deletingRef.current = true;
     setDeleting(true);
+    let succeeded = false;
     try {
-      await softDeleteTask(displayTask.id);
-      onDeleted?.(displayTask.id);
+      const result = await softDeleteTask(displayTask.id);
+      succeeded = true;
+      if (result.changed) {
+        onDeleted?.(displayTask.id);
+      } else {
+        onClose();
+      }
     } catch (error) {
       console.error('Project quick delete failed:', error);
       message.error('删除项目失败，请重试');
     } finally {
-      deletingRef.current = false;
-      setDeleting(false);
+      if (!succeeded) {
+        deletingRef.current = false;
+        setDeleting(false);
+      }
     }
   };
 
@@ -399,6 +413,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       title={editing ? '编辑项目' : '新建项目'}
       open={open}
       onClose={onClose}
+      closeDisabled={saving || deleting}
       kind="form"
       size="compact"
       width={480}
@@ -432,9 +447,9 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         </div>
       )}
     >
-      <Form form={form} layout="vertical" className="paper-form-stack pc-dlg-fields">
+      <Form form={form} layout="vertical" disabled={saving || deleting} className="paper-form-stack pc-dlg-fields">
         <Form.Item name="title" label="名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
-          <DSInput placeholder="例如：英语六级冲刺计划" maxLength={60} onPressEnter={() => void handleSave()} />
+          <DSInput disabled={saving || deleting} placeholder="例如：英语六级冲刺计划" maxLength={60} onPressEnter={() => void handleSave()} />
         </Form.Item>
 
         <div className="pc-dlg-grid">
@@ -456,7 +471,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               <DSInput
                 placeholder="套 / 分钟 / 天"
                 maxLength={8}
-                disabled={currentKind === '天数坚持'}
+                disabled={saving || deleting || currentKind === '天数坚持'}
                 onPressEnter={() => void handleSave()}
               />
             )}

@@ -68,6 +68,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
   const [pendingCheckInKeys, setPendingCheckInKeys] = useState<Set<string>>(() => new Set());
   const deletingHabitIdsRef = useRef<Set<string>>(new Set());
   const [deletingHabitIds, setDeletingHabitIds] = useState<Set<string>>(() => new Set());
+  const startingFocusRef = useRef(false);
   const [isFormVisible, setIsFormVisible] = useState(false);
   const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'manage'>('dashboard');
@@ -304,7 +305,13 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         setStatsVisible(false);
         setSelectedStatsHabitId(null);
       }
-      showPcToast(`已删除习惯「${habit.title}」`);
+      if (editingHabit?.id === habit.id) {
+        setIsFormVisible(false);
+        setEditingHabit(null);
+      }
+      if (result.changed) {
+        showPcToast(`已删除习惯「${habit.title}」`);
+      }
     } catch (error) {
       console.error('Failed to archive habit:', error);
       message.error('删除习惯失败，请重试');
@@ -384,9 +391,14 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         }}
         onStartFocus={(habit) => {
           if (focusActive) {
-            message.warning('请先结束当前专注');
+            message.warning({ key: 'habit-focus-active', content: '请先结束当前专注' });
             return;
           }
+          if (startingFocusRef.current) return;
+          startingFocusRef.current = true;
+          window.setTimeout(() => {
+            startingFocusRef.current = false;
+          }, 500);
           window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
         }}
         onAddHabit={() => { setEditingHabit(null); setIsFormVisible(true); }}

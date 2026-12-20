@@ -47,6 +47,20 @@ export const focusSessionFallbackSnapshot = createFallbackSnapshot();
 export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
   const [snapshot, setSnapshot] = React.useState<FocusSessionSnapshot>(focusSessionFallbackSnapshot);
   const [hydrated, setHydrated] = React.useState(false);
+  const lastSeqRef = React.useRef<number>(-1);
+  const snapshotRef = React.useRef<FocusSessionSnapshot>(focusSessionFallbackSnapshot);
+
+  const commitSnapshot = React.useCallback((nextSnapshot: FocusSessionSnapshot) => {
+    if (typeof nextSnapshot.seq === 'number') {
+      if (nextSnapshot.seq < lastSeqRef.current) {
+        return snapshotRef.current;
+      }
+      lastSeqRef.current = nextSnapshot.seq;
+    }
+    snapshotRef.current = nextSnapshot;
+    setSnapshot(nextSnapshot);
+    return nextSnapshot;
+  }, []);
 
   React.useEffect(() => {
     const api = getElectronAPI();
@@ -55,7 +69,7 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
 
     const unsubscribe = api?.focusSessionSubscribe?.((nextSnapshot) => {
       hasLiveSnapshot = true;
-      setSnapshot(nextSnapshot);
+      commitSnapshot(nextSnapshot);
       setHydrated(true);
     });
 
@@ -67,7 +81,7 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
         .then((nextSnapshot) => {
           if (cancelled) return;
           if (nextSnapshot && !hasLiveSnapshot) {
-            setSnapshot(nextSnapshot);
+            commitSnapshot(nextSnapshot);
           }
           setHydrated(true);
         })
@@ -82,16 +96,15 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
       cancelled = true;
       unsubscribe?.();
     };
-  }, []);
+  }, [commitSnapshot]);
 
   const applySnapshot = React.useCallback((nextSnapshot: FocusSessionSnapshot | null | undefined) => {
     if (nextSnapshot) {
-      setSnapshot(nextSnapshot);
-      return nextSnapshot;
+      return commitSnapshot(nextSnapshot);
     }
 
-    return snapshot;
-  }, [snapshot]);
+    return snapshotRef.current;
+  }, [commitSnapshot]);
 
   const start = React.useCallback(async (input: FocusSessionStartInput) => {
     const nextSnapshot = await getElectronAPI()?.focusSessionStart?.(input);

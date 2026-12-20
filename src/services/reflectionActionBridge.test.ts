@@ -10,9 +10,11 @@ const saveExecutionMock = vi.hoisted(() => vi.fn());
 const readAllExecutionsMock = vi.hoisted(() => vi.fn());
 const updateProposalStatusMock = vi.hoisted(() => vi.fn());
 const updateReflectionLetterActionMock = vi.hoisted(() => vi.fn());
+const listActiveReflectionLettersMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../commands/reflectionLetters', () => ({
   updateReflectionLetterAction: updateReflectionLetterActionMock,
+  listActiveReflectionLetters: listActiveReflectionLettersMock,
 }));
 
 vi.mock('./aiActionExecutor', () => ({
@@ -129,6 +131,7 @@ describe('applyReflectionProposal* write-backs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
+    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
   it('writes confirmed status with task and undo handles', async () => {
@@ -180,6 +183,7 @@ describe('confirmReflectionLetterAction', () => {
     saveProposalsMock.mockResolvedValue([]);
     saveExecutionMock.mockResolvedValue([]);
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
+    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
   it('runs the risk decision, executes through the bus and writes the letter back', async () => {
@@ -249,6 +253,45 @@ describe('confirmReflectionLetterAction', () => {
     expect(executeAIActionProposalMock).not.toHaveBeenCalled();
     expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
   });
+
+  it('rejects concurrent duplicate confirmations and already-handled letters', async () => {
+    let releaseFirst!: () => void;
+    executeAIActionProposalMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseFirst = () => resolve({
+          proposal: { id: 'reflection-action:letter-1', status: 'executed' },
+          execution: createExecution(),
+        });
+      }),
+    );
+
+    const firstPromise = confirmReflectionLetterAction(createLetter(), '行动', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T21:00:00.000Z',
+    });
+    const duplicateResult = await confirmReflectionLetterAction(createLetter(), '行动', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T21:00:00.000Z',
+    });
+    expect(duplicateResult.ok).toBe(false);
+    releaseFirst();
+    const firstResult = await firstPromise;
+    expect(firstResult.ok).toBe(true);
+    expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+
+    listActiveReflectionLettersMock.mockResolvedValueOnce([
+      createLetter({ suggestedAction: { title: '行动', status: 'confirmed' } }),
+    ]);
+    const alreadyConfirmed = await confirmReflectionLetterAction(createLetter(), '行动', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T21:00:00.000Z',
+    });
+    expect(alreadyConfirmed.ok).toBe(false);
+    expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('undoReflectionLetterAction', () => {
@@ -257,6 +300,7 @@ describe('undoReflectionLetterAction', () => {
     saveExecutionMock.mockResolvedValue([]);
     updateProposalStatusMock.mockResolvedValue([]);
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
+    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
   it('undoes via the execution handle and returns the letter to suggested', async () => {

@@ -1,5 +1,5 @@
 // src/pages/Calendar/components/CourseEditModal.tsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   App,
   Form,
@@ -81,6 +81,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const { message } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
+  const [snapshotCourse, setSnapshotCourse] = useState<Course | null>(course ?? null);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
   const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
   const maxExistingEndWeek = Math.max(0, ...(course?.schedule ?? []).map((item) => item.endWeek || 0));
@@ -93,6 +95,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       if (!visible) {
         return;
       }
+
+      submittingRef.current = false;
+      setLoading(false);
+      setSnapshotCourse(course ?? null);
 
       const currentSemester = await getCurrentSemester();
       if (!alive) {
@@ -154,8 +160,11 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   }, [visible, course, form]);
 
   const handleOk = async () => {
+    if (!visible || submittingRef.current) return;
+    submittingRef.current = true;
+    setLoading(true);
+    let succeeded = false;
     try {
-      setLoading(true);
       const values = await form.validateFields();
 
       const schedules: CourseSchedule[] = values.schedule.map((schedule: any) => ({
@@ -173,10 +182,11 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }));
 
       const nowIso = new Date().toISOString();
+      const targetCourse = course ?? snapshotCourse;
 
-      if (course) {
+      if (targetCourse) {
         await saveCourse({
-          ...course,
+          ...targetCourse,
           name: values.name.trim(),
           teacher: values.teacher,
           color: values.color,
@@ -200,6 +210,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         message.success('课程已创建');
       }
 
+      succeeded = true;
       onSuccess();
     } catch (error) {
       if ((error as { errorFields?: unknown[] } | null)?.errorFields) {
@@ -208,25 +219,37 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       console.error(error);
       message.error('保存失败');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   const handleDelete = async () => {
-    if (!course) {
+    const targetCourse = course ?? snapshotCourse;
+    if (!visible || !targetCourse || submittingRef.current) {
       return;
     }
 
+    submittingRef.current = true;
+    setLoading(true);
+    let succeeded = false;
     try {
-      setLoading(true);
-      await softDeleteCourse(course.id);
-      message.success('课程已删除');
+      const result = await softDeleteCourse(targetCourse.id);
+      succeeded = true;
+      if (result.changed) {
+        message.success('课程已删除');
+      }
       onSuccess();
     } catch (error) {
       console.error(error);
       message.error('删除失败');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -242,6 +265,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         open={visible}
         subtitle={course ? '调整课程信息与上课时间' : '添加课程到当前学期'}
         onClose={onCancel}
+        closeDisabled={loading}
         kind="form"
         size="wide"
         width={700}
@@ -254,14 +278,16 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               key="delete"
               title="确定删除这门课程吗？"
               onConfirm={handleDelete}
+              disabled={loading}
               okText="删除"
               cancelText="取消"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, loading, disabled: loading }}
               classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
             >
               <DSButton
                 intent="danger"
                 mode="outlined"
+                disabled={loading}
                 icon={<FigmaIcon name="trash" size={16} />}
                 className="task-edit-paper-form__delete"
                 data-testid="course-edit-delete"
@@ -270,15 +296,15 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               </DSButton>
             </Popconfirm>
           ) : null,
-          <DSButton key="cancel" mode="outlined" onClick={onCancel}>
+          <DSButton key="cancel" mode="outlined" disabled={loading} onClick={onCancel}>
             取消
           </DSButton>,
-          <DSButton key="submit" loading={loading} onClick={handleOk}>
+          <DSButton key="submit" loading={loading} disabled={loading} onClick={handleOk}>
             保存
           </DSButton>,
         ]}
       >
-        <Form form={form} layout="vertical" className="paper-form-stack course-edit-paper-form">
+        <Form form={form} layout="vertical" disabled={loading} className="paper-form-stack course-edit-paper-form">
           <section className="paper-section-card">
             <div className="paper-form-row">
               <Form.Item

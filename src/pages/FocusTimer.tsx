@@ -20,7 +20,7 @@ import { useFocusTimerController } from './focus-timer/useFocusTimerController';
 import { useFocusTimerMedia } from './focus-timer/useFocusTimerMedia';
 import { useFocusTodayStats } from './focus-timer/useFocusTodayStats';
 import { hasVisibleAntdOverlay } from './focus-timer/useFocusZenAndShortcuts';
-import { saveSettings } from '../commands/settings';
+import { updateUserSettings } from '../commands/settings';
 
 const { Suspense, lazy } = React;
 
@@ -101,6 +101,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const nativeFullscreenRequestedRef = React.useRef(false);
   const onFullscreenChangeRef = React.useRef(onFullscreenChange);
   const refreshAfterSessionCompletedRef = React.useRef<() => void>(() => {});
+  const stopConfirmOpenRef = React.useRef(false);
+  const stopActionInFlightRef = React.useRef(false);
+  const pomodoroMinutesRef = React.useRef(appSettings?.focus?.defaultDuration ?? 25);
+  const pomodoroSettingsRef = React.useRef(normalizePomodoroSettings(appSettings?.focus?.pomodoro));
+  const [optimisticPomodoroMinutes, setOptimisticPomodoroMinutes] = React.useState<number | null>(null);
+  const [optimisticPomodoroSettings, setOptimisticPomodoroSettings] = React.useState<ReturnType<typeof normalizePomodoroSettings> | null>(null);
 
   React.useEffect(() => {
     onFullscreenChangeRef.current = onFullscreenChange;
@@ -256,28 +262,56 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [appSettings?.focus?.sounds?.enabled, volume]);
 
   const pomodoroSettings = React.useMemo(
-    () => normalizePomodoroSettings(appSettings?.focus?.pomodoro),
-    [appSettings?.focus?.pomodoro],
+    () => optimisticPomodoroSettings ?? normalizePomodoroSettings(appSettings?.focus?.pomodoro),
+    [appSettings?.focus?.pomodoro, optimisticPomodoroSettings],
   );
+  const effectivePomodoroMinutes = optimisticPomodoroMinutes ?? (appSettings?.focus?.defaultDuration ?? 25);
+
+  React.useEffect(() => {
+    pomodoroMinutesRef.current = appSettings?.focus?.defaultDuration ?? 25;
+    setOptimisticPomodoroMinutes(null);
+  }, [appSettings?.focus?.defaultDuration]);
+
+  React.useEffect(() => {
+    pomodoroSettingsRef.current = normalizePomodoroSettings(appSettings?.focus?.pomodoro);
+    setOptimisticPomodoroSettings(null);
+  }, [appSettings?.focus?.pomodoro]);
 
   const controller = useFocusTimerController({
-    defaultDurationMinutes: appSettings?.focus?.defaultDuration ?? 25,
+    defaultDurationMinutes: effectivePomodoroMinutes,
     pomodoroSettings,
     volume,
     soundsEnabled: appSettings?.focus?.sounds?.enabled !== false,
     selection,
     onSelectionChange: setSelection,
-    onInfo: (message) => messageApi.info(message),
-    onWarning: (message) => messageApi.warning(message),
-    onSuccess: (message) => messageApi.success(message),
-    onError: (message) => messageApi.error(message),
+    onInfo: (message) => messageApi.info({ key: 'focus-info', content: message }),
+    onWarning: (message) => messageApi.warning({ key: 'focus-warning', content: message }),
+    onSuccess: (message) => messageApi.success({ key: 'focus-success', content: message }),
+    onError: (message) => messageApi.error({ key: 'focus-error', content: message }),
     confirmStop: ({ onOk }) => {
+      if (stopConfirmOpenRef.current) return;
+      stopConfirmOpenRef.current = true;
       modalApi.confirm({
         title: '结束本次专注？',
         content: '结束后会保存当前专注段，休息时长不会计入。',
         okText: '结束',
         cancelText: '继续专注',
-        onOk,
+        onOk: async () => {
+          if (stopActionInFlightRef.current) return;
+          stopActionInFlightRef.current = true;
+          try {
+            await onOk();
+          } finally {
+            stopActionInFlightRef.current = false;
+            stopConfirmOpenRef.current = false;
+          }
+        },
+        onCancel: () => {
+          stopConfirmOpenRef.current = false;
+        },
+        afterClose: () => {
+          stopConfirmOpenRef.current = false;
+        },
       });
     },
     playSfx,
@@ -365,7 +399,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   ]);
 
   const handleExitFullscreen = React.useCallback(() => {
-    if (!isFullScreen && fullscreenTransition !== 'entering') return;
+    if ((!isFullScreen && fullscreenTransition !== 'entering') || fullscreenTransition === 'exiting') return;
 
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
@@ -492,7 +526,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [activeSettingsPanel, computeSettingsPanelPosition, isFullScreen, renderedSettingsPanel]);
 
   const showMissingSelectionWarning = React.useCallback(() => {
-    messageApi.warning('请先选择专注内容');
+    messageApi.warning({ key: 'focus-missing-selection', content: '请先选择专注内容' });
   }, [messageApi]);
 
   React.useEffect(() => {
@@ -523,45 +557,39 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const allowManualEntry = appSettings?.focus?.allowManualEntry !== false;
   const todayStats = useFocusTodayStats(records.focusLogs, currentDate);
 
-  /* 番茄钟参数浮层（未开始可调，原型 24226-24250）：写入与设置页相同的真源
-     settings.focus（同走 saveSettings 命令；updateUserSettings 的 patch 白名单不含
-     focus.pomodoro，故此处与设置页一致直接落全量 settings）。 */
+  /* 番茄钟参数浮层（未开始可调）：维护乐观 ref 并走 updateUserSettings 最小 patch 合并，避免连续点击覆盖。 */
   const changePomodoroMinutes = React.useCallback(async (minutes: number) => {
-    const dbData = await getDB();
-    const nextSettings = dbData.settings ?? ({} as AppSettings);
-    await saveSettings({
-      ...nextSettings,
+    pomodoroMinutesRef.current = minutes;
+    setOptimisticPomodoroMinutes(minutes);
+    await updateUserSettings({
       focus: {
-        ...nextSettings.focus,
         defaultDuration: minutes,
       },
     }).catch(() => undefined);
   }, []);
   const changePomodoroRounds = React.useCallback(async (rounds: number) => {
-    const dbData = await getDB();
-    const nextSettings = dbData.settings ?? ({} as AppSettings);
-    await saveSettings({
-      ...nextSettings,
+    const next = normalizePomodoroSettings({
+      ...pomodoroSettingsRef.current,
+      rounds,
+    });
+    pomodoroSettingsRef.current = next;
+    setOptimisticPomodoroSettings(next);
+    await updateUserSettings({
       focus: {
-        ...nextSettings.focus,
-        pomodoro: normalizePomodoroSettings({
-          ...nextSettings.focus?.pomodoro,
-          rounds,
-        }),
+        pomodoro: { rounds: next.rounds },
       },
     }).catch(() => undefined);
   }, []);
   const changePomodoroBreak = React.useCallback(async (minutes: number) => {
-    const dbData = await getDB();
-    const nextSettings = dbData.settings ?? ({} as AppSettings);
-    await saveSettings({
-      ...nextSettings,
+    const next = normalizePomodoroSettings({
+      ...pomodoroSettingsRef.current,
+      shortBreakMinutes: minutes,
+    });
+    pomodoroSettingsRef.current = next;
+    setOptimisticPomodoroSettings(next);
+    await updateUserSettings({
       focus: {
-        ...nextSettings.focus,
-        pomodoro: normalizePomodoroSettings({
-          ...nextSettings.focus?.pomodoro,
-          shortBreakMinutes: minutes,
-        }),
+        pomodoro: { shortBreakMinutes: next.shortBreakMinutes },
       },
     }).catch(() => undefined);
   }, []);
@@ -579,7 +607,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           controller={controller}
           media={media}
           timeDisplay={timeDisplay}
-          pomodoroMinutes={appSettings?.focus?.defaultDuration ?? 25}
+          pomodoroMinutes={effectivePomodoroMinutes}
           pomodoroRounds={pomodoroSettings.rounds}
           pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
           onPomodoroMinutesChange={changePomodoroMinutes}
@@ -601,7 +629,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           records={records}
           todayStats={todayStats}
           achievements={records.achievements}
-          pomodoroMinutes={appSettings?.focus?.defaultDuration ?? 25}
+          pomodoroMinutes={effectivePomodoroMinutes}
           pomodoroRounds={pomodoroSettings.rounds}
           pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
           onPomodoroMinutesChange={changePomodoroMinutes}

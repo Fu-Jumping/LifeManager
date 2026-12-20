@@ -105,7 +105,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   const chipCommittedRef = useRef(false);
   const [dragging, setDragging] = useState<'bed' | 'wake' | null>(null);
   // 拖动期间的最新值镜像：pointerup 提交时闭包里的 state 已过期，用 ref 保证提交真实拖动结果。
-  const latestRef = useRef({ bed: bedMinutes, wake: wakeMinutes, latency });
+  const latestRef = useRef({ bed: bedMinutes, wake: wakeMinutes, latency, awakenings });
 
   useEffect(() => () => {
     dragCleanupRef.current?.();
@@ -127,7 +127,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     setWakeMinutes(nextWake);
     setLatency(nextLatency);
     setAwakenings(record.nightAwakenings ?? 0);
-    latestRef.current = { bed: nextBed, wake: nextWake, latency: nextLatency };
+    latestRef.current = { bed: nextBed, wake: nextWake, latency: nextLatency, awakenings: record.nightAwakenings ?? 0 };
   }, [chipEditor, dragging, record.bedTime, record.nightAwakenings, record.sleepLatencyMinutes, record.wakeTime]);
 
   const activeBedTime = isOutOfTrack ? record.bedTime : minToHm(bedMinutes);
@@ -186,7 +186,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     const kind = Math.abs(clicked - bedMinutes) <= Math.abs(clicked - wakeMinutes) ? 'bed' : 'wake';
     const nextBed = kind === 'bed' ? clampBed(clicked, wakeMinutes, latency, bedMinutes) : bedMinutes;
     const nextWake = kind === 'wake' ? clampWake(clicked, bedMinutes, latency, wakeMinutes) : wakeMinutes;
-    latestRef.current = { bed: nextBed, wake: nextWake, latency };
+    latestRef.current = { ...latestRef.current, bed: nextBed, wake: nextWake, latency };
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
     commitValues({ bed: nextBed, wake: nextWake, latency });
@@ -198,7 +198,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     const rect = railRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
     dragCleanupRef.current?.();
-    latestRef.current = { bed: bedMinutes, wake: wakeMinutes, latency };
+    latestRef.current = { ...latestRef.current, bed: bedMinutes, wake: wakeMinutes, latency };
     dragRef.current = { kind, rect };
     setDragging(kind);
     let committed = false;
@@ -251,7 +251,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     const base = kind === 'bed' ? bedMinutes : wakeMinutes;
     const nextBed = kind === 'bed' ? clampBed(base + delta, wakeMinutes, latency, bedMinutes) : bedMinutes;
     const nextWake = kind === 'wake' ? clampWake(base + delta, bedMinutes, latency, wakeMinutes) : wakeMinutes;
-    latestRef.current = { bed: nextBed, wake: nextWake, latency };
+    latestRef.current = { ...latestRef.current, bed: nextBed, wake: nextWake, latency };
     setBedMinutes(nextBed);
     setWakeMinutes(nextWake);
     commitValues({ bed: nextBed, wake: nextWake, latency });
@@ -278,7 +278,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
       const roundedLatency = Number.isFinite(parsedLatency) ? Math.round(parsedLatency) : 0;
       const value = Math.max(0, Math.min(maxLatencyMinutes, roundedLatency));
       setChipError(null);
-      latestRef.current = { bed: bedMinutes, wake: wakeMinutes, latency: value };
+      latestRef.current = { ...latestRef.current, bed: bedMinutes, wake: wakeMinutes, latency: value };
       setLatency(value);
       commitValues({ bed: bedMinutes, wake: wakeMinutes, latency: value });
       return;
@@ -305,16 +305,18 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
       return;
     }
     setChipError(null);
-    latestRef.current = { bed, wake, latency };
+    latestRef.current = { ...latestRef.current, bed, wake, latency };
     setBedMinutes(bed);
     setWakeMinutes(wake);
     commitValues({ bed, wake, latency });
   };
 
   const cycleAwakenings = () => {
-    const next = awakenings >= 4 ? 0 : awakenings + 1;
+    const current = latestRef.current;
+    const next = current.awakenings >= 4 ? 0 : current.awakenings + 1;
+    latestRef.current = { ...current, awakenings: next };
     setAwakenings(next);
-    commitValues({ bed: bedMinutes, wake: wakeMinutes, latency }, next);
+    commitValues({ bed: current.bed, wake: current.wake, latency: current.latency }, next);
   };
 
   const diff = previousNet != null ? win.net - previousNet : null;

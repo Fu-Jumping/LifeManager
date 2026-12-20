@@ -2,7 +2,10 @@ import dayjs from 'dayjs';
 import type { ReflectionLetter } from '../types';
 import type { AIActionExecution, AIActionProposal } from '../types/ai';
 import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
-import { updateReflectionLetterAction } from '../commands/reflectionLetters';
+import {
+  listActiveReflectionLetters,
+  updateReflectionLetterAction,
+} from '../commands/reflectionLetters';
 import { executeAIActionProposal, undoAIActionExecution, isAIActionToolUndoable } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { aiChatRepository } from '../repositories/aiChatRepository';
@@ -161,6 +164,8 @@ export interface ConfirmReflectionLetterActionResult {
   execution?: AIActionExecution;
 }
 
+const inFlightLetterActionIds = new Set<string>();
+
 /**
  * 周复盘中心的完整确认流程（支持改写标题）：
  * 构造提案 → 本地风险裁决 → 总线执行 → 持久化 → 回写信件。
@@ -171,42 +176,60 @@ export const confirmReflectionLetterAction = async (
   finalTitle: string,
   context: ReflectionProposalBuildContext,
 ): Promise<ConfirmReflectionLetterActionResult> => {
-  const originalTitle = letter.suggestedAction.title;
-  const isRewritten = finalTitle !== originalTitle;
-  const proposal = buildReflectionLetterProposal(letter, finalTitle, context);
-  // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
-  const decision = decideAIActionExecutionMode(proposal, {
-    undoAvailable: isAIActionToolUndoable(proposal.toolName),
-  });
-  if (decision.executionMode === 'blocked') {
-    return { ok: false, reason: `这个动作没有通过本地安全校验：${decision.reason}` };
+  if (letter.suggestedAction.status !== 'suggested') {
+    return { ok: false, reason: '这份复盘的行动已经处理过了' };
   }
+  if (inFlightLetterActionIds.has(letter.id)) {
+    return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
+  }
+  inFlightLetterActionIds.add(letter.id);
+  try {
+    if (typeof listActiveReflectionLetters === 'function') {
+      const latestLetters = await listActiveReflectionLetters();
+      const latestLetter = latestLetters.find((item) => item.id === letter.id);
+      if (latestLetter && latestLetter.suggestedAction.status !== 'suggested') {
+        return { ok: false, reason: '这份复盘的行动已经处理过了' };
+      }
+    }
+    const originalTitle = letter.suggestedAction.title;
+    const isRewritten = finalTitle !== originalTitle;
+    const proposal = buildReflectionLetterProposal(letter, finalTitle, context);
+    // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
+    const decision = decideAIActionExecutionMode(proposal, {
+      undoAvailable: isAIActionToolUndoable(proposal.toolName),
+    });
+    if (decision.executionMode === 'blocked') {
+      return { ok: false, reason: `这个动作没有通过本地安全校验：${decision.reason}` };
+    }
 
-  const planDate = getReflectionActionPlanDate(letter);
-  const result = await executeAIActionProposal({
-    proposal,
-    activeDate: planDate,
-    weekRange: { start: letter.weekStart, end: letter.weekEnd },
-    executor: 'user-confirmed',
-    nowIso: context.nowIso,
-  });
-  await aiChatRepository.saveProposals([result.proposal]);
-  await aiChatRepository.saveExecution(result.execution);
-  if (isRewritten) {
-    await applyReflectionProposalRewritten({
-      letterId: letter.id,
-      execution: result.execution,
-      finalTitle,
+    const planDate = getReflectionActionPlanDate(letter);
+    const result = await executeAIActionProposal({
+      proposal,
+      activeDate: planDate,
+      weekRange: { start: letter.weekStart, end: letter.weekEnd },
+      executor: 'user-confirmed',
       nowIso: context.nowIso,
     });
-  } else {
-    await applyReflectionProposalConfirmed({
-      letterId: letter.id,
-      execution: result.execution,
-      nowIso: context.nowIso,
-    });
+    await aiChatRepository.saveProposals([result.proposal]);
+    await aiChatRepository.saveExecution(result.execution);
+    if (isRewritten) {
+      await applyReflectionProposalRewritten({
+        letterId: letter.id,
+        execution: result.execution,
+        finalTitle,
+        nowIso: context.nowIso,
+      });
+    } else {
+      await applyReflectionProposalConfirmed({
+        letterId: letter.id,
+        execution: result.execution,
+        nowIso: context.nowIso,
+      });
+    }
+    return { ok: true, execution: result.execution };
+  } finally {
+    inFlightLetterActionIds.delete(letter.id);
   }
-  return { ok: true, execution: result.execution };
 };
 
 /** 周复盘中心的完整撤销流程：按信上的执行句柄定位 → 撤销 → 提案置 undone → 信回 suggested。 */
@@ -214,20 +237,28 @@ export const undoReflectionLetterAction = async (
   letter: ReflectionLetter,
   nowIso?: string,
 ): Promise<ConfirmReflectionLetterActionResult> => {
+  if (inFlightLetterActionIds.has(letter.id)) {
+    return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
+  }
   const executionId = letter.suggestedAction.actionExecutionId;
   if (!executionId) {
     return { ok: false, reason: '没有找到可撤销的写入记录' };
   }
 
-  const executions = await aiChatRepository.readAllExecutions();
-  const execution = executions.find((item) => item.id === executionId);
-  if (!execution || execution.undoneAt) {
-    return { ok: false, reason: '没有找到可撤销的写入记录' };
-  }
+  inFlightLetterActionIds.add(letter.id);
+  try {
+    const executions = await aiChatRepository.readAllExecutions();
+    const execution = executions.find((item) => item.id === executionId);
+    if (!execution || execution.undoneAt) {
+      return { ok: false, reason: '没有找到可撤销的写入记录' };
+    }
 
-  const undone = await undoAIActionExecution(execution);
-  await aiChatRepository.saveExecution(undone);
-  await aiChatRepository.updateProposalStatus(execution.proposalId, { status: 'undone' });
-  await applyReflectionProposalUndone(letter.id, nowIso ?? new Date().toISOString());
-  return { ok: true, execution: undone };
+    const undone = await undoAIActionExecution(execution);
+    await aiChatRepository.saveExecution(undone);
+    await aiChatRepository.updateProposalStatus(execution.proposalId, { status: 'undone' });
+    await applyReflectionProposalUndone(letter.id, nowIso ?? new Date().toISOString());
+    return { ok: true, execution: undone };
+  } finally {
+    inFlightLetterActionIds.delete(letter.id);
+  }
 };

@@ -347,7 +347,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const handleDelete = async (task: Task) => {
     if (!beginTaskAction(task.id)) return;
     try {
-      await softDeleteTask(task.id);
+      const result = await softDeleteTask(task.id);
+      if (!result.changed) return;
       if (selectedId === task.id) setSelectedId(null);
       showPcToast(`已删除「${task.title}」`);
       onTaskRefresh();
@@ -608,6 +609,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       mode="outlined"
                       intent="solid"
                       icon="bolt"
+                      disabled={isTaskActing}
                       onClick={(event) => {
                         event.stopPropagation();
                         window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
@@ -633,9 +635,9 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       description="项目会移入回收站，推进记录保留。"
                       okText="删除"
                       cancelText="取消"
-                      okButtonProps={{ danger: true, loading: isTaskActing }}
+                      okButtonProps={{ danger: true, loading: isTaskActing, disabled: isTaskActing }}
                       classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
-                      onConfirm={() => void handleDelete(task)}
+                      onConfirm={() => handleDelete(task)}
                     >
                       <DSGhostButton
                         size="sm"
@@ -672,6 +674,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   intent="solid"
                   icon="edit"
                   className="pc-detail-edit-btn"
+                  disabled={selectedActing}
                   onClick={() => onView(selectedTask)}
                 >
                   编辑项目

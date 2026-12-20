@@ -36,6 +36,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   // 弹窗「单步步长」为组件态（不落库），下传行内步进器沿用。
   const [stepOverrides, setStepOverrides] = useState<Record<string, number>>({});
   const [lastSavedStep, setLastSavedStep] = useState<{ taskId: string; step: number; seq: number } | null>(null);
+  const dataEpochRef = React.useRef(0);
 
   const viewingTask = useMemo(
     () => (viewingTaskId ? tasks.find((item) => item.id === viewingTaskId && !item.deletedAt) ?? null : null),
@@ -43,16 +44,21 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   );
 
   const fetchData = useCallback(async () => {
+    const epoch = ++dataEpochRef.current;
     try {
       const db = await getDB();
+      if (epoch !== dataEpochRef.current) return;
       setTasks(db.tasks || []);
       setProgressRecords(db.progressRecords || []);
       setDayStartHour(normalizeDayStartHour(db.settings?.schedule?.dayStartHour));
     } catch (error) {
+      if (epoch !== dataEpochRef.current) return;
       console.error('Failed to load project companion progress:', error);
       message.error('加载项目进度失败');
     } finally {
-      setLoading(false);
+      if (epoch === dataEpochRef.current) {
+        setLoading(false);
+      }
     }
   }, [message]);
 
@@ -66,12 +72,15 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
       if (!detail?.key) return;
 
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+        dataEpochRef.current += 1;
         setTasks(detail.value as Task[]);
       }
       if (detail.key === 'progressRecords' && Array.isArray(detail.value)) {
+        dataEpochRef.current += 1;
         setProgressRecords(detail.value as ProgressRecord[]);
       }
       if (detail.key === 'settings' && detail.value && typeof detail.value === 'object') {
+        dataEpochRef.current += 1;
         const nextSettings = detail.value as AppSettings;
         setDayStartHour(normalizeDayStartHour(nextSettings.schedule?.dayStartHour));
       }

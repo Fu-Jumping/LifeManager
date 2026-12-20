@@ -1,5 +1,5 @@
 // src/pages/Calendar/components/CourseDetailModal.tsx
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -59,6 +59,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [noteContent, setNoteContent] = useState('');
   const [loading, setLoading] = useState(false);
+  const savingNoteRef = useRef(false);
+  const pendingTaskIdsRef = useRef<Set<string>>(new Set());
+  const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(() => new Set());
 
   const resolvedExceptions = useMemo(() => {
     if (!course || !date) {
@@ -133,10 +136,11 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   }, [course, date, effectiveEndTime, effectiveStartTime, schedule, taskOccurrences, tasks]);
 
   const handleSaveNote = async () => {
-    if (!course || !date) {
+    if (!visible || !course || !date || savingNoteRef.current) {
       return;
     }
 
+    savingNoteRef.current = true;
     try {
       setLoading(true);
       const nextNote = noteContent.trim();
@@ -168,17 +172,24 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       console.error(error);
       message.error('保存失败');
     } finally {
+      savingNoteRef.current = false;
       setLoading(false);
     }
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
+    if (pendingTaskIdsRef.current.has(taskId)) return;
+    pendingTaskIdsRef.current.add(taskId);
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
       await setTaskCompleted(taskId, checked);
       onRefresh();
     } catch (error) {
       console.error(error);
       message.error('任务状态更新失败');
+    } finally {
+      pendingTaskIdsRef.current.delete(taskId);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
   };
 
@@ -193,6 +204,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     <PaperModal
       className="calendar-paper-modal"
       open={visible}
+      closeDisabled={loading}
       onClose={() => {
         setIsEditingNote(false);
         onCancel();
@@ -313,6 +325,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                     <DSButton
                       size="sm"
                       mode="outlined"
+                      disabled={loading}
                       onClick={() => setIsEditingNote(false)}
                     >
                       取消
@@ -320,6 +333,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                     <DSButton
                       size="sm"
                       loading={loading}
+                      disabled={loading}
                       data-testid="course-detail-note-save"
                       onClick={handleSaveNote}
                     >
@@ -368,6 +382,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                       <li key={task.id} className="course-detail-task-row">
                         <DSCheckbox
                           checked={done}
+                          disabled={pendingTaskIds.has(task.id)}
                           data-testid={`course-detail-task-toggle-${task.id}`}
                           aria-label={`标记完成 ${task.title}`}
                           onChange={(next) => handleTaskCheck(task.id, next)}

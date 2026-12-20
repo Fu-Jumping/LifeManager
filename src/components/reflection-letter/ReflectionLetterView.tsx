@@ -12,12 +12,14 @@ interface ReflectionLetterViewProps {
   letter: ReflectionLetter;
   onOpenActionModal: () => void;
   onUndoAction: () => void;
+  undoLoading?: boolean;
 }
 
 const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   letter,
   onOpenActionModal,
   onUndoAction,
+  undoLoading = false,
 }) => {
   const parsedWeekEnd = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
   const actionPlanDate = (parsedWeekEnd.isValid() ? parsedWeekEnd : dayjs(formatLogicalDate()))
@@ -93,6 +95,8 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
               size="sm"
               mode="secondary"
               icon="refresh"
+              loading={undoLoading}
+              disabled={undoLoading}
               onClick={onUndoAction}
               data-testid="weekly-reflection-undo-action"
             >

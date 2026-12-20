@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App } from 'antd';
 import dayjs from 'dayjs';
 import type { AppSettings, Countdown, DBData } from '../types';
@@ -31,9 +31,12 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingCountdown, setEditingCountdown] = useState<Countdown | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
+  const fetchSeqRef = useRef(0);
 
   const fetchCountdowns = async () => {
+    const seq = ++fetchSeqRef.current;
     const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
+    if (seq !== fetchSeqRef.current) return;
     setCountdowns(sortCountdowns(items));
     if (db.settings) setSettings(db.settings);
   };
@@ -46,8 +49,22 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
-      if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
-      if (detail.key === 'countdowns' && Array.isArray(detail.value)) setCountdowns(sortCountdowns(detail.value as Countdown[]));
+      if (detail.key === 'settings' && detail.value) {
+        fetchSeqRef.current += 1;
+        setSettings(detail.value as AppSettings);
+      }
+      if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
+        fetchSeqRef.current += 1;
+        const nextItems = sortCountdowns(detail.value as Countdown[]);
+        setCountdowns(nextItems);
+        setEditingCountdown((prev) => {
+          if (prev && !nextItems.some((item) => item.id === prev.id)) {
+            setIsModalVisible(false);
+            return null;
+          }
+          return prev;
+        });
+      }
     };
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
@@ -87,7 +104,15 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     try {
       const result = await deleteCountdown(id);
       if (!result.changed) return;
+      fetchSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns));
+      setEditingCountdown((prev) => {
+        if (prev?.id === id) {
+          setIsModalVisible(false);
+          return null;
+        }
+        return prev;
+      });
       if (result.countdown) showPcToast(`已删除「${result.countdown.title}」`);
     } catch (error) {
       console.error('Delete countdown failed:', error);
@@ -98,6 +123,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const handleSave = useCallback(async (input: CountdownSaveInput) => {
     try {
       const result = await saveCountdown(input);
+      fetchSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns));
       if (result.created) {
         setSelectedCategory((prev) => (
@@ -110,6 +136,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     } catch (error) {
       console.error('Save countdown failed:', error);
       message.error('保存失败');
+      throw error;
     }
   }, [message, showPcToast]);
 

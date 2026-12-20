@@ -167,12 +167,15 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   const [reloadTick, setReloadTick] = useState(0);
   const initialSnapshotRef = useRef<string | null>(null);
   const qualityOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const submittingRef = useRef(false);
+  const discardConfirmOpenRef = useRef(false);
 
   useEffect(() => {
     if (!visible) {
       form.resetFields();
       setDuration('0h 0m');
       setDurationMinutesState(0);
+      discardConfirmOpenRef.current = false;
       setLatencyMinutesState(undefined);
       setSelectedTags([]);
       setQuality(3);
@@ -287,8 +290,11 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (!visible || submittingRef.current) return;
+    submittingRef.current = true;
+    setLoading(true);
+    let succeeded = false;
     try {
-      setLoading(true);
       const values = await form.validateFields();
       const bedTimeText = values.bedTime.format('HH:mm');
       const wakeTimeText = values.wakeTime.format('HH:mm');
@@ -348,6 +354,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       };
 
       await saveSleepRecord(record, nowIso);
+      succeeded = true;
       safeMessage.success('睡眠记录已保存');
       onSuccess();
     } catch (error) {
@@ -357,25 +364,36 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       console.error(error);
       safeMessage.error('保存失败');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   const handleDelete = async () => {
-    if (!existingRecord) {
+    if (!visible || !existingRecord || submittingRef.current) {
       return;
     }
 
+    submittingRef.current = true;
+    setLoading(true);
+    let succeeded = false;
     try {
-      setLoading(true);
-      await softDeleteSleepRecord(existingRecord.id);
-      safeMessage.success('睡眠记录已删除');
+      const result = await softDeleteSleepRecord(existingRecord.id);
+      succeeded = true;
+      if (result.changed) {
+        safeMessage.success('睡眠记录已删除');
+      }
       onSuccess();
     } catch (error) {
       console.error(error);
       safeMessage.error('删除失败');
     } finally {
-      setLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
@@ -388,7 +406,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   }, [form, isFormReady, loadError, selectedTags]);
 
   const handleBeforeClose = useCallback((): boolean => {
-    if (loading) {
+    if (submittingRef.current || loading) {
       return false;
     }
     if (!isDirty()) {
@@ -397,13 +415,26 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     if (typeof safeModalConfirm !== 'function') {
       return true;
     }
+    if (discardConfirmOpenRef.current) {
+      return false;
+    }
+    discardConfirmOpenRef.current = true;
     safeModalConfirm({
       title: '放弃未保存的修改？',
       content: '当前睡眠记录有未保存的内容，关闭后将不会保留。',
       okText: '放弃修改',
       okType: 'danger',
       cancelText: '继续编辑',
-      onOk: () => onCancel(),
+      onOk: () => {
+        discardConfirmOpenRef.current = false;
+        onCancel();
+      },
+      onCancel: () => {
+        discardConfirmOpenRef.current = false;
+      },
+      afterClose: () => {
+        discardConfirmOpenRef.current = false;
+      },
     });
     return false;
   }, [isDirty, loading, onCancel, safeModalConfirm]);
@@ -447,6 +478,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         open={visible}
         onBeforeClose={handleBeforeClose}
         onClose={onCancel}
+        closeDisabled={loading}
         kind="form"
         size="standard"
         width={760}
@@ -463,6 +495,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               className="sleep-record-paper-form__delete"
               onClick={() => void handleDelete()}
               loading={loading}
+              disabled={loading}
             >
               删除记录
             </DSButton>

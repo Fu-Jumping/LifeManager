@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { App, DatePicker, Form, InputNumber, message as staticMessage, Popconfirm, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
@@ -30,6 +30,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     }
   };
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const submittingRef = useRef(false);
   const [form] = Form.useForm();
   const [content, setContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
@@ -42,10 +43,14 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       form.resetFields();
       setContent('');
       setLastDurationType('auto');
+    submittingRef.current = false;
+    setConfirmLoading(false);
       return;
     }
 
     setLastDurationType('auto');
+    submittingRef.current = false;
+    setConfirmLoading(false);
 
     let cancelled = false;
     const fetchOptions = async () => {
@@ -106,26 +111,31 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           if (diff > 0 && diff <= 1439) {
             form.setFieldsValue({ duration: diff });
             setLastDurationType('auto');
+    submittingRef.current = false;
+    setConfirmLoading(false);
           }
         }
       } else if ((startTime || endTime) && (!duration || lastDurationType === 'auto')) {
         form.setFieldsValue({ duration: 30 });
         setLastDurationType('auto');
+    submittingRef.current = false;
+    setConfirmLoading(false);
       }
     }
   };
 
   const handleUpdate = async () => {
-    if (!record) return;
+    if (!visible || !record || submittingRef.current) return;
+    submittingRef.current = true;
+    setConfirmLoading(true);
+    let succeeded = false;
 
     try {
-      setConfirmLoading(true);
       const values = await form.validateFields();
       const date = values.date.format('YYYY-MM-DD');
 
       if (!values.startTime && !values.endTime) {
         notifyMessage('error', '请至少填写开始时间或结束时间');
-        setConfirmLoading(false);
         return;
       }
 
@@ -154,24 +164,39 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
       if (isFocusLogDraftInFuture(updatedDraft, dayjs(), { dayStartHour: activeDayStartHour, dateKind: 'logical' })) {
         notifyMessage('error', '不能补录未来的记录');
-        setConfirmLoading(false);
         return;
       }
 
+      if (latestDb) {
+        const stillExists = latestDb.focusLogs.some((item) => item.id === record.id && !item.deletedAt);
+        if (!stillExists && latestDb.focusLogs.length > 0) {
+          succeeded = true;
+          notifyMessage('error', '该记录已被删除');
+          onSuccess();
+          return;
+        }
+      }
+
       if (!values.isConcurrent && latestDb) {
+        const excludeIds = Array.from(new Set([
+          record.id,
+          ...(record.sessionId
+            ? latestDb.focusLogs.filter((item) => item.sessionId === record.sessionId).map((item) => item.id)
+            : []),
+        ]));
         const conflicts = findFocusLogConflicts(updatedDraft, latestDb.focusLogs, {
-          excludeIds: [record.id],
+          excludeIds,
           dayStartHour: activeDayStartHour,
           draftDateKind: 'logical',
         });
         if (conflicts.length > 0) {
           notifyMessage('error', `与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
-          setConfirmLoading(false);
           return;
         }
       }
 
       await replaceFocusSession(record.id, updatedDraft, { dateKind: 'logical' });
+      succeeded = true;
 
       notifyMessage('success', '记录已更新');
       onSuccess();
@@ -184,23 +209,32 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         notifyMessage('error', '更新失败');
       }
     } finally {
-      setConfirmLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setConfirmLoading(false);
+      }
     }
   };
 
   const handleDelete = async () => {
-    if (!record) return;
+    if (!visible || !record || submittingRef.current) return;
+    submittingRef.current = true;
+    setConfirmLoading(true);
+    let succeeded = false;
 
     try {
-      setConfirmLoading(true);
       await deleteFocusSession(record.id);
+      succeeded = true;
       notifyMessage('success', '记录已删除');
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
       notifyMessage('error', '删除失败');
     } finally {
-      setConfirmLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setConfirmLoading(false);
+      }
     }
   };
 
@@ -216,6 +250,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         open={visible}
         subtitle={record?.date ?? undefined}
         onClose={onCancel}
+        closeDisabled={confirmLoading}
         kind="form"
         width={560}
         fixedFooter
@@ -229,7 +264,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             onConfirm={handleDelete}
             okText="删除"
             cancelText="取消"
-            okButtonProps={{ danger: true }}
+            okButtonProps={{ danger: true, loading: confirmLoading, disabled: confirmLoading }}
             classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
           >
             <DSButton
@@ -245,7 +280,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
             取消
           </DSButton>,
-          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} onClick={handleUpdate}>
+          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} disabled={confirmLoading} onClick={handleUpdate}>
             更新
           </DSButton>,
         ]}

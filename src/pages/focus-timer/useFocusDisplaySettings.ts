@@ -41,6 +41,11 @@ export const useFocusDisplaySettings = (
   const displaySettingsRef = React.useRef(displaySettings);
   const appSettingsDisplayRef = React.useRef(displaySettings);
   const migrationAttemptedRef = React.useRef(false);
+  const updateSequenceRef = React.useRef(0);
+  const pendingUpdateRef = React.useRef<{
+    sequence: number;
+    optimisticSettings: FocusDisplaySettings;
+  } | null>(null);
 
   const setDisplaySettings = React.useCallback((nextSettings: FocusDisplaySettings) => {
     if (isSameDisplaySettings(displaySettingsRef.current, nextSettings)) {
@@ -53,6 +58,12 @@ export const useFocusDisplaySettings = (
   const persistDisplaySettings = React.useCallback((nextSettings: FocusDisplaySettings) => {
     const normalizedSettings = normalizeFocusDisplaySettings(nextSettings);
     const previousSettings = displaySettingsRef.current;
+    const sequence = updateSequenceRef.current + 1;
+    updateSequenceRef.current = sequence;
+    pendingUpdateRef.current = {
+      sequence,
+      optimisticSettings: normalizedSettings,
+    };
 
     setDisplaySettings(normalizedSettings);
 
@@ -61,11 +72,19 @@ export const useFocusDisplaySettings = (
         display: normalizedSettings,
       },
     }).then((result) => {
-      setDisplaySettings(readDisplaySettingsFromAppSettings(result.settings));
+      if (sequence === updateSequenceRef.current) {
+        pendingUpdateRef.current = null;
+        const savedSettings = readDisplaySettingsFromAppSettings(result.settings);
+        appSettingsDisplayRef.current = savedSettings;
+        setDisplaySettings(savedSettings);
+      }
       return result;
     }).catch((error) => {
       console.error('Failed to save focus display settings', error);
-      setDisplaySettings(previousSettings);
+      if (sequence === updateSequenceRef.current) {
+        pendingUpdateRef.current = null;
+        setDisplaySettings(previousSettings);
+      }
       throw error;
     });
   }, [setDisplaySettings]);
@@ -79,6 +98,7 @@ export const useFocusDisplaySettings = (
   }, [persistDisplaySettings]);
 
   React.useEffect(() => {
+    if (pendingUpdateRef.current) return;
     const nextAppDisplaySettings = readDisplaySettingsFromAppSettings(appSettings);
     if (isSameDisplaySettings(appSettingsDisplayRef.current, nextAppDisplaySettings)) {
       return;
@@ -120,6 +140,15 @@ export const useFocusDisplaySettings = (
       const nextAppDisplaySettings = readDisplaySettingsFromAppSettings(
         detail.value as AppSettings | null | undefined,
       );
+      const pending = pendingUpdateRef.current;
+      if (pending) {
+        if (isSameDisplaySettings(nextAppDisplaySettings, pending.optimisticSettings)) {
+          pendingUpdateRef.current = null;
+          appSettingsDisplayRef.current = nextAppDisplaySettings;
+          setDisplaySettings(nextAppDisplaySettings);
+        }
+        return;
+      }
       appSettingsDisplayRef.current = nextAppDisplaySettings;
       setDisplaySettings(nextAppDisplaySettings);
     };

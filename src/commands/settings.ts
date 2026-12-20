@@ -42,6 +42,9 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
           ...(settings.focus.sounds
             ? { sounds: { enabled: settings.focus.sounds.enabled } }
             : {}),
+          ...(settings.focus.pomodoro
+            ? { pomodoro: { ...settings.focus.pomodoro } }
+            : {}),
           ...(settings.focus.display
             ? { display: { ...settings.focus.display } }
             : {}),

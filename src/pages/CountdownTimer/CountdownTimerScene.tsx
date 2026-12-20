@@ -434,6 +434,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
               mode="outlined"
               intent="solid"
               icon="edit"
+              disabled={deletingIds.has(selected.id)}
               onClick={() => onEdit(selected)}
               data-testid="countdown-feature-edit"
             >
@@ -518,8 +519,10 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                       className="pc-icon-btn"
                       title="编辑"
                       aria-label={`编辑${item.title}`}
+                      disabled={isDeleting}
                       onClick={(event) => {
                         event.stopPropagation();
+                        if (isDeleting) return;
                         onEdit(item);
                       }}
                     >

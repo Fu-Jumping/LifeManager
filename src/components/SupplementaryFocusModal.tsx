@@ -29,6 +29,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     }
   };
   const [confirmLoading, setConfirmLoading] = useState(false);
+  const submittingRef = useRef(false);
   const [manualForm] = Form.useForm();
   const [selectedDuration, setSelectedDuration] = useState<number | null>(30);
   const [manualContent, setManualContent] = useState('');
@@ -52,6 +53,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       return;
     }
 
+    submittingRef.current = false;
+    setConfirmLoading(false);
     dateManuallyEditedRef.current = false;
     manualForm.resetFields();
     manualForm.setFieldsValue({
@@ -142,16 +145,21 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   };
 
   const handleManualAdd = async () => {
+    if (!visible || submittingRef.current) return;
+    submittingRef.current = true;
+    setConfirmLoading(true);
+    let succeeded = false;
     try {
-      setConfirmLoading(true);
       const values = await manualForm.validateFields();
       const date = values.date.format('YYYY-MM-DD');
 
       if (!values.startTime && !values.endTime) {
         notifyMessage('error', '请至少填写开始时间或结束时间');
-        setConfirmLoading(false);
         return;
       }
+
+      const latestDb = !values.isConcurrent ? await getDB() : null;
+      const activeDayStartHour = latestDb?.settings?.schedule?.dayStartHour ?? dayStartHour;
 
       const draft = buildFocusLogDraftFromForm(
         {
@@ -167,31 +175,31 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           allowCrossMidnight: Boolean(values.allowCrossMidnight),
         },
         {
-          dayStartHour,
+          dayStartHour: activeDayStartHour,
           dateKind: 'logical',
         },
       );
 
-      if (isFocusLogDraftInFuture(draft, dayjs(), { dayStartHour, dateKind: 'logical' })) {
+      if (isFocusLogDraftInFuture(draft, dayjs(), { dayStartHour: activeDayStartHour, dateKind: 'logical' })) {
         notifyMessage('error', '不能补录未来的记录');
-        setConfirmLoading(false);
         return;
       }
 
       if (!values.isConcurrent) {
-        const conflicts = findFocusLogConflicts(draft, existingLogs, {
-          dayStartHour,
+        const latestLogs = latestDb?.focusLogs ?? existingLogs;
+        const conflicts = findFocusLogConflicts(draft, latestLogs, {
+          dayStartHour: activeDayStartHour,
           draftDateKind: 'logical',
         });
         if (conflicts.length > 0) {
           notifyMessage('error', `与已有记录时间冲突: ${conflicts[0].tag} (${conflicts[0].startTime}-${conflicts[0].endTime})`);
-          setConfirmLoading(false);
           return;
         }
       }
 
       await addFocusSession(draft, { dateKind: 'logical' });
 
+      succeeded = true;
       notifyMessage('success', '记录补录成功');
       onSuccess();
       manualForm.resetFields();
@@ -208,7 +216,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         notifyMessage('error', '保存失败，请重试');
       }
     } finally {
-      setConfirmLoading(false);
+      if (!succeeded) {
+        submittingRef.current = false;
+        setConfirmLoading(false);
+      }
     }
   };
 
@@ -223,6 +234,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         title="补录专注记录"
         open={visible}
         onClose={onCancel}
+        closeDisabled={confirmLoading}
         kind="form"
         width={560}
         fixedFooter
@@ -232,7 +244,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
             取消
           </DSButton>,
-          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} onClick={handleManualAdd}>
+          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} disabled={confirmLoading} onClick={handleManualAdd}>
             保存记录
           </DSButton>,
         ]}

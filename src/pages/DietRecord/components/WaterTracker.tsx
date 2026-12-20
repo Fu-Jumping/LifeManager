@@ -84,6 +84,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const latestWaterRecordRef = useRef<DailyWater>(waterRecord);
   latestWaterRecordRef.current = waterRecord;
   const waterMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const savingGoalRef = useRef(false);
+  const deletingIntakeIdsRef = useRef<Set<string>>(new Set());
 
   const enqueueWaterMutation = useCallback((task: () => Promise<void>) => {
     const run = waterMutationQueueRef.current.then(task, task);
@@ -205,7 +207,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
       },
     );
 
-    latestFetchSeqRef.current += 1;
+    if (activeDateRef.current === targetDate) {
+      latestFetchSeqRef.current += 1;
+    }
     commitWaterRecord(targetDate, record);
     showToast(label ?? `已记录 +${nextAmount} mL`);
 
@@ -234,6 +238,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     }
     const safeGoal = resolvePositiveWaterGoal(Math.round(nextGoal), goal);
     if (!viaPreset) {
+      if (savingGoalRef.current) return Promise.resolve();
+      savingGoalRef.current = true;
       setSavingGoal(true);
     }
     return enqueueWaterMutation(async () => {
@@ -249,7 +255,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         const recordInDb = (db.waterRecords ?? []).find(
           (record) => record.date === targetDate && isActiveSyncEntity(record),
         );
-        latestFetchSeqRef.current += 1;
+        if (activeDateRef.current === targetDate) {
+          latestFetchSeqRef.current += 1;
+        }
         if (recordInDb) {
           const { record } = await setWaterGoal(
             {
@@ -286,6 +294,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         showToast('更新失败');
       } finally {
         if (!viaPreset) {
+          savingGoalRef.current = false;
           setSavingGoal(false);
           setIsGoalModalVisible(false);
         }
@@ -294,7 +303,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   };
 
   const handleSaveCustomGoal = () => {
-    if (savingGoal) return;
+    if (savingGoalRef.current || savingGoal) return;
     if (targetGoal === null || !Number.isFinite(targetGoal) || targetGoal < 500 || targetGoal > 5000) {
       showToast('请输入 500 ~ 5000 mL 之间的饮水目标');
       return;
@@ -303,8 +312,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   };
 
   const cycleWaterGoal = () => {
-    const index = WATER_GOAL_PRESETS.indexOf(goal);
+    const latestGoal = resolvePositiveWaterGoal(latestWaterRecordRef.current.goal);
+    const index = WATER_GOAL_PRESETS.indexOf(latestGoal);
     const nextGoal = WATER_GOAL_PRESETS[(index + 1) % WATER_GOAL_PRESETS.length] ?? WATER_GOAL_PRESETS[0];
+    const optimistic = { ...latestWaterRecordRef.current, goal: nextGoal };
+    latestWaterRecordRef.current = optimistic;
+    setWaterRecord(optimistic);
     void applyWaterGoal(nextGoal, true);
   };
 
@@ -353,7 +366,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           );
           current = record;
         }
-        latestFetchSeqRef.current += 1;
+        if (activeDateRef.current === targetDate) {
+          latestFetchSeqRef.current += 1;
+        }
         commitWaterRecord(targetDate, current);
         showToast(`已回退水量到 ${current.amount} mL`);
       } catch (error) {
@@ -382,7 +397,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           showToast('这条饮水记录已不存在');
           return;
         }
-        latestFetchSeqRef.current += 1;
+        if (activeDateRef.current === targetDate) {
+          latestFetchSeqRef.current += 1;
+        }
         commitWaterRecord(targetDate, record);
         showToast(`已撤回 ${newestIntake.amount} mL 饮水记录`);
       } catch (error) {
@@ -536,6 +553,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     data-testid={`water-intake-delete-${intake.intakeId}`}
                     aria-label={`删除 ${intake.time} 的 ${intake.amount} mL 记录`}
                     onClick={() => {
+                      if (deletingIntakeIdsRef.current.has(intake.intakeId)) return;
+                      deletingIntakeIdsRef.current.add(intake.intakeId);
                       const targetDate = date;
                       void enqueueWaterMutation(async () => {
                         try {
@@ -547,12 +566,16 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                             showToast('这条饮水记录已不存在');
                             return;
                           }
-                          latestFetchSeqRef.current += 1;
+                          if (activeDateRef.current === targetDate) {
+                            latestFetchSeqRef.current += 1;
+                          }
                           commitWaterRecord(targetDate, record);
                           showToast('已撤销这次饮水记录');
                         } catch (error) {
                           console.error(error);
                           showToast('删除失败');
+                        } finally {
+                          deletingIntakeIdsRef.current.delete(intake.intakeId);
                         }
                       });
                     }}

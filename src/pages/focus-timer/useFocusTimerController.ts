@@ -57,6 +57,7 @@ export const useFocusTimerController = (
   options: UseFocusTimerControllerOptions,
 ): UseFocusTimerControllerResult => {
   const bridge = useFocusSessionBridge();
+  const actionInFlightRef = React.useRef(false);
   const defaultDurationMinutes = Math.max(1, options.defaultDurationMinutes || 25);
   const [modeState, setModeState] = React.useState<FocusTimerMode>(() => readInitialMode());
   const [customMinutes, setCustomMinutesState] = React.useState(() => defaultDurationMinutes);
@@ -122,8 +123,12 @@ export const useFocusTimerController = (
   }, [bridge.hydrated, buildIdlePreviewPayload, snapshot.status]);
 
   const reset = React.useCallback(() => {
+    if (actionInFlightRef.current) return;
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
-      void bridge.stop({ save: false });
+      actionInFlightRef.current = true;
+      void bridge.stop({ save: false }).finally(() => {
+        actionInFlightRef.current = false;
+      });
     }
   }, [bridge, snapshot.status]);
 
@@ -179,8 +184,14 @@ export const useFocusTimerController = (
   }, [dismissCompleted, isSessionLocked, options]);
 
   const start = React.useCallback(async () => {
+    if (actionInFlightRef.current) return;
     if (snapshot.status === 'paused') {
-      await bridge.resume();
+      actionInFlightRef.current = true;
+      try {
+        await bridge.resume();
+      } finally {
+        actionInFlightRef.current = false;
+      }
       return;
     }
 
@@ -192,16 +203,21 @@ export const useFocusTimerController = (
       return;
     }
 
-    dismissCompleted();
-    options.playSfx('start');
-    await bridge.start({
-      mode,
-      customMinutes,
-      initialTimeSeconds: idleInitialTimeSeconds,
-      selection,
-      soundsEnabled: options.soundsEnabled,
-      cycle: mode === 'pomodoro' ? options.pomodoroSettings : undefined,
-    });
+    actionInFlightRef.current = true;
+    try {
+      dismissCompleted();
+      options.playSfx('start');
+      await bridge.start({
+        mode,
+        customMinutes,
+        initialTimeSeconds: idleInitialTimeSeconds,
+        selection,
+        soundsEnabled: options.soundsEnabled,
+        cycle: mode === 'pomodoro' ? options.pomodoroSettings : undefined,
+      });
+    } finally {
+      actionInFlightRef.current = false;
+    }
   }, [
     bridge,
     customMinutes,
@@ -213,13 +229,23 @@ export const useFocusTimerController = (
   ]);
 
   const pause = React.useCallback(async () => {
-    if (snapshot.status !== 'running') return;
-    await bridge.pause();
+    if (actionInFlightRef.current || snapshot.status !== 'running') return;
+    actionInFlightRef.current = true;
+    try {
+      await bridge.pause();
+    } finally {
+      actionInFlightRef.current = false;
+    }
   }, [bridge, snapshot.status]);
 
   const resume = React.useCallback(async () => {
-    if (snapshot.status !== 'paused') return;
-    await bridge.resume();
+    if (actionInFlightRef.current || snapshot.status !== 'paused') return;
+    actionInFlightRef.current = true;
+    try {
+      await bridge.resume();
+    } finally {
+      actionInFlightRef.current = false;
+    }
   }, [bridge, snapshot.status]);
 
   const requestStop = React.useCallback(() => {
@@ -245,17 +271,29 @@ export const useFocusTimerController = (
   }, [bridge, options, snapshot.status]);
 
   const showFloating = React.useCallback(async () => {
-    if (snapshot.status === 'idle') {
-      await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+    if (actionInFlightRef.current) return false;
+    actionInFlightRef.current = true;
+    try {
+      if (snapshot.status === 'idle') {
+        await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+      }
+      return await bridge.showFloating();
+    } finally {
+      actionInFlightRef.current = false;
     }
-    return bridge.showFloating();
   }, [bridge, buildIdlePreviewPayload, snapshot.status]);
 
   const toggleFloating = React.useCallback(async () => {
-    if (snapshot.status === 'idle') {
-      await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+    if (actionInFlightRef.current) return false;
+    actionInFlightRef.current = true;
+    try {
+      if (snapshot.status === 'idle') {
+        await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+      }
+      return await bridge.toggleFloating();
+    } finally {
+      actionInFlightRef.current = false;
     }
-    return bridge.toggleFloating();
   }, [bridge, buildIdlePreviewPayload, snapshot.status]);
 
   const rejectExternalStartIfBusy = React.useCallback((): boolean => {

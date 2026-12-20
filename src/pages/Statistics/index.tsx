@@ -79,6 +79,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const messageRef = useRef(message);
   const onInitialCategoryConsumedRef = useRef(onInitialCategoryConsumed);
+  const fetchSeqRef = useRef(0);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const logicalToday = useLogicalToday(dayStartHour);
@@ -92,8 +93,10 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   }, [onInitialCategoryConsumed]);
 
   const loadData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     try {
       const dbData = await getDB();
+      if (seq !== fetchSeqRef.current) return;
       setData({
         ...dbData,
         dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
@@ -105,23 +108,24 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   }, []);
 
   const fetchStatisticsData = useCallback(async (isCancelled?: () => boolean) => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setLoadError(false);
     try {
       const dbData = await getDB();
-      if (isCancelled?.()) return;
+      if (isCancelled?.() || seq !== fetchSeqRef.current) return;
       setData({
         ...dbData,
         dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
       });
     } catch (error) {
       console.error('Failed to load statistics db', error);
-      if (!isCancelled?.()) {
+      if (!isCancelled?.() && seq === fetchSeqRef.current) {
         setLoadError(true);
         messageRef.current.error('读取统计数据失败');
       }
     } finally {
-      if (!isCancelled?.()) {
+      if (!isCancelled?.() && seq === fetchSeqRef.current) {
         setLoading(false);
       }
     }
@@ -265,6 +269,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
         await runExportWithDefaultPath({
           exportPath: data?.settings?.general?.exportPath,
+          awaitConfirm: true,
           confirm: (config) => modal.confirm(config),
           selectFolder: () => window.electronAPI?.selectMedia
             ? window.electronAPI.selectMedia({ mode: 'folder' })

@@ -1,9 +1,10 @@
 import React from 'react';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
-import { upsertHabitRecord } from '../../commands/habits';
-import { saveTask, setTaskCompleted } from '../../commands/tasks';
+import { incrementHabitRecord, upsertHabitRecord } from '../../commands/habits';
+import { setTaskCompleted } from '../../commands/tasks';
+import { setProjectTaskStatus } from '../../commands/taskProgress';
 import { getDailyProjectCollections } from '../../services/projectCollections';
-import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../../services/projectRules';
+import { getProjectStatus, isProjectTask } from '../../services/projectRules';
 import { resolveTasksForDate } from '../../services/recurringTasks';
 import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
@@ -212,45 +213,99 @@ export const useFocusTargets = ({
     onRequestStartSelection(nextSelection);
   }, [onRequestStartSelection, onSelectionChange, rejectExternalStartIfBusy]);
 
+  const pendingTaskIdsRef = React.useRef<Set<string>>(new Set());
+  const pendingBooleanHabitIdsRef = React.useRef<Set<string>>(new Set());
+  const habitRecordsRef = React.useRef<HabitRecord[]>(habitRecords);
+  React.useEffect(() => {
+    habitRecordsRef.current = habitRecords;
+  }, [habitRecords]);
+
   const persistHabitValue = React.useCallback(async (habit: FocusHabitView, value: number) => {
-    const existing = findActiveHabitRecord(habitRecords, habit.id, resolvedDate);
+    const existing = findActiveHabitRecord(habitRecordsRef.current, habit.id, resolvedDate);
     const result = await upsertHabitRecord({
       id: existing?.id,
       habitId: habit.id,
       date: resolvedDate,
       value,
     });
+    habitRecordsRef.current = result.records;
     setHabitRecords(result.records);
-  }, [habitRecords, resolvedDate]);
+  }, [resolvedDate]);
 
   const actions = React.useMemo<FocusTargetsActions>(() => ({
     setActiveTab,
     completeTask: async (taskView) => {
       const task = taskView.sourceTask;
-      if (isProjectTask(task)) {
-        const nextStatus = getProjectStatus(task, resolvedDate) === 'completed' ? 'in_progress' : 'completed';
-        const result = await saveTask(applyManualProjectStatus(task, nextStatus, resolvedDate));
-        setTasks(result.tasks);
-        return;
-      }
+      if (pendingTaskIdsRef.current.has(task.id)) return;
+      pendingTaskIdsRef.current.add(task.id);
+      try {
+        if (isProjectTask(task)) {
+          const nextStatus = getProjectStatus(task, resolvedDate) === 'completed' ? 'in_progress' : 'completed';
+          const result = await setProjectTaskStatus({
+            taskId: task.id,
+            date: resolvedDate,
+            status: nextStatus,
+          });
+          if (result.tasks) {
+            setTasks(result.tasks);
+          }
+          return;
+        }
 
-      const result = await setTaskCompleted(task.id, !taskView.completed);
-      if (!result.task) {
-        await refreshTargets();
-        return;
-      }
-      if (result.task && !result.task.occurrenceMeta) {
-        setTasks((previous) => previous.map((item) => (item.id === result.task?.id ? result.task : item)));
+        const result = await setTaskCompleted(task.id, !taskView.completed);
+        if (!result.task) {
+          await refreshTargets();
+          return;
+        }
+        if (result.task && !result.task.occurrenceMeta) {
+          setTasks((previous) => previous.map((item) => (item.id === result.task?.id ? result.task : item)));
+        }
+      } finally {
+        pendingTaskIdsRef.current.delete(task.id);
       }
     },
     openTaskDetail: (taskView) => onOpenTaskDetail(taskView.sourceTask),
     startTaskFocus: (taskView) => requestStartSelection(selectionFromTask(taskView.sourceTask)),
     toggleBooleanHabit: async (habitView) => {
-      const nextValue = habitView.completed ? 0 : Math.max(1, habitView.goal || 1);
-      await persistHabitValue(habitView, nextValue);
+      if (pendingBooleanHabitIdsRef.current.has(habitView.id)) return;
+      pendingBooleanHabitIdsRef.current.add(habitView.id);
+      try {
+        const nextValue = habitView.completed ? 0 : Math.max(1, habitView.goal || 1);
+        await persistHabitValue(habitView, nextValue);
+      } finally {
+        pendingBooleanHabitIdsRef.current.delete(habitView.id);
+      }
     },
     incrementCountHabit: async (habitView) => {
-      await persistHabitValue(habitView, habitView.currentValue + 1);
+      setHabitRecords((prev) => {
+        const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
+        const optimisticValue = (existing?.value ?? habitView.currentValue) + 1;
+        const completed = optimisticValue >= Math.max(1, habitView.goal || 1);
+        const next = existing
+          ? prev.map((item) => (item.id === existing.id ? { ...item, value: optimisticValue, completed } : item))
+          : [
+              ...prev,
+              {
+                id: `optimistic-${habitView.id}-${resolvedDate}`,
+                habitId: habitView.id,
+                date: resolvedDate,
+                value: optimisticValue,
+                completed,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                deletedAt: null,
+              },
+            ];
+        habitRecordsRef.current = next;
+        return next;
+      });
+      const result = await incrementHabitRecord({
+        habitId: habitView.id,
+        date: resolvedDate,
+        delta: 1,
+      });
+      habitRecordsRef.current = result.records;
+      setHabitRecords(result.records);
     },
     startHabitFocus: (habitView) => requestStartSelection(selectionFromHabit(habitView.sourceHabit)),
   }), [onOpenTaskDetail, persistHabitValue, refreshTargets, requestStartSelection, resolvedDate]);

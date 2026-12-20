@@ -9,16 +9,21 @@ const {
   saveTaskMock,
   setTaskCompletedMock,
   upsertHabitRecordMock,
+  incrementHabitRecordMock,
+  setProjectTaskStatusMock,
 } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
   saveTaskMock: vi.fn(),
   setTaskCompletedMock: vi.fn(),
   upsertHabitRecordMock: vi.fn(),
+  incrementHabitRecordMock: vi.fn(),
+  setProjectTaskStatusMock: vi.fn(),
 }));
 
 vi.mock('../../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
   getDB: getDBMock,
+  updateDB: vi.fn(),
 }));
 
 vi.mock('../../commands/tasks', () => ({
@@ -26,8 +31,13 @@ vi.mock('../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
 }));
 
+vi.mock('../../commands/taskProgress', () => ({
+  setProjectTaskStatus: setProjectTaskStatusMock,
+}));
+
 vi.mock('../../commands/habits', () => ({
   upsertHabitRecord: upsertHabitRecordMock,
+  incrementHabitRecord: incrementHabitRecordMock,
 }));
 
 const currentDate = '2026-05-27';
@@ -112,6 +122,27 @@ const renderTargets = (
       }),
     ],
   }));
+  incrementHabitRecordMock.mockImplementation(async (input: { habitId: string; date: string; delta: number }) => ({
+    record: createHabitRecord({
+      habitId: input.habitId,
+      date: input.date,
+      value: input.delta,
+      completed: input.delta >= 1,
+    }),
+    records: [
+      createHabitRecord({
+        habitId: input.habitId,
+        date: input.date,
+        value: input.delta,
+        completed: input.delta >= 1,
+      }),
+    ],
+  }));
+  setProjectTaskStatusMock.mockImplementation(async (input: { taskId: string; status: Task['status'] }) => ({
+    changed: true,
+    task: createTask({ id: input.taskId, status: input.status }),
+    tasks: [createTask({ id: input.taskId, status: input.status })],
+  }));
 
   const result = renderHook(() => useFocusTargets({
     currentDate,
@@ -195,14 +226,11 @@ describe('useFocusTargets', () => {
     });
 
     expect(setTaskCompletedMock).toHaveBeenCalledWith('regular-task', true);
-    expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'project-task',
+    expect(setProjectTaskStatusMock).toHaveBeenCalledWith({
+      taskId: 'project-task',
       status: 'completed',
-      projectMeta: expect.objectContaining({
-        status: 'completed',
-        completedAt: currentDate,
-      }),
-    }));
+      date: currentDate,
+    });
   });
 
   it('toggles boolean habits and increments count habits for today', async () => {
@@ -226,17 +254,16 @@ describe('useFocusTargets', () => {
       await result.current.actions.incrementCountHabit(result.current.state.habits[1]);
     });
 
-    expect(upsertHabitRecordMock).toHaveBeenNthCalledWith(1, {
+    expect(upsertHabitRecordMock).toHaveBeenCalledWith({
       id: undefined,
       habitId: 'habit-bool',
       date: currentDate,
       value: 1,
     });
-    expect(upsertHabitRecordMock).toHaveBeenNthCalledWith(2, {
-      id: 'count-record',
+    expect(incrementHabitRecordMock).toHaveBeenCalledWith({
       habitId: 'habit-count',
       date: currentDate,
-      value: 4,
+      delta: 1,
     });
   });
 

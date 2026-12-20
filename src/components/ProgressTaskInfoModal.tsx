@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
   Descriptions,
@@ -121,6 +121,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const { message } = App.useApp();
   const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
+  const actingRef = useRef(false);
+  const lastSubmittedCountRef = useRef<number | null>(null);
   const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
   const [isSupplementOpen, setIsSupplementOpen] = useState(false);
   const [supplementMode, setSupplementMode] = useState<'absolute' | 'delta'>('absolute');
@@ -166,6 +168,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   useEffect(() => {
     setCountDraft(currentBase);
+    lastSubmittedCountRef.current = currentBase;
   }, [currentBase, currentTask?.id, open]);
 
   const statusMenuItems: MenuProps['items'] = (Object.keys(PROJECT_STATUS_META) as ProjectStatus[]).map((status) => ({
@@ -199,23 +202,27 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   }, [currentTask, projectKind]);
 
   const handleDelete = async () => {
-    if (!currentTask || isActing) return;
+    if (!currentTask || actingRef.current) return;
+    actingRef.current = true;
     try {
       setIsActing(true);
-      await softDeleteTask(currentTask.id);
-      message.success(TEXT.movedToTrash);
+      const result = await softDeleteTask(currentTask.id);
+      if (result.changed) {
+        message.success(TEXT.movedToTrash);
+      }
       onClose();
       onChanged?.();
     } catch (error) {
       console.error('Failed to delete project:', error);
       message.error('删除项目失败，请重试');
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   };
 
   const handleStatusChange = async (nextStatus: ProjectStatus) => {
-    if (!currentTask || isActing) return;
+    if (!currentTask || actingRef.current) return;
     if (readonly) return;
     if (nextStatus === projectStatus) {
       setIsStatusMenuOpen(false);
@@ -227,6 +234,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       return;
     }
 
+    actingRef.current = true;
     try {
       setIsActing(true);
       const result = await setProjectTaskStatus({
@@ -246,12 +254,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       console.error('Failed to change project status:', error);
       message.error('更新项目状态失败，请重试');
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   };
 
   const handleOpenSupplement = () => {
-    if (readonly) return;
+    if (readonly || actingRef.current) return;
     if (!currentTask?.progressConfig) return;
     setSupplementMode('absolute');
     setSupplementValue(currentDisplay);
@@ -259,8 +268,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   };
 
   const handleSubmitSupplement = async () => {
-    if (!currentTask?.progressConfig || isActing) return;
+    if (!isSupplementOpen || !currentTask?.progressConfig || actingRef.current) return;
 
+    actingRef.current = true;
     try {
       setIsActing(true);
       const result = await applyTaskProgress({
@@ -289,15 +299,18 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       console.error('Failed to supplement project progress:', error);
       message.error('补录进度失败，请重试');
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   };
 
   const handleCountQuickChange = async (nextCount: number) => {
-    if (!currentTask?.progressConfig || isActing) return;
+    if (!currentTask?.progressConfig || actingRef.current) return;
     if (readonly) return;
 
     const normalizedNext = Math.max(0, Math.round(nextCount));
+    lastSubmittedCountRef.current = normalizedNext;
+    actingRef.current = true;
 
     try {
       setIsActing(true);
@@ -314,6 +327,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           message.info(dayBlockedMessage);
         }
         setCountDraft(currentBase);
+        lastSubmittedCountRef.current = currentBase;
         return;
       }
 
@@ -326,19 +340,22 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       console.error('Failed to update project progress:', error);
       message.error('更新进度失败，请重试');
       setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   };
 
   const commitCountDraft = async () => {
+    if (actingRef.current) return;
     if (countDraft === null) {
       setCountDraft(currentBase);
       return;
     }
     const nextCount = Math.max(0, Math.round(countDraft));
-    if (nextCount === currentBase) {
-      setCountDraft(currentBase);
+    if (nextCount === currentBase || nextCount === lastSubmittedCountRef.current) {
+      setCountDraft(lastSubmittedCountRef.current ?? currentBase);
       return;
     }
     await handleCountQuickChange(nextCount);
@@ -377,7 +394,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           key: 'edit',
           label: TEXT.editProject,
           icon: <FigmaIcon name="edit" size={14} />,
-          onClick: () => onEdit(currentTask),
+          disabled: isActing,
+          onClick: () => {
+            if (!actingRef.current) onEdit(currentTask);
+          },
         },
         {
           key: 'delete',
@@ -386,6 +406,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           onClick: () => undefined,
           danger: true,
           loading: isActing,
+          disabled: isActing,
           wrapButton: (button) => (
             <Popconfirm
               key="delete-confirm"
@@ -393,7 +414,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
               onConfirm={handleDelete}
               okText={TEXT.deleteProject}
               cancelText={TEXT.cancel}
-              okButtonProps={{ danger: true, loading: isActing }}
+              okButtonProps={{ danger: true, loading: isActing, disabled: isActing }}
               classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
             >
               {button}
@@ -408,6 +429,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       title={currentTask.title}
       subtitle={readonly ? '只读查看' : undefined}
       onClose={onClose}
+      closeDisabled={isActing}
       kind="detail"
       size="standard"
       width={780}
@@ -486,6 +508,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                     intent="solid"
                     mode="outlined"
                     icon="clock-circle"
+                    disabled={isActing}
                     onClick={handleOpenSupplement}
                     data-testid="project-detail-supplement-trigger"
                   >
@@ -535,6 +558,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             title={TEXT.supplement}
             open={isSupplementOpen}
             onClose={() => setIsSupplementOpen(false)}
+            closeDisabled={isActing}
             kind="form"
             size="compact"
             width={520}
@@ -544,6 +568,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 <DSButton
                   intent="solid"
                   mode="secondary"
+                  disabled={isActing}
                   data-testid="progress-task-supplement-cancel"
                   onClick={() => setIsSupplementOpen(false)}
                 >
@@ -554,6 +579,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                   mode="primary"
                   data-testid="progress-task-supplement-confirm"
                   loading={isActing}
+                  disabled={isActing}
                   onClick={() => void handleSubmitSupplement()}
                 >
                   {TEXT.confirm}

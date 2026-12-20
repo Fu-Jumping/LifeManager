@@ -61,6 +61,10 @@ type CalendarInspectorProps = {
   onCourseEdit: (course: Course) => void;
   onCourseDetail: (course: Course) => void;
   onCourseUpdate: (course: Course) => void;
+  onCoursePatch?: (courseId: string, updater: (latest: Course) => Course) => Promise<void> | void;
+  courseUpdating?: boolean;
+  courseSkipPendingKeys?: Set<string>;
+  quickSchedulingIds?: Set<string>;
   onToggleCourseSkip: (course: Course, date: string, skipped: boolean, exception?: CourseException) => void;
   onStartFocusCourse: (course: Course) => void;
   onTaskEdit: (task: Task) => void;
@@ -107,6 +111,10 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   onCourseEdit,
   onCourseDetail,
   onCourseUpdate,
+  onCoursePatch,
+  courseUpdating = false,
+  courseSkipPendingKeys,
+  quickSchedulingIds,
   onToggleCourseSkip,
   onStartFocusCourse,
   onTaskEdit,
@@ -468,10 +476,20 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   type="button"
                   className="cal-mini-btn"
                   aria-label="移除任务"
-                  onClick={() => onCourseUpdate({
-                    ...course,
-                    linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id),
-                  })}
+                  disabled={courseUpdating}
+                  onClick={() => {
+                    if (onCoursePatch) {
+                      void onCoursePatch(course.id, (latest) => ({
+                        ...latest,
+                        linkedTaskIds: (latest.linkedTaskIds ?? []).filter((id) => id !== item.id),
+                      }));
+                    } else {
+                      onCourseUpdate({
+                        ...course,
+                        linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id),
+                      });
+                    }
+                  }}
                 >
                   移除
                 </button>
@@ -493,14 +511,23 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               <button
                 type="button"
                 className="cal-mini-btn"
-                disabled={!linkedTaskId}
+                disabled={!linkedTaskId || courseUpdating}
                 onClick={() => {
                   if (!linkedTaskId) return;
-                  onCourseUpdate({
-                    ...course,
-                    linkedTaskIds: [...(course.linkedTaskIds ?? []), linkedTaskId].slice(0, 3),
-                  });
+                  const targetTaskId = linkedTaskId;
                   setLinkedTaskId('');
+                  if (onCoursePatch) {
+                    void onCoursePatch(course.id, (latest) => {
+                      const currentIds = latest.linkedTaskIds ?? [];
+                      if (currentIds.includes(targetTaskId) || currentIds.length >= 3) return latest;
+                      return { ...latest, linkedTaskIds: [...currentIds, targetTaskId] };
+                    });
+                  } else {
+                    onCourseUpdate({
+                      ...course,
+                      linkedTaskIds: [...(course.linkedTaskIds ?? []), targetTaskId].slice(0, 3),
+                    });
+                  }
                 }}
               >
                 添加
@@ -509,12 +536,26 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           ) : null}
         </div>
         <div className="cal-insp-actions">
-          <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onCourseUpdate({ ...course, note: courseNote.trim() })}>保存备注</button>
+          <button
+            type="button"
+            className="cal-mini-btn cal-mini-btn--primary"
+            disabled={courseUpdating}
+            onClick={() => {
+              const trimmed = courseNote.trim();
+              if (onCoursePatch) {
+                void onCoursePatch(course.id, (latest) => ({ ...latest, note: trimmed }));
+              } else {
+                onCourseUpdate({ ...course, note: trimmed });
+              }
+            }}
+          >
+            保存备注
+          </button>
           <button type="button" className="cal-mini-btn" onClick={() => onCourseEdit(course)}>编辑课程</button>
           <button
             type="button"
             className="cal-mini-btn"
-            disabled={!scheduleDate || !isScheduleActiveThisWeek}
+            disabled={!scheduleDate || !isScheduleActiveThisWeek || Boolean(scheduleDate && courseSkipPendingKeys?.has(`${course.id}::${scheduleDate.format('YYYY-MM-DD')}`))}
             onClick={() => {
               if (!scheduleDate || !isScheduleActiveThisWeek) return;
               onToggleCourseSkip(course, scheduleDate.format('YYYY-MM-DD'), Boolean(skipException), skipException);
@@ -617,11 +658,21 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         <div className="cal-insp-actions">
           {isBacklog ? (
             quickSlot ? (
-              <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onQuickSchedule(task)}>
+              <button
+                type="button"
+                className="cal-mini-btn cal-mini-btn--primary"
+                disabled={Boolean(quickSchedulingIds?.has(task.id))}
+                onClick={() => onQuickSchedule(task)}
+              >
                 排入 {quickSlot.date.slice(5).replace('-', '/')} {formatCalendarTime(quickSlot.start, timeFormat)}–{formatCalendarTime(quickSlot.end, timeFormat)}
               </button>
             ) : (
-              <button type="button" className="cal-mini-btn" onClick={() => onQuickSchedule(task)}>
+              <button
+                type="button"
+                className="cal-mini-btn"
+                disabled={Boolean(quickSchedulingIds?.has(task.id))}
+                onClick={() => onQuickSchedule(task)}
+              >
                 {isQuickTargetLogicalToday ? '今日剩余时段已排满' : '当日已排满'}
               </button>
             )

@@ -52,9 +52,20 @@ export interface SoftDeleteCourseExceptionResult {
   courseExceptions?: CourseException[];
 }
 
+export interface PatchCourseResult {
+  changed: boolean;
+  course?: Course;
+  courses: Course[];
+}
+
 export interface CalendarCommands {
   getCurrentSemester: () => Promise<Semester | undefined>;
   saveCourse: (course: Course, nowIso?: string) => Promise<SaveCourseResult>;
+  patchCourse: (
+    courseId: string,
+    updater: (course: Course) => Course,
+    nowIso?: string,
+  ) => Promise<PatchCourseResult>;
   softDeleteCourse: (courseId: string, nowIso?: string) => Promise<SoftDeleteCourseResult>;
   softDeleteSemester: (semesterId: string, nowIso?: string) => Promise<SoftDeleteSemesterResult>;
   saveCourseException: (
@@ -148,6 +159,33 @@ export const createCalendarCommands = (
       course: normalizedCourse,
       courses: nextCourses,
       created,
+    };
+  });
+
+  const patchCourse = (
+    courseId: string,
+    updater: (course: Course) => Course,
+    nowIso = new Date().toISOString(),
+  ): Promise<PatchCourseResult> => enqueueCollectionOp('courses', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
+    const courses = await repository.readCourses();
+    const existingCourse = courses.find((item) => item.id === courseId && !item.deletedAt);
+    if (!existingCourse) {
+      return { changed: false, courses };
+    }
+    const patched = normalizeCourseForSave(
+      { ...updater(existingCourse), id: existingCourse.id },
+      nowIso,
+      existingCourse,
+    );
+    const nextCourses = courses.map((item) => (item.id === courseId ? patched : item));
+    await repository.writeCourses(nextCourses);
+    return {
+      changed: true,
+      course: patched,
+      courses: nextCourses,
     };
   });
 
@@ -425,6 +463,7 @@ export const createCalendarCommands = (
       return pickCurrentSemester(semesters);
     },
     saveCourse,
+    patchCourse,
     softDeleteCourse,
     softDeleteSemester,
     saveCourseException,
@@ -437,6 +476,7 @@ const defaultCalendarCommands = createCalendarCommands();
 
 export const getCurrentSemester = defaultCalendarCommands.getCurrentSemester;
 export const saveCourse = defaultCalendarCommands.saveCourse;
+export const patchCourse = defaultCalendarCommands.patchCourse;
 export const softDeleteCourse = defaultCalendarCommands.softDeleteCourse;
 export const softDeleteSemester = defaultCalendarCommands.softDeleteSemester;
 export const saveCourseException = defaultCalendarCommands.saveCourseException;

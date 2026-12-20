@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from 'antd';
 import dayjs from 'dayjs';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
@@ -94,6 +94,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const [scheduleLastPromptedDate, setScheduleLastPromptedDate] = useState<string | null>(null);
     const [scheduleSaving, setScheduleSaving] = useState(false);
     const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number | undefined>(dayStartHour);
+    const actionBusyRef = useRef(false);
+    const launchRef = useRef(false);
+    const scheduleSavingRef = useRef(false);
 
     useEffect(() => {
         if (typeof dayStartHour === 'number') {
@@ -125,6 +128,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         setSelectedLetterId(null);
         setActionModalOpen(false);
         setActionError(null);
+        actionBusyRef.current = false;
+        launchRef.current = false;
         void refreshLetters();
         void (async () => {
             try {
@@ -148,9 +153,10 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const selectedLetter = letters.find((letter) => letter.id === selectedLetterId) ?? null;
 
     const handleLaunch = () => {
-        if (!onOpenAIAssistant) {
+        if (!onOpenAIAssistant || launchRef.current) {
             return;
         }
+        launchRef.current = true;
         onOpenAIAssistant(buildAIAssistantLaunchRequest('calendar', {
             initialIntent: 'weekly-reflection',
             activeDate: anchor,
@@ -164,6 +170,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const openActionModal = (letter: ReflectionLetter) => {
+        if (actionBusyRef.current) return;
         setActionError(null);
         setActionDraftTitle(
             letter.suggestedAction.rewrittenTitle ?? letter.suggestedAction.title,
@@ -172,13 +179,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const handleConfirmAction = async () => {
-        if (!selectedLetter || actionBusy) {
+        if (!actionModalOpen || !selectedLetter || actionBusyRef.current || actionBusy) {
             return;
         }
         const finalTitle = actionDraftTitle.trim();
         if (!finalTitle) {
             return;
         }
+        actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
         try {
@@ -200,14 +208,16 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         } catch (error) {
             setActionError(toAppUserFriendlyError(error, '保存任务失败'));
         } finally {
+            actionBusyRef.current = false;
             setActionBusy(false);
         }
     };
 
     const handleRejectAction = async () => {
-        if (!selectedLetter || actionBusy) {
+        if (!actionModalOpen || !selectedLetter || actionBusyRef.current || actionBusy) {
             return;
         }
+        actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
         try {
@@ -217,14 +227,16 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         } catch (error) {
             setActionError(toAppUserFriendlyError(error, '更新行动状态失败'));
         } finally {
+            actionBusyRef.current = false;
             setActionBusy(false);
         }
     };
 
     const handleUndoAction = async () => {
-        if (!selectedLetter || actionBusy) {
+        if (!selectedLetter || actionBusyRef.current || actionBusy) {
             return;
         }
+        actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
         try {
@@ -237,11 +249,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         } catch (error) {
             setActionError(toAppUserFriendlyError(error, '撤销失败'));
         } finally {
+            actionBusyRef.current = false;
             setActionBusy(false);
         }
     };
 
     const handleScheduleChange = async (nextEnabled: boolean, nextWeekday: ReflectionScheduleWeekday) => {
+        if (scheduleSavingRef.current) return;
+        scheduleSavingRef.current = true;
         setScheduleSaving(true);
         setScheduleEnabled(nextEnabled);
         setScheduleWeekday(nextWeekday);
@@ -266,6 +281,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 // 忽略二次失败，保留当前界面值。
             }
         } finally {
+            scheduleSavingRef.current = false;
             setScheduleSaving(false);
         }
     };
@@ -277,6 +293,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             subtitle={`${reflectionWindow.weekStart} 至 ${reflectionWindow.weekEnd} · 最近 7 天`}
             open={visible}
             onClose={onClose}
+            closeDisabled={actionBusy}
             kind="detail"
             size="wide"
             closeLabel="关闭"
@@ -392,6 +409,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                                 <DSButton
                                                     size="sm"
                                                     icon={<FigmaIcon name="check" size={13} />}
+                                                    disabled={actionBusy}
                                                     onClick={() => openActionModal(selectedLetter)}
                                                     data-testid={`weekly-reflection-letter-confirm-${letter.id}`}
                                                 >
@@ -404,6 +422,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                         )}
                                         <ReflectionLetterView
                                             letter={selectedLetter}
+                                            undoLoading={actionBusy}
                                             onOpenActionModal={() => openActionModal(selectedLetter)}
                                             onUndoAction={() => void handleUndoAction()}
                                         />
@@ -434,6 +453,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 title="确认本份复盘的行动"
                 open={actionModalOpen}
                 onClose={() => setActionModalOpen(false)}
+                closeDisabled={actionBusy}
                 kind="form"
                 size="compact"
                 closeLabel="取消"
@@ -453,7 +473,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         </DSButton>
                         <DSButton
                             loading={actionBusy}
-                            disabled={!actionDraftTitle.trim()}
+                            disabled={!actionDraftTitle.trim() || actionBusy}
                             onClick={() => void handleConfirmAction()}
                             data-testid="weekly-reflection-launcher-confirm-action"
                         >
