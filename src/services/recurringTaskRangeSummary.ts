@@ -27,7 +27,7 @@ const isTaskInRange = (
   task: Task,
   options: TaskRangeOptions,
 ): boolean => {
-  if (task.deletedAt || task.dateMode === 'recurring') {
+  if (task.deletedAt || task.dateMode === 'recurring' || options.startDate > options.endDate) {
     return false;
   }
 
@@ -41,7 +41,7 @@ const isTaskInRange = (
     return end >= options.startDate && start <= options.endDate;
   }
 
-  const taskDate = task.startDate || task.planDate;
+  const taskDate = task.planDate || task.startDate;
   if (!taskDate) {
     return false;
   }

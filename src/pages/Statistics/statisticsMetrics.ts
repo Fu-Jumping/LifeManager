@@ -5,7 +5,11 @@ import { getProjectTasksForStats } from '../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
 import { getQuadrantLabel } from '../../utils/constants';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
-import { calculateSleepTrendMetricsFromRecords } from '../../services/wellnessTrends';
+import {
+  calculateSleepTrendMetricsFromRecords,
+  dedupeSleepRecordsByDate,
+  resolveNetSleepDurationMinutes,
+} from '../../services/wellnessTrends';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { SLEEP_FACTOR_LABELS } from '../../constants/sleepFactors';
@@ -201,7 +205,9 @@ const getActiveFocusLogs = (focusLogs: FocusLog[], startStr: string, endStr: str
   focusLogs.filter((log) => isActiveFocusLog(log) && inRange(log.date, startStr, endStr));
 
 const getActiveSleepRecords = (records: SleepRecord[], startStr: string, endStr: string): SleepRecord[] =>
-  records.filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr));
+  dedupeSleepRecordsByDate(
+    records.filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr)),
+  );
 
 const getActiveDietRecords = (records: DietRecord[], startStr: string, endStr: string): DietRecord[] =>
   records.filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr));
@@ -688,7 +694,7 @@ export const buildSleepRegularity = (records: SleepRecord[]): { sd: number; labe
   if (beds.length < 2) return { sd: 0, label: '样本不足' };
 
   const circularSd = computeCircularStdDevMinutes(beds);
-  if (circularSd === null) return { sd: 0, label: '样本不足' };
+  if (circularSd === null) return { sd: 360, label: '波动大' };
   const sd = Math.round(circularSd);
   const label = sd <= 20 ? '很稳定' : sd <= 35 ? '较稳定' : sd <= 55 ? '略波动' : '波动大';
   return { sd, label };
@@ -712,16 +718,26 @@ export const buildWaterGoalStats = (
   fallbackGoal: number,
 ): { goalDays: number; recordedDays: number; totalMl: number } => {
   const dateSet = new Set(dates);
+  const byDate = new Map<string, DailyWater>();
+  records.filter(isActiveSyncEntity).forEach((record) => {
+    if (!dateSet.has(record.date)) return;
+    const existing = byDate.get(record.date);
+    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+      byDate.set(record.date, record);
+    }
+  });
   let goalDays = 0;
   let recordedDays = 0;
   let totalMl = 0;
 
-  records.filter(isActiveSyncEntity).forEach((record) => {
-    if (!dateSet.has(record.date)) return;
-    recordedDays += 1;
-    totalMl += record.amount;
+  byDate.forEach((record) => {
+    const amount = Number.isFinite(record.amount) && record.amount > 0 ? record.amount : 0;
+    if (amount > 0) {
+      recordedDays += 1;
+    }
+    totalMl += amount;
     const goal = record.goal > 0 ? record.goal : fallbackGoal;
-    if (goal > 0 && record.amount >= goal) goalDays += 1;
+    if (goal > 0 && amount >= goal) goalDays += 1;
   });
 
   return { goalDays, recordedDays, totalMl };
@@ -1017,9 +1033,13 @@ export const buildStatisticsViewModel = ({
 
   // ---- 睡眠 ----
   const sleepMinutesByDate = new Map<string, { totalMinutes: number; count: number }>();
+  const validSleepDurations: number[] = [];
   activeSleepRecords.forEach((record) => {
+    const netMinutes = resolveNetSleepDurationMinutes(record);
+    if (netMinutes <= 0) return;
+    validSleepDurations.push(netMinutes);
     const entry = sleepMinutesByDate.get(record.date) ?? { totalMinutes: 0, count: 0 };
-    entry.totalMinutes += record.duration;
+    entry.totalMinutes += netMinutes;
     entry.count += 1;
     sleepMinutesByDate.set(record.date, entry);
   });
@@ -1038,8 +1058,8 @@ export const buildStatisticsViewModel = ({
     if (count === 0) return 0;
     return Number((totalMinutes / count / 60).toFixed(1));
   });
-  const sleepGoalRate = activeSleepRecords.length
-    ? Math.round((activeSleepRecords.filter((record) => record.duration >= 420).length / activeSleepRecords.length) * 100)
+  const sleepGoalRate = validSleepDurations.length
+    ? Math.round((validSleepDurations.filter((minutes) => minutes >= 420).length / validSleepDurations.length) * 100)
     : 0;
   const sleepRegularity = buildSleepRegularity(activeSleepRecords);
   // 原型 KPI 口径：平均入睡（跨午夜环形均值）与平均夜醒次数。
@@ -1109,15 +1129,17 @@ export const buildStatisticsViewModel = ({
     .map((name) => ({ name, count: mealCountMap.get(name) ?? 0 }))
     .filter((row) => row.count > 0);
   const takeoutRate = buildTakeoutRate(activeDietRecords);
-  const homemadeCount = activeDietRecords.filter((record) => (
-    record.tags?.some((tag) => ['canteen', 'homemade', 'restaurant'].includes(tag))
-  )).length;
   const takeoutCount = activeDietRecords.filter((record) => record.tags?.includes('takeout')).length;
+  const homemadeCount = activeDietRecords.filter((record) => (
+    !record.tags?.includes('takeout')
+    && record.tags?.some((tag) => ['canteen', 'homemade', 'restaurant'].includes(tag))
+  )).length;
   const takeoutTotal = homemadeCount + takeoutCount;
+  const takeoutPct = takeoutTotal > 0 ? Math.round((takeoutCount / takeoutTotal) * 100) : 0;
   const takeoutSplit = takeoutTotal > 0
     ? [
-        { name: '自煮', value: Math.round((homemadeCount / takeoutTotal) * 100) },
-        { name: '外食', value: Math.round((takeoutCount / takeoutTotal) * 100) },
+        { name: '自煮', value: 100 - takeoutPct },
+        { name: '外食', value: takeoutPct },
       ]
     : [];
   const dietCostTotal = Math.round(
@@ -1142,10 +1164,11 @@ export const buildStatisticsViewModel = ({
   const habitTrend = buildHabitTrend(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
   const sleepTrend = dates.map((date) => {
     const record = activeSleepRecords.find((item) => item.date === date);
+    const netMinutes = record ? resolveNetSleepDurationMinutes(record) : 0;
     return {
       date,
       label: dayjs(date).format('MM.DD'),
-      value: record ? Number((record.duration / 60).toFixed(1)) : 0,
+      value: netMinutes > 0 ? Number((netMinutes / 60).toFixed(1)) : 0,
       quality: record?.quality ?? 0,
     };
   });
@@ -1237,9 +1260,13 @@ export const buildStatisticsViewModel = ({
     todayRef,
     new Map(projectTasks.map((task) => [task.id, task.title])),
   );
-  // 「连续保持 N 天」：从今天往前数热力图连续活跃（有推进）的天数。
+  // 「连续保持 N 天」：若今天尚未推进则从昨天往前数，避免当天未结束前把连续天数清零。
   let heatRecentStreakDays = 0;
-  for (let index = heatmapCells.length - 1; index >= 0; index -= 1) {
+  let streakIndex = heatmapCells.length - 1;
+  if (streakIndex >= 0 && (heatmapCells[streakIndex]?.value ?? 0) <= 0) {
+    streakIndex -= 1;
+  }
+  for (let index = streakIndex; index >= 0; index -= 1) {
     if ((heatmapCells[index]?.value ?? 0) > 0) heatRecentStreakDays += 1;
     else break;
   }
@@ -1322,7 +1349,7 @@ export const buildStatisticsViewModel = ({
     sleepAvgDurationMinutes: Math.round(sleepMetrics.averageDurationMinutes ?? 0),
     sleepAvgBedTimeText: avgBedTimeText,
     sleepAvgNightAwakenings: avgNightAwakenings,
-    sleepRecordedNights: activeSleepRecords.length,
+    sleepRecordedNights: validSleepDurations.length,
     heatRecentStreakDays,
     waterBucketSeries,
     waterGoalStats,

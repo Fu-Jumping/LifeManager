@@ -3,7 +3,7 @@ import type { Task } from '../types';
 import { isProjectTask } from '../services/projectRules';
 
 export function isRegularTaskVisibleOnDate(task: Task, targetDate: string): boolean {
-  if (task.deletedAt || isProjectTask(task)) return false;
+  if (task.deletedAt || task.dateMode === 'recurring' || isProjectTask(task)) return false;
 
   if (
     (task.dateMode === 'range' && task.startDate && task.endDate)

@@ -36,6 +36,10 @@ import {
   normalizeDayStartHour,
 } from '../../../src/utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
+import {
+  resolveTasksForDate,
+  resolveTasksForDateRange,
+} from '../../../src/services/recurringTasks';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
@@ -924,7 +928,7 @@ const fallbackSearchSnapshotRecords = (
 };
 
 const isTaskPlannedOnDate = (task: Task, date: string): boolean => {
-  if (!isNotDeleted(task)) {
+  if (!isNotDeleted(task) || task.dateMode === 'recurring') {
     return false;
   }
   const span = getTaskAnchorSpan(task);
@@ -935,7 +939,7 @@ const isTaskPlannedOnDate = (task: Task, date: string): boolean => {
 };
 
 const isTaskOverdueOnDate = (task: Task, date: string): boolean => {
-  if (!isNotDeleted(task) || task.recurringRule) {
+  if (!isNotDeleted(task) || task.dateMode === 'recurring' || task.recurringRule) {
     return false;
   }
   if (task.status === 'completed' || (task.status as string) === 'done' || (task.status as string) === 'cancelled') {
@@ -1069,14 +1073,29 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const aggregate = (args.aggregate as string) ?? 'none';
 
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+      const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
       const rawList = (snapshot[collection] ?? []) as unknown[];
-      const filtered = rawList
-        .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
-        .filter((item) => (
-          collection === 'courses'
-            ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
-            : matchesDateRange(collection, item, dateRange, dayStartHour)
-        ))
+      const baseItems: Record<string, unknown>[] =
+        collection === 'tasks' && dateRange?.start && dateRange?.end
+          ? [
+              ...rawList
+                .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
+                .filter((item) => (item as unknown as Task).dateMode !== 'recurring')
+                .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour)),
+              ...(resolveTasksForDateRange(snapshot, {
+                startDate: dateRange.start,
+                endDate: dateRange.end,
+                startOfWeek,
+              }) as unknown as Record<string, unknown>[]),
+            ]
+          : rawList
+              .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
+              .filter((item) => (
+                collection === 'courses'
+                  ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
+                  : matchesDateRange(collection, item, dateRange, dayStartHour)
+              ));
+      const filtered = baseItems
         .filter((item) => matchesStatusFilter(collection, item, status))
         .filter((item) => {
           if (!keyword) return true;
@@ -1424,7 +1443,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
 
       const allTasks = (snapshot.tasks ?? []).filter((task) => isNotDeleted(task));
-      const plannedTasks = allTasks.filter((task) => isTaskPlannedOnDate(task, date));
+      const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
+      const plannedTasks = [
+        ...allTasks.filter((task) => isTaskPlannedOnDate(task, date)),
+        ...resolveTasksForDate(snapshot, date, { startOfWeek }),
+      ];
       const completedTasks = plannedTasks.filter(
         (task) => task.status === 'completed' || (task.status as string) === 'done',
       );

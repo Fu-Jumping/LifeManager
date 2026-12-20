@@ -16,9 +16,12 @@ export const WEEKLY_REFLECTION_COMMAND_TEXT = '帮我做本周复盘';
  * 复盘窗口 = 锚点时刻往前倒推 7 天（含锚点当天，闭区间）。
  * 自本批起复盘不再对齐自然周；ReflectionLetter.weekStart/weekEnd 的语义同步升级为「窗口起止」。
  */
-export const resolveReflectionWindow = (anchorDate: string): ReflectionWindow => {
+export const resolveReflectionWindow = (
+  anchorDate: string,
+  dayStartHour?: number,
+): ReflectionWindow => {
   const parsed = isValidCalendarDate(anchorDate) ? dayjs(anchorDate) : dayjs(NaN);
-  const anchor = parsed.isValid() ? parsed : dayjs(formatLogicalDate());
+  const anchor = parsed.isValid() ? parsed : dayjs(formatLogicalDate(undefined, dayStartHour));
   return {
     weekEnd: anchor.format(DATE_FORMAT),
     weekStart: anchor.subtract(6, 'day').format(DATE_FORMAT),
@@ -32,8 +35,9 @@ export const resolveReflectionWindow = (anchorDate: string): ReflectionWindow =>
 export const resolveCalendarReflectionAnchor = (
   viewedWeekEnd: string,
   today: string,
+  dayStartHour?: number,
 ): string => {
-  const safeToday = isValidCalendarDate(today) ? today : formatLogicalDate();
+  const safeToday = isValidCalendarDate(today) ? today : formatLogicalDate(undefined, dayStartHour);
   if (!isValidCalendarDate(viewedWeekEnd)) {
     return safeToday;
   }

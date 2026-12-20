@@ -302,7 +302,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     const hasHistory = kpis.count > 0;
     const net = hasHistory ? Math.max(60, Math.round(kpis.avgNet / 5) * 5) : 465;
     const latencyMinutes = 15;
-    const bedMin = hasHistory ? Math.round(kpis.avgBedMin / 5) * 5 : 23 * 60;
+    const bedMin = hasHistory && kpis.avgBedMin !== null ? Math.round(kpis.avgBedMin / 5) * 5 : 23 * 60;
     const nowIso = new Date().toISOString();
     const record: SleepRecord = {
       id: `sleep-${Date.now()}`,
@@ -595,7 +595,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <h3>{selectedDateText.slice(5).replace('-', '/')} 还没有睡眠记录</h3>
           <p>
             {kpis.count
-              ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + 15 + kpis.avgNet)} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
+              ? kpis.avgBedMin !== null
+                ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + 15 + kpis.avgNet)} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
+                : `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，入睡时刻分布跨度较大（均值 —）。可以按均值补一笔，或导入手表 / 手环数据。`
               : '还没有历史睡眠数据。点击下方按钮先按常见作息（23:00 入睡 · 07:00 起床）补记一晚，之后拖动滑块即可调整，或导入手表 / 手环数据。'}
           </p>
           <div className="sleep-empty__actions">

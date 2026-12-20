@@ -63,6 +63,7 @@ const toHabitView = (
 const resolveTodayTasks = (
   snapshot: Pick<TargetsSnapshot, 'tasks' | 'taskOccurrences'>,
   currentDate: string,
+  startOfWeek: 0 | 1 = 1,
 ): Task[] => {
   const regularTasks = [
     ...snapshot.tasks.filter(
@@ -70,7 +71,7 @@ const resolveTodayTasks = (
         task.dateMode !== 'recurring'
         && isRegularTaskVisibleOnDate(task, currentDate),
     ),
-    ...resolveTasksForDate(snapshot, currentDate),
+    ...resolveTasksForDate(snapshot, currentDate, { startOfWeek }),
   ];
   const projects = getDailyProjectCollections(snapshot.tasks, currentDate);
   return [...regularTasks, ...projects];
@@ -115,6 +116,7 @@ export const useFocusTargets = ({
   const [habits, setHabits] = React.useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = React.useState<HabitRecord[]>([]);
   const [dayStartHour, setDayStartHour] = React.useState<number>(0);
+  const [startOfWeek, setStartOfWeek] = React.useState<0 | 1>(1);
   const [activeTab, setActiveTab] = React.useState<'tasks' | 'habits'>('tasks');
   const [dbLoaded, setDbLoaded] = React.useState(false);
 
@@ -153,6 +155,7 @@ export const useFocusTargets = ({
       if (habitRecordsSeq === habitRecordsSeqRef.current) setHabitRecords(dbData.habitRecords || []);
       if (settingsSeq === settingsSeqRef.current) {
         setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+        setStartOfWeek(dbData.settings?.schedule?.startOfWeek === 0 ? 0 : 1);
       }
       setDbLoaded(true);
     } catch (error) {
@@ -208,6 +211,7 @@ export const useFocusTargets = ({
       if (key === 'settings' && value && typeof value === 'object') {
         settingsSeqRef.current += 1;
         setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
+        setStartOfWeek((value as AppSettings).schedule?.startOfWeek === 0 ? 0 : 1);
       }
     };
 
@@ -228,8 +232,8 @@ export const useFocusTargets = ({
   }, [refreshTargets]);
 
   const todayTasks = React.useMemo(
-    () => resolveTodayTasks({ tasks, taskOccurrences }, resolvedDate).map((task) => toTaskView(task, resolvedDate, dayStartHour)),
-    [dayStartHour, resolvedDate, taskOccurrences, tasks],
+    () => resolveTodayTasks({ tasks, taskOccurrences }, resolvedDate, startOfWeek).map((task) => toTaskView(task, resolvedDate, dayStartHour)),
+    [dayStartHour, resolvedDate, startOfWeek, taskOccurrences, tasks],
   );
 
   const todayHabits = React.useMemo(

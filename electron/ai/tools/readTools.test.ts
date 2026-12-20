@@ -1371,4 +1371,55 @@ describe('readTools', () => {
       expect(data.entries.map((e) => e.date)).toEqual(['2026-12-18', '2026-12-17']);
     }
   });
+
+  it('Q-02: expands recurring tasks for context.get_daily_snapshot and bounded records.query dateRange', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks = [
+      ...snapshot.tasks,
+      {
+        id: 'rec-daily',
+        title: '每日复盘',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-10-10',
+        recurringRule: { frequency: 'daily', interval: 2 },
+        createdAt: '2026-10-10T00:00:00.000Z',
+        updatedAt: '2026-10-10T00:00:00.000Z',
+      },
+    ];
+    snapshot.taskOccurrences = [];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => snapshot, ftsRepo: null }));
+
+    const snapRes = await bus.executeToolCall(
+      { id: 'rec-snap', name: 'context.get_daily_snapshot', args: { date: '2026-10-12' } },
+      makeContext(),
+    );
+    expect(snapRes.kind).toBe('ok');
+    if (snapRes.kind === 'ok') {
+      const tasks = (snapRes.data as { tasks: { planned: Array<{ id: string; title: string }> } }).tasks.planned;
+      expect(tasks.some((task) => task.id === 'rec-daily:2026-10-12')).toBe(true);
+      expect(tasks.some((task) => task.id === 'rec-daily')).toBe(false);
+    }
+
+    const queryRes = await bus.executeToolCall(
+      {
+        id: 'rec-query',
+        name: 'records.query',
+        args: { collection: 'tasks', dateRange: { start: '2026-10-11', end: '2026-10-14' } },
+      },
+      makeContext(),
+    );
+    expect(queryRes.kind).toBe('ok');
+    if (queryRes.kind === 'ok') {
+      const items = (queryRes.data as { items: Array<{ id: string }> }).items;
+      expect(items.filter((item) => item.id.startsWith('rec-daily:')).map((item) => item.id).sort()).toEqual([
+        'rec-daily:2026-10-12',
+        'rec-daily:2026-10-14',
+      ]);
+      expect(items.some((item) => item.id === 'rec-daily')).toBe(false);
+    }
+  });
 });

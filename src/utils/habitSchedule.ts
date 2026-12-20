@@ -43,11 +43,7 @@ function resolveHabitCreatedDay(
   if (!createdAt || !createdAt.trim()) {
     return { hasValue: false, day: null };
   }
-  const parsed = dayjs(createdAt);
-  if (!parsed.isValid()) {
-    return { hasValue: true, day: null };
-  }
-  return { hasValue: true, day: resolveLogicalDate(parsed, dayStartHour).startOf('day') };
+  return { hasValue: true, day: resolveTargetDay(createdAt, dayStartHour) };
 }
 
 export function isHabitDueOnDate(

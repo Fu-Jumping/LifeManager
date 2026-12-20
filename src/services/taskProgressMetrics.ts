@@ -34,18 +34,19 @@ export const resolveTaskProgressMetrics = (
   const totalBase = isTime && !isDayProgress
     ? toMinutes(totalDisplay, unit)
     : totalDisplay;
-  const currentBase = isTime
+  const rawCurrentBase = isTime
     ? isDayProgress
       ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
       : Math.round(task.timeSpent || 0)
     : isDayProgress
       ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
       : config.currentCount || 0;
+  const currentBase = Number.isFinite(rawCurrentBase) ? rawCurrentBase : 0;
   const currentDisplay = isTime && !isDayProgress
     ? fromMinutes(currentBase, unit)
     : currentBase;
-  const percent = totalBase > 0
-    ? Math.min(100, Math.round((currentBase / totalBase) * 100))
+  const percent = totalBase > 0 && Number.isFinite(totalBase)
+    ? Math.max(0, Math.min(100, Math.round((currentBase / totalBase) * 100)))
     : 0;
 
   return {

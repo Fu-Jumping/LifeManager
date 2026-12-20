@@ -170,8 +170,12 @@ export const summarizeRecordDensity = (
   const activeDate = isValidCalendarDate(rawActiveDate)
     ? rawActiveDate
     : formatLogicalDate(undefined, options.dayStartHour);
-  const lookbackDays = Math.max(1, options.lookbackDays ?? DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS);
-  const topN = Math.max(1, options.topN ?? 5);
+  const lookbackDays = typeof options.lookbackDays === 'number' && Number.isFinite(options.lookbackDays)
+    ? Math.max(1, Math.floor(options.lookbackDays))
+    : DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS;
+  const topN = typeof options.topN === 'number' && Number.isFinite(options.topN)
+    ? Math.max(1, Math.floor(options.topN))
+    : 5;
   const rawWindowFrom = options.window?.from?.trim();
   const rawWindowTo = options.window?.to?.trim();
   const hasValidWindow = Boolean(
@@ -190,14 +194,18 @@ export const summarizeRecordDensity = (
     ? SOURCE_ORDER.filter((source) => options.sources!.includes(source))
     : SOURCE_ORDER;
 
-  const activeHabitIds = new Set(
-    (snapshot.habits ?? [])
-      .filter((habit) => !habit.deletedAt && !habit.archived)
-      .map((habit) => habit.id),
-  );
-  const activeHabitRecords = (snapshot.habitRecords ?? []).filter(
-    (record) => record && activeHabitIds.has(record.habitId),
-  );
+  const activeHabitRecords = Array.isArray(snapshot.habits)
+    ? (() => {
+        const activeHabitIds = new Set(
+          snapshot.habits
+            .filter((habit) => !habit.deletedAt && !habit.archived)
+            .map((habit) => habit.id),
+        );
+        return (snapshot.habitRecords ?? []).filter(
+          (record) => record && activeHabitIds.has(record.habitId),
+        );
+      })()
+    : (snapshot.habitRecords ?? []).filter(Boolean);
   const perSource: Record<RecordDensitySource, Map<string, number>> = {
     journal: selectedSources.includes('journal') ? countJournals(snapshot, from, to) : new Map(),
     sleep: selectedSources.includes('sleep') ? countByDate(snapshot.sleepRecords, from, to) : new Map(),

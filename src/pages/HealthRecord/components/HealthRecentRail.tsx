@@ -201,11 +201,11 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
         <div className="health-rail__foot">
           <div className="health-rail__stat">
             <span>7 晚均入睡</span>
-            <strong>{sleepKpis.count ? minToHm(sleepKpis.avgBedMin) : '—'}</strong>
+            <strong>{sleepKpis.count && sleepKpis.avgBedMin !== null ? minToHm(sleepKpis.avgBedMin) : '—'}</strong>
           </div>
           <div className="health-rail__stat">
             <span>7 晚均起床</span>
-            <strong>{sleepKpis.count ? minToHm(sleepKpis.avgWakeMin) : '—'}</strong>
+            <strong>{sleepKpis.count && sleepKpis.avgWakeMin !== null ? minToHm(sleepKpis.avgWakeMin) : '—'}</strong>
           </div>
         </div>
       </>

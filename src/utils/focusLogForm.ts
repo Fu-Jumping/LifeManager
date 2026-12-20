@@ -71,7 +71,10 @@ export function isFocusLogCrossMidnight(
   if (!startTime || !endTime) return false;
   const normalizedHour = normalizeDayStartHour(dayStartHour);
   if (normalizedHour <= 0) {
-    return endTime < startTime;
+    const parsedStart = parseHourMinute(startTime, { allow24: true });
+    const parsedEnd = parseHourMinute(endTime, { allow24: true });
+    if (!parsedStart || !parsedEnd) return false;
+    return parsedEnd.totalMinutes < parsedStart.totalMinutes;
   }
   const startMin = toLogicalMinutes(startTime, normalizedHour, false);
   const endMin = toLogicalMinutes(endTime, normalizedHour, true);
@@ -165,7 +168,7 @@ export function buildFocusLogDraftFromForm(
     startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
     endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind);
     if (
-      startTime !== endTime
+      parsedStart.totalMinutes !== parsedEnd.totalMinutes
       && isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)
     ) {
       endAt = endAt.add(1, 'day');
@@ -215,6 +218,10 @@ export function buildFocusLogDraftFromForm(
     if (endAt.isSame(startAt)) {
       throw new Error('开始时间与结束时间不能相同');
     }
+  }
+
+  if (startAt.format('HH:mm') === endAt.format('HH:mm')) {
+    throw new Error('开始时间与结束时间不能相同');
   }
 
   return {

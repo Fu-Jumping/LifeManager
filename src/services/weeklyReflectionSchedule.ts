@@ -59,17 +59,15 @@ export const isWeeklyReflectionDue = (
     return false;
   }
 
-  if (schedule.lastPromptedDate) {
+  if (schedule.lastPromptedDate && isValidCalendarDate(schedule.lastPromptedDate)) {
     if (schedule.lastPromptedDate >= today) {
       return false;
     }
-    if (isValidCalendarDate(schedule.lastPromptedDate)) {
-      const daysSinceLastPrompt = dayjs(today)
-        .startOf('day')
-        .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
-      if (daysSinceLastPrompt < 7) {
-        return false;
-      }
+    const daysSinceLastPrompt = dayjs(today)
+      .startOf('day')
+      .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
+    if (daysSinceLastPrompt < 7) {
+      return false;
     }
   }
 

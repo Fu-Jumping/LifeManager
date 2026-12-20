@@ -112,8 +112,8 @@ export interface SleepKpis {
   count: number;
   avgNet: number;
   avgInBed: number;
-  avgBedMin: number;
-  avgWakeMin: number;
+  avgBedMin: number | null;
+  avgWakeMin: number | null;
   avgQuality: number;
   goal: number;
   reg: { sd: number; label: string };
@@ -140,8 +140,8 @@ export const computeSleepKpis = (records: SleepRecord[], todayText: string): Sle
     .filter((value): value is number => value !== undefined);
   const circularBedMean = computeCircularMeanMinutes(bedMinutesList);
   const circularWakeMean = computeCircularMeanMinutes(wakeMinutesList);
-  const avgBedMin = circularBedMean === null ? 0 : Math.round(circularBedMean) % 1440;
-  const avgWakeMin = circularWakeMean === null ? 0 : Math.round(circularWakeMean) % 1440;
+  const avgBedMin = circularBedMean === null ? null : Math.round(circularBedMean) % 1440;
+  const avgWakeMin = circularWakeMean === null ? null : Math.round(circularWakeMean) % 1440;
   const validQualities = list
     .map((record) => Number(record.quality))
     .filter((value) => Number.isFinite(value));

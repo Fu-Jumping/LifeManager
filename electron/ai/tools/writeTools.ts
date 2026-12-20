@@ -1097,6 +1097,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `新建任务「${title}」`,
           mutate: (draft, nowIso, makeId) => {
             const id = makeId();
+            const dayStartHour = draft.settings?.schedule?.dayStartHour;
+            const resolvedStartDate = args.startDate !== undefined
+              ? (args.startDate as string)
+              : args.dateMode === 'recurring'
+                ? ((args.planDate as string | undefined) ?? resolveLogicalTodayDate(undefined, nowIso, dayStartHour))
+                : undefined;
             const task: Task = {
               id,
               title,
@@ -1106,7 +1112,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               quadrant,
               ...(args.planDate !== undefined ? { planDate: args.planDate as string } : {}),
               dateMode: args.dateMode as DateMode,
-              ...(args.startDate !== undefined ? { startDate: args.startDate as string } : {}),
+              ...(resolvedStartDate !== undefined ? { startDate: resolvedStartDate } : {}),
               ...(args.endDate !== undefined ? { endDate: args.endDate as string } : {}),
               ...(args.recurringRule !== undefined
                 ? { recurringRule: args.recurringRule as Task['recurringRule'] }

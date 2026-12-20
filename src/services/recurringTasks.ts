@@ -121,30 +121,31 @@ export const matchesRecurringTaskOnDate = (
   date: string,
   options?: { startOfWeek?: 0 | 1 },
 ): boolean => {
-  const { recurringRule, startDate } = task;
-  if (task.deletedAt || task.dateMode !== 'recurring' || !recurringRule || !startDate) {
+  const { recurringRule } = task;
+  const anchorStart = task.startDate || task.planDate;
+  if (task.deletedAt || task.dateMode !== 'recurring' || !recurringRule || !anchorStart) {
     return false;
   }
 
   if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !isValidCalendarDate(date)) {
     return false;
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(startDate) && !isValidCalendarDate(startDate)) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(anchorStart) && !isValidCalendarDate(anchorStart)) {
     return false;
   }
 
   const target = dayjs(date).startOf('day');
-  const start = dayjs(startDate).startOf('day');
+  const start = dayjs(anchorStart).startOf('day');
   if (!target.isValid() || !start.isValid() || target.isBefore(start, 'day')) {
     return false;
   }
 
   if (recurringRule.until) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(recurringRule.until) && !isValidCalendarDate(recurringRule.until)) {
+    if (!isValidCalendarDate(recurringRule.until)) {
       return false;
     }
     const until = dayjs(recurringRule.until).startOf('day');
-    if (until.isValid() && target.isAfter(until, 'day')) {
+    if (target.isAfter(until, 'day')) {
       return false;
     }
   }
@@ -312,7 +313,7 @@ export const resolveRecurringOccurrenceTask = (
   }
 
   if (
-    !occurrence
+    !occurrence?.effectiveDate
     && !matchesRecurringTaskOnDate(task, occurrenceDate, {
       startOfWeek: resolveSnapshotStartOfWeek(snapshot, options?.startOfWeek),
     })

@@ -44,7 +44,7 @@ const parseTimeToMinutes = (value?: string): number | null => {
   return parsed ? parsed.totalMinutes : null;
 };
 
-const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
+export const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
   if (!Number.isFinite(record.duration) || record.duration <= 0) {
     return 0;
   }
@@ -58,7 +58,7 @@ const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
   return Math.max(0, record.duration - latency);
 };
 
-const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
+export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
   const byDate = new Map<string, SleepRecord>();
   for (const record of records) {
     const existing = byDate.get(record.date);
@@ -400,8 +400,14 @@ export const calculateSleepTrendMetricsFromRecords = (
   const averageDurationMinutes = averageNumber(netDurations);
   const averageQuality = averageNumber(qualities);
   const wakeEnergyAverage = averageNumber(wakeEnergyValues);
-  const bedTimeRegularityDeltaMinutes = computeCircularStdDevMinutes(bedValues);
-  const wakeTimeRegularityDeltaMinutes = computeCircularStdDevMinutes(wakeValues);
+  const rawBedRegularity = computeCircularStdDevMinutes(bedValues);
+  const rawWakeRegularity = computeCircularStdDevMinutes(wakeValues);
+  const bedTimeRegularityDeltaMinutes = rawBedRegularity === null
+    ? (bedValues.length >= 2 ? 360 : null)
+    : rawBedRegularity;
+  const wakeTimeRegularityDeltaMinutes = rawWakeRegularity === null
+    ? (wakeValues.length >= 2 ? 360 : null)
+    : rawWakeRegularity;
   // 「晚睡」= 凌晨 00:00–04:59 入睡（分钟 0–299）。此前误用 `>= 60` 把 23:xx 的
   // 正常睡前时段全部判成晚睡，导致反思信反复出现「4 天在 01:00 后入睡」这类
   // 复现性错误数字（评测 F10/F12/F15/F17 同源根因），此处为唯一权威谓词。

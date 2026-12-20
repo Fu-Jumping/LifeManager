@@ -54,6 +54,9 @@ export const toDateKey = (value: ParsedDateKey): string =>
   `${value.year}-${`${value.month}`.padStart(2, '0')}-${`${value.day}`.padStart(2, '0')}`;
 
 export const addDays = (dateKey: string, amount: number): string | null => {
+  if (!Number.isFinite(amount)) {
+    return null;
+  }
   const parsed = parseDateKey(dateKey);
   if (!parsed) {
     return null;
