@@ -525,12 +525,16 @@ const FocusFloatingWindowApp: React.FC = () => {
 
   const handlePrimary = () => {
     if (snapshot.status === 'running') {
-      void bridge.pause();
+      void bridge.pause().catch((error) => {
+        console.error('Failed to pause focus from floating window:', error);
+      });
       return;
     }
 
     if (snapshot.status === 'paused') {
-      void bridge.resume();
+      void bridge.resume().catch((error) => {
+        console.error('Failed to resume focus from floating window:', error);
+      });
     }
   };
 
@@ -560,7 +564,9 @@ const FocusFloatingWindowApp: React.FC = () => {
         className="focus-floating-window__icon-button focus-floating-window__close"
         title="隐藏悬浮窗"
         aria-label="隐藏悬浮窗"
-        onClick={() => void window.electronAPI?.focusFloatingHide?.()}
+        onClick={() => void Promise.resolve(window.electronAPI?.focusFloatingHide?.()).catch((error) => {
+          console.error('Failed to hide floating window:', error);
+        })}
       >
         <FigmaIcon name="close" aria-hidden={true} size={15} />
       </button>
@@ -635,7 +641,9 @@ const FocusFloatingWindowApp: React.FC = () => {
             className="focus-floating-window__icon-button"
             title="返回专注时钟"
             aria-label="返回专注时钟"
-            onClick={() => void window.electronAPI?.focusFloatingRevealMain?.()}
+            onClick={() => void Promise.resolve(window.electronAPI?.focusFloatingRevealMain?.()).catch((error) => {
+          console.error('Failed to reveal main window:', error);
+        })}
           >
             <FigmaIcon name="external-link" aria-hidden={true} size={16} />
           </button>

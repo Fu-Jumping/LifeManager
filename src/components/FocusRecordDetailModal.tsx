@@ -5,9 +5,10 @@ import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
-import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
+import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogCrossMidnight, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { formatLogicalDate, resolveLogicalDate, resolveLogicalDateTime } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { DSButton, DSCheckbox, DSInput } from './design-system';
@@ -20,7 +21,9 @@ interface FocusRecordDetailModalProps {
 }
 
 const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible, onCancel, onSuccess, record }) => {
-  const { message: messageApi } = App.useApp();
+  const { message: messageApi, modal } = App.useApp();
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const formDirtyRef = useRef(false);
   const notifyMessage = (type: 'success' | 'error', text: string) => {
     const fn = messageApi?.[type];
     if (typeof fn === 'function') {
@@ -51,22 +54,32 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     setLastDurationType('auto');
     submittingRef.current = false;
     setConfirmLoading(false);
+    formDirtyRef.current = false;
 
     let cancelled = false;
     const fetchOptions = async () => {
-      const dbData = await getDB();
-      if (cancelled) return;
-      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
-      setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
-      setHabits((dbData.habits || []).filter(isActiveHabit));
+      try {
+        const dbData = await getDB();
+        if (cancelled) return;
+        const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
+        setDayStartHour(nextDayStartHour);
+        setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
+        setHabits((dbData.habits || []).filter(isActiveHabit));
+        if (record) {
+          form.setFieldValue('allowCrossMidnight', isFocusLogCrossMidnight(record.startTime, record.endTime, nextDayStartHour));
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load focus record options:', error);
+          notifyMessage('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
+        }
+      }
     };
 
     void fetchOptions();
 
     if (record) {
-      const isCrossMidnight = Boolean(
-        record.startTime && record.endTime && record.endTime < record.startTime,
-      );
+      const isCrossMidnight = isFocusLogCrossMidnight(record.startTime, record.endTime, dayStartHour);
       setContent(record.content || '');
       form.resetFields();
       form.setFieldsValue({
@@ -91,6 +104,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   }, [visible, record, form]);
 
   const onValuesChange = (changedValues: any, allValues: any) => {
+    formDirtyRef.current = true;
     const { startTime, endTime, duration } = allValues;
 
     if ('duration' in changedValues) {
@@ -111,15 +125,11 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           if (diff > 0 && diff <= 1439) {
             form.setFieldsValue({ duration: diff });
             setLastDurationType('auto');
-    submittingRef.current = false;
-    setConfirmLoading(false);
           }
         }
       } else if ((startTime || endTime) && (!duration || lastDurationType === 'auto')) {
         form.setFieldsValue({ duration: 30 });
         setLastDurationType('auto');
-    submittingRef.current = false;
-    setConfirmLoading(false);
       }
     }
   };
@@ -139,7 +149,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         return;
       }
 
-      const latestDb = !values.isConcurrent ? await getDB() : null;
+      const latestDb = await getDB();
       const activeDayStartHour = latestDb?.settings?.schedule?.dayStartHour ?? dayStartHour;
 
       const updatedDraft = buildFocusLogDraftFromForm(
@@ -169,7 +179,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
       if (latestDb) {
         const stillExists = latestDb.focusLogs.some((item) => item.id === record.id && !item.deletedAt);
-        if (!stillExists && latestDb.focusLogs.length > 0) {
+        if (!stillExists) {
           succeeded = true;
           notifyMessage('error', '该记录已被删除');
           onSuccess();
@@ -195,8 +205,15 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         }
       }
 
-      await replaceFocusSession(record.id, updatedDraft, { dateKind: 'logical' });
+      const replaceResult = await replaceFocusSession(record.id, updatedDraft, { dateKind: 'logical' });
+      if (!replaceResult.changed) {
+        succeeded = true;
+        notifyMessage('error', '该记录已被删除');
+        onSuccess();
+        return;
+      }
       succeeded = true;
+      formDirtyRef.current = false;
 
       notifyMessage('success', '记录已更新');
       onSuccess();
@@ -241,6 +258,48 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
+  useEffect(() => {
+    if (!visible) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      formDirtyRef.current = false;
+    }
+  }, [visible]);
+
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (submittingRef.current) return false;
+    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的修改。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          formDirtyRef.current = false;
+          onCancel();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestCancel = () => {
+    if (confirmBeforeClose()) {
+      onCancel();
+    }
+  };
+
   return (
     <>
       {!visible ? <Form form={form} component={false} /> : null}
@@ -249,6 +308,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         title="专注记录详情"
         open={visible}
         subtitle={record?.date ?? undefined}
+        onBeforeClose={confirmBeforeClose}
         onClose={onCancel}
         closeDisabled={confirmLoading}
         kind="form"
@@ -277,7 +337,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               删除
             </DSButton>
           </Popconfirm>,
-          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={handleRequestCancel} disabled={confirmLoading}>
             取消
           </DSButton>,
           <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} disabled={confirmLoading} onClick={handleUpdate}>
@@ -285,7 +345,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </DSButton>,
         ]}
       >
-        <Form form={form} layout="vertical" className="paper-form-stack focus-record-detail-paper-form" onValuesChange={onValuesChange}>
+        <Form form={form} layout="vertical" disabled={confirmLoading} className="paper-form-stack focus-record-detail-paper-form" onValuesChange={onValuesChange}>
           <section className="paper-section-card">
           <div className="paper-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>

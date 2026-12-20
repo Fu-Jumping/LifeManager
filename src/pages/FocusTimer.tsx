@@ -102,7 +102,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const onFullscreenChangeRef = React.useRef(onFullscreenChange);
   const refreshAfterSessionCompletedRef = React.useRef<() => void>(() => {});
   const stopConfirmOpenRef = React.useRef(false);
+  const stopConfirmRef = React.useRef<ReturnType<typeof modalApi.confirm> | null>(null);
   const stopActionInFlightRef = React.useRef(false);
+  const pomodoroMinutesSeqRef = React.useRef(0);
+  const pomodoroSettingsSeqRef = React.useRef(0);
   const pomodoroMinutesRef = React.useRef(appSettings?.focus?.defaultDuration ?? 25);
   const pomodoroSettingsRef = React.useRef(normalizePomodoroSettings(appSettings?.focus?.pomodoro));
   const [optimisticPomodoroMinutes, setOptimisticPomodoroMinutes] = React.useState<number | null>(null);
@@ -141,6 +144,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       void requestWindowFullscreen(false);
       onFullscreenChangeRef.current?.(false);
     }
+    stopConfirmRef.current?.destroy();
+    stopConfirmRef.current = null;
+    stopConfirmOpenRef.current = false;
   }, [clearFullscreenTransitionTimer, clearSettingsPanelCloseTimer, requestWindowFullscreen]);
 
   React.useEffect(() => {
@@ -149,9 +155,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     const fetchSettings = async () => {
       const seq = ++settingsSeq;
-      const db = await getDB();
-      if (!cancelled && seq === settingsSeq) {
-        setAppSettings(db.settings || null);
+      try {
+        const db = await getDB();
+        if (!cancelled && seq === settingsSeq) {
+          setAppSettings(db.settings || null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load focus timer settings:', error);
+        }
       }
     };
 
@@ -295,7 +307,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     confirmStop: ({ onOk }) => {
       if (stopConfirmOpenRef.current) return;
       stopConfirmOpenRef.current = true;
-      modalApi.confirm({
+      stopConfirmRef.current = modalApi.confirm({
         title: '结束本次专注？',
         content: '结束后会保存当前专注段，休息时长不会计入。',
         okText: '结束',
@@ -308,13 +320,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           } finally {
             stopActionInFlightRef.current = false;
             stopConfirmOpenRef.current = false;
+            stopConfirmRef.current = null;
           }
         },
         onCancel: () => {
           stopConfirmOpenRef.current = false;
+          stopConfirmRef.current = null;
         },
         afterClose: () => {
           stopConfirmOpenRef.current = false;
+          stopConfirmRef.current = null;
         },
       });
     },
@@ -343,7 +358,21 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     onRequestStartSelection: requestStartSelection,
     rejectExternalStartIfBusy: controller.rejectExternalStartIfBusy,
     onOpenTaskDetail: setSelectedTaskForDetail,
+    onError: (msg) => messageApi.error({ key: 'focus-error', content: msg }),
   });
+
+  React.useEffect(() => {
+    if (selectedTaskForDetail && !targets.raw.tasks.some((item) => item.id === selectedTaskForDetail.id && !item.deletedAt)) {
+      setSelectedTaskForDetail(null);
+    }
+    if (editingTask && !targets.raw.tasks.some((item) => item.id === editingTask.id && !item.deletedAt)) {
+      setEditingTask(null);
+      setIsTaskEditModalVisible(false);
+    }
+    if (selectedFocusLog && !records.focusLogs.some((item) => item.id === selectedFocusLog.id && !item.deletedAt)) {
+      setSelectedFocusLog(null);
+    }
+  }, [editingTask, records.focusLogs, selectedFocusLog, selectedTaskForDetail, targets.raw.tasks]);
 
   React.useEffect(() => {
     refreshAfterSessionCompletedRef.current = () => {
@@ -561,42 +590,75 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const allowManualEntry = appSettings?.focus?.allowManualEntry !== false;
   const todayStats = useFocusTodayStats(records.focusLogs, currentDate);
 
-  /* 番茄钟参数浮层（未开始可调）：维护乐观 ref 并走 updateUserSettings 最小 patch 合并，避免连续点击覆盖。 */
+  /* 番茄钟参数浮层（未开始可调）：维护乐观 ref 并走 updateUserSettings 最小 patch 合并，失败时回退避免显示未落盘参数。 */
   const changePomodoroMinutes = React.useCallback(async (minutes: number) => {
+    const previousMinutes = pomodoroMinutesRef.current;
+    const seq = ++pomodoroMinutesSeqRef.current;
     pomodoroMinutesRef.current = minutes;
     setOptimisticPomodoroMinutes(minutes);
-    await updateUserSettings({
-      focus: {
-        defaultDuration: minutes,
-      },
-    }).catch(() => undefined);
-  }, []);
+    try {
+      await updateUserSettings({
+        focus: {
+          defaultDuration: minutes,
+        },
+      });
+    } catch (error) {
+      if (seq === pomodoroMinutesSeqRef.current) {
+        pomodoroMinutesRef.current = previousMinutes;
+        setOptimisticPomodoroMinutes(null);
+      }
+      console.error('Failed to update pomodoro duration:', error);
+      messageApi.error({ key: 'focus-error', content: '保存番茄钟时长失败，已恢复原设置' });
+    }
+  }, [messageApi]);
   const changePomodoroRounds = React.useCallback(async (rounds: number) => {
+    const previousSettings = pomodoroSettingsRef.current;
+    const seq = ++pomodoroSettingsSeqRef.current;
     const next = normalizePomodoroSettings({
-      ...pomodoroSettingsRef.current,
+      ...previousSettings,
       rounds,
     });
     pomodoroSettingsRef.current = next;
     setOptimisticPomodoroSettings(next);
-    await updateUserSettings({
-      focus: {
-        pomodoro: { rounds: next.rounds },
-      },
-    }).catch(() => undefined);
-  }, []);
+    try {
+      await updateUserSettings({
+        focus: {
+          pomodoro: { rounds: next.rounds },
+        },
+      });
+    } catch (error) {
+      if (seq === pomodoroSettingsSeqRef.current) {
+        pomodoroSettingsRef.current = previousSettings;
+        setOptimisticPomodoroSettings(null);
+      }
+      console.error('Failed to update pomodoro rounds:', error);
+      messageApi.error({ key: 'focus-error', content: '保存番茄钟轮数失败，已恢复原设置' });
+    }
+  }, [messageApi]);
   const changePomodoroBreak = React.useCallback(async (minutes: number) => {
+    const previousSettings = pomodoroSettingsRef.current;
+    const seq = ++pomodoroSettingsSeqRef.current;
     const next = normalizePomodoroSettings({
-      ...pomodoroSettingsRef.current,
+      ...previousSettings,
       shortBreakMinutes: minutes,
     });
     pomodoroSettingsRef.current = next;
     setOptimisticPomodoroSettings(next);
-    await updateUserSettings({
-      focus: {
-        pomodoro: { shortBreakMinutes: next.shortBreakMinutes },
-      },
-    }).catch(() => undefined);
-  }, []);
+    try {
+      await updateUserSettings({
+        focus: {
+          pomodoro: { shortBreakMinutes: next.shortBreakMinutes },
+        },
+      });
+    } catch (error) {
+      if (seq === pomodoroSettingsSeqRef.current) {
+        pomodoroSettingsRef.current = previousSettings;
+        setOptimisticPomodoroSettings(null);
+      }
+      console.error('Failed to update pomodoro break:', error);
+      messageApi.error({ key: 'focus-error', content: '保存休息时长失败，已恢复原设置' });
+    }
+  }, [messageApi]);
 
   return (
     <div

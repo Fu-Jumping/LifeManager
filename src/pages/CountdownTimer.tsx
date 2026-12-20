@@ -37,12 +37,19 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const fetchCountdowns = async () => {
     const cSeq = ++countdownsSeqRef.current;
     const sSeq = ++settingsSeqRef.current;
-    const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
-    if (cSeq === countdownsSeqRef.current) {
-      setCountdowns(sortCountdowns(items));
-    }
-    if (sSeq === settingsSeqRef.current && db.settings) {
-      setSettings(db.settings);
+    try {
+      const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
+      if (cSeq === countdownsSeqRef.current) {
+        setCountdowns(sortCountdowns(items));
+      }
+      if (sSeq === settingsSeqRef.current && db.settings) {
+        setSettings(db.settings);
+      }
+    } catch (error) {
+      if (cSeq === countdownsSeqRef.current) {
+        console.error('Failed to load countdowns:', error);
+        message.error('加载倒数日失败，请重试');
+      }
     }
   };
 

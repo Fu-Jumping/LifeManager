@@ -150,7 +150,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     }
     // 原型 KPI 2：按各项目完成率均值（原型行 33387-33389）。
     const percentValues = projectTasks
-      .map((task) => resolveTaskProgressMetrics(task, today)?.percent ?? 0);
+      .map((task) => resolveTaskProgressMetrics(task, today, dayStartHour)?.percent ?? 0);
     const avgPercent = percentValues.length
       ? Math.round(percentValues.reduce((acc, value) => acc + value, 0) / percentValues.length)
       : 0;
@@ -239,7 +239,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     const startDate = resolveProjectStartDate(task, dayStartHour);
     const maxDays = maxDaysInclusive(startDate, today);
     if (maxDays === 0) return '项目尚未开始';
-    const metrics = resolveTaskProgressMetrics(task, today);
+    const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
     if ((metrics?.currentBase ?? 0) >= maxDays) return '今日天数已记录';
     return null;
   };
@@ -406,7 +406,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const selectedRecords = selectedTask
     ? sortedRecords.filter((record) => record.taskId === selectedTask.id)
     : [];
-  const selectedMetrics = selectedTask ? resolveTaskProgressMetrics(selectedTask, today) : null;
+  const selectedMetrics = selectedTask ? resolveTaskProgressMetrics(selectedTask, today, dayStartHour) : null;
   const selectedDone = selectedTask ? getProjectStatus(selectedTask, today, dayStartHour) === 'completed' : false;
   const selectedDayBlockMessage = selectedTask ? getDayBlockMessage(selectedTask) : null;
   const selectedDetailDraftKey = selectedTask ? `detail:${selectedTask.id}` : '';
@@ -488,7 +488,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 )}
               />
             ) : filteredTasks.map((task) => {
-              const metrics = resolveTaskProgressMetrics(task, today);
+              const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
               const status = getProjectStatus(task, today, dayStartHour);
               const done = status === 'completed';
               const dayBlockMessage = getDayBlockMessage(task);

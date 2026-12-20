@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { Task } from '../../../types';
@@ -41,7 +42,9 @@ const renderModal = (task?: Task | null) => {
   const onDeleted = vi.fn();
   const onClose = vi.fn();
   render(
-    <ProjectQuickEditModal open task={task} onClose={onClose} onSaved={onSaved} onDeleted={onDeleted} />,
+    <AntdApp>
+      <ProjectQuickEditModal open task={task} onClose={onClose} onSaved={onSaved} onDeleted={onDeleted} />
+    </AntdApp>,
   );
   return { onSaved, onDeleted, onClose };
 };
@@ -50,7 +53,9 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   beforeEach(() => {
     saveTask.mockClear();
     softDeleteTask.mockClear();
-    findTaskById.mockReset().mockResolvedValue(undefined);
+    findTaskById.mockReset().mockImplementation(async (id?: unknown) => (
+      id === projectTask.id ? projectTask : undefined
+    ));
   });
 
   it('renders the prototype compact fields and saves a new project task through saveTask', async () => {

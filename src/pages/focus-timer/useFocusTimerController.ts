@@ -7,6 +7,8 @@ import type {
   UseFocusTimerControllerResult,
 } from './types';
 import { focusSessionFallbackSnapshot, useFocusSessionBridge } from './useFocusSessionBridge';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import { safeLocalStorageSetItem } from '../../utils/storage';
 
 const LAST_MODE_STORAGE_KEY = 'focusTimerLastMode';
 
@@ -100,7 +102,7 @@ export const useFocusTimerController = (
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(LAST_MODE_STORAGE_KEY, mode);
+      safeLocalStorageSetItem(LAST_MODE_STORAGE_KEY, mode);
     }
   }, [mode]);
 
@@ -119,18 +121,24 @@ export const useFocusTimerController = (
 
   React.useEffect(() => {
     if (!bridge.hydrated || snapshot.status !== 'idle') return;
-    void window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+    void Promise.resolve(window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload())).catch((error) => {
+      console.warn('Failed to update idle focus preview:', error);
+    });
   }, [bridge.hydrated, buildIdlePreviewPayload, snapshot.status]);
 
   const reset = React.useCallback(() => {
     if (actionInFlightRef.current) return;
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
       actionInFlightRef.current = true;
-      void bridge.stop({ save: false }).finally(() => {
-        actionInFlightRef.current = false;
-      });
+      void bridge.stop({ save: false })
+        .catch((error) => {
+          options.onError(toAppUserFriendlyError(error, '重置专注失败，请重试'));
+        })
+        .finally(() => {
+          actionInFlightRef.current = false;
+        });
     }
-  }, [bridge, snapshot.status]);
+  }, [bridge, options, snapshot.status]);
 
   React.useEffect(() => {
     if (snapshot.lastEvent !== 'completed' || snapshot.status !== 'completed') return;
@@ -189,6 +197,8 @@ export const useFocusTimerController = (
       actionInFlightRef.current = true;
       try {
         await bridge.resume();
+      } catch (error) {
+        options.onError(toAppUserFriendlyError(error, '继续专注失败，请重试'));
       } finally {
         actionInFlightRef.current = false;
       }
@@ -215,6 +225,8 @@ export const useFocusTimerController = (
         soundsEnabled: options.soundsEnabled,
         cycle: mode === 'pomodoro' ? options.pomodoroSettings : undefined,
       });
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '开始专注失败，请重试'));
     } finally {
       actionInFlightRef.current = false;
     }
@@ -233,38 +245,46 @@ export const useFocusTimerController = (
     actionInFlightRef.current = true;
     try {
       await bridge.pause();
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '暂停专注失败，请重试'));
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, snapshot.status]);
+  }, [bridge, options, snapshot.status]);
 
   const resume = React.useCallback(async () => {
     if (actionInFlightRef.current || snapshot.status !== 'paused') return;
     actionInFlightRef.current = true;
     try {
       await bridge.resume();
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '继续专注失败，请重试'));
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, snapshot.status]);
+  }, [bridge, options, snapshot.status]);
 
   const requestStop = React.useCallback(() => {
     if (snapshot.status !== 'running' && snapshot.status !== 'paused') return;
     options.confirmStop({
       onOk: async () => {
-        options.playSfx('end');
-        const latestBeforeStop = latestSnapshotRef.current;
-        const stoppedSnapshot = await bridge.stop({ save: true });
-        if (stoppedSnapshot.lastStopSaved === true) {
-          return;
-        }
-        const resolvedCycle = stoppedSnapshot.cycle ?? latestBeforeStop.cycle;
-        const resolvedIsOnBreak = Boolean(resolvedCycle && resolvedCycle.phase !== 'focus');
-        const resolvedElapsedMs = typeof stoppedSnapshot.lastStoppedElapsedMs === 'number'
-          ? stoppedSnapshot.lastStoppedElapsedMs
-          : (stoppedSnapshot.elapsedMs > 0 ? stoppedSnapshot.elapsedMs : latestBeforeStop.elapsedMs);
-        if (!resolvedIsOnBreak && resolvedElapsedMs < 60_000) {
-          options.onInfo('时间太短，不保存记录');
+        try {
+          options.playSfx('end');
+          const latestBeforeStop = latestSnapshotRef.current;
+          const stoppedSnapshot = await bridge.stop({ save: true });
+          if (stoppedSnapshot.lastStopSaved === true) {
+            return;
+          }
+          const resolvedCycle = stoppedSnapshot.cycle ?? latestBeforeStop.cycle;
+          const resolvedIsOnBreak = Boolean(resolvedCycle && resolvedCycle.phase !== 'focus');
+          const resolvedElapsedMs = typeof stoppedSnapshot.lastStoppedElapsedMs === 'number'
+            ? stoppedSnapshot.lastStoppedElapsedMs
+            : (stoppedSnapshot.elapsedMs > 0 ? stoppedSnapshot.elapsedMs : latestBeforeStop.elapsedMs);
+          if (!resolvedIsOnBreak && resolvedElapsedMs < 60_000) {
+            options.onInfo('时间太短，不保存记录');
+          }
+        } catch (error) {
+          options.onError(toAppUserFriendlyError(error, '结束并保存专注失败，请重试'));
         }
       },
     });
@@ -278,10 +298,13 @@ export const useFocusTimerController = (
         await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
       }
       return await bridge.showFloating();
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '打开悬浮窗失败，请重试'));
+      return false;
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, buildIdlePreviewPayload, snapshot.status]);
+  }, [bridge, buildIdlePreviewPayload, options, snapshot.status]);
 
   const toggleFloating = React.useCallback(async () => {
     if (actionInFlightRef.current) return false;
@@ -291,10 +314,13 @@ export const useFocusTimerController = (
         await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
       }
       return await bridge.toggleFloating();
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '切换悬浮窗失败，请重试'));
+      return false;
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, buildIdlePreviewPayload, snapshot.status]);
+  }, [bridge, buildIdlePreviewPayload, options, snapshot.status]);
 
   const rejectExternalStartIfBusy = React.useCallback((): boolean => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {

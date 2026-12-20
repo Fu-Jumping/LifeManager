@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import type { DietFavorite } from '../../../types';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
@@ -43,12 +43,13 @@ const buildFavoriteMeta = (api: DietFavoritesApi, favorite: DietFavorite): strin
 const confirmRemoveFavorite = (
   api: { removeFavorite: (favorite: DietFavorite) => Promise<void> },
   favorite: DietFavorite,
-  modal: { confirm: (config: Record<string, unknown>) => void },
+  modal: { confirm: (config: Record<string, unknown>) => { destroy?: () => void } | void },
   confirmOpenRef: React.MutableRefObject<boolean>,
+  confirmHandleRef: React.MutableRefObject<{ destroy?: () => void } | null>,
 ) => {
   if (confirmOpenRef.current) return;
   confirmOpenRef.current = true;
-  modal.confirm({
+  const handle = modal.confirm({
     title: '确认删除',
     content: `确定要移出常吃「${favorite.name}」吗？`,
     okText: '删除',
@@ -59,15 +60,19 @@ const confirmRemoveFavorite = (
         await api.removeFavorite(favorite);
       } finally {
         confirmOpenRef.current = false;
+        confirmHandleRef.current = null;
       }
     },
     onCancel: () => {
       confirmOpenRef.current = false;
+      confirmHandleRef.current = null;
     },
     afterClose: () => {
       confirmOpenRef.current = false;
+      confirmHandleRef.current = null;
     },
   });
+  confirmHandleRef.current = handle ?? null;
 };
 
 /** 常吃管理浮层内容（原型 #fav-manage-popover）。 */
@@ -75,6 +80,13 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
   const { modal } = App.useApp();
   const [addValue, setAddValue] = useState('');
   const removeConfirmOpenRef = useRef(false);
+  const removeConfirmHandleRef = useRef<{ destroy?: () => void } | null>(null);
+
+  useEffect(() => () => {
+    removeConfirmHandleRef.current?.destroy?.();
+    removeConfirmHandleRef.current = null;
+    removeConfirmOpenRef.current = false;
+  }, []);
 
   const submitAdd = async () => {
     const added = await api.addFavorite(addValue);
@@ -173,7 +185,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                   className="fav-del"
                   aria-label={`移除 ${favorite.name}`}
                   data-testid={`fav-remove-${favorite.id}`}
-                  onClick={() => confirmRemoveFavorite(api, favorite, modal, removeConfirmOpenRef)}
+                  onClick={() => confirmRemoveFavorite(api, favorite, modal, removeConfirmOpenRef, removeConfirmHandleRef)}
                 >
                   ×
                 </button>

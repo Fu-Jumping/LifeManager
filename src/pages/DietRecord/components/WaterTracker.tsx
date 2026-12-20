@@ -287,17 +287,22 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         }
 
         showToast(`每日饮水目标已调整为 ${safeGoal} mL`);
+        if (!viaPreset) {
+          setIsGoalModalVisible(false);
+        }
         if (activeDateRef.current === targetDate) {
           void fetchWater();
         }
       } catch (error) {
         console.error(error);
         showToast('更新失败');
+        if (viaPreset && activeDateRef.current === targetDate) {
+          void fetchWater();
+        }
       } finally {
         if (!viaPreset) {
           savingGoalRef.current = false;
           setSavingGoal(false);
-          setIsGoalModalVisible(false);
         }
       }
     });

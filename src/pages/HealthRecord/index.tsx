@@ -137,7 +137,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   }, [dayStartHour, onRestoreStateApplied, restoreState, restoredSection]);
 
   useEffect(() => {
-    window.localStorage.setItem(SECTION_STORAGE_KEY, activeSection);
+    try { window.localStorage.setItem(SECTION_STORAGE_KEY, activeSection); } catch { /* ignore quota */ }
   }, [activeSection]);
 
   const handleSelectedDateChange = useCallback((nextDate: Dayjs) => {

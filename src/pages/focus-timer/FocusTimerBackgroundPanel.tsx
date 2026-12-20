@@ -262,7 +262,10 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 value={bgTimerInterval}
                 aria-label="自定义轮播间隔"
                 controls={false}
-                onChange={(value) => onBgTimerIntervalChange(value || 1)}
+                onChange={(value) => {
+                  const raw = typeof value === 'number' && Number.isFinite(value) ? value : 1;
+                  onBgTimerIntervalChange(Math.max(0.1, Math.min(60, raw)));
+                }}
               />
               <button
                 type="button"

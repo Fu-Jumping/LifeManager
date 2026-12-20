@@ -121,13 +121,19 @@ export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsR
   const refreshFocusRecords = React.useCallback(async () => {
     const logsSeq = ++logsSeqRef.current;
     const settingsSeq = ++settingsSeqRef.current;
-    const dbData = await getDB();
-    if (!mountedRef.current) return;
-    if (logsSeq === logsSeqRef.current) {
-      setFocusLogs(dbData.focusLogs || []);
-    }
-    if (settingsSeq === settingsSeqRef.current) {
-      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    try {
+      const dbData = await getDB();
+      if (!mountedRef.current) return;
+      if (logsSeq === logsSeqRef.current) {
+        setFocusLogs(dbData.focusLogs || []);
+      }
+      if (settingsSeq === settingsSeqRef.current) {
+        setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        console.error('Failed to refresh focus records:', error);
+      }
     }
   }, []);
 

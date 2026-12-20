@@ -49,7 +49,7 @@ Object.defineProperty(window, 'matchMedia', {
 describe('FocusRecordDetailModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (replaceFocusSession as any).mockResolvedValue(undefined);
+    (replaceFocusSession as any).mockResolvedValue({ changed: true });
     (getDB as any).mockResolvedValue({
       tasks: [
         { id: 'task-1', title: 'Task One', deletedAt: undefined },
@@ -59,7 +59,19 @@ describe('FocusRecordDetailModal', () => {
         { id: 'habit-1', title: 'Habit One', archived: false },
         { id: 'habit-2', title: 'Habit Two', archived: false },
       ],
-      focusLogs: [],
+      focusLogs: [
+        {
+          id: 'focus-1',
+          sessionId: 'session-1',
+          taskId: 'task-1',
+          habitId: 'habit-1',
+          date: '2026-03-19',
+          startTime: '10:00',
+          endTime: '10:30',
+          duration: 30,
+          tag: 'Study',
+        },
+      ],
     });
   });
 
@@ -227,10 +239,19 @@ describe('FocusRecordDetailModal', () => {
   it('FOC-01/FOC-02/FOC-03/FOC-11: preserves logical date on early-morning edit, omits excludeSessionIds, passes dayStartHour, and caps duration at 1439', async () => {
     const futureSpy = vi.mocked(isFocusLogDraftInFuture);
     const conflictSpy = vi.mocked(findFocusLogConflicts);
+    const focusNight = {
+      id: 'focus-night',
+      sessionId: 'session-night',
+      date: '2026-04-10',
+      startTime: '01:00',
+      endTime: '01:30',
+      duration: 30,
+      tag: 'Midnight Study',
+    };
     (getDB as any).mockResolvedValue({
       tasks: [{ id: 'task-1', title: 'Task One', deletedAt: undefined }],
       habits: [{ id: 'habit-1', title: 'Habit One', archived: false }],
-      focusLogs: [],
+      focusLogs: [focusNight],
       settings: { schedule: { dayStartHour: 4 } },
     });
 
@@ -240,15 +261,7 @@ describe('FocusRecordDetailModal', () => {
           visible
           onCancel={vi.fn()}
           onSuccess={vi.fn()}
-          record={{
-            id: 'focus-night',
-            sessionId: 'session-night',
-            date: '2026-04-10',
-            startTime: '01:00',
-            endTime: '01:30',
-            duration: 30,
-            tag: 'Midnight Study',
-          }}
+          record={focusNight}
         />
       </AntdApp>,
     );
@@ -281,7 +294,7 @@ describe('FocusRecordDetailModal', () => {
     );
     expect(conflictSpy).toHaveBeenCalledWith(
       expect.anything(),
-      [],
+      [focusNight],
       { excludeIds: ['focus-night'], dayStartHour: 4, draftDateKind: 'logical' },
     );
     expect(conflictSpy.mock.calls[0][2]).not.toHaveProperty('excludeSessionIds');

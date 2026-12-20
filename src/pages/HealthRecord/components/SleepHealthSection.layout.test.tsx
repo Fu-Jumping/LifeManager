@@ -140,6 +140,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ quality: 5 }),
         expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
 
@@ -148,6 +149,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ wakeEnergy: 2 }),
         expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
 
@@ -160,6 +162,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ tags: [SLEEP_TAGS[0].value] }),
         expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
   });
@@ -179,6 +182,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ memo: '睡前读了 20 分钟' }),
         expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
   });
@@ -413,6 +417,7 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ wakeEnergy: 3 }),
         expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
   });

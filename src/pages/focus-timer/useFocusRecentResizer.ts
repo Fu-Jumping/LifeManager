@@ -65,7 +65,7 @@ export const useFocusRecentResizer = (): UseFocusRecentResizerResult => {
     // 非拖动期间的回落同步（初始化与双击重置后落盘）
     const stored = Number(window.localStorage.getItem(STORAGE_KEY));
     if (Number.isFinite(stored) && Math.round(stored) !== Math.round(height)) {
-      window.localStorage.setItem(STORAGE_KEY, String(Math.round(height)));
+      try { window.localStorage.setItem(STORAGE_KEY, String(Math.round(height))); } catch { /* ignore quota */ }
     }
   }, [height, isDragging]);
 

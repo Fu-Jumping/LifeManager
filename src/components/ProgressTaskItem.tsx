@@ -61,7 +61,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
 
   const config = task.progressConfig;
   const today = formatLogicalDate(undefined, dayStartHour);
-  const metrics = resolveTaskProgressMetrics(task, today);
+  const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
   const projectStatus = getProjectStatus(task, today, dayStartHour);
   const projectKind = getProjectKind(task);
   const unit = metrics?.unit || (config?.type === 'time' ? '\u5206\u949f' : '\u6b21');

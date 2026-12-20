@@ -147,7 +147,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   }, [open, task?.id]);
 
   const config = currentTask?.progressConfig;
-  const progressMetrics = currentTask ? resolveTaskProgressMetrics(currentTask, effectiveToday) : null;
+  const progressMetrics = currentTask ? resolveTaskProgressMetrics(currentTask, effectiveToday, dayStartHour) : null;
   const isTime = progressMetrics?.isTime ?? false;
   const unit = progressMetrics?.unit || (config?.type === 'time' ? TEXT.minuteUnit : TEXT.countUnit);
   const projectStatus = currentTask ? getProjectStatus(currentTask, effectiveToday, dayStartHour) : 'not_started';

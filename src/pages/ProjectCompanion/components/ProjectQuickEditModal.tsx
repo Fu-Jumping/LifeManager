@@ -132,12 +132,14 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   onSaved,
   onDeleted,
 }) => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const formDirtyRef = useRef(false);
   const [snapshotTask, setSnapshotTask] = useState<Task | null>(task ?? null);
   const [numberDrafts, setNumberDrafts] = useState<Partial<Record<NumberFieldName, string>>>({});
   const initialStepRef = useRef(initialStep);
@@ -303,7 +305,12 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
 
       if (targetTask) {
         const latestTask = await taskRepository.findById(targetTask.id).catch(() => undefined);
-        const dbTask = latestTask && !latestTask.deletedAt ? latestTask : targetTask;
+        const dbTask = latestTask && !latestTask.deletedAt ? latestTask : undefined;
+        if (!dbTask) {
+          message.error('该项目已被删除');
+          onClose();
+          return;
+        }
         const prevKind = kindFromTask(dbTask);
         const prevConfig = dbTask.progressConfig;
         const prevIsTime = prevConfig?.type === 'time' && prevConfig?.unit !== '天';
@@ -344,6 +351,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
         await saveTask(synced);
         succeeded = true;
+        formDirtyRef.current = false;
         onSaved(clampedStep, synced.id);
       } else {
         const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, 0);
@@ -370,6 +378,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         const synced = syncProjectTask(created, logicalToday, dayStartHour).task;
         await saveTask(synced);
         succeeded = true;
+        formDirtyRef.current = false;
         onSaved(clampedStep, synced.id);
       }
     } catch (error) {
@@ -409,11 +418,54 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!open) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      formDirtyRef.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (savingRef.current || deletingRef.current) return false;
+    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的项目内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          formDirtyRef.current = false;
+          onClose();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestClose = () => {
+    if (confirmBeforeClose()) {
+      onClose();
+    }
+  };
+
   return (
     <PaperModal
       className="pc-quick-modal"
       title={editing ? '编辑项目' : '新建项目'}
       open={open}
+      onBeforeClose={confirmBeforeClose}
       onClose={onClose}
       closeDisabled={saving || deleting}
       kind="form"
@@ -437,7 +489,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
             </DSButton>
           ) : null}
           <div className="pc-dlg-foot__right">
-            <DSButton mode="outlined" intent="solid" disabled={saving || deleting} onClick={onClose}>取消</DSButton>
+            <DSButton mode="outlined" intent="solid" disabled={saving || deleting} onClick={handleRequestClose}>取消</DSButton>
             <DSButton
               loading={saving}
               disabled={saving || deleting}
@@ -449,7 +501,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         </div>
       )}
     >
-      <Form form={form} layout="vertical" disabled={saving || deleting} className="paper-form-stack pc-dlg-fields">
+      <Form form={form} layout="vertical" disabled={saving || deleting} className="paper-form-stack pc-dlg-fields" onValuesChange={() => { formDirtyRef.current = true; }}>
         <Form.Item name="title" label="名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
           <DSInput disabled={saving || deleting} placeholder="例如：英语六级冲刺计划" maxLength={60} onPressEnter={() => void handleSave()} />
         </Form.Item>

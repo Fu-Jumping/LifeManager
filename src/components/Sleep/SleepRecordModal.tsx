@@ -169,6 +169,13 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   const qualityOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const submittingRef = useRef(false);
   const discardConfirmOpenRef = useRef(false);
+  const discardConfirmRef = useRef<{ destroy: () => void } | null>(null);
+
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+    discardConfirmOpenRef.current = false;
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -176,6 +183,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       setDuration('0h 0m');
       setDurationMinutesState(0);
       discardConfirmOpenRef.current = false;
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
       setLatencyMinutesState(undefined);
       setSelectedTags([]);
       setQuality(3);
@@ -353,7 +362,11 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         deletedAt: null,
       };
 
-      await saveSleepRecord(record, nowIso);
+      if (existingRecord) {
+        await saveSleepRecord(record, nowIso, { rejectIfDeleted: true });
+      } else {
+        await saveSleepRecord(record, nowIso);
+      }
       succeeded = true;
       safeMessage.success('睡眠记录已保存');
       onSuccess();
@@ -419,7 +432,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       return false;
     }
     discardConfirmOpenRef.current = true;
-    safeModalConfirm({
+    const handle = safeModalConfirm({
       title: '放弃未保存的修改？',
       content: '当前睡眠记录有未保存的内容，关闭后将不会保留。',
       okText: '放弃修改',
@@ -427,15 +440,21 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       cancelText: '继续编辑',
       onOk: () => {
         discardConfirmOpenRef.current = false;
+        discardConfirmRef.current = null;
         onCancel();
       },
       onCancel: () => {
         discardConfirmOpenRef.current = false;
+        discardConfirmRef.current = null;
       },
       afterClose: () => {
         discardConfirmOpenRef.current = false;
+        discardConfirmRef.current = null;
       },
     });
+    if (handle && typeof (handle as { destroy?: unknown }).destroy === 'function') {
+      discardConfirmRef.current = handle as { destroy: () => void };
+    }
     return false;
   }, [isDirty, loading, onCancel, safeModalConfirm]);
 

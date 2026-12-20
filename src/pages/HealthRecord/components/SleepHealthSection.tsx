@@ -24,6 +24,10 @@ import boardSleepChartAsset from '../../../assets/decarding/sleep.png';
 import SleepQuickAdjust, { type SleepQuickAdjustPatch } from './SleepQuickAdjust';
 import { useHealthToast } from './HealthToastContext';
 import { useHealthCsvImport } from './HealthCsvContext';
+import {
+  clearRendererDirty,
+  markRendererDirty,
+} from '../../../services/externalAgentLeaseState';
 
 /* 睡眠作息主舞台（原型 .health-kpi-strip + .sleep-core + .sleep-chart + .sleep-empty，
    32601-33194）。KPI 4 格 + 当晚睡眠快速调节（决策 H-1 双通道之一，另一通道为完整编辑弹窗）
@@ -69,6 +73,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const [chartTip, setChartTip] = useState<{ date: string } | null>(null);
   const [memoDraft, setMemoDraft] = useState<string | null>(null);
   const saveTimerRef = useRef<number>(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const memoTimerRef = useRef<number>(0);
   const pendingRecordRef = useRef<SleepRecord | null>(null);
   const inFlightCountRef = useRef(0);
@@ -120,11 +131,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   }, [fetchSleepRecords]);
 
   useEffect(() => () => {
+    mountedRef.current = false;
     window.clearTimeout(saveTimerRef.current);
     window.clearTimeout(memoTimerRef.current);
     memoTimerRef.current = 0;
     const pendingMemo = pendingMemoRef.current;
     pendingMemoRef.current = null;
+    clearRendererDirty('sleep-health');
     if (pendingMemo) {
       const nowIso = new Date().toISOString();
       const nextMemo = pendingMemo.value.trim() || undefined;
@@ -143,7 +156,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           updatedAt: nowIso,
         };
         saveQueueRef.current = saveQueueRef.current
-          .then(() => saveSleepRecord(nextRecord, nowIso))
+          .then(() => saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true }))
           .then(() => undefined)
           .catch(() => undefined);
       }
@@ -188,30 +201,39 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       pendingRecordRef.current = nextRecord;
     }
     setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
+    markRendererDirty('sleep-health', '睡眠记录');
     inFlightCountRef.current += 1;
     window.clearTimeout(saveTimerRef.current);
     setSaveState('saving');
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       try {
-        await saveSleepRecord(nextRecord, nowIso);
+        await saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true });
       } catch (error) {
         console.error('Failed to save sleep record', error);
         hasBatchErrorRef.current = true;
-        message.error('保存失败');
+        if (mountedRef.current) {
+          message.error('保存失败');
+          void fetchSleepRecords();
+        }
       } finally {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
         if (inFlightCountRef.current === 0) {
-          window.clearTimeout(saveTimerRef.current);
-          if (hasBatchErrorRef.current) {
-            hasBatchErrorRef.current = false;
-            setSaveState('error');
-          } else {
-            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+          clearRendererDirty('sleep-health');
+          if (mountedRef.current) {
+            window.clearTimeout(saveTimerRef.current);
+            if (hasBatchErrorRef.current) {
+              hasBatchErrorRef.current = false;
+              setSaveState('error');
+            } else {
+              saveTimerRef.current = window.setTimeout(() => {
+                if (mountedRef.current) setSaveState('saved');
+              }, 400);
+            }
           }
         }
       }
     });
-  }, [message, selectedRecord]);
+  }, [fetchSleepRecords, message, selectedRecord]);
 
   useEffect(() => {
     const pendingMemo = pendingMemoRef.current;
@@ -307,21 +329,27 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     const run = saveQueueRef.current.then(async () => {
       try {
         await saveSleepRecord(record, nowIso);
-        showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
+        if (mountedRef.current) {
+          showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
+        }
       } catch (error) {
         console.error('Failed to quick record sleep', error);
         hasBatchErrorRef.current = true;
-        message.error('保存失败');
+        if (mountedRef.current) {
+          message.error('保存失败');
+        }
       } finally {
         quickRecordingRef.current = false;
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
-        if (inFlightCountRef.current === 0) {
+        if (inFlightCountRef.current === 0 && mountedRef.current) {
           window.clearTimeout(saveTimerRef.current);
           if (hasBatchErrorRef.current) {
             hasBatchErrorRef.current = false;
             setSaveState('error');
           } else {
-            saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+            saveTimerRef.current = window.setTimeout(() => {
+              if (mountedRef.current) setSaveState('saved');
+            }, 400);
           }
         }
       }

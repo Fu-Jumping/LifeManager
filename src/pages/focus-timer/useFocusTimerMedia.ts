@@ -1,5 +1,24 @@
 import React from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import { safeLocalStorageSetItem } from '../../utils/storage';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+
+const isValidCustomMediaItem = (
+  value: unknown,
+): value is { id: string; name: string; path: string; isCustom?: boolean } => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' && record.id.trim().length > 0
+    && typeof record.name === 'string' && record.name.trim().length > 0
+    && typeof record.path === 'string' && record.path.trim().length > 0
+  );
+};
+
+const normalizeBgTimerInterval = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.max(0.1, Math.min(60, value));
+};
 import { updateDeviceSettings } from '../../commands/settings';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../../services/mediaAuthorization';
 import {
@@ -146,6 +165,14 @@ export const useFocusTimerMedia = ({
     setVolume(initialVolume);
   }, [initialVolume]);
 
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   React.useEffect(() => {
     let cancelled = false;
 
@@ -155,7 +182,9 @@ export const useFocusTimerMedia = ({
       if (savedCustomBgs) {
         try {
           const parsed = JSON.parse(savedCustomBgs);
-          customBackgrounds = Array.isArray(parsed) ? parsed : [];
+          customBackgrounds = Array.isArray(parsed)
+            ? parsed.filter((item): item is FocusBackgroundItem => isValidCustomMediaItem(item))
+            : [];
         } catch (error) {
           console.error('Failed to load custom backgrounds', error);
         }
@@ -166,7 +195,9 @@ export const useFocusTimerMedia = ({
       if (savedCustomNoises) {
         try {
           const parsed = JSON.parse(savedCustomNoises);
-          customNoises = Array.isArray(parsed) ? parsed : [];
+          customNoises = Array.isArray(parsed)
+            ? parsed.filter((item): item is FocusNoiseItem => isValidCustomMediaItem(item))
+            : [];
         } catch (error) {
           console.error('Failed to load custom noises', error);
         }
@@ -206,7 +237,7 @@ export const useFocusTimerMedia = ({
           };
           if (settings.audioMode) setAudioMode(settings.audioMode);
           if (settings.bgMode) setBgMode(settings.bgMode);
-          if (settings.bgTimerInterval) setBgTimerInterval(settings.bgTimerInterval);
+          if (settings.bgTimerInterval !== undefined) setBgTimerInterval(normalizeBgTimerInterval(settings.bgTimerInterval));
           setCurrentBg(resolveStoredBackgroundId(settings, nextBackgrounds));
           if ('lastAudioId' in settings && settings.lastAudioId) setCurrentNoise(settings.lastAudioId);
         } catch (error) {
@@ -229,10 +260,10 @@ export const useFocusTimerMedia = ({
 
   React.useEffect(() => {
     if (!mediaSettingsLoaded) return;
-    localStorage.setItem('focusSettings', JSON.stringify({
+    safeLocalStorageSetItem('focusSettings', JSON.stringify({
       audioMode,
       bgMode,
-      bgTimerInterval,
+      bgTimerInterval: normalizeBgTimerInterval(bgTimerInterval),
       lastBgId: currentBg,
       backgroundCleared: currentBg === null,
       lastAudioId: currentNoise,
@@ -242,6 +273,7 @@ export const useFocusTimerMedia = ({
   React.useEffect(() => {
     const audio = audioRef.current;
     return () => {
+      mountedRef.current = false;
       const target = audioRef.current ?? audio ?? loadedAudioSourceRef.current.element;
       if (!target) return;
       target.pause();
@@ -258,11 +290,12 @@ export const useFocusTimerMedia = ({
   }, [volume]);
 
   React.useEffect(() => {
+    let cancelled = false;
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio) return undefined;
     if (isPlayingNoise && currentNoise) {
       const noisePath = noises.find((noise) => noise.id === currentNoise)?.path;
-      if (!noisePath) return;
+      if (!noisePath) return undefined;
       const desiredSrc = resolveCustomMediaUrl(noisePath);
       const loadedSource = loadedAudioSourceRef.current;
       if (loadedSource.element !== audio || loadedSource.src !== desiredSrc) {
@@ -271,6 +304,7 @@ export const useFocusTimerMedia = ({
       }
       if (audio.paused) {
         audio.play().catch((error: unknown) => {
+          if (cancelled || !mountedRef.current) return;
           const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
           if (name === 'AbortError') return;
           console.error('Autoplay prevented:', error);
@@ -281,6 +315,9 @@ export const useFocusTimerMedia = ({
     } else {
       audio.pause();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [currentNoise, isPlayingNoise, noises]);
 
   React.useEffect(() => {
@@ -322,7 +359,8 @@ export const useFocusTimerMedia = ({
 
   React.useEffect(() => {
     if (bgTimerRef.current) clearInterval(bgTimerRef.current);
-    if (bgMode === 'random_timer' && bgTimerInterval > 0) {
+    const safeMinutes = normalizeBgTimerInterval(bgTimerInterval);
+    if (bgMode === 'random_timer' && safeMinutes > 0) {
       bgTimerRef.current = setInterval(() => {
         if (backgrounds.length === 0) return;
         setCurrentBg((prev) => {
@@ -332,7 +370,7 @@ export const useFocusTimerMedia = ({
           const next = candidates[Math.floor(Math.random() * candidates.length)];
           return next ? next.id : prev;
         });
-      }, bgTimerInterval * 60 * 1000);
+      }, safeMinutes * 60 * 1000);
     }
     return () => {
       if (bgTimerRef.current) clearInterval(bgTimerRef.current);
@@ -361,13 +399,13 @@ export const useFocusTimerMedia = ({
   const startNoise = React.useCallback(() => {
     if (noises.length === 0) {
       setIsPlayingNoise(false);
-      onError('请先导入背景音');
+      onErrorRef.current('请先导入背景音');
       return;
     }
     const validCurrent = currentNoise && noises.some((noise) => noise.id === currentNoise);
     const nextId = validCurrent ? currentNoise : noises[0].id;
     playNoise(nextId);
-  }, [currentNoise, noises, onError, playNoise]);
+  }, [currentNoise, noises, playNoise]);
 
   const nextTrack = React.useCallback(() => {
     if (noises.length === 0) return;
@@ -432,11 +470,11 @@ export const useFocusTimerMedia = ({
 
     backgroundsRef.current = next;
     setBackgrounds(next);
-    localStorage.setItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
-    if (baseDir) localStorage.setItem('focusImportLastPathBg', baseDir);
+    safeLocalStorageSetItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
+    if (baseDir) safeLocalStorageSetItem('focusImportLastPathBg', baseDir);
     else if (filePaths.length > 0) {
       const dir = getDirName(filePaths[0]);
-      if (dir) localStorage.setItem('focusImportLastPathBg', dir);
+      if (dir) safeLocalStorageSetItem('focusImportLastPathBg', dir);
     }
     return { added, skipped };
   }, []);
@@ -470,11 +508,11 @@ export const useFocusTimerMedia = ({
 
     noisesRef.current = next;
     setNoises(next);
-    localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
-    if (baseDir) localStorage.setItem('focusImportLastPathAudio', baseDir);
+    safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
+    if (baseDir) safeLocalStorageSetItem('focusImportLastPathAudio', baseDir);
     else if (filePaths.length > 0) {
       const dir = getDirName(filePaths[0]);
-      if (dir) localStorage.setItem('focusImportLastPathAudio', dir);
+      if (dir) safeLocalStorageSetItem('focusImportLastPathAudio', dir);
     }
     return { added, skipped };
   }, []);
@@ -484,22 +522,26 @@ export const useFocusTimerMedia = ({
     const lastKey = kind === 'background' ? 'focusImportLastPathBg' : 'focusImportLastPathAudio';
     const defaultPath = localStorage.getItem(lastKey) || undefined;
     if (!window.electronAPI?.selectMedia) {
-      onError('导入功能仅在桌面端可用');
+      onErrorRef.current('导入功能仅在桌面端可用');
       return;
     }
     importingMediaRef.current = true;
     try {
       const result = await window.electronAPI.selectMedia({ kind, mode, defaultPath });
-      if (!result || result.canceled) return;
+      if (!mountedRef.current || !result || result.canceled) return;
       rememberAuthorizedLocalMedia(result.filePaths);
       const importResult = kind === 'background'
         ? addBackgroundsFromPaths(result.filePaths, result.baseDir)
         : addNoisesFromPaths(result.filePaths, result.baseDir);
       onImportFeedback(kind === 'background' ? '背景图导入结果' : '背景音导入结果', importResult.added, importResult.skipped);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      console.error('Failed to import media:', error);
+      onErrorRef.current(toAppUserFriendlyError(error, '导入素材失败，请重试'));
     } finally {
       importingMediaRef.current = false;
     }
-  }, [addBackgroundsFromPaths, addNoisesFromPaths, onError, onImportFeedback]);
+  }, [addBackgroundsFromPaths, addNoisesFromPaths, onImportFeedback]);
 
   const removeBackground = React.useCallback((id: string) => {
     if (DEFAULT_FOCUS_BACKGROUNDS.some((background) => background.id === id)) {
@@ -509,7 +551,7 @@ export const useFocusTimerMedia = ({
     const next = backgroundsRef.current.filter((background) => background.id !== id);
     backgroundsRef.current = next;
     setBackgrounds(next);
-    localStorage.setItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
+    safeLocalStorageSetItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
     setCurrentBg((prev) => (prev === id ? getDefaultFocusBackgroundId() : prev));
   }, []);
 
@@ -517,7 +559,7 @@ export const useFocusTimerMedia = ({
     const next = noisesRef.current.filter((noise) => noise.id !== id);
     noisesRef.current = next;
     setNoises(next);
-    localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
+    safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
     if (currentNoise === id) {
       pauseNoise();
       setCurrentNoise(null);

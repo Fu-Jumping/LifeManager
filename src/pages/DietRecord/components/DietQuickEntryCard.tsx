@@ -188,8 +188,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     revokeActiveBlobUrl(imagePath);
   }, [imagePath]);
 
-  useEffect(() => () => {
-    revokeActiveBlobUrl();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      revokeActiveBlobUrl();
+    };
   }, []);
 
   const favoritesApi = useDietFavorites({
@@ -431,13 +436,30 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     input.type = 'file';
     input.accept = 'image/*';
     input.onchange = (event) => {
+      if (!mountedRef.current) return;
       const file = (event.target as HTMLInputElement).files?.[0];
-      if (file) {
-        const objectUrl = URL.createObjectURL(file);
-        revokeActiveBlobUrl(objectUrl);
-        activeBlobUrlRef.current = objectUrl;
-        setImagePath(objectUrl);
+      if (!file) return;
+      if (file.size <= 2 * 1024 * 1024 && typeof FileReader !== 'undefined') {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (!mountedRef.current || typeof reader.result !== 'string') return;
+          revokeActiveBlobUrl();
+          setImagePath(reader.result);
+        };
+        reader.onerror = () => {
+          if (!mountedRef.current) return;
+          const objectUrl = URL.createObjectURL(file);
+          revokeActiveBlobUrl(objectUrl);
+          activeBlobUrlRef.current = objectUrl;
+          setImagePath(objectUrl);
+        };
+        reader.readAsDataURL(file);
+        return;
       }
+      const objectUrl = URL.createObjectURL(file);
+      revokeActiveBlobUrl(objectUrl);
+      activeBlobUrlRef.current = objectUrl;
+      setImagePath(objectUrl);
     };
     input.click();
   };
@@ -518,7 +540,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         deletedAt: null,
       };
 
-      const result = await saveDietRecord(record);
+      const result = editingRecord
+        ? await saveDietRecord(record, nowIso, { rejectIfDeleted: true })
+        : await saveDietRecord(record, nowIso);
       if (imagePath && imagePath.startsWith('blob:') && activeBlobUrlRef.current === imagePath) {
         activeBlobUrlRef.current = null;
       }
@@ -579,7 +603,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         lastUsedAt: effectiveActiveFavorite?.lastUsedAt ?? null,
       };
 
-      const result = await saveDietFavorite(favorite);
+      const result = effectiveActiveFavorite
+        ? await saveDietFavorite(favorite, nowIso, { rejectIfDeleted: true })
+        : await saveDietFavorite(favorite, nowIso);
       message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
       skipNextFavoriteHydrateIdRef.current = result.record.id;
       if (!onFavoriteSaved) {

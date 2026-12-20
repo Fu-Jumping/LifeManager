@@ -49,7 +49,14 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   const activeDateRef = useRef(date);
   activeDateRef.current = date;
   const deleteConfirmOpenRef = useRef(false);
+  const deleteConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const favoritingIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => () => {
+    deleteConfirmRef.current?.destroy();
+    deleteConfirmRef.current = null;
+    deleteConfirmOpenRef.current = false;
+  }, []);
   const [favoritingIds, setFavoritingIds] = useState<Set<string>>(() => new Set());
 
   const applyRecords = useCallback((
@@ -153,7 +160,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   const handleDelete = (record: DietRecord) => {
     if (deleteConfirmOpenRef.current) return;
     deleteConfirmOpenRef.current = true;
-    modal.confirm({
+    deleteConfirmRef.current = modal.confirm({
       title: '确认删除',
       content: '确定要删除这条饮食记录吗？',
       okText: '删除',
@@ -169,13 +176,16 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           message.error('删除失败');
         } finally {
           deleteConfirmOpenRef.current = false;
+          deleteConfirmRef.current = null;
         }
       },
       onCancel: () => {
         deleteConfirmOpenRef.current = false;
+        deleteConfirmRef.current = null;
       },
       afterClose: () => {
         deleteConfirmOpenRef.current = false;
+        deleteConfirmRef.current = null;
       },
     });
   };

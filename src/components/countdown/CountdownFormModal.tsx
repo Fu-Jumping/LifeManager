@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { DatePicker, Form, Select, TimePicker } from 'antd';
+import { App, DatePicker, Form, Select, TimePicker } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -56,10 +56,13 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { modal } = App.useApp();
   const [form] = Form.useForm();
   const [isAllDay, setIsAllDay] = useState(true);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const formDirtyRef = useRef(false);
   const [snapshotCountdown, setSnapshotCountdown] = useState<Countdown | null>(countdown ?? null);
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
@@ -68,11 +71,15 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
   useEffect(() => {
     if (!open) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      formDirtyRef.current = false;
       return;
     }
 
     savingRef.current = false;
     setSaving(false);
+    formDirtyRef.current = false;
     setSnapshotCountdown(countdown ?? null);
     form.resetFields();
 
@@ -145,6 +152,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         motto: typeof values.motto === 'string' ? values.motto.trim() || undefined : undefined,
       };
       await onSave(input);
+      formDirtyRef.current = false;
     } catch (error) {
       if (!(error as { errorFields?: unknown })?.errorFields) {
         console.error('Countdown form save failed:', error);
@@ -155,10 +163,45 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
     }
   };
 
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (savingRef.current) return false;
+    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          formDirtyRef.current = false;
+          onClose();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestClose = () => {
+    if (confirmBeforeClose()) {
+      onClose();
+    }
+  };
+
   return (
     <PaperModal
       title={isEditing ? '编辑重要日子' : '新建重要日子'}
       open={open}
+      onBeforeClose={confirmBeforeClose}
       onClose={onClose}
       closeDisabled={saving}
       kind="form"
@@ -167,13 +210,13 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       closeLabel={isEditing ? '关闭编辑重要日子' : '关闭新建重要日子'}
       footer={(
         <div className="paper-compact-actions">
-          <DSButton mode="outlined" intent="solid" onClick={onClose} disabled={saving}>取消</DSButton>
+          <DSButton mode="outlined" intent="solid" onClick={handleRequestClose} disabled={saving}>取消</DSButton>
           <DSButton loading={saving} disabled={saving} onClick={() => void handleSave()}>保存</DSButton>
         </div>
       )}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical" disabled={saving} className="paper-form-stack">
+      <Form form={form} layout="vertical" disabled={saving} className="paper-form-stack" onValuesChange={() => { formDirtyRef.current = true; }}>
         <Form.Item
           name="title"
           label="标题"

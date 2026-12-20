@@ -7,6 +7,7 @@ import ProjectCompanionProgressPanel from './ProjectCompanionProgressPanel';
 
 const getDB = vi.fn();
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
+const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
 const saveTask = vi.fn(async () => undefined);
 
 vi.mock('../../../services/db', () => ({
@@ -23,7 +24,7 @@ vi.mock('../../../commands/tasks', () => ({
 
 vi.mock('../../../repositories/taskRepository', () => ({
   taskRepository: {
-    findById: vi.fn(async () => undefined),
+    findById: (...args: unknown[]) => findTaskById(...(args as [])),
   },
 }));
 
@@ -65,6 +66,9 @@ describe('ProjectCompanionProgressPanel', () => {
       } as never,
     };
     getDB.mockImplementation(async () => database);
+    findTaskById.mockImplementation(async (id?: unknown) => (
+      (database.tasks ?? []).find((item) => item.id === id)
+    ));
   });
 
   it('PRJ-06: derives viewingTask from live tasks and removes deleted task immediately before fetchData settles', async () => {

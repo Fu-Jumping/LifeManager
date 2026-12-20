@@ -81,6 +81,18 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     [selectedStatsHabitId, visibleHabits],
   );
 
+  useEffect(() => {
+    if (loading) return;
+    if (editingHabit && !visibleHabits.some((habit) => habit.id === editingHabit.id)) {
+      setEditingHabit(null);
+      setIsFormVisible(false);
+    }
+    if (statsVisible && selectedStatsHabitId && !visibleHabits.some((habit) => habit.id === selectedStatsHabitId)) {
+      setSelectedStatsHabitId(null);
+      setStatsVisible(false);
+    }
+  }, [editingHabit, loading, selectedStatsHabitId, statsVisible, visibleHabits]);
+
   const applyScheduleSettings = useCallback((schedule?: AppSettings['schedule']) => {
     const nextDayStartHour = normalizeDayStartHour(schedule?.dayStartHour);
     const nextStartOfWeek = normalizeStartOfWeek(schedule?.startOfWeek);
@@ -137,6 +149,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
       if (recordsSeq === recordsSeqRef.current) setRecords(db.habitRecords || []);
       if (settingsSeq === settingsSeqRef.current) applyScheduleSettings(db.settings?.schedule);
     } catch (error) {
+      if (!mountedRef.current) return;
       console.error('Failed to load habits:', error);
       message.error('加载习惯数据失败');
     } finally {
@@ -367,14 +380,14 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
           archived: false,
         };
     try {
-      const result = await saveHabit(nextHabit, nowIso);
+      const result = await saveHabit(nextHabit, nowIso, existingHabit ? { rejectIfDeleted: true } : undefined);
       setHabits(result.habits);
       setIsFormVisible(false);
       setEditingHabit(null);
       showPcToast(existingHabit ? '已更新习惯' : '已添加习惯');
     } catch (error) {
       console.error('Failed to save habit:', error);
-      message.error('保存习惯失败，请重试');
+      message.error(existingHabit ? '该习惯可能已删除或归档，保存失败' : '保存习惯失败，请重试');
       throw error;
     }
   };

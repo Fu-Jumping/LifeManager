@@ -114,6 +114,8 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           tags: ['canteen'],
           cost: 18,
         }),
+        expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
 
@@ -157,6 +159,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           feeling: 'light',
           icons: ['FaLeaf'],
         }),
+        expect.any(String),
       );
     });
 
@@ -180,6 +183,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           icons: [],
           tags: [],
         }),
+        expect.any(String),
       );
     });
   });
@@ -210,6 +214,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: 'breakfast', time: '08:00' }),
+        expect.any(String),
       );
     });
   });
@@ -287,6 +292,8 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           id: 'diet-history-1',
           date: '2026-02-14',
         }),
+        expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
   });
@@ -423,7 +430,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '照片测试' } });
       fireEvent.click(screen.getByTestId('diet-photo-select'));
 
-      const file1 = new File(['a'], 'a.png', { type: 'image/png' });
+      const file1 = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'a.png', { type: 'image/png' });
       Object.defineProperty(fileInput!, 'files', { value: [file1], configurable: true });
       fireEvent.change(fileInput!);
       await screen.findByAltText('餐食照片预览');
@@ -437,7 +444,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
 
       // 再次选图然后清空重置 → revoke
       fireEvent.click(screen.getByTestId('diet-photo-select'));
-      const file2 = new File(['b'], 'b.png', { type: 'image/png' });
+      const file2 = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'b.png', { type: 'image/png' });
       Object.defineProperty(fileInput!, 'files', { value: [file2], configurable: true });
       fireEvent.change(fileInput!);
       await screen.findByAltText('餐食照片预览');
@@ -542,6 +549,8 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: 'diet-edit-keep-time', type: 'breakfast', time: '13:45' }),
+        expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
     editView.unmount();
@@ -570,6 +579,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenLastCalledWith(
         expect.objectContaining({ time: '12:30', type: 'lunch', name: '快捷午餐' }),
+        expect.any(String),
       );
     });
     view1.unmount();

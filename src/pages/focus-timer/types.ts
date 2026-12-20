@@ -132,6 +132,7 @@ export interface UseFocusTargetsOptions {
   onRequestStartSelection: (selection: Exclude<FocusSelection, null>) => void;
   rejectExternalStartIfBusy: () => boolean;
   onOpenTaskDetail: (task: Task) => void;
+  onError?: (message: string) => void;
 }
 
 export interface UseFocusTargetsResult {

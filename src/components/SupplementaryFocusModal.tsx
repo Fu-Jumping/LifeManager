@@ -8,6 +8,7 @@ import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { formatLogicalDate, resolveLogicalDate, resolveLogicalDateTime } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { DSButton, DSCheckbox, DSInput } from './design-system';
@@ -19,7 +20,9 @@ interface SupplementaryFocusModalProps {
 }
 
 const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visible, onCancel, onSuccess }) => {
-  const { message: messageApi } = App.useApp();
+  const { message: messageApi, modal } = App.useApp();
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const formDirtyRef = useRef(false);
   const notifyMessage = (type: 'success' | 'error', text: string) => {
     const fn = messageApi?.[type];
     if (typeof fn === 'function') {
@@ -71,19 +74,26 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
     let cancelled = false;
     const fetchOptions = async () => {
-      const dbData = await getDB();
-      if (cancelled) return;
-      const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
-      dayStartHourRef.current = nextDayStartHour;
-      setDayStartHour(nextDayStartHour);
-      if (!dateManuallyEditedRef.current) {
-        manualForm.setFieldsValue({
-          date: resolveLogicalDate(undefined, nextDayStartHour),
-        });
+      try {
+        const dbData = await getDB();
+        if (cancelled) return;
+        const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
+        dayStartHourRef.current = nextDayStartHour;
+        setDayStartHour(nextDayStartHour);
+        if (!dateManuallyEditedRef.current) {
+          manualForm.setFieldsValue({
+            date: resolveLogicalDate(undefined, nextDayStartHour),
+          });
+        }
+        setExistingLogs(dbData.focusLogs || []);
+        setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
+        setHabits((dbData.habits || []).filter(isActiveHabit));
+      } catch (error) {
+        if (!cancelled) {
+          console.error('Failed to load supplementary focus options:', error);
+          notifyMessage('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
+        }
       }
-      setExistingLogs(dbData.focusLogs || []);
-      setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
-      setHabits((dbData.habits || []).filter(isActiveHabit));
     };
 
     void fetchOptions();
@@ -93,6 +103,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   }, [visible, manualForm]);
 
   const onValuesChange = (changedValues: any, allValues: any) => {
+    formDirtyRef.current = true;
     const { startTime, endTime, duration } = allValues;
 
     if ('date' in changedValues) {
@@ -126,7 +137,12 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
         let endAt = resolveLogicalDateTime(dateStr, endTime.format('HH:mm'), dayStartHour, 'logical');
         if (startAt.isValid() && endAt.isValid()) {
-          if (endAt.isBefore(startAt) && allValues.allowCrossMidnight) {
+          const endText = endTime.format('HH:mm');
+          const startText = startTime.format('HH:mm');
+          const endBoundary = `${String(dayStartHour).padStart(2, '0')}:00`;
+          if (dayStartHour > 0 && endText === endBoundary && startText !== endText) {
+            endAt = endAt.add(1, 'day');
+          } else if (endAt.isBefore(startAt) && allValues.allowCrossMidnight) {
             endAt = endAt.add(1, 'day');
           }
           const diff = endAt.diff(startAt, 'minute');
@@ -200,6 +216,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       await addFocusSession(draft, { dateKind: 'logical' });
 
       succeeded = true;
+      formDirtyRef.current = false;
       notifyMessage('success', '记录补录成功');
       onSuccess();
       manualForm.resetFields();
@@ -226,6 +243,48 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
+  useEffect(() => {
+    if (!visible) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      formDirtyRef.current = false;
+    }
+  }, [visible]);
+
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (submittingRef.current) return false;
+    if (!formDirtyRef.current && !manualForm.isFieldsTouched()) return true;
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存补录内容，是否直接关闭？',
+        content: '关闭后将丢失已填写的补录内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          formDirtyRef.current = false;
+          onCancel();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestCancel = () => {
+    if (confirmBeforeClose()) {
+      onCancel();
+    }
+  };
+
   return (
     <>
       {!visible ? <Form form={manualForm} component={false} /> : null}
@@ -233,6 +292,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         className="focus-log-paper-modal"
         title="补录专注记录"
         open={visible}
+        onBeforeClose={confirmBeforeClose}
         onClose={onCancel}
         closeDisabled={confirmLoading}
         kind="form"
@@ -241,7 +301,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         closeLabel="关闭手动补录"
         dataTestId="supplementary-focus-paper-modal"
         footer={[
-          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={handleRequestCancel} disabled={confirmLoading}>
             取消
           </DSButton>,
           <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} disabled={confirmLoading} onClick={handleManualAdd}>

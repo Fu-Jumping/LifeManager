@@ -66,7 +66,22 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
 
   useEffect(() => {
     void fetchData();
+    return () => {
+      dataEpochRef.current += 1;
+    };
   }, [fetchData]);
+
+  useEffect(() => {
+    if (!hasLoadedOnceRef.current) return;
+    if (quickEditingTask && !tasks.some((item) => item.id === quickEditingTask.id && !item.deletedAt)) {
+      setQuickEditingTask(null);
+      setIsQuickModalVisible(false);
+    }
+    if (editingTask && !tasks.some((item) => item.id === editingTask.id && !item.deletedAt)) {
+      setEditingTask(null);
+      setIsTaskEditModalVisible(false);
+    }
+  }, [editingTask, quickEditingTask, tasks]);
 
   useEffect(() => {
     const handler = (event: Event) => {

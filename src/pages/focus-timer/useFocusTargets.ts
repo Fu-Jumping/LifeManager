@@ -10,6 +10,7 @@ import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../../utils/syncFilters';
 import { formatLogicalDate } from '../../utils/logicalDate';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import type { AppSettings, DBData, Habit, HabitRecord, Task } from '../../types';
 import type {
   FocusHabitView,
@@ -28,14 +29,14 @@ const buildTaskTimeLabel = (task: Task): string | undefined => {
   return task.startTime || task.endTime || undefined;
 };
 
-const toTaskView = (task: Task, currentDate: string): FocusTaskView => ({
+const toTaskView = (task: Task, currentDate: string, dayStartHour = 0): FocusTaskView => ({
   id: task.id,
   title: task.title,
   timeLabel: buildTaskTimeLabel(task),
   scene: task.scene,
   estimatedMinutes: task.estimatedTime,
   completed: isProjectTask(task)
-    ? getProjectStatus(task, currentDate) === 'completed'
+    ? getProjectStatus(task, currentDate, dayStartHour) === 'completed'
     : task.status === 'completed',
   sourceTask: task,
 });
@@ -107,6 +108,7 @@ export const useFocusTargets = ({
   onRequestStartSelection,
   rejectExternalStartIfBusy,
   onOpenTaskDetail,
+  onError,
 }: UseFocusTargetsOptions): UseFocusTargetsResult => {
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [taskOccurrences, setTaskOccurrences] = React.useState<NonNullable<DBData['taskOccurrences']>>([]);
@@ -119,6 +121,10 @@ export const useFocusTargets = ({
   const resolvedDate = currentDate ?? formatLogicalDate(new Date(), dayStartHour);
 
   const mountedRef = React.useRef(true);
+  const onErrorRef = React.useRef(onError);
+  React.useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
   const tasksSeqRef = React.useRef(0);
   const occSeqRef = React.useRef(0);
   const habitsSeqRef = React.useRef(0);
@@ -138,16 +144,23 @@ export const useFocusTargets = ({
     const habitsSeq = ++habitsSeqRef.current;
     const habitRecordsSeq = ++habitRecordsSeqRef.current;
     const settingsSeq = ++settingsSeqRef.current;
-    const dbData = await getDB();
-    if (!mountedRef.current) return;
-    if (tasksSeq === tasksSeqRef.current) setTasks(dbData.tasks || []);
-    if (occSeq === occSeqRef.current) setTaskOccurrences(dbData.taskOccurrences || []);
-    if (habitsSeq === habitsSeqRef.current) setHabits(dbData.habits || []);
-    if (habitRecordsSeq === habitRecordsSeqRef.current) setHabitRecords(dbData.habitRecords || []);
-    if (settingsSeq === settingsSeqRef.current) {
-      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    try {
+      const dbData = await getDB();
+      if (!mountedRef.current) return;
+      if (tasksSeq === tasksSeqRef.current) setTasks(dbData.tasks || []);
+      if (occSeq === occSeqRef.current) setTaskOccurrences(dbData.taskOccurrences || []);
+      if (habitsSeq === habitsSeqRef.current) setHabits(dbData.habits || []);
+      if (habitRecordsSeq === habitRecordsSeqRef.current) setHabitRecords(dbData.habitRecords || []);
+      if (settingsSeq === settingsSeqRef.current) {
+        setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+      }
+      setDbLoaded(true);
+    } catch (error) {
+      if (mountedRef.current) {
+        console.error('Failed to refresh focus targets:', error);
+        onErrorRef.current?.(toAppUserFriendlyError(error, '加载专注目标失败，请重试'));
+      }
     }
-    setDbLoaded(true);
   }, []);
 
   React.useEffect(() => {
@@ -215,8 +228,8 @@ export const useFocusTargets = ({
   }, [refreshTargets]);
 
   const todayTasks = React.useMemo(
-    () => resolveTodayTasks({ tasks, taskOccurrences }, resolvedDate).map((task) => toTaskView(task, resolvedDate)),
-    [resolvedDate, taskOccurrences, tasks],
+    () => resolveTodayTasks({ tasks, taskOccurrences }, resolvedDate).map((task) => toTaskView(task, resolvedDate, dayStartHour)),
+    [dayStartHour, resolvedDate, taskOccurrences, tasks],
   );
 
   const todayHabits = React.useMemo(
@@ -233,14 +246,24 @@ export const useFocusTargets = ({
     // 选区清理只针对「来源条目已不存在 / 已删除」；非今日但仍在库中的任务允许
     // 经左栏「显示全部未完成任务」范围继续作为专注目标（原型 rail 范围切换）。
     if (selection.type === 'task') {
-      const sourceTask = tasks.find((task) => task.id === selection.taskId);
-      if (!sourceTask || sourceTask.deletedAt) {
-        onSelectionChange(null);
+      if (selection.taskId.startsWith('course-focus-')) {
+        // 课程复习目标使用虚拟 ID，不在 tasks 集合内，跳过原始任务校验。
+      } else if (selection.taskId.includes(':')) {
+        const baseTaskId = selection.taskId.split(':')[0];
+        const baseTask = tasks.find((task) => task.id === baseTaskId);
+        if (!baseTask || baseTask.deletedAt) {
+          onSelectionChange(null);
+        }
+      } else {
+        const sourceTask = tasks.find((task) => task.id === selection.taskId);
+        if (!sourceTask || sourceTask.deletedAt) {
+          onSelectionChange(null);
+        }
       }
     }
     if (selection.type === 'habit') {
       const sourceHabit = habits.find((habit) => habit.id === selection.habitId);
-      if (!sourceHabit || sourceHabit.archived) {
+      if (!sourceHabit || sourceHabit.archived || sourceHabit.deletedAt) {
         onSelectionChange(null);
       }
     }
@@ -279,7 +302,7 @@ export const useFocusTargets = ({
       pendingTaskIdsRef.current.add(task.id);
       try {
         if (isProjectTask(task)) {
-          const nextStatus = getProjectStatus(task, resolvedDate) === 'completed' ? 'in_progress' : 'completed';
+          const nextStatus = getProjectStatus(task, resolvedDate, dayStartHour) === 'completed' ? 'in_progress' : 'completed';
           const result = await setProjectTaskStatus({
             taskId: task.id,
             date: resolvedDate,
@@ -299,6 +322,9 @@ export const useFocusTargets = ({
         if (result.task && !result.task.occurrenceMeta) {
           setTasks((previous) => previous.map((item) => (item.id === result.task?.id ? result.task : item)));
         }
+      } catch (error) {
+        console.error('Failed to update focus task status:', error);
+        onErrorRef.current?.(toAppUserFriendlyError(error, '更新任务状态失败，请重试'));
       } finally {
         pendingTaskIdsRef.current.delete(task.id);
       }
@@ -311,11 +337,16 @@ export const useFocusTargets = ({
       try {
         const nextValue = habitView.completed ? 0 : Math.max(1, habitView.goal || 1);
         await persistHabitValue(habitView, nextValue);
+      } catch (error) {
+        console.error('Failed to toggle focus habit:', error);
+        onErrorRef.current?.(toAppUserFriendlyError(error, '更新习惯打卡失败，请重试'));
       } finally {
         pendingBooleanHabitIdsRef.current.delete(habitView.id);
       }
     },
     incrementCountHabit: async (habitView) => {
+      const previousRecord = findActiveHabitRecord(habitRecordsRef.current, habitView.id, resolvedDate);
+      const optimisticId = `optimistic-${habitView.id}-${resolvedDate}`;
       setHabitRecords((prev) => {
         const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
         const optimisticValue = (existing?.value ?? habitView.currentValue) + 1;
@@ -325,7 +356,7 @@ export const useFocusTargets = ({
           : [
               ...prev,
               {
-                id: `optimistic-${habitView.id}-${resolvedDate}`,
+                id: optimisticId,
                 habitId: habitView.id,
                 date: resolvedDate,
                 value: optimisticValue,
@@ -338,16 +369,28 @@ export const useFocusTargets = ({
         habitRecordsRef.current = next;
         return next;
       });
-      const result = await incrementHabitRecord({
-        habitId: habitView.id,
-        date: resolvedDate,
-        delta: 1,
-      });
-      habitRecordsRef.current = result.records;
-      setHabitRecords(result.records);
+      try {
+        const result = await incrementHabitRecord({
+          habitId: habitView.id,
+          date: resolvedDate,
+          delta: 1,
+        });
+        habitRecordsRef.current = result.records;
+        setHabitRecords(result.records);
+      } catch (error) {
+        setHabitRecords((prev) => {
+          const next = previousRecord
+            ? prev.map((item) => (item.habitId === habitView.id && item.date === resolvedDate && !item.deletedAt ? previousRecord : item))
+            : prev.filter((item) => item.id !== optimisticId);
+          habitRecordsRef.current = next;
+          return next;
+        });
+        console.error('Failed to increment focus habit:', error);
+        onErrorRef.current?.(toAppUserFriendlyError(error, '习惯打卡累加失败，请重试'));
+      }
     },
     startHabitFocus: (habitView) => requestStartSelection(selectionFromHabit(habitView.sourceHabit)),
-  }), [onOpenTaskDetail, persistHabitValue, refreshTargets, requestStartSelection, resolvedDate]);
+  }), [dayStartHour, onOpenTaskDetail, persistHabitValue, refreshTargets, requestStartSelection, resolvedDate]);
 
   React.useEffect(() => {
     const handleStartFocusTask = (event: Event) => {

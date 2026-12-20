@@ -69,6 +69,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     const [snapshotHabit, setSnapshotHabit] = useState<Habit | null>(initialValues ?? null);
     const initialSnapshotRef = useRef<string>('');
     const discardConfirmOpenRef = useRef(false);
+    const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
     const displayHabit = visible ? (initialValues ?? null) : snapshotHabit;
     const isEditing = Boolean(displayHabit);
@@ -155,7 +156,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             return false;
         }
         discardConfirmOpenRef.current = true;
-        const confirmModal = modal.confirm({
+        discardConfirmRef.current = modal.confirm({
             title: '放弃未保存的修改？',
             content: '当前习惯表单有未保存的更改，关闭后将丢失。',
             okText: '放弃并关闭',
@@ -164,14 +165,17 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             rootClassName: paperModalCompatClassNames.confirm,
             onOk: () => {
                 discardConfirmOpenRef.current = false;
-                confirmModal.destroy();
+                discardConfirmRef.current?.destroy();
+                discardConfirmRef.current = null;
                 onCancel();
             },
             onCancel: () => {
                 discardConfirmOpenRef.current = false;
+                discardConfirmRef.current = null;
             },
             afterClose: () => {
                 discardConfirmOpenRef.current = false;
+                discardConfirmRef.current = null;
             },
         });
         return false;
@@ -182,6 +186,20 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             onCancel();
         }
     };
+
+    useEffect(() => {
+        if (!visible) {
+            discardConfirmOpenRef.current = false;
+            discardConfirmRef.current?.destroy();
+            discardConfirmRef.current = null;
+        }
+    }, [visible]);
+
+    useEffect(() => () => {
+        discardConfirmOpenRef.current = false;
+        discardConfirmRef.current?.destroy();
+        discardConfirmRef.current = null;
+    }, []);
 
     return (
         <PaperModal
