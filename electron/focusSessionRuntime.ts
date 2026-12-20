@@ -542,11 +542,15 @@ export const createFocusSessionRuntime = ({
       };
       isCompletingPhase = true;
       userActionDuringCompletion = 'none';
+      let persistError: unknown = null;
       const persistPromise = (async () => {
         try {
           if (isFocusPhase) {
             await persistCurrentSession(true);
           }
+        } catch (error) {
+          persistError = error;
+          console.error('[focusSessionRuntime] Failed to persist cycle focus session:', error);
         } finally {
           isCompletingPhase = false;
           inFlightCompletionPromise = null;
@@ -559,11 +563,12 @@ export const createFocusSessionRuntime = ({
         return;
       }
 
-      if (isFocusPhase) {
+      if (isFocusPhase && !persistError) {
         cumulativeFocusMs += completedFocusMs;
       }
-      // FOC-06: 落库途中若用户点了暂停，进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
-      const autoStartNext = userActionDuringCompletion === 'pause' ? false : config.autoStartNext;
+      // FOC-06: 落库途中若用户点了暂停（或落库失败），进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
+      const autoStartNext =
+        persistError || userActionDuringCompletion === 'pause' ? false : config.autoStartNext;
       userActionDuringCompletion = 'none';
       enterPhase(nextCycle, autoStartNext);
       return;
@@ -590,9 +595,13 @@ export const createFocusSessionRuntime = ({
     publish(completedSnapshot);
     if (isFocusPhase) {
       isCompletingPhase = true;
+      let persistError: unknown = null;
       const persistPromise = (async () => {
         try {
           await persistCurrentSession(true);
+        } catch (error) {
+          persistError = error;
+          console.error('[focusSessionRuntime] Failed to persist completed focus session:', error);
         } finally {
           isCompletingPhase = false;
           inFlightCompletionPromise = null;
@@ -603,7 +612,9 @@ export const createFocusSessionRuntime = ({
       if (generation !== sessionGeneration) {
         return;
       }
-      publish(completedSnapshot);
+      if (!persistError) {
+        publish(completedSnapshot);
+      }
     }
     if (generation === sessionGeneration) {
       resetActiveSegments();
@@ -622,7 +633,9 @@ export const createFocusSessionRuntime = ({
       next.timeSeconds <= 0 &&
       Math.floor(next.elapsedMs / 1000) >= next.initialTimeSeconds
     ) {
-      void finishCountdown();
+      void finishCountdown().catch((error) => {
+        console.error('[focusSessionRuntime] finishCountdown failed unexpectedly:', error);
+      });
     }
   };
 

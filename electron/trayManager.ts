@@ -137,7 +137,11 @@ export const createTrayManager = (options: TrayManagerOptions) => {
       if (!result) return;
 
       if (result.remember) {
-        await options.saveCloseAction(result.action);
+        try {
+          await options.saveCloseAction(result.action);
+        } catch (error) {
+          console.error('[trayManager] Failed to persist closeAction preference:', error);
+        }
       }
 
       if (result.action === 'tray') {
@@ -146,6 +150,8 @@ export const createTrayManager = (options: TrayManagerOptions) => {
       }
 
       quitApp();
+    } catch (error) {
+      console.error('[trayManager] Failed to handle window close confirmation:', error);
     } finally {
       closeConfirmInFlight = false;
     }

@@ -776,6 +776,10 @@ export const setupJournalLibraryHandlers = () => {
     try {
       const root = await ensureJournalRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
+      const targetStat = await fs.stat(safePath);
+      if (!targetStat.isDirectory() && !(targetStat.isFile() && safePath.toLowerCase().endsWith('.md'))) {
+        throw createJournalLibraryError('INVALID_PATH', '仅支持打开文件夹或 Markdown 日记文件');
+      }
       const result = await shell.openPath(safePath);
       if (result) {
         throw createJournalLibraryError('INVALID_PATH', result);

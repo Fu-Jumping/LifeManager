@@ -236,6 +236,7 @@ declare global {
       dbSubscribeUpdated?: (
         callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
       ) => (() => void);
+      onPowerResume?: (callback: () => void) => (() => void);
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
       backupExportPackage?: (options?: {

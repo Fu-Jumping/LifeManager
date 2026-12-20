@@ -600,26 +600,123 @@ export const createExternalSnapshotService = (
       };
     }
 
-    const manifest = JSON.parse(
-      await fs.readFile(manifestPath, 'utf-8'),
-    ) as SnapshotManifest;
+    const readJsonObjectSafe = async <T>(
+      filePath: string,
+      label: string,
+    ): Promise<{ ok: true; value: T } | { ok: false; errorMessage: string }> => {
+      try {
+        const parsed = JSON.parse(await fs.readFile(filePath, 'utf-8')) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return { ok: false, errorMessage: `${label} 格式无效，已中止恢复` };
+        }
+        return { ok: true, value: parsed as T };
+      } catch (error) {
+        return {
+          ok: false,
+          errorMessage: `${label} 解析失败：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    };
+
+    const manifestRes = await readJsonObjectSafe<SnapshotManifest>(manifestPath, '快照清单');
+    if (!manifestRes.ok) {
+      return {
+        ok: false,
+        batchId: safeBatchId,
+        restoredDb: false,
+        restoredNotes: false,
+        reconciledJournals: false,
+        syncedFts: false,
+        errorMessage: manifestRes.errorMessage,
+      };
+    }
+    const manifest = manifestRes.value;
+
+    const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
+    const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
+
+    const needsJsonSnapshot =
+      manifest.hasJsonSnapshot
+      && Boolean(deps.setDBData)
+      && (await pathExists(jsonSnapshotPath))
+      && !(manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)) && deps.swapMainSqliteFile);
+
+    let preParsedDb: DBData | null = null;
+    if (needsJsonSnapshot) {
+      const dbRes = await readJsonObjectSafe<DBData>(jsonSnapshotPath, '快照数据库文件');
+      if (!dbRes.ok) {
+        return {
+          ok: false,
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: dbRes.errorMessage,
+        };
+      }
+      preParsedDb = dbRes.value;
+    }
+
+    let validatedNotesPairs: Array<{ src: string; dest: string }> | null = null;
+    let resolvedNotesRoot: string | null = null;
+    let notesManifest: NotesManifest | null = null;
+    const notesBackupDir = path.join(snapshotDir, 'notes');
+    if (manifest.hasNotesSnapshot && deps.getNotesRoot) {
+      resolvedNotesRoot = path.resolve(await deps.getNotesRoot());
+      const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
+      if (await pathExists(notesManifestPath)) {
+        const notesManifestRes = await readJsonObjectSafe<NotesManifest>(notesManifestPath, '快照笔记清单');
+        if (!notesManifestRes.ok) {
+          return {
+            ok: false,
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: notesManifestRes.errorMessage,
+          };
+        }
+        notesManifest = notesManifestRes.value;
+        const manifestFiles = Array.isArray(notesManifest.files)
+          ? notesManifest.files
+          : [];
+        const pairs: Array<{ src: string; dest: string }> = [];
+        try {
+          for (const relPosix of manifestFiles) {
+            pairs.push({
+              src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
+              dest: resolveSafeSnapshotNotePath(resolvedNotesRoot, relPosix),
+            });
+          }
+        } catch (error) {
+          return {
+            ok: false,
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
+          };
+        }
+        validatedNotesPairs = pairs;
+      }
+    }
 
     let restoredDb = false;
     let restoredNotes = false;
     let reconciledJournals = false;
     let syncedFts = false;
 
-    const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
-    const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
-
     if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
       if (deps.swapMainSqliteFile) {
         await deps.swapMainSqliteFile(sqliteBackupPath);
         restoredDb = true;
       } else {
-        if (manifest.hasJsonSnapshot && deps.setDBData && (await pathExists(jsonSnapshotPath))) {
-          const parsedDb = JSON.parse(await fs.readFile(jsonSnapshotPath, 'utf-8')) as DBData;
-          await deps.setDBData(parsedDb);
+        if (preParsedDb && deps.setDBData) {
+          await deps.setDBData(preParsedDb);
           restoredDb = true;
         }
         const liveSqlite = deps.getSqliteDatabase?.() ?? null;
@@ -628,42 +725,15 @@ export const createExternalSnapshotService = (
           restoredDb = true;
         }
       }
-    } else if (manifest.hasJsonSnapshot && deps.setDBData && (await pathExists(jsonSnapshotPath))) {
-      const parsedDb = JSON.parse(await fs.readFile(jsonSnapshotPath, 'utf-8')) as DBData;
-      await deps.setDBData(parsedDb);
+    } else if (preParsedDb && deps.setDBData) {
+      await deps.setDBData(preParsedDb);
       restoredDb = true;
     }
 
-    if (manifest.hasNotesSnapshot && deps.getNotesRoot) {
-      const notesRoot = path.resolve(await deps.getNotesRoot());
-      const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
-      if (await pathExists(notesManifestPath)) {
-        const notesManifest = JSON.parse(
-          await fs.readFile(notesManifestPath, 'utf-8'),
-        ) as NotesManifest;
-        const manifestFiles = Array.isArray(notesManifest.files) ? notesManifest.files : [];
-        const notesBackupDir = path.join(snapshotDir, 'notes');
-
-        const validatedPairs: Array<{ src: string; dest: string }> = [];
-        try {
-          for (const relPosix of manifestFiles) {
-            validatedPairs.push({
-              src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
-              dest: resolveSafeSnapshotNotePath(notesRoot, relPosix),
-            });
-          }
-        } catch (error) {
-          return {
-            ok: false,
-            batchId: safeBatchId,
-            restoredDb,
-            restoredNotes: false,
-            reconciledJournals: false,
-            syncedFts: false,
-            errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
-          };
-        }
-
+    if (validatedNotesPairs && resolvedNotesRoot) {
+      const notesRoot = resolvedNotesRoot;
+      const validatedPairs = validatedNotesPairs;
+      {
         await fs.mkdir(notesRoot, { recursive: true });
         await cleanNotesDirectory(notesRoot);
 
@@ -674,7 +744,7 @@ export const createExternalSnapshotService = (
           }
         }
 
-        if (notesManifest.hasNoteMeta) {
+        if (notesManifest?.hasNoteMeta) {
           const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
           const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
           if (await pathExists(metaSrc)) {

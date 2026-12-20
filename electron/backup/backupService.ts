@@ -443,6 +443,9 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
+const WINDOWS_ILLEGAL_BACKUP_NAME_RE = /[<>:"|?*]/;
+const WINDOWS_RESERVED_BACKUP_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): string => {
   const relRaw = entryName.slice('notes/'.length);
   const normalizedPosix = relRaw.replace(/\\/g, '/');
@@ -462,7 +465,15 @@ const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): stri
   }
   const segments = normalizedPosix.split('/');
   for (const seg of segments) {
-    if (!seg || seg === '.' || seg === '..') {
+    const deviceStem = seg.trim().split('.')[0].trim();
+    if (
+      !seg ||
+      seg === '.' ||
+      seg === '..' ||
+      /[. ]$/.test(seg) ||
+      WINDOWS_ILLEGAL_BACKUP_NAME_RE.test(seg) ||
+      WINDOWS_RESERVED_BACKUP_STEM_RE.test(deviceStem)
+    ) {
       throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
     }
   }
@@ -1040,10 +1051,13 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       }
 
       const currentNotesRoot = path.resolve(await deps.getNotesRoot());
-      for (const entryName of entries.keys()) {
+      for (const [entryName, data] of entries.entries()) {
         if (!entryName.startsWith('notes/')) continue;
         try {
           validateBackupNoteEntryPath(entryName, currentNotesRoot);
+          if (entryName.slice('notes/'.length).replace(/\\/g, '/') === NOTES_META_POSIX_PATH) {
+            transformNoteMetaDocKeys(data.toString('utf-8'), false);
+          }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
@@ -1122,8 +1136,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           name.startsWith('notes/'),
         );
         const notesRoot = path.resolve(await deps.getNotesRoot());
-        for (const [entryName] of noteEntries) {
-          validateBackupNoteEntryPath(entryName, notesRoot);
+        const preparedNoteWrites: Array<{ destPath: string; payload: Buffer | string }> = [];
+        for (const [entryName, data] of noteEntries) {
+          const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
+          const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
+          const payload = relPosix === NOTES_META_POSIX_PATH
+            ? transformNoteMetaDocKeys(data.toString('utf-8'), false)
+            : data;
+          preparedNoteWrites.push({ destPath, payload });
         }
 
         if (entries.has('lifemanager.db')) {
@@ -1156,21 +1176,13 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           await deps.replaceAllLegacySnapshot(normalized);
         }
 
-        if (noteEntries.length > 0) {
+        if (preparedNoteWrites.length > 0) {
           await fs.mkdir(notesRoot, { recursive: true });
           await deleteExistingNotesFiles(notesRoot);
 
-          for (const [entryName, data] of noteEntries) {
-            const relPosix = entryName.slice('notes/'.length);
-            const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
-
+          for (const { destPath, payload } of preparedNoteWrites) {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
-            if (relPosix === NOTES_META_POSIX_PATH) {
-              const converted = transformNoteMetaDocKeys(data.toString('utf-8'), false);
-              await atomicWriteFileSafe(destPath, converted);
-            } else {
-              await atomicWriteFileSafe(destPath, data);
-            }
+            await atomicWriteFileSafe(destPath, payload);
           }
         }
 

@@ -819,8 +819,12 @@ export function createExternalBridgeServer(
     });
   };
 
+  let stopped = false;
+  let startingServer: http.Server | null = null;
+
   return {
     start: async () => {
+      stopped = false;
       if (httpServer && boundPort !== null && startedAt !== null) {
         return {
           port: boundPort,
@@ -851,20 +855,40 @@ export function createExternalBridgeServer(
           });
         });
       });
+      startingServer = server;
 
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: Error) => {
-          server.off('listening', onListening);
-          reject(err);
-        };
-        const onListening = () => {
-          server.off('error', onError);
-          resolve();
-        };
-        server.once('error', onError);
-        server.once('listening', onListening);
-        server.listen(deps.port ?? 0, '127.0.0.1');
-      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const onError = (err: Error) => {
+            server.off('listening', onListening);
+            reject(err);
+          };
+          const onListening = () => {
+            server.off('error', onError);
+            resolve();
+          };
+          server.once('error', onError);
+          server.once('listening', onListening);
+          server.listen(deps.port ?? 0, '127.0.0.1');
+        });
+      } catch (error) {
+        if (startingServer === server) {
+          startingServer = null;
+        }
+        throw error;
+      }
+
+      if (startingServer === server) {
+        startingServer = null;
+      }
+
+      if (stopped) {
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections?.();
+          server.close(() => resolve());
+        });
+        throw new Error('External bridge server stopped before startup finished.');
+      }
 
       const address = server.address() as AddressInfo | null;
       if (!address || typeof address.port !== 'number') {
@@ -889,6 +913,9 @@ export function createExternalBridgeServer(
     },
 
     stop: async () => {
+      stopped = true;
+      const pendingServer = startingServer;
+      startingServer = null;
       const serverToClose = httpServer;
       httpServer = null;
       boundPort = null;
@@ -896,13 +923,14 @@ export function createExternalBridgeServer(
 
       removeBridgeDiscoveryFile(discoveryPath, process.pid);
 
-      if (!serverToClose) {
+      const closeTarget = serverToClose ?? pendingServer;
+      if (!closeTarget) {
         return;
       }
 
       await new Promise<void>((resolve) => {
-        serverToClose.closeAllConnections?.();
-        serverToClose.close(() => resolve());
+        closeTarget.closeAllConnections?.();
+        closeTarget.close(() => resolve());
       });
     },
 

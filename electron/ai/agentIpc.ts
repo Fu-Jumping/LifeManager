@@ -108,6 +108,7 @@ export interface CreateAIAgentServiceDeps {
   getLiveFocusSnapshot?: () => unknown;
   focusRuntime?: FocusSessionRuntime | null;
   focusFloatingManager?: FocusFloatingWindowManager | null;
+  getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
   onJournalMutated?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   generateReflectionLetter?: (input: {
@@ -222,6 +223,7 @@ export const createAIAgentService = (
     const focusControlTools = createFocusControlTools({
       focusRuntime: deps.focusRuntime,
       focusFloatingManager: deps.focusFloatingManager,
+      getFocusFloatingManager: deps.getFocusFloatingManager,
     });
 
     const signatureTools = createSignatureTools({

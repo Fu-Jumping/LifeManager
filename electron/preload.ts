@@ -115,6 +115,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('db:updated', listener);
     return () => ipcRenderer.removeListener('db:updated', listener);
   },
+  onPowerResume: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('power:resume', listener);
+    return () => ipcRenderer.removeListener('power:resume', listener);
+  },
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
   backupExportPackage: (options?: {

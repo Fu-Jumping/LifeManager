@@ -90,9 +90,11 @@ const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
 };
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
+const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const hasControlCharacter = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
-    if (value.charCodeAt(i) <= 0x1f) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
       return true;
     }
   }
@@ -104,6 +106,7 @@ export const validateNoteSegmentName = (segment: string): string => {
     throw createNotesError('INVALID_PATH', '无效的文件或文件夹名称');
   }
   const trimmed = segment.trim();
+  const deviceStem = trimmed.split('.')[0].trim();
   if (
     !trimmed ||
     segment.includes('/') ||
@@ -111,12 +114,37 @@ export const validateNoteSegmentName = (segment: string): string => {
     trimmed === '.' ||
     trimmed === '..' ||
     trimmed.startsWith('.') ||
+    /[. ]$/.test(segment) ||
     WINDOWS_ILLEGAL_NAME_RE.test(segment) ||
+    WINDOWS_RESERVED_DEVICE_STEM_RE.test(deviceStem) ||
     hasControlCharacter(segment)
   ) {
-    throw createNotesError('INVALID_PATH', '名称不能包含非法字符或以点号开头');
+    throw createNotesError('INVALID_PATH', '名称不能包含非法字符、保留设备名、末尾空格/点号或以点号开头');
   }
   return segment;
+};
+
+export const assertNotRootOrInternalNotePath = (
+  resolvedPath: string,
+  rootPath: string,
+  options?: { allowRoot?: boolean },
+): void => {
+  const resolvedRoot = path.resolve(rootPath);
+  const resolvedTarget = path.resolve(resolvedPath);
+  const relativePath = path.relative(resolvedRoot, resolvedTarget);
+  if (relativePath === '') {
+    if (!options?.allowRoot) {
+      throw createNotesError('INVALID_PATH', '不能直接操作笔记根目录');
+    }
+    return;
+  }
+  if (isRelativePathOutside(relativePath)) {
+    throw createNotesError('INVALID_PATH', 'Path is outside notes root');
+  }
+  const segments = relativePath.split(path.sep);
+  if (segments.some((seg) => seg.startsWith('.'))) {
+    throw createNotesError('INVALID_PATH', '不能访问或修改笔记内部系统目录');
+  }
 };
 
 const findDeepestExistingAncestorSync = (targetPath: string): string | null => {
@@ -337,13 +365,29 @@ const tokenizeSearchQuery = (normalizedQuery: string): string[] => {
   return tokens;
 };
 
+const SKIPPABLE_FS_CODES = new Set(['ENOENT', 'EACCES', 'EPERM', 'EBUSY', 'EISDIR']);
+
+const isSkippableFsError = (error: unknown): boolean => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && SKIPPABLE_FS_CODES.has(code);
+};
+
 const collectSearchResults = async (
   dirPath: string,
   rootPath: string,
   normalizedQuery: string,
   tokens: readonly string[],
 ): Promise<ScoredNoteSearchResult[]> => {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (error) {
+    if (isSkippableFsError(error)) {
+      console.warn(`[notesFsCore] Skipping unreadable directory during search (${dirPath}):`, error);
+      return [];
+    }
+    throw error;
+  }
   entries.sort((left, right) => {
     if (left.isDirectory() && !right.isDirectory()) return -1;
     if (!left.isDirectory() && right.isDirectory()) return 1;
@@ -357,7 +401,7 @@ const collectSearchResults = async (
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
-    if (entry.isFile() && !isMarkdownFileName(entry.name)) continue;
+    if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
 
     const fullPath = path.join(dirPath, entry.name);
 
@@ -366,7 +410,18 @@ const collectSearchResults = async (
       continue;
     }
 
-    const content = await fs.readFile(fullPath, 'utf-8');
+    if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
+
+    let content: string;
+    try {
+      content = await fs.readFile(fullPath, 'utf-8');
+    } catch (error) {
+      if (isSkippableFsError(error)) {
+        console.warn(`[notesFsCore] Skipping unreadable file during search (${fullPath}):`, error);
+        continue;
+      }
+      throw error;
+    }
     const normalizedTitle = entry.name.toLowerCase();
     const normalizedContent = content.toLowerCase();
     const titleMatches = normalizedTitle.includes(normalizedQuery);
@@ -464,7 +519,16 @@ export const searchNotes = async (
 };
 
 export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (error) {
+    if (isSkippableFsError(error)) {
+      console.warn(`[notesFsCore] Skipping unreadable directory during tree build (${dirPath}):`, error);
+      return [];
+    }
+    throw error;
+  }
   entries.sort((left, right) => {
     if (left.isDirectory() && !right.isDirectory()) return -1;
     if (!left.isDirectory() && right.isDirectory()) return 1;
@@ -475,7 +539,9 @@ export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
+    if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
     if (entry.isFile() && !isMarkdownFileName(entry.name)) continue;
+    if (!entry.isDirectory() && !entry.isFile()) continue;
 
     const fullPath = path.join(dirPath, entry.name);
     let stat: { mtimeMs?: number } | null = null;

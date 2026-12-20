@@ -79,13 +79,24 @@ export const encodeEntityRows = (
   records: readonly unknown[] | undefined,
 ): EntityRow[] => (records ?? []).map((record) => encodeEntityRow(collection, record));
 
-/** 实体表行序列 → 数组集合（按 payload JSON.parse，按 seq 升序恢复写入时的数组顺序）。 */
+/** 实体表行序列 → 数组集合（按 payload JSON.parse，按 seq 升序恢复写入时的数组顺序；单行损坏时记录错误并跳过，避免整库被误丢弃）。 */
 export const decodeEntityRows = (
   rows: ReadonlyArray<{ seq?: number | null; payload: string }>,
-): unknown[] =>
-  [...rows]
-    .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0))
-    .map((row) => JSON.parse(row.payload) as unknown);
+): unknown[] => {
+  const sorted = [...rows].sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+  const result: unknown[] = [];
+  for (const row of sorted) {
+    try {
+      result.push(JSON.parse(row.payload) as unknown);
+    } catch (error) {
+      console.error(
+        `[collectionCodec] Skipping corrupt entity row (seq=${row.seq ?? 'unknown'}):`,
+        error,
+      );
+    }
+  }
+  return result;
+};
 
 /** journals 表一行。 */
 export interface JournalRow {
@@ -100,13 +111,22 @@ export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[
     payload: JSON.stringify(journal),
   }));
 
-/** journals 行序列 → 日期键对象映射（键取行主键 date；map 键序不保序，读回为对象即可）。 */
+/** journals 行序列 → 日期键对象映射（键取行主键 date；单行损坏时跳过并记录错误）。 */
 export const decodeJournals = (
   rows: ReadonlyArray<{ date: string; payload: string }>,
 ): DBData['journals'] => {
   const map: DBData['journals'] = {};
   for (const row of rows) {
-    map[row.date] = JSON.parse(row.payload) as DBData['journals'][string];
+    try {
+      const parsed = JSON.parse(row.payload) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map[row.date] = parsed as DBData['journals'][string];
+      } else {
+        console.error(`[collectionCodec] Skipping non-object journal row (date=${row.date})`);
+      }
+    } catch (error) {
+      console.error(`[collectionCodec] Skipping corrupt journal row (date=${row.date}):`, error);
+    }
   }
   return map;
 };
@@ -128,7 +148,7 @@ export const encodeSettings = (settings: AppSettings | undefined): SettingsKvRow
     .map(([key, value]) => ({ key, value: JSON.stringify(value) }));
 };
 
-/** settings_kv 行序列 → settings 对象；空表返回 undefined（与 db:clear-all 语义对齐）。 */
+/** settings_kv 行序列 → settings 对象；空表返回 undefined（与 db:clear-all 语义对齐；单键损坏时跳过并记录错误）。 */
 export const decodeSettings = (
   rows: ReadonlyArray<{ key: string; value: string }>,
 ): AppSettings | undefined => {
@@ -136,7 +156,11 @@ export const decodeSettings = (
 
   const settings: Record<string, unknown> = {};
   for (const row of rows) {
-    settings[row.key] = JSON.parse(row.value) as unknown;
+    try {
+      settings[row.key] = JSON.parse(row.value) as unknown;
+    } catch (error) {
+      console.error(`[collectionCodec] Skipping corrupt settings row (key=${row.key}):`, error);
+    }
   }
   // 存储边界处的受控断言：settings_kv 的键级内容由 encodeSettings 按原对象逐键写出
   return settings as unknown as AppSettings;

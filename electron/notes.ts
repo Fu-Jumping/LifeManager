@@ -12,6 +12,7 @@ import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 import * as dbModule from './db';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
+import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
   createFtsIndexRepository,
   type FtsNoteIndexInput,
@@ -19,6 +20,7 @@ import {
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
+  assertNotRootOrInternalNotePath,
   assertValidMoveTarget,
   assertWritableNoteTarget,
   buildFileTree,
@@ -45,6 +47,7 @@ import {
 export {
   NOTES_META_DIR,
   NOTES_META_FILE,
+  assertNotRootOrInternalNotePath,
   assertValidMoveTarget,
   assertWritableNoteTarget,
   buildFileTree,
@@ -296,7 +299,7 @@ const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFi
 };
 
 const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) => {
-  return new BrowserWindow({
+  const exportWin = new BrowserWindow({
     width: 900,
     height: 1200,
     show: false,
@@ -311,6 +314,8 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
       webSecurity: true,
     },
   });
+  attachWindowNavigationGuards(exportWin, { allowExternalOpen: false });
+  return exportWin;
 };
 
 const extractExportErrorMessage = (payload: unknown): string => {
@@ -567,6 +572,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root);
       const content = await runInNotesRootQueue(root, () => fs.readFile(safePath, 'utf-8'));
       return { success: true, content };
     } catch (error) {
@@ -579,6 +585,7 @@ export const setupNotesHandlers = () => {
       assertNoExternalWriteLease('notes:write-file');
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root);
       await runInNotesRootQueue(root, async () => {
         await assertWritableNoteTarget(safePath);
         await atomicWriteFileSafe(safePath, content);
@@ -622,6 +629,7 @@ export const setupNotesHandlers = () => {
       assertNoExternalWriteLease('notes:rename');
       const root = await ensureRootExists();
       const safeOldPath = resolvePathInRoot(oldPath, root);
+      assertNotRootOrInternalNotePath(safeOldPath, root);
       const safeNewPath = resolveAndValidateTargetPath(newPath, root);
       await runInNotesRootQueue(root, async () => {
         await assertValidMoveTarget(safeOldPath, safeNewPath);
@@ -651,6 +659,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root);
       return await runInNotesRootQueue(root, async () => {
         try {
           const deletingStat = await fs.stat(safePath).catch(() => null);
@@ -694,6 +703,7 @@ export const setupNotesHandlers = () => {
       assertNoExternalWriteLease('notes:move');
       const root = await ensureRootExists();
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
+      assertNotRootOrInternalNotePath(safeSourcePath, root);
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
       await runInNotesRootQueue(root, async () => {
         await assertValidMoveTarget(safeSourcePath, safeTargetPath);
@@ -717,6 +727,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true });
       await fs.access(safePath);
       shell.showItemInFolder(safePath);
       return { success: true };
@@ -729,6 +740,11 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
+      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true });
+      const targetStat = await fs.stat(safePath);
+      if (!targetStat.isDirectory() && !(targetStat.isFile() && isMarkdownFileName(safePath))) {
+        throw createNotesError('INVALID_PATH', '仅支持打开文件夹或 Markdown 笔记文件');
+      }
       const result = await shell.openPath(safePath);
       if (result) {
         throw createNotesError('INVALID_PATH', result);
@@ -744,13 +760,14 @@ export const setupNotesHandlers = () => {
       assertNoExternalWriteLease('notes:import');
       const root = await ensureRootExists();
       const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
+      assertNotRootOrInternalNotePath(resolvedTargetDir, root, { allowRoot: true });
       if (!isMarkdownFileName(sourcePath)) {
         throw createNotesError('INVALID_PATH', 'Only .md files are supported');
       }
 
       const resolvedSourcePath = path.resolve(sourcePath);
+      const baseName = validateNoteSegmentName(path.basename(resolvedSourcePath));
       const content = await fs.readFile(resolvedSourcePath, 'utf-8');
-      const baseName = path.basename(resolvedSourcePath);
 
       const destPath = await runInNotesRootQueue(root, async () => {
         await fs.mkdir(resolvedTargetDir, { recursive: true });

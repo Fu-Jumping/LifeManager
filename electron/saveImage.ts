@@ -23,6 +23,9 @@ export const normalizeSavedImageExtension = (filePath: string) => {
 };
 
 export const normalizeImageExportDir = (defaultPath: string) => {
+  if (typeof defaultPath !== 'string' || !defaultPath.trim()) {
+    return '';
+  }
   let dir = path.resolve(defaultPath.trim());
   const ext = path.extname(dir).toLowerCase();
   if (ext && IMAGE_EXTENSIONS.has(ext)) {
@@ -33,6 +36,7 @@ export const normalizeImageExportDir = (defaultPath: string) => {
 
 const DATA_URL_BASE64_PREFIX_RE = /^data:image\/[a-zA-Z0-9.+-]+;base64,/i;
 const WINDOWS_ILLEGAL_FILENAME_CHARS_RE = /[<>:"/\\|?*]/g;
+const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 const stripControlChars = (value: string): string => {
   let result = '';
@@ -65,7 +69,11 @@ export const sanitizeExportFileName = (fileName: string): { name: string; ext: s
   if (!name || name === '.' || name === '..') {
     return { name: 'image', ext };
   }
-  return { name, ext };
+  const deviceStem = name.split('.')[0].trim();
+  const safeName = WINDOWS_RESERVED_DEVICE_STEM_RE.test(deviceStem)
+    ? `export_${name}`
+    : name;
+  return { name: safeName, ext };
 };
 
 export const writeBase64ImageFile = async (filePath: string, data: string) => {

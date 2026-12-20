@@ -84,6 +84,7 @@ import {
   createExternalAgentLeaseManager,
   type ExternalAgentLeaseManager,
 } from './external/leaseManager';
+import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer';
 import { createExternalSnapshotService } from './external/snapshotService';
 import { FOCUS_FLOATING_WINDOW_DISPLAY_KEY } from './focusFloatingWindow';
@@ -222,6 +223,7 @@ const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const handlePowerResume = () => {
   notificationManager?.tickDailySummaryReminder();
+  sendToAllRendererWindows('power:resume');
 };
 
 const sendToAllRendererWindows = (channel: string, ...args: unknown[]) => {
@@ -727,6 +729,7 @@ function createWindow () {
   });
 
   win.setMenuBarVisibility(false);
+  attachWindowNavigationGuards(win, { allowExternalOpen: true });
 
   const fallbackShowTimer = setTimeout(() => {
     if (!win.isDestroyed() && !win.isVisible()) {
@@ -879,7 +882,7 @@ const buildAIAgentService = (): AIAgentService | null => {
   const service = setupAIAgent({
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
     focusRuntime: focusSessionRuntime,
-    focusFloatingManager: focusFloatingWindowManager,
+    getFocusFloatingManager: () => focusFloatingWindowManager,
     onJournalMutated: async (date, entry) => {
       await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
         showInLibrary: entry?.showInLibrary,
@@ -1346,7 +1349,7 @@ const setupExternalAgentRuntime = () => {
     },
   });
 
-  externalBridgeServer = createExternalBridgeServer({
+  const bridgeServer = createExternalBridgeServer({
     userDataDir,
     mode: isHeadlessBridgeMode ? 'headless' : 'gui',
     authManager: bridgeAuthManager,
@@ -1377,20 +1380,24 @@ const setupExternalAgentRuntime = () => {
       headlessLifecycle?.recordActivity();
     },
   });
+  externalBridgeServer = bridgeServer;
 
   if (pendingPromoteToGuiFromSecondInstance && headlessLifecycle.isHeadless()) {
     pendingPromoteToGuiFromSecondInstance = false;
     void headlessLifecycle.promoteHeadlessToGui();
   }
 
-  void externalBridgeServer.start().then((started) => {
+  void bridgeServer.start().then((started) => {
     bridgeStartedAt = started.startedAt;
     if (isAppQuitting) {
-      void externalBridgeServer?.stop();
+      void bridgeServer.stop();
       return;
     }
     headlessLifecycle?.start();
   }).catch((error) => {
+    if (isAppQuitting) {
+      return;
+    }
     console.error('[ExternalBridge] Failed to start loopback bridge server:', error);
   });
 };
@@ -1398,7 +1405,24 @@ const setupExternalAgentRuntime = () => {
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
   markMainStartupTrace('lm:main:app-ready');
-  await setupDB();
+  try {
+    await setupDB();
+  } catch (error) {
+    console.error('[Startup] Fatal database initialization error:', error);
+    try {
+      await dialog.showMessageBox({
+        type: 'error',
+        title: '数据库初始化失败',
+        message: '应用数据库无法正常打开，请检查磁盘空间或数据目录权限后重试。',
+        detail: error instanceof Error ? error.message : String(error),
+        buttons: ['退出'],
+      });
+    } catch {
+      // 忽略测试或无界面环境下对话框报错
+    }
+    app.quit();
+    return;
+  }
   markMainStartupTrace('lm:main:db-ready');
 
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
@@ -2035,8 +2059,10 @@ if (acquiredSingleInstanceLock) {
       void headlessLifecycle.promoteHeadlessToGui();
       return;
     }
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow();
+    } else {
+      revealMainWindow();
     }
   });
 
@@ -2082,9 +2108,30 @@ app.on('before-quit', (event) => {
         return;
       }
 
-      await focusSessionRuntime?.stop({ save: true });
+      try {
+        await focusSessionRuntime?.stop({ save: true });
+      } catch (error) {
+        console.error('[before-quit] Failed to save focus session before quitting:', error);
+        const retryResult = await dialog.showMessageBox(mainWindow ?? undefined, {
+          type: 'warning',
+          buttons: ['仍要退出', '取消退出'],
+          defaultId: 1,
+          cancelId: 1,
+          title: '保存专注记录失败',
+          message: '当前专注记录暂时未能写入数据库，是否仍要退出？',
+          detail: error instanceof Error ? error.message : String(error),
+          noLink: true,
+        }).catch(() => ({ response: 1 }));
+        if (retryResult.response !== 0) {
+          trayManager?.cancelQuit();
+          return;
+        }
+      }
       focusQuitConfirmed = true;
       app.quit();
+    }).catch((error) => {
+      console.error('[before-quit] Focus quit confirmation failed:', error);
+      trayManager?.cancelQuit();
     }).finally(() => {
       focusQuitConfirmInFlight = false;
     });

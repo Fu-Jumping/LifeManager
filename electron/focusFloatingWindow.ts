@@ -18,6 +18,7 @@ import {
   normalizeFocusFloatingDisplaySettings,
 } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
+import { attachWindowNavigationGuards } from './windowNavigationGuard';
 
 const STANDARD_FLOATING_SIZE = getFocusFloatingLayoutSize('standard');
 export const FOCUS_FLOATING_WINDOW_WIDTH = STANDARD_FLOATING_SIZE.width;
@@ -620,7 +621,12 @@ export const createFocusFloatingWindowManager = ({
     return storedBounds;
   };
 
+  let disposed = false;
+
   const createWindow = async (): Promise<FocusFloatingBrowserWindow | null> => {
+    if (disposed) {
+      return null;
+    }
     if (creatingWindowPromise) {
       return creatingWindowPromise;
     }
@@ -662,6 +668,7 @@ export const createFocusFloatingWindowManager = ({
         },
       });
       floatingWindow = win;
+      attachWindowNavigationGuards(win, { allowExternalOpen: false });
 
       win.setAlwaysOnTop(true, 'floating');
       win.setSkipTaskbar?.(true);
@@ -678,7 +685,10 @@ export const createFocusFloatingWindowManager = ({
 
       try {
         await loadWindowUrl(win, { focusFloating: '1' });
-        if (win.isDestroyed()) {
+        if (disposed || win.isDestroyed()) {
+          if (!win.isDestroyed()) {
+            win.destroy();
+          }
           if (floatingWindow === win) {
             floatingWindow = null;
           }
@@ -894,10 +904,16 @@ export const createFocusFloatingWindowManager = ({
     ),
     isVisible,
     dispose: () => {
-      hide();
+      disposed = true;
+      const target = floatingWindow;
+      floatingWindow = null;
+      hiddenForMainFullscreen = false;
       clearNativeResizeCommitTimer();
       pendingProgrammaticResize = null;
-      floatingWindow = null;
+      if (target && !target.isDestroyed()) {
+        target.hide();
+        target.destroy?.();
+      }
     },
   };
 };

@@ -22,6 +22,7 @@ import type {
 export interface FocusControlToolsDeps {
   focusRuntime?: FocusSessionRuntime | null;
   focusFloatingManager?: FocusFloatingWindowManager | null;
+  getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
 }
 
 const VALID_MODES = new Set<FocusSessionMode>(['pomodoro', 'custom', 'stopwatch']);
@@ -464,7 +465,10 @@ export const createFocusControlTools = (
         | 'get_settings'
         | 'update_settings';
 
-      if (!deps.focusFloatingManager) {
+      const manager = deps.getFocusFloatingManager
+        ? deps.getFocusFloatingManager()
+        : deps.focusFloatingManager ?? null;
+      if (!manager) {
         return {
           kind: 'ok',
           data: {
@@ -477,7 +481,6 @@ export const createFocusControlTools = (
         };
       }
 
-      const manager = deps.focusFloatingManager;
       let nextSettings = manager.getDisplaySettings();
       if (action === 'show') {
         await manager.show();

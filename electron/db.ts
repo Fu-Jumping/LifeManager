@@ -193,8 +193,11 @@ const createInitialData = (): DBData => ({
   habits: createStarterHabits(),
 });
 
-const isJournalMap = (value: unknown): value is DBData['journals'] =>
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isJournalMap = (value: unknown): value is DBData['journals'] =>
+  isPlainObject(value);
 
 const RECYCLE_BIN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -252,13 +255,13 @@ const applyTaskMigrations = (
   });
 
   const logicalToday = formatLogicalDate(undefined, dayStartHour);
-  const migratedProjects = migrateTasksToProjectModel(nextTasks as any, logicalToday);
+  const migratedProjects = migrateTasksToProjectModel(nextTasks as any, logicalToday, dayStartHour);
   if (migratedProjects.changed) {
     nextTasks = migratedProjects.tasks as Task[];
     changed = true;
   }
 
-  const syncedProjects = syncProjectTasks(nextTasks as any, logicalToday);
+  const syncedProjects = syncProjectTasks(nextTasks as any, logicalToday, dayStartHour);
   if (syncedProjects.changed) {
     nextTasks = syncedProjects.tasks as Task[];
     changed = true;
@@ -275,7 +278,7 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
   const metadataFallbackIso = new Date().toISOString();
   const settings = mergeSettings(snapshot.settings);
   const migratedTasks = applyTaskMigrations(
-    Array.isArray(snapshot.tasks) ? (snapshot.tasks as Task[]) : [],
+    Array.isArray(snapshot.tasks) ? (snapshot.tasks.filter(isPlainObject) as unknown as Task[]) : [],
     settings.schedule?.dayStartHour,
   );
   const expandedCollections = normalizeExpandedSyncCollections(
@@ -289,19 +292,21 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
     ...expandedCollections,
     tasks: migratedTasks.tasks as DBData['tasks'],
     habits: Array.isArray(snapshot.habits)
-      ? snapshot.habits.map((habit) => normalizeHabit(habit as Habit, metadataFallbackIso))
+      ? snapshot.habits.filter(isPlainObject).map((habit) => normalizeHabit(habit as unknown as Habit, metadataFallbackIso))
       : [],
     habitRecords: Array.isArray(snapshot.habitRecords)
-      ? snapshot.habitRecords.map((record) => normalizeHabitRecord(record as HabitRecord, metadataFallbackIso))
+      ? snapshot.habitRecords.filter(isPlainObject).map((record) => normalizeHabitRecord(record as unknown as HabitRecord, metadataFallbackIso))
       : [],
     focusLogs: Array.isArray(snapshot.focusLogs)
-      ? snapshot.focusLogs.map((log) => normalizeFocusLog(log as FocusLog, metadataFallbackIso))
+      ? snapshot.focusLogs.filter(isPlainObject).map((log) => normalizeFocusLog(log as unknown as FocusLog, metadataFallbackIso))
       : [],
     progressRecords: Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
     countdowns: Array.isArray(snapshot.countdowns) ? snapshot.countdowns : [],
     journals: isJournalMap(snapshot.journals)
       ? Object.fromEntries(
-          Object.entries(snapshot.journals).map(([date, journal]) => [date, normalizeJournal(journal as DailyJournal, metadataFallbackIso)]),
+          Object.entries(snapshot.journals)
+            .filter(([, journal]) => isPlainObject(journal))
+            .map(([date, journal]) => [date, normalizeJournal(journal as unknown as DailyJournal, metadataFallbackIso)]),
         )
       : {},
     dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
@@ -394,18 +399,26 @@ export const mutateMainDB = async <T>(
     }
 
     if (uniqueKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
-      const sqliteDb = getMainSqliteDatabase();
-      if (sqliteDb) {
-        try {
-          createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
-        } catch (error) {
-          console.error('[DB FTS Sync] Incremental sync failed after mutateMainDB:', error);
-        }
-      }
+      syncFtsForChangedKeys(uniqueKeys);
     }
 
     return result;
   });
+
+const syncFtsForChangedKeys = (changedKeys: readonly (keyof DBData)[]): void => {
+  if (!changedKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
+    return;
+  }
+  const sqliteDb = getMainSqliteDatabase();
+  if (!sqliteDb) {
+    return;
+  }
+  try {
+    createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
+  } catch (error) {
+    console.error('[DB FTS Sync] Incremental sync failed:', error);
+  }
+};
 
 export const updateMainDBUiZoomFactor = async (
   uiZoomFactor: number,
@@ -673,7 +686,26 @@ const selectBackend = async (
     return store;
   } catch (error) {
     console.error('[DB Backend] SQLite backend unavailable, falling back to legacy JSON store:', error);
-    return await JSONFilePreset<DBData>(jsonPath, createInitialData());
+    try {
+      return await JSONFilePreset<DBData>(jsonPath, createInitialData());
+    } catch (jsonError) {
+      if (jsonError instanceof SyntaxError && fs.existsSync(jsonPath)) {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-');
+        const archivedJsonPath = `${jsonPath}.corrupt-${ts}`;
+        try {
+          fs.renameSync(jsonPath, archivedJsonPath);
+          console.error(
+            `[DB Backend] Corrupt legacy db.json archived to ${archivedJsonPath}; initializing fresh store.`,
+            jsonError,
+          );
+        } catch (archiveErr) {
+          console.error('[DB Backend] Failed to archive corrupt db.json:', archiveErr);
+          throw jsonError;
+        }
+        return await JSONFilePreset<DBData>(jsonPath, createInitialData());
+      }
+      throw jsonError;
+    }
   }
 };
 
@@ -733,6 +765,7 @@ export const setupDB = async () => {
     return enqueueDBWrite(async () => {
       db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
       await db.write();
+      syncFtsForChangedKeys(Object.keys(data ?? {}) as Array<keyof DBData>);
       return cloneDBData(db.data);
     });
   });
@@ -748,6 +781,7 @@ export const setupDB = async () => {
             : value,
       });
       await db.write();
+      syncFtsForChangedKeys([key]);
       const nextSnapshot = cloneDBData(db.data);
       broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
       return nextSnapshot;
@@ -761,6 +795,7 @@ export const setupDB = async () => {
     }
     return enqueueDBWrite(async () => {
       const next = await replaceAllDBData(db, snapshot);
+      syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
       broadcastAllDBCollections(event?.sender ?? null);
       return next;
     });
@@ -784,6 +819,7 @@ export const setupDB = async () => {
 
       db.data = nextData;
       await db.write();
+      syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
       broadcastAllDBCollections(null);
       return cloneDBData(db.data);
     });
