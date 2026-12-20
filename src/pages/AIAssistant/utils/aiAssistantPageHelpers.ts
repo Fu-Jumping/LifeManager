@@ -375,10 +375,10 @@ export const getWeekRange = (
   startOfWeek: 0 | 1 = 1,
 ): { start: string; end: string } => {
   const start = new Date(date);
-  const end = new Date(date);
   const dayIndex = (date.getDay() - startOfWeek + 7) % 7;
 
   start.setDate(date.getDate() - dayIndex);
+  const end = new Date(start);
   end.setDate(start.getDate() + 6);
 
   return {

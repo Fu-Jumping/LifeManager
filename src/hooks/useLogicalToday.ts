@@ -74,9 +74,22 @@ export function useLogicalToday(dayStartHour = 0): string {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
+    const unsubscribePowerResume =
+      typeof window !== 'undefined'
+        ? window.electronAPI?.onPowerResume?.(() => {
+            syncLogicalToday();
+            scheduleNext();
+          })
+        : undefined;
+    // 兜底每分钟校验一次墙钟时间，避免系统休眠/唤醒事件缺失时日期停留在昨天。
+    const driftIntervalId = setInterval(() => {
+      syncLogicalToday();
+    }, 60_000);
 
     return () => {
       clearScheduled();
+      clearInterval(driftIntervalId);
+      unsubscribePowerResume?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleFocus);
       }

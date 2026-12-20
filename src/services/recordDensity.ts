@@ -92,7 +92,9 @@ export const DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS = 90;
 type RecordDensitySnapshot = Pick<
   DBData,
   'habitRecords' | 'sleepRecords' | 'dietRecords' | 'waterRecords' | 'focusLogs' | 'journals'
->;
+> & {
+  habits?: DBData['habits'];
+};
 
 const isDeleted = (value: { deletedAt?: string | null }): boolean => Boolean(value.deletedAt);
 
@@ -144,7 +146,8 @@ const countWater = (snapshot: RecordDensitySnapshot, from: string, to: string) =
     if (!date || !isWithin(date, from, to)) {
       continue;
     }
-    const hasIntake = Array.isArray(record.intakes) && record.intakes.length > 0;
+    const hasIntake = Array.isArray(record.intakes)
+      && record.intakes.some((intake) => !intake.deletedAt && Number(intake.amount) > 0);
     if (!hasIntake && !(typeof record.amount === 'number' && record.amount > 0)) {
       continue;
     }
@@ -187,12 +190,20 @@ export const summarizeRecordDensity = (
     ? SOURCE_ORDER.filter((source) => options.sources!.includes(source))
     : SOURCE_ORDER;
 
+  const activeHabitIds = new Set(
+    (snapshot.habits ?? [])
+      .filter((habit) => !habit.deletedAt && !habit.archived)
+      .map((habit) => habit.id),
+  );
+  const activeHabitRecords = (snapshot.habitRecords ?? []).filter(
+    (record) => record && activeHabitIds.has(record.habitId),
+  );
   const perSource: Record<RecordDensitySource, Map<string, number>> = {
     journal: selectedSources.includes('journal') ? countJournals(snapshot, from, to) : new Map(),
     sleep: selectedSources.includes('sleep') ? countByDate(snapshot.sleepRecords, from, to) : new Map(),
     diet: selectedSources.includes('diet') ? countByDate(snapshot.dietRecords, from, to) : new Map(),
     water: selectedSources.includes('water') ? countWater(snapshot, from, to) : new Map(),
-    habit: selectedSources.includes('habit') ? countByDate(snapshot.habitRecords, from, to) : new Map(),
+    habit: selectedSources.includes('habit') ? countByDate(activeHabitRecords, from, to) : new Map(),
     focus: selectedSources.includes('focus') ? countByDate(snapshot.focusLogs, from, to) : new Map(),
   };
 

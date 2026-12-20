@@ -606,6 +606,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     focus: {
       ...base.focus,
       ...settings?.focus,
+      defaultDuration:
+        typeof settings?.focus?.defaultDuration === 'number' && Number.isFinite(settings.focus.defaultDuration)
+          ? Math.min(360, Math.max(1, Math.round(settings.focus.defaultDuration)))
+          : base.focus.defaultDuration,
       pomodoro: normalizePomodoroSettings({
         ...base.focus.pomodoro,
         ...settings?.focus?.pomodoro,
@@ -613,6 +617,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       sounds: {
         ...base.focus.sounds,
         ...settings?.focus?.sounds,
+        volume:
+          typeof settings?.focus?.sounds?.volume === 'number' && Number.isFinite(settings.focus.sounds.volume)
+            ? Math.min(100, Math.max(0, Math.round(settings.focus.sounds.volume)))
+            : base.focus.sounds.volume,
       },
       display: {
         ...base.focus.display,
@@ -639,6 +647,11 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       focusReminder: {
         ...base.notifications.focusReminder,
         ...settings?.notifications?.focusReminder,
+        interval:
+          typeof settings?.notifications?.focusReminder?.interval === 'number'
+          && Number.isFinite(settings.notifications.focusReminder.interval)
+            ? Math.min(480, Math.max(1, Math.round(settings.notifications.focusReminder.interval)))
+            : base.notifications.focusReminder.interval,
       },
     },
     interface: {
@@ -652,6 +665,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     diet: {
       ...base.diet,
       ...settings?.diet,
+      dailyWaterGoal:
+        typeof settings?.diet?.dailyWaterGoal === 'number' && Number.isFinite(settings.diet.dailyWaterGoal)
+          ? Math.min(10000, Math.max(100, Math.round(settings.diet.dailyWaterGoal)))
+          : base.diet.dailyWaterGoal,
     },
     dailySummary: {
       ...base.dailySummary,

@@ -1103,7 +1103,7 @@ const buildRangeScanEvidence = (
   const datedItems: { date: string; endDate?: string; build: () => AIAssistantContextEvidence }[] = [];
   const habitById = new Map(
     snapshot.habits
-      .filter((habit) => !habit.deletedAt)
+      .filter((habit) => !habit.deletedAt && !habit.archived)
       .map((habit) => [habit.id, habit]),
   );
 
@@ -1199,17 +1199,17 @@ const buildRangeScanEvidence = (
     });
 
   snapshot.habitRecords
-    .filter((record) => !record.deletedAt)
+    .filter((record) => !record.deletedAt && habitById.has(record.habitId))
     .forEach((record) => {
-      const habit = habitById.get(record.habitId);
+      const habit = habitById.get(record.habitId)!;
       datedItems.push({
         date: record.date,
         build: () => ({
           id: `habit-record:${record.id}`,
           sourceType: 'habit',
           sourceId: record.id,
-          title: `${record.date} ${habit?.title ?? '习惯'}打卡`,
-          summary: habit ? `${habit.title} 打卡 ${record.value}${habit.unit}` : `习惯打卡 ${record.value}`,
+          title: `${record.date} ${habit.title}打卡`,
+          summary: `${habit.title} 打卡 ${record.value}${habit.unit}`,
           date: record.date,
         }),
       });
@@ -1283,8 +1283,15 @@ export const buildRangeOverviewEvidence = (
   const rangeDiet = snapshot.dietRecords.filter((record) => !record.deletedAt && inRange(record.date));
   const dietCost = rangeDiet.reduce((sum, record) => sum + (typeof record.cost === 'number' ? record.cost : 0), 0);
   const sleepDays = snapshot.sleepRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
+  const activeHabitIds = new Set(
+    snapshot.habits
+      .filter((habit) => !habit.deletedAt && !habit.archived)
+      .map((habit) => habit.id),
+  );
   const waterDays = snapshot.waterRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
-  const habitCount = snapshot.habitRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
+  const habitCount = snapshot.habitRecords.filter(
+    (record) => !record.deletedAt && activeHabitIds.has(record.habitId) && inRange(record.date),
+  ).length;
   const rangeFocus = snapshot.focusLogs.filter((log) => !log.deletedAt && inRange(log.date));
   const focusMinutes = rangeFocus.reduce((sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0), 0);
   const reviewCount = snapshot.weeklyReviews

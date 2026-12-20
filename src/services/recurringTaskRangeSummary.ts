@@ -6,7 +6,9 @@ import {
 } from './recurringTasks';
 import { isProjectTask } from './projectRules';
 
-type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'>;
+type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'> & {
+  settings?: DBData['settings'];
+};
 
 export type TaskRangeOptions = {
   startDate: string;
@@ -74,6 +76,8 @@ export const buildTaskRangeSummary = (
     .filter((task) => includeTask(task));
   const visibleIds = new Set(visibleTasks.map((task) => task.id));
 
+  const resolvedStartOfWeek: 0 | 1 =
+    (options.startOfWeek ?? snapshot.settings?.schedule?.startOfWeek) === 0 ? 0 : 1;
   const skippedRecurringCount = (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
     if (
       occurrence.deletedAt
@@ -105,7 +109,7 @@ export const buildTaskRangeSummary = (
       return count;
     }
 
-    if (!matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: options.startOfWeek })) {
+    if (!matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
       return count;
     }
 

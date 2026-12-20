@@ -60,7 +60,7 @@ export interface PatchCourseResult {
 
 export interface CalendarCommands {
   getCurrentSemester: () => Promise<Semester | undefined>;
-  saveCourse: (course: Course, nowIso?: string) => Promise<SaveCourseResult>;
+  saveCourse: (course: Course, nowIso?: string, options?: { rejectIfDeleted?: boolean }) => Promise<SaveCourseResult>;
   patchCourse: (
     courseId: string,
     updater: (course: Course) => Course,
@@ -125,6 +125,7 @@ export const createCalendarCommands = (
   const saveCourse = (
     course: Course,
     nowIso = new Date().toISOString(),
+    options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
@@ -134,6 +135,9 @@ export const createCalendarCommands = (
       repository.readSemesters(),
     ]);
     const existingCourse = courses.find((item) => item.id === course.id);
+    if (options?.rejectIfDeleted && existingCourse?.deletedAt) {
+      throw new Error('该课程已被删除');
+    }
     const currentSemester = pickCurrentSemester(semesters);
     const normalizedCourse = normalizeCourseForSave(
       {

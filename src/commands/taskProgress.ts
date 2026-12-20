@@ -14,6 +14,7 @@ import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
+import { sumTaskProgress } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 
 const DAY_UNIT = '\u5929';
@@ -237,6 +238,16 @@ export const createTaskProgressCommands = (
         };
       }
 
+      if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
       const nextValueBase = normalizeInputValue(task, input.value, snapshot);
       const rawNextBase =
         input.mode === 'absolute'
@@ -370,11 +381,15 @@ export const createTaskProgressCommands = (
         };
       }),
     softDeleteProgressRecord: (recordId, nowIso = new Date().toISOString()) =>
-      enqueueCollectionOp('progressRecords', async () => {
-        if (!deps.progressRepo) {
+      enqueueCollectionOps(['progressRecords', 'tasks'], async () => {
+        if (!deps.progressRepo || !deps.taskRepo) {
           invalidateRawDbSnapshot();
         }
-        const progressRecords = await progressRepo.readAll();
+        const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(undefined, nowIso);
+        const [progressRecords, tasks] = await Promise.all([
+          progressRepo.readAll(),
+          taskRepo.readAll(),
+        ]);
       let changed = false;
       let deletedRecord: ProgressRecord | undefined;
 
@@ -394,6 +409,45 @@ export const createTaskProgressCommands = (
 
       if (changed) {
         await progressRepo.writeAll(nextProgressRecords);
+
+        if (deletedRecord) {
+          const ownerId = deletedRecord.taskId;
+          const owner = tasks.find((item) => item.id === ownerId && !item.deletedAt && isProjectTask(item));
+          if (owner && owner.progressConfig) {
+            let nextOwner: Task = owner;
+            if (owner.progressConfig.type === 'time' && owner.progressConfig.unit !== '天') {
+              const snapshot = appRepo && typeof appRepo.readSnapshot === 'function'
+                ? await appRepo.readSnapshot()
+                : !deps.taskRepo && !deps.progressRepo
+                  ? await (await import('../repositories/appRepository')).appRepository.readSnapshot().catch(() => null)
+                  : null;
+              const focusMinutes = (snapshot?.focusLogs ?? [])
+                .filter((log) => !log.deletedAt && log.taskId === ownerId)
+                .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
+              const manualMinutes = sumTaskProgress(ownerId, nextProgressRecords, 'minute');
+              const recomputedTime = Math.max(0, focusMinutes + manualMinutes);
+              nextOwner = {
+                ...owner,
+                timeSpent: recomputedTime,
+                updatedAt: nowIso,
+              };
+            } else {
+              const unitType = owner.progressConfig.unit === '天' ? 'day' : 'count';
+              const recomputedCount = Math.max(0, sumTaskProgress(ownerId, nextProgressRecords, unitType));
+              nextOwner = {
+                ...owner,
+                progressConfig: {
+                  ...owner.progressConfig,
+                  currentCount: recomputedCount,
+                },
+                updatedAt: nowIso,
+              };
+            }
+            const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
+            const nextTasks = tasks.map((item) => (item.id === ownerId ? synced : item));
+            await taskRepo.writeAll(nextTasks);
+          }
+        }
       }
 
         return {

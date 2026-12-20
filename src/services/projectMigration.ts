@@ -1,13 +1,13 @@
-import dayjs from 'dayjs';
 import type { Task } from '../types';
-import { formatLocalDateFromIso } from '../utils/logicalDate';
+import { formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
 import { getProjectKind, isProjectTask, syncProjectTask } from './projectRules';
 
 export function migrateTasksToProjectModel(
   tasks: Task[],
-  today = dayjs().format('YYYY-MM-DD'),
+  today?: string,
   dayStartHour = 0,
 ): { tasks: Task[]; changed: boolean } {
+  const effectiveToday = today ?? formatLogicalDate(undefined, dayStartHour);
   let changed = false;
 
   const migratedTasks = tasks.map((task) => {
@@ -30,7 +30,7 @@ export function migrateTasksToProjectModel(
             : {}),
         },
       },
-      today,
+      effectiveToday,
       dayStartHour,
     ).task;
   });
@@ -40,16 +40,17 @@ export function migrateTasksToProjectModel(
 
 export function syncProjectTasks(
   tasks: Task[],
-  today = dayjs().format('YYYY-MM-DD'),
+  today?: string,
   dayStartHour = 0,
 ): { tasks: Task[]; changed: boolean; reopenedTaskIds: string[]; autoCompletedTaskIds: string[] } {
+  const effectiveToday = today ?? formatLogicalDate(undefined, dayStartHour);
   let changed = false;
   const reopenedTaskIds: string[] = [];
   const autoCompletedTaskIds: string[] = [];
 
   const syncedTasks = tasks.map((task) => {
     if (!isProjectTask(task)) return task;
-    const result = syncProjectTask(task, today, dayStartHour);
+    const result = syncProjectTask(task, effectiveToday, dayStartHour);
     if (result.changed) changed = true;
     if (result.reopened) reopenedTaskIds.push(task.id);
     if (result.autoCompleted) autoCompletedTaskIds.push(task.id);

@@ -54,8 +54,13 @@ const toCanonicalLifeManagerUrl = (filePath: string) => {
     : `lifemanager-file:///${encoded}`;
 };
 
-const decodeUrlToPath = (urlString: string) => {
-  const url = new URL(urlString);
+const decodeUrlToPath = (urlString: string): string | null => {
+  let url: URL;
+  try {
+    url = new URL(urlString);
+  } catch {
+    return null;
+  }
   const host = safeDecodeURIComponent(url.host);
   const pathname = safeDecodeURIComponent(url.pathname);
 
@@ -72,6 +77,47 @@ const decodeUrlToPath = (urlString: string) => {
   }
 
   return pathname;
+};
+
+const SAFE_EXTERNAL_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp);base64,[a-z0-9+/=\s]+$/i;
+
+/**
+ * 校验外部或锚点链接：仅允许 http:/https:/mailto: 或页内 # 锚点，
+ * 显式拒绝协议相对路径（//...）、根路径（/...）、file:、javascript: 等危险链接。
+ */
+export const isSafeExternalLinkUrl = (rawHref?: string | null): boolean => {
+  const trimmed = String(rawHref ?? '').trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#')) return true;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/') || trimmed.startsWith('\\')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return SAFE_EXTERNAL_LINK_PROTOCOLS.has(parsed.protocol);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * 校验导出/渲染的图片 src 白名单：仅允许 http:/https:/lifemanager-file: 或安全 base64 图片数据。
+ */
+export const isSafeImageSrc = (rawSrc?: string | null): boolean => {
+  const trimmed = String(rawSrc ?? '').trim();
+  if (!trimmed) return false;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'http:'
+      || parsed.protocol === 'https:'
+      || parsed.protocol === 'lifemanager-file:'
+    );
+  } catch {
+    return false;
+  }
 };
 
 export const resolveAppAssetUrl = (relativePath: string) => {
@@ -93,7 +139,8 @@ export const localMediaSourceToFilePath = (source?: string | null) => {
   }
 
   if (value.startsWith('file://') || value.startsWith('lifemanager-file://')) {
-    return normalizeSlashes(decodeUrlToPath(value));
+    const decoded = decodeUrlToPath(value);
+    return decoded ? normalizeSlashes(decoded) : null;
   }
 
   return null;

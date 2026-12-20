@@ -32,6 +32,7 @@ export interface NotesToolsDeps {
   now?: () => string;
   resolvePathInRoot?: (inputPath: string, rootPath: string) => string;
   trashItem?: (absPath: string) => Promise<void>;
+  onNotesMutated?: () => void;
 }
 
 export interface NotesTreeNode {
@@ -231,6 +232,13 @@ const isSafeSubpathWithinRoot = async (
   }
 };
 
+const SKIPPABLE_NOTES_FS_CODES = new Set(['ENOENT', 'EACCES', 'EPERM', 'EBUSY', 'ELOOP', 'ENOTDIR']);
+
+const isSkippableNotesFsError = (error: unknown): boolean => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && SKIPPABLE_NOTES_FS_CODES.has(code);
+};
+
 const readNotesTreeRecursive = async (
   dirPath: string,
   rootPath: string,
@@ -242,7 +250,15 @@ const readNotesTreeRecursive = async (
     return [];
   }
 
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (error) {
+    if (isSkippableNotesFsError(error)) {
+      return [];
+    }
+    throw error;
+  }
   entries.sort((left, right) => {
     if (left.isDirectory() && !right.isDirectory()) return -1;
     if (!left.isDirectory() && right.isDirectory()) return 1;
@@ -252,6 +268,9 @@ const readNotesTreeRecursive = async (
   const nodes: NotesTreeNode[] = [];
   for (const entry of entries) {
     if (entry.name.startsWith('.')) {
+      continue;
+    }
+    if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
       continue;
     }
 
@@ -903,6 +922,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       if (!resolved.ok) {
         return resolved.outcome;
       }
+      const segmentCheck = normalizeTargetSegmentValidation(
+        args.relativePath as string,
+        resolved.rootPath,
+      );
+      if (!segmentCheck.ok) {
+        return segmentCheck.outcome;
+      }
 
       const content = args.content as string;
       if (containsSensitiveCredential(content).matched) {
@@ -978,6 +1004,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         title: deriveNoteTitle(resolved.relativePath),
         content,
       });
+      deps.onNotesMutated?.();
 
       const contentHash = computeSha256(content);
       return {
@@ -1151,6 +1178,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         content: nextResult.nextContent,
         tags: existingTags,
       });
+      deps.onNotesMutated?.();
 
       const nextHash = computeSha256(nextResult.nextContent);
       return {
@@ -1358,6 +1386,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         content: nextContent,
         tags: existingTags,
       });
+      deps.onNotesMutated?.();
 
       const nextHash = computeSha256(nextContent);
       return {
@@ -1398,9 +1427,20 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     }
 
     const collected: CollectedMarkdownFile[] = [];
-    const entries = await fs.readdir(targetAbs, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await fs.readdir(targetAbs, { withFileTypes: true });
+    } catch (error) {
+      if (isSkippableNotesFsError(error)) {
+        return [];
+      }
+      throw error;
+    }
     for (const entry of entries) {
       if (entry.name.startsWith('.')) {
+        continue;
+      }
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
         continue;
       }
       const childAbs = path.join(targetAbs, entry.name);
@@ -1411,8 +1451,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         collected.push(...(await collectMarkdownFilesRecursive(childAbs, rootAbs, realRoot)));
       } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
         const rel = toPosixRelativePath(path.relative(rootAbs, childAbs));
-        const content = await fs.readFile(childAbs, 'utf8');
-        collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
+        try {
+          const content = await fs.readFile(childAbs, 'utf8');
+          collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
+        } catch (error) {
+          if (!isSkippableNotesFsError(error)) {
+            throw error;
+          }
+        }
       }
     }
     return collected;
@@ -1670,6 +1716,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         content: existingContent,
         tags: nextTags,
       });
+      deps.onNotesMutated?.();
 
       return {
         kind: 'ok',
@@ -1761,6 +1808,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         return pathDenied('目标父目录经过符号链接越界，已拒绝创建');
       }
       await fs.mkdir(resolved.resolvedPath, { recursive: true });
+      deps.onNotesMutated?.();
 
       return {
         kind: 'ok',
@@ -1911,6 +1959,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         tags: metaEntry?.tags ?? [],
       });
     }
+    deps.onNotesMutated?.();
 
     return {
       kind: 'ok',
@@ -2119,6 +2168,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       for (const notePath of deletedNotePaths) {
         deps.ftsRepo?.removeNoteIndex(notePath);
       }
+      deps.onNotesMutated?.();
 
       return {
         kind: 'ok',

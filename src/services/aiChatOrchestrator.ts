@@ -21,6 +21,7 @@ import {
   type AIAssistantTodayWeekdayConflict,
 } from '../shared/ai/taskDateResolution';
 import { resolveRecallChainDateRange } from '../shared/ai/recallDateRange';
+import { formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
 import { buildRecentWellnessDigest } from './wellnessTrends';
 
 const resolveLocalTimeZone = (): string => (
@@ -2057,9 +2058,10 @@ export const createAIChatOrchestrator = (
   const handleWeeklyReflection = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
+    const dayStartHour = input.snapshot.settings?.schedule?.dayStartHour ?? 0;
     const anchorDate = /^\d{4}-\d{2}-\d{2}$/.test(input.activeDate)
       ? input.activeDate
-      : getNowIso(input).slice(0, 10);
+      : (formatLocalDateFromIso(getNowIso(input), dayStartHour) || formatLogicalDate(undefined, dayStartHour));
     const window = resolveReflectionWindow(anchorDate);
     // 评测 F13 数据侧排除：用户请求排除某领域时，对应维度不再进提示词
     const excludedDomains = detectReflectionExcludedDomains(input.text);

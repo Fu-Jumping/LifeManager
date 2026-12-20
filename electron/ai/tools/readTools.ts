@@ -35,6 +35,7 @@ import {
   formatLogicalDate,
   normalizeDayStartHour,
 } from '../../../src/utils/logicalDate';
+import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
@@ -374,8 +375,9 @@ const resolveScheduledCoursesForDate = (
 ): ResolvedDailyCourseItem[] => {
   const activeSemester = selectActiveSemesterForRead(snapshot.semesters ?? []);
   const isoWeekday = getIsoWeekdayForRead(isoDate);
+  const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
   const weekNumber = activeSemester
-    ? Math.floor(diffDays(activeSemester.startDate, isoDate) / 7) + 1
+    ? resolveSemesterWeekNumber(activeSemester.startDate, isoDate, startOfWeek)
     : null;
 
   const isWithinSemester = activeSemester === null
@@ -1206,6 +1208,13 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const limit = args.limit as number;
 
       if (deps.ftsRepo) {
+        if (typeof deps.ftsRepo.syncRecordsFromSnapshot === 'function') {
+          try {
+            deps.ftsRepo.syncRecordsFromSnapshot(deps.getSnapshot());
+          } catch (error) {
+            console.warn('[readTools] FTS sync before search failed:', error);
+          }
+        }
         const results = deps.ftsRepo.searchRecords({
           query,
           sourceTypes,
@@ -1477,7 +1486,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       );
       const habitById = new Map<string, Habit>(activeHabits.map((habit) => [habit.id, habit]));
       const dayHabitRecords = (snapshot.habitRecords ?? []).filter(
-        (rec) => isNotDeleted(rec) && rec.date === date,
+        (rec) => isNotDeleted(rec) && rec.date === date && habitById.has(rec.habitId),
       );
       const completedHabitsCount = dayHabitRecords.filter((rec) => rec.completed).length;
 

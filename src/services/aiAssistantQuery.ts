@@ -13,6 +13,7 @@ import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
 import { isValidCalendarDate } from '../utils/logicalDate';
+import { resolveSemesterWeekNumber } from '../utils/semesterWeek';
 
 export interface AIAssistantQueryInput {
   text: string;
@@ -30,7 +31,7 @@ export interface AIAssistantQueryInput {
     | 'courseExceptions'
     | 'semesters'
     | 'journals'
-  >;
+  > & { settings?: DBData['settings'] };
   activeDate: string;
 }
 
@@ -305,8 +306,9 @@ const resolveHabitQuery = (
   activeDate: string,
 ): string => {
   // 问句点名了习惯时只答该习惯；没点名则聚合全部打卡记录（按去重日期计天）。
-  const namedHabit = snapshot.habits
-    .filter((habit) => !habit.deletedAt)
+  const activeHabits = snapshot.habits.filter((habit) => !habit.deletedAt && !habit.archived);
+  const activeHabitIds = new Set(activeHabits.map((habit) => habit.id));
+  const namedHabit = activeHabits
     .find((habit) => habit.title.trim().length >= 2
       && text.toLowerCase().includes(habit.title.trim().toLowerCase()));
   const range = resolveRecallDateRange(text, activeDate);
@@ -317,6 +319,7 @@ const resolveHabitQuery = (
   };
   const records = snapshot.habitRecords.filter((record) =>
     !record.deletedAt
+    && activeHabitIds.has(record.habitId)
     && (!namedHabit || record.habitId === namedHabit.id));
   if (records.length === 0) {
     return namedHabit ? `${namedHabit.title}还没有打卡记录。` : '还没有习惯打卡记录。';
@@ -450,7 +453,7 @@ const resolveWaterQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
   date: string,
 ): string => {
-  const dayRecord = snapshot.waterRecords.find((item) => item.date === date);
+  const dayRecord = snapshot.waterRecords.find((item) => !item.deletedAt && item.date === date);
   const activeIntakes = (dayRecord?.intakes ?? []).filter((intake) => !intake.deletedAt);
   const total = activeIntakes.reduce((sum, intake) => sum + intake.amount, 0);
   if (activeIntakes.length === 0) {
@@ -601,7 +604,7 @@ const resolveDayRecapQuery = (
   if (sleepRecord) {
     sections.push(`- 睡眠：${sleepRecord.bedTime} 入睡，${sleepRecord.wakeTime} 起床，共 ${formatDuration(sleepRecord.duration)}`);
   }
-  const waterTotal = (snapshot.waterRecords.find((item) => item.date === date)?.intakes ?? [])
+  const waterTotal = (snapshot.waterRecords.find((item) => !item.deletedAt && item.date === date)?.intakes ?? [])
     .filter((intake) => !intake.deletedAt)
     .reduce((sum, intake) => sum + intake.amount, 0);
   if (waterTotal > 0) {
@@ -764,15 +767,12 @@ const resolveCourseQuery = (
     .filter((course) => !course.deletedAt)
     .forEach((course) => {
       const semester = semesterById.get(course.semesterId);
-      let weekNumber: number | null = null;
-      if (semester) {
-        const dateValue = Date.parse(`${date}T00:00:00.000Z`);
-        const startValue = Date.parse(`${semester.startDate}T00:00:00.000Z`);
-        if (!Number.isNaN(dateValue) && !Number.isNaN(startValue)) {
-          weekNumber = dateValue < startValue
-            ? 0
-            : Math.floor((dateValue - startValue) / (24 * 60 * 60 * 1000) / 7) + 1;
-        }
+      const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const weekNumber = semester
+        ? resolveSemesterWeekNumber(semester.startDate, date, startOfWeek)
+        : null;
+      if (semester && weekNumber !== null && (weekNumber < 1 || (semester.totalWeeks > 0 && weekNumber > semester.totalWeeks))) {
+        return;
       }
 
       const exceptions = exceptionsByCourse.get(course.id) ?? [];

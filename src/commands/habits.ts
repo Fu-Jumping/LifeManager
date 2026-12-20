@@ -41,7 +41,7 @@ export interface HabitCommands {
   upsertHabitRecord: (input: UpsertHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
   incrementHabitRecord: (input: IncrementHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
   softDeleteHabitRecord: (recordId: string, nowIso?: string) => Promise<SoftDeleteHabitRecordResult>;
-  saveHabit: (habit: Habit, nowIso?: string) => Promise<SaveHabitResult>;
+  saveHabit: (habit: Habit, nowIso?: string, options?: { rejectIfDeleted?: boolean }) => Promise<SaveHabitResult>;
   archiveHabit: (habitId: string, nowIso?: string) => Promise<ArchiveHabitResult>;
 }
 
@@ -76,6 +76,10 @@ export const createHabitCommands = (
   return {
     upsertHabitRecord: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('habitRecords', async () => {
+        if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
+          throw new Error('习惯记录数值无效');
+        }
+        const safeValue = Math.max(0, input.value);
         const [habits, records] = await Promise.all([
           repository.readHabits(),
           repository.readHabitRecords(),
@@ -92,14 +96,14 @@ export const createHabitCommands = (
               );
 
         const completed = habit
-          ? input.value >= normalizeHabitGoal(habit.goal)
+          ? safeValue >= normalizeHabitGoal(habit.goal)
           : existing?.completed ?? false;
         const record: HabitRecord = existing
           ? {
               ...existing,
               habitId: input.habitId,
               date: input.date,
-              value: input.value,
+              value: safeValue,
               completed,
               note: input.note,
               createdAt: existing.createdAt ?? nowIso,
@@ -110,7 +114,7 @@ export const createHabitCommands = (
               id: input.id ?? uuidv4(),
               habitId: input.habitId,
               date: input.date,
-              value: input.value,
+              value: safeValue,
               completed,
               note: input.note,
               createdAt: nowIso,
@@ -134,6 +138,9 @@ export const createHabitCommands = (
         if (!deps.habitRepository) {
           invalidateRawDbSnapshot();
         }
+        if (typeof input.delta !== 'number' || !Number.isFinite(input.delta)) {
+          throw new Error('习惯增量数值无效');
+        }
         const [habits, records] = await Promise.all([
           repository.readHabits(),
           repository.readHabitRecords(),
@@ -146,7 +153,10 @@ export const createHabitCommands = (
             .find(
               (record) => record.habitId === input.habitId && record.date === input.date,
             );
-        const baseValue = activeExisting ? Math.max(0, activeExisting.value || 0) : 0;
+        const baseValue =
+          activeExisting && typeof activeExisting.value === 'number' && Number.isFinite(activeExisting.value)
+            ? Math.max(0, activeExisting.value)
+            : 0;
         const nextValue = Math.max(0, baseValue + input.delta);
         const completed = habit
           ? nextValue >= normalizeHabitGoal(habit.goal)
@@ -216,10 +226,13 @@ export const createHabitCommands = (
           records: changed ? nextRecords : records,
         };
       }),
-    saveHabit: (habit, nowIso = new Date().toISOString()) =>
+    saveHabit: (habit, nowIso = new Date().toISOString(), options) =>
       enqueueCollectionOp('habits', async () => {
         const habits = await repository.readHabits();
         const existingHabit = habits.find((item) => item.id === habit.id);
+        if (options?.rejectIfDeleted && existingHabit && (existingHabit.deletedAt || existingHabit.archived)) {
+          throw new Error('该习惯已被删除或归档');
+        }
         const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
         const created = !existingHabit;
         const nextHabits = existingHabit

@@ -91,8 +91,12 @@ export const attachWindowNavigationGuards = (
     }
   }
 
+  const defaultFilePaths = [path.resolve('dist/index.html')];
+  if (typeof electron.app?.getAppPath === 'function') {
+    defaultFilePaths.push(path.resolve(electron.app.getAppPath(), 'dist', 'index.html'));
+  }
   const allowedFilePaths = new Set<string>(
-    (options.allowedFilePaths ?? [path.resolve('dist/index.html')]).map((filePath) =>
+    (options.allowedFilePaths ?? defaultFilePaths).map((filePath) =>
       path.resolve(filePath).toLowerCase(),
     ),
   );

@@ -89,7 +89,7 @@ export const createTaskCommands = (
     );
 
   const resolveOccurrenceFromSnapshot = (
-    snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'>,
+    snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
     taskId: string,
   ): Task | undefined => {
     const [baseTaskId, occurrenceDate] = taskId.split(':');
@@ -97,10 +97,11 @@ export const createTaskCommands = (
       return undefined;
     }
 
-    return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate);
+    const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+    return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate, { startOfWeek });
   };
 
-  const readAppCollection = async <K extends 'progressRecords' | 'taskOccurrences'>(
+  const readAppCollection = async <K extends 'progressRecords' | 'taskOccurrences' | 'courses'>(
     key: K,
   ): Promise<NonNullable<DBData[K]>> => {
     if (typeof appRepo.readCollection === 'function') {
@@ -143,6 +144,26 @@ export const createTaskCommands = (
       );
       if (nextTaskOccurrences.length !== taskOccurrences.length) {
         await appRepo.writeCollection('taskOccurrences', nextTaskOccurrences);
+      }
+    });
+
+    await enqueueCollectionOp('courses', async () => {
+      if (!deps.appRepo) invalidateRawDbSnapshot();
+      const courses = await readAppCollection('courses');
+      let changed = false;
+      const nextCourses = courses.map((course) => {
+        if (!Array.isArray(course.linkedTaskIds) || course.linkedTaskIds.length === 0) {
+          return course;
+        }
+        const filtered = course.linkedTaskIds.filter((taskId) => remainingTaskIds.has(taskId));
+        if (filtered.length !== course.linkedTaskIds.length) {
+          changed = true;
+          return { ...course, linkedTaskIds: filtered };
+        }
+        return course;
+      });
+      if (changed) {
+        await appRepo.writeCollection('courses', nextCourses);
       }
     });
   };
@@ -225,13 +246,16 @@ export const createTaskCommands = (
     );
     const nextRecord = updater(baseTask, currentOccurrenceTask, existingRecord);
     const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, options);
+    const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
     const nextResolvedTask = resolveRecurringOccurrenceTask(
       {
         tasks: snapshot.tasks,
         taskOccurrences: nextRecords,
+        settings: snapshot.settings,
       },
       currentOccurrenceTask.occurrenceMeta.taskId,
       currentOccurrenceTask.occurrenceMeta.occurrenceDate,
+      { startOfWeek },
     )
       ?? {
         ...currentOccurrenceTask,
@@ -297,13 +321,16 @@ export const createTaskCommands = (
           statusOverride: nextStatus,
         };
         const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
         const nextResolvedTask = resolveRecurringOccurrenceTask(
           {
             tasks: snapshot.tasks,
             taskOccurrences: nextRecords,
+            settings: snapshot.settings,
           },
           currentOccurrenceTask.occurrenceMeta.taskId,
           currentOccurrenceTask.occurrenceMeta.occurrenceDate,
+          { startOfWeek },
         ) ?? {
           ...currentOccurrenceTask,
           status: nextStatus,
@@ -428,13 +455,16 @@ export const createTaskCommands = (
             : {}),
         };
         const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, { replace: true });
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
         const resolvedTask = resolveRecurringOccurrenceTask(
           {
             tasks: snapshot.tasks,
             taskOccurrences: nextRecords,
+            settings: snapshot.settings,
           },
           task.occurrenceMeta!.taskId,
           task.occurrenceMeta!.occurrenceDate,
+          { startOfWeek },
         ) ?? task;
 
         return {

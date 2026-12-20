@@ -883,6 +883,7 @@ const buildAIAgentService = (): AIAgentService | null => {
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
     focusRuntime: focusSessionRuntime,
     getFocusFloatingManager: () => focusFloatingWindowManager,
+    onNotesMutated: broadcastNotesChanged,
     onJournalMutated: async (date, entry) => {
       await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
         showInLibrary: entry?.showInLibrary,

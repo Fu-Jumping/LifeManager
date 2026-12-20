@@ -142,7 +142,7 @@ export const createReflectionLetterCommands = (
       let updatedLetter: ReflectionLetter | undefined;
 
       const nextLetters = letters.map((letter) => {
-        if (letter.id !== letterId) {
+        if (letter.id !== letterId || letter.deletedAt) {
           return letter;
         }
 
@@ -170,7 +170,7 @@ export const createReflectionLetterCommands = (
       let deletedLetter: ReflectionLetter | undefined;
 
       const nextLetters = letters.map((letter) => {
-        if (letter.id !== letterId) {
+        if (letter.id !== letterId || letter.deletedAt) {
           return letter;
         }
 

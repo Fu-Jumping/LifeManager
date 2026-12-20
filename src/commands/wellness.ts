@@ -63,6 +63,7 @@ export interface WellnessCommands {
   saveSleepRecord: (
     record: SleepRecord,
     nowIso?: string,
+    options?: { rejectIfDeleted?: boolean },
   ) => Promise<SaveSleepRecordResult>;
   saveSleepRecordsBatch: (
     records: SleepRecord[],
@@ -75,10 +76,12 @@ export interface WellnessCommands {
   saveDietRecord: (
     record: DietRecord,
     nowIso?: string,
+    options?: { rejectIfDeleted?: boolean },
   ) => Promise<SaveDietRecordResult>;
   saveDietFavorite: (
     favorite: DietFavorite,
     nowIso?: string,
+    options?: { rejectIfDeleted?: boolean },
   ) => Promise<SaveDietFavoriteResult>;
   softDeleteDietFavorite: (
     favoriteId: string,
@@ -254,10 +257,14 @@ export const createWellnessCommands = (
   const saveSleepRecord = (
     record: SleepRecord,
     nowIso = new Date().toISOString(),
+    options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveSleepRecordResult> => enqueueCollectionOp('sleepRecords', async () => {
     const records = await wellnessRepo.readSleepRecords();
     const existingIndex = resolveExistingSleepIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
+    if (options?.rejectIfDeleted && existingRecord?.deletedAt) {
+      throw new Error('该睡眠记录已被删除');
+    }
     const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
     const created = existingIndex < 0;
     const nextRecords = created
@@ -347,10 +354,14 @@ export const createWellnessCommands = (
   const saveDietRecord = (
     record: DietRecord,
     nowIso = new Date().toISOString(),
+    options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveDietRecordResult> => enqueueCollectionOp('dietRecords', async () => {
     const records = await wellnessRepo.readDietRecords();
     const existingIndex = resolveExistingDietIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
+    if (options?.rejectIfDeleted && existingRecord?.deletedAt) {
+      throw new Error('该饮食记录已被删除');
+    }
     const normalizedRecord = normalizeDietRecord(record, nowIso, existingRecord);
     const created = existingIndex < 0;
     const nextRecords = created
@@ -369,10 +380,14 @@ export const createWellnessCommands = (
   const saveDietFavorite = (
     favorite: DietFavorite,
     nowIso = new Date().toISOString(),
+    options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveDietFavoriteResult> => enqueueCollectionOp('dietFavorites', async () => {
     const favorites = await wellnessRepo.readDietFavorites();
     const existingIndex = resolveExistingDietFavoriteIndex(favorites, favorite);
     const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
+    if (options?.rejectIfDeleted && existingFavorite?.deletedAt) {
+      throw new Error('该常吃项已被删除');
+    }
     const normalizedFavorite = normalizeDietFavorite(favorite, nowIso, existingFavorite);
     const created = existingIndex < 0;
     const nextFavorites = sortDietFavorites(

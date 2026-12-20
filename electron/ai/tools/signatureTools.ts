@@ -12,6 +12,7 @@ import type {
   AgentToolValidationResult,
 } from './toolContract';
 import { resolveLogicalTodayDate } from './readTools';
+import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import {
   CORRELATION_DIRECTION_LABELS,
   CORRELATION_STRENGTH_LABELS,
@@ -489,7 +490,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       const clampedToMaxRange = rawEndDate > maxEndDate;
 
       const activeSemester = selectActiveSemester(snapshot.semesters ?? []);
-      const semesterStartMs = activeSemester ? parseUtcDayMs(activeSemester.startDate) : null;
+      const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
 
       const activeCourses = (snapshot.courses ?? []).filter((course) => {
         if (!isNotDeleted(course)) return false;
@@ -521,8 +522,8 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       const dates = enumerateDateRange(startDate, endDate);
       const days = dates.map((date) => {
         const isoWeekday = getIsoWeekday(date);
-        const weekNumber = semesterStartMs !== null
-          ? Math.floor((parseUtcDayMs(date) - semesterStartMs) / MS_PER_WEEK) + 1
+        const weekNumber = activeSemester
+          ? resolveSemesterWeekNumber(activeSemester.startDate, date, startOfWeek)
           : null;
 
         const isWithinSemester = activeSemester === null
@@ -814,9 +815,14 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
         focusByDate.set(log.date, list);
       }
 
+      const activeHabitIds = new Set(
+        (snapshot.habits ?? [])
+          .filter((habit) => isNotDeleted(habit) && !habit.archived)
+          .map((habit) => habit.id),
+      );
       const habitsByDate = new Map<string, HabitRecord[]>();
       for (const rec of snapshot.habitRecords ?? []) {
-        if (!isNotDeleted(rec) || rec.date < startDate || rec.date > endDate) continue;
+        if (!isNotDeleted(rec) || !activeHabitIds.has(rec.habitId) || rec.date < startDate || rec.date > endDate) continue;
         const list = habitsByDate.get(rec.date) ?? [];
         list.push(rec);
         habitsByDate.set(rec.date, list);

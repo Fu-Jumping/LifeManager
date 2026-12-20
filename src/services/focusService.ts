@@ -14,7 +14,7 @@ export const addSupplementaryRecord = async (
 export const replaceFocusRecord = async (
   recordId: string,
   log: Omit<FocusLog, 'id'>,
-): Promise<void> => replaceFocusSession(recordId, log);
+): Promise<{ changed: boolean }> => replaceFocusSession(recordId, log);
 
 export const deleteFocusRecord = async (recordId: string): Promise<void> =>
   deleteFocusSession(recordId);

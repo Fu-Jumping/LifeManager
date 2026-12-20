@@ -407,11 +407,17 @@ export const executeAgentUndoToken = async (
         };
       }
       draft.progressRecords = upsertEntityById(draft.progressRecords, prev);
+      const changedKeys: Array<keyof DBData> = ['progressRecords'];
+      const previousTask = parsed.previousTask as Task | undefined;
+      if (previousTask?.id) {
+        draft.tasks = upsertEntityById(draft.tasks, previousTask);
+        changedKeys.push('tasks');
+      }
       return {
-        changedKeys: ['progressRecords'],
+        changedKeys,
         result: {
           ok: true,
-          changedKeys: ['progressRecords'],
+          changedKeys,
           message: '已恢复被删除的项目进度记录',
         },
       };
@@ -466,7 +472,43 @@ export const executeAgentUndoToken = async (
           const logItem = targetItem as unknown as FocusLog | undefined;
           draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
           changedKeys.push('dailyStats');
-          if (logItem?.taskId) {
+          let restoredAnyExtra = false;
+          if (Array.isArray(parsed.previousTasks) && parsed.previousTasks.length > 0) {
+            let nextTasks = draft.tasks ?? [];
+            for (const prevTask of parsed.previousTasks as Task[]) {
+              if (prevTask?.id) nextTasks = upsertEntityById(nextTasks, prevTask);
+            }
+            draft.tasks = nextTasks;
+            changedKeys.push('tasks');
+            restoredAnyExtra = true;
+          }
+          if (
+            (Array.isArray(parsed.createdProgressIds) && parsed.createdProgressIds.length > 0)
+            || (Array.isArray(parsed.previousProgressRecords) && parsed.previousProgressRecords.length > 0)
+          ) {
+            const removeIds = new Set(Array.isArray(parsed.createdProgressIds) ? parsed.createdProgressIds as string[] : []);
+            let nextProgress = (draft.progressRecords ?? []).filter((r) => !removeIds.has(r.id));
+            for (const prevRec of (Array.isArray(parsed.previousProgressRecords) ? parsed.previousProgressRecords as ProgressRecord[] : [])) {
+              if (prevRec?.id) nextProgress = upsertEntityById(nextProgress, prevRec);
+            }
+            draft.progressRecords = nextProgress;
+            changedKeys.push('progressRecords');
+            restoredAnyExtra = true;
+          }
+          if (
+            (Array.isArray(parsed.createdHabitIds) && parsed.createdHabitIds.length > 0)
+            || (Array.isArray(parsed.previousHabitRecords) && parsed.previousHabitRecords.length > 0)
+          ) {
+            const removeIds = new Set(Array.isArray(parsed.createdHabitIds) ? parsed.createdHabitIds as string[] : []);
+            let nextHabits = (draft.habitRecords ?? []).filter((r) => !removeIds.has(r.id));
+            for (const prevRec of (Array.isArray(parsed.previousHabitRecords) ? parsed.previousHabitRecords as DBData['habitRecords'] : [])) {
+              if (prevRec?.id) nextHabits = upsertEntityById(nextHabits, prevRec);
+            }
+            draft.habitRecords = nextHabits;
+            changedKeys.push('habitRecords');
+            restoredAnyExtra = true;
+          }
+          if (!restoredAnyExtra && logItem?.taskId) {
             draft.tasks = (draft.tasks ?? []).map((task) =>
               task.id === logItem.taskId
                 ? {
@@ -521,6 +563,30 @@ export const executeAgentUndoToken = async (
           }
           draft.tasks = nextTasks;
           focusChangedKeys.push('tasks');
+        }
+        if (
+          (Array.isArray(parsed.createdProgressIds) && parsed.createdProgressIds.length > 0)
+          || (Array.isArray(parsed.previousProgressRecords) && parsed.previousProgressRecords.length > 0)
+        ) {
+          const removeIds = new Set(Array.isArray(parsed.createdProgressIds) ? parsed.createdProgressIds as string[] : []);
+          let nextProgress = (draft.progressRecords ?? []).filter((r) => !removeIds.has(r.id));
+          for (const prevRec of (Array.isArray(parsed.previousProgressRecords) ? parsed.previousProgressRecords as ProgressRecord[] : [])) {
+            if (prevRec?.id) nextProgress = upsertEntityById(nextProgress, prevRec);
+          }
+          draft.progressRecords = nextProgress;
+          focusChangedKeys.push('progressRecords');
+        }
+        if (
+          (Array.isArray(parsed.createdHabitIds) && parsed.createdHabitIds.length > 0)
+          || (Array.isArray(parsed.previousHabitRecords) && parsed.previousHabitRecords.length > 0)
+        ) {
+          const removeIds = new Set(Array.isArray(parsed.createdHabitIds) ? parsed.createdHabitIds as string[] : []);
+          let nextHabits = (draft.habitRecords ?? []).filter((r) => !removeIds.has(r.id));
+          for (const prevRec of (Array.isArray(parsed.previousHabitRecords) ? parsed.previousHabitRecords as DBData['habitRecords'] : [])) {
+            if (prevRec?.id) nextHabits = upsertEntityById(nextHabits, prevRec);
+          }
+          draft.habitRecords = nextHabits;
+          focusChangedKeys.push('habitRecords');
         }
         return {
           changedKeys: focusChangedKeys,

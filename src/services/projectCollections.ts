@@ -8,12 +8,17 @@ import {
   shouldShowProjectInWeeklySummary,
 } from './projectRules';
 
-export function getDailyProjectCollections(tasks: Task[], date: string): Task[] {
-  return tasks.filter((task) => shouldShowProjectInDailySummary(task, date));
+export function getDailyProjectCollections(tasks: Task[], date: string, dayStartHour = 0): Task[] {
+  return tasks.filter((task) => shouldShowProjectInDailySummary(task, date, dayStartHour));
 }
 
-export function getWeeklyProjectCollections(tasks: Task[], weekStart: string, weekEnd: string): Task[] {
-  return tasks.filter((task) => shouldShowProjectInWeeklySummary(task, weekStart, weekEnd));
+export function getWeeklyProjectCollections(
+  tasks: Task[],
+  weekStart: string,
+  weekEnd: string,
+  dayStartHour = 0,
+): Task[] {
+  return tasks.filter((task) => shouldShowProjectInWeeklySummary(task, weekStart, weekEnd, dayStartHour));
 }
 
 export function getProjectTasksForStats(
@@ -21,11 +26,18 @@ export function getProjectTasksForStats(
   filters?: {
     projectStatus?: ProjectStatus | null;
     projectKind?: ProjectKind | null;
+    date?: string;
+    dayStartHour?: number;
   },
 ): Task[] {
   return tasks.filter((task) => {
     if (!shouldShowProjectInStats(task)) return false;
-    if (filters?.projectStatus && getProjectStatus(task) !== filters.projectStatus) return false;
+    if (
+      filters?.projectStatus
+      && getProjectStatus(task, filters.date, filters.dayStartHour ?? 0) !== filters.projectStatus
+    ) {
+      return false;
+    }
     if (filters?.projectKind && getProjectKind(task) !== filters.projectKind) return false;
     return true;
   });

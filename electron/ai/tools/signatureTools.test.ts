@@ -696,6 +696,18 @@ describe('signatureTools', () => {
           duration: 60,
           tag: '阅读',
         })),
+        habits: [
+          {
+            id: 'h1',
+            title: '晨读',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'daily' },
+            color: '#10b981',
+            createdAt: '2026-10-01T00:00:00.000Z',
+          },
+        ],
         habitRecords: ['2026-10-04', '2026-10-05', '2026-10-06'].map((d, idx) => ({
           id: `hr-${idx}`,
           habitId: 'h1',

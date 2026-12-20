@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { computeFocusMutationDraft } from '../../../src/commands/focus';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
+import { sumTaskProgress } from '../../../src/services/progressRecords';
 import {
   addWaterIntakeToRecords,
   restoreWaterIntakeToRecords,
@@ -240,8 +242,100 @@ const isPlausibleCrossMidnightRange = (startTime: string, endTime: string): bool
   return start >= 12 * 60 && span > 0 && span <= 12 * 60;
 };
 
-const clampIntRange = (value: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, Math.round(value)));
+const clampIntRange = (value: number, min: number, max: number): number => {
+  if (!Number.isFinite(value)) {
+    return min;
+  }
+  return Math.min(max, Math.max(min, Math.round(value)));
+};
+
+const applyFocusDraftAndCollectUndo = (
+  draft: DBData,
+  nextFocusLogs: FocusLog[],
+  previousLogs: FocusLog[],
+  writeNowIso: string,
+): {
+  changedKeys: Array<keyof DBData>;
+  mutatedCollections: string[];
+  previousTasks: Task[];
+  previousProgressRecords: ProgressRecord[];
+  createdProgressIds: string[];
+  previousHabitRecords: HabitRecord[];
+  createdHabitIds: string[];
+} => {
+  const prevTasks = draft.tasks ?? [];
+  const prevProgress = draft.progressRecords ?? [];
+  const prevHabits = draft.habitRecords ?? [];
+  const prevProgressById = new Map(prevProgress.map((r) => [r.id, r]));
+  const prevHabitsById = new Map(prevHabits.map((r) => [r.id, r]));
+
+  const result = computeFocusMutationDraft(
+    draft,
+    nextFocusLogs,
+    previousLogs,
+    writeNowIso,
+    () => randomUUID(),
+  );
+
+  draft.focusLogs = result.nextFocusLogs;
+  draft.dailyStats = result.updatedDailyStats;
+
+  const previousTasks: Task[] = [];
+  if (result.updatedTasks) {
+    result.updatedTasks.forEach((nextTask, i) => {
+      const prevTask = prevTasks[i];
+      if (prevTask && nextTask !== prevTask) {
+        previousTasks.push(structuredClone(prevTask));
+      }
+    });
+    draft.tasks = result.updatedTasks;
+  }
+
+  const previousProgressRecords: ProgressRecord[] = [];
+  const createdProgressIds: string[] = [];
+  if (result.updatedProgressRecords) {
+    const nextIds = new Set(result.updatedProgressRecords.map((r) => r.id));
+    for (const prevRec of prevProgress) {
+      if (!nextIds.has(prevRec.id)) {
+        previousProgressRecords.push(structuredClone(prevRec));
+      }
+    }
+    for (const nextRec of result.updatedProgressRecords) {
+      const prevRec = prevProgressById.get(nextRec.id);
+      if (!prevRec) {
+        createdProgressIds.push(nextRec.id);
+      } else if (nextRec !== prevRec) {
+        previousProgressRecords.push(structuredClone(prevRec));
+      }
+    }
+    draft.progressRecords = result.updatedProgressRecords;
+  }
+
+  const previousHabitRecords: HabitRecord[] = [];
+  const createdHabitIds: string[] = [];
+  if (result.updatedHabitRecords) {
+    for (const nextRec of result.updatedHabitRecords) {
+      const prevRec = prevHabitsById.get(nextRec.id);
+      if (!prevRec) {
+        createdHabitIds.push(nextRec.id);
+      } else if (nextRec !== prevRec) {
+        previousHabitRecords.push(structuredClone(prevRec));
+      }
+    }
+    draft.habitRecords = result.updatedHabitRecords;
+  }
+
+  const mutatedCollections = result.changedKeys.filter((k) => k !== 'dailyStats');
+  return {
+    changedKeys: result.changedKeys,
+    mutatedCollections,
+    previousTasks,
+    previousProgressRecords,
+    createdProgressIds,
+    previousHabitRecords,
+    createdHabitIds,
+  };
+};
 
 const addDaysIso = (isoDate: string, days: number): string => {
   const [year, month, day] = isoDate.split('-').map(Number);
@@ -2639,7 +2733,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     prepare: (args, snapshot) => {
       const habitId = args.habitId as string;
-      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt);
+      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt && !h.archived);
       if (!target) {
         return {
           ok: false,
@@ -2839,37 +2933,25 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               deletedAt: null,
             };
 
-            draft.focusLogs = [...(draft.focusLogs ?? []), log];
-            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
-            const changedKeys: Array<keyof DBData> = ['focusLogs', 'dailyStats'];
-            const mutatedCollections: string[] = ['focusLogs'];
-
-            if (log.taskId) {
-              const taskIdx = (draft.tasks ?? []).findIndex(
-                (t) => t.id === log.taskId && !t.deletedAt,
-              );
-              if (taskIdx >= 0) {
-                const task = draft.tasks[taskIdx];
-                draft.tasks = draft.tasks.map((item, i) =>
-                  i === taskIdx
-                    ? { ...item, timeSpent: (task.timeSpent || 0) + duration, updatedAt: writeNowIso }
-                    : item,
-                );
-                changedKeys.push('tasks');
-                mutatedCollections.push('tasks');
-              }
-            }
+            const previousLogs = draft.focusLogs ?? [];
+            const nextLogs = [...previousLogs, log];
+            const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, previousLogs, writeNowIso);
 
             return {
-              changedKeys,
+              changedKeys: applied.changedKeys,
               data: { focusLog: log },
               summary: `已补记 ${date} ${startTime}-${endTime} 的专注（${duration} 分钟）`,
               undoToken: JSON.stringify({
                 kind: 'create-rollback',
                 domain: 'focusLogs',
                 entityId: log.id,
+                ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
+                ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
+                ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
+                ...(applied.previousHabitRecords.length > 0 ? { previousHabitRecords: applied.previousHabitRecords } : {}),
+                ...(applied.createdHabitIds.length > 0 ? { createdHabitIds: applied.createdHabitIds } : {}),
               }),
-              mutatedCollections,
+              mutatedCollections: applied.mutatedCollections,
             };
           },
         },
@@ -2945,8 +3027,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录`,
           mutate: (draft, nowIso) => {
             const idsToDelete = new Set(related.map((l) => l.id));
+            const previousLogs = draft.focusLogs ?? [];
             const deletedLogs: FocusLog[] = [];
-            draft.focusLogs = (draft.focusLogs ?? []).map((log) => {
+            const nextLogs = previousLogs.map((log) => {
               if (!idsToDelete.has(log.id) || log.deletedAt) {
                 return log;
               }
@@ -2958,18 +3041,23 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               deletedLogs.push(nextLog);
               return nextLog;
             });
-            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
+            const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, previousLogs, nowIso);
 
             return {
-              changedKeys: ['focusLogs', 'dailyStats'],
+              changedKeys: applied.changedKeys,
               data: { deletedLogs, deletedIds: [...idsToDelete] },
               summary: `已删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录`,
               undoToken: JSON.stringify({
                 kind: 'restore-soft-delete',
                 domain: 'focusLogs',
                 previousLogs: related,
+                ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
+                ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
+                ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
+                ...(applied.previousHabitRecords.length > 0 ? { previousHabitRecords: applied.previousHabitRecords } : {}),
+                ...(applied.createdHabitIds.length > 0 ? { createdHabitIds: applied.createdHabitIds } : {}),
               }),
-              mutatedCollections: ['focusLogs'],
+              mutatedCollections: applied.mutatedCollections,
             };
           },
         },
@@ -4503,7 +4591,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             };
 
             if (isProjectTask(nextTask)) {
-              nextTask = { ...syncProjectTask(nextTask, date).task, updatedAt: writeNowIso };
+              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+              nextTask = { ...syncProjectTask(nextTask, date, dayStartHour).task, updatedAt: writeNowIso };
             } else {
               const totalBase = isTime && !isDayProgress
                 ? toMinutes(config.total || 100, config.unit)
@@ -4846,16 +4935,55 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               deletedAt: writeNowIso,
             };
             draft.progressRecords = list.map((r, i) => (i === idx ? deleted : r));
+
+            const changedKeys: Array<keyof DBData> = ['progressRecords'];
+            const mutatedCollections: string[] = ['progressRecords'];
+            let previousTask: Task | undefined;
+            const owner = (draft.tasks ?? []).find((item) => item.id === deleted.taskId && !item.deletedAt && isProjectTask(item));
+            if (owner && owner.progressConfig) {
+              previousTask = structuredClone(owner);
+              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+              const effectiveDate = formatLogicalDate(writeNowIso, dayStartHour);
+              let nextOwner: Task = owner;
+              if (owner.progressConfig.type === 'time' && owner.progressConfig.unit !== '天') {
+                const focusMinutes = (draft.focusLogs ?? [])
+                  .filter((log) => !log.deletedAt && log.taskId === owner.id)
+                  .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
+                const manualMinutes = sumTaskProgress(owner.id, draft.progressRecords, 'minute');
+                nextOwner = {
+                  ...owner,
+                  timeSpent: Math.max(0, focusMinutes + manualMinutes),
+                  updatedAt: writeNowIso,
+                };
+              } else {
+                const unitType = owner.progressConfig.unit === '天' ? 'day' : 'count';
+                const recomputedCount = Math.max(0, sumTaskProgress(owner.id, draft.progressRecords, unitType));
+                nextOwner = {
+                  ...owner,
+                  progressConfig: {
+                    ...owner.progressConfig,
+                    currentCount: recomputedCount,
+                  },
+                  updatedAt: writeNowIso,
+                };
+              }
+              const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
+              draft.tasks = draft.tasks.map((item) => (item.id === owner.id ? synced : item));
+              changedKeys.push('tasks');
+              mutatedCollections.push('tasks');
+            }
+
             return {
-              changedKeys: ['progressRecords'],
+              changedKeys,
               data: { record: deleted },
               summary: `已删除项目进度记录（${target.date}）`,
               undoToken: JSON.stringify({
                 kind: 'restore-soft-delete',
                 domain: 'progressRecords',
                 previousRecord: prev,
+                ...(previousTask ? { previousTask } : {}),
               }),
-              mutatedCollections: ['progressRecords'],
+              mutatedCollections,
             };
           },
         },
@@ -5019,46 +5147,24 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               deletedAt: null,
             };
 
-            draft.focusLogs = list.map((l, i) => (i === idx ? nextLog : l));
-            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
-            const changedKeys: Array<keyof DBData> = ['focusLogs', 'dailyStats'];
-
-            const affectedTaskIds = new Set<string>();
-            if (prev.taskId) affectedTaskIds.add(prev.taskId);
-            if (nextLog.taskId) affectedTaskIds.add(nextLog.taskId);
-            if (affectedTaskIds.size > 0) {
-              for (const task of draft.tasks ?? []) {
-                if (affectedTaskIds.has(task.id)) {
-                  prevTasksSnapshot.push(structuredClone(task));
-                }
-              }
-              const durationByTask = new Map<string, number>();
-              for (const log of draft.focusLogs) {
-                if (log.deletedAt || !log.taskId) continue;
-                durationByTask.set(log.taskId, (durationByTask.get(log.taskId) ?? 0) + (log.duration || 0));
-              }
-              draft.tasks = (draft.tasks ?? []).map((task) => {
-                if (!affectedTaskIds.has(task.id)) return task;
-                return {
-                  ...task,
-                  timeSpent: durationByTask.get(task.id) ?? 0,
-                  updatedAt: writeNowIso,
-                };
-              });
-              changedKeys.push('tasks');
-            }
+            const nextLogs = list.map((l, i) => (i === idx ? nextLog : l));
+            const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, list, writeNowIso);
 
             return {
-              changedKeys,
+              changedKeys: applied.changedKeys,
               data: { log: nextLog },
               summary: `已更新专注记录（${nextLog.date} ${nextLog.startTime}-${nextLog.endTime}）`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'focusLogs',
                 previousRecord: prev,
-                previousTasks: prevTasksSnapshot,
+                ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
+                ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
+                ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
+                ...(applied.previousHabitRecords.length > 0 ? { previousHabitRecords: applied.previousHabitRecords } : {}),
+                ...(applied.createdHabitIds.length > 0 ? { createdHabitIds: applied.createdHabitIds } : {}),
               }),
-              mutatedCollections: ['focusLogs'],
+              mutatedCollections: applied.mutatedCollections,
             };
           },
         },
@@ -5102,26 +5208,32 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `恢复 ${target.date} ${target.startTime}-${target.endTime} 专注记录`,
           mutate: (draft, writeNowIso) => {
             const ids = new Set(related.map((l) => l.id));
+            const previousLogs = draft.focusLogs ?? [];
             const prevLogs: FocusLog[] = [];
             const restoredLogs: FocusLog[] = [];
-            draft.focusLogs = (draft.focusLogs ?? []).map((log) => {
+            const nextLogs = previousLogs.map((log) => {
               if (!ids.has(log.id)) return log;
               prevLogs.push(structuredClone(log));
               const next: FocusLog = { ...log, deletedAt: null, updatedAt: writeNowIso };
               restoredLogs.push(next);
               return next;
             });
-            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
+            const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, previousLogs, writeNowIso);
             return {
-              changedKeys: ['focusLogs', 'dailyStats'],
+              changedKeys: applied.changedKeys,
               data: { restoredLogs },
               summary: `已恢复 ${restoredLogs.length} 条专注记录`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'focusLogs',
                 previousLogs: prevLogs,
+                ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
+                ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
+                ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
+                ...(applied.previousHabitRecords.length > 0 ? { previousHabitRecords: applied.previousHabitRecords } : {}),
+                ...(applied.createdHabitIds.length > 0 ? { createdHabitIds: applied.createdHabitIds } : {}),
               }),
-              mutatedCollections: ['focusLogs'],
+              mutatedCollections: applied.mutatedCollections,
             };
           },
         },
@@ -5228,7 +5340,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     prepare: (args, snapshot) => {
       const habitId = args.habitId as string;
-      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt);
+      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt && !h.archived);
       if (!target) {
         return {
           ok: false,
@@ -5695,9 +5807,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         if (bedTime === wakeTime) {
           return { ok: false, error: '每条睡眠记录的 bedTime 与 wakeTime 不能相同' };
         }
-        const quality = item.quality !== undefined
-          ? (clampIntRange(Number(item.quality), 1, 5) as SleepQuality)
-          : (3 as SleepQuality);
+        let quality: SleepQuality = 3;
+        if (item.quality !== undefined && item.quality !== null) {
+          const parsedQuality = Number(item.quality);
+          if (!Number.isFinite(parsedQuality)) {
+            return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字' };
+          }
+          quality = clampIntRange(parsedQuality, 1, 5) as SleepQuality;
+        }
         const tags = Array.isArray(item.tags)
           ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
           : [];
@@ -6448,8 +6565,65 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         safePatch.schedule = safeSchedule;
       }
-      if (isPlainRecord(rawPatch.focus)) safePatch.focus = rawPatch.focus;
-      if (isPlainRecord(rawPatch.notifications)) safePatch.notifications = rawPatch.notifications;
+      if (isPlainRecord(rawPatch.focus)) {
+        const safeFocus: Record<string, unknown> = { ...rawPatch.focus };
+        if (safeFocus.defaultDuration !== undefined) {
+          if (typeof safeFocus.defaultDuration !== 'number' || !Number.isFinite(safeFocus.defaultDuration)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome('invalid_args', 'focus.defaultDuration 必须为有效数字。', true),
+            };
+          }
+          safeFocus.defaultDuration = clampIntRange(safeFocus.defaultDuration, 1, 360);
+        }
+        if (isPlainRecord(safeFocus.sounds)) {
+          const safeSounds: Record<string, unknown> = { ...safeFocus.sounds };
+          if (safeSounds.volume !== undefined) {
+            if (typeof safeSounds.volume !== 'number' || !Number.isFinite(safeSounds.volume)) {
+              return {
+                ok: false,
+                outcome: blockedOutcome('invalid_args', 'focus.sounds.volume 必须为有效数字。', true),
+              };
+            }
+            safeSounds.volume = clampIntRange(safeSounds.volume, 0, 100);
+          }
+          safeFocus.sounds = safeSounds;
+        }
+        if (isPlainRecord(safeFocus.pomodoro)) {
+          const safePomodoro: Record<string, unknown> = { ...safeFocus.pomodoro };
+          for (const key of ['workDuration', 'shortBreakDuration', 'longBreakDuration', 'roundsBeforeLongBreak'] as const) {
+            const val = safePomodoro[key];
+            if (val !== undefined) {
+              if (typeof val !== 'number' || !Number.isFinite(val)) {
+                return {
+                  ok: false,
+                  outcome: blockedOutcome('invalid_args', `focus.pomodoro.${key} 必须为有效数字。`, true),
+                };
+              }
+              safePomodoro[key] = clampIntRange(val, 1, key === 'roundsBeforeLongBreak' ? 24 : 360);
+            }
+          }
+          safeFocus.pomodoro = safePomodoro;
+        }
+        safePatch.focus = safeFocus;
+      }
+      if (isPlainRecord(rawPatch.notifications)) {
+        const safeNotifications: Record<string, unknown> = { ...rawPatch.notifications };
+        if (isPlainRecord(safeNotifications.focusReminder)) {
+          const safeReminder: Record<string, unknown> = { ...safeNotifications.focusReminder };
+          if (safeReminder.interval !== undefined) {
+            if (typeof safeReminder.interval !== 'number' || !Number.isFinite(safeReminder.interval)) {
+              return {
+                ok: false,
+                outcome: blockedOutcome('invalid_args', 'notifications.focusReminder.interval 必须为有效数字。', true),
+              };
+            }
+            safeReminder.interval = clampIntRange(safeReminder.interval, 1, 480);
+          }
+          safeNotifications.focusReminder = safeReminder;
+        }
+        safePatch.notifications = safeNotifications;
+      }
       if (isPlainRecord(rawPatch.interface)) safePatch.interface = rawPatch.interface;
       if (isPlainRecord(rawPatch.diet) && rawPatch.diet.dailyWaterGoal !== undefined) {
         if (typeof rawPatch.diet.dailyWaterGoal !== 'number' || !Number.isFinite(rawPatch.diet.dailyWaterGoal)) {

@@ -2,7 +2,14 @@ import dayjs from 'dayjs';
 import type { DBData, Task, TaskOccurrenceRecord, TaskStatus } from '../types';
 import { isValidCalendarDate } from '../utils/logicalDate';
 
-type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'>;
+type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'> & {
+  settings?: DBData['settings'];
+};
+
+const resolveSnapshotStartOfWeek = (
+  snapshot: SnapshotLike,
+  explicit?: 0 | 1,
+): 0 | 1 => ((explicit ?? snapshot.settings?.schedule?.startOfWeek) === 0 ? 0 : 1);
 
 type ResolveTasksForDateRangeOptions = {
   startDate: string;
@@ -203,13 +210,14 @@ export const resolveTasksForDateRange = (
   const start = dayjs(options.startDate);
   const end = dayjs(options.endDate);
 
+  const resolvedStartOfWeek = resolveSnapshotStartOfWeek(snapshot, options.startOfWeek);
   snapshot.tasks
     .filter((task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt)
     .forEach((task) => {
       let cursor = start.clone();
       while (cursor.isBefore(end, 'day') || cursor.isSame(end, 'day')) {
         const occurrenceDate = cursor.format('YYYY-MM-DD');
-        if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: options.startOfWeek })) {
+        if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
           const occurrence = occurrencesById.get(
             buildTaskOccurrenceRecordId(task.id, occurrenceDate),
           );
@@ -248,7 +256,7 @@ export const resolveTasksForDateRange = (
       return;
     }
 
-    if (!matchesRecurringTaskOnDate(task, occurrence.occurrenceDate, { startOfWeek: options.startOfWeek })) {
+    if (!matchesRecurringTaskOnDate(task, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
       return;
     }
 
@@ -303,7 +311,12 @@ export const resolveRecurringOccurrenceTask = (
     return undefined;
   }
 
-  if (!occurrence && !matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: options?.startOfWeek })) {
+  if (
+    !occurrence
+    && !matchesRecurringTaskOnDate(task, occurrenceDate, {
+      startOfWeek: resolveSnapshotStartOfWeek(snapshot, options?.startOfWeek),
+    })
+  ) {
     return undefined;
   }
 

@@ -32,6 +32,7 @@ export interface WeeklyReviewCommands {
   saveWeeklyReview: (
     input: SaveWeeklyReviewInput,
     nowIso?: string,
+    options?: { rejectIfDeleted?: boolean },
   ) => Promise<SaveWeeklyReviewResult>;
   softDeleteWeeklyReview: (
     reviewId: string,
@@ -77,13 +78,16 @@ export const createWeeklyReviewCommands = (
   const createId = deps.createId ?? uuidv4;
 
   return {
-    saveWeeklyReview: (input, nowIso = new Date().toISOString()) =>
+    saveWeeklyReview: (input, nowIso = new Date().toISOString(), options) =>
       enqueueCollectionOp('weeklyReviews', async () => {
         if (!deps.weeklyReviewRepository) {
           invalidateRawDbSnapshot();
         }
         const reviews = await repository.readAll();
       const targetReview = resolveTargetReview(reviews, input);
+      if (options?.rejectIfDeleted && targetReview?.deletedAt) {
+        throw new Error('该周回顾已被删除');
+      }
       const nextReview: WeeklyReview = {
         id: targetReview?.id ?? input.id ?? createId(),
         startDate: input.startDate,

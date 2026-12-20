@@ -6,8 +6,9 @@ export function applyFocusLogToDayProgress(opts: {
   task: Task;
   records: ProgressRecord[];
   date: string; // YYYY-MM-DD
+  dayStartHour?: number;
 }): { updatedTask: Task; addedRecords: ProgressRecord[] } {
-  const { task, records, date } = opts;
+  const { task, records, date, dayStartHour = 0 } = opts;
   const cfg = task.progressConfig;
   if (task.dateMode !== 'progress' || !cfg || cfg.type !== 'time' || cfg.unit !== '天') {
     return { updatedTask: task, addedRecords: [] };
@@ -32,7 +33,7 @@ export function applyFocusLogToDayProgress(opts: {
       status: didStatusChange ? nextStatus : task.status,
       progressConfig: didClamp ? { ...cfg, currentCount: current } : cfg,
       updatedAt: now,
-    }, date).task;
+    }, date, dayStartHour).task;
   })();
 
   if (alreadyCounted) return { updatedTask: clampedTask, addedRecords: [] };
@@ -64,6 +65,7 @@ export function applyFocusLogToDayProgress(opts: {
         updatedAt: now,
       },
       date,
+      dayStartHour,
     ).task,
     addedRecords: [record],
   };

@@ -30,7 +30,7 @@ export interface FocusSessionWriteOptions {
 
 export interface FocusCommands {
   addFocusSession: (log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<void>;
-  replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<void>;
+  replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<{ changed: boolean }>;
   deleteFocusSession: (recordId: string) => Promise<void>;
   restoreFocusSessions: (logs: FocusLog[]) => Promise<void>;
 }
@@ -96,7 +96,7 @@ const buildFocusDayRecords = (
     }
 
     const task = taskMap.get(log.taskId);
-    if (!task || !isFocusDayProgressTask(task)) {
+    if (!task || task.deletedAt || !isFocusDayProgressTask(task)) {
       return;
     }
 
@@ -269,7 +269,7 @@ export const computeFocusMutationDraft = (
   ]);
 
   const updatedTasks = snapshot.tasks.map((task) => {
-    if (!affectedTaskIds.has(task.id)) {
+    if (!affectedTaskIds.has(task.id) || task.deletedAt) {
       return task;
     }
 
@@ -304,7 +304,7 @@ export const computeFocusMutationDraft = (
     }
 
     if (candidate.dateMode === 'progress' && candidate.progressConfig) {
-      const syncResult = syncProjectTask(candidate, currentDate);
+      const syncResult = syncProjectTask(candidate, currentDate, dayStartHour);
       if (syncResult.changed) {
         candidate = syncResult.task;
         changed = true;
@@ -320,6 +320,7 @@ export const computeFocusMutationDraft = (
   affectedHabitKeys.forEach((key) => {
     const [habitId, date] = key.split('::');
     const habit = snapshot.habits.find((item) => item.id === habitId);
+    const isHabitActive = Boolean(habit && !habit.deletedAt && !habit.archived);
     const currentRecord = findActiveHabitRecord(updatedHabitRecords, habitId, date);
     const deletedRecord = [...updatedHabitRecords]
       .reverse()
@@ -339,6 +340,10 @@ export const computeFocusMutationDraft = (
             : record,
         );
       }
+      return;
+    }
+
+    if (!isHabitActive && !currentRecord) {
       return;
     }
 
@@ -467,7 +472,7 @@ export const createFocusCommands = (
       const snapshot = await appRepo.readSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       if (!existingRecord) {
-        return;
+        return { changed: false };
       }
       const nowIso = now();
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
@@ -495,6 +500,7 @@ export const createFocusCommands = (
         existingRecord.sessionId,
       );
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
+      return { changed: true };
     }),
     deleteFocusSession: (recordId) => enqueueCollectionOps(FOCUS_LOCK_KEYS, async () => {
       if (!deps.appRepo) {

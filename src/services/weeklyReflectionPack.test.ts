@@ -132,6 +132,18 @@ describe('weekly reflection pack', () => {
           tag: '学习',
         },
       ],
+      habits: [
+        {
+          id: 'habit-a',
+          title: '阅读',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'daily' },
+          color: '#10b981',
+          createdAt: '2026-03-01T00:00:00.000Z',
+        },
+      ],
       habitRecords: [
         {
           id: 'habit-1',

@@ -35,6 +35,50 @@ export type FocusLogAbsoluteInterval = {
   endMs: number;
 };
 
+const pad2 = (value: number): string => String(value).padStart(2, '0');
+
+const isLogicalDayEndBoundary = (
+  timeStr: string | null | undefined,
+  dayStartHour: number,
+  dateKind: 'physical' | 'logical',
+): boolean => {
+  if (dateKind !== 'logical' || dayStartHour <= 0 || !timeStr) {
+    return false;
+  }
+  const parsed = parseHourMinute(timeStr, { allow24: true });
+  return Boolean(parsed && parsed.hour === dayStartHour && parsed.minute === 0);
+};
+
+const toLogicalMinutes = (timeStr: string, dayStartHour: number, isEnd = false): number | null => {
+  const parsed = parseHourMinute(timeStr, { allow24: true });
+  if (!parsed) return null;
+  if (isEnd && dayStartHour > 0 && parsed.hour === dayStartHour && parsed.minute === 0) {
+    return 1440;
+  }
+  const raw = parsed.hour * 60 + parsed.minute;
+  const offset = dayStartHour * 60;
+  return (raw - offset + 1440) % 1440;
+};
+
+/**
+ * 按逻辑日边界判断一条专注记录是否跨午夜（endTime 等于 dayStartHour:00 视为当日收尾，不跨日）。
+ */
+export function isFocusLogCrossMidnight(
+  startTime?: string | null,
+  endTime?: string | null,
+  dayStartHour = 0,
+): boolean {
+  if (!startTime || !endTime) return false;
+  const normalizedHour = normalizeDayStartHour(dayStartHour);
+  if (normalizedHour <= 0) {
+    return endTime < startTime;
+  }
+  const startMin = toLogicalMinutes(startTime, normalizedHour, false);
+  const endMin = toLogicalMinutes(endTime, normalizedHour, true);
+  if (startMin === null || endMin === null) return false;
+  return endMin < startMin;
+}
+
 export function resolveFocusLogAbsoluteInterval(
   log: Pick<FocusLog, 'date' | 'startTime' | 'endTime'>,
   opts?: FocusLogDateOptions,
@@ -120,6 +164,12 @@ export function buildFocusLogDraftFromForm(
 
     startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
     endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind);
+    if (
+      startTime !== endTime
+      && isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)
+    ) {
+      endAt = endAt.add(1, 'day');
+    }
     if (endAt.isSame(startAt)) {
       throw new Error('开始时间与结束时间不能相同');
     }
@@ -158,6 +208,9 @@ export function buildFocusLogDraftFromForm(
       throw new Error('专注时长须在 1 到 1439 分钟之间');
     }
     endAt = resolveLogicalDateTime(date, endTime!, dayStartHour, dateKind);
+    if (isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)) {
+      endAt = endAt.add(1, 'day');
+    }
     startAt = endAt.subtract(duration, 'minute');
     if (endAt.isSame(startAt)) {
       throw new Error('开始时间与结束时间不能相同');

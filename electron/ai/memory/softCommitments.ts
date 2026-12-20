@@ -352,7 +352,7 @@ const inspectDbDataForCommitment = (
   const habits: readonly Habit[] = Array.isArray(dbData.habits) ? dbData.habits : [];
   const habitById = new Map<string, Habit>();
   for (const habit of habits) {
-    if (habit && !habit.deletedAt) {
+    if (habit && !habit.deletedAt && !habit.archived) {
       habitById.set(habit.id, habit);
     }
   }
@@ -368,14 +368,13 @@ const inspectDbDataForCommitment = (
       continue;
     }
     const habit = habitById.get(record.habitId);
-    const matchesHabit = habit
-      ? hasTokenOverlap(commitmentTokens, `${habit.title} ${record.note ?? ''}`)
-      : (hasTokenOverlap(commitmentTokens, record.note) || HABIT_DOMAIN_PATTERN.test(combinedText));
+    if (!habit) {
+      continue;
+    }
+    const matchesHabit = hasTokenOverlap(commitmentTokens, `${habit.title} ${record.note ?? ''}`);
     if (matchesHabit) {
       return {
-        recentlyMetHint: habit
-          ? `最近已有「${habit.title}」打卡记录，稳稳维持现在这份轻盈的节奏就好。`
-          : '最近已有打卡完成记录，继续按舒适的步调慢慢保持就好。',
+        recentlyMetHint: `最近已有「${habit.title}」打卡记录，稳稳维持现在这份轻盈的节奏就好。`,
         dueSoonFromTask,
       };
     }

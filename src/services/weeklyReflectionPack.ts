@@ -283,8 +283,14 @@ export const buildWeeklyReflectionPack = (
   const focusTotalMinutes = weekFocusLogs.reduce((total, log) => total + log.duration, 0);
   const focusDays = new Set(weekFocusLogs.map((log) => log.date)).size;
 
+  const activeHabitIds = new Set(
+    (snapshot.habits ?? [])
+      .filter((habit) => !habit.deletedAt && !habit.archived)
+      .map((habit) => habit.id),
+  );
   const weekHabitRecords = (snapshot.habitRecords ?? []).filter(
     (record) => !record.deletedAt
+      && activeHabitIds.has(record.habitId)
       && record.completed
       && record.date >= weekStart
       && record.date <= weekEnd,

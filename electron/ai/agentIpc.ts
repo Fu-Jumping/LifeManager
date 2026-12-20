@@ -110,6 +110,7 @@ export interface CreateAIAgentServiceDeps {
   focusFloatingManager?: FocusFloatingWindowManager | null;
   getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
   onJournalMutated?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
+  onNotesMutated?: () => void;
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   generateReflectionLetter?: (input: {
     weekStart?: string;
@@ -218,6 +219,7 @@ export const createAIAgentService = (
       getNotesRoot: resolveNotesRoot,
       ftsRepo,
       now,
+      onNotesMutated: deps.onNotesMutated,
     });
 
     const focusControlTools = createFocusControlTools({

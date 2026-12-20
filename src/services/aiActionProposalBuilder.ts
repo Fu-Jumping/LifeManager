@@ -2403,7 +2403,7 @@ const buildWellnessActionProposals = (
   if (waterDeleteIntent) {
     const date = resolveWellnessTargetDate(waterDeleteIntent.dateWord, input.activeDate);
     const dayRecord = date
-      ? (input.waterRecords ?? []).find((item) => item.date === date)
+      ? (input.waterRecords ?? []).find((item) => !item.deletedAt && item.date === date)
       : undefined;
     const activeIntakes = (dayRecord?.intakes ?? []).filter((intake) => !intake.deletedAt);
     if (date && activeIntakes.length === 1) {
