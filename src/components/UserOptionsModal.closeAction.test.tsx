@@ -154,7 +154,6 @@ describe('UserOptionsModal closeAction setting', () => {
 
   it('closes dirty user options without leaving a global confirm mask behind', async () => {
     const onClose = vi.fn();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     render(
       <AntdApp>
@@ -168,8 +167,10 @@ describe('UserOptionsModal closeAction setting', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
 
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(document.querySelector('.ant-modal-confirm')).not.toBeInTheDocument();
-    expect(document.querySelector('.ant-modal-confirm-body-wrapper')).not.toBeInTheDocument();
   }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
 });

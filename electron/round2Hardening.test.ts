@@ -3,6 +3,9 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
+  app: {
+    getAppPath: () => process.cwd(),
+  },
   Menu: {
     buildFromTemplate: vi.fn((template: unknown) => template),
   },
