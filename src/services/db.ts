@@ -23,7 +23,7 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
 } from './externalAgentLeaseState';
-import { enqueueCollectionOp } from '../utils/commandQueue';
+import { enqueueCollectionOp, isCollectionLockActive } from '../utils/commandQueue';
 import { showGlobalToast } from './globalToast';
 
 export {
@@ -272,6 +272,19 @@ export const getDB = async (): Promise<DBData> => {
     data,
     data.settings?.diet?.dailyWaterGoal ?? 2000,
   );
+  const persistMigrationUpdate = async <K extends keyof DBData>(key: K, value: DBData[K]) => {
+    if (isCollectionLockActive(String(key))) {
+      // Caller already holds this collection lock: skip migration side-effect write
+      // to avoid re-entrant self-deadlock or racing with the active write.
+      return;
+    }
+    await enqueueCollectionOp(String(key), async () => {
+      await window.electronAPI.dbUpdate(key, value);
+      invalidateRawDbSnapshot();
+      dispatchDBUpdated(key, value);
+    });
+  };
+
   for (const key of EXPANDED_SYNC_COLLECTION_KEYS) {
     if (isDeepEqual(data[key], expandedCollections[key])) {
       continue;
@@ -290,11 +303,7 @@ export const getDB = async (): Promise<DBData> => {
     }
 
     if (canPersistUpdates) {
-      await enqueueCollectionOp(key, async () => {
-        await window.electronAPI.dbUpdate(key, expandedCollections[key]);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated(key, expandedCollections[key]);
-      });
+      await persistMigrationUpdate(key, expandedCollections[key]);
     }
   }
 
@@ -305,11 +314,7 @@ export const getDB = async (): Promise<DBData> => {
   if (migratedProjects.changed) {
     data = { ...data, tasks: migratedProjects.tasks };
     if (canPersistUpdates) {
-      await enqueueCollectionOp('tasks', async () => {
-        await window.electronAPI.dbUpdate('tasks', data.tasks);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('tasks', data.tasks);
-      });
+      await persistMigrationUpdate('tasks', data.tasks);
     }
   }
 
@@ -317,11 +322,7 @@ export const getDB = async (): Promise<DBData> => {
   if (syncedProjects.changed) {
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
-      await enqueueCollectionOp('tasks', async () => {
-        await window.electronAPI.dbUpdate('tasks', data.tasks);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('tasks', data.tasks);
-      });
+      await persistMigrationUpdate('tasks', data.tasks);
     }
   }
 
@@ -329,11 +330,7 @@ export const getDB = async (): Promise<DBData> => {
   if (migrated !== data) {
     data = migrated;
     if (canPersistUpdates) {
-      await enqueueCollectionOp('progressRecords', async () => {
-        await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('progressRecords', data.progressRecords);
-      });
+      await persistMigrationUpdate('progressRecords', data.progressRecords);
     }
   }
 
@@ -345,16 +342,8 @@ export const getDB = async (): Promise<DBData> => {
       taskOccurrences: migratedRecurringTasks.taskOccurrences,
     };
     if (canPersistUpdates) {
-      await enqueueCollectionOp('tasks', async () => {
-        await window.electronAPI.dbUpdate('tasks', data.tasks);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('tasks', data.tasks);
-      });
-      await enqueueCollectionOp('taskOccurrences', async () => {
-        await window.electronAPI.dbUpdate('taskOccurrences', data.taskOccurrences);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('taskOccurrences', data.taskOccurrences);
-      });
+      await persistMigrationUpdate('tasks', data.tasks);
+      await persistMigrationUpdate('taskOccurrences', data.taskOccurrences);
     }
   }
 
@@ -364,11 +353,7 @@ export const getDB = async (): Promise<DBData> => {
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
       data.settings.general.exportPath = normalizedExportPath;
       if (canPersistUpdates) {
-        await enqueueCollectionOp('settings', async () => {
-          await window.electronAPI.dbUpdate('settings', data.settings);
-          invalidateRawDbSnapshot();
-          dispatchDBUpdated('settings', data.settings);
-        });
+        await persistMigrationUpdate('settings', data.settings);
       }
     }
   }

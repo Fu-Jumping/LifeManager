@@ -102,6 +102,7 @@ describe('NotesPage UI', () => {
       selectMedia: vi.fn(async () => ({
         canceled: false,
         filePaths: ['D:\\vault\\next-root'],
+        baseDir: 'D:\\vault\\next-root',
       })),
     };
     localStorage.clear();

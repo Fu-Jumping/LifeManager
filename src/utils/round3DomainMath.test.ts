@@ -185,7 +185,8 @@ describe('round3 Slice D: domain math, recurring tasks & boundary dates', () => 
       updatedAt: '2026-05-01T00:00:00Z',
     };
     expect(getTaskDateRangeViews({ tasks: [singleTask], taskOccurrences: [] }, { startDate: '2026-05-06', endDate: '2026-05-04' })).toEqual([]);
-    expect(getTaskDateRangeViews({ tasks: [singleTask], taskOccurrences: [] }, { startDate: '2026-05-05', endDate: '2026-05-05' }).map((t) => t.id)).toEqual(['s1']);
+    // CAL-22: startDate takes precedence over stale planDate in range summary views
+    expect(getTaskDateRangeViews({ tasks: [singleTask], taskOccurrences: [] }, { startDate: '2026-05-02', endDate: '2026-05-02' }).map((t) => t.id)).toEqual(['s1']);
   });
 
   it('Q-09: focusLogForm parses numeric times and rejects 00:00->24:00 identical clock wrap', () => {

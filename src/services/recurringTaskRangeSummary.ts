@@ -41,7 +41,7 @@ const isTaskInRange = (
     return end >= options.startDate && start <= options.endDate;
   }
 
-  const taskDate = task.planDate || task.startDate;
+  const taskDate = task.startDate || task.planDate;
   if (!taskDate) {
     return false;
   }

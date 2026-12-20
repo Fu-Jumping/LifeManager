@@ -1,11 +1,28 @@
 const collectionQueues = new Map<string, Promise<unknown>>();
+const activeCollectionLocks = new Map<string, number>();
+
+export function isCollectionLockActive(collectionKey: string): boolean {
+  return (activeCollectionLocks.get(collectionKey) ?? 0) > 0;
+}
 
 export function enqueueCollectionOp<T>(
   collectionKey: string,
   task: () => Promise<T>,
 ): Promise<T> {
   const previous = collectionQueues.get(collectionKey) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => task());
+  const next = previous.catch(() => undefined).then(async () => {
+    activeCollectionLocks.set(collectionKey, (activeCollectionLocks.get(collectionKey) ?? 0) + 1);
+    try {
+      return await task();
+    } finally {
+      const remaining = (activeCollectionLocks.get(collectionKey) ?? 1) - 1;
+      if (remaining <= 0) {
+        activeCollectionLocks.delete(collectionKey);
+      } else {
+        activeCollectionLocks.set(collectionKey, remaining);
+      }
+    }
+  });
   const tail = next.then(
     () => undefined,
     () => undefined,
