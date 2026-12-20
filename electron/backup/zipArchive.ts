@@ -355,9 +355,13 @@ export const readZipBuffer = (
       data = Buffer.from(compressedSlice);
     } else if (method === METHOD_DEFLATE) {
       const remainingAllowed = maxTotalBytes - totalUncompressedBytes;
+      const entryMaxOutput =
+        uncompressedSize === 0
+          ? 1
+          : Math.min(remainingAllowed, Math.max(1, uncompressedSize + 1));
       try {
         data = zlib.inflateRawSync(compressedSlice, {
-          maxOutputLength: remainingAllowed,
+          maxOutputLength: entryMaxOutput,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

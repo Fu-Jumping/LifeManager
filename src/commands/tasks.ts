@@ -6,7 +6,14 @@ import {
   resolveRecurringOccurrenceTask,
 } from '../services/recurringTasks';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
-import { enqueueCollectionOp } from '../utils/commandQueue';
+import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
+import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
+import { buildFocusDayRecords } from './focus';
+import { sumTaskProgress } from '../services/progressRecords';
+import { syncProjectTask } from '../services/projectRules';
+import { clampDaysCount } from '../utils/dayCountProgress';
+import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { isActiveFocusLog } from '../utils/syncFilters';
 
 export interface SetTaskCompletedResult {
   changed: boolean;
@@ -120,52 +127,33 @@ export const createTaskCommands = (
     }
   };
 
-  const cleanupOrphanedTaskDependents = async (remainingTaskIds: Set<string>): Promise<void> => {
+  const cleanupOrphanedTaskDependentsDirect = async (remainingTaskIds: Set<string>): Promise<void> => {
     if (typeof appRepo.writeCollection !== 'function') {
       return;
     }
 
-    await enqueueCollectionOp('progressRecords', async () => {
-      if (!deps.appRepo) invalidateRawDbSnapshot();
-      const progressRecords = await readAppCollection('progressRecords');
-      const nextProgressRecords = progressRecords.filter((record) =>
-        remainingTaskIds.has(record.taskId),
-      );
-      if (nextProgressRecords.length !== progressRecords.length) {
-        await appRepo.writeCollection('progressRecords', nextProgressRecords);
-      }
+    if (!deps.appRepo) invalidateRawDbSnapshot();
+    const [progressRecords, taskOccurrences, courses] = await Promise.all([
+      readAppCollection('progressRecords'),
+      readAppCollection('taskOccurrences'),
+      readAppCollection('courses'),
+    ]);
+    const cleaned = cleanupOrphanedTaskDependentsInCollections({
+      remainingTaskIds,
+      progressRecords,
+      taskOccurrences,
+      courses,
     });
 
-    await enqueueCollectionOp('taskOccurrences', async () => {
-      if (!deps.appRepo) invalidateRawDbSnapshot();
-      const taskOccurrences = await readAppCollection('taskOccurrences');
-      const nextTaskOccurrences = taskOccurrences.filter((record) =>
-        remainingTaskIds.has(record.taskId),
-      );
-      if (nextTaskOccurrences.length !== taskOccurrences.length) {
-        await appRepo.writeCollection('taskOccurrences', nextTaskOccurrences);
-      }
-    });
-
-    await enqueueCollectionOp('courses', async () => {
-      if (!deps.appRepo) invalidateRawDbSnapshot();
-      const courses = await readAppCollection('courses');
-      let changed = false;
-      const nextCourses = courses.map((course) => {
-        if (!Array.isArray(course.linkedTaskIds) || course.linkedTaskIds.length === 0) {
-          return course;
-        }
-        const filtered = course.linkedTaskIds.filter((taskId) => remainingTaskIds.has(taskId));
-        if (filtered.length !== course.linkedTaskIds.length) {
-          changed = true;
-          return { ...course, linkedTaskIds: filtered };
-        }
-        return course;
-      });
-      if (changed) {
-        await appRepo.writeCollection('courses', nextCourses);
-      }
-    });
+    if (cleaned.progressRecordsChanged) {
+      await appRepo.writeCollection('progressRecords', cleaned.progressRecords);
+    }
+    if (cleaned.taskOccurrencesChanged) {
+      await appRepo.writeCollection('taskOccurrences', cleaned.taskOccurrences);
+    }
+    if (cleaned.coursesChanged) {
+      await appRepo.writeCollection('courses', cleaned.courses);
+    }
   };
 
   const upsertTaskOccurrenceRecord = async (
@@ -785,11 +773,22 @@ export const createTaskCommands = (
   const restoreDeletedTask = (
     taskId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
+  ): Promise<UpdateTaskResult> => enqueueCollectionOps(['focusLogs', 'progressRecords', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;
+
+    const snapshot = typeof appRepo.readSnapshot === 'function' ? await appRepo.readSnapshot() : null;
+    const focusLogs = Array.isArray(snapshot?.focusLogs) ? snapshot.focusLogs : [];
+    const existingProgressRecords = typeof appRepo.readCollection === 'function'
+      ? await readAppCollection('progressRecords')
+      : (Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : []);
+    const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+    const logicalToday = formatLogicalDate(undefined, dayStartHour);
+
+    let nextProgressRecords = existingProgressRecords;
+    let progressRecordsChanged = false;
 
     const nextTasks = tasks.map((task) => {
       if (task.id !== taskId) {
@@ -802,16 +801,58 @@ export const createTaskCommands = (
       }
 
       changed = true;
-      updatedTask = {
+      let candidate: Task = {
         ...task,
         deletedAt: undefined,
         updatedAt: nowIso,
       };
+
+      if (focusLogs.length > 0 || existingProgressRecords.length > 0) {
+        const focusDuration = focusLogs
+          .filter((log) => isActiveFocusLog(log) && log.taskId === taskId && Number(log.duration) > 0)
+          .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+        if (focusDuration > Number(candidate.timeSpent || 0)) {
+          candidate = { ...candidate, timeSpent: focusDuration };
+        }
+
+        if (candidate.dateMode === 'progress' && candidate.progressConfig?.unit === '天') {
+          const rebuiltForTask = buildFocusDayRecords(
+            focusLogs.filter((log) => log.taskId === taskId),
+            existingProgressRecords,
+            [candidate],
+            nowIso,
+          );
+          const otherRecords = existingProgressRecords.filter(
+            (record) => !(record.taskId === taskId && record.source === 'focus' && record.unitType === 'day'),
+          );
+          nextProgressRecords = [...otherRecords, ...rebuiltForTask];
+          progressRecordsChanged =
+            rebuiltForTask.length !== existingProgressRecords.length - otherRecords.length
+            || rebuiltForTask.some((record) => !existingProgressRecords.some((old) => old.id === record.id && old.delta === record.delta && old.deletedAt === record.deletedAt));
+          const totalDays = sumTaskProgress(taskId, nextProgressRecords, 'day');
+          const nextCount = clampDaysCount(totalDays, candidate.startDate, logicalToday);
+          if (candidate.progressConfig.currentCount !== nextCount) {
+            candidate = {
+              ...candidate,
+              progressConfig: {
+                ...candidate.progressConfig,
+                currentCount: nextCount,
+              },
+            };
+          }
+          candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
+        }
+      }
+
+      updatedTask = candidate;
       return updatedTask;
     });
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
+      if (progressRecordsChanged && typeof appRepo.writeCollection === 'function') {
+        await appRepo.writeCollection('progressRecords', nextProgressRecords);
+      }
     }
 
     return {
@@ -823,7 +864,7 @@ export const createTaskCommands = (
 
   const permanentlyDeleteTask = (
     taskId: string,
-  ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => task.id !== taskId);
@@ -831,7 +872,7 @@ export const createTaskCommands = (
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
+      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
     }
 
     return {
@@ -841,7 +882,7 @@ export const createTaskCommands = (
     };
   });
 
-  const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+  const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => !task.deletedAt);
@@ -850,7 +891,7 @@ export const createTaskCommands = (
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
+      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
     }
 
     return {
@@ -863,7 +904,7 @@ export const createTaskCommands = (
   const purgeExpiredDeletedTasks = (
     retentionDays = 7,
     now: Date | string | number = Date.now(),
-  ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const safeDays =
@@ -902,7 +943,7 @@ export const createTaskCommands = (
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
+      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
     }
 
     return {

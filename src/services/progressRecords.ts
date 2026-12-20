@@ -35,6 +35,10 @@ export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
       if (unitType === 'minute' && cfg?.type === 'time') {
         if (cfg.unit === '小时') delta = log.value * 60;
       }
+      const parsedTimestamp = new Date(log.timestamp as string | number | Date).getTime();
+      const safeCreatedAt = Number.isFinite(parsedTimestamp)
+        ? new Date(parsedTimestamp).toISOString()
+        : (t.updatedAt || t.createdAt || '1970-01-01T00:00:00.000Z');
       added.push({
         id,
         taskId: t.id,
@@ -42,7 +46,7 @@ export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
         unitType,
         delta,
         source: 'import',
-        createdAt: new Date(log.timestamp).toISOString(),
+        createdAt: safeCreatedAt,
       });
     });
   });

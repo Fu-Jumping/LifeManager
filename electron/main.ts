@@ -28,12 +28,15 @@ import { setupAIProviderValidation } from './ai/providerValidation';
 import { createBackupService } from './backup/backupService';
 import {
   broadcastAllDBCollections,
+  clearV2Tables,
   getMainDB,
   getMainSqliteDatabase,
   mutateMainDB,
   normalizeImportedDBSnapshot,
   replaceAllDBData,
+  runWithMainDBWriteLock,
   setBackupOperationInFlight,
+  setDbLifecycleHooks,
   setExternalWriteLeaseGuard as setDBExternalWriteLeaseGuard,
   setupDB,
   swapMainSqliteFile,
@@ -47,12 +50,13 @@ import {
   syncJournalMirror,
 } from './journalLibrary';
 import {
-  collectNotesForFts,
   getNotesRoot,
+  resetNotesFtsInitialized,
   setExternalWriteLeaseGuard as setNotesExternalWriteLeaseGuard,
   setupNotesHandlers,
+  syncAllNotesFtsBestEffort,
 } from './notes';
-import { createFtsIndexRepository } from './storage/ftsIndexRepository';
+import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import { mergeSettings, mergeSettingsPatch } from '../src/shared/settings';
 import { createExternalAuditStore } from './external/auditStore';
 import { atomicWriteFileSafe } from './external/atomicFile';
@@ -1176,7 +1180,7 @@ function registerExternalAgentIpc () {
 const setupExternalAgentRuntime = () => {
   const userDataDir = app.getPath('userData');
   let cachedSqliteDb: ReturnType<typeof getMainSqliteDatabase> = null;
-  let cachedFtsRepo: ReturnType<typeof createFtsIndexRepository> | null = null;
+  let cachedFtsRepo: ReturnType<typeof getSharedFtsIndexRepository> | null = null;
   const getLiveFtsRepo = () => {
     const sqlite = getMainSqliteDatabase();
     if (!sqlite || !sqlite.open) {
@@ -1186,7 +1190,7 @@ const setupExternalAgentRuntime = () => {
     }
     if (cachedSqliteDb !== sqlite || !cachedFtsRepo) {
       cachedSqliteDb = sqlite;
-      cachedFtsRepo = createFtsIndexRepository(sqlite);
+      cachedFtsRepo = getSharedFtsIndexRepository(sqlite);
     }
     return cachedFtsRepo;
   };
@@ -1196,8 +1200,12 @@ const setupExternalAgentRuntime = () => {
     getSqliteDatabase: getMainSqliteDatabase,
     getDBData: () => getMainDB().data,
     setDBData: async (next) => {
-      await replaceAllDBData(getMainDB(), next);
+      await runWithMainDBWriteLock(async () => {
+        await replaceAllDBData(getMainDB(), next);
+        broadcastAllDBCollections(null);
+      });
     },
+    withDBLock: runWithMainDBWriteLock,
     swapMainSqliteFile,
     getNotesRoot,
     getJournalRoot,
@@ -1207,6 +1215,25 @@ const setupExternalAgentRuntime = () => {
 
   const auditStore = createExternalAuditStore({
     getUserDataDir: () => app.getPath('userData'),
+  });
+
+  setDbLifecycleHooks({
+    reconcileJournalMirror: async (journals) => {
+      await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
+    },
+    purgeExternalUndoHistory: async () => {
+      const undoRoot = path.join(app.getPath('userData'), 'bridge-undo');
+      await fs.promises.rm(undoRoot, { recursive: true, force: true }).catch(() => undefined);
+      await auditStore.clearAll();
+    },
+    onSqliteSwapped: () => {
+      resetNotesFtsInitialized();
+      cachedSqliteDb = null;
+      cachedFtsRepo = null;
+    },
+    onDatabaseCleared: () => {
+      resetNotesFtsInitialized();
+    },
   });
 
   const batchUndoManager = createBatchUndoManager({
@@ -1457,6 +1484,7 @@ if (acquiredSingleInstanceLock) {
 
   setupJournalLibraryHandlers();
   setupNotesHandlers();
+  void syncAllNotesFtsBestEffort(getNotesRoot());
   setupFocusSessionRuntime();
   agentService = buildAIAgentService();
   setupExternalAgentRuntime();
@@ -1674,8 +1702,20 @@ if (acquiredSingleInstanceLock) {
       getLegacySnapshot: () => getMainDB().data,
       normalizeSnapshot: normalizeImportedDBSnapshot,
       swapMainSqliteFile,
+      withDBLock: runWithMainDBWriteLock,
       replaceAllLegacySnapshot: async (snapshot) => {
-        await replaceAllDBData(getMainDB(), snapshot);
+        await runWithMainDBWriteLock(async () => {
+          await replaceAllDBData(getMainDB(), snapshot);
+          const sqliteDb = getMainSqliteDatabase();
+          if (sqliteDb && sqliteDb.open) {
+            try {
+              clearV2Tables(sqliteDb);
+            } catch (clearError) {
+              console.error('[Backup Restore] Failed to clear v2 tables:', clearError);
+            }
+          }
+          broadcastAllDBCollections(null);
+        });
       },
       reconcileJournalMirror: async () => {
         await reconcileJournalLibraryMirror(getJournalRoot(), getMainDB().data.journals || {});
@@ -1683,10 +1723,9 @@ if (acquiredSingleInstanceLock) {
       syncFtsAfterRestore: async () => {
         const sqliteDb = getMainSqliteDatabase();
         if (!sqliteDb) return;
-        const ftsRepo = createFtsIndexRepository(sqliteDb);
+        const ftsRepo = getSharedFtsIndexRepository(sqliteDb);
         ftsRepo.syncRecordsFromSnapshot(getMainDB().data);
-        const notes = await collectNotesForFts(getNotesRoot());
-        ftsRepo.syncNotesBatch(notes);
+        await syncAllNotesFtsBestEffort(getNotesRoot());
       },
       readSafeStorePrefs: () => ({
         aiWebSearchConfig: store.get(WEB_SEARCH_CONFIG_KEY),

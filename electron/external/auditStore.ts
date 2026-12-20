@@ -30,6 +30,7 @@ export interface ExternalAuditStore {
     status: BatchUndoRecord['status'],
     patch?: Partial<BatchUndoRecord>,
   ) => Promise<BatchUndoRecord | null>;
+  clearAll: () => Promise<void>;
   getCachedSnapshot: () => {
     batches: BatchUndoRecord[];
     auditEntries: ExternalAuditEntry[];
@@ -153,6 +154,16 @@ export const createExternalAuditStore = (
       return cloneValue(updated);
     });
 
+  const clearAll = (): Promise<void> =>
+    enqueue(async () => {
+      state = {
+        version: 1,
+        batches: [],
+        auditEntries: [],
+      };
+      await persist();
+    });
+
   const getCachedSnapshot = () => ({
     batches: cloneValue(state.batches),
     auditEntries: cloneValue(state.auditEntries),
@@ -166,6 +177,7 @@ export const createExternalAuditStore = (
     getBatchRecord,
     listBatchRecords,
     markBatchStatus,
+    clearAll,
     getCachedSnapshot,
   };
 };

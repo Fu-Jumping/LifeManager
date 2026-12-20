@@ -29,6 +29,7 @@ import type {
 export interface NotesToolsDeps {
   getNotesRoot: () => Promise<string> | string;
   ftsRepo?: FtsIndexRepository | null;
+  isNotesFtsInitialized?: () => boolean;
   now?: () => string;
   resolvePathInRoot?: (inputPath: string, rootPath: string) => string;
   trashItem?: (absPath: string) => Promise<void>;
@@ -630,7 +631,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       const query = args.query as string;
       const limit = args.limit as number;
 
-      if (deps.ftsRepo) {
+      if (deps.ftsRepo && (deps.isNotesFtsInitialized ? deps.isNotesFtsInitialized() : true)) {
         const ftsHits = deps.ftsRepo
           .searchNotes({ query, limit })
           .filter((item) => isSafeRelativeNotePath(item.notePath))

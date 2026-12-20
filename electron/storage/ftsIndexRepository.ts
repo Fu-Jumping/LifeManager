@@ -370,6 +370,11 @@ const readEntityRawTextFallback = (
   }
 };
 
+export interface FtsNoteRawFallback {
+  content: string;
+  tags: string[];
+}
+
 export interface FtsIndexRepository {
   syncRecordsFromSnapshot: (data: Partial<DBData>) => FtsSyncStats;
   upsertNoteIndex: (input: FtsNoteIndexInput) => { action: 'inserted' | 'updated' | 'skipped' };
@@ -377,11 +382,25 @@ export interface FtsIndexRepository {
   syncNotesBatch: (notes: readonly FtsNoteIndexInput[]) => FtsSyncStats;
   searchRecords: (options: FtsRecordSearchOptions) => FtsRecordSearchResult[];
   searchNotes: (options: FtsNoteSearchOptions) => FtsNoteSearchResult[];
+  setNoteRawFallback: (reader: ((notePath: string) => FtsNoteRawFallback | null) | null) => void;
 }
+
+const sharedFtsRepoByDb = new WeakMap<Database.Database, FtsIndexRepository>();
+
+export const getSharedFtsIndexRepository = (db: Database.Database): FtsIndexRepository => {
+  const existing = sharedFtsRepoByDb.get(db);
+  if (existing) {
+    return existing;
+  }
+  const created = createFtsIndexRepository(db);
+  sharedFtsRepoByDb.set(db, created);
+  return created;
+};
 
 export const createFtsIndexRepository = (db: Database.Database): FtsIndexRepository => {
   const recordRawCache = new Map<string, string>();
   const noteRawCache = new Map<string, { content: string; tags: string[] }>();
+  let noteRawFallbackReader: ((notePath: string) => FtsNoteRawFallback | null) | null = null;
 
   const selectExistingRecordsStmt = db.prepare(
     'SELECT rowid, record_key, content_hash FROM "fts_records"',
@@ -424,13 +443,23 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   };
 
   const syncRecordsFromSnapshot = (data: Partial<DBData>): FtsSyncStats => {
-    const docs = collectRecordDocs(data);
+    const rawDocs = collectRecordDocs(data);
+    const dedupedDocsByKey = new Map<string, PreparedRecordDoc>();
+    for (const doc of rawDocs) {
+      dedupedDocsByKey.set(doc.recordKey, doc);
+    }
+    const docs = [...dedupedDocsByKey.values()];
 
     const runSync = db.transaction((): FtsSyncStats => {
       const existingRows = selectExistingRecordsStmt.all() as ExistingRecordRow[];
-      const existingByKey = new Map<string, ExistingRecordRow>();
+      const existingByKey = new Map<string, ExistingRecordRow[]>();
       for (const row of existingRows) {
-        existingByKey.set(row.record_key, row);
+        const list = existingByKey.get(row.record_key);
+        if (list) {
+          list.push(row);
+        } else {
+          existingByKey.set(row.record_key, [row]);
+        }
       }
 
       let inserted = 0;
@@ -440,15 +469,17 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
       for (const doc of docs) {
         recordRawCache.set(doc.recordKey, doc.rawText);
-        const existing = existingByKey.get(doc.recordKey);
+        const existingList = existingByKey.get(doc.recordKey);
 
-        if (existing) {
+        if (existingList && existingList.length > 0) {
           existingByKey.delete(doc.recordKey);
-          if (existing.content_hash === doc.contentHash) {
+          if (existingList.length === 1 && existingList[0]!.content_hash === doc.contentHash) {
             skipped += 1;
             continue;
           }
-          deleteRecordByRowIdStmt.run(existing.rowid);
+          for (const existingRow of existingList) {
+            deleteRecordByRowIdStmt.run(existingRow.rowid);
+          }
           insertRecordStmt.run(
             doc.recordKey,
             doc.sourceType,
@@ -471,10 +502,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         }
       }
 
-      for (const [staleKey, staleRow] of existingByKey) {
-        deleteRecordByRowIdStmt.run(staleRow.rowid);
+      for (const [staleKey, staleRows] of existingByKey) {
+        for (const staleRow of staleRows) {
+          deleteRecordByRowIdStmt.run(staleRow.rowid);
+          deleted += 1;
+        }
         recordRawCache.delete(staleKey);
-        deleted += 1;
       }
 
       return { inserted, updated, skipped, deleted };
@@ -528,13 +561,23 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   };
 
   const syncNotesBatch = (notes: readonly FtsNoteIndexInput[]): FtsSyncStats => {
-    const docs = notes.map(prepareNoteDoc);
+    const dedupedDocsByPath = new Map<string, PreparedNoteDoc>();
+    for (const note of notes) {
+      const doc = prepareNoteDoc(note);
+      dedupedDocsByPath.set(doc.notePath, doc);
+    }
+    const docs = [...dedupedDocsByPath.values()];
 
     const runBatch = db.transaction((): FtsSyncStats => {
       const existingRows = selectExistingNotesStmt.all() as ExistingNoteRow[];
-      const existingByPath = new Map<string, ExistingNoteRow>();
+      const existingByPath = new Map<string, ExistingNoteRow[]>();
       for (const row of existingRows) {
-        existingByPath.set(row.note_path, row);
+        const list = existingByPath.get(row.note_path);
+        if (list) {
+          list.push(row);
+        } else {
+          existingByPath.set(row.note_path, [row]);
+        }
       }
 
       let inserted = 0;
@@ -544,15 +587,17 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
       for (const doc of docs) {
         noteRawCache.set(doc.notePath, { content: doc.content, tags: doc.tags });
-        const existing = existingByPath.get(doc.notePath);
+        const existingList = existingByPath.get(doc.notePath);
 
-        if (existing) {
+        if (existingList && existingList.length > 0) {
           existingByPath.delete(doc.notePath);
-          if (existing.content_hash === doc.contentHash) {
+          if (existingList.length === 1 && existingList[0]!.content_hash === doc.contentHash) {
             skipped += 1;
             continue;
           }
-          deleteNoteByRowIdStmt.run(existing.rowid);
+          for (const existingRow of existingList) {
+            deleteNoteByRowIdStmt.run(existingRow.rowid);
+          }
           insertNoteStmt.run(
             doc.notePath,
             doc.contentHash,
@@ -573,10 +618,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         }
       }
 
-      for (const [stalePath, staleRow] of existingByPath) {
-        deleteNoteByRowIdStmt.run(staleRow.rowid);
+      for (const [stalePath, staleRows] of existingByPath) {
+        for (const staleRow of staleRows) {
+          deleteNoteByRowIdStmt.run(staleRow.rowid);
+          deleted += 1;
+        }
         noteRawCache.delete(stalePath);
-        deleted += 1;
       }
 
       return { inserted, updated, skipped, deleted };
@@ -595,9 +642,20 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     row: FtsNoteQueryRow,
     terms: readonly string[],
   ): { excerpt: string; tags: string[] } => {
-    const cached = noteRawCache.get(row.note_path);
+    let cached = noteRawCache.get(row.note_path);
+    if (!cached && noteRawFallbackReader) {
+      try {
+        const fallback = noteRawFallbackReader(row.note_path);
+        if (fallback) {
+          cached = fallback;
+          noteRawCache.set(row.note_path, fallback);
+        }
+      } catch {
+        // Ignore fallback read failure and degrade gracefully below.
+      }
+    }
     const rawContent = cached?.content ?? '';
-    const tags = cached?.tags ?? row.tags_text.split(/\s+/).filter((tag) => tag.length > 0);
+    const tags = cached?.tags ?? (row.tags_text ? row.tags_text.split(/\s+/).filter((tag) => tag.length > 0) : []);
     return {
       excerpt: buildExcerpt(rawContent, terms, row.segmented_text || row.title),
       tags,
@@ -822,6 +880,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return results.slice(0, limit);
   };
 
+  const setNoteRawFallback = (
+    reader: ((notePath: string) => FtsNoteRawFallback | null) | null,
+  ): void => {
+    noteRawFallbackReader = reader;
+  };
+
   return {
     syncRecordsFromSnapshot,
     upsertNoteIndex,
@@ -829,5 +893,6 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     syncNotesBatch,
     searchRecords,
     searchNotes,
+    setNoteRawFallback,
   };
 };

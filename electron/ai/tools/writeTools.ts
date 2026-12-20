@@ -4657,25 +4657,102 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `从回收站恢复任务「${target.title}」`,
           mutate: (draft, writeNowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId: target.id },
+                summary: `任务已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = draft.tasks[idx];
-            const restored: Task = {
+            const prevProgressRecords = (draft.progressRecords ?? []).map((record) => ({ ...record }));
+            let restored: Task = {
               ...prev,
               deletedAt: null,
               updatedAt: writeNowIso,
             };
+            const changedKeys: Array<keyof DBData> = ['tasks'];
+            const focusLogs = Array.isArray(draft.focusLogs) ? draft.focusLogs : [];
+            const focusDuration = focusLogs
+              .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
+              .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+            if (focusDuration > Number(restored.timeSpent || 0)) {
+              restored = { ...restored, timeSpent: focusDuration };
+            }
+            if (restored.dateMode === 'progress' && restored.progressConfig?.unit === '天') {
+              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+              const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
+              const existing = draft.progressRecords ?? [];
+              const dates = new Set(
+                focusLogs
+                  .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
+                  .map((log) => log.date),
+              );
+              const existingFocusMap = new Map(
+                existing
+                  .filter((record) => record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day')
+                  .map((record) => [record.id, record]),
+              );
+              const rebuilt = [...dates].sort().map((date) => {
+                const id = `${prev.id}:${date}:focus-day`;
+                const prevRec = existingFocusMap.get(id);
+                return {
+                  id,
+                  taskId: prev.id,
+                  date,
+                  unitType: 'day' as const,
+                  delta: 1,
+                  note: '专注计时',
+                  source: 'focus' as const,
+                  createdAt: prevRec?.createdAt || writeNowIso,
+                  updatedAt: writeNowIso,
+                  ...(prevRec?.deletedAt ? { deletedAt: prevRec.deletedAt } : {}),
+                };
+              });
+              const others = existing.filter(
+                (record) => !(record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day'),
+              );
+              const nextProgress = [...others, ...rebuilt];
+              if (nextProgress.length !== existing.length || rebuilt.length > 0) {
+                draft.progressRecords = nextProgress;
+                changedKeys.push('progressRecords');
+              }
+              const totalDays = nextProgress
+                .filter((record) => record.taskId === prev.id && record.unitType === 'day' && !record.deletedAt)
+                .reduce((sum, record) => sum + Number(record.delta || 0), 0);
+              const nextCount = clampDaysCount(totalDays, restored.startDate, logicalToday);
+              if (restored.progressConfig.currentCount !== nextCount) {
+                restored = {
+                  ...restored,
+                  progressConfig: {
+                    ...restored.progressConfig,
+                    currentCount: nextCount,
+                  },
+                };
+              }
+              restored = syncProjectTask(restored, logicalToday, dayStartHour).task;
+            }
             draft.tasks = (draft.tasks ?? []).map((t, i) => (i === idx ? restored : t));
             return {
-              changedKeys: ['tasks'],
+              changedKeys,
               data: { task: restored },
               summary: `已恢复任务「${restored.title}」`,
               undoToken: JSON.stringify({
                 kind: 'restore-fields',
                 domain: 'tasks',
                 entityId: prev.id,
-                previousFields: { deletedAt: prev.deletedAt ?? null },
+                previousFields: {
+                  deletedAt: prev.deletedAt ?? null,
+                  timeSpent: prev.timeSpent,
+                  status: prev.status,
+                  ...(prev.progressConfig ? { progressConfig: prev.progressConfig } : {}),
+                  ...(prev.projectMeta ? { projectMeta: prev.projectMeta } : {}),
+                },
                 previousUpdatedAt: prev.updatedAt,
+                ...(changedKeys.includes('progressRecords') ? { previousProgressRecords: prevProgressRecords } : {}),
               }),
-              mutatedCollections: ['tasks'],
+              mutatedCollections: changedKeys,
             };
           },
         },

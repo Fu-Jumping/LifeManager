@@ -32,7 +32,9 @@ function projectMetaEquals(a?: ProjectMeta, b?: ProjectMeta): boolean {
     a?.manualStatus === b?.manualStatus &&
     a?.completedAt === b?.completedAt &&
     a?.reopenedAt === b?.reopenedAt &&
-    a?.completionSource === b?.completionSource
+    a?.completionSource === b?.completionSource &&
+    a?.completedProgressSnapshot?.currentBase === b?.completedProgressSnapshot?.currentBase &&
+    a?.completedProgressSnapshot?.totalBase === b?.completedProgressSnapshot?.totalBase
   );
 }
 
@@ -40,11 +42,14 @@ function normalizeManualStatus(status?: ProjectManualStatus | null): ProjectManu
   return status === 'not_started' || status === 'paused' ? status : null;
 }
 
-function hasUpdatedSince(task: Task, pivot?: string, dayStartHour = 0): boolean {
-  if (!pivot || !task.updatedAt) return false;
-  const updatedLogicalDate = formatLocalDateFromIso(task.updatedAt, dayStartHour);
-  if (!updatedLogicalDate) return false;
-  return updatedLogicalDate > pivot;
+function hasProgressRegressedSinceCompletion(
+  projectMeta: ProjectMeta | undefined,
+  currentBase: number,
+  totalBase: number,
+): boolean {
+  const snap = projectMeta?.completedProgressSnapshot;
+  if (!snap) return false;
+  return currentBase < snap.currentBase || totalBase > snap.totalBase;
 }
 
 export function resolveProjectStartDate(task: Task, dayStartHour = 0): string | undefined {
@@ -131,7 +136,8 @@ export function getProjectStatus(
     projectMeta?.status === 'completed' &&
     projectMeta.completedAt &&
     projectMeta.completionSource !== 'auto' &&
-    !hasUpdatedSince(task, projectMeta.completedAt, dayStartHour)
+    task.status === 'completed' &&
+    !hasProgressRegressedSinceCompletion(projectMeta, currentBase, totalBase)
   ) {
     return 'completed';
   }
@@ -171,7 +177,11 @@ export function syncProjectTask(
   const reopened =
     prevStatus === 'completed' &&
     nextStatus === 'in_progress' &&
-    (prevMeta?.completionSource === 'auto' || hasUpdatedSince(task, prevMeta?.completedAt, dayStartHour));
+    (
+      prevMeta?.completionSource === 'auto' ||
+      task.status !== 'completed' ||
+      hasProgressRegressedSinceCompletion(prevMeta, currentBase, totalBase)
+    );
   const autoCompleted = prevStatus !== 'completed' && nextStatus === 'completed' && reachedTarget;
 
   const nextMeta: ProjectMeta = {
@@ -181,12 +191,16 @@ export function syncProjectTask(
     completedAt: prevMeta?.completedAt,
     reopenedAt: prevMeta?.reopenedAt,
     completionSource: prevMeta?.completionSource,
+    ...(prevMeta?.completedProgressSnapshot
+      ? { completedProgressSnapshot: prevMeta.completedProgressSnapshot }
+      : {}),
   };
 
   if (autoCompleted) {
     nextMeta.completedAt = effectiveDate;
     nextMeta.completionSource = 'auto';
     nextMeta.manualStatus = null;
+    delete nextMeta.completedProgressSnapshot;
   } else if (nextStatus === 'completed' && prevStatus !== 'completed') {
     nextMeta.completedAt = prevMeta?.completedAt || effectiveDate;
     nextMeta.completionSource = prevMeta?.completionSource || 'manual';
@@ -196,8 +210,10 @@ export function syncProjectTask(
   if (reopened) {
     nextMeta.reopenedAt = effectiveDate;
     nextMeta.completionSource = undefined;
+    delete nextMeta.completedProgressSnapshot;
   } else if (prevStatus === 'completed' && nextStatus !== 'completed') {
     nextMeta.completionSource = undefined;
+    delete nextMeta.completedProgressSnapshot;
   }
 
   const projectMetaChanged = !projectMetaEquals(task.projectMeta, nextMeta);
@@ -239,6 +255,7 @@ export function applyManualProjectStatus(
   task: Task,
   status: ProjectStatus,
   date = dayjs().format('YYYY-MM-DD'),
+  dayStartHour = 0,
 ): Task {
   if (!isProjectTask(task)) return task;
 
@@ -249,16 +266,25 @@ export function applyManualProjectStatus(
     completedAt: task.projectMeta?.completedAt,
     reopenedAt: task.projectMeta?.reopenedAt,
     completionSource: task.projectMeta?.completionSource,
+    ...(task.projectMeta?.completedProgressSnapshot
+      ? { completedProgressSnapshot: task.projectMeta.completedProgressSnapshot }
+      : {}),
   };
 
   if (status === 'completed') {
+    const snap = getProjectTargetSnapshot(task, date, dayStartHour);
     nextMeta.completedAt = date;
     nextMeta.completionSource = 'manual';
     nextMeta.manualStatus = null;
+    nextMeta.completedProgressSnapshot = {
+      currentBase: snap.currentBase,
+      totalBase: snap.totalBase,
+    };
   }
 
   if (status === 'in_progress') {
     nextMeta.manualStatus = null;
+    delete nextMeta.completedProgressSnapshot;
   }
 
   return {

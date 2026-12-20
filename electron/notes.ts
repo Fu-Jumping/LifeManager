@@ -3,7 +3,7 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   WebContents as ElectronWebContents,
 } from 'electron';
-import type { Dirent } from 'node:fs';
+import { existsSync, readFileSync, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
@@ -14,7 +14,7 @@ import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
-  createFtsIndexRepository,
+  getSharedFtsIndexRepository,
   type FtsNoteIndexInput,
 } from './storage/ftsIndexRepository';
 import {
@@ -95,6 +95,49 @@ const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
 
+let notesFtsInitialized = false;
+
+export const isNotesFtsInitialized = (): boolean => notesFtsInitialized;
+
+export const resetNotesFtsInitialized = (): void => {
+  notesFtsInitialized = false;
+};
+
+const readNoteRawFallbackSync = (
+  root: string,
+  relPosix: string,
+): { content: string; tags: string[] } | null => {
+  try {
+    const normalizedRel = relPosix.replace(/\\/g, '/');
+    const absPath = resolvePathInRoot(path.join(root, ...normalizedRel.split('/')), root);
+    if (!existsSync(absPath)) {
+      return null;
+    }
+    const content = readFileSync(absPath, 'utf-8');
+    let tags: string[] = [];
+    const metaPath = path.join(root, NOTES_META_DIR, NOTES_META_FILE);
+    if (existsSync(metaPath)) {
+      try {
+        const parsedMeta = JSON.parse(readFileSync(metaPath, 'utf-8')) as {
+          docs?: Record<string, { tags?: unknown }>;
+        };
+        const docs = parsedMeta?.docs;
+        if (docs && typeof docs === 'object') {
+          const entry = docs[normalizedRel] ?? docs[normalizedRel.replace(/\//g, '\\')];
+          if (Array.isArray(entry?.tags)) {
+            tags = entry.tags.filter((tag): tag is string => typeof tag === 'string');
+          }
+        }
+      } catch {
+        // Ignore broken note-meta.json on fallback read.
+      }
+    }
+    return { content, tags };
+  } catch {
+    return null;
+  }
+};
+
 const getNotesFtsRepo = () => {
   let getSqlite: (() => ReturnType<typeof dbModule.getMainSqliteDatabase>) | undefined;
   try {
@@ -110,7 +153,15 @@ const getNotesFtsRepo = () => {
     if (!sqliteDb) {
       return null;
     }
-    return createFtsIndexRepository(sqliteDb);
+    const repo = getSharedFtsIndexRepository(sqliteDb);
+    repo.setNoteRawFallback((relPosix) => {
+      try {
+        return readNoteRawFallbackSync(getNotesRoot(), relPosix);
+      } catch {
+        return null;
+      }
+    });
+    return repo;
   } catch {
     return null;
   }
@@ -225,12 +276,13 @@ const removeNoteFtsBestEffort = (root: string, absFilePath: string): void => {
   }
 };
 
-const syncAllNotesFtsBestEffort = async (root: string): Promise<void> => {
+export const syncAllNotesFtsBestEffort = async (root: string): Promise<void> => {
   try {
     const ftsRepo = getNotesFtsRepo();
     if (!ftsRepo) return;
     const notes = await collectNotesForFts(root);
     ftsRepo.syncNotesBatch(notes);
+    notesFtsInitialized = true;
   } catch (error) {
     console.warn('[Notes FTS Sync] Failed to sync notes batch:', root, error);
   }
@@ -855,6 +907,7 @@ export const setupNotesHandlers = () => {
       await runInNotesRootQueue(resolvedRoot, async () => {
         await fs.mkdir(resolvedRoot, { recursive: true });
         getNotesConfigStore().set('notesRootPath', resolvedRoot);
+        notesFtsInitialized = false;
         await syncAllNotesFtsBestEffort(resolvedRoot);
       });
       return { success: true, rootPath: resolvedRoot };

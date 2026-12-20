@@ -37,7 +37,7 @@ export const readFieldPath = (record: unknown, fieldPath: string): unknown => {
 export const normalizeColumnValue = (value: unknown): string | null => {
   if (value === undefined || value === null) return null;
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return value.trim().length > 0 ? value : null;
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
   return null;
 };

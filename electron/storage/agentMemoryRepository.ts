@@ -1181,11 +1181,15 @@ export const createAgentMemoryRepository = (
     return execute();
   };
 
+  const clampSafeLimit = (raw: unknown, fallback: number, max: number): number => {
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      return fallback;
+    }
+    return Math.max(1, Math.min(max, Math.trunc(raw)));
+  };
+
   const searchMemories = (options?: SearchMemoriesOptions): MemorySearchResult[] => {
-    const limit = Math.max(
-      1,
-      Math.min(MAX_SEARCH_LIMIT, Math.trunc(options?.limit ?? DEFAULT_SEARCH_LIMIT)),
-    );
+    const limit = clampSafeLimit(options?.limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
     const nowIso = options?.nowIso ?? new Date().toISOString();
     const parsedNowMs = Date.parse(nowIso);
     const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
@@ -1243,21 +1247,26 @@ export const createAgentMemoryRepository = (
       const seenIds = new Set<string>();
       const candidatePoolLimit = Math.max(limit * 4, 60);
 
+      let ftsFailed = false;
       if (ftsQuery !== null) {
-        const ftsRows = db
-          .prepare(`
-            SELECT m.*, bm25(memory_items_fts, 0.0, 2.0, 1.5) AS rank_score
-            FROM "memory_items_fts" AS f
-            JOIN "memory_items" AS m ON m.id = f.memory_id
-            WHERE memory_items_fts MATCH ? AND ${baseFilterSql}
-            ORDER BY rank_score ASC
-            LIMIT ?
-          `)
-          .all(ftsQuery, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
+        try {
+          const ftsRows = db
+            .prepare(`
+              SELECT m.*, bm25(memory_items_fts, 0.0, 2.0, 1.5) AS rank_score
+              FROM "memory_items_fts" AS f
+              JOIN "memory_items" AS m ON m.id = f.memory_id
+              WHERE memory_items_fts MATCH ? AND ${baseFilterSql}
+              ORDER BY rank_score ASC
+              LIMIT ?
+            `)
+            .all(ftsQuery, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
 
-        for (const row of ftsRows) {
-          seenIds.add(row.id);
-          candidates.push({ row, source: 'fts' });
+          for (const row of ftsRows) {
+            seenIds.add(row.id);
+            candidates.push({ row, source: 'fts' });
+          }
+        } catch {
+          ftsFailed = true;
         }
       }
 
@@ -1265,7 +1274,7 @@ export const createAgentMemoryRepository = (
       const isShort = rawQuery.trim().replace(/\s+/g, '').length <= 2;
       if (
         fallbackTerms.length > 0 &&
-        ((candidates.length === 0 && (isShort || ftsQuery === null || fallbackTerms.length <= 2)) ||
+        ((candidates.length === 0 && (ftsFailed || isShort || ftsQuery === null || fallbackTerms.length <= 2)) ||
           isSingleHanzi)
       ) {
         const longerTerms = fallbackTerms.filter((term) => term.length >= 2);
@@ -1363,7 +1372,7 @@ export const createAgentMemoryRepository = (
       params.push(options.targetId);
     }
     const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const limit = Math.max(1, Math.min(500, Math.trunc(options?.limit ?? 100)));
+    const limit = clampSafeLimit(options?.limit, 100, 500);
     const rows = db
       .prepare(`SELECT * FROM "memory_audit_log" ${whereClause} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit) as RawAuditLogRow[];

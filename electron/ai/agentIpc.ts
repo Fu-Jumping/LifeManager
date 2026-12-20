@@ -17,7 +17,7 @@ import type {
 } from '../../src/types/aiAgent';
 import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
 import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
-import { ensureRootExists } from '../notes';
+import { ensureRootExists, isNotesFtsInitialized } from '../notes';
 import { resolvePathInRoot } from '../shared/notesFsCore';
 import type { FocusFloatingWindowManager } from '../focusFloatingWindow';
 import type { FocusSessionRuntime } from '../focusSessionRuntime';
@@ -30,7 +30,7 @@ import {
   type AgentPendingRunRepository,
 } from '../storage/agentPendingRunRepository';
 import {
-  createFtsIndexRepository,
+  getSharedFtsIndexRepository,
   type FtsIndexRepository,
 } from '../storage/ftsIndexRepository';
 import {
@@ -191,7 +191,7 @@ export const createAIAgentService = (
       return cachedBundle;
     }
 
-    const ftsRepo = sqliteDb ? createFtsIndexRepository(sqliteDb) : null;
+    const ftsRepo = sqliteDb ? getSharedFtsIndexRepository(sqliteDb) : null;
     const memoryRepo = sqliteDb ? createAgentMemoryRepository(sqliteDb) : null;
     const pendingRunRepo = sqliteDb ? createAgentPendingRunRepository(sqliteDb) : null;
 
@@ -218,6 +218,7 @@ export const createAIAgentService = (
     const notesTools = createNotesTools({
       getNotesRoot: resolveNotesRoot,
       ftsRepo,
+      isNotesFtsInitialized,
       now,
       onNotesMutated: deps.onNotesMutated,
     });

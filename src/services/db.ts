@@ -23,6 +23,7 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
 } from './externalAgentLeaseState';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 import { showGlobalToast } from './globalToast';
 
 export {
@@ -289,9 +290,11 @@ export const getDB = async (): Promise<DBData> => {
     }
 
     if (canPersistUpdates) {
-      await window.electronAPI.dbUpdate(key, expandedCollections[key]);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated(key, expandedCollections[key]);
+      await enqueueCollectionOp(key, async () => {
+        await window.electronAPI.dbUpdate(key, expandedCollections[key]);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated(key, expandedCollections[key]);
+      });
     }
   }
 
@@ -302,9 +305,11 @@ export const getDB = async (): Promise<DBData> => {
   if (migratedProjects.changed) {
     data = { ...data, tasks: migratedProjects.tasks };
     if (canPersistUpdates) {
-      await window.electronAPI.dbUpdate('tasks', data.tasks);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated('tasks', data.tasks);
+      await enqueueCollectionOp('tasks', async () => {
+        await window.electronAPI.dbUpdate('tasks', data.tasks);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated('tasks', data.tasks);
+      });
     }
   }
 
@@ -312,9 +317,11 @@ export const getDB = async (): Promise<DBData> => {
   if (syncedProjects.changed) {
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
-      await window.electronAPI.dbUpdate('tasks', data.tasks);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated('tasks', data.tasks);
+      await enqueueCollectionOp('tasks', async () => {
+        await window.electronAPI.dbUpdate('tasks', data.tasks);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated('tasks', data.tasks);
+      });
     }
   }
 
@@ -322,9 +329,11 @@ export const getDB = async (): Promise<DBData> => {
   if (migrated !== data) {
     data = migrated;
     if (canPersistUpdates) {
-      await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated('progressRecords', data.progressRecords);
+      await enqueueCollectionOp('progressRecords', async () => {
+        await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated('progressRecords', data.progressRecords);
+      });
     }
   }
 
@@ -336,12 +345,16 @@ export const getDB = async (): Promise<DBData> => {
       taskOccurrences: migratedRecurringTasks.taskOccurrences,
     };
     if (canPersistUpdates) {
-      await window.electronAPI.dbUpdate('tasks', data.tasks);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated('tasks', data.tasks);
-      await window.electronAPI.dbUpdate('taskOccurrences', data.taskOccurrences);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated('taskOccurrences', data.taskOccurrences);
+      await enqueueCollectionOp('tasks', async () => {
+        await window.electronAPI.dbUpdate('tasks', data.tasks);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated('tasks', data.tasks);
+      });
+      await enqueueCollectionOp('taskOccurrences', async () => {
+        await window.electronAPI.dbUpdate('taskOccurrences', data.taskOccurrences);
+        invalidateRawDbSnapshot();
+        dispatchDBUpdated('taskOccurrences', data.taskOccurrences);
+      });
     }
   }
 
@@ -351,9 +364,11 @@ export const getDB = async (): Promise<DBData> => {
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
       data.settings.general.exportPath = normalizedExportPath;
       if (canPersistUpdates) {
-        await window.electronAPI.dbUpdate('settings', data.settings);
-        invalidateRawDbSnapshot();
-        dispatchDBUpdated('settings', data.settings);
+        await enqueueCollectionOp('settings', async () => {
+          await window.electronAPI.dbUpdate('settings', data.settings);
+          invalidateRawDbSnapshot();
+          dispatchDBUpdated('settings', data.settings);
+        });
       }
     }
   }

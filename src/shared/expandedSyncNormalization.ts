@@ -1,4 +1,4 @@
-import { normalizeDailyWaterRecord } from '../commands/waterModel';
+import { mergeWaterRecords, normalizeDailyWaterRecord } from '../commands/waterModel';
 import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 import type {
   Course,
@@ -187,6 +187,26 @@ const normalizeWeeklyReview = (review: Partial<WeeklyReview>): WeeklyReview => {
   });
 };
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const deduplicateIds = <T extends { id: string }>(prefix: string, items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.map((item, index) => {
+    const trimmed = typeof item.id === 'string' ? item.id.trim() : '';
+    let candidate = trimmed.length > 0 ? item.id : `${prefix}-${index + 1}`;
+    if (seen.has(candidate)) {
+      let suffix = 2;
+      while (seen.has(`${candidate}-dup-${suffix}`)) {
+        suffix += 1;
+      }
+      candidate = `${candidate}-dup-${suffix}`;
+    }
+    seen.add(candidate);
+    return candidate === item.id ? item : { ...item, id: candidate };
+  });
+};
+
 const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
   const createdAt = record.createdAt ?? toDayStartIso(record.date);
   const updatedAt = record.updatedAt ?? createdAt;
@@ -207,7 +227,9 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
     nightAwakenings: normalizeOptionalNonNegativeInteger(record.nightAwakenings),
     wakeEnergy: normalizeOptionalWakeEnergy(record.wakeEnergy),
     naps: Array.isArray(record.naps)
-      ? record.naps.map((nap, index) => normalizeSleepNapSession(nap, index))
+      ? record.naps
+          .filter(isPlainRecord)
+          .map((nap, index) => normalizeSleepNapSession(nap as Partial<SleepNapSession>, index))
       : [],
     source,
     sourceUpdatedAt:
@@ -263,33 +285,71 @@ const normalizeDietFavorite = (
 export const normalizeExpandedSyncCollections = (
   snapshot: Partial<DBData>,
   defaultWaterGoal = 2000,
-): Pick<DBData, ExpandedSyncCollectionKey> => ({
-  courses: Array.isArray(snapshot.courses)
-    ? snapshot.courses.map((course) => normalizeCourse(course))
-    : [],
-  courseExceptions: Array.isArray(snapshot.courseExceptions)
-    ? snapshot.courseExceptions.map((exception) =>
-        normalizeCourseException(exception),
-      )
-    : [],
-  semesters: Array.isArray(snapshot.semesters)
-    ? snapshot.semesters.map((semester) => normalizeSemester(semester))
-    : [],
-  weeklyReviews: Array.isArray(snapshot.weeklyReviews)
-    ? snapshot.weeklyReviews.map((review) => normalizeWeeklyReview(review))
-    : [],
-  sleepRecords: Array.isArray(snapshot.sleepRecords)
-    ? snapshot.sleepRecords.map((record) => normalizeSleepRecord(record))
-    : [],
-  dietRecords: Array.isArray(snapshot.dietRecords)
-    ? snapshot.dietRecords.map((record) => normalizeDietRecord(record))
-    : [],
-  dietFavorites: Array.isArray(snapshot.dietFavorites)
-    ? snapshot.dietFavorites.map((favorite) => normalizeDietFavorite(favorite))
-    : [],
-  waterRecords: Array.isArray(snapshot.waterRecords)
-    ? snapshot.waterRecords.map((record) =>
-        normalizeDailyWaterRecord(record as any, defaultWaterGoal),
-      )
-    : [],
-});
+): Pick<DBData, ExpandedSyncCollectionKey> => {
+  const normalizedWaterRaw = Array.isArray(snapshot.waterRecords)
+    ? snapshot.waterRecords
+        .filter(isPlainRecord)
+        .map((record) => normalizeDailyWaterRecord(record as any, defaultWaterGoal))
+    : [];
+  const waterByDate = new Map<string, ReturnType<typeof normalizeDailyWaterRecord>>();
+  for (const record of normalizedWaterRaw) {
+    const existing = waterByDate.get(record.date);
+    if (!existing) {
+      waterByDate.set(record.date, record);
+    } else {
+      waterByDate.set(record.date, mergeWaterRecords(existing, record, defaultWaterGoal));
+    }
+  }
+
+  return {
+    courses: deduplicateIds(
+      'course',
+      Array.isArray(snapshot.courses)
+        ? snapshot.courses.filter(isPlainRecord).map((course) => normalizeCourse(course as Partial<Course>))
+        : [],
+    ),
+    courseExceptions: deduplicateIds(
+      'course-exc',
+      Array.isArray(snapshot.courseExceptions)
+        ? snapshot.courseExceptions
+            .filter(isPlainRecord)
+            .map((exception) => normalizeCourseException(exception as Partial<CourseException>))
+        : [],
+    ),
+    semesters: deduplicateIds(
+      'semester',
+      Array.isArray(snapshot.semesters)
+        ? snapshot.semesters.filter(isPlainRecord).map((semester) => normalizeSemester(semester as Partial<Semester>))
+        : [],
+    ),
+    weeklyReviews: deduplicateIds(
+      'weekly-review',
+      Array.isArray(snapshot.weeklyReviews)
+        ? snapshot.weeklyReviews
+            .filter(isPlainRecord)
+            .map((review) => normalizeWeeklyReview(review as Partial<WeeklyReview>))
+        : [],
+    ),
+    sleepRecords: deduplicateIds(
+      'sleep',
+      Array.isArray(snapshot.sleepRecords)
+        ? snapshot.sleepRecords.filter(isPlainRecord).map((record) => normalizeSleepRecord(record as Partial<SleepRecord>))
+        : [],
+    ),
+    dietRecords: deduplicateIds(
+      'diet',
+      Array.isArray(snapshot.dietRecords)
+        ? snapshot.dietRecords.filter(isPlainRecord).map((record) => normalizeDietRecord(record as Partial<DietRecord>))
+        : [],
+    ),
+    dietFavorites: deduplicateIds(
+      'diet-fav',
+      Array.isArray(snapshot.dietFavorites)
+        ? snapshot.dietFavorites
+            .filter(isPlainRecord)
+            .map((favorite) => normalizeDietFavorite(favorite as Partial<DietFavorite>))
+        : [],
+    ),
+    waterRecords: deduplicateIds('water', [...waterByDate.values()]),
+  };
+};

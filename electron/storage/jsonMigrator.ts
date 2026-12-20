@@ -108,6 +108,20 @@ export const archiveCorruptSqliteFile = (sqlitePath: string): string => {
     `${sqlitePath}.${CORRUPT_MARKER}${formatTimestamp(new Date())}`,
   );
   fs.renameSync(sqlitePath, archivePath);
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecarPath = `${sqlitePath}${suffix}`;
+    try {
+      if (fs.existsSync(sidecarPath)) {
+        fs.renameSync(sidecarPath, `${archivePath}${suffix}`);
+      }
+    } catch {
+      try {
+        fs.rmSync(sidecarPath, { force: true });
+      } catch {
+        // Best-effort sidecar cleanup after archiving corrupt main DB.
+      }
+    }
+  }
   return archivePath;
 };
 
@@ -325,6 +339,12 @@ export const migrateJsonToSqlite = async (
       try {
         if (fs.existsSync(sqlitePath)) {
           fs.rmSync(sqlitePath);
+        }
+        for (const suffix of ['-wal', '-shm', '-journal']) {
+          const sidecarPath = `${sqlitePath}${suffix}`;
+          if (fs.existsSync(sidecarPath)) {
+            fs.rmSync(sidecarPath, { force: true });
+          }
         }
       } catch (cleanupError) {
         console.error(

@@ -323,6 +323,9 @@ vi.mock('./db', () => ({
   getMainDB: vi.fn(() => defaultMainDb),
   getMainSqliteDatabase: vi.fn(() => null),
   mutateMainDB: mutateMainDBMock,
+  runWithMainDBWriteLock: vi.fn(async <T>(task: () => Promise<T>) => task()),
+  clearV2Tables: vi.fn(),
+  setDbLifecycleHooks: vi.fn(),
   broadcastDBUpdated: broadcastDBUpdatedMock,
   broadcastAllDBCollections: broadcastAllDBCollectionsMock,
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
@@ -354,6 +357,8 @@ vi.mock('./notes', () => ({
   collectNotesForFts: vi.fn(async () => []),
   getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\LifeManager\\Notes')),
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
+  resetNotesFtsInitialized: vi.fn(),
+  syncAllNotesFtsBestEffort: vi.fn(async () => {}),
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
     capturedNotesWriteGuard = guard;
   }),

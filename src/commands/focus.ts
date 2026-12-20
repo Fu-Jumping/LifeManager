@@ -76,7 +76,7 @@ const buildHabitDurationMap = (logs: FocusLog[]) => {
   return byHabitDate;
 };
 
-const buildFocusDayRecords = (
+export const buildFocusDayRecords = (
   logs: FocusLog[],
   existingRecords: ProgressRecord[],
   tasks: Task[],
@@ -254,8 +254,13 @@ export const computeFocusMutationDraft = (
     snapshot.tasks,
     nowIso,
   );
+  const deletedTaskIds = new Set(
+    snapshot.tasks.filter((task) => Boolean(task.deletedAt)).map((task) => task.id),
+  );
   const preservedProgressRecords = existingProgressRecords.filter(
-    (record) => !(record.source === 'focus' && record.unitType === 'day'),
+    (record) =>
+      !(record.source === 'focus' && record.unitType === 'day') ||
+      deletedTaskIds.has(record.taskId),
   );
   const updatedProgressRecords = [...preservedProgressRecords, ...rebuiltFocusRecords];
 

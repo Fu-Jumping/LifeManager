@@ -30,6 +30,10 @@ export interface ProjectMeta {
   completedAt?: string;
   reopenedAt?: string;
   completionSource?: 'auto' | 'manual';
+  completedProgressSnapshot?: {
+    currentBase: number;
+    totalBase: number;
+  };
 }
 
 export interface ProgressRecord {

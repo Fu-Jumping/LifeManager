@@ -12,10 +12,11 @@ import {
 } from '../src/shared/settings';
 import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNormalization';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
+import { cleanupOrphanedTaskDependentsInCollections } from '../src/shared/taskCleanup';
 import { formatLogicalDate } from '../src/utils/logicalDate';
 import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
-import { createFtsIndexRepository } from './storage/ftsIndexRepository';
-import { DB_COLLECTIONS, SCHEMA_VERSION, readSchemaVersion } from './storage/schema';
+import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
+import { DB_COLLECTIONS, SCHEMA_VERSION, V2_ENTITY_TABLE_NAMES, readSchemaVersion } from './storage/schema';
 import { isSqliteBusyOrLockedError, isSqliteCorruptError } from './storage/sqliteErrors';
 import { SqliteStore } from './storage/sqliteStore';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
@@ -102,8 +103,12 @@ const normalizeFocusLog = (log: FocusLog, fallbackIso: string): FocusLog => {
   });
 };
 
-const normalizeJournal = (journal: DailyJournal, fallbackIso: string): DailyJournal => ({
-  date: journal.date,
+const normalizeJournal = (
+  dateKey: string,
+  journal: DailyJournal,
+  fallbackIso: string,
+): DailyJournal => ({
+  date: dateKey,
   lifeLog: journal.lifeLog,
   ...(journal.showInLibrary !== undefined ? { showInLibrary: journal.showInLibrary } : {}),
   ...(typeof journal.mood === 'string' && journal.mood.trim() ? { mood: journal.mood.trim() } : {}),
@@ -301,15 +306,17 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
       ? snapshot.focusLogs.filter(isPlainObject).map((log) => normalizeFocusLog(log as unknown as FocusLog, metadataFallbackIso))
       : [],
     progressRecords: Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
+    taskOccurrences: Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [],
     countdowns: Array.isArray(snapshot.countdowns) ? snapshot.countdowns : [],
     journals: isJournalMap(snapshot.journals)
       ? Object.fromEntries(
           Object.entries(snapshot.journals)
             .filter(([, journal]) => isPlainObject(journal))
-            .map(([date, journal]) => [date, normalizeJournal(journal as unknown as DailyJournal, metadataFallbackIso)]),
+            .map(([date, journal]) => [date, normalizeJournal(date, journal as unknown as DailyJournal, metadataFallbackIso)]),
         )
       : {},
     dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
+    aiMemoryCards: Array.isArray(snapshot.aiMemoryCards) ? snapshot.aiMemoryCards : [],
     aiChatSessions: Array.isArray(snapshot.aiChatSessions) ? snapshot.aiChatSessions : [],
     aiChatMessages: Array.isArray(snapshot.aiChatMessages) ? snapshot.aiChatMessages : [],
     aiActionProposals: Array.isArray(snapshot.aiActionProposals) ? snapshot.aiActionProposals : [],
@@ -327,12 +334,63 @@ export const normalizeStoredDBSnapshot = (snapshot: Partial<DBData>): DBData =>
 export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =>
   normalizeSnapshot(snapshot, true);
 
+export interface DbLifecycleHooks {
+  reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void>;
+  purgeExternalUndoHistory?: () => Promise<void>;
+  onSqliteSwapped?: () => void;
+  onDatabaseCleared?: () => void;
+}
+
 let db: Pick<Low<DBData>, 'data' | 'write'>;
 let enqueueDBWrite = createSerialWriteQueue();
 let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
+let dbLifecycleHooks: DbLifecycleHooks = {};
 
 export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null): void => {
   externalWriteLeaseGuard = guard;
+};
+
+export const setDbLifecycleHooks = (hooks: DbLifecycleHooks): void => {
+  dbLifecycleHooks = { ...hooks };
+};
+
+export const clearV2Tables = (sqliteDb: Database.Database): void => {
+  const prevForeignKeys = Boolean(sqliteDb.pragma('foreign_keys', { simple: true }));
+  const deleteOrder = [
+    'memory_provenance',
+    'memory_items',
+    'memory_audit_log',
+    'user_profile_fields',
+    'profile_revision_proposals',
+    'agent_pending_runs',
+  ].filter((name) =>
+    (V2_ENTITY_TABLE_NAMES as readonly string[]).includes(name),
+  );
+  const existingTables = new Set(
+    (
+      sqliteDb
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name),
+  );
+
+  const runClear = sqliteDb.transaction(() => {
+    for (const table of deleteOrder) {
+      if (existingTables.has(table)) {
+        sqliteDb.prepare(`DELETE FROM "${table}"`).run();
+      }
+    }
+    if (existingTables.has('memory_items_fts')) {
+      sqliteDb.prepare('DELETE FROM "memory_items_fts"').run();
+    }
+  });
+
+  sqliteDb.pragma('foreign_keys = OFF');
+  try {
+    runClear();
+  } finally {
+    sqliteDb.pragma(`foreign_keys = ${prevForeignKeys ? 'ON' : 'OFF'}`);
+  }
 };
 
 const assertNoExternalWriteLease = (channel: string): void => {
@@ -341,6 +399,8 @@ const assertNoExternalWriteLease = (channel: string): void => {
 
 export const enqueueMainDBWrite = <T>(task: () => Promise<T>): Promise<T> =>
   enqueueDBWrite(task);
+
+export const runWithMainDBWriteLock = enqueueMainDBWrite;
 
 export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
   if (!db) {
@@ -372,10 +432,17 @@ export const setBackupOperationInFlight = (active: boolean): void => {
 
 export const isBackupOperationInFlight = (): boolean => backupOperationInFlight;
 
+const assertNoBackupInFlight = (): void => {
+  if (backupOperationInFlight) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
+};
+
 export const mutateMainDB = async <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
 ): Promise<T> =>
   enqueueDBWrite(async () => {
+    assertNoBackupInFlight();
     if (!db) {
       throw new Error('Database has not been initialized');
     }
@@ -414,7 +481,7 @@ const syncFtsForChangedKeys = (changedKeys: readonly (keyof DBData)[]): void => 
     return;
   }
   try {
-    createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
+    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
   } catch (error) {
     console.error('[DB FTS Sync] Incremental sync failed:', error);
   }
@@ -542,10 +609,13 @@ const runFsOpWithTransientRetrySync = (op: () => void): void => {
 
 const removeSqliteSidecarsSafely = (sqlitePath: string): void => {
   for (const suffix of ['-wal', '-shm', '-journal']) {
-    try {
-      fs.rmSync(`${sqlitePath}${suffix}`, { force: true });
-    } catch {
-      // Best-effort stale sidecar cleanup before swapping snapshot in.
+    const sidecarPath = `${sqlitePath}${suffix}`;
+    if (!fs.existsSync(sidecarPath)) {
+      continue;
+    }
+    runFsOpWithTransientRetrySync(() => fs.rmSync(sidecarPath, { force: true }));
+    if (fs.existsSync(sidecarPath)) {
+      throw new Error(`无法清理旧数据库附属文件，已中止切换：${sidecarPath}`);
     }
   }
 };
@@ -571,37 +641,58 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
       previousDb.close();
     }
 
-    if (fs.existsSync(prevBackupPath)) {
-      fs.unlinkSync(prevBackupPath);
-    }
-
+    let nextStore: SqliteStore | null = null;
+    let movedPrevToBackup = false;
     const hadPreviousFile = fs.existsSync(sqlitePath);
-    if (hadPreviousFile) {
-      runFsOpWithTransientRetrySync(() => fs.renameSync(sqlitePath, prevBackupPath));
-    }
-
-    removeSqliteSidecarsSafely(sqlitePath);
 
     try {
+      if (fs.existsSync(prevBackupPath)) {
+        runFsOpWithTransientRetrySync(() => fs.unlinkSync(prevBackupPath));
+      }
+
+      if (hadPreviousFile) {
+        runFsOpWithTransientRetrySync(() => fs.renameSync(sqlitePath, prevBackupPath));
+        movedPrevToBackup = true;
+      }
+
+      removeSqliteSidecarsSafely(sqlitePath);
+
       runFsOpWithTransientRetrySync(() => fs.copyFileSync(sourceDbPath, sqlitePath));
-      const nextStore = SqliteStore.open(sqlitePath);
+      nextStore = SqliteStore.open(sqlitePath);
       const normalized = normalizeStoredDBSnapshot(nextStore.data);
       if (JSON.stringify(normalized) !== JSON.stringify(nextStore.data)) {
         nextStore.data = normalized;
         await nextStore.write();
       }
       db = nextStore;
+      nextStore = null;
       if (fs.existsSync(prevBackupPath)) {
-        fs.unlinkSync(prevBackupPath);
+        runFsOpWithTransientRetrySync(() => fs.unlinkSync(prevBackupPath));
       }
+      dbLifecycleHooks.onSqliteSwapped?.();
     } catch (error) {
       try {
-        removeSqliteSidecarsSafely(sqlitePath);
-        if (fs.existsSync(sqlitePath)) {
-          fs.unlinkSync(sqlitePath);
+        nextStore?.close();
+      } catch {
+        // Ignore close failure while rolling back swapped database.
+      }
+      nextStore = null;
+
+      try {
+        try {
+          removeSqliteSidecarsSafely(sqlitePath);
+        } catch (sidecarError) {
+          console.error('[DB Swap] Failed to clear sidecars during rollback:', sidecarError);
         }
-        if (hadPreviousFile && fs.existsSync(prevBackupPath)) {
-          runFsOpWithTransientRetrySync(() => fs.renameSync(prevBackupPath, sqlitePath));
+        if (movedPrevToBackup) {
+          if (fs.existsSync(sqlitePath)) {
+            runFsOpWithTransientRetrySync(() => fs.unlinkSync(sqlitePath));
+          }
+          if (fs.existsSync(prevBackupPath)) {
+            runFsOpWithTransientRetrySync(() => fs.renameSync(prevBackupPath, sqlitePath));
+          }
+        }
+        if (hadPreviousFile && fs.existsSync(sqlitePath)) {
           db = SqliteStore.open(sqlitePath);
         }
       } catch (rollbackError) {
@@ -719,9 +810,26 @@ export const setupDB = async () => {
 
   const normalized = normalizeStoredDBSnapshot(db.data);
   const purged = purgeExpiredDeletedTasks(normalized.tasks);
-  const startupData = purged.purgedCount > 0
-    ? { ...normalized, tasks: purged.tasks }
-    : normalized;
+  let startupData: DBData = normalized;
+  if (purged.purgedCount > 0) {
+    const cleanedDependents = cleanupOrphanedTaskDependentsInCollections({
+      remainingTaskIds: new Set(purged.tasks.map((task) => task.id)),
+      progressRecords: normalized.progressRecords ?? [],
+      taskOccurrences: normalized.taskOccurrences ?? [],
+      courses: normalized.courses ?? [],
+    });
+    startupData = {
+      ...normalized,
+      tasks: purged.tasks,
+      ...(cleanedDependents.progressRecordsChanged
+        ? { progressRecords: cleanedDependents.progressRecords }
+        : {}),
+      ...(cleanedDependents.taskOccurrencesChanged
+        ? { taskOccurrences: cleanedDependents.taskOccurrences }
+        : {}),
+      ...(cleanedDependents.coursesChanged ? { courses: cleanedDependents.courses } : {}),
+    };
+  }
   if (JSON.stringify(startupData) !== JSON.stringify(db.data)) {
     db.data = startupData;
     await db.write();
@@ -745,6 +853,7 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:chat-mutate', async (event, mutation: ChatCollectionMutation) => {
     assertNoExternalWriteLease('db:chat-mutate');
+    assertNoBackupInFlight();
     const result = await chatCollections.mutate(mutation);
     for (const key of result.changedKeys) {
       broadcastDBUpdated(event?.sender ?? null, key, result.collections[key]);
@@ -762,7 +871,9 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:write', async (_, data: Partial<DBData>) => {
     assertNoExternalWriteLease('db:write');
+    assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
+      assertNoBackupInFlight();
       db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
       await db.write();
       syncFtsForChangedKeys(Object.keys(data ?? {}) as Array<keyof DBData>);
@@ -772,7 +883,9 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
     assertNoExternalWriteLease('db:update');
+    assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
+      assertNoBackupInFlight();
       db.data = normalizeStoredDBSnapshot({
         ...db.data,
         [key]:
@@ -790,12 +903,25 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
     assertNoExternalWriteLease('db:replace-all');
-    if (backupOperationInFlight) {
-      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
-    }
+    assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
       const next = await replaceAllDBData(db, snapshot);
+      const sqliteDb = getMainSqliteDatabase();
+      if (sqliteDb && sqliteDb.open) {
+        try {
+          clearV2Tables(sqliteDb);
+        } catch (clearError) {
+          console.error('[DB Replace All] Failed to clear v2 tables:', clearError);
+        }
+      }
       syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+      if (dbLifecycleHooks.reconcileJournalMirror) {
+        try {
+          await dbLifecycleHooks.reconcileJournalMirror(db.data.journals ?? {});
+        } catch (mirrorError) {
+          console.error('[DB Replace All] Failed to reconcile journal mirror:', mirrorError);
+        }
+      }
       broadcastAllDBCollections(event?.sender ?? null);
       return next;
     });
@@ -803,9 +929,7 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
     assertNoExternalWriteLease('db:clear-all');
-    if (backupOperationInFlight) {
-      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
-    }
+    assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
       const keepSettings = opts?.keepSettings !== false;
       const currentSettings = db.data.settings;
@@ -819,7 +943,26 @@ export const setupDB = async () => {
 
       db.data = nextData;
       await db.write();
+      const sqliteDb = getMainSqliteDatabase();
+      if (sqliteDb && sqliteDb.open) {
+        clearV2Tables(sqliteDb);
+      }
       syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+      if (dbLifecycleHooks.reconcileJournalMirror) {
+        try {
+          await dbLifecycleHooks.reconcileJournalMirror(db.data.journals ?? {});
+        } catch (mirrorError) {
+          console.error('[DB Clear All] Failed to reconcile journal mirror:', mirrorError);
+        }
+      }
+      if (dbLifecycleHooks.purgeExternalUndoHistory) {
+        try {
+          await dbLifecycleHooks.purgeExternalUndoHistory();
+        } catch (undoError) {
+          console.error('[DB Clear All] Failed to purge external undo history:', undoError);
+        }
+      }
+      dbLifecycleHooks.onDatabaseCleared?.();
       broadcastAllDBCollections(null);
       return cloneDBData(db.data);
     });

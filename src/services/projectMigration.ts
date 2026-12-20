@@ -24,7 +24,10 @@ export function migrateTasksToProjectModel(
           manualStatus: null,
           ...(task.status === 'completed'
             ? {
-                completedAt: formatLocalDateFromIso(task.updatedAt, dayStartHour) || undefined,
+                completedAt:
+                  formatLocalDateFromIso(task.updatedAt, dayStartHour) ||
+                  formatLocalDateFromIso(task.createdAt, dayStartHour) ||
+                  effectiveToday,
                 completionSource: 'manual' as const,
               }
             : {}),
@@ -49,7 +52,7 @@ export function syncProjectTasks(
   const autoCompletedTaskIds: string[] = [];
 
   const syncedTasks = tasks.map((task) => {
-    if (!isProjectTask(task)) return task;
+    if (!isProjectTask(task) || task.deletedAt) return task;
     const result = syncProjectTask(task, effectiveToday, dayStartHour);
     if (result.changed) changed = true;
     if (result.reopened) reopenedTaskIds.push(task.id);

@@ -43,6 +43,7 @@ export interface BackupServiceDeps {
   syncFtsAfterRestore: () => Promise<void>;
   readSafeStorePrefs: () => BackupSafeStorePrefs;
   writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => void;
+  withDBLock?: <T>(task: () => Promise<T>) => Promise<T>;
 }
 
 export interface ExportBackupPackageOptions {
@@ -62,6 +63,7 @@ export interface BackupService {
 }
 
 const CORE_SQLITE_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
+const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024;
 const SKIPPED_NOTE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
 const NOTES_META_DIR = '.lifemanager';
 const NOTES_META_FILE = 'note-meta.json';
@@ -315,7 +317,7 @@ const collectNotesEntries = async (
   const entries: ZipEntryInput[] = [];
   let notesFiles = 0;
 
-  const walk = async (dirPath: string): Promise<void> => {
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
     const names = await fs.readdir(dirPath);
     names.sort((a, b) => a.localeCompare(b));
 
@@ -333,7 +335,7 @@ const collectNotesEntries = async (
       if (stat.isSymbolicLink()) continue;
 
       if (stat.isDirectory()) {
-        if (name === NOTES_META_DIR) {
+        if (depth === 0 && name === NOTES_META_DIR) {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           try {
             const metaStat = await fs.lstat(metaPath);
@@ -356,7 +358,7 @@ const collectNotesEntries = async (
           continue;
         }
 
-        await walk(fullPath);
+        await walk(fullPath, depth + 1);
         continue;
       }
 
@@ -374,7 +376,7 @@ const collectNotesEntries = async (
     }
   };
 
-  await walk(notesRoot);
+  await walk(notesRoot, 0);
   entries.sort((a, b) => a.name.localeCompare(b.name));
   return { entries, notesFiles };
 };
@@ -464,12 +466,19 @@ const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): stri
     }
   }
   const segments = normalizedPosix.split('/');
-  for (const seg of segments) {
+  const isRootMetaEntry = normalizedPosix === NOTES_META_POSIX_PATH;
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
     const deviceStem = seg.trim().split('.')[0].trim();
+    const isHiddenDotDir =
+      !isRootMetaEntry &&
+      seg.startsWith('.') &&
+      i < segments.length - 1;
     if (
       !seg ||
       seg === '.' ||
       seg === '..' ||
+      isHiddenDotDir ||
       /[. ]$/.test(seg) ||
       WINDOWS_ILLEGAL_BACKUP_NAME_RE.test(seg) ||
       WINDOWS_RESERVED_BACKUP_STEM_RE.test(deviceStem)
@@ -549,49 +558,70 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-export-'));
     try {
       const notesRoot = path.resolve(await deps.getNotesRoot());
-      const sqliteDb = deps.getSqliteDatabase();
-      const legacySnapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+      const captureDb = async (): Promise<{
+        legacySnapshot: DBData;
+        dbEntry?: ZipEntryInput;
+        storageBackend: 'sqlite' | 'json';
+        schemaVersion: number;
+        userProfileFields: number;
+        memoryItems: number;
+      }> => {
+        const sqliteDb = deps.getSqliteDatabase();
+        const legacySnapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+        if (sqliteDb !== null) {
+          const tempDbPath = path.join(tempDir, 'lifemanager.db');
+          await sqliteDb.backup(tempDbPath);
 
-      const zipEntries: ZipEntryInput[] = [];
-      let storageBackend: 'sqlite' | 'json';
-      let schemaVersion = SCHEMA_VERSION;
-      let userProfileFields = 0;
-      let memoryItems = 0;
-
-      if (sqliteDb !== null) {
-        storageBackend = 'sqlite';
-        const tempDbPath = path.join(tempDir, 'lifemanager.db');
-        await sqliteDb.backup(tempDbPath);
-
-        const copyDb = new Database(tempDbPath);
-        try {
-          copyDb.pragma('journal_mode = DELETE');
-          expirePendingRunsInDb(copyDb);
-          const dbSchemaVersion = readSchemaVersion(copyDb);
-          if (dbSchemaVersion !== null) {
-            schemaVersion = dbSchemaVersion;
+          let dbVer = SCHEMA_VERSION;
+          let profileCount = 0;
+          let memoryCount = 0;
+          const copyDb = new Database(tempDbPath);
+          try {
+            copyDb.pragma('journal_mode = DELETE');
+            expirePendingRunsInDb(copyDb);
+            const dbSchemaVersion = readSchemaVersion(copyDb);
+            if (dbSchemaVersion !== null) {
+              dbVer = dbSchemaVersion;
+            }
+            const v2Counts = countV2RowsInDb(copyDb);
+            profileCount = v2Counts.userProfileFields;
+            memoryCount = v2Counts.memoryItems;
+          } finally {
+            copyDb.close();
           }
-          const v2Counts = countV2RowsInDb(copyDb);
-          userProfileFields = v2Counts.userProfileFields;
-          memoryItems = v2Counts.memoryItems;
-        } finally {
-          copyDb.close();
+
+          const dbBuffer = await fs.readFile(tempDbPath);
+          return {
+            legacySnapshot,
+            storageBackend: 'sqlite',
+            schemaVersion: dbVer,
+            userProfileFields: profileCount,
+            memoryItems: memoryCount,
+            dbEntry: {
+              name: 'lifemanager.db',
+              data: dbBuffer,
+              compress: true,
+            },
+          };
         }
 
-        const dbBuffer = await fs.readFile(tempDbPath);
-        zipEntries.push({
-          name: 'lifemanager.db',
-          data: dbBuffer,
-          compress: true,
-        });
-      } else {
-        storageBackend = 'json';
-        zipEntries.push({
-          name: 'db-snapshot.json',
-          data: Buffer.from(JSON.stringify(legacySnapshot, null, 2), 'utf-8'),
-          compress: true,
-        });
-      }
+        return {
+          legacySnapshot,
+          storageBackend: 'json',
+          schemaVersion: SCHEMA_VERSION,
+          userProfileFields: 0,
+          memoryItems: 0,
+          dbEntry: {
+            name: 'db-snapshot.json',
+            data: Buffer.from(JSON.stringify(legacySnapshot, null, 2), 'utf-8'),
+            compress: true,
+          },
+        };
+      };
+
+      const captured = deps.withDBLock ? await deps.withDBLock(captureDb) : await captureDb();
+      const { legacySnapshot, storageBackend, schemaVersion, userProfileFields, memoryItems } = captured;
+      const zipEntries: ZipEntryInput[] = captured.dbEntry ? [captured.dbEntry] : [];
 
       const collectedNotes = await collectNotesEntries(notesRoot);
       zipEntries.push(...collectedNotes.entries);
@@ -672,22 +702,45 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     };
   };
 
-  const inspectBackupFile = async (filePath: string): Promise<BackupInspectionResult> => {
+  const inspectBackupInternal = async (
+    filePath: string,
+  ): Promise<{
+    inspection: BackupInspectionResult;
+    rawBuffer?: Buffer;
+    entries?: Map<string, Buffer>;
+  }> => {
     const resolvedPath = path.resolve(filePath);
     let rawBuffer: Buffer;
     try {
+      const stat = await fs.stat(resolvedPath);
+      if (stat.size > MAX_BACKUP_FILE_BYTES) {
+        return {
+          inspection: {
+            valid: false,
+            kind: detectBackupKind(resolvedPath),
+            filePath: resolvedPath,
+            error: `备份文件体积超过安全上限（最大 ${Math.round(MAX_BACKUP_FILE_BYTES / (1024 * 1024))} MB）`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
+        };
+      }
       rawBuffer = await fs.readFile(resolvedPath);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
-        valid: false,
-        kind: detectBackupKind(resolvedPath),
-        filePath: resolvedPath,
-        error: `无法读取备份文件：${message}`,
-        includesNotes: false,
-        includesPrefs: false,
-        secretsExcluded: true,
-        warnings: [],
+        inspection: {
+          valid: false,
+          kind: detectBackupKind(resolvedPath),
+          filePath: resolvedPath,
+          error: `无法读取备份文件：${message}`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        },
       };
     }
 
@@ -697,41 +750,48 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
         if (!isPlainObject(parsed) || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.habits)) {
           return {
-            valid: false,
-            kind: 'json',
-            filePath: resolvedPath,
-            error: 'JSON 备份格式无效：缺少 tasks 或 habits 核心数组',
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'json',
+              filePath: resolvedPath,
+              error: 'JSON 备份格式无效：缺少 tasks 或 habits 核心数组',
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
 
         const normalized = deps.normalizeSnapshot(parsed);
         const summary = buildSummaryFromSnapshot(normalized);
         return {
-          valid: true,
-          kind: 'json',
-          filePath: resolvedPath,
-          storageBackend: 'json',
-          summary,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: ['纯 JSON 快照仅包含基础记录数据，不含笔记文件、应用偏好与 AI 记忆/画像数据。'],
+          inspection: {
+            valid: true,
+            kind: 'json',
+            filePath: resolvedPath,
+            storageBackend: 'json',
+            summary,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: ['纯 JSON 快照仅包含基础记录数据，不含笔记文件、应用偏好与 AI 记忆/画像数据。'],
+          },
+          rawBuffer,
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
-          valid: false,
-          kind: 'json',
-          filePath: resolvedPath,
-          error: `JSON 备份解析失败：${message}`,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'json',
+            filePath: resolvedPath,
+            error: `JSON 备份解析失败：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
     }
@@ -744,28 +804,32 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: `备份压缩包损坏或格式无效：${message}`,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份压缩包损坏或格式无效：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
       const manifestBuf = entries.get('manifest.json');
       if (!manifestBuf) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: '备份压缩包缺少 manifest.json 清单文件',
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: '备份压缩包缺少 manifest.json 清单文件',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
@@ -775,40 +839,46 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: `manifest.json 解析失败：${message}`,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `manifest.json 解析失败：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
       if (!isPlainObject(manifest) || manifest.formatVersion !== BACKUP_FORMAT_VERSION) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: `不支持的备份格式版本（${String((manifest as Partial<BackupManifest>)?.formatVersion)}）`,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `不支持的备份格式版本（${String((manifest as Partial<BackupManifest>)?.formatVersion)}）`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
       if (manifest.storageBackend !== 'sqlite' && manifest.storageBackend !== 'json') {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: 'manifest.json 中的 storageBackend 无效',
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 中的 storageBackend 无效',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
@@ -818,41 +888,65 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         manifest.schemaVersion < 1
       ) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: 'manifest.json 中的 schemaVersion 无效',
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 中的 schemaVersion 无效',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
       if (manifest.schemaVersion > SCHEMA_VERSION) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: `备份数据库版本（v${manifest.schemaVersion}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份数据库版本（v${manifest.schemaVersion}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
       if (!isValidSummary(manifest.summary) || !isPlainObject(manifest.entries)) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: 'manifest.json 缺少有效的 summary 或 entries 清单',
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 缺少有效的 summary 或 entries 清单',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
+      }
+
+      for (const entryName of entries.keys()) {
+        if (entryName === 'manifest.json') continue;
+        if (!Object.prototype.hasOwnProperty.call(manifest.entries, entryName)) {
+          return {
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份文件校验失败：发现未登记的额外条目 ${entryName}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
+          };
+        }
       }
 
       for (const [entryName, digest] of Object.entries(manifest.entries)) {
@@ -862,41 +956,47 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           typeof digest.sha256 !== 'string'
         ) {
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `manifest.json 中条目校验信息无效：${entryName}`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `manifest.json 中条目校验信息无效：${entryName}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
 
         const entryBuf = entries.get(entryName);
         if (!entryBuf) {
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `备份文件校验失败：缺少条目 ${entryName}`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份文件校验失败：缺少条目 ${entryName}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
 
         if (entryBuf.length !== digest.bytes || sha256Hex(entryBuf) !== digest.sha256) {
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `备份文件校验失败：${entryName} 已损坏或校验和不匹配`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份文件校验失败：${entryName} 已损坏或校验和不匹配`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
       }
@@ -905,14 +1005,16 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       const hasJsonSnapshot = entries.has('db-snapshot.json') && Object.prototype.hasOwnProperty.call(manifest.entries, 'db-snapshot.json');
       if (!hasSqliteDb && !hasJsonSnapshot) {
         return {
-          valid: false,
-          kind: 'zip',
-          filePath: resolvedPath,
-          error: '备份压缩包缺少核心数据库内容（lifemanager.db 或 db-snapshot.json）',
-          includesNotes: false,
-          includesPrefs: false,
-          secretsExcluded: true,
-          warnings: [],
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: '备份压缩包缺少核心数据库内容（lifemanager.db 或 db-snapshot.json）',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
         };
       }
 
@@ -929,28 +1031,32 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             quickCheckRows.every((row) => row.quick_check === 'ok');
           if (!quickCheckOk) {
             return {
-              valid: false,
-              kind: 'zip',
-              filePath: resolvedPath,
-              error: '备份数据库完整性校验失败（PRAGMA quick_check 未通过）',
-              includesNotes: false,
-              includesPrefs: false,
-              secretsExcluded: true,
-              warnings: [],
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: '备份数据库完整性校验失败（PRAGMA quick_check 未通过）',
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
             };
           }
 
           for (const requiredTable of CORE_SQLITE_TABLES) {
             if (!tableExists(checkDb, requiredTable)) {
               return {
-                valid: false,
-                kind: 'zip',
-                filePath: resolvedPath,
-                error: `备份数据库缺少核心表：${requiredTable}`,
-                includesNotes: false,
-                includesPrefs: false,
-                secretsExcluded: true,
-                warnings: [],
+                inspection: {
+                  valid: false,
+                  kind: 'zip',
+                  filePath: resolvedPath,
+                  error: `备份数据库缺少核心表：${requiredTable}`,
+                  includesNotes: false,
+                  includesPrefs: false,
+                  secretsExcluded: true,
+                  warnings: [],
+                },
               };
             }
           }
@@ -958,27 +1064,31 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           const dbSchemaVer = readSchemaVersion(checkDb);
           if (dbSchemaVer !== null && dbSchemaVer > SCHEMA_VERSION) {
             return {
-              valid: false,
-              kind: 'zip',
-              filePath: resolvedPath,
-              error: `备份数据库内部版本（v${dbSchemaVer}）高于当前应用支持版本（v${SCHEMA_VERSION}）`,
-              includesNotes: false,
-              includesPrefs: false,
-              secretsExcluded: true,
-              warnings: [],
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `备份数据库内部版本（v${dbSchemaVer}）高于当前应用支持版本（v${SCHEMA_VERSION}）`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
             };
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `备份数据库校验失败：${message}`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份数据库校验失败：${message}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         } finally {
           checkDb?.close();
@@ -994,28 +1104,32 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             !Array.isArray(parsedSnapshot.habits)
           ) {
             return {
-              valid: false,
-              kind: 'zip',
-              filePath: resolvedPath,
-              error: '备份内 db-snapshot.json 格式无效',
-              includesNotes: false,
-              includesPrefs: false,
-              secretsExcluded: true,
-              warnings: [],
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: '备份内 db-snapshot.json 格式无效',
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
             };
           }
           deps.normalizeSnapshot(parsedSnapshot);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `备份内 db-snapshot.json 解析失败：${message}`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份内 db-snapshot.json 解析失败：${message}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
       }
@@ -1032,14 +1146,16 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: `备份内偏好设置格式无效：${message}`,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份内偏好设置格式无效：${message}`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
       }
@@ -1061,14 +1177,16 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
-            valid: false,
-            kind: 'zip',
-            filePath: resolvedPath,
-            error: message,
-            includesNotes: false,
-            includesPrefs: false,
-            secretsExcluded: true,
-            warnings: [],
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: message,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
           };
         }
       }
@@ -1083,26 +1201,34 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       }
 
       return {
-        valid: true,
-        kind: 'zip',
-        filePath: resolvedPath,
-        exportedAt: manifest.exportedAt,
-        appVersion: manifest.appVersion,
-        schemaVersion: manifest.schemaVersion,
-        storageBackend: manifest.storageBackend,
-        summary: manifest.summary,
-        includesNotes,
-        includesPrefs,
-        secretsExcluded: true,
-        warnings,
+        inspection: {
+          valid: true,
+          kind: 'zip',
+          filePath: resolvedPath,
+          exportedAt: manifest.exportedAt,
+          appVersion: manifest.appVersion,
+          schemaVersion: manifest.schemaVersion,
+          storageBackend: manifest.storageBackend,
+          summary: manifest.summary,
+          includesNotes,
+          includesPrefs,
+          secretsExcluded: true,
+          warnings,
+        },
+        rawBuffer,
+        entries,
       };
     } finally {
       await removeDirSafely(tempDir);
     }
   };
 
+  const inspectBackupFile = async (filePath: string): Promise<BackupInspectionResult> =>
+    (await inspectBackupInternal(filePath)).inspection;
+
   const restoreBackupFile = async (filePath: string): Promise<BackupRestoreResult> => {
-    const inspection = await inspectBackupFile(filePath);
+    const inspected = await inspectBackupInternal(filePath);
+    const { inspection } = inspected;
     if (!inspection.valid || !inspection.summary) {
       throw new Error(inspection.error || '备份文件校验失败，已中止恢复');
     }
@@ -1121,21 +1247,28 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
     const warnings = [...inspection.warnings];
     let rendererPrefs: BackupRendererPrefs | undefined;
+    const previousSafeStorePrefs = sanitizeSafeStorePrefs(deps.readSafeStorePrefs());
+    let dbSwapped = false;
+    let notesMutated = false;
+    let prefsMutated = false;
+    let existingNoteBackupEntries: ZipEntryInput[] = [];
+    let notesRootForRollback: string | null = null;
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
     try {
-      const rawBuffer = await fs.readFile(inspection.filePath);
-
       if (inspection.kind === 'json') {
+        const rawBuffer = inspected.rawBuffer!;
         const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
         const normalized = deps.normalizeSnapshot(parsed);
         await deps.replaceAllLegacySnapshot(normalized);
+        dbSwapped = true;
       } else {
-        const entries = readZipBuffer(rawBuffer);
+        const entries = inspected.entries!;
         const noteEntries = [...entries.entries()].filter(([name]) =>
           name.startsWith('notes/'),
         );
         const notesRoot = path.resolve(await deps.getNotesRoot());
+        notesRootForRollback = notesRoot;
         const preparedNoteWrites: Array<{ destPath: string; payload: Buffer | string }> = [];
         for (const [entryName, data] of noteEntries) {
           const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
@@ -1145,6 +1278,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             : data;
           preparedNoteWrites.push({ destPath, payload });
         }
+
+        const existingNotes = await collectNotesEntries(notesRoot);
+        existingNoteBackupEntries = existingNotes.entries;
 
         if (entries.has('lifemanager.db')) {
           const tempDbPath = path.join(tempDir, 'restore.db');
@@ -1164,8 +1300,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
           if (deps.getSqliteDatabase() !== null) {
             await deps.swapMainSqliteFile(tempDbPath);
+            dbSwapped = true;
           } else if (extractedSnapshot) {
             await deps.replaceAllLegacySnapshot(extractedSnapshot);
+            dbSwapped = true;
             warnings.push('当前应用处于旧版 JSON 存储模式，已恢复核心记录数据（AI 记忆与画像表需在 SQLite 模式下恢复）。');
           }
         } else if (entries.has('db-snapshot.json')) {
@@ -1174,16 +1312,16 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           ) as unknown;
           const normalized = deps.normalizeSnapshot(parsedSnapshot);
           await deps.replaceAllLegacySnapshot(normalized);
+          dbSwapped = true;
         }
 
-        if (preparedNoteWrites.length > 0) {
-          await fs.mkdir(notesRoot, { recursive: true });
-          await deleteExistingNotesFiles(notesRoot);
+        await fs.mkdir(notesRoot, { recursive: true });
+        notesMutated = true;
+        await deleteExistingNotesFiles(notesRoot);
 
-          for (const { destPath, payload } of preparedNoteWrites) {
-            await fs.mkdir(path.dirname(destPath), { recursive: true });
-            await atomicWriteFileSafe(destPath, payload);
-          }
+        for (const { destPath, payload } of preparedNoteWrites) {
+          await fs.mkdir(path.dirname(destPath), { recursive: true });
+          await atomicWriteFileSafe(destPath, payload);
         }
 
         const prefsBuf = entries.get('backup-prefs.json');
@@ -1192,6 +1330,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             prefsBuf.toString('utf-8'),
           ) as Partial<BackupPreferencesPayload>;
           deps.writeSafeStorePrefs(sanitizeSafeStorePrefs(parsedPrefs.store));
+          prefsMutated = true;
           rendererPrefs = sanitizeRendererPrefs(parsedPrefs.renderer);
         }
       }
@@ -1208,6 +1347,50 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         apiKeysExcludedNotice: true,
         warnings,
       };
+    } catch (error) {
+      if (notesMutated && notesRootForRollback) {
+        try {
+          await deleteExistingNotesFiles(notesRootForRollback);
+          for (const entry of existingNoteBackupEntries) {
+            const relPosix = entry.name.slice('notes/'.length).replace(/\\/g, '/');
+            const destPath = validateBackupNoteEntryPath(entry.name, notesRootForRollback);
+            const payload = relPosix === NOTES_META_POSIX_PATH
+              ? transformNoteMetaDocKeys(entry.data.toString('utf-8'), false)
+              : entry.data;
+            await fs.mkdir(path.dirname(destPath), { recursive: true });
+            await atomicWriteFileSafe(destPath, payload);
+          }
+        } catch {
+          // Best-effort notes rollback; original error is rethrown with preRestoreBackupPath.
+        }
+      }
+      if (prefsMutated) {
+        try {
+          deps.writeSafeStorePrefs(previousSafeStorePrefs);
+        } catch {
+          // Best-effort prefs rollback.
+        }
+      }
+      if (dbSwapped) {
+        try {
+          const rollbackRaw = await fs.readFile(preRestoreBackupPath);
+          const rollbackEntries = readZipBuffer(rollbackRaw);
+          if (rollbackEntries.has('lifemanager.db') && deps.getSqliteDatabase() !== null) {
+            const rollbackDbPath = path.join(tempDir, 'rollback.db');
+            await fs.writeFile(rollbackDbPath, rollbackEntries.get('lifemanager.db')!);
+            await deps.swapMainSqliteFile(rollbackDbPath);
+          } else if (rollbackEntries.has('db-snapshot.json')) {
+            const parsed = JSON.parse(rollbackEntries.get('db-snapshot.json')!.toString('utf-8'));
+            await deps.replaceAllLegacySnapshot(deps.normalizeSnapshot(parsed));
+          }
+          await deps.reconcileJournalMirror();
+          await deps.syncFtsAfterRestore();
+        } catch {
+          // Best-effort DB rollback; surface preRestoreBackupPath to user below.
+        }
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`恢复过程中发生错误：${message}（恢复前安全快照保存在：${preRestoreBackupPath}）`);
     } finally {
       await removeDirSafely(tempDir);
     }

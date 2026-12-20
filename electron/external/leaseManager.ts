@@ -432,6 +432,7 @@ export const createExternalAgentLeaseManager = (
   const runPostBatchReconciliation = async (): Promise<void> => {
     if (deps.mutateDB) {
       await deps.mutateDB((draft) => {
+        const beforeSnapshot = structuredClone(draft);
         const defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
         const normalizedWater = (draft.waterRecords ?? []).map((record) =>
           normalizeDailyWaterRecord(record, defaultGoal),
@@ -441,8 +442,14 @@ export const createExternalAgentLeaseManager = (
         draft.dailyStats = nextStats;
         const normalized = normalizeStoredDBSnapshot(draft);
         Object.assign(draft, normalized);
+        const changedKeys: Array<keyof DBData> = [];
+        for (const key of Object.keys(draft) as Array<keyof DBData>) {
+          if (JSON.stringify(beforeSnapshot[key]) !== JSON.stringify(draft[key])) {
+            changedKeys.push(key);
+          }
+        }
         return {
-          changedKeys: ['waterRecords', 'dailyStats'],
+          changedKeys: changedKeys.length > 0 ? changedKeys : ['waterRecords', 'dailyStats'],
           result: undefined,
         };
       });
@@ -1256,7 +1263,18 @@ export const createExternalAgentLeaseManager = (
       });
 
       if (managedAutoBatch) {
-        await commitBatchInternal(targetBatchId);
+        const commitRes = await commitBatchInternal(targetBatchId);
+        if (!commitRes.ok) {
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            batchId: targetBatchId,
+            errorCode: commitRes.errorCode ?? 'COMMIT_FAILED',
+            errorMessage: commitRes.errorMessage ?? '批次提交失败',
+            undoAvailable: false,
+          };
+        }
       } else {
         touchToolActivity(targetBatchId);
       }

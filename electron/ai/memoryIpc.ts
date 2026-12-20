@@ -104,7 +104,10 @@ export const createAIMemoryService = (
       includeArchived: query?.includeArchived ?? true,
       includeExcluded: query?.includeExcluded ?? true,
       includeInvalidated: false,
-      limit: query?.limit ?? 100,
+      limit:
+        typeof query?.limit === 'number' && Number.isFinite(query.limit)
+          ? Math.max(1, Math.min(500, Math.trunc(query.limit)))
+          : 100,
       nowIso,
     });
 

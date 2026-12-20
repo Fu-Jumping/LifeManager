@@ -35,6 +35,7 @@ export interface ExternalSnapshotServiceDeps {
   getFtsRepo?: () => FtsIndexRepository | null;
   ftsRepo?: FtsIndexRepository | null;
   syncFtsRecords?: (snapshot: DBData) => void;
+  withDBLock?: <T>(task: () => Promise<T>) => Promise<T>;
   maxSnapshots?: number;
   now?: () => string;
 }
@@ -345,62 +346,63 @@ const restoreV2TablesFromSqliteBackup = (
       'agent_pending_runs',
     ].filter((name) => V2_ENTITY_TABLE_NAMES.includes(name as (typeof V2_ENTITY_TABLE_NAMES)[number]));
 
+    const prevForeignKeys = Boolean(liveDb.pragma('foreign_keys', { simple: true }));
     const restoreTx = liveDb.transaction(() => {
-      liveDb.pragma('foreign_keys = OFF');
-      try {
-        for (const table of deleteOrder) {
-          if (tableExists(liveDb, table)) {
-            liveDb.prepare(`DELETE FROM "${table}"`).run();
-          }
+      for (const table of deleteOrder) {
+        if (tableExists(liveDb, table)) {
+          liveDb.prepare(`DELETE FROM "${table}"`).run();
         }
-        if (tableExists(liveDb, 'memory_items_fts')) {
-          liveDb.prepare('DELETE FROM "memory_items_fts"').run();
-        }
+      }
+      if (tableExists(liveDb, 'memory_items_fts')) {
+        liveDb.prepare('DELETE FROM "memory_items_fts"').run();
+      }
 
-        const insertOrder = [...deleteOrder].reverse();
-        for (const table of insertOrder) {
-          if (!tableExists(liveDb, table) || !tableExists(backupDb, table)) {
-            continue;
-          }
-          const rows = backupDb.prepare(`SELECT * FROM "${table}"`).all() as Array<
-            Record<string, unknown>
-          >;
-          if (rows.length === 0) continue;
-          const cols = Object.keys(rows[0]!);
-          const quotedCols = cols.map((col) => `"${col}"`).join(', ');
-          const placeholders = cols.map(() => '?').join(', ');
-          const insertStmt = liveDb.prepare(
-            `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders})`,
-          );
-          for (const row of rows) {
-            insertStmt.run(...cols.map((col) => row[col]));
-          }
+      const insertOrder = [...deleteOrder].reverse();
+      for (const table of insertOrder) {
+        if (!tableExists(liveDb, table) || !tableExists(backupDb, table)) {
+          continue;
         }
+        const rows = backupDb.prepare(`SELECT * FROM "${table}"`).all() as Array<
+          Record<string, unknown>
+        >;
+        if (rows.length === 0) continue;
+        const cols = Object.keys(rows[0]!);
+        const quotedCols = cols.map((col) => `"${col}"`).join(', ');
+        const placeholders = cols.map(() => '?').join(', ');
+        const insertStmt = liveDb.prepare(
+          `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders})`,
+        );
+        for (const row of rows) {
+          insertStmt.run(...cols.map((col) => row[col]));
+        }
+      }
 
-        if (
-          tableExists(liveDb, 'memory_items_fts')
-          && tableExists(backupDb, 'memory_items_fts')
-        ) {
-          const ftsRows = backupDb
-            .prepare('SELECT memory_id, segmented_text, tags_text FROM "memory_items_fts"')
-            .all() as Array<{
-              memory_id: string;
-              segmented_text: string;
-              tags_text: string;
-            }>;
-          const insertFts = liveDb.prepare(
-            'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
-          );
-          for (const row of ftsRows) {
-            insertFts.run(row.memory_id, row.segmented_text, row.tags_text);
-          }
+      if (
+        tableExists(liveDb, 'memory_items_fts')
+        && tableExists(backupDb, 'memory_items_fts')
+      ) {
+        const ftsRows = backupDb
+          .prepare('SELECT memory_id, segmented_text, tags_text FROM "memory_items_fts"')
+          .all() as Array<{
+            memory_id: string;
+            segmented_text: string;
+            tags_text: string;
+          }>;
+        const insertFts = liveDb.prepare(
+          'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+        );
+        for (const row of ftsRows) {
+          insertFts.run(row.memory_id, row.segmented_text, row.tags_text);
         }
-      } finally {
-        liveDb.pragma('foreign_keys = ON');
       }
     });
 
-    restoreTx();
+    liveDb.pragma('foreign_keys = OFF');
+    try {
+      restoreTx();
+    } finally {
+      liveDb.pragma(`foreign_keys = ${prevForeignKeys ? 'ON' : 'OFF'}`);
+    }
   } finally {
     backupDb.close();
   }
@@ -505,20 +507,28 @@ export const createExternalSnapshotService = (
     let hasNotesSnapshot = false;
     let hasJournalsBackup = false;
 
-    const sqliteDb = deps.getSqliteDatabase?.() ?? null;
-    if (sqliteDb && sqliteDb.open) {
-      const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
-      await sqliteDb.backup(backupPath);
-      hasSqliteBackup = true;
-    }
+    const captureDbState = async () => {
+      const sqliteDb = deps.getSqliteDatabase?.() ?? null;
+      if (sqliteDb && sqliteDb.open) {
+        const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
+        await sqliteDb.backup(backupPath);
+        hasSqliteBackup = true;
+      }
 
-    if (deps.getDBData) {
-      const dbData = deps.getDBData();
-      await atomicWriteFile(
-        path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE),
-        JSON.stringify(dbData, null, 2),
-      );
-      hasJsonSnapshot = true;
+      if (deps.getDBData) {
+        const dbData = deps.getDBData();
+        await atomicWriteFile(
+          path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE),
+          JSON.stringify(dbData, null, 2),
+        );
+        hasJsonSnapshot = true;
+      }
+    };
+
+    if (deps.withDBLock) {
+      await deps.withDBLock(captureDbState);
+    } else {
+      await captureDbState();
     }
 
     if (deps.getNotesRoot) {
@@ -733,7 +743,32 @@ export const createExternalSnapshotService = (
     if (validatedNotesPairs && resolvedNotesRoot) {
       const notesRoot = resolvedNotesRoot;
       const validatedPairs = validatedNotesPairs;
-      {
+      const rollbackDir = `${notesRoot}.lm-restore-rollback-${Date.now()}`;
+      let backedUpExistingNotes = false;
+      const existingSnapshot = await collectNoteFilesForSnapshot(notesRoot).catch(() => ({
+        files: [] as string[],
+        hasNoteMeta: false,
+      }));
+      try {
+        if (existingSnapshot.files.length > 0 || existingSnapshot.hasNoteMeta) {
+          await fs.mkdir(rollbackDir, { recursive: true });
+          for (const relPosix of existingSnapshot.files) {
+            const src = path.join(notesRoot, ...relPosix.split('/'));
+            const dest = path.join(rollbackDir, ...relPosix.split('/'));
+            await fs.mkdir(path.dirname(dest), { recursive: true });
+            await fs.copyFile(src, dest);
+          }
+          if (existingSnapshot.hasNoteMeta) {
+            const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+            const metaDest = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
+            if (await pathExists(metaSrc)) {
+              await fs.mkdir(path.dirname(metaDest), { recursive: true });
+              await fs.copyFile(metaSrc, metaDest);
+            }
+          }
+          backedUpExistingNotes = true;
+        }
+
         await fs.mkdir(notesRoot, { recursive: true });
         await cleanNotesDirectory(notesRoot);
 
@@ -753,6 +788,35 @@ export const createExternalSnapshotService = (
           }
         }
         restoredNotes = true;
+      } catch (noteErr) {
+        if (backedUpExistingNotes) {
+          try {
+            await cleanNotesDirectory(notesRoot);
+            for (const relPosix of existingSnapshot.files) {
+              const src = path.join(rollbackDir, ...relPosix.split('/'));
+              const dest = path.join(notesRoot, ...relPosix.split('/'));
+              if (await pathExists(src)) {
+                await fs.mkdir(path.dirname(dest), { recursive: true });
+                await atomicWriteFile(dest, await fs.readFile(src));
+              }
+            }
+            if (existingSnapshot.hasNoteMeta) {
+              const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
+              const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+              if (await pathExists(metaSrc)) {
+                await fs.mkdir(path.dirname(metaDest), { recursive: true });
+                await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
+              }
+            }
+          } catch {
+            // Preserve original error.
+          }
+        }
+        throw noteErr;
+      } finally {
+        if (backedUpExistingNotes) {
+          await fs.rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
+        }
       }
     }
 
