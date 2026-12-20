@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 
 import type {
   DailySummarySections,
@@ -36,6 +36,9 @@ type HomeDailySummaryPageProps = {
   onAddTask: () => void;
   onOpenTomorrowPlan: () => void;
   onSetHabitValue: (habit: Habit, value: number, recordId?: string) => void;
+  onIncrementHabit?: (habit: Habit) => void;
+  pendingTaskIds?: ReadonlySet<string>;
+  pendingHabitIds?: ReadonlySet<string>;
   onStartHabitFocus: (habit: Habit) => void;
   onOpenFocusRecord: () => void;
   onExportJournal: () => void;
@@ -64,6 +67,9 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onAddTask,
   onOpenTomorrowPlan,
   onSetHabitValue,
+  onIncrementHabit,
+  pendingTaskIds,
+  pendingHabitIds,
   onStartHabitFocus,
   onOpenFocusRecord,
   onExportJournal,
@@ -74,6 +80,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
 }) => {
   const [journalModalOpen, setJournalModalOpen] = useState(false);
   const [journalSaving, setJournalSaving] = useState(false);
+  const journalSavingRef = useRef(false);
 
   const model = useMemo(
     () => buildHomeSummaryModel(data, currentDate, nowMs),
@@ -88,6 +95,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   };
 
   const handleJournalClose = async () => {
+    if (journalSavingRef.current) return;
+    journalSavingRef.current = true;
     setJournalSaving(true);
     try {
       await onFlushJournalSave();
@@ -95,6 +104,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     } catch {
       // 错误提示已由 onFlushJournalSave 弹出，保留弹窗供用户重试
     } finally {
+      journalSavingRef.current = false;
       setJournalSaving(false);
     }
   };
@@ -133,6 +143,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               onOpenTomorrowPlan={onOpenTomorrowPlan}
               showTomorrowPlan={sectionVisibility.tomorrowTasks}
               onToggle={onToggleTask}
+              pendingTaskIds={pendingTaskIds}
               onOpenTask={onOpenTask}
             />
           ) : null,
@@ -143,7 +154,14 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             <HomeHabitsCard
               habits={model.habits}
               onToggle={handleHabitToggle}
-              onIncrement={(habit, value, recordId) => onSetHabitValue(habit, value, recordId)}
+              pendingHabitIds={pendingHabitIds}
+              onIncrement={(habit, value, recordId) => {
+                if (onIncrementHabit) {
+                  onIncrementHabit(habit);
+                  return;
+                }
+                onSetHabitValue(habit, value, recordId);
+              }}
               onStartFocus={onStartHabitFocus}
               onManageHabits={onNavigate ? () => onNavigate('12') : undefined}
             />

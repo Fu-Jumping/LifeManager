@@ -5,7 +5,7 @@ import { App as AntdApp, message } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
 import { getDB } from '../services/db';
-import { saveTask, softDeleteTask } from '../commands/tasks';
+import { saveTask, softDeleteTask, updateTaskFields } from '../commands/tasks';
 import dayjs from 'dayjs';
 import { useTaskManagerActions, PROJECT_PROGRESS_FULL_BLOCK_MESSAGE } from './task-manager/hooks/useTaskManagerActions';
 import { useTaskManagerDerivedData } from './task-manager/hooks/useTaskManagerDerivedData';
@@ -31,6 +31,11 @@ vi.mock('../commands/tasks', () => ({
   softDeleteTask: vi.fn(async () => ({
     changed: true,
     tasks: [],
+  })),
+  updateTaskFields: vi.fn(async (taskId: string, patch: Partial<Task>) => ({
+    changed: true,
+    task: makeTask({ id: taskId, ...patch }),
+    tasks: [makeTask({ id: taskId, ...patch })],
   })),
 }));
 
@@ -97,11 +102,10 @@ describe('TaskManager Stage 2A regressions', () => {
       });
     });
 
-    expect(saveTask).toHaveBeenCalledWith(expect.objectContaining({
-      id: 't-scene',
-      status: 'in_review',
+    expect(updateTaskFields).toHaveBeenCalledWith('t-scene', {
       scene: undefined,
-    }));
+    });
+    expect(saveTask).not.toHaveBeenCalled();
 
     await act(async () => {
       await result.current.onDragEnd({
@@ -115,11 +119,9 @@ describe('TaskManager Stage 2A regressions', () => {
       });
     });
 
-    expect(saveTask).toHaveBeenLastCalledWith(expect.objectContaining({
-      id: 't-scene',
-      status: 'in_review',
+    expect(updateTaskFields).toHaveBeenLastCalledWith('t-scene', {
       scene: 'life',
-    }));
+    });
   });
 
   it('blocks dragging a 100%-reached project out of completed in status kanban (TM-01 & TM-06)', async () => {

@@ -578,7 +578,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           title="确定删除此任务吗？"
                           onConfirm={(event) => {
                             event?.stopPropagation();
-                            onDelete(row.task);
+                            return onDelete(row.task);
                           }}
                           onCancel={(event) => event?.stopPropagation()}
                           okText="删除"

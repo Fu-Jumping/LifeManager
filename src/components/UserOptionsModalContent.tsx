@@ -210,6 +210,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const programmaticScrollCleanupRef = useRef<(() => void) | null>(null);
     const scrollAnimationFrameRef = useRef<number | null>(null);
     const closeConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+    const clearConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+    const browserImportConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+    const savingRef = useRef(false);
+    const backupBusyRef = useRef(false);
+    const reloadingAfterMutationRef = useRef(false);
+    const selectingExportPathRef = useRef(false);
+    const aiValidationInFlightRef = useRef(false);
+    const aiValidationRequestIdRef = useRef(0);
+    const aiWebSearchKeySavingRef = useRef(false);
+    const avatarLoadSeqRef = useRef(0);
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
@@ -299,10 +309,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             };
         } else {
             form.resetFields();
+            savingRef.current = false;
             setSaving(false);
-            setBackupBusy(false);
+            if (!reloadingAfterMutationRef.current) {
+                backupBusyRef.current = false;
+                setBackupBusy(false);
+            }
             closeConfirmRef.current?.destroy();
             closeConfirmRef.current = null;
+            clearConfirmRef.current?.destroy();
+            clearConfirmRef.current = null;
+            browserImportConfirmRef.current?.destroy();
+            browserImportConfirmRef.current = null;
+            selectingExportPathRef.current = false;
+            aiValidationRequestIdRef.current += 1;
+            aiValidationInFlightRef.current = false;
+            aiWebSearchKeySavingRef.current = false;
+            avatarLoadSeqRef.current += 1;
             if (programmaticScrollCleanupRef.current) {
                 programmaticScrollCleanupRef.current();
                 programmaticScrollCleanupRef.current = null;
@@ -596,7 +619,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
     };
 
-    const invalidateAiValidationState = () => {
+    const invalidateAiValidationState = (options?: { cancelInFlight?: boolean }) => {
+        if (options?.cancelInFlight) {
+            aiValidationRequestIdRef.current += 1;
+            aiValidationInFlightRef.current = false;
+            setAiValidationLoading(false);
+        }
         setAiValidationResult(null);
         form.setFieldValue('aiLastValidatedAt', null);
     };
@@ -1132,10 +1160,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const saveAIWebSearchKey = async (
-        options: { throwOnError?: boolean; silentSuccessToast?: boolean } = {},
+        options: { throwOnError?: boolean; silentSuccessToast?: boolean; skipLockCheck?: boolean } = {},
     ): Promise<void> => {
         const electronAPI = getElectronAPIWithAIStream();
         if (!electronAPI?.aiSearchSecretSave) {
+            return;
+        }
+        if (!options.skipLockCheck && (aiWebSearchKeySavingRef.current || savingRef.current || backupBusyRef.current)) {
             return;
         }
 
@@ -1143,6 +1174,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (!requestedValue) {
             return;
         }
+        aiWebSearchKeySavingRef.current = true;
         try {
             setAiWebSearchKeySaving(true);
             const nextStatus = await electronAPI.aiSearchSecretSave(requestedValue) as { hasKey: boolean };
@@ -1158,6 +1190,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             }
             message.error(toAppUserFriendlyError(error, '联网搜索密钥保存失败'));
         } finally {
+            aiWebSearchKeySavingRef.current = false;
             setAiWebSearchKeySaving(false);
         }
     };
@@ -1167,7 +1200,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (!electronAPI?.aiSearchSecretClear) {
             return;
         }
+        if (aiWebSearchKeySavingRef.current || savingRef.current || backupBusyRef.current) {
+            return;
+        }
 
+        aiWebSearchKeySavingRef.current = true;
         try {
             setAiWebSearchKeySaving(true);
             const nextStatus = await electronAPI.aiSearchSecretClear() as { hasKey: boolean };
@@ -1178,6 +1215,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             console.error('Failed to clear web search key', error);
             message.error(toAppUserFriendlyError(error, '清除联网搜索密钥失败'));
         } finally {
+            aiWebSearchKeySavingRef.current = false;
             setAiWebSearchKeySaving(false);
         }
     };
@@ -1204,9 +1242,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleSave = async (): Promise<boolean> => {
-        if (saving) {
+        if (savingRef.current || backupBusyRef.current || reloadingAfterMutationRef.current) {
             return false;
         }
+        savingRef.current = true;
         setSaving(true);
         try {
             await flushAiApiKeyPersist();
@@ -1219,7 +1258,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             const values = form.getFieldsValue(true);
             const newSettings = buildSettingsFromValues(values);
             if (aiWebSearchKeyDraft.trim()) {
-                await saveAIWebSearchKey({ throwOnError: true, silentSuccessToast: true });
+                await saveAIWebSearchKey({ throwOnError: true, silentSuccessToast: true, skipLockCheck: true });
             }
             await persistAIWebSearchConfig(values as Record<string, unknown>);
             const result = await saveSettings(newSettings);
@@ -1241,6 +1280,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.error(toAppUserFriendlyError(error, '保存失败，请检查输入'));
             return false;
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     };
@@ -1250,6 +1290,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const confirmBeforeClose = () => {
+        if (savingRef.current || backupBusyRef.current || reloadingAfterMutationRef.current) {
+            return false;
+        }
         const hasPendingWebSearchKeyDraft = aiWebSearchKeyDraft.trim().length > 0;
         if (!form.isFieldsTouched(true) && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
             return true;
@@ -1287,7 +1330,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     ) => {
         aiModelDiscoverySkipNextEffectRef.current = true;
         resetAiModelDiscoveryState();
-        invalidateAiValidationState();
+        invalidateAiValidationState({ cancelInFlight: true });
 
         if (aiSecretStatus?.hasKey && nextBaseUrl?.trim()) {
             discoverAiModels({
@@ -1302,14 +1345,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleValidateAiConnection = () => {
-        if (aiValidationLoading) {
+        if (aiValidationInFlightRef.current || savingRef.current) {
             return;
         }
+
+        aiValidationInFlightRef.current = true;
+        const requestId = ++aiValidationRequestIdRef.current;
 
         void (async () => {
             try {
                 setAiValidationLoading(true);
                 await flushAiApiKeyPersist();
+                if (requestId !== aiValidationRequestIdRef.current || !visibleRef.current) {
+                    return;
+                }
                 const values = form.getFieldsValue(true);
                 const result = await aiConnectionValidationService.validateConnection({
                     providerPreset: values.aiProviderPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
@@ -1317,6 +1366,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     model: values.aiModel,
                 });
 
+                if (requestId !== aiValidationRequestIdRef.current || !visibleRef.current) {
+                    return;
+                }
                 setAiValidationResult(result);
                 if (result.ok) {
                     message.success(toAppUserFriendlyError(result.message, '连接成功'));
@@ -1326,6 +1378,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     );
                 }
             } catch (error) {
+                if (requestId !== aiValidationRequestIdRef.current || !visibleRef.current) {
+                    return;
+                }
                 console.error('Failed to validate AI connection', error);
                 const friendlyError = toAppUserFriendlyError(error, '连接测试失败');
                 const fallbackResult: AIConnectionValidationResult = {
@@ -1361,15 +1416,22 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiValidationResult(fallbackResult);
                 message.error(friendlyError);
             } finally {
-                setAiValidationLoading(false);
+                if (requestId === aiValidationRequestIdRef.current) {
+                    aiValidationInFlightRef.current = false;
+                    setAiValidationLoading(false);
+                }
             }
         })();
     };
 
     const handleAvatarUpload: UploadProps['beforeUpload'] = (file) => {
+        const seq = ++avatarLoadSeqRef.current;
         const reader = new FileReader();
         reader.readAsDataURL(file);
         reader.onload = () => {
+            if (seq !== avatarLoadSeqRef.current || !visibleRef.current) {
+                return;
+            }
             const base64 = reader.result as string;
             avatarDirtyRef.current = true;
             setAvatarUrl(base64);
@@ -1392,7 +1454,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleExport = async () => {
-        if (backupBusy) return;
+        if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current) return;
+        backupBusyRef.current = true;
         setBackupBusy(true);
         try {
             const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
@@ -1412,12 +1475,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         } catch (error) {
             message.error(toAppUserFriendlyError(error, '数据导出失败'));
         } finally {
+            backupBusyRef.current = false;
             setBackupBusy(false);
         }
     };
 
     const handleExportJson = async () => {
-        if (backupBusy) return;
+        if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current) return;
+        backupBusyRef.current = true;
         setBackupBusy(true);
         try {
             const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
@@ -1436,12 +1501,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         } catch (error) {
             message.error(toAppUserFriendlyError(error, 'JSON 导出失败'));
         } finally {
+            backupBusyRef.current = false;
             setBackupBusy(false);
         }
     };
 
     const handlePickAndImport = async () => {
-        if (backupBusy) return;
+        if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current || browserImportConfirmRef.current) return;
         const pickAndInspect = window.electronAPI?.backupPickAndInspect;
         const restorePackage = window.electronAPI?.backupRestorePackage;
         if (!pickAndInspect || !restorePackage) {
@@ -1449,7 +1515,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return;
         }
 
+        backupBusyRef.current = true;
         setBackupBusy(true);
+        let confirmOpened = false;
         try {
             const inspection = await pickAndInspect();
             if (!inspection) {
@@ -1470,7 +1538,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 : '未记录';
             const summary = inspection.summary;
 
-            modal.confirm({
+            confirmOpened = true;
+            browserImportConfirmRef.current = modal.confirm({
                 ...confirmModalClassNames,
                 title: '确认从备份文件恢复？',
                 content: (
@@ -1496,17 +1565,30 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 okText: '确认恢复',
                 cancelText: '取消',
                 okType: 'danger',
+                onCancel: () => {
+                    browserImportConfirmRef.current = null;
+                    if (!reloadingAfterMutationRef.current) {
+                        backupBusyRef.current = false;
+                        setBackupBusy(false);
+                    }
+                },
                 onOk: async () => {
+                    browserImportConfirmRef.current = null;
+                    backupBusyRef.current = true;
+                    setBackupBusy(true);
                     try {
                         const restored = await restorePackage({
                             filePath: inspection.filePath,
                         });
+                        reloadingAfterMutationRef.current = true;
                         applyRestoredRendererPrefs(restored.rendererPrefs);
                         message.success(
                             `数据恢复完成（恢复前应急备份已保存至 ${restored.preRestoreBackupPath}），页面即将刷新`,
                         );
                         setTimeout(() => window.location.reload(), 1500);
                     } catch (error) {
+                        backupBusyRef.current = false;
+                        setBackupBusy(false);
                         message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
                     }
                 },
@@ -1514,13 +1596,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         } catch (error) {
             message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
         } finally {
-            setBackupBusy(false);
+            if (!confirmOpened && !reloadingAfterMutationRef.current) {
+                backupBusyRef.current = false;
+                setBackupBusy(false);
+            }
         }
     };
 
     const handleImport: UploadProps['beforeUpload'] = (file) => {
-        if (backupBusy) return false;
+        if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current || browserImportConfirmRef.current) return false;
+        backupBusyRef.current = true;
+        setBackupBusy(true);
         const reader = new FileReader();
+        reader.onerror = () => {
+            if (!reloadingAfterMutationRef.current) {
+                backupBusyRef.current = false;
+                setBackupBusy(false);
+            }
+            message.error('无法读取这份备份文件，请确认文件完整有效');
+        };
         reader.onload = async (e) => {
             try {
                 const content = e.target?.result as string;
@@ -1530,27 +1624,41 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     throw new Error('Invalid data format');
                 }
 
-                modal.confirm({
+                browserImportConfirmRef.current = modal.confirm({
                     ...confirmModalClassNames,
                     title: '确认导入数据？',
                     content: '导入会覆盖当前已有数据，建议先导出一次备份。',
                     okText: '确认导入',
                     cancelText: '取消',
                     okType: 'danger',
+                    onCancel: () => {
+                        browserImportConfirmRef.current = null;
+                        if (!reloadingAfterMutationRef.current) {
+                            backupBusyRef.current = false;
+                            setBackupBusy(false);
+                        }
+                    },
                     onOk: async () => {
+                        browserImportConfirmRef.current = null;
+                        backupBusyRef.current = true;
                         setBackupBusy(true);
                         try {
                             await replaceAllData(data);
+                            reloadingAfterMutationRef.current = true;
                             message.success('数据导入成功，页面即将刷新');
                             setTimeout(() => window.location.reload(), 1500);
                         } catch (error) {
-                            message.error(toAppUserFriendlyError(error, '数据导入失败，请确认文件完整有效'));
-                        } finally {
+                            backupBusyRef.current = false;
                             setBackupBusy(false);
+                            message.error(toAppUserFriendlyError(error, '数据导入失败，请确认文件完整有效'));
                         }
                     },
                 });
             } catch (error) {
+                if (!reloadingAfterMutationRef.current) {
+                    backupBusyRef.current = false;
+                    setBackupBusy(false);
+                }
                 message.error('无法读取这份备份文件，请确认文件完整有效');
             }
         };
@@ -1559,6 +1667,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleClearData = () => {
+        if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current || clearConfirmRef.current) {
+            return;
+        }
         let confirmText = '';
         const confirmModal = modal.confirm({
             ...confirmModalClassNames,
@@ -1582,13 +1693,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             okText: '清除数据',
             okType: 'danger',
             cancelText: '取消',
+            onCancel: () => {
+                clearConfirmRef.current = null;
+            },
             onOk: async () => {
                 if (confirmText.trim() !== '删除') {
                     message.error('请输入“删除”确认');
                     return;
                 }
+                if (backupBusyRef.current || reloadingAfterMutationRef.current) {
+                    return;
+                }
+                clearConfirmRef.current = null;
+                backupBusyRef.current = true;
+                setBackupBusy(true);
                 try {
                     await clearAllData({ keepSettings: true });
+                    reloadingAfterMutationRef.current = true;
                     localStorage.removeItem('customBackgrounds');
                     localStorage.removeItem('customNoises');
                     localStorage.removeItem('focusSettings');
@@ -1596,19 +1717,26 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     message.success('所有本地数据已清除');
                     setTimeout(() => window.location.reload(), 1000);
                 } catch (error) {
+                    backupBusyRef.current = false;
+                    setBackupBusy(false);
                     message.error(toAppUserFriendlyError(error, '清除数据失败，请稍后重试'));
                 }
             },
         });
+        clearConfirmRef.current = confirmModal;
         confirmModal.update({ okButtonProps: { disabled: true } });
     };
 
     const handleSelectExportPath = async () => {
+        if (selectingExportPathRef.current || backupBusyRef.current || savingRef.current) {
+            return;
+        }
         if (!window.electronAPI?.selectMedia) {
             message.warning('此功能仅在桌面端可用');
             return;
         }
 
+        selectingExportPathRef.current = true;
         try {
             const res = await window.electronAPI.selectMedia({ mode: 'folder' });
             const dir = getSelectedDirFromMediaSelect(res);
@@ -1618,6 +1746,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         } catch (error) {
             console.error('Failed to select export directory', error);
             message.error('导出路径选择失败');
+        } finally {
+            selectingExportPathRef.current = false;
         }
     };
 
@@ -1922,7 +2052,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             children: (
                 <UserOptionsDataTab
                     form={form}
-                    backupBusy={backupBusy}
+                    backupBusy={backupBusy || saving}
                     onSelectExportPath={handleSelectExportPath}
                     onExport={handleExport}
                     onExportJson={handleExportJson}
@@ -1965,8 +2095,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             bodyClassName="user-options-paper settings-paper"
             dataTestId="user-options-paper-shell"
             maskClosable={false}
+            closeDisabled={saving || backupBusy}
             footer={[
-                <DSButton key="close" intent="solid" mode="secondary" onClick={handleRequestClose}>
+                <DSButton
+                    key="close"
+                    intent="solid"
+                    mode="secondary"
+                    disabled={saving || backupBusy}
+                    onClick={handleRequestClose}
+                >
                     关闭
                 </DSButton>,
                 <DSButton
@@ -1976,7 +2113,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     aria-label="保存设置"
                     onClick={() => void handleSave()}
                     loading={saving}
-                    disabled={loading || !settings || saving}
+                    disabled={loading || !settings || saving || backupBusy}
                 >
                     保存设置
                 </DSButton>,

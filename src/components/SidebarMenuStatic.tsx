@@ -33,6 +33,7 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
             aria-current={currentKey === item.key ? 'page' : undefined}
             onClick={() => onNavigate(item.key)}
             onKeyDown={(event) => {
+              if (event.repeat) return;
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 onNavigate(item.key);

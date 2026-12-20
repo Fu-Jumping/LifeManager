@@ -10,6 +10,7 @@ type HomeHabitsCardProps = {
   habits: HomeHabitView[];
   onToggle: (habit: Habit, recordId?: string) => void;
   onIncrement: (habit: Habit, value: number, recordId?: string) => void;
+  pendingHabitIds?: ReadonlySet<string>;
   onStartFocus: (habit: Habit) => void;
   onManageHabits?: () => void;
 };
@@ -18,6 +19,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
   habits,
   onToggle,
   onIncrement,
+  pendingHabitIds,
   onStartFocus,
   onManageHabits,
 }) => (
@@ -38,6 +40,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
           >
             <HomeCheckbox
               checked={habit.completed}
+              disabled={pendingHabitIds?.has(habit.id)}
               label={habit.completed ? `取消完成 ${habit.title}` : `完成 ${habit.title}`}
               onChange={() => onToggle(habit.habit, habit.recordId)}
               testId={`home-habit-check-${habit.id}`}

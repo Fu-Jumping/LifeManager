@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
   Descriptions,
@@ -93,6 +93,7 @@ const TaskInfoModal: React.FC<Props> = ({
   const { message } = App.useApp();
   const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
+  const actingRef = useRef(false);
 
   const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
 
@@ -167,24 +168,29 @@ const TaskInfoModal: React.FC<Props> = ({
   }, [currentTask]);
 
   const handleDelete = useCallback(async () => {
-    if (!currentTask) return;
+    if (!currentTask || actingRef.current) return;
+    actingRef.current = true;
 
     try {
       setIsActing(true);
-      await softDeleteTask(currentTask.id);
-      const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
-      message?.success?.(isOccurrence ? '已跳过此次重复日程' : TEXT.taskMovedToTrash);
+      const result = await softDeleteTask(currentTask.id);
+      if (result.changed) {
+        const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+        message?.success?.(isOccurrence ? '已跳过此次重复日程' : TEXT.taskMovedToTrash);
+      }
       onClose();
       onChanged?.();
     } catch {
       message?.error?.(TEXT.deleteFailed);
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   }, [currentTask, message, onChanged, onClose]);
 
   const handlePostponeToTomorrow = useCallback(async () => {
-    if (!currentTask) return;
+    if (!currentTask || actingRef.current) return;
+    actingRef.current = true;
 
     try {
       setIsActing(true);
@@ -202,6 +208,7 @@ const TaskInfoModal: React.FC<Props> = ({
     } catch {
       message?.error?.(TEXT.postponeFailed);
     } finally {
+      actingRef.current = false;
       setIsActing(false);
     }
   }, [currentTask, effectiveToday, message, onChanged, onClose]);
@@ -215,6 +222,7 @@ const TaskInfoModal: React.FC<Props> = ({
         label: TEXT.editTask,
         icon: <FigmaIcon name="edit" size={14} />,
         onClick: () => onEdit(currentTask),
+        disabled: isActing,
       },
       ...(canPostponeToTomorrow
         ? [

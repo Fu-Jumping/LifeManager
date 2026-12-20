@@ -234,7 +234,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                         } | null
                       )?.onKeyDown;
                       handleKeyDown?.(event);
-                      if (!event.defaultPrevented && event.key === 'Enter') {
+                      if (!event.repeat && !event.defaultPrevented && event.key === 'Enter') {
                         event.preventDefault();
                         toggleDailySummarySection(item, droppableId !== 'visible');
                       }
@@ -311,6 +311,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
             aria-label={`每日总结板块 ${item.label}`}
             onClick={() => toggleDailySummarySection(item, droppableId !== 'visible')}
             onKeyDown={(event) => {
+              if (event.repeat) return;
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 toggleDailySummarySection(item, droppableId !== 'visible');

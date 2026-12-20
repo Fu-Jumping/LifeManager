@@ -265,6 +265,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
   onChange,
 }) => {
   const [form] = Form.useForm<FormValues>();
+  const savingRef = useRef(false);
   const todayDayjs = useMemo(
     () => resolveTodayDayjs(logicalToday, dayStartHour),
     [dayStartHour, logicalToday],
@@ -278,11 +279,15 @@ const TaskDateConfigModal: React.FC<Props> = ({
   }, [dayStartHour, todayDayjs]);
 
   const handleSave = async () => {
+    if (!open || savingRef.current) return;
+    savingRef.current = true;
     try {
       const nextValues = await form.validateFields();
       onChange(fromFormValues(nextValues));
     } catch {
       // AntD form displays field validation errors inline
+    } finally {
+      savingRef.current = false;
     }
   };
 

@@ -159,13 +159,27 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   );
   const [generatedSnippet, setGeneratedSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
   const [loadingHub, setLoadingHub] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const busyActionsRef = useRef<Set<string>>(new Set());
+  const generateSeqRef = useRef(0);
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
   const mountedRef = useRef(true);
   const openRef = useRef(open);
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const setBusyFlag = useCallback((key: string, active: boolean) => {
+    if (active) {
+      busyActionsRef.current.add(key);
+    } else {
+      busyActionsRef.current.delete(key);
+    }
+    if (mountedRef.current) {
+      setBusyActions(new Set(busyActionsRef.current));
+    }
+  }, []);
+  const hasAnyBusy = busyActions.size > 0;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -214,7 +228,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     loadingHubRef.current = true;
     setLoadingHub(true);
     if (trackRefreshBusy) {
-      setBusyAction('refresh');
+      setBusyFlag('refresh', true);
     }
     try {
       const [nextStatus, nextBatches] = await Promise.all([
@@ -243,16 +257,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       loadingHubRef.current = false;
       if (mountedRef.current) {
         setLoadingHub(false);
-        if (trackRefreshBusy) {
-          setBusyAction((prev) => (prev === 'refresh' ? null : prev));
-        }
+      }
+      if (trackRefreshBusy) {
+        setBusyFlag('refresh', false);
       }
       if (pendingReloadRef.current && mountedRef.current && openRef.current) {
         pendingReloadRef.current = false;
         void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
       }
     }
-  }, []);
+  }, [setBusyFlag]);
 
   useEffect(() => {
     if (!open) {
@@ -288,6 +302,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   }, [generatedSnippet]);
 
   const handleToggleClient = async (clientId: ExternalClientId, enabled: boolean) => {
+    const policyKey = `policy:${clientId}`;
+    const scopeKey = `scope:${clientId}`;
+    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     setStatus((prev) => {
@@ -303,7 +320,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     });
 
     if (!api?.externalAgentUpdateClientPolicy) return;
-    setBusyAction(`policy:${clientId}`);
+    setBusyFlag(policyKey, true);
     try {
       const updated = await api.externalAgentUpdateClientPolicy(clientId, { enabled });
       if (!mountedRef.current || !openRef.current) return;
@@ -339,13 +356,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, '更新客户端开关失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag(policyKey, false);
     }
   };
 
   const handleScopeChange = async (clientId: ExternalClientId, scope: BridgeScope) => {
+    const policyKey = `policy:${clientId}`;
+    const scopeKey = `scope:${clientId}`;
+    if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
     setStatus((prev) => {
@@ -361,7 +379,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     });
 
     if (!api?.externalAgentUpdateClientPolicy) return;
-    setBusyAction(`scope:${clientId}`);
+    setBusyFlag(scopeKey, true);
     try {
       const updated = await api.externalAgentUpdateClientPolicy(clientId, { scope });
       if (!mountedRef.current || !openRef.current) return;
@@ -397,16 +415,17 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, '更新写入权限失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag(scopeKey, false);
     }
   };
 
   const handleGenerateAndCopy = async (clientId: ExternalClientId, scope: BridgeScope) => {
+    const configKey = `config:${clientId}`;
+    if (busyActionsRef.current.has(configKey)) return;
     const api = window.electronAPI;
     if (!api?.externalAgentGenerateClientConfig) return;
-    setBusyAction(`config:${clientId}`);
+    const seq = ++generateSeqRef.current;
+    setBusyFlag(configKey, true);
     let snippet: GeneratedClientConfigSnippet;
     try {
       snippet = await api.externalAgentGenerateClientConfig({
@@ -415,15 +434,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         scopePreset: scope,
         group: 'all',
       });
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
       setGeneratedSnippet(snippet);
     } catch (error) {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '生成配置失败'),
       });
-      setBusyAction(null);
+      setBusyFlag(configKey, false);
       return;
     }
 
@@ -434,28 +453,33 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
 
     try {
       await copyTextSafely(snippet.content);
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
       setFeedback({
         type: 'info',
         text: `已生成并复制 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置${disabledHint}`,
       });
     } catch {
-      if (!mountedRef.current || !openRef.current) return;
+      if (!mountedRef.current || !openRef.current || seq !== generateSeqRef.current) return;
       setFeedback({
         type: 'error',
         text: `已生成 ${EXTERNAL_CLIENT_META[clientId].shortName} 配置，但自动复制失败，请从下方手动复制${disabledHint}`,
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag(configKey, false);
     }
   };
 
   const handleApproveDeferredWrite = async (approve: boolean) => {
+    if (
+      busyActionsRef.current.has('approve-deferred')
+      || busyActionsRef.current.has('defer-deferred')
+    ) {
+      return;
+    }
     const api = window.electronAPI;
     if (!api?.externalAgentApproveDeferredWrite) return;
-    setBusyAction(approve ? 'approve-deferred' : 'defer-deferred');
+    const actionKey = approve ? 'approve-deferred' : 'defer-deferred';
+    setBusyFlag(actionKey, true);
     try {
       const result = await api.externalAgentApproveDeferredWrite(approve);
       if (!mountedRef.current || !openRef.current) return;
@@ -475,16 +499,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, approve ? '放行写入失败' : '暂缓写入失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag(actionKey, false);
     }
   };
 
   const handleFlushFocusTray = async () => {
+    if (busyActionsRef.current.has('flush-tray') || busyActionsRef.current.has('force-abort')) return;
     const api = window.electronAPI;
     if (!api?.externalAgentFlushFocusTray) return;
-    setBusyAction('flush-tray');
+    setBusyFlag('flush-tray', true);
     try {
       const result = await api.externalAgentFlushFocusTray();
       if (!mountedRef.current || !openRef.current) return;
@@ -514,16 +537,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, '立即入库失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag('flush-tray', false);
     }
   };
 
   const handleForceAbortLease = async () => {
+    if (busyActionsRef.current.has('force-abort') || busyActionsRef.current.has('flush-tray')) return;
     const api = window.electronAPI;
     if (!api?.externalAgentForceAbortLease) return;
-    setBusyAction('force-abort');
+    setBusyFlag('force-abort', true);
     try {
       const result = await api.externalAgentForceAbortLease();
       if (!mountedRef.current || !openRef.current) return;
@@ -541,16 +563,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, '强制收回失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag('force-abort', false);
     }
   };
 
   const handleUndoBatch = async (batchId: string) => {
+    const undoKey = `undo:${batchId}`;
+    if (busyActionsRef.current.size > 0 || busyActionsRef.current.has(undoKey)) return;
     const api = window.electronAPI;
     if (!api?.externalAgentUndoBatch) return;
-    setBusyAction(`undo:${batchId}`);
+    setBusyFlag(undoKey, true);
     try {
       const result = await api.externalAgentUndoBatch(batchId);
       if (!mountedRef.current || !openRef.current) return;
@@ -572,9 +594,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         text: toAppUserFriendlyError(error, '整批撤销失败'),
       });
     } finally {
-      if (mountedRef.current) {
-        setBusyAction(null);
-      }
+      setBusyFlag(undoKey, false);
     }
   };
 
@@ -585,7 +605,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const deferredItems = leaseState?.deferredFocusItems ?? [];
   const isWaitingClientsLoad = status === null && initialStatus === undefined && loadingHub;
   const isDeferredActionBusy =
-    busyAction === 'approve-deferred' || busyAction === 'defer-deferred';
+    busyActions.has('approve-deferred') || busyActions.has('defer-deferred');
+  const isTrayOrAbortBusy =
+    busyActions.has('flush-tray') || busyActions.has('force-abort');
 
   const bridgeBadge = useMemo(() => {
     if (!status?.running) {
@@ -636,8 +658,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
               intent="themed"
               mode="secondary"
               icon="refresh"
-              loading={loadingHub || busyAction === 'refresh'}
-              disabled={loadingHub || busyAction === 'refresh'}
+              loading={loadingHub || busyActions.has('refresh')}
+              disabled={loadingHub || busyActions.has('refresh')}
               onClick={() => void loadHubData({ clearErrorFeedback: true, trackRefreshBusy: true })}
             >
               刷新状态
@@ -699,7 +721,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 const meta = EXTERNAL_CLIENT_META[clientId];
                 const policy = status?.clientPolicies?.[clientId] ?? buildDefaultPolicy(clientId);
                 const isPolicyBusy =
-                  busyAction === `policy:${clientId}` || busyAction === `scope:${clientId}`;
+                  busyActions.has(`policy:${clientId}`) || busyActions.has(`scope:${clientId}`);
                 return (
                   <div key={clientId} className="external-agent-hub__card">
                     <div className="external-agent-hub__client-row">
@@ -722,7 +744,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                           size="sm"
                           icon="copy"
                           aria-label={`${meta.shortName} 生成并复制配置`}
-                          loading={busyAction === `config:${clientId}`}
+                          loading={busyActions.has(`config:${clientId}`)}
+                          disabled={busyActions.has(`config:${clientId}`)}
                           onClick={() => void handleGenerateAndCopy(clientId, policy.scope)}
                         >
                           生成并复制
@@ -827,7 +850,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   size="sm"
                   icon="check-circle"
                   disabled={leaseMode !== 'deferred_focus_active' || isDeferredActionBusy}
-                  loading={busyAction === 'approve-deferred'}
+                  loading={busyActions.has('approve-deferred')}
                   onClick={() => void handleApproveDeferredWrite(true)}
                 >
                   放行延后写入
@@ -838,7 +861,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   size="sm"
                   icon="clock-circle"
                   disabled={leaseMode !== 'deferred_focus_active' || isDeferredActionBusy}
-                  loading={busyAction === 'defer-deferred'}
+                  loading={busyActions.has('defer-deferred')}
                   onClick={() => void handleApproveDeferredWrite(false)}
                 >
                   暂缓写入
@@ -852,8 +875,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                     deferredCount === 0
                     || leaseMode === 'active_write_lease'
                     || leaseMode === 'rolling_back'
+                    || isTrayOrAbortBusy
                   }
-                  loading={busyAction === 'flush-tray'}
+                  loading={busyActions.has('flush-tray')}
                   onClick={() => void handleFlushFocusTray()}
                 >
                   立即入库待处理专注
@@ -863,8 +887,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   mode="outlined"
                   size="sm"
                   icon="undo"
-                  disabled={leaseMode === 'idle' || leaseMode === 'rolling_back'}
-                  loading={busyAction === 'force-abort'}
+                  disabled={leaseMode === 'idle' || leaseMode === 'rolling_back' || isTrayOrAbortBusy}
+                  loading={busyActions.has('force-abort')}
                   onClick={() => void handleForceAbortLease()}
                 >
                   强制收回并还原
@@ -897,7 +921,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   !canUndo
                   || leaseMode === 'rolling_back'
                   || leaseMode === 'deferred_focus_active'
-                  || Boolean(busyAction)
+                  || hasAnyBusy
                   || (leaseMode === 'active_write_lease' && batch.batchId !== leaseState?.batchId);
                 return (
                   <div key={batch.batchId} className="external-agent-hub__card">
@@ -918,7 +942,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                         size="sm"
                         icon="undo"
                         disabled={undoDisabled}
-                        loading={busyAction === `undo:${batch.batchId}`}
+                        loading={busyActions.has(`undo:${batch.batchId}`)}
                         onClick={() => void handleUndoBatch(batch.batchId)}
                       >
                         一键整批撤销

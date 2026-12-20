@@ -1067,12 +1067,15 @@ const AppInner: React.FC = () => {
     }
 
     if (key === '11') {
+      const alreadyOnWorkbench = currentKey === '11' && aiSurfaceMode === 'workbench' && !isAIDrawerOpen;
       if (!aiAssistantEntry) {
         setAiAssistantEntry(buildAutomaticAIAssistantEntry());
       }
       setAiSurfaceMode('workbench');
       setIsAIDrawerOpen(false);
-      dispatchAISurfaceSync();
+      if (!alreadyOnWorkbench) {
+        dispatchAISurfaceSync();
+      }
     }
 
     setCurrentKey(key);
@@ -1271,6 +1274,9 @@ const AppInner: React.FC = () => {
   };
 
   const handleOpenGlobalAIDrawer = () => {
+    if (isAIDrawerOpen && aiSurfaceMode === 'drawer') {
+      return;
+    }
     const nextEntry = ensureAIAssistantEntry();
     setAiAssistantEntry(nextEntry);
     setAiSurfaceMode('drawer');
@@ -1339,7 +1345,10 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleLaunchReflectionFromSchedule = () => {
-    const activeDate = weeklyReflectionDueDateRef.current ?? formatCurrentDate();
+    if (!weeklyReflectionDueDateRef.current) {
+      return;
+    }
+    const activeDate = weeklyReflectionDueDateRef.current;
     weeklyReflectionDueDateRef.current = null;
     setWeeklyReflectionDue(false);
     setAiAssistantEntry(createAIAssistantEntryContext({
@@ -1371,9 +1380,16 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleUndoRecentExternalReceipt = useCallback(async (batchId: string) => {
+    if (receiptTimerRef.current) {
+      clearTimeout(receiptTimerRef.current);
+      receiptTimerRef.current = null;
+    }
     try {
       const result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
       if (result && !result.ok) {
+        receiptTimerRef.current = setTimeout(() => {
+          handleDismissRecentExternalReceipt();
+        }, 5_000);
         void messageApi.error(
           toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
         );
@@ -1382,6 +1398,9 @@ const AppInner: React.FC = () => {
       handleDismissRecentExternalReceipt();
       void messageApi.success('已整批撤销刚完成的外部协同修改。');
     } catch (error) {
+      receiptTimerRef.current = setTimeout(() => {
+        handleDismissRecentExternalReceipt();
+      }, 5_000);
       void messageApi.error(
         toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
       );

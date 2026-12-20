@@ -28,6 +28,7 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
     title="今日记录"
     subtitle={dateLabel}
     open={open}
+    closeDisabled={saving}
     onClose={onClose}
     kind="form"
     size="wide"

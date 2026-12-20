@@ -215,7 +215,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             title="确定删除此任务吗？"
             onConfirm={(event) => {
               event?.stopPropagation();
-              void onDelete(task);
+              return onDelete(task);
             }}
             onCancel={(event) => event?.stopPropagation()}
             okText="删除"

@@ -72,6 +72,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
                 intent="solid"
                 mode="outlined"
                 icon="folder-open"
+                disabled={backupBusy}
                 onClick={() => void onSelectExportPath()}
               >
                 选择
@@ -79,6 +80,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               <DSButton
                 intent="danger"
                 mode="outlined"
+                disabled={backupBusy}
                 onClick={() => form.setFields([{ name: 'exportPath', value: '', touched: true }])}
               >
                 清除
@@ -170,7 +172,14 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
                 <div style={{ fontWeight: 600, color: 'color-mix(in srgb, var(--lm-paper-danger-strong, var(--lm-paper-danger)) 82%, var(--lm-paper-text))' }}>清除本地数据</div>
                 <div style={{ fontSize: 12, color: 'color-mix(in srgb, var(--lm-paper-danger) 76%, var(--lm-paper-text-secondary))' }}>清除所有本地数据，但保留设置项。</div>
               </div>
-              <DSButton intent="danger" mode="secondary" icon="trash" onClick={onClearData}>
+              <DSButton
+                intent="danger"
+                mode="secondary"
+                icon="trash"
+                disabled={backupBusy}
+                loading={backupBusy}
+                onClick={onClearData}
+              >
                 清除所有数据
               </DSButton>
             </div>

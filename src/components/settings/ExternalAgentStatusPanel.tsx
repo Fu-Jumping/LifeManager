@@ -254,8 +254,11 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     [],
   );
 
+  const copyingRef = useRef(false);
+
   const handleCopy = async () => {
-    if (generatingSnippet) return;
+    if (generatingSnippet || copyingRef.current) return;
+    copyingRef.current = true;
     setCopyError(null);
     try {
       if (onCopyConfig) {
@@ -278,6 +281,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       setCopied(false);
       setCopyWarning(null);
       setCopyError(toAppUserFriendlyError(error, '自动复制失败，请手动复制上方配置'));
+    } finally {
+      copyingRef.current = false;
     }
   };
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   EXTERNAL_CLIENT_META,
   type ExternalAgentLeaseState,
@@ -74,6 +74,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     getExternalAgentLeaseState(),
   );
   const [busyAction, setBusyAction] = useState<'abort' | 'approve' | 'defer' | 'undo-receipt' | null>(null);
+  const busyActionRef = useRef<'abort' | 'approve' | 'defer' | 'undo-receipt' | null>(null);
 
   useEffect(() => {
     if (controlledLeaseState !== undefined) {
@@ -102,9 +103,10 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     const isUndoingReceipt = busyAction === 'undo-receipt';
 
     const handleUndoReceipt = async () => {
-      if (isUndoingReceipt || !recentReceipt.batchId) {
+      if (busyActionRef.current === 'undo-receipt' || !recentReceipt.batchId) {
         return;
       }
+      busyActionRef.current = 'undo-receipt';
       setBusyAction('undo-receipt');
       try {
         if (onUndoRecentReceipt) {
@@ -128,6 +130,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
           });
         }
       } finally {
+        busyActionRef.current = null;
         setBusyAction(null);
       }
     };
@@ -216,9 +219,10 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   const isDeferredActionBusy = approving || busyAction === 'approve' || busyAction === 'defer';
 
   const handleForceAbort = async () => {
-    if (isRollingBack || isAbortBusy) {
+    if (isRollingBack || aborting || busyActionRef.current === 'abort') {
       return;
     }
+    busyActionRef.current = 'abort';
     setBusyAction('abort');
     try {
       if (onForceAbort) {
@@ -240,15 +244,22 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
         });
       }
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };
 
   const handleApproveDeferred = async (approve: boolean) => {
-    if (isDeferredActionBusy) {
+    if (
+      approving
+      || busyActionRef.current === 'approve'
+      || busyActionRef.current === 'defer'
+    ) {
       return;
     }
-    setBusyAction(approve ? 'approve' : 'defer');
+    const nextAction = approve ? 'approve' : 'defer';
+    busyActionRef.current = nextAction;
+    setBusyAction(nextAction);
     try {
       if (onApproveDeferred) {
         await onApproveDeferred(approve);
@@ -269,6 +280,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
         });
       }
     } finally {
+      busyActionRef.current = null;
       setBusyAction(null);
     }
   };

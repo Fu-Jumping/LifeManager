@@ -12,6 +12,7 @@ type HomeGoalsCardProps = {
   onOpenTomorrowPlan: () => void;
   showTomorrowPlan?: boolean;
   onToggle: (taskId: string, completed: boolean) => void;
+  pendingTaskIds?: ReadonlySet<string>;
   onOpenTask: (task: Task) => void;
 };
 
@@ -21,6 +22,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
   onOpenTomorrowPlan,
   showTomorrowPlan = true,
   onToggle,
+  pendingTaskIds,
   onOpenTask,
 }) => (
   <HomeCardShell
@@ -81,6 +83,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
             </span>
             <HomeCheckbox
               checked={task.completed}
+              disabled={pendingTaskIds?.has(task.id)}
               label={task.completed ? `取消完成 ${task.title}` : `完成 ${task.title}`}
               onChange={() => onToggle(task.id, !task.completed)}
               testId={`home-task-check-${task.id}`}

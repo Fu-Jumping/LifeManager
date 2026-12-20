@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Habit, HabitRecord } from '../types';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 import { findActiveHabitRecord } from '../utils/syncFilters';
 
@@ -130,6 +131,9 @@ export const createHabitCommands = (
       }),
     incrementHabitRecord: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('habitRecords', async () => {
+        if (!deps.habitRepository) {
+          invalidateRawDbSnapshot();
+        }
         const [habits, records] = await Promise.all([
           repository.readHabits(),
           repository.readHabitRecords(),

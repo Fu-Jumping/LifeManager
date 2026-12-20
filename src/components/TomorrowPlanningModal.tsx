@@ -76,6 +76,12 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [isSavingTask, setIsSavingTask] = useState(false);
+  const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const isSavingTaskRef = useRef(false);
+  const pendingTaskIdsRef = useRef<Set<string>>(new Set());
+  const fetchRequestIdRef = useRef(0);
+  const isAddTaskOpenRef = useRef(isAddTaskModalVisible);
+  isAddTaskOpenRef.current = isAddTaskModalVisible;
   const [addTaskForm] = Form.useForm();
   const titleInputRef = useRef<HTMLInputElement>(null);
   const poolScrollbar = useTransientScrollbar();
@@ -96,14 +102,21 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   );
 
   const fetchTasks = async () => {
+    const requestId = ++fetchRequestIdRef.current;
     try {
       const dbData = await getDB();
+      if (requestId !== fetchRequestIdRef.current) {
+        return;
+      }
       if (dbData) {
         setTasks(dbData.tasks ?? []);
         setTaskOccurrences(dbData.taskOccurrences ?? []);
         setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
       }
     } catch (error) {
+      if (requestId !== fetchRequestIdRef.current) {
+        return;
+      }
       console.error('Failed to fetch tomorrow planning tasks:', error);
       message.error?.('加载任务失败，请重试');
     }
@@ -239,7 +252,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   };
 
   const handleAddTask = async () => {
-    if (isSavingTask) return;
+    if (!isAddTaskOpenRef.current || isSavingTaskRef.current) return;
+    isSavingTaskRef.current = true;
+    setIsSavingTask(true);
 
     let values: {
       title: string;
@@ -253,15 +268,18 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     try {
       values = await addTaskForm.validateFields();
     } catch {
+      isSavingTaskRef.current = false;
+      setIsSavingTask(false);
       return;
     }
 
     const trimmedTitle = values.title.trim();
     if (!trimmedTitle) {
+      isSavingTaskRef.current = false;
+      setIsSavingTask(false);
       return;
     }
 
-    setIsSavingTask(true);
     try {
       let startTime: string | undefined;
       let endTime: string | undefined;
@@ -292,8 +310,10 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       };
 
       const saveResult = await saveTask(newTask);
+      fetchRequestIdRef.current += 1;
       setTasks((prev) => saveResult.tasks ?? [...prev, saveResult.task]);
 
+      isAddTaskOpenRef.current = false;
       setIsAddTaskModalVisible(false);
       addTaskForm.resetFields();
       message.success?.('任务添加成功');
@@ -301,27 +321,42 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       console.error('Failed to save tomorrow task:', error);
       message.error?.('保存任务失败，请重试');
     } finally {
+      isSavingTaskRef.current = false;
       setIsSavingTask(false);
     }
   };
 
   const handleRemoveFromPlan = async (taskId: string) => {
+    if (pendingTaskIdsRef.current.has(taskId)) return;
+    pendingTaskIdsRef.current.add(taskId);
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
       const commandResult = await setTaskPlanDate(taskId, undefined);
+      fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
       console.error('Failed to remove task from tomorrow plan:', error);
       message.error?.('移出明日计划失败，请重试');
+    } finally {
+      pendingTaskIdsRef.current.delete(taskId);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
   };
 
   const handleAddToPlan = async (taskId: string) => {
+    if (pendingTaskIdsRef.current.has(taskId)) return;
+    pendingTaskIdsRef.current.add(taskId);
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
       const commandResult = await setTaskPlanDate(taskId, tomorrow);
+      fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
       console.error('Failed to add task to tomorrow plan:', error);
       message.error?.('添加到明日计划失败，请重试');
+    } finally {
+      pendingTaskIdsRef.current.delete(taskId);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
   };
 
@@ -383,6 +418,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
           style={{ flexShrink: 0 }}
           aria-label={`添加 ${task.title} 到明日计划`}
           data-testid={`tomorrow-plan-add-${task.id}`}
+          loading={pendingTaskIds.has(task.id)}
+          disabled={pendingTaskIds.has(task.id)}
           onClick={() => { void handleAddToPlan(task.id); }}
         />
       </div>
@@ -502,6 +539,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             style={{ flexShrink: 0 }}
             aria-label={`从明日计划移除 ${task.title}`}
             data-testid={`tomorrow-plan-remove-${task.id}`}
+            loading={pendingTaskIds.has(task.id)}
+            disabled={pendingTaskIds.has(task.id)}
             onClick={() => { void handleRemoveFromPlan(task.id); }}
           />
         </div>
@@ -703,8 +742,10 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             title="添加新任务"
             open={isAddTaskModalVisible}
             subtitle={tomorrow}
+            closeDisabled={isSavingTask}
             onClose={() => {
-                if (isSavingTask) return;
+                if (isSavingTaskRef.current) return;
+                isAddTaskOpenRef.current = false;
                 setIsAddTaskModalVisible(false);
                 addTaskForm.resetFields();
             }}
@@ -744,7 +785,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 <section className="paper-section-card">
                 <div className="paper-form-row">
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
-                        <DSInput ref={titleInputRef} placeholder="请输入任务名称" autoFocus onPressEnter={() => { void handleAddTask(); }} />
+                        <DSInput ref={titleInputRef} placeholder="请输入任务名称" autoFocus disabled={isSavingTask} onPressEnter={() => { void handleAddTask(); }} />
                     </Form.Item>
                     <Form.Item name="color" label="颜色">
                         <Select style={{ width: 120 }} popupMatchSelectWidth={false} classNames={selectClassNames}>

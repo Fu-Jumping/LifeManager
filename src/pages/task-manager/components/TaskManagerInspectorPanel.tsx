@@ -77,6 +77,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const [descDraft, setDescDraft] = useState('');
   const [estDraft, setEstDraft] = useState('');
   const [acting, setActing] = useState(false);
+  const actingRef = useRef(false);
   const titleDraftRef = useRef(titleDraft);
   const descDraftRef = useRef(descDraft);
   const estDraftRef = useRef(estDraft);
@@ -280,24 +281,32 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handleToggleComplete = () => {
-    if (isRecurringTemplate || acting) return;
-    if (projectTask && isCompleted && hasProjectReachedTarget(task, logicalDate)) {
+    if (isRecurringTemplate || actingRef.current) return;
+    const baseTask = latestTaskRef.current ?? task;
+    const baseCompleted = projectTask
+      ? projectStatus === 'completed'
+      : baseTask.status === 'completed';
+    if (projectTask && baseCompleted && hasProjectReachedTarget(baseTask, logicalDate)) {
       notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
       return;
     }
-    const nextStatus: TaskStatus = isCompleted ? 'todo' : 'completed';
+    const nextStatus: TaskStatus = baseCompleted ? 'todo' : 'completed';
     void runTaskUpdate((base) => ({ ...base, status: nextStatus }));
   };
 
   const handleStatusChange = async (value: string) => {
-    if (isRecurringTemplate || acting) return;
+    if (isRecurringTemplate || actingRef.current) return;
     if (projectTask) {
-      if (value !== 'completed' && hasProjectReachedTarget(task, logicalDate)) {
+      if (value !== 'completed' && hasProjectReachedTarget(latestTaskRef.current ?? task, logicalDate)) {
         notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
         return;
       }
+      actingRef.current = true;
+      setActing(true);
       try {
-        setActing(true);
+        if (updateQueueRef.current) {
+          await updateQueueRef.current.catch(() => undefined);
+        }
         const result = await setProjectTaskStatus({
           taskId: task.id,
           date: logicalDate,
@@ -309,6 +318,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       } catch {
         notifyMessage('error', '更新项目状态失败');
       } finally {
+        actingRef.current = false;
         setActing(false);
       }
       return;
@@ -354,22 +364,35 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handlePostponeToTomorrow = async () => {
-    if (postponeDisabled) return;
-    const tomorrow = dayjs(logicalDate).add(1, 'day').format('YYYY-MM-DD');
-    await runTaskUpdate((base) => ({
-      ...base,
-      dateMode: 'single',
-      startDate: tomorrow,
-      planDate: tomorrow,
-      endDate: undefined,
-    }));
-    notifyMessage('success', '已推迟到明天');
+    if (postponeDisabled || actingRef.current) return;
+    actingRef.current = true;
+    setActing(true);
+    try {
+      const tomorrow = dayjs(logicalDate).add(1, 'day').format('YYYY-MM-DD');
+      await runTaskUpdate((base) => ({
+        ...base,
+        dateMode: 'single',
+        startDate: tomorrow,
+        planDate: tomorrow,
+        endDate: undefined,
+      }));
+      notifyMessage('success', '已推迟到明天');
+    } catch {
+      notifyMessage('error', '推迟任务失败');
+    } finally {
+      actingRef.current = false;
+      setActing(false);
+    }
   };
 
   const handleProjectProgressDelta = async (delta: number) => {
-    if (!projectTask || acting) return;
+    if (!projectTask || actingRef.current) return;
+    actingRef.current = true;
+    setActing(true);
     try {
-      setActing(true);
+      if (updateQueueRef.current) {
+        await updateQueueRef.current.catch(() => undefined);
+      }
       const result = await applyTaskProgress({
         taskId: task.id,
         date: logicalDate,
@@ -385,6 +408,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     } catch {
       message?.error?.('更新进度失败');
     } finally {
+      actingRef.current = false;
       setActing(false);
     }
   };
@@ -703,7 +727,12 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定移入回收站吗？'}
             description={isRecurringOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : '任务可在 7 天内从回收站恢复。'}
             onConfirm={() => {
-              void Promise.resolve(onDelete(task)).then(() => onClose());
+              const deletingTaskId = task.id;
+              return Promise.resolve(onDelete(task)).then(() => {
+                if (prevTaskIdRef.current === deletingTaskId) {
+                  onClose();
+                }
+              });
             }}
             okText={isRecurringOccurrence ? '跳过此次' : '移入回收站'}
             cancelText="取消"

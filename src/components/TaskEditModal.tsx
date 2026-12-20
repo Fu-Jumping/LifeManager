@@ -87,6 +87,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const { message: appMessage } = App.useApp();
   const [form] = Form.useForm();
   const [isSaving, setIsSaving] = useState(false);
+  const submittingRef = useRef(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const [description, setDescription] = useState('');
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
@@ -241,8 +244,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   };
 
   const handleOk = async () => {
+    if (!visibleRef.current || submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSaving(true);
     try {
-      setIsSaving(true);
       const values = await form.validateFields();
 
       let startTime: string | undefined;
@@ -322,22 +327,27 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         notifyMessage('error', '操作失败，请重试');
       }
     } finally {
+      submittingRef.current = false;
       setIsSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!task) return;
+    if (!task || !visibleRef.current || submittingRef.current) return;
+    submittingRef.current = true;
 
     try {
       setIsSaving(true);
-      await softDeleteTask(task.id);
-      notifyMessage('success', isRecurringOccurrence ? '已跳过此次重复日程' : '任务已移至回收站');
+      const result = await softDeleteTask(task.id);
+      if (result.changed) {
+        notifyMessage('success', isRecurringOccurrence ? '已跳过此次重复日程' : '任务已移至回收站');
+      }
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
       notifyMessage('error', '删除失败');
     } finally {
+      submittingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -361,6 +371,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       <PaperModal
         title={task ? '编辑任务' : '新建任务'}
         open={visible}
+        closeDisabled={isSaving}
         onClose={onCancel}
         kind="form"
         size="wide"
@@ -377,17 +388,17 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               onConfirm={handleDelete}
               okText={isRecurringOccurrence ? '跳过此次' : '删除'}
               cancelText="取消"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, loading: isSaving, disabled: isSaving }}
             >
-              <DSButton intent="danger" mode="secondary" icon="trash" className="task-edit-paper-form__delete">
+              <DSButton intent="danger" mode="secondary" icon="trash" disabled={isSaving} className="task-edit-paper-form__delete">
                 {isRecurringOccurrence ? '跳过此次' : '删除'}
               </DSButton>
             </Popconfirm>
           ),
-          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel}>
+          <DSButton key="cancel" intent="solid" mode="secondary" disabled={isSaving} onClick={onCancel}>
             取消
           </DSButton>,
-          <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} onClick={handleOk} aria-label="保存任务" data-testid="task-edit-submit">
+          <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} disabled={isSaving} onClick={handleOk} aria-label="保存任务" data-testid="task-edit-submit">
             确定
           </DSButton>,
         ].filter(Boolean)}
@@ -418,7 +429,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 label="任务名称"
                 rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]}
               >
-                <DSInput placeholder="请输入任务名称" onPressEnter={() => void handleOk()} />
+                <DSInput placeholder="请输入任务名称" disabled={isSaving} onPressEnter={() => void handleOk()} />
               </Form.Item>
 
               <Form.Item label="任务描述" className="task-edit-paper-form__description">

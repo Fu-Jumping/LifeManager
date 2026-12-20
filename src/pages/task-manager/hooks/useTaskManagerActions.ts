@@ -1,8 +1,8 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import dayjs from 'dayjs';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
-import { saveTask, softDeleteTask } from '../../../commands/tasks';
+import { saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
 import {
   applyManualProjectStatus,
   isProjectTask,
@@ -37,43 +37,75 @@ export function useTaskManagerActions({
   onWarning,
   onRefreshData,
 }: UseTaskManagerActionsOptions) {
+  const updatingTaskIdsRef = useRef<Set<string>>(new Set());
   const resolveToday = () => logicalDate || dayjs().format('YYYY-MM-DD');
 
   const handleTaskUpdate = useCallback(async (task: Task) => {
     if (task.dateMode === 'recurring') {
       return;
     }
-
-    const today = resolveToday();
-    const originalTask = tasks.find((item) => item.id === task.id);
-    let nextTask = task;
-
-    if (originalTask && isProjectTask(originalTask)) {
-      if (task.status !== originalTask.status) {
-        if (task.status !== 'completed' && hasProjectReachedTarget(originalTask, today)) {
-          onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
-          return;
-        }
-        nextTask = applyManualProjectStatus(
-          originalTask,
-          task.status === 'completed' ? 'completed' : 'in_progress',
-          today,
-        );
-      } else {
-        nextTask = syncProjectTask(task, today).task;
-      }
+    if (updatingTaskIdsRef.current.has(task.id)) {
+      return;
     }
+    updatingTaskIdsRef.current.add(task.id);
 
-    const result = await saveTask(nextTask);
-    setTasks(result.tasks);
-    if (task.occurrenceMeta) {
-      await onRefreshData?.();
+    try {
+      const today = resolveToday();
+      const originalTask = tasks.find((item) => item.id === task.id);
+      let nextTask = task;
+
+      if (originalTask && isProjectTask(originalTask)) {
+        if (task.status !== originalTask.status) {
+          if (task.status !== 'completed' && hasProjectReachedTarget(originalTask, today)) {
+            onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+            return;
+          }
+          nextTask = applyManualProjectStatus(
+            { ...originalTask, ...task },
+            task.status === 'completed' ? 'completed' : 'in_progress',
+            today,
+          );
+        } else {
+          nextTask = syncProjectTask(task, today).task;
+        }
+      } else if (
+        originalTask
+        && !task.occurrenceMeta
+        && task.status !== originalTask.status
+        && task.title === originalTask.title
+        && task.description === originalTask.description
+        && task.planDate === originalTask.planDate
+        && task.estimatedTime === originalTask.estimatedTime
+        && task.startTime === originalTask.startTime
+        && task.endTime === originalTask.endTime
+        && task.color === originalTask.color
+        && task.scene === originalTask.scene
+        && task.quadrant === originalTask.quadrant
+      ) {
+        const patchResult = await updateTaskFields(task.id, { status: task.status });
+        if (patchResult.tasks) {
+          setTasks(patchResult.tasks);
+        }
+        return;
+      }
+
+      const result = await saveTask(nextTask);
+      if (!task.occurrenceMeta) {
+        setTasks(result.tasks);
+      } else {
+        await onRefreshData?.();
+      }
+    } finally {
+      updatingTaskIdsRef.current.delete(task.id);
     }
   }, [logicalDate, onRefreshData, onWarning, setTasks, tasks]);
 
   const handleDelete = useCallback(async (task: Task) => {
     const result = await softDeleteTask(task.id);
-    if (result.tasks) {
+    if (!result.changed) {
+      return;
+    }
+    if (result.tasks && !task.occurrenceMeta) {
       setTasks(result.tasks);
     }
     if (task.occurrenceMeta) {
@@ -99,11 +131,10 @@ export function useTaskManagerActions({
         destination.droppableId === 'other'
           ? undefined
           : (destination.droppableId as TaskScene);
-      const saveResult = await saveTask({
-        ...targetTask,
-        scene: nextScene,
-      });
-      setTasks(saveResult.tasks);
+      const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
+      if (patchResult.tasks) {
+        setTasks(patchResult.tasks);
+      }
       return;
     }
 
@@ -138,12 +169,17 @@ export function useTaskManagerActions({
       return;
     }
 
-    const saveResult = await saveTask({
-      ...targetTask,
-      status: newStatus,
-    });
-    setTasks(saveResult.tasks);
-  }, [kanbanGroupBy, logicalDate, onWarning, setTasks, tasks]);
+    if (targetTask.occurrenceMeta) {
+      await saveTask({ ...targetTask, status: newStatus });
+      await onRefreshData?.();
+      return;
+    }
+
+    const patchResult = await updateTaskFields(targetTask.id, { status: newStatus });
+    if (patchResult.tasks) {
+      setTasks(patchResult.tasks);
+    }
+  }, [kanbanGroupBy, logicalDate, onRefreshData, onWarning, setTasks, tasks]);
 
   const onQuadrantDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -158,12 +194,17 @@ export function useTaskManagerActions({
     const targetTask = tasks.find((task) => task.id === draggableId);
     if (!targetTask) return;
 
-    const saveResult = await saveTask({
-      ...targetTask,
-      quadrant: newQuadrant,
-    });
-    setTasks(saveResult.tasks);
-  }, [setTasks, tasks]);
+    if (targetTask.occurrenceMeta) {
+      await saveTask({ ...targetTask, quadrant: newQuadrant });
+      await onRefreshData?.();
+      return;
+    }
+
+    const patchResult = await updateTaskFields(targetTask.id, { quadrant: newQuadrant });
+    if (patchResult.tasks) {
+      setTasks(patchResult.tasks);
+    }
+  }, [onRefreshData, setTasks, tasks]);
 
   return {
     handleTaskUpdate,

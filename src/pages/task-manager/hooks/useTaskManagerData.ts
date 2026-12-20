@@ -19,7 +19,6 @@ export function useTaskManagerData({
   const [loadError, setLoadError] = useState(false);
   const hasLoadedOnceRef = useRef(false);
   const fetchSeqRef = useRef(0);
-  const isSaving = useRef(false);
   const isModalVisibleRef = useRef(isTaskEditModalVisible);
 
   useEffect(() => {
@@ -68,7 +67,7 @@ export function useTaskManagerData({
     void fetchTasks();
 
     const handleFocus = () => {
-      if (isSaving.current || isModalVisibleRef.current) return;
+      if (isModalVisibleRef.current) return;
       void fetchTasks({ silent: true });
     };
 
@@ -82,6 +81,14 @@ export function useTaskManagerData({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
+      if (
+        detail.key === 'settings'
+        || detail.key === 'tasks'
+        || detail.key === 'taskOccurrences'
+        || detail.key === 'progressRecords'
+      ) {
+        fetchSeqRef.current += 1;
+      }
       if (detail.key === 'settings' && detail.value) setSettings(detail.value as AppSettings);
       if (detail.key === 'tasks' && Array.isArray(detail.value)) setTasks(detail.value as Task[]);
       if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {

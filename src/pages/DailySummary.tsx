@@ -7,7 +7,7 @@ import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
-import { upsertHabitRecord } from '../commands/habits';
+import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import { isProjectTask } from '../services/projectRules';
@@ -165,6 +165,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
+  const clearConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const isTemplateModalVisibleRef = useRef(false);
+  const pendingTaskIdsRef = useRef<Set<string>>(new Set());
+  const pendingHabitIdsRef = useRef<Set<string>>(new Set());
+  const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingHabitIds, setPendingHabitIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [exportingDate, setExportingDate] = useState<string | null>(null);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const restoreViewAlignedRef = useRef(false);
@@ -184,8 +191,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   // Template States
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
+  isTemplateModalVisibleRef.current = isTemplateModalVisible;
   const [templateContent, setTemplateContent] = useState('');
   const [showExportContent, setShowExportContent] = useState(false);
+
+  useEffect(() => () => {
+    clearConfirmRef.current?.destroy();
+    clearConfirmRef.current = null;
+  }, []);
 
   const logicalToday = useMemo(
     () => formatLogicalDate(clockTick, dayStartHour),
@@ -288,26 +301,36 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleSaveTemplate = () => {
+      if (!isTemplateModalVisibleRef.current) return;
+      isTemplateModalVisibleRef.current = false;
       localStorage.setItem('dailyJournalTemplate', templateContent);
       setIsTemplateModalVisible(false);
       message.success('模板已保存');
   };
 
   const handleClearContent = () => {
+      if (clearConfirmRef.current) return;
       const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
       if (!currentContent.trim()) {
         message.info('当前记录已经是空的');
         return;
       }
+      const targetDate = currentDate;
       const targetLabel = viewMode === 'today'
         ? '今日'
         : viewMode === 'yesterday'
           ? '昨日'
-          : currentDate;
-      modal.confirm({
+          : targetDate;
+      clearConfirmRef.current = modal.confirm({
           title: `确定清空${targetLabel}记录？`,
           content: '此操作将清除当前输入的所有内容。',
-          onOk: () => handleLifeLogChange(''),
+          onOk: () => {
+            clearConfirmRef.current = null;
+            handleLifeLogChange('');
+          },
+          onCancel: () => {
+            clearConfirmRef.current = null;
+          },
       });
   };
 
@@ -414,13 +437,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const handleStartHabitFocus = React.useCallback((habit: Habit) => {
     if (localStorage.getItem('focus_active') === '1') {
-      message.warning('请先结束当前专注');
+      message.warning({ key: 'focus-active-warning', content: '请先结束当前专注' });
       return;
     }
     window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
   }, [message]);
 
   const patchData = React.useCallback((updater: (prev: DBData) => DBData) => {
+    fetchRequestIdRef.current += 1;
     if (dataRef.current) {
       dataRef.current = updater(dataRef.current);
     }
@@ -441,6 +465,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     value: number,
     existingRecordId?: string,
   ) => {
+    if (pendingHabitIdsRef.current.has(habit.id)) return null;
+    pendingHabitIdsRef.current.add(habit.id);
+    setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     try {
       const result = await upsertHabitRecord({
         id: existingRecordId,
@@ -455,6 +482,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       console.error('Failed to persist habit record:', error);
       message.error('更新习惯记录失败，请重试');
       return null;
+    } finally {
+      pendingHabitIdsRef.current.delete(habit.id);
+      setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     }
   }, [applyHabitRecords, currentDate, message]);
 
@@ -498,6 +528,46 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     }
   }, [mergeJournalsPreservingPending, message]);
+
+  const handleIncrementHabit = React.useCallback(async (habit: Habit) => {
+    const targetDate = currentDate;
+    patchData((prev) => {
+      const existing = prev.habitRecords.find(
+        (item) => item.habitId === habit.id && item.date === targetDate && !item.deletedAt,
+      );
+      const nextValue = Math.max(0, existing?.value ?? 0) + 1;
+      const completed = nextValue >= Math.max(1, habit.goal || 1);
+      const nextRecords = existing
+        ? prev.habitRecords.map((item) => (
+            item.id === existing.id
+              ? { ...item, value: nextValue, completed }
+              : item
+          ))
+        : [
+            ...prev.habitRecords,
+            {
+              id: `optimistic:${habit.id}:${targetDate}`,
+              habitId: habit.id,
+              date: targetDate,
+              value: nextValue,
+              completed,
+            },
+          ];
+      return { ...prev, habitRecords: nextRecords };
+    });
+    try {
+      const result = await incrementHabitRecord({
+        habitId: habit.id,
+        date: targetDate,
+        delta: 1,
+      });
+      applyHabitRecords(result.records);
+    } catch (error) {
+      console.error('Failed to increment habit record:', error);
+      message.error('更新习惯记录失败，请重试');
+      void fetchData();
+    }
+  }, [applyHabitRecords, currentDate, fetchData, message, patchData]);
 
   useEffect(() => {
     fetchData();
@@ -699,12 +769,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
+    if (pendingTaskIdsRef.current.has(taskId)) return;
+    pendingTaskIdsRef.current.add(taskId);
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
-      await setTaskCompleted(taskId, checked);
-      await fetchData();
+      const result = await setTaskCompleted(taskId, checked);
+      if (result.task) {
+        if (result.task.occurrenceMeta) {
+          void fetchData();
+        } else {
+          patchData((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((item) => (item.id === result.task!.id ? result.task! : item)),
+          }));
+        }
+      }
     } catch (error) {
       console.error('Failed to update task status:', error);
       message.error('更新任务状态失败，请重试');
+    } finally {
+      pendingTaskIdsRef.current.delete(taskId);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
   };
 
@@ -722,16 +807,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   const handleExport = async () => {
+    if (isProcessingRef.current) return;
+    const exportDate = currentDate;
     const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
     isProcessingRef.current = true;
+    setExportingDate(exportDate);
     try {
       await flushJournalSave();
-      await authorizeLocalMarkdownMedia(dataRef.current?.journals[currentDate]?.lifeLog);
+      await authorizeLocalMarkdownMedia(dataRef.current?.journals[exportDate]?.lifeLog);
       const exportElement = await ensureExportTargetReady();
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
-      const fileName = `LifeManager_DailySummary_${currentDate}.png`;
+      const fileName = `LifeManager_DailySummary_${exportDate}.png`;
       
       if (window.electronAPI?.saveImage && window.electronAPI?.selectMedia) {
         const persistExportPath = async (dir: string) => {
@@ -754,6 +842,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           },
           dataUrl: url,
           fileName,
+          awaitConfirm: true,
         });
       } else {
         const link = document.createElement('a');
@@ -771,6 +860,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     } finally {
       isProcessingRef.current = false;
+      setExportingDate(null);
       loadingClose?.();
       flushSync(() => {
         setShowExportContent(false);
@@ -810,8 +900,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [todayFocusLogs]);
 
   const dailySummaryExportData = useMemo(
-    () => (showExportContent && data ? buildDailySummaryExportData(data, currentDate, dayStartHour) : null),
-    [currentDate, data, dayStartHour, showExportContent],
+    () => (
+      showExportContent && data
+        ? buildDailySummaryExportData(data, exportingDate ?? currentDate, dayStartHour)
+        : null
+    ),
+    [currentDate, data, dayStartHour, exportingDate, showExportContent],
   );
 
   if (loading || !data) {
@@ -873,6 +967,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             setViewMode('past');
           }}
           onNavigate={onNavigate}
+          pendingTaskIds={pendingTaskIds}
+          pendingHabitIds={pendingHabitIds}
           onToggleTask={(taskId, completed) => {
             void handleTaskCheck(taskId, completed);
           }}
@@ -884,6 +980,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onOpenTomorrowPlan={() => setIsPlanningModalVisible(true)}
           onSetHabitValue={(habit, value, recordId) => {
             void persistHabitValue(habit, value, recordId);
+          }}
+          onIncrementHabit={(habit) => {
+            void handleIncrementHabit(habit);
           }}
           onStartHabitFocus={handleStartHabitFocus}
           onOpenFocusRecord={() => setIsManualModalVisible(true)}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty, Popconfirm, Spin, Tooltip, Typography, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -66,6 +66,8 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const [deletedTasks, setDeletedTasks] = useState<Task[]>([]);
   const [initialLoading, setInitialLoading] = useState(false);
   const [loading, setLoading] = useState(false);
+  const actingRef = useRef(false);
+  const fetchSeqRef = useRef(0);
   const [previewTask, setPreviewTask] = useState<Task | null>(null);
   const [openConfirmKey, setOpenConfirmKey] = useState<string | null>(null);
   const [confirmResetKey, setConfirmResetKey] = useState(0);
@@ -86,20 +88,26 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const taskCountText = useMemo(() => `共 ${deletedTasks.length} 个任务`, [deletedTasks.length]);
 
   const fetchDeletedTasks = useCallback(async (options?: { purgeExpired?: boolean }) => {
+    const seq = ++fetchSeqRef.current;
     try {
       setInitialLoading(true);
       if (options?.purgeExpired) {
         await purgeExpiredDeletedTasks(RECYCLE_RETENTION_DAYS);
       }
       const dbData = await getDB();
+      if (seq !== fetchSeqRef.current) return;
       setDeletedTasks(sortDeletedTasks(dbData.tasks));
       if (dbData.settings?.schedule?.dayStartHour !== undefined) {
         setSettingsDayStartHour(normalizeDayStartHour(dbData.settings.schedule.dayStartHour));
       }
     } catch {
-      notifyMessage('error', '加载回收站失败');
+      if (seq === fetchSeqRef.current) {
+        notifyMessage('error', '加载回收站失败');
+      }
     } finally {
-      setInitialLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setInitialLoading(false);
+      }
     }
   }, [notifyMessage]);
 
@@ -137,49 +145,67 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   };
 
   const handleRestore = async (task: Task) => {
+    if (actingRef.current) return;
+    actingRef.current = true;
     try {
       setLoading(true);
       setOpenConfirmKey(null);
       const commandResult = await restoreDeletedTask(task.id);
+      fetchSeqRef.current += 1;
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      notifyMessage('success', '任务已恢复');
-      onSuccess();
+      if (commandResult.changed) {
+        notifyMessage('success', '任务已恢复');
+        onSuccess();
+      }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
+      actingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleDeletePermanently = async (taskId: string) => {
+    if (actingRef.current) return;
+    actingRef.current = true;
     try {
       setLoading(true);
       setOpenConfirmKey(null);
       const commandResult = await permanentlyDeleteTask(taskId);
+      fetchSeqRef.current += 1;
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      notifyMessage('success', '任务已彻底删除');
-      onSuccess();
+      if (commandResult.changed) {
+        notifyMessage('success', '任务已彻底删除');
+        onSuccess();
+      }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
+      actingRef.current = false;
       setLoading(false);
     }
   };
 
   const handleClearAll = async () => {
+    if (actingRef.current) return;
+    actingRef.current = true;
     try {
       setLoading(true);
       setOpenConfirmKey(null);
       const commandResult = await clearDeletedTasks();
+      fetchSeqRef.current += 1;
       setDeletedTasks(sortDeletedTasks(commandResult.tasks ?? []));
       setPreviewTask(null);
-      notifyMessage('success', '回收站已清空');
-      onSuccess();
+      if (commandResult.changed) {
+        notifyMessage('success', '回收站已清空');
+        onSuccess();
+      }
     } catch {
       notifyMessage('error', '操作失败');
     } finally {
+      actingRef.current = false;
       setLoading(false);
     }
   };
@@ -281,6 +307,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         icon="eye"
                         aria-label="查看任务详情"
                         data-testid={`recycle-bin-preview-${item.id}`}
+                        disabled={loading}
                         onClick={() => handlePreview(item)}
                       />
                     </Tooltip>

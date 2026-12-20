@@ -61,6 +61,7 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                         aria-current={currentKey === item.key ? 'page' : undefined}
                         onClick={() => onNavigate(item.key)}
                         onKeyDown={(event) => {
+                          if (event.repeat) return;
                           if (!event.defaultPrevented && event.key === 'Enter') {
                             event.preventDefault();
                             onNavigate(item.key);

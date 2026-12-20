@@ -395,6 +395,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [clockTick, setClockTick] = useState<number>(0);
 
   const transitionTimerRef = useRef<number | null>(null);
+  const appearanceSeqRef = useRef(0);
+  const appearancePersistTimerRef = useRef<number | null>(null);
+  const pendingAppearancePatchRef = useRef<Partial<AppSettings['interface']>>({});
+  const appearancePersistInFlightRef = useRef(false);
+  const colorModePrefRef = useRef<ColorModePreference>(colorModePref);
+  const resolvedColorModeRef = useRef<ResolvedColorMode>('light');
+  const activeTempOverrideRef = useRef<TempColorModeOverride | null>(null);
+  const systemPrefersDarkRef = useRef<boolean>(systemPrefersDark);
+  colorModePrefRef.current = colorModePref;
+  systemPrefersDarkRef.current = systemPrefersDark;
 
   const triggerThemeTransition = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -411,6 +421,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) {
       window.clearTimeout(transitionTimerRef.current);
+    }
+    if (appearancePersistTimerRef.current !== null) {
+      window.clearTimeout(appearancePersistTimerRef.current);
+      appearancePersistTimerRef.current = null;
     }
     if (typeof document !== 'undefined') {
       document.documentElement.classList.remove('is-theme-transitioning');
@@ -456,6 +470,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const handleDbUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
       if (detail?.key === 'settings' && detail.value) {
+        if (appearancePersistTimerRef.current !== null || appearancePersistInFlightRef.current) {
+          return;
+        }
         syncFromSettings(detail.value);
       }
     };
@@ -559,26 +576,60 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     () => (themeTimeAuto ? resolveThemeAccentByTime(nowForRender) : themeAccent),
     [themeTimeAuto, themeAccent, nowForRender],
   );
+  resolvedColorModeRef.current = resolvedColorMode;
+  activeTempOverrideRef.current = activeTempOverride;
 
   useLayoutEffect(() => {
     applyAppearanceToDom(resolvedTheme, resolvedColorMode);
   }, [resolvedTheme, resolvedColorMode]);
 
+  const flushAppearancePersist = useCallback(async () => {
+    const patch = pendingAppearancePatchRef.current;
+    if (Object.keys(patch).length === 0) {
+      return;
+    }
+    const seq = appearanceSeqRef.current;
+    pendingAppearancePatchRef.current = {};
+    appearancePersistInFlightRef.current = true;
+    try {
+      const { updateDeviceSettings } = await import('../commands/settings');
+      await updateDeviceSettings({ interface: patch });
+    } catch {
+      // Ignore persistence failures in isolated renderer-only contexts.
+    } finally {
+      if (seq === appearanceSeqRef.current) {
+        appearancePersistInFlightRef.current = false;
+      }
+      if (Object.keys(pendingAppearancePatchRef.current).length > 0 && appearancePersistTimerRef.current === null) {
+        void flushAppearancePersist();
+      }
+    }
+  }, []);
+
   const persistInterfaceAppearance = useCallback(
     async (patch: Partial<AppSettings['interface']>) => {
-      try {
-        const { updateDeviceSettings } = await import('../commands/settings');
-        await updateDeviceSettings({ interface: patch });
-      } catch {
-        // Ignore persistence failures in isolated renderer-only contexts.
+      appearanceSeqRef.current += 1;
+      pendingAppearancePatchRef.current = {
+        ...pendingAppearancePatchRef.current,
+        ...patch,
+      };
+      if (appearancePersistTimerRef.current !== null) {
+        window.clearTimeout(appearancePersistTimerRef.current);
       }
+      appearancePersistTimerRef.current = window.setTimeout(() => {
+        appearancePersistTimerRef.current = null;
+        void flushAppearancePersist();
+      }, 200);
     },
-    [],
+    [flushAppearancePersist],
   );
 
   const setAppearanceMode = useCallback(async (mode: ColorModePreference) => {
     triggerThemeTransition();
     setClockTick((tick) => tick + 1);
+    colorModePrefRef.current = mode;
+    activeTempOverrideRef.current = null;
+    resolvedColorModeRef.current = resolveColorMode(mode, new Date(), systemPrefersDarkRef.current);
     setColorModePref(mode);
     setTempColorOverride(null);
     await persistInterfaceAppearance({ colorModePref: mode });
@@ -601,14 +652,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const toggleTempColorMode = useCallback(async (): Promise<ToggleColorModeResult> => {
     const now = new Date();
-    const nextMode: ResolvedColorMode = resolvedColorMode === 'dark' ? 'light' : 'dark';
+    const currentPref = colorModePrefRef.current;
+    const currentOverride = activeTempOverrideRef.current;
+    const currentSystemDark = systemPrefersDarkRef.current;
+    const nextMode: ResolvedColorMode = resolvedColorModeRef.current === 'dark' ? 'light' : 'dark';
     const nextLabel = nextMode === 'dark' ? '深色暖炭' : '浅色纸面';
 
-    if (colorModePref === 'schedule') {
+    if (currentPref === 'schedule') {
       triggerThemeTransition();
-      if (activeTempOverride?.pref === 'schedule') {
-        const restoredMode = resolveColorMode('schedule', now, systemPrefersDark);
+      if (currentOverride?.pref === 'schedule') {
+        const restoredMode = resolveColorMode('schedule', now, currentSystemDark);
         const restoredLabel = restoredMode === 'dark' ? '深色暖炭' : '浅色纸面';
+        activeTempOverrideRef.current = null;
+        resolvedColorModeRef.current = restoredMode;
         setTempColorOverride(null);
         return {
           mode: restoredMode,
@@ -620,7 +676,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const slot = getScheduleHalfDaySlot(now);
       const cycleKey = getScheduleCycleKey(now);
       const nextBoundary = slot === 'day' ? '今晚 19:00' : (now.getHours() < 7 ? '今早 07:00' : '明早 07:00');
-      setTempColorOverride({ pref: 'schedule', mode: nextMode, slot, cycleKey });
+      const nextOverride: InternalTempColorModeOverride = { pref: 'schedule', mode: nextMode, slot, cycleKey };
+      activeTempOverrideRef.current = nextOverride;
+      resolvedColorModeRef.current = nextMode;
+      setTempColorOverride(nextOverride);
       return {
         mode: nextMode,
         message: `已临时切为「${nextLabel}」，将在${nextBoundary}恢复昼夜自动`,
@@ -628,11 +687,13 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
     }
 
-    if (colorModePref === 'system') {
+    if (currentPref === 'system') {
       triggerThemeTransition();
-      if (activeTempOverride?.pref === 'system') {
-        const restoredMode = resolveColorMode('system', now, systemPrefersDark);
+      if (currentOverride?.pref === 'system') {
+        const restoredMode = resolveColorMode('system', now, currentSystemDark);
         const restoredLabel = restoredMode === 'dark' ? '深色暖炭' : '浅色纸面';
+        activeTempOverrideRef.current = null;
+        resolvedColorModeRef.current = restoredMode;
         setTempColorOverride(null);
         return {
           mode: restoredMode,
@@ -641,7 +702,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       }
 
-      setTempColorOverride({ pref: 'system', mode: nextMode, slot: null });
+      const nextOverride: InternalTempColorModeOverride = { pref: 'system', mode: nextMode, slot: null };
+      activeTempOverrideRef.current = nextOverride;
+      resolvedColorModeRef.current = nextMode;
+      setTempColorOverride(nextOverride);
       return {
         mode: nextMode,
         message: `已临时切为「${nextLabel}」（再点一次恢复跟随系统）`,
@@ -655,14 +719,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       message: `已切换外观为「${nextLabel}」`,
       isTempOverride: false,
     };
-  }, [
-    activeTempOverride,
-    colorModePref,
-    resolvedColorMode,
-    setAppearanceMode,
-    systemPrefersDark,
-    triggerThemeTransition,
-  ]);
+  }, [setAppearanceMode, triggerThemeTransition]);
 
   const isDarkMode = resolvedColorMode === 'dark';
 

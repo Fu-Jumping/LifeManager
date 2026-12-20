@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import { DSButton, DSGhostButton, FigmaIcon } from './design-system';
 import { UPDATES_ENABLED } from '../constants/features';
@@ -19,6 +19,15 @@ const UpdateNotification: React.FC = () => {
     const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
     const [versionInfo, setVersionInfo] = useState<UpdateVersionInfo | null>(null);
     const [dismissed, setDismissed] = useState(false);
+    const [restarting, setRestarting] = useState(false);
+    const restartingRef = useRef(false);
+
+    const handleRestart = useCallback(() => {
+        if (restartingRef.current) return;
+        restartingRef.current = true;
+        setRestarting(true);
+        window.electronAPI?.quitAndInstall();
+    }, []);
 
     useEffect(() => {
         if (!UPDATES_ENABLED) return;
@@ -65,7 +74,9 @@ const UpdateNotification: React.FC = () => {
                         intent="themed"
                         mode="primary"
                         size="sm"
-                        onClick={() => api.quitAndInstall()}
+                        disabled={restarting}
+                        loading={restarting}
+                        onClick={handleRestart}
                         icon="refresh"
                     >
                         立即重启更新
@@ -86,11 +97,7 @@ const UpdateNotification: React.FC = () => {
             cleanupDownloaded?.();
             cleanupError?.();
         };
-    }, [notification]);
-
-    const handleRestart = () => {
-        window.electronAPI?.quitAndInstall();
-    };
+    }, [handleRestart, notification]);
 
     if (!UPDATES_ENABLED || dismissed) return null;
     if (!updateDownloaded && !(updateAvailable && downloadProgress !== null)) return null;
@@ -132,6 +139,8 @@ const UpdateNotification: React.FC = () => {
                     mode="primary"
                     shape="rounded"
                     size="sm"
+                    loading={restarting}
+                    disabled={restarting}
                     onClick={handleRestart}
                     style={{ marginLeft: 8 }}
                 >

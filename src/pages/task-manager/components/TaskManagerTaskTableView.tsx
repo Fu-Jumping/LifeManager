@@ -295,7 +295,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           title="确定删除此任务吗？"
           onConfirm={(event) => {
             event?.stopPropagation();
-            onDelete(task);
+            return onDelete(task);
           }}
           onCancel={(event) => event?.stopPropagation()}
           okText="删除"

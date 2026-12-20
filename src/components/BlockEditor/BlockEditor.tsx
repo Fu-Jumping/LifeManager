@@ -77,6 +77,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const lastCrossBlockRangeRef = useRef<Range | null>(null);
   const selectionRafIdRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
+  const isAddingImageRef = useRef(false);
 
   // Initialize blocks from value
   useEffect(() => {
@@ -234,6 +235,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     setBlocks(newBlocks);
     emitChange(newBlocks);
     requestProgrammaticFocus(newId, 'start');
+    return newId;
   };
 
   // Split block at cursor position (handled by BlockItem calling this)
@@ -387,47 +389,48 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   const handleAddImage = async () => {
-    // If no block is focused, use the last block or first block?
-    // If blocks is empty (unlikely as we init with one P), use it.
-    let targetId = focusedBlockId;
-    if (!targetId) {
-        if (blocks.length > 0) {
-            targetId = blocks[blocks.length - 1].id;
+    if (isAddingImageRef.current) return;
+    isAddingImageRef.current = true;
+    try {
+      let targetId = focusedBlockId;
+      if (!targetId) {
+        if (blocksRef.current.length > 0) {
+          targetId = blocksRef.current[blocksRef.current.length - 1].id;
         } else {
-            // Should not happen if we ensure at least one block
-            return; 
+          return;
         }
-    }
-
-    let urls: string[] = [];
-
-    if (window.electronAPI?.selectMedia) {
-      const res = await window.electronAPI.selectMedia({ kind: 'background', mode: 'files' });
-      if (res.canceled || res.filePaths.length === 0) {
-        return;
       }
-      urls = res.filePaths.map(toLifeManagerFileUrl);
-    } else {
-      const url = prompt('请输入图片链接：');
-      if (url) urls = [url];
-    }
 
-    if (urls.length === 0 || !targetId) return;
+      let urls: string[] = [];
 
-    const firstUrl = urls[0];
-    const rest = urls.slice(1);
+      if (window.electronAPI?.selectMedia) {
+        const res = await window.electronAPI.selectMedia({ kind: 'background', mode: 'files' });
+        if (res.canceled || res.filePaths.length === 0) {
+          return;
+        }
+        urls = res.filePaths.map(toLifeManagerFileUrl);
+      } else {
+        const url = prompt('请输入图片链接：');
+        if (url) urls = [url];
+      }
 
-    const currentBlock = blocks.find(b => b.id === targetId);
-    if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
-      updateBlock(targetId, { type: 'image', src: firstUrl, alt: 'Image' });
-    } else {
-      addBlock(targetId, 'image', '', { src: firstUrl, alt: 'Image' });
-      targetId = blocksRef.current[blocksRef.current.length - 1]?.id ?? targetId;
-    }
+      if (urls.length === 0 || !targetId) return;
 
-    for (const u of rest) {
-      addBlock(targetId, 'image', '', { src: u, alt: 'Image' });
-      targetId = blocksRef.current[blocksRef.current.length - 1]?.id ?? targetId;
+      const firstUrl = urls[0];
+      const rest = urls.slice(1);
+
+      const currentBlock = blocksRef.current.find(b => b.id === targetId);
+      if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
+        updateBlock(targetId, { type: 'image', src: firstUrl, alt: 'Image' });
+      } else {
+        targetId = addBlock(targetId, 'image', '', { src: firstUrl, alt: 'Image' });
+      }
+
+      for (const u of rest) {
+        targetId = addBlock(targetId, 'image', '', { src: u, alt: 'Image' });
+      }
+    } finally {
+      isAddingImageRef.current = false;
     }
   };
 

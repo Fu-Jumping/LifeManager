@@ -22,16 +22,19 @@ export const HomeCheckbox: React.FC<{
   label: string;
   onChange: () => void;
   testId?: string;
-}> = ({ checked, label, onChange, testId }) => (
+  disabled?: boolean;
+}> = ({ checked, label, onChange, testId, disabled = false }) => (
   <button
     type="button"
     role="checkbox"
     aria-checked={checked}
     aria-label={label}
     data-testid={testId}
+    disabled={disabled}
     className={`lm-home-check${checked ? ' is-checked' : ''}`}
     onClick={(event) => {
       event.stopPropagation();
+      if (disabled) return;
       onChange();
     }}
   >
