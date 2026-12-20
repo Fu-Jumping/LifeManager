@@ -264,12 +264,14 @@ export const readStreamingResponseText = async (
   deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   let fullText = '';
+  let completed = false;
   try {
     for (;;) {
       throwIfRunCancelled(deps.externalSignal);
       const { done, value } = await reader.read();
       throwIfRunCancelled(deps.externalSignal);
       if (done) {
+        completed = true;
         break;
       }
       deps.timeout.onChunk();
@@ -293,6 +295,9 @@ export const readStreamingResponseText = async (
     }
     throw error;
   } finally {
+    if (!completed) {
+      void reader.cancel().catch(() => undefined);
+    }
     deps.externalSignal?.removeEventListener('abort', onExternalAbort);
     deps.timeout.dispose();
   }
@@ -339,7 +344,13 @@ const postJsonWithStreamSupport = async (
   }
 
   const timeout = createStreamTimeoutController(timeouts);
-  const linked = createLinkedAbortSignal(timeout.signal, request.signal);
+  const totalDeadlineSignal = createAbortSignal(request.timeoutMs);
+  const deadlineLinked = createLinkedAbortSignal(timeout.signal, totalDeadlineSignal);
+  const linked = createLinkedAbortSignal(deadlineLinked.signal, request.signal);
+  const disposeAll = () => {
+    linked.dispose();
+    deadlineLinked.dispose();
+  };
   try {
     const response = await postJson(
       fetchImpl,
@@ -351,9 +362,9 @@ const postJsonWithStreamSupport = async (
       linked.signal,
       request.signal,
     );
-    return { response, timeout, disposeSignal: linked.dispose };
+    return { response, timeout, disposeSignal: disposeAll };
   } catch (error) {
-    linked.dispose();
+    disposeAll();
     timeout.dispose();
     throw error;
   }

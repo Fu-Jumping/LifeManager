@@ -424,11 +424,9 @@ export function createBridgeAuthManager(
           }
           const hasRestrictedPolicyGroups =
             Array.isArray(policy.allowedGroups)
-            && policy.allowedGroups.length > 0
             && !policy.allowedGroups.includes('all');
           const hasRestrictedTokenGroups =
             Array.isArray(matchedScoped.allowedGroups)
-            && matchedScoped.allowedGroups.length > 0
             && !matchedScoped.allowedGroups.includes('all');
           let effectiveAllowedGroups: McpToolDomainGroup[] | undefined;
           if (hasRestrictedPolicyGroups && hasRestrictedTokenGroups) {

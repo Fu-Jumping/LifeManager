@@ -534,7 +534,7 @@ export const createXmlToolTagStreamFilter = (
 
     const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
     if (lastClosePrefixIndex < 0) {
-      return -1;
+      return candidateBuffer.endsWith('<') ? candidateBuffer.length - 1 : -1;
     }
 
     const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();

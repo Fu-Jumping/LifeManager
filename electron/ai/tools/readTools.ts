@@ -2170,10 +2170,31 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         return true;
       }
     }
-    if (entry.targetTable === 'user_profile') {
+    if (entry.targetTable === 'user_profile' || entry.targetTable === 'user_profile_fields') {
       const field = memoryRepo.getProfileField(entry.targetId);
       if (field && (field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai')) {
         return true;
+      }
+    }
+    if (entry.targetTable === 'profile_revision_proposals') {
+      for (const blob of [entry.afterJson, entry.beforeJson]) {
+        if (!blob) continue;
+        try {
+          const parsed = JSON.parse(blob) as { fieldKey?: unknown; field_key?: unknown };
+          const fieldKey =
+            typeof parsed.fieldKey === 'string'
+              ? parsed.fieldKey
+              : typeof parsed.field_key === 'string'
+                ? parsed.field_key
+                : '';
+          if (!fieldKey) continue;
+          const field = memoryRepo.getProfileField(fieldKey);
+          if (field && (field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai')) {
+            return true;
+          }
+        } catch {
+          // Ignore malformed audit JSON.
+        }
       }
     }
     return false;
@@ -2244,8 +2265,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const memoryRepo = deps.memoryRepo;
       const limit = args.limit as number;
+      const rawTargetTable = args.targetTable as string | undefined;
+      const mappedTargetTable =
+        rawTargetTable === 'user_profile' ? 'user_profile_fields' : rawTargetTable;
       const rawLogs = memoryRepo.listAuditLogs({
-        targetTable: args.targetTable as string | undefined,
+        targetTable: mappedTargetTable,
         targetId: args.targetId as string | undefined,
         limit: Math.min(500, limit * 3),
       });

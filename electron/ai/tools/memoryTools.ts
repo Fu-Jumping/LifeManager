@@ -689,10 +689,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       if (!existing) {
         return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
       }
+      if (existing.privacyLevel === 'excluded_from_ai' || existing.privacyLevel === 'local_only') {
+        return blockedOutcome(
+          'permission_denied',
+          '该条记忆被设为仅本地或禁止 AI 读取，不能由助手直接删除，请在记忆管理界面手动操作。',
+          false,
+        );
+      }
 
       const forgotten = deps.memoryRepo.forgetMemoryItem(memoryId, {
         ...(reason ? { reason } : {}),
-        actor: 'user',
+        actor: ctx.externalClientId ? 'ai' : 'user',
         nowIso: ctx.nowIso,
       });
 

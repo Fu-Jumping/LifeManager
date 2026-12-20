@@ -368,8 +368,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [activeChatModel, chatModelOptionsState.models],
   );
 
+  const clearIncognitoStateRef = useRef<(() => void) | null>(null);
+  const incognitoStateRef = useRef(incognito);
+  incognitoStateRef.current = incognito;
   const handleToggleIncognito = useCallback(() => {
-    setIncognito((current) => !current);
+    if (incognitoStateRef.current) {
+      clearIncognitoStateRef.current?.();
+      setIncognito(false);
+    } else {
+      setIncognito(true);
+    }
   }, []);
 
   const handleMemoryCenterError = useCallback((message: string) => {
@@ -681,7 +689,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     latestUndoableAction,
     setLatestUndoableAction,
     saveCurrentWorkingDraftSnapshot,
+    incognito,
   });
+
+  clearIncognitoStateRef.current = () => {
+    setInput('');
+    setParseResult(null);
+    setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    memoryAndCoach.setRecallQuery('');
+    memoryAndCoach.setRecallResult(null);
+    memoryAndCoach.setCoachInput('');
+    memoryAndCoach.setCoachResult(null);
+    chatController.setComposerText('');
+    chatController.hydrate({ messages: [], executions: [] });
+    resetSessionTurnTransientState();
+  };
 
   const {
     candidateInspectorContent,

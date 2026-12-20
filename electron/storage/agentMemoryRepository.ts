@@ -484,6 +484,7 @@ export interface AgentMemoryRepository {
   ) => MemoryItemWithProvenance | null;
   forgetMemoryItem: (id: string, reasonOrOptions?: ForgetMemoryOptions) => boolean;
   searchMemories: (options?: SearchMemoriesOptions) => MemorySearchResult[];
+  listDecayCandidates?: (limit?: number) => MemoryItemWithProvenance[];
   listAuditLogs: (options?: {
     targetTable?: string;
     targetId?: string;
@@ -1356,6 +1357,25 @@ export const createAgentMemoryRepository = (
     return scored.slice(0, limit);
   };
 
+  const listDecayCandidates = (rawLimit?: number): MemoryItemWithProvenance[] => {
+    const limit = clampSafeLimit(rawLimit, 100, 500);
+    const rows = db
+      .prepare(`
+        SELECT *
+        FROM "memory_items"
+        WHERE status = 'active'
+          AND invalid_at IS NULL
+          AND pinned = 0
+          AND importance < 6
+          AND privacy_level = 'standard'
+        ORDER BY COALESCE(last_accessed_at, last_confirmed_at, created_at) ASC
+        LIMIT ?
+      `)
+      .all(limit) as RawMemoryItemRow[];
+    const provMap = loadProvenanceMap(rows.map((row) => row.id));
+    return rows.map((row) => mapMemoryRow(row, provMap.get(row.id) ?? []));
+  };
+
   const listAuditLogs = (options?: {
     targetTable?: string;
     targetId?: string;
@@ -1393,6 +1413,7 @@ export const createAgentMemoryRepository = (
     invalidateMemoryItem,
     forgetMemoryItem,
     searchMemories,
+    listDecayCandidates,
     listAuditLogs,
   };
 };

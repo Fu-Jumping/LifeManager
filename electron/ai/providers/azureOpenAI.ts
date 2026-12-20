@@ -149,7 +149,13 @@ export const createAzureOpenAIProvider = (deps: {
     }
 
     const timeout = createStreamTimeoutController(streamTimeoutOptions);
-    const linked = createLinkedAbortSignal(timeout.signal, request.signal);
+    const totalDeadlineSignal = createAbortSignal(request.timeoutMs);
+    const deadlineLinked = createLinkedAbortSignal(timeout.signal, totalDeadlineSignal);
+    const linked = createLinkedAbortSignal(deadlineLinked.signal, request.signal);
+    const disposeAll = () => {
+      linked.dispose();
+      deadlineLinked.dispose();
+    };
     try {
       const response = await fetchImpl(url, {
         method: 'POST',
@@ -160,9 +166,9 @@ export const createAzureOpenAIProvider = (deps: {
         body: JSON.stringify(body),
         signal: linked.signal,
       });
-      return { response, timeout, disposeSignal: linked.dispose };
+      return { response, timeout, disposeSignal: disposeAll };
     } catch (error) {
-      linked.dispose();
+      disposeAll();
       timeout.dispose();
       if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
         throw new ProviderRunCancelledError();

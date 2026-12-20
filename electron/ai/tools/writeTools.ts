@@ -1220,11 +1220,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `修改任务「${target.title}」的${Array.from(new Set(changedLabels)).join('、')}`,
           mutate: (draft, nowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
-            const current = draft.tasks[idx];
-            const previousFields: Record<string, unknown> = {};
-            for (const key of Object.keys(changes)) {
-              previousFields[key] = (current as unknown as Record<string, unknown>)[key];
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId },
+                summary: `任务已不存在：${taskId}`,
+                mutatedCollections: [],
+              };
             }
+            const current = draft.tasks[idx];
+            const previousTask = structuredClone(current);
 
             const shouldSyncStartDate =
               changes.planDate !== undefined
@@ -1245,11 +1250,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               data: { task: updatedTask },
               summary: `已更新任务「${updatedTask.title}」`,
               undoToken: JSON.stringify({
-                kind: 'restore-fields',
+                kind: 'snapshot-restore',
                 domain: 'tasks',
-                entityId: updatedTask.id,
-                previousFields,
-                previousUpdatedAt: current.updatedAt,
+                previousTask,
               }),
               mutatedCollections: ['tasks'],
             };
@@ -1308,6 +1311,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `将任务「${target.title}」标记为「${statusLabel}」`,
           mutate: (draft, nowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId },
+                summary: `任务已不存在：${taskId}`,
+                mutatedCollections: [],
+              };
+            }
             const current = draft.tasks[idx];
             const updatedTask: Task = {
               ...current,
@@ -1607,11 +1618,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `批量更新 ${items.length} 个任务：${targets.map((t) => t.title).join('、')}`,
           mutate: (draft, nowIso) => {
             const byId = new Map(items.map((item) => [item.taskId, item.changes]));
-            const previousItems: Array<{
-              taskId: string;
-              previousFields: Record<string, unknown>;
-              updatedAt: string;
-            }> = [];
+            const previousItems: Task[] = [];
             const updatedTasks: Task[] = [];
 
             draft.tasks = (draft.tasks ?? []).map((task) => {
@@ -1619,15 +1626,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               if (!changes || task.deletedAt) {
                 return task;
               }
-              const previousFields: Record<string, unknown> = {};
-              for (const key of Object.keys(changes)) {
-                previousFields[key] = (task as unknown as Record<string, unknown>)[key];
-              }
-              previousItems.push({
-                taskId: task.id,
-                previousFields,
-                updatedAt: task.updatedAt,
-              });
+              previousItems.push(structuredClone(task));
 
               const syncStart =
                 changes.planDate !== undefined
@@ -1648,9 +1647,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               data: { tasks: updatedTasks, count: updatedTasks.length },
               summary: `已批量更新 ${updatedTasks.length} 个任务`,
               undoToken: JSON.stringify({
-                kind: 'batch-restore-fields',
+                kind: 'batch-snapshot-restore',
                 domain: 'tasks',
-                items: previousItems,
+                previousTasks: previousItems,
               }),
               mutatedCollections: ['tasks'],
             };
@@ -3131,6 +3130,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `向 ${date} 每日总结追加内容`,
           mutate: (draft, writeNowIso) => {
             const current = draft.journals?.[date];
+            const previousJournal = current ? structuredClone(current) : null;
             const nextLifeLog = appendTextBlock(current?.lifeLog, appendText);
             const nextJournal: DailyJournal = {
               date,
@@ -3165,10 +3165,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 kind: 'journal.appendDailySummary',
                 domain: 'journals',
                 date,
-                existed: Boolean(existing),
+                existed: Boolean(current),
                 previousLifeLog: current?.lifeLog ?? '',
                 previousShowInLibrary: current?.showInLibrary,
                 previousUpdatedAt: current?.updatedAt ?? null,
+                ...(previousJournal ? { previousJournal } : {}),
                 appendText,
               }),
               mutatedCollections: ['journals'],
@@ -4181,11 +4182,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               deletedAt: null,
             };
 
+            const previousSemesters: Semester[] = [];
+            if (existing) {
+              previousSemesters.push(structuredClone(existing));
+            }
             const nextSemesters = list.map((item) => {
               if (item.id === targetId) {
                 return semester;
               }
               if (isCurrent && item.isCurrent && !item.deletedAt) {
+                previousSemesters.push(structuredClone(item));
                 return { ...item, isCurrent: false, updatedAt: nowIso };
               }
               return item;
@@ -4201,8 +4207,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               summary: `已${existing ? '更新' : '创建'}学期「${semester.name}」`,
               undoToken: JSON.stringify(
                 existing
-                  ? { kind: 'snapshot-restore', domain: 'semesters', previousSemester: existing }
-                  : { kind: 'create-rollback', domain: 'semesters', entityId: semester.id },
+                  ? {
+                      kind: 'snapshot-restore',
+                      domain: 'semesters',
+                      previousSemester: existing,
+                      previousSemesters,
+                    }
+                  : {
+                      kind: 'create-rollback',
+                      domain: 'semesters',
+                      entityId: semester.id,
+                      previousSemesters,
+                    },
               ),
               mutatedCollections: ['semesters'],
             };
@@ -4529,6 +4545,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `记录「${task.title}」进度（${mode === 'absolute' ? '=' : '+'}${value}）`,
           mutate: (draft, writeNowIso, makeId) => {
             const taskIdx = (draft.tasks ?? []).findIndex((t) => t.id === resolvedTaskId && !t.deletedAt);
+            if (taskIdx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId: resolvedTaskId },
+                summary: `项目任务已不存在：${resolvedTaskId}`,
+                mutatedCollections: [],
+              };
+            }
             const currentTask = draft.tasks[taskIdx];
             const config = currentTask.progressConfig!;
             const isTime = config.type === 'time';
@@ -4949,6 +4973,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `将项目「${target.title}」状态调整为 ${nextManualStatus}`,
           mutate: (draft, writeNowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId: target.id },
+                summary: `项目任务已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = draft.tasks[idx];
             const updated: Task = {
               ...applyManualProjectStatus(prev, nextManualStatus, effectiveDate),
@@ -5434,6 +5466,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso) => {
             const list = draft.habits ?? [];
             const idx = list.findIndex((h) => h.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, habitId: target.id },
+                summary: `习惯已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = list[idx];
             const updated: Habit = {
               ...prev,
@@ -5518,6 +5558,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso) => {
             const list = draft.habitRecords ?? [];
             const idx = list.findIndex((r) => r.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, recordId: target.id },
+                summary: `习惯打卡记录已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = list[idx];
             const deleted: HabitRecord = {
               ...prev,
@@ -5677,6 +5725,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso) => {
             const list = draft.dietFavorites ?? [];
             const idx = list.findIndex((f) => f.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, favoriteId: target.id },
+                summary: `饮食收藏已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = list[idx];
             const deleted: DietFavorite = {
               ...prev,
@@ -5875,10 +5931,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         tags: string[];
         memo?: string;
       }> = [];
+      const seenDates = new Set<string>();
       for (const item of args.records) {
         if (!isPlainRecord(item) || !isValidIsoDate(item.date) || !isValidClockTime(item.bedTime) || !isValidClockTime(item.wakeTime)) {
           return { ok: false, error: '每条睡眠记录必须包含有效 date (YYYY-MM-DD)、bedTime 与 wakeTime (HH:mm)' };
         }
+        const trimmedDate = item.date.trim();
+        if (seenDates.has(trimmedDate)) {
+          return { ok: false, error: `同一批次内存在重复日期的睡眠记录：${trimmedDate}` };
+        }
+        seenDates.add(trimmedDate);
         const bedTime = normalizeClockTime(item.bedTime)!;
         const wakeTime = normalizeClockTime(item.wakeTime)!;
         if (bedTime === wakeTime) {
@@ -6424,6 +6486,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.reflectionLetters ?? [];
             const idx = list.findIndex((l) => l.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, letterId: target.id },
+                summary: `回顾信已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = list[idx];
             let createdTaskId: string | undefined;
             const changedKeys: Array<keyof DBData> = ['reflectionLetters'];
@@ -6738,7 +6808,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           label: '更新公开设置',
           summary: `更新公开应用设置（${Object.keys(safePatch).join('、')}）`,
           mutate: (draft) => {
-            const previousSettings = snapshot.settings ? structuredClone(snapshot.settings) : null;
+            const currentSettings = (draft.settings ?? {}) as Record<string, unknown>;
+            const previousPatch: Record<string, unknown> = {};
+            for (const [section, sectionValues] of Object.entries(safePatch)) {
+              if (isPlainRecord(sectionValues)) {
+                const currentSection = isPlainRecord(currentSettings[section])
+                  ? (currentSettings[section] as Record<string, unknown>)
+                  : {};
+                const prevSection: Record<string, unknown> = {};
+                for (const key of Object.keys(sectionValues)) {
+                  prevSection[key] =
+                    currentSection[key] === undefined
+                      ? null
+                      : structuredClone(currentSection[key]);
+                }
+                previousPatch[section] = prevSection;
+              } else {
+                previousPatch[section] =
+                  currentSettings[section] === undefined
+                    ? null
+                    : structuredClone(currentSettings[section]);
+              }
+            }
             const merged = mergeSettingsPatch(draft.settings ?? {}, safePatch as AppSettingsPatch);
             draft.settings = merged;
             return {
@@ -6746,9 +6837,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               data: { updatedSections: Object.keys(safePatch), settings: projectPublicSettings(merged) },
               summary: '已更新公开应用设置',
               undoToken: JSON.stringify({
-                kind: 'snapshot-restore',
+                kind: 'patch-restore',
                 domain: 'settings',
-                previousSettings,
+                previousPatch,
               }),
               mutatedCollections: ['settings'],
             };

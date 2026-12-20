@@ -327,8 +327,11 @@ function isGroupAllowed(
   toolName: string,
   allowedGroups?: readonly McpToolDomainGroup[],
 ): boolean {
-  if (!allowedGroups || allowedGroups.length === 0 || allowedGroups.includes('all')) {
+  if (allowedGroups === undefined || allowedGroups.includes('all')) {
     return true;
+  }
+  if (allowedGroups.length === 0) {
+    return false;
   }
   return allowedGroups.some((group) => matchToolDomainGroup(toolName, group));
 }
@@ -778,8 +781,7 @@ export function createExternalBridgeServer(
       const requestedGroup = parsedUrl.searchParams.get('group');
       if (
         requestedGroup &&
-        auth.allowedGroups &&
-        auth.allowedGroups.length > 0 &&
+        auth.allowedGroups !== undefined &&
         !auth.allowedGroups.includes('all') &&
         !auth.allowedGroups.includes(requestedGroup as McpToolDomainGroup)
       ) {

@@ -840,11 +840,30 @@ describe('memoryTools', () => {
       content: '上午优先去三楼安静自习室',
     });
 
+    const forgetBlocked = await bus.executeToolCall(
+      {
+        id: 'forget-blocked-local-only',
+        name: 'memory.forget',
+        args: { memoryId: editable.id, reason: '清理测试' },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(forgetBlocked).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    const forgettable = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '可清理记忆',
+      content: '用于验证 bypassHitlWithSnapshot 删除标准记忆',
+      privacyLevel: 'standard',
+      authority: 'ai_inferred',
+      validFrom: NOW_ISO,
+    });
     const forgetBypass = await bus.executeToolCall(
       {
         id: 'forget-bypass',
         name: 'memory.forget',
-        args: { memoryId: editable.id, reason: '清理测试' },
+        args: { memoryId: forgettable.id, reason: '清理测试' },
       },
       makeContext({ bypassHitlWithSnapshot: true }),
     );

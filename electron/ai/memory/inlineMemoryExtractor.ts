@@ -763,6 +763,7 @@ const findConflictingActiveMemories = (
     includeArchived: false,
     includeInvalidated: false,
     includeExcluded: false,
+    includeLocalOnly: false,
     limit: 30,
     nowIso,
   });
@@ -772,6 +773,7 @@ const findConflictingActiveMemories = (
         includeArchived: false,
         includeInvalidated: false,
         includeExcluded: false,
+        includeLocalOnly: false,
         limit: 20,
         nowIso,
       })
@@ -782,7 +784,7 @@ const findConflictingActiveMemories = (
     if (item.status !== 'active' || item.invalidAt !== null) {
       continue;
     }
-    if (item.privacyLevel === 'excluded_from_ai') {
+    if (item.privacyLevel === 'excluded_from_ai' || item.privacyLevel === 'local_only') {
       continue;
     }
     if (isSlotConflictMatch(item, candidate)) {
@@ -1005,7 +1007,10 @@ export const extractAndPersistInlineMemories = async (
       const pf = candidate.profileField;
       const existingField = input.memoryRepo.getProfileField(pf.fieldKey);
 
-      if (existingField?.privacyLevel === 'excluded_from_ai') {
+      if (
+        existingField?.privacyLevel === 'excluded_from_ai'
+        || existingField?.privacyLevel === 'local_only'
+      ) {
         continue;
       }
 

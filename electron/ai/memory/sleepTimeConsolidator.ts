@@ -787,17 +787,24 @@ export const consolidateOfflineMemories = (
     }
   }
 
-  // 艾宾浩斯遗忘曲线衰减归档（严禁归档 pinned 或高重要性记忆）
-  const activeMemories = input.memoryRepo.searchMemories({
-    includeArchived: false,
-    includeInvalidated: false,
-    includeExcluded: true,
-    limit: 100,
-    nowIso,
-  });
+  // 艾宾浩斯遗忘曲线衰减归档（严禁归档 pinned、高重要性或非标准隐私记忆）
+  const activeMemories =
+    typeof input.memoryRepo.listDecayCandidates === 'function'
+      ? input.memoryRepo.listDecayCandidates(100)
+      : input.memoryRepo.searchMemories({
+          includeArchived: false,
+          includeInvalidated: false,
+          includeExcluded: false,
+          includeLocalOnly: false,
+          limit: 100,
+          nowIso,
+        });
 
   for (const item of activeMemories) {
     if (item.status !== 'active' || item.invalidAt !== null) {
+      continue;
+    }
+    if (item.privacyLevel !== 'standard') {
       continue;
     }
     if (item.pinned || item.importance >= 6) {

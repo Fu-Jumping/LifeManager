@@ -52,8 +52,12 @@ interface McpSessionRecord {
   scope: BridgeScope;
   initialized: boolean;
   createdAt: string;
+  lastActiveAtMs: number;
   sseStreams: Set<ServerResponse>;
 }
+
+const MAX_MCP_SESSIONS = 128;
+const MCP_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
 
 export interface McpServerDeps {
   executor: ExternalBridgeExecutor;
@@ -79,8 +83,11 @@ const isAllowedByAllowedGroups = (
   toolName: string,
   allowedGroups?: readonly McpToolDomainGroup[],
 ): boolean => {
-  if (!allowedGroups || allowedGroups.length === 0 || allowedGroups.includes('all')) {
+  if (allowedGroups === undefined || allowedGroups.includes('all')) {
     return true;
+  }
+  if (allowedGroups.length === 0) {
+    return false;
   }
   return allowedGroups.some((group) => matchToolDomainGroup(toolName, group));
 };
@@ -150,30 +157,39 @@ const readRequestBody = async (req: IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
-    let rejected = false;
+    let settled = false;
+    const finishError = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      reject(error);
+    };
     req.on('data', (chunk: Buffer | string) => {
-      if (rejected) return;
+      if (settled) return;
       const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       totalBytes += buf.length;
       if (totalBytes > MAX_MCP_BODY_BYTES) {
-        rejected = true;
-        chunks.length = 0;
         req.resume();
-        reject(new McpRequestBodyTooLargeError());
+        finishError(new McpRequestBodyTooLargeError());
         return;
       }
       chunks.push(buf);
     });
     req.on('end', () => {
-      if (!rejected) {
-        resolve(Buffer.concat(chunks).toString('utf8'));
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('aborted', () => {
+      finishError(new Error('MCP request aborted by client'));
+    });
+    req.on('close', () => {
+      if (!settled && !req.complete) {
+        finishError(new Error('MCP request connection closed prematurely'));
       }
     });
     req.on('error', (error) => {
-      if (!rejected) {
-        rejected = true;
-        reject(error);
-      }
+      finishError(error instanceof Error ? error : new Error(String(error)));
     });
   });
 
@@ -411,7 +427,29 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
   const heartbeatIntervalMs = deps.heartbeatIntervalMs ?? 15_000;
 
   const sessions = new Map<string, McpSessionRecord>();
+  const activeSseStreams = new Set<ServerResponse>();
   const heartbeatTimers = new Set<ReturnType<typeof setInterval>>();
+
+  const pruneIdleSessions = () => {
+    const nowMs = Date.now();
+    for (const [id, record] of Array.from(sessions.entries())) {
+      if (record.sseStreams.size === 0 && nowMs - record.lastActiveAtMs > MCP_SESSION_IDLE_TTL_MS) {
+        closeSession(id);
+      }
+    }
+    while (sessions.size >= MAX_MCP_SESSIONS) {
+      let oldestId: string | null = null;
+      let oldestTime = Infinity;
+      for (const [id, record] of sessions.entries()) {
+        if (record.lastActiveAtMs < oldestTime) {
+          oldestTime = record.lastActiveAtMs;
+          oldestId = id;
+        }
+      }
+      if (!oldestId) break;
+      closeSession(oldestId);
+    }
+  };
 
   const getAllToolDefinitions = (): AgentToolDefinition[] => {
     if (deps.toolBus) {
@@ -521,6 +559,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const sessionId = createSessionId();
         const clientInfo = isPlainRecord(params.clientInfo) ? params.clientInfo : {};
         const resolvedClientId = normalizeClientId(clientInfo.name, context.clientId);
+        pruneIdleSessions();
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
@@ -528,6 +567,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           scope: context.scope,
           initialized: false,
           createdAt: now(),
+          lastActiveAtMs: Date.now(),
           sseStreams: new Set(),
         };
         sessions.set(sessionId, session);
@@ -1078,23 +1118,42 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       res.write(': connected\n\n');
 
       if (session) {
+        session.lastActiveAtMs = Date.now();
         session.sseStreams.add(res);
       }
+      activeSseStreams.add(res);
 
-      const timer = setInterval(() => {
-        if (!res.writableEnded) {
+      let cleaned = false;
+      let timer: ReturnType<typeof setInterval> | null = null;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (timer) {
+          clearInterval(timer);
+          heartbeatTimers.delete(timer);
+          timer = null;
+        }
+        session?.sseStreams.delete(res);
+        activeSseStreams.delete(res);
+      };
+
+      timer = setInterval(() => {
+        if (res.writableEnded || res.destroyed) {
+          cleanup();
+          return;
+        }
+        try {
           res.write(': heartbeat\n\n');
+        } catch {
+          cleanup();
         }
       }, heartbeatIntervalMs);
+      timer.unref?.();
       heartbeatTimers.add(timer);
 
-      const cleanup = () => {
-        clearInterval(timer);
-        heartbeatTimers.delete(timer);
-        session?.sseStreams.delete(res);
-      };
       req.on('close', cleanup);
       res.on('close', cleanup);
+      res.on('error', cleanup);
       return;
     }
 
@@ -1198,6 +1257,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     for (const sessionId of Array.from(sessions.keys())) {
       closeSession(sessionId);
     }
+    for (const stream of Array.from(activeSseStreams)) {
+      if (!stream.writableEnded && !stream.destroyed) {
+        try {
+          stream.end();
+        } catch {
+          // Ignore error during server shutdown.
+        }
+      }
+    }
+    activeSseStreams.clear();
   };
 
   return {

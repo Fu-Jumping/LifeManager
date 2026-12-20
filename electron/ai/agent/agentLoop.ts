@@ -101,6 +101,9 @@ export interface AgentLoopDeps {
   registry?: AIProviderRegistry;
   toolBus: AgentToolBus;
   pendingRunRepo?: AgentPendingRunRepository | null;
+  saveEphemeralPendingRun?: (input: Parameters<AgentPendingRunRepository['savePendingRun']>[0]) => void;
+  getSerializableSkillState?: (runId: string) => unknown;
+  restoreRunSkillState?: (runId: string, state: unknown) => void;
   verifyExpectedVersions?: (
     versions: AgentExpectedVersion[],
     ctx?: { runId: string; sessionId: string },
@@ -159,6 +162,7 @@ interface AgentPendingCheckpointState {
   recentCallSignatures?: string[];
   consecutiveFailureCount?: number;
   repairAttemptsByTool?: Record<string, number>;
+  activeSkillState?: unknown;
 }
 
 interface ValidatedProviderConfig {
@@ -549,7 +553,6 @@ const formatOkToolMessage = (
   content: JSON.stringify({
     ok: true,
     summary: outcome.summary,
-    ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
     ...(outcome.mutatedCollections ? { mutatedCollections: outcome.mutatedCollections } : {}),
     ...(outcome.data !== undefined ? { data: outcome.data } : {}),
   }),
@@ -1246,6 +1249,7 @@ const executeAgentLoopSteps = async (
           { role: 'assistant', content: sanitizedStepText },
           { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION },
         ];
+        emitDelta('reset', '');
         continue;
       }
 
@@ -1278,6 +1282,7 @@ const executeAgentLoopSteps = async (
           { role: 'assistant', content: sanitizedStepText },
           { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION },
         ];
+        emitDelta('reset', '');
         continue;
       }
 
@@ -1794,6 +1799,9 @@ const executeAgentLoopSteps = async (
           : {}),
         consecutiveFailureCount: state.consecutiveFailureCount,
         ...(Object.keys(repairEntries).length > 0 ? { repairAttemptsByTool: repairEntries } : {}),
+        ...(deps.getSerializableSkillState
+          ? { activeSkillState: deps.getSerializableSkillState(state.runId) }
+          : {}),
       };
 
       const mergedVersions = mergeExpectedVersions(pendingActions);
@@ -1801,8 +1809,21 @@ const executeAgentLoopSteps = async (
       const checkpointCreatedAt = deps.now?.() ?? state.nowIso;
       const expiresAt = computeExpiresAtIso(checkpointCreatedAt, PENDING_RUN_TTL_MS);
 
-      if (deps.pendingRunRepo) {
+      if (deps.pendingRunRepo && !state.incognito) {
         deps.pendingRunRepo.savePendingRun({
+          runId: state.runId,
+          sessionId: state.sessionId,
+          assistantMessageId: state.assistantMessageId,
+          stateJson: JSON.stringify(checkpointState),
+          expectedVersions: mergedVersions,
+          idempotencyKey: primaryIdempotencyKey,
+          status: 'awaiting_approval',
+          expiresAt,
+          createdAt: checkpointCreatedAt,
+          updatedAt: checkpointCreatedAt,
+        });
+      } else if (state.incognito && deps.saveEphemeralPendingRun) {
+        deps.saveEphemeralPendingRun({
           runId: state.runId,
           sessionId: state.sessionId,
           assistantMessageId: state.assistantMessageId,
@@ -2343,6 +2364,9 @@ export const resumeAgentLoop = async (
   }
 
   const checkpoint = parseCheckpointState(existingRun.stateJson);
+  if (checkpoint?.activeSkillState !== undefined && deps.restoreRunSkillState) {
+    deps.restoreRunSkillState(runId, checkpoint.activeSkillState);
+  }
   const sessionId = checkpoint?.inputContext.sessionId ?? existingRun.sessionId;
   const assistantMessageId =
     checkpoint?.inputContext.assistantMessageId ?? existingRun.assistantMessageId;

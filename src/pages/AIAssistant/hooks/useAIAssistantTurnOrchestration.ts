@@ -251,6 +251,8 @@ export function useAIAssistantTurnOrchestration({
   const clarificationSubmittingRef = useRef(false);
   const chatBusyRef = useRef(false);
   const incognitoRef = useRef(incognito);
+  const incognitoAssistantMessageIdsRef = useRef<Set<string>>(new Set());
+  const incognitoPendingRunIdsRef = useRef<Set<string>>(new Set());
   const onMemoryChangedRef = useRef(onMemoryChanged);
   useEffect(() => {
     incognitoRef.current = incognito;
@@ -342,7 +344,10 @@ export function useAIAssistantTurnOrchestration({
 
   const activeSessionIdForPending = activeChatSession?.id ?? chatSession.id;
   useEffect(() => {
-    if (!isAgentRuntimeAvailable()) {
+    if (!isAgentRuntimeAvailable() || incognito) {
+      if (incognito) {
+        setPendingAgentRuns([]);
+      }
       return;
     }
     let cancelled = false;
@@ -356,7 +361,7 @@ export function useAIAssistantTurnOrchestration({
     return () => {
       cancelled = true;
     };
-  }, [activeSessionIdForPending]);
+  }, [activeSessionIdForPending, incognito]);
 
   // 澄清状态表（questionId → pending/answered + 答案摘要）：驱动流内澄清卡静态化，
   // dock 是唯一回答入口；answerLabel = 已选选项 label 以「、」连接，否则取自由文本。
@@ -588,6 +593,9 @@ export function useAIAssistantTurnOrchestration({
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     const isIncognitoTurn = incognitoRef.current;
+    if (isIncognitoTurn && stream?.assistantMessageId) {
+      incognitoAssistantMessageIdsRef.current.add(stream.assistantMessageId);
+    }
     if (!settings || !secretStatus) {
       const failedTurn = createFailedChatTurn(
         activeChatId,
@@ -698,6 +706,9 @@ export function useAIAssistantTurnOrchestration({
       setInput('');
 
       if (bridgeOut.pendingRun) {
+        if (isIncognitoTurn) {
+          incognitoPendingRunIdsRef.current.add(bridgeOut.pendingRun.runId);
+        }
         setPendingAgentRuns((current) => [
           bridgeOut.pendingRun!,
           ...current.filter((item) => item.runId !== bridgeOut.pendingRun!.runId),
@@ -710,7 +721,7 @@ export function useAIAssistantTurnOrchestration({
       const nextClarifications = bridgeOut.clarification
         ? mergeChatClarificationStates(chatClarificationsRef.current, [bridgeOut.clarification])
         : chatClarificationsRef.current;
-      if (bridgeOut.clarification) {
+      if (bridgeOut.clarification && !isIncognitoTurn) {
         applyChatClarifications(nextClarifications);
       }
 
@@ -1044,7 +1055,10 @@ export function useAIAssistantTurnOrchestration({
     defaultInspectorOpen,
     onSendMessage: handleSendChatMessage,
     onCancelTurn: async (settled) => {
-      if (incognitoRef.current) {
+      if (
+        incognitoRef.current
+        || incognitoAssistantMessageIdsRef.current.has(settled.assistantMessage.id)
+      ) {
         return;
       }
       await persistChatTurnResult({
@@ -1444,6 +1458,8 @@ export function useAIAssistantTurnOrchestration({
 
     try {
       const targetPending = pendingAgentRuns.find((item) => item.runId === approveInput.runId);
+      const isIncognitoRun =
+        incognitoRef.current || incognitoPendingRunIdsRef.current.has(approveInput.runId);
       const res = await resumeAgentRun({
         runId: approveInput.runId,
         providerPreset: providerPresetId,
@@ -1508,7 +1524,7 @@ export function useAIAssistantTurnOrchestration({
         });
         if (chatController.messages.some((msg) => msg.id === targetAssistantMsgId)) {
           chatController.patchMessage(targetAssistantMsgId, () => mapped.assistantMessage);
-          if (!incognitoRef.current) {
+          if (!isIncognitoRun) {
             await aiChatRepository.patchMessage(targetAssistantMsgId, {
               text: mapped.assistantMessage.text,
               blocks: mapped.assistantMessage.blocks,
@@ -1527,7 +1543,7 @@ export function useAIAssistantTurnOrchestration({
           new Date().toISOString(),
         );
         if (agentExecBundle.executions.length > 0) {
-          if (!incognitoRef.current) {
+          if (!isIncognitoRun) {
             for (const exec of agentExecBundle.executions) {
               await aiChatRepository.saveExecution(exec).catch(() => undefined);
             }
@@ -1542,7 +1558,7 @@ export function useAIAssistantTurnOrchestration({
           }
         }
         setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
-        if (!incognitoRef.current) {
+        if (!isIncognitoRun) {
           onMemoryChangedRef.current?.();
         }
       } else if (!res.ok) {
@@ -1636,6 +1652,8 @@ export function useAIAssistantTurnOrchestration({
   }, [acquireIdLock, chatController.activeSession?.id, chatSession.id, pendingAgentRuns, releaseIdLock, setWriteFeedback]);
 
   const resetSessionTurnTransientState = useCallback(() => {
+    chatClarificationsRef.current = [];
+    setChatClarifications([]);
     setWorkbenchState(null);
     pendingWorkbenchDeltaSummaryRef.current = null;
     setReflectionConsent(null);

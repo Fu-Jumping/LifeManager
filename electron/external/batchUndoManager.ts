@@ -8,7 +8,7 @@ import type {
   ExternalRiskLevel,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
-import { executeAgentUndoToken } from '../ai/tools/agentUndo';
+import { applyAgentUndoTokenToDraft } from '../ai/tools/agentUndo';
 import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
 import type { PreOpSnapshotResult } from './bridgeContract';
 import type { ExternalAuditStore } from './auditStore';
@@ -286,38 +286,53 @@ export const createBatchUndoManager = (
         };
       }
     } else if (record.entries.length > 0) {
+      const missingTokenEntry = record.entries.find((entry) => !entry.undoToken);
       const entriesWithTokens = [...record.entries]
         .reverse()
         .filter((entry) => Boolean(entry.undoToken));
 
-      if (entriesWithTokens.length === 0 || !deps.mutateDB) {
+      if (missingTokenEntry || entriesWithTokens.length === 0 || !deps.mutateDB) {
         return {
           ok: false,
           batchId,
           errorCode: 'UNDO_UNAVAILABLE',
-          errorMessage: `批次 ${batchId} 缺少操作前快照或撤销令牌，无法自动还原`,
+          errorMessage: missingTokenEntry
+            ? `批次 ${batchId} 快照已过期且包含不支持单独令牌撤销的操作（${missingTokenEntry.toolName}），无法自动还原`
+            : `批次 ${batchId} 缺少操作前快照或撤销令牌，无法自动还原`,
         };
       }
 
-      for (const entry of entriesWithTokens) {
-        const undoRes = await executeAgentUndoToken(
-          {
-            undoToken: entry.undoToken!,
-            summary: entry.summary,
-          },
-          {
-            mutateDB: deps.mutateDB,
-            now,
-          },
-        );
-        if (!undoRes.ok) {
-          return {
-            ok: false,
-            batchId,
-            errorCode: 'TOKEN_UNDO_FAILED',
-            errorMessage: undoRes.message,
-          };
+      const txResult = await deps.mutateDB((draft) => {
+        const baseline = structuredClone(draft);
+        const aggregatedChanged = new Set<keyof import('../../src/types').DBData>();
+        for (const entry of entriesWithTokens) {
+          const applyRes = applyAgentUndoTokenToDraft(draft, entry.undoToken!, now());
+          if (!applyRes.ok) {
+            for (const key of Object.keys(draft) as Array<keyof import('../../src/types').DBData>) {
+              delete draft[key];
+            }
+            Object.assign(draft, baseline);
+            return {
+              changedKeys: [],
+              result: { ok: false as const, message: applyRes.message },
+            };
+          }
+          for (const key of applyRes.changedKeys) {
+            aggregatedChanged.add(key);
+          }
         }
+        return {
+          changedKeys: [...aggregatedChanged],
+          result: { ok: true as const },
+        };
+      });
+      if (!txResult.ok) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'TOKEN_UNDO_FAILED',
+          errorMessage: txResult.message,
+        };
       }
 
       const dbData = deps.getDBData?.();

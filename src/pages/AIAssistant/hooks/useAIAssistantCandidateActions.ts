@@ -119,6 +119,7 @@ export interface UseAIAssistantCandidateActionsOptions {
   latestUndoableAction: AIAssistantUndoableAutoAction | null;
   setLatestUndoableAction: Dispatch<SetStateAction<AIAssistantUndoableAutoAction | null>>;
   saveCurrentWorkingDraftSnapshot: () => void;
+  incognito?: boolean;
 }
 
 export function useAIAssistantCandidateActions({
@@ -172,6 +173,7 @@ export function useAIAssistantCandidateActions({
   latestUndoableAction,
   setLatestUndoableAction,
   saveCurrentWorkingDraftSnapshot,
+  incognito = false,
 }: UseAIAssistantCandidateActionsOptions) {
   // 双澄清面收口：解析重试只剩输入文本（追问线程随交互下线一并移除）。
   const lastParseAttemptRef = useRef<{
@@ -241,10 +243,12 @@ export function useAIAssistantCandidateActions({
       return;
     }
     chatHydrate({ messages: nextMessages });
-    await Promise.all(changedMessages.map((changed) => (
-      aiChatRepository.patchMessage(changed.id, { blocks: changed.blocks })
-    )));
-  }, [chatHydrate, chatMessages, settings, confirmedTaskFingerprintsRef]);
+    if (!incognito) {
+      await Promise.all(changedMessages.map((changed) => (
+        aiChatRepository.patchMessage(changed.id, { blocks: changed.blocks })
+      )));
+    }
+  }, [chatHydrate, chatMessages, incognito, settings, confirmedTaskFingerprintsRef]);
 
   /**
    * 候选组批量确认（侧边栏#4）：通知型入口——读右栏当前编辑值
@@ -293,9 +297,11 @@ export function useAIAssistantCandidateActions({
         // 审计凭据持久化（提案 + 执行记录）：失败不回滚已发生的写入，
         // 以可见反馈暴露（与回合落库失败分型同语义）。
         try {
-          await aiChatRepository.saveProposals(auditProposals);
-          for (const execution of auditExecutions) {
-            await aiChatRepository.saveExecution(execution);
+          if (!incognito) {
+            await aiChatRepository.saveProposals(auditProposals);
+            for (const execution of auditExecutions) {
+              await aiChatRepository.saveExecution(execution);
+            }
           }
           if (chatUpsertExecution) {
             for (const execution of auditExecutions) {
@@ -652,8 +658,10 @@ export function useAIAssistantCandidateActions({
       }
       // 审计凭据持久化：失败不回滚已发生的写入，以可见反馈暴露。
       try {
-        await aiChatRepository.saveProposals([result.proposal]);
-        await aiChatRepository.saveExecution(result.execution);
+        if (!incognito) {
+          await aiChatRepository.saveProposals([result.proposal]);
+          await aiChatRepository.saveExecution(result.execution);
+        }
       } catch (auditError) {
         setWriteFeedback({
           type: 'error',
