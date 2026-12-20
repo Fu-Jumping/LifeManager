@@ -466,6 +466,13 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 核心用例库：`docs/testing/agent-live-eval-cases.json`（默认真模型为硅基流动 `deepseek-ai/DeepSeek-V4.1-Flash`，由 `scripts/eval/eval-env-loader.mjs` / `.env.eval.local` 读取）
   - V2 扩展用例库：`docs/testing/agent-live-eval-cases-v2.json`（12 题，覆盖此前未覆盖技能、Tier B 暂停确认续跑、`progress.log`、课程调课例外、`memory.forget` 与撤销令牌联动；支持 `autoApprovePending` 暂停→确认→续跑验证及 `minUndoTokenCount` / `requiredPersistedSubstrings` 落库断言）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v2.json --tag <tag> --k 1 --report-mode full`
   - V3 补充用例库：`docs/testing/agent-live-eval-cases-v3.json`（12 题，专门补齐 `journal.replaceDay`、`diet.softDelete`、`sleep.softDelete`、`task.markStatus`、`tasks.batch_update`、`water.softDeleteIntake`、`notes.append_to_note`、`notes.update_note`、`habit.create`、`habit.archive`、`memory.save_commitment`、`countdown.upsert`、`countdown.softDelete`、`course.upsert`、`course.softDelete`、`semester.upsert` 共 16 个长尾工具，联合 V1/V2 实现全库 **14/14 项内置技能与 46/46 个工具** 真模型实测覆盖）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v3.json --tag <tag> --k 1 --report-mode full`
+  - V10 盲区补全卷与进阶能力卷（2026-12-18 新增）：
+    - 盲区补全卷（16 题）：`docs/testing/agent-live-eval-cases-v10-blindspots.json`，覆盖 `replyLength`（简洁/详细）、抽屉当前页面上下文（`activeViewContext`）、3 份 Level 3 技能参考手册调取（`skills.read_reference`）、`weeklyReview.softDelete` 以及 4 个低样本技能扩充；注：`dayStartHour`、`startOfWeek`、`aiWellnessWriteEnabled`、`companion`（语气/昵称）4 项设置尚未接入新版 Agent 后台，留待业务接入后再补对应题目。
+    - 进阶能力卷（12 题）：`docs/testing/agent-live-eval-cases-v10-advanced.json`，覆盖复杂周期任务（隔周/多日/改规/单次跳过诚实边界）、同轮多写后局部撤销与重记一致性、长期记忆新旧演化与软承诺 3 项上限及三级隐私+14 天冷却期综合守卫。
+  - 自动语义阅卷引擎（LLM-as-a-Judge，2026-12-18 新增）：
+    - 引擎与独立补评脚本：`scripts/eval/llm-judge.mjs`（默认关闭，零额外费用；单测 `electron/ai/eval/llmJudge.test.ts`）。
+    - 在线评测附带语义阅卷：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases <file> --llm-judge [--judge-mode all|subjective|failed] [--judge-budget-rmb 2] --report-mode full`
+    - 对既有结果 JSON 离线补评并重出双版本报告：`node scripts/eval/llm-judge.mjs --input <live-xxx.json> --cases <cases.json> [--judge-mode all|subjective|failed] [--judge-budget-rmb 2] [--dry-run]`
   - 判分审计：`node scripts/eval/run-agent-live-eval.mjs --audit-judges`
   - 跑前体检：`node scripts/eval/agent-eval-smoke.mjs --backup-tag <tag> [--live-ping]`
   - 离线演练：`node scripts/eval/run-agent-live-eval.mjs --mode dry-run --tag <tag> --report-mode full`
@@ -480,6 +487,18 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 - **分级双版本报告与持续优化台账**：
   - 报告生成器（`--mode compact` 简报 / `--mode full` 完整技术 Markdown + 大白话深色交互 HTML / `--serve` 本地预览）：`scripts/eval/generate-agent-eval-report.mjs`
   - 持续优化流程与问题台账：`docs/testing/ai-agent-eval-and-optimization-workflow.md`、`docs/testing/ai-agent-eval-issue-ledger.md`
+
+### 3.9.3 外部桌面 AI 智能体接入验证（Stage 1，2026-12-18 新增）
+
+- **Electron 侧外部桥接、租约与纯 Node 工具总线定向单测**：
+  - `npx vitest run --config vitest.electron.config.ts electron/journalLibrary.dayStartHour.test.ts electron/db.locking.test.ts electron/shared/notesFsCore.test.ts electron/ai/tools/readTools.test.ts electron/ai/tools/notesTools.test.ts electron/ai/tools/writeTools.test.ts electron/ai/tools/focusControlTools.test.ts electron/ai/tools/toolRegistry.test.ts electron/external/bridgeServer.test.ts electron/external/riskEngine.test.ts electron/external/batchUndoManager.test.ts electron/external/focusDeferralTray.test.ts electron/external/leaseManager.test.ts electron/external/dryRunPlanner.test.ts electron/external/mcpAndCli.test.ts electron/external/clientConfigs.test.ts electron/singleInstance.test.ts electron/main.test.ts electron/uiChineseCopy.test.ts --reporter=verbose`
+- **Renderer 侧观战横幅与协同中心 UI 定向单测**：
+  - `npx vitest run src/utils/logicalDate.test.ts src/shared/settings.test.ts src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/App.shellFixes.test.tsx src/App.scenicPageLayout.test.tsx src/components/UserOptionsModal.aiSettings.core.test.tsx src/components/UserOptionsModal.aiSettings.layout.test.tsx src/components/design-system/designSystem.test.tsx --reporter=verbose`
+- **隔离端到端与 20 轮并发压测（锚定日期 `2026-12-18`，隔离 `LM_USER_DATA_DIR` / `LM_JOURNAL_ROOT`，启动前清除 `ELECTRON_RUN_AS_NODE`）**：
+  - 需先生成 `dist/`、`dist-electron/main.js`、`dist-electron/lm-cli.js`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
+  - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
+  - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
+- **5 客户端实测台账**：`docs/testing/external-agent-stage1-client-verification.md`。
 
 ### 3.9.1 本地存储迁移（SQLite）测试入口与真实数据演练
 

@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-19
 
 > **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
@@ -718,3 +718,25 @@
   - `DSWeeklySummaryCard`：`src/pages/Calendar/components/CalendarInspector.tsx`、`src/pages/home/HomeHero.tsx`
 - AI 助手 960px 窄窗规则：左右两栏同时展开时，主栏必须保留 `min-width: min(340px, 40vw)`（`src/pages/AIAssistant/index.css`），发送按钮不得被详情栏覆盖；回归入口 `src/pages/AIAssistant/index.test.tsx` 的「keeps the send button fully clickable with both side panes open in a 960px window」。
 - 防回流门禁见 `docs/ai/GUARDRAILS.md` 2.10；交付前必须给出只读扫描原始输出（业务裸 `<Modal>` / `<Drawer>`、旧图标库、旧按钮类名、旧颜色变量、未定义 `--lm-*`、`DS*` 零引用均为 0）。
+
+## 16. 外部桌面 AI 智能体协同（2026-12-18 Stage 1）
+
+- 定位：让用户可在桌面端运行中或关闭态下，从 Google Antigravity、OpenAI Codex、Claude、腾讯 WorkBuddy、智谱 Z Code 经受保护回环桥接（MCP `2025-11-25` + `lm` CLI）安全读写全部生活业务域（除 R3 永久禁区），并提供 `--dry-run` 预演、只读观战模式、专注 Pending Tray 延后冲刷与操作前全量快照 + 整批一键撤销。
+- 核心链路：
+  - 受保护本地回环桥接：`electron/external/bridgeServer.ts`（仅绑 `127.0.0.1`、Host/Origin 防 DNS Rebinding 403、256-bit Bearer 鉴权 401、`bridge-discovery.json` 0o600 原子写入）与 `electron/external/headlessLifecycle.ts`（`--headless-bridge` 按需无头自启 + `second-instance` 无缝升 GUI + 空闲退出）。
+  - R0–R3 风险引擎、全量快照与整批撤销：`electron/external/riskEngine.ts`（R3 永久硬阻断）、`snapshotService.ts`（DB + Notes + Journals + Memory 操作前热备）、`batchUndoManager.ts`（`BatchUndoRecord` 一键整批还原并同步 FTS5/日记镜像）、`focusDeferralTray.ts`（外写租约期间缓冲专注完成记录，解锁自动冲刷入库）、`leaseManager.ts`（只读不锁、Clean-Slate 预检、独占写租约、心跳 TTL 回收与强制收回还原）。
+  - 协议入口与客户端适配：`electron/external/toolNaming.ts`（MCP 工具名统一 `.`→`_` 且调用双向兼容）、`cliPaths.ts`（模块相对路径与打包 `app.asar.unpacked` 解析）、`mcpServer.ts`（Streamable HTTP `2025-11-25`，按域分组 `all|core|notes|wellness|focus|memory|system`，新增 `batch_begin` / `batch_commit` / `batch_undo` 与 `_batchId` / `_dryRun`）、`mcpStdioProxy.ts`（跨目录冷启动 + 互斥锁 + 冷却防僵尸进程）、`dryRunPlanner.ts`（`【预演·未落盘】` 文案）、`clientConfigs.ts`（5 客户端真实路径与 Z Code `mcp.servers` 结构）、`lmCli.ts`（支持 `--args-file` / `--args-base64`）+ `bin/lm.mjs` + `dist-electron/lm-cli.js`。
+  - 只读观战 UI 与协同中心：`src/services/externalAgentLeaseState.ts` + 双层编辑守卫（`src/services/{db,notes,journalLibrary}.ts` + 主进程 `assertNoExternalWriteLease`）、`src/components/SpectatorModeBanner.tsx`（非阻塞横幅 + 一键强制收回并还原）、`src/components/settings/ExternalAgentStatusPanel.tsx`（AI 设置页内嵌配置面板）、`src/components/settings/ExternalAgentHubModal.tsx`（`PaperModal` 协同中心：作用域策略、观战态与批次撤销）。
+- 全仓数据不变量加固：`dayStartHour` 统一收口 `0..12`（`src/utils/logicalDate.ts` / `src/shared/settings.ts` / `electron/journalLibrary.ts` / `electron/ai/tools/writeTools.ts`）；`SqliteStore.open` 启用 `busy_timeout = 5000` 并识别 `SQLITE_BUSY`/`SQLITE_LOCKED` 防止误归档 `.corrupt-*`（`electron/storage/sqliteErrors.ts` / `electron/db.ts` / `electron/storage/jsonMigrator.ts`）；`electron/shared/notesFsCore.ts` 抽离纯 Node 笔记核心。
+- 典型测试与实测脚本：
+  - Electron：`electron/external/*.test.ts`、`electron/ai/tools/{readTools,notesTools,writeTools,memoryTools,focusControlTools,toolRegistry,agentUndo}.test.ts`、`electron/shared/notesFsCore.test.ts`、`electron/journalLibrary.dayStartHour.test.ts`、`electron/db.locking.test.ts`、`electron/singleInstance.test.ts`、`electron/main.test.ts`
+  - Renderer：`src/components/SpectatorModeBanner.test.tsx`、`src/components/settings/ExternalAgentStatusPanel.test.tsx`、`src/components/settings/ExternalAgentHubModal.test.tsx`
+  - 隔离 E2E / 压测与 5 客户端台账：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`、`docs/testing/external-agent-stage1-client-verification.md`
+
+## 17. 全仓时间与日期计算基座收口（2026-12-19）
+
+- 统一时间基座：`src/utils/logicalDate.ts` 统一承载本地日期/钟点转换、严格公历校验、`dateKind` 物理/逻辑时刻还原、逻辑日内分钟排序与 24 小时环形统计；`src/hooks/useLogicalToday.ts` 提供跨 `dayStartHour` 边界与窗口聚焦自动刷新。
+- 唯一习惯与重复排期：`src/utils/habitSchedule.ts` 统一全站习惯到期判定与连续天数（月末吸附、休息日禁点、逻辑日归零）；`src/services/recurringTasks.ts` 与 `recurringTaskRangeSummary.ts` 对齐 `startOfWeek` 算隔周差、月末/闰年吸附、区间重叠与跳过复核。
+- 全站展示与设置：`src/utils/dateFormatting.ts` 固定 `12h` 输出 `AM / PM` 并修复 `DD.MM.YYYY` 短日期；`src/context/ThemeProvider.tsx` 动态同步 `startOfWeek` 至 `dayjs` / AntD；`src/shared/settings.ts` 归一化提醒/作息配置并保留 `lastPromptedDate`。
+- 核心运行态与域口径：专注运行态分离墙钟与单调时钟、维护活跃分段、休眠到点封顶、跨轮累计久坐提醒与暂停态落库切换；`FocusLog` 拆分/冲突/未来校验显式区分 `dateKind: 'physical' | 'logical'`；重要日子新增可选 `isAllDay`；回收站启用超 7 天启动清理与精确剩余天数；统计进行中周期截断至逻辑今天；首页睡眠卡改标「近 7 天平均」；明日计划三处统一复用 `getTomorrowPlanTasks`；AI 主进程与工具链全面打通本地时间与 `dayStartHour`（中文口语「本周/下周/上周」保持周一至周日习惯）。
+- 实施计划：`docs/plans/2026-12-19-time-calculation-audit-remediation-plan.md`；规则台账见 `docs/ai/GUARDRAILS.md`（2026-12-19 条目）。

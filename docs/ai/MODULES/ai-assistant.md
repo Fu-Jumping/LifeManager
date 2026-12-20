@@ -1209,6 +1209,20 @@ UI 实现注意：
   - Kimi 点号工具名透明编解码与原始标记过滤（`ISS-054`）：`agentModelCapabilities.ts` 新增 `encodeDotToolNames`；`electron/ai/toolSchemaFreeze.ts` 新增 `encodeToolWireName` / `buildToolWireNameCodec` 在协议边界完成 `records.query` ↔ `records__query` 编解码与 `functions.xxx:N` 清洗；`electron/ai/xmlReactFallback.ts` 与 `openaiCompatible.ts` 补齐 `<|tool_calls_section_begin|>...` 块解析、正文剔除、流式跨 chunk 过滤与原生通道补捞还原。
   - 限频（HTTP 429）提示清晰化（`ISS-055`）：`src/shared/ai/userFacingCopy.ts` 扩充 `rpm[_ ]limit` / `tpm[_ ]limit` / `quota[_ ]exceeded` 匹配，`agentLoop.ts` 的 `normalizeProviderError` 优先映射 `rate-limit` / `unauthorized` / `forbidden` 中文提示；全部修复已通过 Electron 专项（90/90）、共享模块检查（10/10）、离线门禁（27/27）、`npm run lint` 与 `npx vite build` 验证。
 
+### 4.10 外部桌面 AI 智能体接入（Stage 1，2026-12-18 新增）
+
+- **全业务域工具总线对等与纯 Node 化**：
+  - 抽离纯 Node 笔记文件系统核心 `electron/shared/notesFsCore.ts`，消除 `notesTools.ts` 对 `electron` / `electron-store` 的耦合。
+  - `readTools.ts` 新增 `reflectionLetters.list`、`dietFavorites.list`、`settings.get_public`（白名单投影，严禁输出密钥或本地路径）、`focus.get_live_snapshot`、`taskOccurrences.list`、`memory.audit_list`、`chat.search_history`。
+  - `writeTools.ts` / `notesTools.ts` / `memoryTools.ts` / `focusControlTools.ts` / `agentUndo.ts` 补齐任务恢复与周期实例、项目状态与进度删除、习惯/健康/日历/日记元数据与镜像同步、回顾信生成/采纳/软删、Notes 目录/重命名/移动/软删进回收站与侧车元信息、记忆更新/离线整固、实时专注与悬浮窗控制及公开非敏设置更新；支持 `ctx.bypassHitlWithSnapshot` 供通过外部 R2 快照闸门的调用直通落盘。
+- **受保护本地回环桥接与无头自启**：
+  - `electron/external/bridgeAuth.ts`、`discovery.ts`、`bridgeServer.ts`、`headlessLifecycle.ts`：仅绑定 `127.0.0.1`，强制 `Host` / `Origin` 校验（403）与 256-bit Bearer Token 常数时间校验（401），写入 `0o600` 发现文件 `bridge-discovery.json`（遵守 `LM_USER_DATA_DIR`）；支持 `--headless-bridge` 按需拉起、`app.requestSingleInstanceLock()` 共享单实例锁及 `second-instance` 无缝升级 GUI。
+- **R0–R3 风险引擎、操作前快照、整批撤销与只读观战模式**：
+  - `electron/external/riskEngine.ts`、`snapshotService.ts`、`batchUndoManager.ts`、`focusDeferralTray.ts`、`auditStore.ts`、`leaseManager.ts`：R0 只读不锁；R1/R2 经 Clean-Slate 预检与操作前全量快照（DB + Notes + Journals + Memory）后获取独占写租约；R3（6 项禁区工具及 `hardDelete` / `clearAll` / `modifySecrets`）100% 永久阻断；专注计时器在租约期间不停表，完成记录暂存 `FocusDeferralTray` 于解锁后自动冲刷落库；支持心跳 TTL 自动回收与 `forceAbortAndRestore()` 一键强制收回并还原。
+  - 前端渲染层：`src/services/externalAgentLeaseState.ts`、`src/components/SpectatorModeBanner.tsx`、双层编辑守卫（`src/services/{db,notes,journalLibrary}.ts` + 主进程 `setExternalWriteLeaseGuard`）、`ExternalAgentStatusPanel.tsx` 与 `ExternalAgentHubModal.tsx`。
+- **双入口协议面与 5 客户端配置**：
+  - `electron/external/toolNaming.ts`（外部 MCP 统一 `.`→`_` 命名且双向兼容）、`cliPaths.ts`（零 `process.cwd()` 路径解析）、`mcpServer.ts`（MCP `2025-11-25` Streamable HTTP，按域分组，内置 `batch_begin` / `batch_commit` / `batch_undo`）、`mcpStdioProxy.ts`（跨进程启动锁 + 冷却防僵尸进程）、`dryRunPlanner.ts`、`clientConfigs.ts`（Antigravity、Codex、Claude、WorkBuddy、Z Code 真实路径与结构）、`lmCli.ts`（`--args-file` / `--args-base64`）+ `bin/lm.mjs` + `dist-electron/lm-cli.js`。
+
 ## 5. 高频测试入口
 
 - `electron/ai/parseInput.test.ts`
@@ -1321,3 +1335,15 @@ UI 实现注意：
 - `ai:agent-undo`
 - `undoAgentWriteByToken`
 - `DEFERRED_TOOL_LABELS`
+- `ExternalBridgeServer`
+- `createExternalAgentLeaseManager`
+- `createBatchUndoManager`
+- `createFocusDeferralTray`
+- `createMcpHttpHandler`
+- `runMcpStdioProxy`
+- `generateClientConfig`
+- `SpectatorModeBanner`
+- `ExternalAgentStatusPanel`
+- `ExternalAgentHubModal`
+- `bridge-discovery.json`
+- `--headless-bridge`

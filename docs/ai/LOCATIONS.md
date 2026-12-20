@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-19
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -103,7 +103,7 @@
 - `src/components/paper/PaperModal.tsx` / `PaperModal.css`
 - `src/components/TaskEditModal.tsx`
 - `src/components/TaskInfoModal.tsx`
-- `src/components/ProgressTaskInfoModal.tsx`
+- `src/components/ProgressTaskInfoModal.tsx` / `ProgressTaskInfoModal.css`
 - `src/components/RecycleBinModal.tsx`
 - `src/components/TaskDateConfigModal.tsx`
 - `src/components/ProgressTaskItem.tsx`
@@ -572,7 +572,7 @@
 - 工具总线与 HITL：`electron/ai/tools/toolContract.ts`、`electron/ai/tools/toolRegistry.ts`、`electron/ai/tools/readTools.ts`、`electron/ai/tools/writeTools.ts`、`electron/ai/tools/notesTools.ts`、`electron/ai/tools/signatureTools.ts`、`electron/ai/tools/skillTools.ts`、`electron/ai/tools/memoryTools.ts`、`electron/ai/tools/hitlGate.ts`
 - 14 项内置核心技能：`electron/ai/skills/skillLoader.ts`、`electron/ai/skills/skillTypes.ts`、`electron/ai/skills/*/SKILL.md`
 - 双层画像与记忆中心：`electron/ai/memory/memoryGuards.ts`、`electron/ai/memory/inlineMemoryExtractor.ts`、`electron/ai/memory/sleepTimeConsolidator.ts`、`electron/ai/memory/softCommitments.ts`、`electron/ai/memoryIpc.ts`、`src/services/aiPendingMemoryReminder.ts`、`src/types/aiMemory.ts`
-- 渲染层桥接、工作台与富文本：`src/services/aiAgentBridge.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`、`src/types/aiWorkbench.ts`、`src/components/AIAssistant/workbenchSync.ts`、`src/components/AIAssistant/ProfileAndMemoryPanel.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.tsx`、`src/components/AIAssistant/chatMarkdown.tsx`、`src/components/AIAssistant/ChatCodeBlock.tsx`、`src/components/AIAssistant/ChatMermaidBlock.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.tsx`
+- 渲染层桥接、工作台与富文本：`src/services/aiAgentBridge.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`、`src/types/aiWorkbench.ts`、`src/components/AIAssistant/workbenchSync.ts`、`src/components/AIAssistant/aiWorkbenchIcons.tsx`、`src/components/AIAssistant/ProfileAndMemoryPanel.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.tsx`、`src/components/AIAssistant/chatMarkdown.tsx`、`src/components/AIAssistant/ChatCodeBlock.tsx`、`src/components/AIAssistant/ChatMermaidBlock.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.tsx`
 - 分层评测：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/agentEvalRunner.ts`、`electron/ai/eval/agentEvalRunner.test.ts`、`scripts/eval/run-agent-eval.mjs`、`scripts/eval/run-eval.mjs`
 
 设计文档中的下列名称是长期 renderer/API 方向，当前第一版可由现有 `ChatMessageList / ActionProposalCards / InspectorPanel / CandidateCards` 临时承载，不要误判为必须已有同名文件：
@@ -665,7 +665,9 @@
 - `electron/storage/agentPendingRunRepository.ts`
 - `electron/ai/agentIpc.ts`、`electron/ai/memoryIpc.ts`
 - `src/services/db.ts`、`src/services/dbSnapshot.ts`
-- `src/utils/logicalDate.ts`（全站 `dayStartHour` 逻辑今天统一工具：`resolveLogicalDate`、`formatLogicalDate`、`isLogicalToday`）
+- `src/utils/logicalDate.ts`（全站 `dayStartHour` 逻辑今天、本地时间与日历校验统一工具：`resolveLogicalDate`、`formatLogicalDate`、`isLogicalToday`、`isValidCalendarDate`、`parseHourMinute`、`formatLocalDateFromIso`、`formatLocalClockTime`、`resolveLogicalDateTime`、`toLogicalDayMinutes`、`computeCircularMeanMinutes`、`computeCircularStdDevMinutes`）
+- `src/utils/habitSchedule.ts`（全站唯一习惯排期与连胜工具：`isHabitDueOnDate`、`calculateHabitStreak`，支持月末吸附与逻辑日归零）
+- `src/hooks/useLogicalToday.ts`（跨 `dayStartHour` 换日边界自动刷新的共享 Hook）
 - `src/utils/commandQueue.ts`（按集合 key 串行化读-改-写队列 `enqueueCollectionOp`）
 - `src/types/backup.ts`
 - `src/global.d.ts`
@@ -786,3 +788,31 @@
 - `DSTodoCheck`
 - `DSSegmented`
 - `DSWeeklySummaryCard`
+
+## 20. 我想改外部桌面 AI 智能体协同、MCP / CLI、观战模式或协同中心（2026-12-18 Stage 1）
+
+看：
+
+- 共享契约与基础不变量：`src/shared/externalAgentTypes.ts`、`electron/external/bridgeContract.ts`、`src/utils/logicalDate.ts`（`dayStartHour` 统一 `0..12`）、`electron/storage/sqliteErrors.ts`（`SQLITE_BUSY` 防误归档）、`electron/shared/notesFsCore.ts`（纯 Node 笔记与侧车核心）
+- 受保护回环桥接与无头生命周期：`electron/external/bridgeAuth.ts`、`electron/external/discovery.ts`、`electron/external/bridgeServer.ts`、`electron/external/headlessLifecycle.ts`、`electron/singleInstance.ts`
+- R0–R3 风险引擎、操作前快照、整批撤销与租约状态机：`electron/external/atomicFile.ts`（随机后缀 + Windows 瞬时锁重试原子写盘）、`electron/external/riskEngine.ts`、`electron/external/snapshotService.ts`、`electron/external/batchUndoManager.ts`、`electron/external/focusDeferralTray.ts`、`electron/external/auditStore.ts`、`electron/external/leaseManager.ts`
+- MCP `2025-11-25`、JSON CLI、`--dry-run` 与 5 客户端配置：`electron/external/toolNaming.ts`（下划线 MCP 命名双向兼容与显式批次工具名）、`electron/external/cliPaths.ts`（模块相对路径定位，零 `process.cwd()` 依赖）、`electron/external/dryRunPlanner.ts`、`electron/external/mcpServer.ts`（含 `batch_begin` / `batch_commit` / `batch_undo` 与 `_batchId` / `_dryRun`）、`electron/external/mcpStdioProxy.ts`（跨进程启动锁 + 冷却防重入）、`electron/external/clientConfigs.ts`（Z Code `mcp.servers` 与真实配置路径）、`electron/external/lmCli.ts`（支持 `--args-file` / `--args-base64`）、`bin/lm.mjs`、`scripts/build-cli.mjs`
+- 全域读写对等与实时专注控制：`electron/ai/tools/readTools.ts`、`notesTools.ts`、`writeTools.ts`、`memoryTools.ts`、`focusControlTools.ts`、`agentUndo.ts`、`electron/ai/agentIpc.ts`、`src/shared/ai/userFacingCopy.ts`
+- 主进程集成与预加载：`electron/main.ts`、`electron/preload.ts`、`electron/trayManager.ts`、`electron/focusSessionCommandAdapter.ts`、`src/global.d.ts`
+- 前端观战态、双层守卫与协同中心：`src/services/externalAgentLeaseState.ts`、`src/services/db.ts`、`src/services/notes.ts`、`src/services/journalLibrary.ts`、`src/components/SpectatorModeBanner.tsx`、`src/components/settings/ExternalAgentStatusPanel.tsx`、`src/components/settings/ExternalAgentHubModal.tsx`、`src/components/settings/clipboardUtils.ts`、`src/components/settings/UserOptionsAiTab.tsx`、`src/App.tsx`
+- 验证脚本与 5 客户端台账：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`、`docs/testing/external-agent-stage1-client-verification.md`
+
+搜索：
+
+- `ExternalBridgeServer`
+- `createExternalAgentLeaseManager`
+- `createBatchUndoManager`
+- `createFocusDeferralTray`
+- `createMcpHttpHandler`
+- `runMcpStdioProxy`
+- `generateClientConfig`
+- `SpectatorModeBanner`
+- `ExternalAgentStatusPanel`
+- `ExternalAgentHubModal`
+- `bridge-discovery.json`
+- `--headless-bridge`
