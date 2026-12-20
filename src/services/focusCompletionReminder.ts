@@ -3,6 +3,7 @@ import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
 import { readSettingsSnapshot } from './settingsSnapshot';
 import { showGlobalToast, type GlobalToastPayload } from './globalToast';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
+import { clampAudioVolume } from '../utils/audioVolume';
 
 interface FocusCompletionReminderDeps {
   readSettings?: () => Promise<AppSettings>;
@@ -10,9 +11,24 @@ interface FocusCompletionReminderDeps {
   showToast?: (payload: GlobalToastPayload) => void;
 }
 
-const clampVolume = (value: unknown): number => {
-  const numeric = typeof value === 'number' && Number.isFinite(value) ? value : 50;
-  return Math.max(0, Math.min(1, numeric / 100));
+const playReminderSfx = async (
+  fileName: 'end' | 'break',
+  readSettings: () => Promise<AppSettings>,
+  createAudio: (src: string) => Pick<HTMLAudioElement, 'volume' | 'play'>,
+): Promise<boolean> => {
+  try {
+    const settings = await readSettings();
+    if (settings.focus?.sounds?.enabled === false) {
+      return false;
+    }
+    const audio = createAudio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
+    audio.volume = clampAudioVolume(settings.focus?.sounds?.volume, 50);
+    await audio.play().catch(() => undefined);
+    return true;
+  } catch (error) {
+    console.warn('[focusCompletionReminder] Failed to read settings or play reminder audio:', error);
+    return false;
+  }
 };
 
 export const notifyFocusSessionCompleted = async (
@@ -29,13 +45,7 @@ export const notifyFocusSessionCompleted = async (
     showToast = showGlobalToast,
   } = deps;
 
-  const settings = await readSettings();
-
-  if (settings.focus?.sounds?.enabled !== false) {
-    const audio = createAudio(resolveAppAssetUrl('sounds/end.wav'));
-    audio.volume = clampVolume(settings.focus?.sounds?.volume);
-    await audio.play().catch(() => undefined);
-  }
+  await playReminderSfx('end', readSettings, createAudio);
 
   showToast({
     type: 'success',
@@ -44,15 +54,43 @@ export const notifyFocusSessionCompleted = async (
   });
 };
 
+export const notifyFocusPhaseChanged = async (
+  snapshot: FocusSessionSnapshot,
+  deps: FocusCompletionReminderDeps = {},
+): Promise<void> => {
+  if (snapshot.lastEvent !== 'phase-changed') {
+    return;
+  }
+
+  const {
+    readSettings = readSettingsSnapshot,
+    createAudio = (src) => new Audio(src),
+  } = deps;
+
+  await playReminderSfx('break', readSettings, createAudio);
+};
+
 export const subscribeFocusCompletionReminder = (
   deps: FocusCompletionReminderDeps = {},
 ): (() => void) => {
   const api = window.electronAPI;
-  if (!api?.focusSessionOnCompleted) {
-    return () => undefined;
+  const cleanups: Array<() => void> = [];
+  if (api?.focusSessionOnCompleted) {
+    cleanups.push(api.focusSessionOnCompleted((snapshot) => {
+      void notifyFocusSessionCompleted(snapshot, deps).catch((error) => {
+        console.warn('[focusCompletionReminder] Completion reminder failed:', error);
+      });
+    }));
+  }
+  if (api?.focusSessionOnPhaseChanged) {
+    cleanups.push(api.focusSessionOnPhaseChanged((snapshot) => {
+      void notifyFocusPhaseChanged(snapshot, deps).catch((error) => {
+        console.warn('[focusCompletionReminder] Phase-changed reminder failed:', error);
+      });
+    }));
   }
 
-  return api.focusSessionOnCompleted((snapshot) => {
-    void notifyFocusSessionCompleted(snapshot, deps);
-  });
+  return () => {
+    cleanups.forEach((cleanup) => cleanup());
+  };
 };

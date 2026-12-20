@@ -131,6 +131,11 @@ if (isNotesExportPreload) {
       ipcRenderer.on('focus-session:completed', listener);
       return () => ipcRenderer.removeListener('focus-session:completed', listener);
     },
+    focusSessionOnPhaseChanged: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-session:phase-changed', listener);
+      return () => ipcRenderer.removeListener('focus-session:phase-changed', listener);
+    },
     focusSessionPause: (): Promise<FocusSessionSnapshot> =>
       ipcRenderer.invoke('focus-session:pause'),
     focusSessionResume: (): Promise<FocusSessionSnapshot> =>
@@ -333,6 +338,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
     ipcRenderer.on('focus-session:completed', listener);
     return () => ipcRenderer.removeListener('focus-session:completed', listener);
+  },
+  focusSessionOnPhaseChanged: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+    const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+    ipcRenderer.on('focus-session:phase-changed', listener);
+    return () => ipcRenderer.removeListener('focus-session:phase-changed', listener);
   },
   focusSessionStart: (input: FocusSessionStartInput): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:start', input),

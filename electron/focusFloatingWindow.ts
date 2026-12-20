@@ -44,7 +44,25 @@ interface Bounds {
 interface ScreenLike {
   getAllDisplays: () => Array<Pick<Display, 'bounds' | 'workArea'>>;
   getPrimaryDisplay: () => Pick<Display, 'bounds' | 'workArea'>;
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
 }
+
+const safeWebContentsSend = (
+  win: ElectronBrowserWindow | null | undefined,
+  channel: string,
+  ...args: unknown[]
+): void => {
+  if (!win || win.isDestroyed() || win.webContents?.isDestroyed?.()) {
+    return;
+  }
+  try {
+    win.webContents.send(channel, ...args);
+  } catch {
+    // 窗口关闭竞态下忽略已销毁 webContents 发送异常。
+  }
+};
 
 interface StoreLike {
   get: (key: string) => unknown;
@@ -94,7 +112,9 @@ const isBounds = (value: unknown): value is Bounds => {
     isFiniteNumber(candidate.x) &&
     isFiniteNumber(candidate.y) &&
     isFiniteNumber(candidate.width) &&
-    isFiniteNumber(candidate.height)
+    candidate.width > 0 &&
+    isFiniteNumber(candidate.height) &&
+    candidate.height > 0
   );
 };
 
@@ -139,16 +159,20 @@ const normalizeResizeEdge = (value: unknown): FocusFloatingResizeEdge | null => 
 const clampSize = (
   width: number,
   height: number,
-) => ({
-  width: Math.round(Math.max(
-    FOCUS_FLOATING_SIZE_LIMITS.minWidth,
-    Math.min(width, FOCUS_FLOATING_SIZE_LIMITS.maxWidth),
-  )),
-  height: Math.round(Math.max(
-    FOCUS_FLOATING_SIZE_LIMITS.minHeight,
-    Math.min(height, FOCUS_FLOATING_SIZE_LIMITS.maxHeight),
-  )),
-});
+) => {
+  const safeWidth = Number.isFinite(width) ? width : FOCUS_FLOATING_WINDOW_WIDTH;
+  const safeHeight = Number.isFinite(height) ? height : FOCUS_FLOATING_WINDOW_HEIGHT;
+  return {
+    width: Math.round(Math.max(
+      FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+      Math.min(safeWidth, FOCUS_FLOATING_SIZE_LIMITS.maxWidth),
+    )),
+    height: Math.round(Math.max(
+      FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+      Math.min(safeHeight, FOCUS_FLOATING_SIZE_LIMITS.maxHeight),
+    )),
+  };
+};
 
 const resizeBoundsByDelta = (
   bounds: Bounds,
@@ -230,16 +254,30 @@ const clampBoundsToWorkArea = (
   bounds: Bounds,
   display: Pick<Display, 'bounds' | 'workArea'>,
 ): Bounds => {
-  const maxX = display.workArea.x + display.workArea.width - bounds.width;
-  const maxY = display.workArea.y + display.workArea.height - bounds.height;
+  const safeWidth = Number.isFinite(bounds.width) && bounds.width > 0 ? bounds.width : FOCUS_FLOATING_WINDOW_WIDTH;
+  const safeHeight = Number.isFinite(bounds.height) && bounds.height > 0 ? bounds.height : FOCUS_FLOATING_WINDOW_HEIGHT;
+  const maxX = Math.max(display.workArea.x, display.workArea.x + display.workArea.width - safeWidth);
+  const maxY = Math.max(display.workArea.y, display.workArea.y + display.workArea.height - safeHeight);
+  const safeX = Number.isFinite(bounds.x) ? bounds.x : display.workArea.x;
+  const safeY = Number.isFinite(bounds.y) ? bounds.y : display.workArea.y;
 
   return {
-    x: Math.round(Math.max(display.workArea.x, Math.min(bounds.x, maxX))),
-    y: Math.round(Math.max(display.workArea.y, Math.min(bounds.y, maxY))),
-    width: bounds.width,
-    height: bounds.height,
+    x: Math.round(Math.max(display.workArea.x, Math.min(safeX, maxX))),
+    y: Math.round(Math.max(display.workArea.y, Math.min(safeY, maxY))),
+    width: safeWidth,
+    height: safeHeight,
   };
 };
+
+const intersectsRect = (
+  a: Pick<Bounds, 'x' | 'y' | 'width' | 'height'>,
+  b: Pick<Bounds, 'x' | 'y' | 'width' | 'height'>,
+): boolean => (
+  a.x < b.x + b.width
+  && a.x + a.width > b.x
+  && a.y < b.y + b.height
+  && a.y + a.height > b.y
+);
 
 export const constrainBoundsToDisplay = (
   bounds: Bounds | null,
@@ -250,12 +288,12 @@ export const constrainBoundsToDisplay = (
     height: FOCUS_FLOATING_WINDOW_HEIGHT,
   },
 ): Bounds => {
-  const fallbackBounds: Bounds = {
+  const fallbackBounds = clampBoundsToWorkArea({
     x: primaryDisplay.workArea.x + primaryDisplay.workArea.width - size.width - FLOATING_WINDOW_MARGIN,
     y: primaryDisplay.workArea.y + primaryDisplay.workArea.height - size.height - FLOATING_WINDOW_MARGIN,
     width: size.width,
     height: size.height,
-  };
+  }, primaryDisplay);
 
   if (!bounds) {
     return fallbackBounds;
@@ -371,8 +409,7 @@ export const createFocusFloatingWindowManager = ({
   };
 
   const broadcastDisplaySettings = () => {
-    if (!floatingWindow || floatingWindow.isDestroyed()) return;
-    floatingWindow.webContents.send('focus-floating:display-settings', displaySettings);
+    safeWebContentsSend(floatingWindow, 'focus-floating:display-settings', displaySettings);
   };
 
   const notifyDisplaySettingsChanged = () => {
@@ -599,15 +636,34 @@ export const createFocusFloatingWindowManager = ({
     const currentBounds = floatingWindow.getBounds();
     const currentSize = getCurrentSize();
     const displays = screen.getAllDisplays();
-    const display =
-      findDisplayForBounds(bounds, displays) ??
-      findDisplayForBounds(currentBounds, displays) ??
-      screen.getPrimaryDisplay();
-    const nextBounds = clampBoundsToWorkArea({
-      ...bounds,
+    const candidateBounds: Bounds = {
+      x: bounds.x,
+      y: bounds.y,
       width: currentBounds.width,
       height: currentBounds.height,
-    }, display);
+    };
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const overlappingDisplays = displays.filter((item) => intersectsRect(candidateBounds, item.workArea));
+    let nextBounds: Bounds;
+    if (overlappingDisplays.length >= 2) {
+      const minX = Math.min(...overlappingDisplays.map((item) => item.workArea.x));
+      const minY = Math.min(...overlappingDisplays.map((item) => item.workArea.y));
+      const maxX = Math.max(...overlappingDisplays.map((item) => item.workArea.x + item.workArea.width)) - candidateBounds.width;
+      const maxY = Math.max(...overlappingDisplays.map((item) => item.workArea.y + item.workArea.height)) - candidateBounds.height;
+      nextBounds = {
+        x: Math.round(Math.max(minX, Math.min(candidateBounds.x, Math.max(minX, maxX)))),
+        y: Math.round(Math.max(minY, Math.min(candidateBounds.y, Math.max(minY, maxY)))),
+        width: candidateBounds.width,
+        height: candidateBounds.height,
+      };
+    } else {
+      const display =
+        findDisplayForBounds(candidateBounds, displays) ??
+        overlappingDisplays[0] ??
+        findDisplayForBounds(currentBounds, displays) ??
+        primaryDisplay;
+      nextBounds = clampBoundsToWorkArea(candidateBounds, display);
+    }
     const storedBounds = {
       x: nextBounds.x,
       y: nextBounds.y,
@@ -735,6 +791,13 @@ export const createFocusFloatingWindowManager = ({
     }, options);
   };
 
+  const reconstrainWindow = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    applyWindowSizeAndBounds({ guardProgrammaticResize: false });
+  };
+  screen.on?.('display-removed', reconstrainWindow);
+  screen.on?.('display-metrics-changed', reconstrainWindow);
+
   const show = async () => {
     userOpenedInThisRun = true;
     hiddenForMainFullscreen = false;
@@ -756,6 +819,7 @@ export const createFocusFloatingWindowManager = ({
       return floatingWindow;
     }
 
+    reconstrainWindow();
     broadcastDisplaySettings();
     floatingWindow.show();
     floatingWindow.focus();
@@ -902,6 +966,7 @@ export const createFocusFloatingWindowManager = ({
 
       if (hiddenForMainFullscreen && userOpenedInThisRun && floatingWindow && !floatingWindow.isDestroyed()) {
         hiddenForMainFullscreen = false;
+        reconstrainWindow();
         floatingWindow.show();
       }
     },
@@ -911,6 +976,13 @@ export const createFocusFloatingWindowManager = ({
     isVisible,
     dispose: () => {
       disposed = true;
+      if (typeof screen.off === 'function') {
+        screen.off('display-removed', reconstrainWindow);
+        screen.off('display-metrics-changed', reconstrainWindow);
+      } else if (typeof screen.removeListener === 'function') {
+        screen.removeListener('display-removed', reconstrainWindow);
+        screen.removeListener('display-metrics-changed', reconstrainWindow);
+      }
       const target = floatingWindow;
       floatingWindow = null;
       hiddenForMainFullscreen = false;

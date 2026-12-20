@@ -231,19 +231,45 @@ let focusQuitConfirmed = false;
 let externalShutdownDrained = false;
 let externalShutdownDrainInFlight = false;
 let lastFocusCompletionNotificationKey: string | null = null;
+let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
+const safeWebContentsSend = (
+  win: ElectronBrowserWindow | null | undefined,
+  channel: string,
+  ...args: unknown[]
+) => {
+  if (!win || win.isDestroyed() || win.webContents?.isDestroyed?.()) {
+    return;
+  }
+  try {
+    win.webContents.send(channel, ...args);
+  } catch {
+    // 窗口关闭竞态下忽略已销毁 webContents 发送异常。
+  }
+};
+
+const showMessageBoxForMain = (options: Electron.MessageBoxOptions) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    return dialog.showMessageBox(mainWindow, options);
+  }
+  return dialog.showMessageBox(options);
+};
+
+const handlePowerSuspend = () => {
+  focusSessionRuntime?.onPowerSuspend();
+};
+
 const handlePowerResume = () => {
+  focusSessionRuntime?.onPowerResume();
   notificationManager?.tickDailySummaryReminder();
   sendToAllRendererWindows('power:resume');
 };
 
 const sendToAllRendererWindows = (channel: string, ...args: unknown[]) => {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win && !win.isDestroyed()) {
-      win.webContents.send(channel, ...args);
-    }
+    safeWebContentsSend(win, channel, ...args);
   }
 };
 
@@ -449,7 +475,9 @@ function registerWindowIpc () {
 
     const nextFullscreen = enabled === true;
     window.setFullScreen(nextFullscreen);
-    focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
+    if (mainWindow && window.id === mainWindow.id) {
+      focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
+    }
     return window.isFullScreen();
   });
 }
@@ -467,11 +495,26 @@ const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
     }
 
     sentWindowIds.add(targetWindow.id);
-    targetWindow.webContents.send('focus-session:snapshot', snapshot);
+    safeWebContentsSend(targetWindow, 'focus-session:snapshot', snapshot);
   });
 
   notificationManager?.syncFocusSessionSnapshot(snapshot);
   notifyFocusSessionCompleted(snapshot);
+};
+
+const notifyFocusPhaseChanged = (snapshot: FocusSessionSnapshot) => {
+  const cycle = snapshot.cycle;
+  const eventKey = [
+    snapshot.startedAtMs ?? 'phase',
+    cycle?.phase ?? '',
+    cycle?.setIndex ?? 0,
+    cycle?.roundInSet ?? 0,
+  ].join(':');
+  if (lastFocusPhaseChangedNotificationKey === eventKey) return;
+  lastFocusPhaseChangedNotificationKey = eventKey;
+
+  const targetWindow = getFocusCompletionNotificationTarget();
+  safeWebContentsSend(targetWindow, 'focus-session:phase-changed', snapshot);
 };
 
 const getFocusCompletionNotificationTarget = (): ElectronBrowserWindow | null => {
@@ -499,9 +542,7 @@ const notifyFocusSessionCompleted = (snapshot: FocusSessionSnapshot) => {
   lastFocusCompletionNotificationKey = eventKey;
 
   const targetWindow = getFocusCompletionNotificationTarget();
-  if (!targetWindow || targetWindow.isDestroyed()) return;
-
-  targetWindow.webContents.send('focus-session:completed', snapshot);
+  safeWebContentsSend(targetWindow, 'focus-session:completed', snapshot);
 };
 
 const broadcastFocusFloatingDisplaySettings = (
@@ -519,7 +560,7 @@ const broadcastFocusFloatingDisplaySettings = (
     }
 
     sentWindowIds.add(targetWindow.id);
-    targetWindow.webContents.send('focus-floating:display-settings', settings);
+    safeWebContentsSend(targetWindow, 'focus-floating:display-settings', settings);
   });
 };
 
@@ -549,6 +590,7 @@ const setupFocusSessionRuntime = () => {
   focusSessionRuntime = createFocusSessionRuntime({
     addFocusSession: focusCommands.addFocusSession,
     emitSnapshot: broadcastFocusSessionSnapshot,
+    onPhaseChanged: notifyFocusPhaseChanged,
   });
 };
 
@@ -578,7 +620,10 @@ function registerFocusIpc () {
   ipcMain.handle('focus-session:resume', () => focusSessionRuntime?.resume());
   ipcMain.handle('focus-session:stop', async (_event, options: FocusSessionStopOptions) =>
     focusSessionRuntime?.stop(options));
-  ipcMain.handle('focus-floating:show', async () => Boolean(await focusFloatingWindowManager?.show()));
+  ipcMain.handle('focus-floating:show', async () => {
+    await focusFloatingWindowManager?.show();
+    return focusFloatingWindowManager?.isVisible() ?? false;
+  });
   ipcMain.handle('focus-floating:hide', () => {
     focusFloatingWindowManager?.hide();
     return false;
@@ -882,7 +927,14 @@ function createWindow () {
     });
   }
 
+  win.on('enter-full-screen', () => {
+    focusFloatingWindowManager?.setMainFullscreen(true);
+  });
+  win.on('leave-full-screen', () => {
+    focusFloatingWindowManager?.setMainFullscreen(false);
+  });
   win.on('closed', () => {
+    focusFloatingWindowManager?.setMainFullscreen(false);
     unregisterMainWindowSender(win.webContents);
     cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
@@ -1005,6 +1057,7 @@ const ensureGuiShellInitialized = () => {
   }
 
   if (!powerResumeListenerRegistered && powerMonitor && typeof powerMonitor.on === 'function') {
+    powerMonitor.on('suspend', handlePowerSuspend);
     powerMonitor.on('resume', handlePowerResume);
     powerResumeListenerRegistered = true;
   }
@@ -1024,7 +1077,7 @@ const ensureGuiShellInitialized = () => {
         });
       },
       confirmCloseAction: async () => {
-        const result = await dialog.showMessageBox(mainWindow ?? undefined, {
+        const result = await showMessageBoxForMain({
           type: 'question',
           buttons: ['退出程序', '隐藏到系统托盘并继续提醒'],
           defaultId: 1,
@@ -2282,11 +2335,27 @@ app.on('before-quit', (event) => {
   const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
 
   if (hasRunningFocusSession && !focusQuitConfirmed) {
+    if (headlessLifecycle?.isHeadless()) {
+      event.preventDefault();
+      if (focusQuitConfirmInFlight) return;
+      focusQuitConfirmInFlight = true;
+      void focusSessionRuntime?.stop({ save: true })
+        .catch((error) => {
+          console.error('[before-quit] Failed to save focus session in headless mode:', error);
+        })
+        .finally(() => {
+          focusQuitConfirmed = true;
+          focusQuitConfirmInFlight = false;
+          app.quit();
+        });
+      return;
+    }
+
     event.preventDefault();
     if (focusQuitConfirmInFlight) return;
 
     focusQuitConfirmInFlight = true;
-    void dialog.showMessageBox(mainWindow ?? undefined, {
+    void showMessageBoxForMain({
       type: 'question',
       buttons: ['退出并结束专注', '取消'],
       defaultId: 1,
@@ -2305,7 +2374,7 @@ app.on('before-quit', (event) => {
         await focusSessionRuntime?.stop({ save: true });
       } catch (error) {
         console.error('[before-quit] Failed to save focus session before quitting:', error);
-        const retryResult = await dialog.showMessageBox(mainWindow ?? undefined, {
+        const retryResult = await showMessageBoxForMain({
           type: 'warning',
           buttons: ['仍要退出', '取消退出'],
           defaultId: 1,
@@ -2395,8 +2464,10 @@ app.on('before-quit', (event) => {
   trayManager?.markQuitting();
   if (powerResumeListenerRegistered && powerMonitor) {
     if (typeof powerMonitor.off === 'function') {
+      powerMonitor.off('suspend', handlePowerSuspend);
       powerMonitor.off('resume', handlePowerResume);
     } else if (typeof powerMonitor.removeListener === 'function') {
+      powerMonitor.removeListener('suspend', handlePowerSuspend);
       powerMonitor.removeListener('resume', handlePowerResume);
     }
     powerResumeListenerRegistered = false;

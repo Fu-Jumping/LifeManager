@@ -5,6 +5,7 @@ import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import type { AppSettings, FocusLog, Task } from '../types';
 import { formatLogicalDate } from '../utils/logicalDate';
+import { clampAudioVolume } from '../utils/audioVolume';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
@@ -272,9 +273,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   const playSfx = React.useCallback((fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
-    const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
-    audio.volume = Math.max(0, Math.min(1, volume / 100));
-    audio.play().catch(() => void 0);
+    try {
+      const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
+      audio.volume = clampAudioVolume(volume, 50);
+      audio.play().catch(() => void 0);
+    } catch (error) {
+      console.warn('Failed to play focus SFX:', error);
+    }
   }, [appSettings?.focus?.sounds?.enabled, volume]);
 
   const pomodoroSettings = React.useMemo(
@@ -353,6 +358,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const currentDate = formatLogicalDate(currentTime, appSettings?.schedule?.dayStartHour ?? 0);
   const targets = useFocusTargets({
     currentDate,
+    bridgeHydrated: controller.hydrated,
     selection,
     onSelectionChange: setSelection,
     onRequestStartSelection: requestStartSelection,
@@ -383,7 +389,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   React.useEffect(() => {
     const pendingSelection = pendingStartSelectionRef.current;
-    if (!pendingSelection || !sameSelection(selection, pendingSelection)) return;
+    if (!pendingSelection) return;
+    if (controller.state.status === 'running' || controller.state.status === 'paused') {
+      pendingStartSelectionRef.current = null;
+      return;
+    }
+    if (!sameSelection(selection, pendingSelection)) {
+      pendingStartSelectionRef.current = null;
+      return;
+    }
 
     if (controller.state.mode !== 'stopwatch') {
       controller.setMode('stopwatch');
@@ -391,20 +405,21 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
 
     pendingStartSelectionRef.current = null;
-    controller.start();
+    if (controller.startNew) {
+      controller.startNew();
+    } else {
+      controller.start();
+    }
   }, [controller, selection]);
 
   React.useEffect(() => {
+    const isBusy = controller.state.status === 'running' || controller.state.status === 'paused';
     const event = new CustomEvent('focus-timer-status', {
-      detail: { isActive: controller.state.hasStarted && controller.state.isActive },
+      detail: { isActive: isBusy },
     });
     window.dispatchEvent(event);
-    if (controller.state.hasStarted && controller.state.isActive) {
-      localStorage.setItem('focus_active', '1');
-    } else {
-      localStorage.removeItem('focus_active');
-    }
-  }, [controller.state.hasStarted, controller.state.isActive]);
+    localStorage.removeItem('focus_active');
+  }, [controller.state.status]);
 
   const handleEnterFullscreen = React.useCallback(() => {
     if (isFullScreen && fullscreenTransition !== 'exiting') return;

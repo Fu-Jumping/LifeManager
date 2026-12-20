@@ -49,10 +49,12 @@ export interface UseFocusTimerControllerOptions {
 
 export interface UseFocusTimerControllerResult {
   state: FocusTimerControllerState;
+  hydrated: boolean;
   setMode: (mode: FocusTimerMode) => void;
   setCustomMinutes: (minutes: number) => void;
   setSelection: (selection: FocusSelection) => void;
   start: () => void;
+  startNew: () => void;
   pause: () => void;
   resume: () => void;
   requestStop: () => void;
@@ -127,6 +129,7 @@ export interface FocusTargetsActions {
 
 export interface UseFocusTargetsOptions {
   currentDate?: string;
+  bridgeHydrated?: boolean;
   selection: FocusSelection;
   onSelectionChange: (selection: FocusSelection) => void;
   onRequestStartSelection: (selection: Exclude<FocusSelection, null>) => void;

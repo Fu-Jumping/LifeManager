@@ -8,6 +8,7 @@ import type {
   FocusSessionSelection,
   FocusSessionStartInput,
 } from '../../../src/shared/focusSessionTypes';
+import { normalizePomodoroSettings } from '../../../src/shared/pomodoroSettings';
 import type { FocusFloatingWindowManager } from '../../focusFloatingWindow';
 import type {
   FocusSessionIdlePreviewInput,
@@ -86,26 +87,10 @@ const normalizePomodoroCycle = (
   if (!isPlainObject(raw)) {
     return { ok: false, error: 'cycle 必须是对象' };
   }
-  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : true;
-  const rounds = typeof raw.rounds === 'number' && Number.isFinite(raw.rounds) ? Math.max(1, Math.trunc(raw.rounds)) : 4;
-  const shortBreakMinutes = typeof raw.shortBreakMinutes === 'number' && Number.isFinite(raw.shortBreakMinutes)
-    ? Math.max(1, Math.trunc(raw.shortBreakMinutes))
-    : 5;
-  const longBreakMinutes = typeof raw.longBreakMinutes === 'number' && Number.isFinite(raw.longBreakMinutes)
-    ? Math.max(1, Math.trunc(raw.longBreakMinutes))
-    : 15;
-  const sets = typeof raw.sets === 'number' && Number.isFinite(raw.sets) ? Math.max(0, Math.trunc(raw.sets)) : 1;
-  const autoStartNext = typeof raw.autoStartNext === 'boolean' ? raw.autoStartNext : false;
+  const normalized = normalizePomodoroSettings(raw as Partial<PomodoroSettings>);
   return {
     ok: true,
-    value: {
-      enabled,
-      rounds,
-      shortBreakMinutes,
-      longBreakMinutes,
-      sets,
-      autoStartNext,
-    },
+    value: normalized,
   };
 };
 
@@ -192,6 +177,15 @@ export const createFocusControlTools = (
     execute: async (args) => {
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
+      }
+      const current = deps.focusRuntime.getSnapshot();
+      if (current.status === 'running' || current.status === 'paused') {
+        return {
+          kind: 'blocked',
+          code: 'conflict',
+          message: '当前已有进行中或暂停中的专注会话，请先结束当前专注。',
+          recoverable: true,
+        };
       }
       const input = args as unknown as FocusSessionStartInput;
       const snapshot = await deps.focusRuntime.start(input);
@@ -298,14 +292,28 @@ export const createFocusControlTools = (
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
+      const current = deps.focusRuntime.getSnapshot();
+      if (current.status !== 'running' && current.status !== 'paused') {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: '当前没有进行中或暂停中的专注计时，无法停止。',
+          recoverable: true,
+        };
+      }
       const save = args.save !== false;
       const completed = args.completed === true;
       const snapshot = await deps.focusRuntime.stop({ save, completed });
+      const actuallySaved = snapshot.lastStopSaved === true;
       return {
         kind: 'ok',
-        data: { snapshot, saved: save, completed },
-        summary: save ? '已停止专注计时并保存记录。' : '已停止并重置专注计时（未保存记录）。',
-        ...(save ? { mutatedCollections: ['focusLogs'] } : {}),
+        data: { snapshot, saved: actuallySaved, completed },
+        summary: actuallySaved
+          ? '已停止专注计时并保存记录。'
+          : save
+            ? '已停止专注计时（未保存记录）。'
+            : '已停止并重置专注计时（未保存记录）。',
+        ...(actuallySaved ? { mutatedCollections: ['focusLogs'] } : {}),
       };
     },
   };

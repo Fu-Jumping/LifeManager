@@ -20,6 +20,7 @@ export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
 export interface FocusSessionRuntimeDeps {
   addFocusSession: (log: FocusSessionPersistInput) => Promise<void>;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
+  onPhaseChanged?: (snapshot: FocusSessionSnapshot) => void;
   now?: () => number;
   monotonicNow?: () => number;
   setInterval?: typeof setInterval;
@@ -42,6 +43,8 @@ export interface FocusSessionRuntime {
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
   stop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  onPowerSuspend: () => void;
+  onPowerResume: () => void;
   dispose: () => void;
 }
 
@@ -205,13 +208,18 @@ const phaseDurationSeconds = (
 export const createFocusSessionRuntime = ({
   addFocusSession,
   emitSnapshot,
+  onPhaseChanged,
   now,
   monotonicNow,
   setInterval: scheduleInterval = setInterval,
   clearInterval: cancelInterval = clearInterval,
 }: FocusSessionRuntimeDeps): FocusSessionRuntime => {
   const wallNow = now ?? (() => Date.now());
-  const monoNow = monotonicNow ?? (now ? () => now() : () => performance.now());
+  const rawMonoNow = monotonicNow ?? (now ? () => now() : () => performance.now());
+  let monoSleepOffsetMs = 0;
+  let suspendedAtWallMs: number | null = null;
+  let suspendedAtMonoMs: number | null = null;
+  const monoNow = () => rawMonoNow() + monoSleepOffsetMs;
 
   let snapshot = createIdleSnapshot();
   let cycleConfig: PomodoroSettings | null = null;
@@ -230,6 +238,7 @@ export const createFocusSessionRuntime = ({
   let isCompletingPhase = false;
   let userActionDuringCompletion: 'none' | 'pause' | 'stop' = 'none';
   let inFlightCompletionPromise: Promise<void> | null = null;
+  let activeCompletionToken: object | null = null;
   let inFlightStopPromise: Promise<FocusSessionSnapshot> | null = null;
   let currentPhasePersisted = false;
   const listeners = new Set<(next: FocusSessionSnapshot) => void>();
@@ -276,10 +285,8 @@ export const createFocusSessionRuntime = ({
     const clampedDelta = Number.isFinite(activeSegmentRemainingMs)
       ? Math.min(rawMonoDelta, activeSegmentRemainingMs)
       : rawMonoDelta;
-    // D-12: 倒计时跨休眠超过理论结束时刻时按理论结束时刻封顶；同时防护墙钟回拨导致 end < start。
-    const endWallMs = Number.isFinite(activeSegmentRemainingMs)
-      ? Math.min(Math.max(wallMs, startWallMs + clampedDelta), startWallMs + activeSegmentRemainingMs)
-      : Math.max(wallMs, startWallMs + rawMonoDelta);
+    // F-03: 段终点严格由单调时钟差值推导，同时免疫墙钟回拨与向前跳变（DST / NTP）。
+    const endWallMs = startWallMs + clampedDelta;
     if (endWallMs > startWallMs) {
       activeSegments.push({ startMs: startWallMs, endMs: endWallMs });
     }
@@ -290,9 +297,16 @@ export const createFocusSessionRuntime = ({
 
   const shouldAttachSegmentsForPersist = (segments: FocusActiveSegment[]): boolean => {
     if (segments.length === 0) return false;
-    const spans24Hours = segments[segments.length - 1]!.endMs - segments[0]!.startMs >= MS_PER_DAY;
+    const first = segments[0]!;
+    const last = segments[segments.length - 1]!;
+    const spans24Hours = last.endMs - first.startMs >= MS_PER_DAY - 60_000;
     if (spans24Hours) return true;
-    if (segments.length <= 1) return false;
+    if (segments.length === 1) {
+      return (
+        last.endMs - first.startMs >= 60_000
+        && dayjs(first.startMs).format('HH:mm') === dayjs(last.endMs).format('HH:mm')
+      );
+    }
     return segments.some((seg, idx) => {
       if (idx === 0) return false;
       const prev = segments[idx - 1]!;
@@ -307,7 +321,11 @@ export const createFocusSessionRuntime = ({
     const runningDelta = snapshot.status === 'running' && runningSinceMonoMs !== null
       ? Math.max(0, monoNowMs - runningSinceMonoMs)
       : 0;
-    return Math.max(0, elapsedMsSnapshot + runningDelta);
+    const rawElapsed = Math.max(0, elapsedMsSnapshot + runningDelta);
+    if (snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0) {
+      return Math.min(rawElapsed, snapshot.initialTimeSeconds * 1000);
+    }
+    return rawElapsed;
   };
 
   const buildSnapshot = (
@@ -394,7 +412,9 @@ export const createFocusSessionRuntime = ({
   ) => {
     const previousMode = snapshot.mode;
     const previousCustomMinutes = snapshot.customMinutes;
-    const previousInitialTimeSeconds = snapshot.initialTimeSeconds;
+    const previousInitialTimeSeconds = cycleConfig && focusSecondsForCycle > 0
+      ? focusSecondsForCycle
+      : snapshot.initialTimeSeconds;
     sessionGeneration += 1;
     currentPhasePersisted = false;
     runningSinceMonoMs = null;
@@ -438,6 +458,7 @@ export const createFocusSessionRuntime = ({
     const endTime = dayjs(lastEndMs).format('HH:mm');
     const attachSegments = shouldAttachSegmentsForPersist(segments);
 
+    const persistGeneration = sessionGeneration;
     currentPhasePersisted = true;
     try {
       await addFocusSession({
@@ -452,7 +473,9 @@ export const createFocusSessionRuntime = ({
       });
       return true;
     } catch (error) {
-      currentPhasePersisted = false;
+      if (persistGeneration === sessionGeneration) {
+        currentPhasePersisted = false;
+      }
       throw error;
     }
   };
@@ -503,7 +526,9 @@ export const createFocusSessionRuntime = ({
       openActiveSegment(phaseStartedWallMs, phaseStartedMonoMs);
       ensureTimer();
     }
-    return publish(snapshot);
+    const published = publish(snapshot);
+    onPhaseChanged?.(published);
+    return published;
   };
 
   const finishCountdown = async () => {
@@ -543,6 +568,8 @@ export const createFocusSessionRuntime = ({
       isCompletingPhase = true;
       userActionDuringCompletion = 'none';
       let persistError: unknown = null;
+      const completionToken = {};
+      activeCompletionToken = completionToken;
       const persistPromise = (async () => {
         try {
           if (isFocusPhase) {
@@ -552,8 +579,11 @@ export const createFocusSessionRuntime = ({
           persistError = error;
           console.error('[focusSessionRuntime] Failed to persist cycle focus session:', error);
         } finally {
-          isCompletingPhase = false;
-          inFlightCompletionPromise = null;
+          if (activeCompletionToken === completionToken) {
+            isCompletingPhase = false;
+            inFlightCompletionPromise = null;
+            activeCompletionToken = null;
+          }
         }
       })();
       inFlightCompletionPromise = persistPromise;
@@ -596,6 +626,8 @@ export const createFocusSessionRuntime = ({
     if (isFocusPhase) {
       isCompletingPhase = true;
       let persistError: unknown = null;
+      const completionToken = {};
+      activeCompletionToken = completionToken;
       const persistPromise = (async () => {
         try {
           await persistCurrentSession(true);
@@ -603,8 +635,11 @@ export const createFocusSessionRuntime = ({
           persistError = error;
           console.error('[focusSessionRuntime] Failed to persist completed focus session:', error);
         } finally {
-          isCompletingPhase = false;
-          inFlightCompletionPromise = null;
+          if (activeCompletionToken === completionToken) {
+            isCompletingPhase = false;
+            inFlightCompletionPromise = null;
+            activeCompletionToken = null;
+          }
         }
       })();
       inFlightCompletionPromise = persistPromise;
@@ -626,17 +661,19 @@ export const createFocusSessionRuntime = ({
 
   const tick = () => {
     if (snapshot.status !== 'running') return;
-    const next = publishComputed();
+    const preview = buildSnapshot(monoNow());
     if (
-      next.mode !== 'stopwatch' &&
-      next.initialTimeSeconds > 0 &&
-      next.timeSeconds <= 0 &&
-      Math.floor(next.elapsedMs / 1000) >= next.initialTimeSeconds
+      preview.mode !== 'stopwatch' &&
+      preview.initialTimeSeconds > 0 &&
+      preview.timeSeconds <= 0 &&
+      Math.floor(preview.elapsedMs / 1000) >= preview.initialTimeSeconds
     ) {
       void finishCountdown().catch((error) => {
         console.error('[focusSessionRuntime] finishCountdown failed unexpectedly:', error);
       });
+      return;
     }
+    publish(preview);
   };
 
   const ensureTimer = () => {
@@ -652,8 +689,15 @@ export const createFocusSessionRuntime = ({
       return () => listeners.delete(listener);
     },
     setIdlePreview: (preview) => {
-      if (snapshot.status !== 'idle') {
+      if (isCompletingPhase || (snapshot.status !== 'idle' && snapshot.status !== 'completed')) {
         return snapshot;
+      }
+      if (snapshot.status === 'completed') {
+        resetActiveSegments();
+        cycleConfig = null;
+        focusSecondsForCycle = 0;
+        cumulativeFocusMs = 0;
+        currentPhasePersisted = false;
       }
 
       const nextMode = preview.mode ?? snapshot.mode;
@@ -706,6 +750,9 @@ export const createFocusSessionRuntime = ({
     start: async (input) => {
       if (inFlightStopPromise) {
         await inFlightStopPromise.catch(() => undefined);
+      }
+      if (inFlightCompletionPromise) {
+        await inFlightCompletionPromise.catch(() => undefined);
       }
       if (snapshot.status === 'running' || snapshot.status === 'paused') {
         return snapshot;
@@ -857,7 +904,26 @@ export const createFocusSessionRuntime = ({
         const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
         let lastStopSaved = isFocusPhase && currentPhasePersisted;
         if (options.save && isFocusPhase && !currentPhasePersisted) {
-          lastStopSaved = await persistCurrentSession(Boolean(options.completed));
+          try {
+            lastStopSaved = await persistCurrentSession(Boolean(options.completed));
+          } catch (error) {
+            if (stopGeneration === sessionGeneration) {
+              didComplete = false;
+              runningSinceMonoMs = null;
+              snapshot = {
+                ...stopSnapshot,
+                status: 'paused',
+                hasStarted: true,
+                isActive: false,
+                statusLabel: '暂停中',
+                modeStatusLabel: buildModeStatusLabel(stopSnapshot.mode, '暂停中', stopSnapshot.cycle),
+                elapsedMs: stoppedElapsedMs,
+                lastEvent: 'paused',
+              };
+              publish(snapshot);
+            }
+            throw error;
+          }
         }
 
         if (stopGeneration !== sessionGeneration) {
@@ -903,6 +969,38 @@ export const createFocusSessionRuntime = ({
       inFlightStopPromise = trackedStopPromise;
 
       return inFlightStopPromise;
+    },
+    onPowerSuspend: () => {
+      if (snapshot.status !== 'running') return;
+      suspendedAtWallMs = wallNow();
+      suspendedAtMonoMs = rawMonoNow();
+      if (snapshot.mode === 'stopwatch') {
+        closeActiveSegment(suspendedAtWallMs, monoNow());
+        elapsedMsSnapshot = getElapsedMsAt(monoNow());
+        runningSinceMonoMs = null;
+        clearTimer();
+        snapshot = {
+          ...snapshot,
+          status: 'paused',
+          elapsedMs: elapsedMsSnapshot,
+          isActive: false,
+        };
+        publishComputed('paused');
+      }
+    },
+    onPowerResume: () => {
+      if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
+        const wallDelta = Math.max(0, wallNow() - suspendedAtWallMs);
+        const monoDelta = Math.max(0, rawMonoNow() - suspendedAtMonoMs);
+        if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch' && wallDelta > monoDelta) {
+          monoSleepOffsetMs += wallDelta - monoDelta;
+        }
+        suspendedAtWallMs = null;
+        suspendedAtMonoMs = null;
+      }
+      if (snapshot.status === 'running') {
+        tick();
+      }
     },
     dispose: () => {
       sessionGeneration += 1;

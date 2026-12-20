@@ -104,6 +104,7 @@ const parseStoredJson = <T extends { id?: unknown; title?: unknown }>(raw: strin
 
 export const useFocusTargets = ({
   currentDate,
+  bridgeHydrated = true,
   selection,
   onSelectionChange,
   onRequestStartSelection,
@@ -423,7 +424,7 @@ export const useFocusTargets = ({
   }, [requestStartSelection]);
 
   React.useEffect(() => {
-    if (!dbLoaded) return;
+    if (!dbLoaded || !bridgeHydrated) return;
 
     const rawInitialTask = localStorage.getItem('focus_initial_task');
     const pendingTaskId = localStorage.getItem('pendingFocusTaskId');
@@ -469,7 +470,7 @@ export const useFocusTargets = ({
         requestStartSelection(selectionFromHabit(matchedHabit));
       }
     }
-  }, [dbLoaded, habits, requestStartSelection, tasks, todayHabits, todayTasks]);
+  }, [bridgeHydrated, dbLoaded, habits, requestStartSelection, tasks, todayHabits, todayTasks]);
 
   const state = React.useMemo<FocusTargetsState>(() => ({
     tasks: todayTasks,

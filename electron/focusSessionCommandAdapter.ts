@@ -286,11 +286,19 @@ export const createMainProcessFocusSessionCommands = (
         const logsToInsert: FocusLog[] = [];
 
         if (!shouldSplitSegments) {
+          const singleSeg = sortedSegments.length === 1 ? sortedSegments[0] : undefined;
           logsToInsert.push(
-            ...materializeFocusLogs(baseLog, nowIso, createId, {
-              dayStartHour,
-              dateKind: 'physical',
-            }),
+            ...materializeFocusLogs(
+              singleSeg
+                ? { ...baseLog, startAtMs: singleSeg.startMs, endAtMs: singleSeg.endMs }
+                : baseLog,
+              nowIso,
+              createId,
+              {
+                dayStartHour,
+                dateKind: 'physical',
+              },
+            ),
           );
         } else {
           const slices = splitSegmentsIntoLogicalDaySlices(
@@ -317,6 +325,8 @@ export const createMainProcessFocusSessionCommands = (
                     startTime: dayjs(slice.startMs).format('HH:mm'),
                     endTime: dayjs(slice.endMs).format('HH:mm'),
                     duration: slice.minutes,
+                    startAtMs: slice.startMs,
+                    endAtMs: slice.endMs,
                   },
                   nowIso,
                   createId,

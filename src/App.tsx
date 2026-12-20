@@ -56,6 +56,7 @@ import {
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatLogicalDate } from './utils/logicalDate';
+import { clampAudioVolume } from './utils/audioVolume';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
@@ -851,8 +852,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     buttonSfxEnabledRef.current = userSettings?.interface?.buttonSfxEnabled ?? true;
-    const vol = userSettings?.focus?.sounds?.volume ?? 50;
-    sfxVolumeRef.current = Math.max(0, Math.min(1, vol / 100));
+    sfxVolumeRef.current = clampAudioVolume(userSettings?.focus?.sounds?.volume, 50);
   }, [userSettings]);
 
   useEffect(() => {
@@ -895,13 +895,13 @@ const AppInner: React.FC = () => {
         audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
         buttonSfxPoolRef.current[key] = audio;
       }
-      audio.volume = sfxVolumeRef.current;
       try {
+        audio.volume = clampAudioVolume(sfxVolumeRef.current * 100, 50);
         audio.currentTime = 0;
+        audio.play().catch(() => void 0);
       } catch {
-        // Ignore currentTime reset errors before media metadata is loaded.
+        // Ignore SFX playback errors before media metadata is loaded.
       }
-      audio.play().catch(() => void 0);
     };
     document.addEventListener('click', handler, true);
     return () => {
@@ -911,18 +911,48 @@ const AppInner: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    // 清理旧版遗留的 focus_active 标记，改为直接以主进程实时运行态为准。
+    localStorage.removeItem('focus_active');
+    const api = window.electronAPI;
+    let cancelled = false;
+    let receivedLivePush = false;
+
+    const applySnapshot = (snapshot: { status?: string } | null | undefined) => {
+      if (cancelled || !snapshot) return;
+      setIsFocusActive(snapshot.status === 'running' || snapshot.status === 'paused');
+    };
+
+    const unsubscribe = api?.focusSessionSubscribe?.((snapshot) => {
+      receivedLivePush = true;
+      applySnapshot(snapshot);
+    });
+
+    if (api?.focusSessionGetSnapshot) {
+      void api.focusSessionGetSnapshot()
+        .then((snapshot) => {
+          if (!receivedLivePush) {
+            applySnapshot(snapshot);
+          }
+        })
+        .catch(() => undefined);
+    }
+
     const handleFocusStatus = (e: Event) => {
-        const customEvent = e as CustomEvent;
-        setIsFocusActive(customEvent.detail?.isActive || false);
+      if (receivedLivePush) return;
+      const customEvent = e as CustomEvent;
+      setIsFocusActive(Boolean(customEvent.detail?.isActive));
     };
     window.addEventListener('focus-timer-status', handleFocusStatus);
-    return () => window.removeEventListener('focus-timer-status', handleFocusStatus);
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+      window.removeEventListener('focus-timer-status', handleFocusStatus);
+    };
   }, []);
 
   useEffect(() => {
     const handleStartFocusTask = (e: Event) => {
-        const isActiveNow = isFocusActive || localStorage.getItem('focus_active') === '1';
-        if (isActiveNow) {
+        if (isFocusActive) {
             messageApi.warning('请先结束当前专注');
             return;
         }
@@ -946,8 +976,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     const handleStartFocusHabit = (e: Event) => {
-        const isActiveNow = isFocusActive || localStorage.getItem('focus_active') === '1';
-        if (isActiveNow) {
+        if (isFocusActive) {
             messageApi.warning('请先结束当前专注');
             return;
         }

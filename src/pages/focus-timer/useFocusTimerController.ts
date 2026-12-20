@@ -94,6 +94,27 @@ export const useFocusTimerController = (
     }
   }, [completedKey]);
 
+  const syncIdlePreviewIfEditable = React.useCallback((override?: Partial<{
+    mode: FocusTimerMode;
+    customMinutes: number;
+    selection: FocusSelection;
+  }>) => {
+    if (!bridge.hydrated || isSessionLocked) return;
+    const nextMode = override?.mode ?? mode;
+    const nextCustomMinutes = override?.customMinutes ?? customMinutes;
+    const nextSelection = override && 'selection' in override ? override.selection : options.selection;
+    const nextSeconds = resolveInitialSeconds(nextMode, nextCustomMinutes, defaultDurationMinutes);
+    void Promise.resolve(window.electronAPI?.focusSessionSetIdlePreview?.({
+      mode: nextMode,
+      customMinutes: nextCustomMinutes,
+      initialTimeSeconds: nextSeconds,
+      remainingSeconds: nextSeconds,
+      selection: nextSelection,
+    })).catch((error) => {
+      console.warn('Failed to update idle focus preview:', error);
+    });
+  }, [bridge.hydrated, customMinutes, defaultDurationMinutes, isSessionLocked, mode, options.selection]);
+
   React.useEffect(() => {
     if (snapshot.status !== 'completed') {
       setDismissedCompletedKey(null);
@@ -161,7 +182,9 @@ export const useFocusTimerController = (
     if (phaseChangedEventKeyRef.current === eventKey) return;
 
     phaseChangedEventKeyRef.current = eventKey;
-    options.playSfx('break');
+    if (typeof window === 'undefined' || !window.electronAPI?.focusSessionOnPhaseChanged) {
+      options.playSfx('break');
+    }
     options.onSessionCompleted?.();
   }, [options, snapshot.cycle, snapshot.lastEvent, snapshot.startedAtMs]);
 
@@ -176,36 +199,37 @@ export const useFocusTimerController = (
     if (isSessionLocked) return;
     dismissCompleted();
     setModeState(nextMode);
-  }, [dismissCompleted, isSessionLocked]);
+    if (snapshot.status === 'completed') {
+      syncIdlePreviewIfEditable({ mode: nextMode });
+    }
+  }, [dismissCompleted, isSessionLocked, snapshot.status, syncIdlePreviewIfEditable]);
 
   const setCustomMinutes = React.useCallback((minutes: number) => {
     if (isSessionLocked) return;
     dismissCompleted();
     hasEditedCustomMinutesRef.current = true;
-    setCustomMinutesState(Math.max(1, Math.floor(minutes || 1)));
-  }, [dismissCompleted, isSessionLocked]);
+    const normalizedMinutes = Math.max(1, Math.floor(minutes || 1));
+    setCustomMinutesState(normalizedMinutes);
+    if (snapshot.status === 'completed') {
+      syncIdlePreviewIfEditable({ customMinutes: normalizedMinutes });
+    }
+  }, [dismissCompleted, isSessionLocked, snapshot.status, syncIdlePreviewIfEditable]);
 
   const setSelection = React.useCallback((selection: FocusSelection) => {
     if (isSessionLocked) return;
     dismissCompleted();
     options.onSelectionChange(selection);
-  }, [dismissCompleted, isSessionLocked, options]);
+    if (snapshot.status === 'completed') {
+      syncIdlePreviewIfEditable({ selection });
+    }
+  }, [dismissCompleted, isSessionLocked, options, snapshot.status, syncIdlePreviewIfEditable]);
 
-  const start = React.useCallback(async () => {
+  const startNew = React.useCallback(async () => {
     if (actionInFlightRef.current) return;
-    if (snapshot.status === 'paused') {
-      actionInFlightRef.current = true;
-      try {
-        await bridge.resume();
-      } catch (error) {
-        options.onError(toAppUserFriendlyError(error, '继续专注失败，请重试'));
-      } finally {
-        actionInFlightRef.current = false;
-      }
+    if (snapshot.status === 'running' || snapshot.status === 'paused') {
+      options.onInfo('请先结束当前专注');
       return;
     }
-
-    if (snapshot.status === 'running') return;
 
     const selection = options.selection;
     if (!canStartFocus(selection) || !selection) {
@@ -239,6 +263,24 @@ export const useFocusTimerController = (
     options,
     snapshot.status,
   ]);
+
+  const start = React.useCallback(async () => {
+    if (actionInFlightRef.current) return;
+    if (snapshot.status === 'paused') {
+      actionInFlightRef.current = true;
+      try {
+        await bridge.resume();
+      } catch (error) {
+        options.onError(toAppUserFriendlyError(error, '继续专注失败，请重试'));
+      } finally {
+        actionInFlightRef.current = false;
+      }
+      return;
+    }
+
+    if (snapshot.status === 'running') return;
+    await startNew();
+  }, [bridge, options, snapshot.status, startNew]);
 
   const pause = React.useCallback(async () => {
     if (actionInFlightRef.current || snapshot.status !== 'running') return;
@@ -294,7 +336,7 @@ export const useFocusTimerController = (
     if (actionInFlightRef.current) return false;
     actionInFlightRef.current = true;
     try {
-      if (snapshot.status === 'idle') {
+      if (!isSessionLocked && !isCompletedVisible) {
         await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
       }
       return await bridge.showFloating();
@@ -304,13 +346,13 @@ export const useFocusTimerController = (
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, buildIdlePreviewPayload, options, snapshot.status]);
+  }, [bridge, buildIdlePreviewPayload, isCompletedVisible, isSessionLocked, options]);
 
   const toggleFloating = React.useCallback(async () => {
     if (actionInFlightRef.current) return false;
     actionInFlightRef.current = true;
     try {
-      if (snapshot.status === 'idle') {
+      if (!isSessionLocked && !isCompletedVisible) {
         await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
       }
       return await bridge.toggleFloating();
@@ -320,7 +362,7 @@ export const useFocusTimerController = (
     } finally {
       actionInFlightRef.current = false;
     }
-  }, [bridge, buildIdlePreviewPayload, options, snapshot.status]);
+  }, [bridge, buildIdlePreviewPayload, isCompletedVisible, isSessionLocked, options]);
 
   const rejectExternalStartIfBusy = React.useCallback((): boolean => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -368,10 +410,12 @@ export const useFocusTimerController = (
 
   return {
     state: activeState,
+    hydrated: bridge.hydrated,
     setMode,
     setCustomMinutes,
     setSelection,
     start,
+    startNew,
     pause,
     resume,
     requestStop,

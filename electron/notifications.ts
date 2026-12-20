@@ -90,19 +90,29 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   let lastCycleReminderIndex = 0;
   let lastCycleCumulativeMs = 0;
   let lastCycleIntervalMs: number | null = null;
+  let lastNonCycleSessionKey: string | null = null;
+  let lastNonCycleReminderIndex = 0;
+  let lastNonCycleIntervalMs: number | null = null;
 
   const showNotification = ({ title, body, page }: NotificationPayload) => {
-    const notification = new Notification({
-      title,
-      body,
-      silent: false,
-    });
+    try {
+      if (typeof Notification?.isSupported === 'function' && !Notification.isSupported()) {
+        return;
+      }
+      const notification = new Notification({
+        title,
+        body,
+        silent: false,
+      });
 
-    notification.on('click', () => {
-      options.openPage(page);
-    });
+      notification.on('click', () => {
+        options.openPage(page);
+      });
 
-    notification.show();
+      notification.show();
+    } catch (error) {
+      console.error('[notifications] Failed to show OS notification:', error);
+    }
   };
 
   const tickDailySummaryReminder = () => {
@@ -145,7 +155,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     const safeMinutes = typeof configuredMinutes === 'number'
       && Number.isFinite(configuredMinutes)
       && configuredMinutes > 0
-      ? configuredMinutes
+      ? Math.max(1, configuredMinutes)
       : DEFAULT_FOCUS_REMINDER_INTERVAL_MINUTES;
     return safeMinutes * 60 * 1000;
   };
@@ -163,17 +173,20 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     payload: FocusSessionReminderPayload,
     overrides: { enabled?: boolean; intervalMinutes?: number } = {},
   ) => {
-    if (!isFocusReminderEnabled(overrides.enabled)) return;
-
     if (payload.status !== 'running') {
       if (payload.status === 'idle' || payload.status === 'completed') {
         lastFocusReminderKey = null;
         lastCycleReminderIndex = 0;
         lastCycleCumulativeMs = 0;
         lastCycleIntervalMs = null;
+        lastNonCycleSessionKey = null;
+        lastNonCycleReminderIndex = 0;
+        lastNonCycleIntervalMs = null;
       }
       return;
     }
+
+    if (!isFocusReminderEnabled(overrides.enabled)) return;
 
     // D-12 / FOC-08: 番茄钟休息阶段跳过久坐提醒。
     if (payload.cycle && payload.cycle.phase !== 'focus') {
@@ -193,12 +206,15 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     const reminderIndex = Math.floor(elapsedMs / intervalMs);
 
     if (isCycleFocus) {
-      if (
-        elapsedMs < lastCycleCumulativeMs
-        || (lastCycleIntervalMs !== null && lastCycleIntervalMs !== intervalMs)
-      ) {
+      if (elapsedMs < lastCycleCumulativeMs) {
         lastCycleReminderIndex = 0;
         lastFocusReminderKey = null;
+      } else if (lastCycleIntervalMs !== null && lastCycleIntervalMs !== intervalMs) {
+        // 间隔变更时按新间隔重设基准，避免立即补发或重复提醒。
+        lastCycleReminderIndex = reminderIndex;
+        lastCycleIntervalMs = intervalMs;
+        lastCycleCumulativeMs = elapsedMs;
+        return;
       }
       lastCycleCumulativeMs = elapsedMs;
       lastCycleIntervalMs = intervalMs;
@@ -207,11 +223,23 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
       lastCycleReminderIndex = reminderIndex;
       lastFocusReminderKey = `cycle:${intervalMs}:${reminderIndex}`;
     } else {
-      if (reminderIndex < 1) return;
+      const sessionKey = getFocusSessionKey(payload.startedAtMs);
+      if (sessionKey !== lastNonCycleSessionKey) {
+        lastNonCycleSessionKey = sessionKey;
+        lastNonCycleReminderIndex = 0;
+        lastNonCycleIntervalMs = intervalMs;
+      } else if (lastNonCycleIntervalMs !== null && lastNonCycleIntervalMs !== intervalMs) {
+        lastNonCycleReminderIndex = reminderIndex;
+        lastNonCycleIntervalMs = intervalMs;
+        return;
+      }
+      lastNonCycleIntervalMs = intervalMs;
+      if (reminderIndex < 1 || reminderIndex <= lastNonCycleReminderIndex) return;
 
-      const reminderKey = `${getFocusSessionKey(payload.startedAtMs)}:${intervalMs}:${reminderIndex}`;
+      const reminderKey = `${sessionKey}:${intervalMs}:${reminderIndex}`;
       if (lastFocusReminderKey === reminderKey) return;
 
+      lastNonCycleReminderIndex = reminderIndex;
       lastFocusReminderKey = reminderKey;
     }
 
@@ -223,13 +251,24 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   };
 
   const syncFocusReminderState = (payload: FocusReminderStatePayload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const safeEnabled = typeof payload.enabled === 'boolean' ? payload.enabled : undefined;
+    const safeInterval = typeof payload.intervalMinutes === 'number' && Number.isFinite(payload.intervalMinutes)
+      ? payload.intervalMinutes
+      : undefined;
+    const safeStartedAt = typeof payload.startedAtMs === 'number' && Number.isFinite(payload.startedAtMs)
+      ? payload.startedAtMs
+      : null;
+    const safeElapsed = typeof payload.elapsedMs === 'number' && Number.isFinite(payload.elapsedMs)
+      ? Math.max(0, payload.elapsedMs)
+      : 0;
     tickFocusReminder({
-      status: payload.isRunning ? 'running' : 'paused',
-      startedAtMs: payload.startedAtMs,
-      elapsedMs: payload.elapsedMs,
+      status: payload.isRunning === true ? 'running' : 'paused',
+      startedAtMs: safeStartedAt,
+      elapsedMs: safeElapsed,
     }, {
-      enabled: payload.enabled,
-      intervalMinutes: payload.intervalMinutes,
+      enabled: safeEnabled,
+      intervalMinutes: safeInterval,
     });
   };
 
