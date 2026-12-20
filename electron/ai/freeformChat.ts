@@ -24,6 +24,7 @@ import {
 } from './runCancellation';
 import type { ProviderChatRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
+import { formatSafeErrorSnippet, validateAiProviderBaseUrl } from './networkSafety';
 
 const { ipcMain } = electron;
 
@@ -268,6 +269,18 @@ export const freeformChatWithAI = async (
     return buildPreflightError(input, repliedAt, 'missing-base-url', '请先填写 Base URL');
   }
 
+  let validatedBaseUrl = normalizedBaseUrl;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return buildPreflightError(
+      input,
+      repliedAt,
+      'missing-base-url',
+      err instanceof Error ? err.message : 'Base URL 格式无效',
+    );
+  }
+
   if (!normalizedModel) {
     return buildPreflightError(input, repliedAt, 'missing-model', '请先填写模型名称');
   }
@@ -290,7 +303,7 @@ export const freeformChatWithAI = async (
       }
       const chatRequest: ProviderChatRequestWithStream = {
         providerPreset: input.providerPreset,
-        baseUrl: normalizedBaseUrl,
+        baseUrl: validatedBaseUrl,
         model: normalizedModel,
         apiKey,
         timeoutMs,
@@ -334,19 +347,23 @@ export const freeformChatWithAI = async (
       };
     } catch (error) {
       const cancelled = isAIRunCancelledError(error, signal);
+      const safeMsg = cancelled
+        ? AI_RUN_CANCELLED_MESSAGE
+        : formatSafeErrorSnippet(
+          error instanceof Error && error.message ? error.message : '对话生成失败',
+          [apiKey],
+        );
       if (deps.runId) {
         sendAIStreamDelta(deps.runId, {
           kind: 'error',
-          payload: cancelled
-            ? AI_RUN_CANCELLED_MESSAGE
-            : (error instanceof Error && error.message ? error.message : '对话生成失败'),
+          payload: safeMsg,
         });
       }
       return normalizeThrownError(
-        error,
+        error instanceof Error && !cancelled ? new Error(safeMsg) : error,
         {
           ...input,
-          baseUrl: normalizedBaseUrl,
+          baseUrl: validatedBaseUrl,
           model: normalizedModel,
           input: normalizedInput,
         },

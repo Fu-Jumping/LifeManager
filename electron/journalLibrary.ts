@@ -776,11 +776,16 @@ export const setupJournalLibraryHandlers = () => {
     try {
       const root = await ensureJournalRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
-      const targetStat = await fs.stat(safePath);
-      if (!targetStat.isDirectory() && !(targetStat.isFile() && safePath.toLowerCase().endsWith('.md'))) {
+      const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+      const realTarget = await fs.realpath(safePath).catch(() => safePath);
+      if (!isPathWithinRoot(realTarget, realRoot)) {
+        throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+      }
+      const targetStat = await fs.stat(realTarget);
+      if (!targetStat.isDirectory() && !(targetStat.isFile() && realTarget.toLowerCase().endsWith('.md'))) {
         throw createJournalLibraryError('INVALID_PATH', '仅支持打开文件夹或 Markdown 日记文件');
       }
-      const result = await shell.openPath(safePath);
+      const result = await shell.openPath(realTarget);
       if (result) {
         throw createJournalLibraryError('INVALID_PATH', result);
       }

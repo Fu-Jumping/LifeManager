@@ -1,5 +1,6 @@
 import * as electron from 'electron';
-import Store from 'electron-store';
+import { getSharedConfigStore } from '../safeStore';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import type {
   AISecretValueSnapshot,
   AISecretStatus,
@@ -54,10 +55,31 @@ export interface AISecretStore {
   clearSearchApiKey: () => AISecretStatus;
 }
 
-const normalizeApiKey = (value: string): string => {
+const MAX_API_KEY_LENGTH = 8192;
+
+const hasControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const normalizeApiKey = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    throw new Error('AI API Key must be a string');
+  }
   const normalized = value.trim();
   if (!normalized) {
     throw new Error('AI API Key is required');
+  }
+  if (normalized.length > MAX_API_KEY_LENGTH) {
+    throw new Error('AI API Key is too long');
+  }
+  if (hasControlChar(normalized)) {
+    throw new Error('AI API Key contains invalid control characters');
   }
 
   return normalized;
@@ -110,7 +132,13 @@ export const createAiSecretStore = (deps: {
     try {
       return safeStorageImpl.decryptString(decodeEncryptedValue(encoded));
     } catch {
-      persistentStore?.delete(slot.valueKey);
+      try {
+        const currentVersion = normalizeSecretVersion(persistentStore?.get(slot.versionKey)) ?? 1;
+        persistentStore?.delete(slot.valueKey);
+        persistentStore?.set(slot.versionKey, getNextSecretVersion(currentVersion));
+      } catch {
+        // Ignore cleanup failure on corrupted entry.
+      }
       return null;
     }
   };
@@ -128,14 +156,20 @@ export const createAiSecretStore = (deps: {
   };
 
   const getCurrentSecretVersion = (slot: SecretSlot): number => {
+    const persistedVersion = persistentStore
+      ? normalizeSecretVersion(persistentStore.get(slot.versionKey))
+      : null;
+
     if (canPersistSafely(persistentStore, safeStorageImpl)) {
       const persistedValue = readPersistedValue(slot);
-      return readPersistedSecretVersion(slot, Boolean(persistedValue));
+      const safeVersion = readPersistedSecretVersion(slot, Boolean(persistedValue));
+      return Math.max(safeVersion, slot.sessionVersion);
     }
 
-    return slot.sessionValue
-      ? slot.sessionVersion || 1
-      : slot.sessionVersion;
+    return Math.max(
+      persistedVersion ?? 0,
+      slot.sessionValue ? slot.sessionVersion || 1 : slot.sessionVersion,
+    );
   };
 
   const readValue = (slot: SecretSlot): string | null => slot.sessionValue ?? readPersistedValue(slot);
@@ -158,22 +192,33 @@ export const createAiSecretStore = (deps: {
 
     if (canPersistSafely(persistentStore, safeStorageImpl)) {
       const nextSecretVersion = getNextSecretVersion(getCurrentSecretVersion(slot));
-      slot.sessionValue = null;
-      persistentStore?.set(
-        slot.valueKey,
-        encodeEncryptedValue(safeStorageImpl.encryptString(normalized)),
-      );
-      persistentStore?.set(slot.versionKey, nextSecretVersion);
-      return {
-        hasKey: true,
-        storageMode: 'safe-storage',
-        canPersist: true,
-        secretVersion: nextSecretVersion,
-      };
+      try {
+        const encrypted = encodeEncryptedValue(safeStorageImpl.encryptString(normalized));
+        slot.sessionValue = null;
+        slot.sessionVersion = nextSecretVersion;
+        persistentStore?.set(slot.valueKey, encrypted);
+        persistentStore?.set(slot.versionKey, nextSecretVersion);
+        return {
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: nextSecretVersion,
+        };
+      } catch {
+        slot.sessionValue = normalized;
+        slot.sessionVersion = nextSecretVersion;
+        return {
+          hasKey: true,
+          storageMode: 'session-only',
+          canPersist: false,
+          secretVersion: nextSecretVersion,
+        };
+      }
     }
 
+    const nextSessionVersion = getNextSecretVersion(getCurrentSecretVersion(slot));
     slot.sessionValue = normalized;
-    slot.sessionVersion = getNextSecretVersion(slot.sessionVersion);
+    slot.sessionVersion = nextSessionVersion;
     return {
       hasKey: true,
       storageMode: 'session-only',
@@ -246,7 +291,7 @@ export const getAiSecretStore = (): AISecretStore => {
 
 export const setupAiSecretStore = (): void => {
   aiSecretStore = createAiSecretStore({
-    persistentStore: new Store({ projectName: 'lifemanager' }),
+    persistentStore: getSharedConfigStore('lifemanager'),
   });
 
   ipcMain.removeHandler('ai-secret:status');
@@ -258,14 +303,36 @@ export const setupAiSecretStore = (): void => {
   ipcMain.removeHandler('ai-search-secret:save');
   ipcMain.removeHandler('ai-search-secret:clear');
 
-  ipcMain.handle('ai-secret:status', () => aiSecretStore?.getStatus());
-  ipcMain.handle('ai-secret:read', () => aiSecretStore?.readApiKeySnapshot());
-  ipcMain.handle('ai-secret:save', (_event, apiKey: string) =>
-    aiSecretStore?.saveApiKey(apiKey));
-  ipcMain.handle('ai-secret:clear', () => aiSecretStore?.clearApiKey());
-  ipcMain.handle('ai-search-secret:status', () => aiSecretStore?.readSearchApiKeySnapshot().status);
-  ipcMain.handle('ai-search-secret:read', () => aiSecretStore?.readSearchApiKeySnapshot());
-  ipcMain.handle('ai-search-secret:save', (_event, apiKey: string) =>
-    aiSecretStore?.saveSearchApiKey(apiKey));
-  ipcMain.handle('ai-search-secret:clear', () => aiSecretStore?.clearSearchApiKey());
+  ipcMain.handle('ai-secret:status', (event) => {
+    assertMainWindowSender(event, 'ai-secret:status');
+    return aiSecretStore?.getStatus();
+  });
+  ipcMain.handle('ai-secret:read', (event) => {
+    assertMainWindowSender(event, 'ai-secret:read');
+    return aiSecretStore?.readApiKeySnapshot();
+  });
+  ipcMain.handle('ai-secret:save', (event, apiKey: string) => {
+    assertMainWindowSender(event, 'ai-secret:save');
+    return aiSecretStore?.saveApiKey(apiKey);
+  });
+  ipcMain.handle('ai-secret:clear', (event) => {
+    assertMainWindowSender(event, 'ai-secret:clear');
+    return aiSecretStore?.clearApiKey();
+  });
+  ipcMain.handle('ai-search-secret:status', (event) => {
+    assertMainWindowSender(event, 'ai-search-secret:status');
+    return aiSecretStore?.readSearchApiKeySnapshot().status;
+  });
+  ipcMain.handle('ai-search-secret:read', (event) => {
+    assertMainWindowSender(event, 'ai-search-secret:read');
+    return aiSecretStore?.readSearchApiKeySnapshot();
+  });
+  ipcMain.handle('ai-search-secret:save', (event, apiKey: string) => {
+    assertMainWindowSender(event, 'ai-search-secret:save');
+    return aiSecretStore?.saveSearchApiKey(apiKey);
+  });
+  ipcMain.handle('ai-search-secret:clear', (event) => {
+    assertMainWindowSender(event, 'ai-search-secret:clear');
+    return aiSecretStore?.clearSearchApiKey();
+  });
 };

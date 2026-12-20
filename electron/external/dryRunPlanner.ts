@@ -10,6 +10,7 @@ import type {
 import type { DBData } from '../../src/types';
 import type { AgentActiveViewContext } from '../../src/types/aiAgent';
 import { classifyWriteRisk } from '../ai/tools/hitlGate';
+import { hasExplicitTierCFlagDeep } from './riskEngine';
 import { createMemoryTools } from '../ai/tools/memoryTools';
 import { createNotesTools } from '../ai/tools/notesTools';
 import { createReadTools } from '../ai/tools/readTools';
@@ -361,6 +362,13 @@ const collectTextFilesRecursive = async (
   }
 };
 
+const MAX_SANDBOX_COPY_FILE_BYTES = 10 * 1024 * 1024;
+const SKIPPED_BINARY_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico', '.pdf',
+  '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.mp4', '.mov',
+  '.zip', '.tar', '.gz', '.7z', '.rar', '.exe', '.dll',
+]);
+
 const copyDirectorySafely = async (srcDir: string, destDir: string): Promise<void> => {
   let entries;
   try {
@@ -379,6 +387,14 @@ const copyDirectorySafely = async (srcDir: string, destDir: string): Promise<voi
     if (entry.isDirectory()) {
       await copyDirectorySafely(srcPath, destPath);
     } else if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (SKIPPED_BINARY_EXTENSIONS.has(ext)) {
+        continue;
+      }
+      const stat = await fs.stat(srcPath).catch(() => null);
+      if (stat && stat.size > MAX_SANDBOX_COPY_FILE_BYTES) {
+        continue;
+      }
       await fs.copyFile(srcPath, destPath);
     }
   }
@@ -458,7 +474,11 @@ const resolveRiskLevel = (
     args,
     targetCount: inferTargetCount(args),
   });
-  if (tool?.riskTier === 'tier_c' || classified === 'tier_c') {
+  if (
+    tool?.riskTier === 'tier_c'
+    || classified === 'tier_c'
+    || hasExplicitTierCFlagDeep(args)
+  ) {
     return 'R3';
   }
   if (!tool) {

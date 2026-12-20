@@ -39,13 +39,45 @@ const VALID_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
 const isValidClientId = (value: string): value is ExternalClientId =>
   (EXTERNAL_CLIENT_IDS as readonly string[]).includes(value);
 
-const escapeTomlString = (value: string): string =>
-  value
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .replace(/\r/g, '\\r')
-    .replace(/\n/g, '\\n')
-    .replace(/\t/g, '\\t');
+const escapeTomlString = (value: string): string => {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    const code = value.charCodeAt(i);
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '"') out += '\\"';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\t') out += '\\t';
+    else if (code < 0x20 || code === 0x7f) {
+      out += `\\u${code.toString(16).padStart(4, '0')}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+};
+
+const formatTomlKey = (key: string): string =>
+  /^[A-Za-z0-9_-]+$/.test(key) ? key : `"${escapeTomlString(key)}"`;
+
+const ALLOWED_BRIDGE_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+const validateBridgeUrl = (rawUrl: string): URL => {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`bridgeUrl 格式无效: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`bridgeUrl 仅支持 http/https 协议: ${rawUrl}`);
+  }
+  if (!ALLOWED_BRIDGE_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error('bridgeUrl 必须指向本地回环地址（127.0.0.1 / localhost / ::1）');
+  }
+  return parsed;
+};
 
 const formatTomlStringArray = (items: readonly string[]): string =>
   `[${items.map((item) => `"${escapeTomlString(item)}"`).join(', ')}]`;
@@ -65,10 +97,10 @@ const buildStdioArgs = (
 
 const buildHttpEndpointUrl = (bridgeUrl: string, group: McpToolDomainGroup): string => {
   const trimmed = bridgeUrl.trim() || 'http://127.0.0.1:43120/mcp';
+  const parsed = validateBridgeUrl(trimmed);
   if (group === 'all') {
     return trimmed;
   }
-  const parsed = new URL(trimmed);
   parsed.searchParams.set('group', group);
   return parsed.toString();
 };
@@ -129,7 +161,7 @@ const renderCodexToml = (params: {
       lines.push('');
       lines.push('[mcp_servers.lifemanager.env]');
       for (const [k, v] of envEntries) {
-        lines.push(`${k} = "${escapeTomlString(v)}"`);
+        lines.push(`${formatTomlKey(k)} = "${escapeTomlString(v)}"`);
       }
     }
     return `${lines.join('\n')}\n`;

@@ -39,6 +39,7 @@ import {
 } from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
+import { formatSafeErrorSnippet, validateAiProviderBaseUrl } from './networkSafety';
 
 const { ipcMain } = electron;
 
@@ -807,6 +808,18 @@ export const parseAIInput = async (
     return buildPreflightError(input, parsedAt, 'missing-base-url', '请先填写 Base URL');
   }
 
+  let validatedBaseUrl = normalizedBaseUrl;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return buildPreflightError(
+      input,
+      parsedAt,
+      'missing-base-url',
+      err instanceof Error ? err.message : 'Base URL 格式无效',
+    );
+  }
+
   if (!normalizedModel) {
     return buildPreflightError(input, parsedAt, 'missing-model', '请先填写模型名称');
   }
@@ -956,11 +969,14 @@ export const parseAIInput = async (
           ]
         : buildNormalizationWarnings(normalizationReport.issues);
 
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+      }
       return {
         ok: true,
         providerPreset: input.providerPreset,
         providerKind: preset.kind,
-        normalizedBaseUrl,
+        normalizedBaseUrl: validatedBaseUrl,
         normalizedModel,
         surface: providerResult.surface,
         readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
@@ -974,19 +990,23 @@ export const parseAIInput = async (
       };
     } catch (error) {
       const cancelled = isAIRunCancelledError(error, signal);
+      const safeMsg = cancelled
+        ? AI_RUN_CANCELLED_MESSAGE
+        : formatSafeErrorSnippet(
+          error instanceof Error && error.message ? error.message : '解析失败',
+          [apiKey],
+        );
       if (deps.runId) {
         sendAIStreamDelta(deps.runId, {
           kind: 'error',
-          payload: cancelled
-            ? AI_RUN_CANCELLED_MESSAGE
-            : (error instanceof Error && error.message ? error.message : '解析失败'),
+          payload: safeMsg,
         });
       }
       return normalizeThrownError(
-        error,
+        error instanceof Error && !cancelled ? new Error(safeMsg) : error,
         {
           ...input,
-          baseUrl: normalizedBaseUrl,
+          baseUrl: validatedBaseUrl,
           model: normalizedModel,
           input: normalizedInput,
         },

@@ -54,6 +54,15 @@ import {
   ProviderValidationHttpError,
 } from '../providerRegistry';
 import {
+  formatSafeErrorSnippet,
+  isRedirectStatus,
+  readBoundedJson,
+  readBoundedText,
+} from '../networkSafety';
+
+const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_PROVIDER_ERROR_BYTES = 64 * 1024;
+import {
   createSseDeltaFeeder,
   parseChatCompletionsAgentStep,
   parseChatCompletionsStructuredBodyWithMeta,
@@ -71,20 +80,28 @@ import type {
   StructuredBodyWithReasoning,
 } from './structuredOutput';
 
-const parseErrorMessage = async (response: Response): Promise<string> => {
+const parseErrorMessage = async (
+  response: Response,
+  apiKey?: string | null,
+): Promise<string> => {
   try {
-    const data = await response.clone().json() as {
-      error?: { message?: string };
-      message?: string;
-    };
-
-    return data.error?.message?.trim()
-      || data.message?.trim()
-      || response.statusText
-      || 'Unknown provider error';
+    const raw = await readBoundedText(response, MAX_PROVIDER_ERROR_BYTES);
+    try {
+      const data = JSON.parse(raw) as {
+        error?: { message?: string };
+        message?: string;
+      };
+      const candidate = data.error?.message?.trim()
+        || data.message?.trim()
+        || raw.trim()
+        || response.statusText
+        || 'Unknown provider error';
+      return formatSafeErrorSnippet(candidate, [apiKey]);
+    } catch {
+      return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
+    }
   } catch {
-    const text = await response.text();
-    return text.trim() || response.statusText || 'Unknown provider error';
+    return response.statusText || 'Unknown provider error';
   }
 };
 
@@ -237,7 +254,7 @@ export const readStreamingResponseText = async (
   const body = response.body;
   if (!body || typeof body.getReader !== 'function') {
     try {
-      const text = await response.text();
+      const text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
       throwIfRunCancelled(deps.externalSignal);
       deps.timeout.onChunk();
       deps.feeder?.push(text);
@@ -264,6 +281,7 @@ export const readStreamingResponseText = async (
   deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   let fullText = '';
+  let totalBytes = 0;
   let completed = false;
   try {
     for (;;) {
@@ -273,6 +291,13 @@ export const readStreamingResponseText = async (
       if (done) {
         completed = true;
         break;
+      }
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_PROVIDER_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('bad-response');
+        }
       }
       deps.timeout.onChunk();
       const chunkText = decoder.decode(value, { stream: true });
@@ -407,8 +432,9 @@ const postJson = async (
 ): Promise<Response> => {
   throwIfRunCancelled(externalSignal);
   try {
-    return await fetchImpl(url, {
+    const response = await fetchImpl(url, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         ...headers,
@@ -416,7 +442,18 @@ const postJson = async (
       body: JSON.stringify(body),
       signal: signalOverride ?? createAbortSignal(timeoutMs),
     });
+    if (isRedirectStatus(response.status)) {
+      throw new ProviderValidationHttpError(
+        response.status,
+        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+        surface,
+      );
+    }
+    return response;
   } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw error;
+    }
     if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
     }
@@ -436,12 +473,24 @@ const getJson = async (
   surface: AIValidationSurface,
 ): Promise<Response> => {
   try {
-    return await fetchImpl(url, {
+    const response = await fetchImpl(url, {
       method: 'GET',
+      redirect: 'manual',
       headers,
       signal: createAbortSignal(timeoutMs),
     });
+    if (isRedirectStatus(response.status)) {
+      throw new ProviderValidationHttpError(
+        response.status,
+        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+        surface,
+      );
+    }
+    return response;
   } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw error;
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
@@ -639,7 +688,7 @@ const extractChatSurfaceMeta = async (
   throwIfRunCancelled(externalSignal);
   let text: string;
   try {
-    text = await response.text();
+    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
   } catch (error) {
     if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
@@ -677,7 +726,7 @@ const parseStructuredResult = async (
   throwIfRunCancelled(externalSignal);
   let text: string;
   try {
-    text = await response.text();
+    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
   } catch (error) {
     if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
@@ -1119,7 +1168,7 @@ export const readAgentStepNonStreamingBody = async (
   throwIfRunCancelled(externalSignal);
   let text: string;
   try {
-    text = await response.text();
+    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
   } catch (error) {
     if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
@@ -1238,7 +1287,7 @@ export const createOpenAICompatibleProvider = (deps: {
 
       let payload: unknown;
       try {
-        payload = await response.json();
+        payload = await readBoundedJson(response, MAX_PROVIDER_RESPONSE_BYTES);
       } catch {
         throw new Error('bad-response');
       }
@@ -1424,7 +1473,10 @@ export const createOpenAICompatibleProvider = (deps: {
               },
               ...historyMessages.map((message) => ({
                 role: message.role,
-                content: [{ type: 'input_text', text: message.content }],
+                content: [{
+                  type: message.role === 'assistant' ? 'output_text' : 'input_text',
+                  text: message.content,
+                }],
               })),
             ],
             max_output_tokens: request.maxTokens ?? 1200,

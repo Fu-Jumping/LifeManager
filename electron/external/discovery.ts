@@ -41,7 +41,7 @@ function tryChmodOwnerOnly(filePath: string): void {
 }
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const RENAME_RETRY_DELAYS_MS = [20, 40, 80] as const;
+const RENAME_RETRY_DELAYS_MS = [25, 50, 100, 150, 200, 250, 300] as const;
 
 const sleepSyncMs = (delayMs: number): void => {
   try {
@@ -54,7 +54,7 @@ const sleepSyncMs = (delayMs: number): void => {
   }
 };
 
-const renameWithTransientRetrySync = (tmpPath: string, targetPath: string): void => {
+export const renameWithTransientRetrySync = (tmpPath: string, targetPath: string): void => {
   for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       fs.renameSync(tmpPath, targetPath);
@@ -109,6 +109,15 @@ function isValidMode(mode: unknown): mode is ExternalBridgeMode {
   return mode === 'gui' || mode === 'headless';
 }
 
+const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function isValidLoopbackHost(host: unknown): host is string {
+  if (typeof host !== 'string') {
+    return false;
+  }
+  return ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+}
+
 export function readBridgeDiscoveryFile(
   discoveryPath: string,
 ): BridgeDiscoveryRecord | null {
@@ -128,8 +137,8 @@ export function readBridgeDiscoveryFile(
       typeof parsed.port !== 'number' ||
       !Number.isInteger(parsed.port) ||
       parsed.port <= 0 ||
-      typeof parsed.host !== 'string' ||
-      !parsed.host.trim() ||
+      parsed.port > 65535 ||
+      !isValidLoopbackHost(parsed.host) ||
       !isValidMode(parsed.mode) ||
       typeof parsed.token !== 'string' ||
       !parsed.token.trim() ||

@@ -1,3 +1,5 @@
+import { isPrivateOrRestrictedHost } from './networkSafety';
+
 export const AI_WEB_SEARCH_DEFAULT_ENDPOINT = 'https://api.tavily.com/search';
 
 export type AIWebSearchProviderKind = 'native' | 'tavily';
@@ -17,26 +19,8 @@ const DEFAULT_WEB_SEARCH_CONFIG: AIWebSearchConfig = {
 const isWebSearchProviderKind = (value: unknown): value is AIWebSearchProviderKind =>
   value === 'native' || value === 'tavily';
 
-const isLoopbackOrLinkLocalHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase().trim();
-  const unbracketed = lower.startsWith('[') && lower.endsWith(']')
-    ? lower.slice(1, -1)
-    : lower;
-
-  if (
-    unbracketed === 'localhost'
-    || unbracketed.endsWith('.localhost')
-    || unbracketed === '0.0.0.0'
-    || unbracketed === '::1'
-    || unbracketed === '::'
-    || unbracketed.startsWith('127.')
-    || unbracketed.startsWith('169.254.')
-    || unbracketed.startsWith('fe80:')
-  ) {
-    return true;
-  }
-  return false;
-};
+const isLoopbackOrLinkLocalHost = (hostname: string): boolean =>
+  isPrivateOrRestrictedHost(hostname);
 
 /**
  * 校验并规范化自定义联网搜索接口地址：

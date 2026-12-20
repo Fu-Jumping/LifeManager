@@ -20,6 +20,8 @@ import { DB_COLLECTIONS, SCHEMA_VERSION, V2_ENTITY_TABLE_NAMES, readSchemaVersio
 import { isSqliteBusyOrLockedError, isSqliteCorruptError } from './storage/sqliteErrors';
 import { SqliteStore } from './storage/sqliteStore';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
+import { renameWithTransientRetrySync } from './external/discovery';
+import { assertMainWindowSender } from './ipcSenderGuard';
 import {
   createChatCollectionsStore,
   createSerialWriteQueue,
@@ -784,7 +786,7 @@ const selectBackend = async (
         const ts = new Date().toISOString().replace(/[:.]/g, '-');
         const archivedJsonPath = `${jsonPath}.corrupt-${ts}`;
         try {
-          fs.renameSync(jsonPath, archivedJsonPath);
+          renameWithTransientRetrySync(jsonPath, archivedJsonPath);
           console.error(
             `[DB Backend] Corrupt legacy db.json archived to ${archivedJsonPath}; initializing fresh store.`,
             jsonError,
@@ -902,6 +904,7 @@ export const setupDB = async () => {
   });
 
   ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
+    assertMainWindowSender(event, 'db:replace-all');
     assertNoExternalWriteLease('db:replace-all');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
@@ -927,7 +930,8 @@ export const setupDB = async () => {
     });
   });
 
-  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
+  ipcMain.handle('db:clear-all', async (event, opts?: { keepSettings?: boolean }) => {
+    assertMainWindowSender(event, 'db:clear-all');
     assertNoExternalWriteLease('db:clear-all');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {

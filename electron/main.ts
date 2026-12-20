@@ -89,6 +89,12 @@ import {
   type ExternalAgentLeaseManager,
 } from './external/leaseManager';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
+import {
+  assertMainWindowSender,
+  registerMainWindowSender,
+  unregisterMainWindowSender,
+} from './ipcSenderGuard';
+import { getSharedConfigStore } from './safeStore';
 import { createMcpHttpHandler, type McpHttpHandler } from './external/mcpServer';
 import { createExternalSnapshotService } from './external/snapshotService';
 import { FOCUS_FLOATING_WINDOW_DISPLAY_KEY } from './focusFloatingWindow';
@@ -102,8 +108,8 @@ import {
   nextZoomFactor,
   normalizeZoomFactor,
 } from './zoom';
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
-import Store from 'electron-store';
 import { Readable } from 'stream';
 import {
   addAuthorizedMediaRoots,
@@ -187,7 +193,7 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
   }
 };
 
-const store = new Store({ projectName: 'lifemanager' });
+const store = getSharedConfigStore('lifemanager');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 if (UPDATES_ENABLED) {
@@ -203,8 +209,10 @@ let focusIpcRegistered = false;
 let backupIpcRegistered = false;
 let externalAgentIpcRegistered = false;
 let guiShellInitialized = false;
+let appReadyCompleted = false;
 let isAppQuitting = false;
 let pendingPromoteToGuiFromSecondInstance = false;
+let pendingRevealGuiFromSecondInstance = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
@@ -295,6 +303,30 @@ const restoreMainWindow = (): RestoreMainWindowResult => {
   }
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
+  }
+  if (typeof screen?.getAllDisplays === 'function' && typeof mainWindow.getBounds === 'function') {
+    const displays = screen.getAllDisplays();
+    const bounds = mainWindow.getBounds();
+    const isVisibleOnAnyDisplay = displays.some((display) => {
+      const area = display?.workArea;
+      if (!area) return false;
+      return (
+        bounds.x < area.x + area.width
+        && bounds.x + bounds.width > area.x
+        && bounds.y < area.y + area.height
+        && bounds.y + bounds.height > area.y
+      );
+    });
+    if (!isVisibleOnAnyDisplay && typeof screen.getPrimaryDisplay === 'function') {
+      const primary = screen.getPrimaryDisplay()?.workArea;
+      if (primary) {
+        const nextWidth = Math.min(bounds.width, primary.width);
+        const nextHeight = Math.min(bounds.height, primary.height);
+        const nextX = primary.x + Math.max(0, Math.round((primary.width - nextWidth) / 2));
+        const nextY = primary.y + Math.max(0, Math.round((primary.height - nextHeight) / 2));
+        mainWindow.setBounds?.({ x: nextX, y: nextY, width: nextWidth, height: nextHeight });
+      }
+    }
   }
   if (wasRecreated || !mainWindow.isVisible()) {
     mainWindow.show();
@@ -851,6 +883,7 @@ function createWindow () {
   }
 
   win.on('closed', () => {
+    unregisterMainWindowSender(win.webContents);
     clearTimeout(fallbackShowTimer);
     for (const [eventName, listener] of autoUpdaterHandlers) {
       autoUpdater.removeListener(eventName, listener);
@@ -865,14 +898,24 @@ function createWindow () {
     void trayManager?.handleWindowClose(event, win);
   });
 
+  registerMainWindowSender(win.webContents);
   mainWindow = win;
   return win;
 }
 
 const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
   const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
+  if (!appReadyCompleted) {
+    if (!hasHeadlessBridgeFlag(safeCommandLine)) {
+      pendingPromoteToGuiFromSecondInstance = true;
+      pendingRevealGuiFromSecondInstance = true;
+    }
+    return;
+  }
   if (headlessLifecycle) {
-    void headlessLifecycle.handleSecondInstance(safeCommandLine, workingDirectory);
+    void headlessLifecycle.handleSecondInstance(safeCommandLine, workingDirectory).catch((error) => {
+      console.error('[ExternalBridge] Failed to handle second-instance:', error);
+    });
     return;
   }
   if (!hasHeadlessBridgeFlag(safeCommandLine)) {
@@ -1025,7 +1068,10 @@ function registerExternalAgentIpc () {
     handler: Parameters<typeof ipcMain.handle>[1],
   ) => {
     ipcMain.removeHandler?.(channel);
-    ipcMain.handle(channel, handler);
+    ipcMain.handle(channel, (event, ...args) => {
+      assertMainWindowSender(event, channel);
+      return handler(event, ...args);
+    });
   };
 
   registerExternalHandle('external-agent:get-status', async () => {
@@ -1081,6 +1127,9 @@ function registerExternalAgentIpc () {
   registerExternalHandle(
     'external-agent:generate-client-config',
     (_event, options: GenerateClientConfigOptions) => {
+      if (!options || typeof options !== 'object' || Array.isArray(options)) {
+        throw new Error('生成客户端配置参数无效');
+      }
       const port = externalBridgeServer?.getPort() ?? null;
       const policy = bridgeAuthManager?.getClientPolicy(options.clientId);
       const resolveDefaultCliEntryPath = (): string => {
@@ -1255,6 +1304,7 @@ const setupExternalAgentRuntime = () => {
   const directFocusCommands = createMainProcessFocusSessionCommands();
   focusDeferralTray = createFocusDeferralTray({
     persistFocusSession: directFocusCommands.addFocusSession,
+    persistPath: path.join(userDataDir, 'focus-deferral-tray.json'),
     onChange: () => {
       if (leaseManager) {
         const state = leaseManager.getLeaseState();
@@ -1351,6 +1401,7 @@ const setupExternalAgentRuntime = () => {
     executor: leaseManager,
     listToolDefinitions: () => agentService?.getToolBus().listDefinitions() ?? [],
     getTool: (name) => agentService?.getToolBus().getTool(name),
+    resolveClientPolicy: (clientId) => bridgeAuthManager?.getClientPolicy(clientId),
   });
 
   headlessLifecycle = createHeadlessBridgeLifecycle({
@@ -1366,7 +1417,9 @@ const setupExternalAgentRuntime = () => {
     onPromoteToGui: () => {
       externalBridgeServer?.setMode('gui');
       ensureGuiShellInitialized();
-      agentService = buildAIAgentService();
+      if (!agentService) {
+        agentService = buildAIAgentService();
+      }
       restoreMainWindow();
       emitExternalAgentHubUpdated();
     },
@@ -1413,7 +1466,10 @@ const setupExternalAgentRuntime = () => {
 
   if (pendingPromoteToGuiFromSecondInstance && headlessLifecycle.isHeadless()) {
     pendingPromoteToGuiFromSecondInstance = false;
-    void headlessLifecycle.promoteHeadlessToGui();
+    pendingRevealGuiFromSecondInstance = false;
+    void headlessLifecycle.promoteHeadlessToGui().catch((error) => {
+      console.error('[ExternalBridge] Failed to promote headless instance to GUI:', error);
+    });
   }
 
   void bridgeServer.start().then((started) => {
@@ -1606,8 +1662,17 @@ if (acquiredSingleInstanceLock) {
     return addExtraRoots(collectAuthorizedMediaRoots({ filePaths: paths, baseDir: null }));
   });
 
-  ipcMain.handle('dialog:save-image', async (event, { data, fileName, defaultPath: explicitDefaultPath }) => {
+  ipcMain.handle('dialog:save-image', async (event, payload: { data?: unknown; fileName?: unknown; defaultPath?: unknown } | undefined) => {
     try {
+      assertMainWindowSender(event, 'dialog:save-image');
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('保存图片参数无效');
+      }
+      const { data, fileName: rawFileName, defaultPath: explicitDefaultPath } = payload;
+      const fileName = typeof rawFileName === 'string' && rawFileName.trim() ? rawFileName.trim() : '';
+      if (!fileName) {
+        throw new Error('保存图片文件名无效');
+      }
       if (typeof data !== 'string' || data.length > MAX_SAVE_IMAGE_BASE64_LENGTH) {
         throw new Error('导出图片数据过大，无法保存');
       }
@@ -1704,6 +1769,9 @@ if (acquiredSingleInstanceLock) {
   });
 
   ipcMain.on('lifemanager:focus-reminder-sync', (_event, payload: FocusReminderStatePayload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return;
+    }
     notificationManager?.syncFocusReminderState(payload);
   });
 
@@ -1780,16 +1848,24 @@ if (acquiredSingleInstanceLock) {
       }
     };
 
+    const inspectedBackupPaths = new Set<string>();
+    const normalizeBackupPathKey = (filePath: string): string => {
+      const resolved = path.resolve(filePath);
+      return process.platform === 'win32' || process.platform === 'darwin'
+        ? resolved.toLowerCase()
+        : resolved;
+    };
+
     const resolveAvailableBackupFilePath = (dir: string, baseName: string, extension: 'zip' | 'json'): string => {
-      let index = 1;
-      while (true) {
+      const MAX_COLLISION_ATTEMPTS = 1000;
+      for (let index = 1; index <= MAX_COLLISION_ATTEMPTS; index += 1) {
         const suffix = index === 1 ? '' : `-${index}`;
         const candidate = path.join(dir, `${baseName}${suffix}.${extension}`);
         if (!fs.existsSync(candidate)) {
           return candidate;
         }
-        index += 1;
       }
+      return path.join(dir, `${baseName}-${randomUUID().slice(0, 8)}.${extension}`);
     };
 
     const resolveTargetBackupPath = async (
@@ -1847,8 +1923,9 @@ if (acquiredSingleInstanceLock) {
       async (
         event,
         options?: { defaultDir?: string; rendererPrefs?: BackupRendererPrefs },
-      ) =>
-        runExclusiveBackupOp(async () => {
+      ) => {
+        assertMainWindowSender(event, 'backup:export-package');
+        return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:export-package');
           const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'zip');
           if (!targetPath) {
@@ -1859,13 +1936,15 @@ if (acquiredSingleInstanceLock) {
             targetPath,
             rendererPrefs: options?.rendererPrefs,
           });
-        }),
+        });
+      },
     );
 
     ipcMain.handle(
       'backup:export-json',
-      async (event, options?: { defaultDir?: string }) =>
-        runExclusiveBackupOp(async () => {
+      async (event, options?: { defaultDir?: string }) => {
+        assertMainWindowSender(event, 'backup:export-json');
+        return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:export-json');
           const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'json');
           if (!targetPath) {
@@ -1873,11 +1952,13 @@ if (acquiredSingleInstanceLock) {
           }
           leaseManager?.assertCanHumanEdit('backup:export-json');
           return backupService.exportJsonSnapshot({ targetPath });
-        }),
+        });
+      },
     );
 
-    ipcMain.handle('backup:pick-and-inspect', async (event) =>
-      runExclusiveBackupOp(async () => {
+    ipcMain.handle('backup:pick-and-inspect', async (event) => {
+      assertMainWindowSender(event, 'backup:pick-and-inspect');
+      return runExclusiveBackupOp(async () => {
         const { canceled, filePaths } = await runExclusiveDialog(
           event.sender,
           (parent) =>
@@ -1901,21 +1982,31 @@ if (acquiredSingleInstanceLock) {
         if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
           return null;
         }
-        return backupService.inspectBackupFile(filePaths[0]);
-      }),
-    );
+        const inspected = await backupService.inspectBackupFile(filePaths[0]);
+        if (inspected) {
+          inspectedBackupPaths.add(normalizeBackupPathKey(filePaths[0]));
+        }
+        return inspected;
+      });
+    });
 
     ipcMain.handle(
       'backup:restore-package',
-      async (_event, payload: { filePath: string }) =>
-        runExclusiveBackupOp(async () => {
+      async (event, payload: { filePath: string }) => {
+        assertMainWindowSender(event, 'backup:restore-package');
+        return runExclusiveBackupOp(async () => {
           const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
           if (!filePath) {
             throw new Error('请选择有效的备份文件路径');
           }
           leaseManager?.assertCanHumanEdit('backup:restore-package');
+          const key = normalizeBackupPathKey(filePath);
+          if (!inspectedBackupPaths.has(key)) {
+            throw new Error('请先通过文件选择器检查并确认该备份包后再执行恢复');
+          }
           return backupService.restoreBackupFile(filePath);
-        }),
+        });
+      },
     );
   }
 
@@ -2145,7 +2236,9 @@ if (acquiredSingleInstanceLock) {
 
   app.on('activate', () => {
     if (headlessLifecycle?.isHeadless()) {
-      void headlessLifecycle.promoteHeadlessToGui();
+      void headlessLifecycle.promoteHeadlessToGui().catch((error) => {
+        console.error('[ExternalBridge] Failed to promote headless instance on activate:', error);
+      });
       return;
     }
     if (!mainWindow || mainWindow.isDestroyed()) {
@@ -2154,6 +2247,13 @@ if (acquiredSingleInstanceLock) {
       revealMainWindow();
     }
   });
+
+  appReadyCompleted = true;
+  if (pendingRevealGuiFromSecondInstance && !headlessLifecycle?.isHeadless() && !isHeadlessBridgeMode) {
+    pendingRevealGuiFromSecondInstance = false;
+    pendingPromoteToGuiFromSecondInstance = false;
+    revealMainWindow();
+  }
 
   // Check for updates on startup
   if (app.isPackaged && UPDATES_ENABLED) {
@@ -2237,7 +2337,11 @@ app.on('before-quit', (event) => {
     externalShutdownDrainInFlight = true;
     const drainPromise = (async () => {
       if (leaseManager?.isWriteLeaseActive()) {
-        await leaseManager.forceAbortAndRestore('应用退出，自动收回未提交外部写入并还原快照');
+        try {
+          await leaseManager.forceAbortAndRestore('应用退出，自动收回未提交外部写入并还原快照');
+        } catch (abortError) {
+          console.error('[ExternalBridge] Failed to abort write lease on quit:', abortError);
+        }
       }
       if ((focusDeferralTray?.getPendingCount() ?? 0) > 0) {
         await focusDeferralTray?.flushPendingFocusCompletions();

@@ -19,6 +19,10 @@ import {
 } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
+import {
+  registerAuxiliaryWindowSender,
+  unregisterAuxiliaryWindowSender,
+} from './ipcSenderGuard';
 
 const STANDARD_FLOATING_SIZE = getFocusFloatingLayoutSize('standard');
 export const FOCUS_FLOATING_WINDOW_WIDTH = STANDARD_FLOATING_SIZE.width;
@@ -668,6 +672,7 @@ export const createFocusFloatingWindowManager = ({
         },
       });
       floatingWindow = win;
+      registerAuxiliaryWindowSender(win.webContents);
       attachWindowNavigationGuards(win, { allowExternalOpen: false });
 
       win.setAlwaysOnTop(true, 'floating');
@@ -676,6 +681,7 @@ export const createFocusFloatingWindowManager = ({
       win.on('resize', scheduleNativeResizeCommit);
       win.on('resized', commitNativeResizeState);
       win.on('closed', () => {
+        unregisterAuxiliaryWindowSender(win.webContents);
         clearNativeResizeCommitTimer();
         if (floatingWindow === win) {
           floatingWindow = null;

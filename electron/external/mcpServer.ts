@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   EXTERNAL_CLIENT_IDS,
+  type BridgeClientPolicy,
   type BridgeScope,
   type ExternalClientId,
   type ExternalRiskLevel,
   type McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
 import { classifyWriteRisk } from '../ai/tools/hitlGate';
+import { hasExplicitTierCFlagDeep } from './riskEngine';
 import type { AgentRegisteredTool, AgentToolBus, AgentToolDefinition } from '../ai/tools/toolContract';
 import {
   isAllowedByBridgeScope,
@@ -49,6 +51,8 @@ interface McpSessionRecord {
   sessionId: string;
   group: McpToolDomainGroup;
   clientId: ExternalClientId | string;
+  /** 创建会话时的已鉴权主体标识，防止跨客户端劫持会话。 */
+  principalClientId: string;
   scope: BridgeScope;
   initialized: boolean;
   createdAt: string;
@@ -57,6 +61,7 @@ interface McpSessionRecord {
 }
 
 const MAX_MCP_SESSIONS = 128;
+const MAX_JSONRPC_BATCH = 50;
 const MCP_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
 
 export interface McpServerDeps {
@@ -70,6 +75,8 @@ export interface McpServerDeps {
   now?: () => string;
   createSessionId?: () => string;
   heartbeatIntervalMs?: number;
+  /** 可选客户端策略查询器：当 master 令牌在 initialize 声明已知客户端时复核启停与作用域。 */
+  resolveClientPolicy?: (clientId: ExternalClientId) => BridgeClientPolicy | undefined;
 }
 
 export interface McpRequestOverrides {
@@ -471,7 +478,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
   const classifyToolRisk = (toolName: string, args: Record<string, unknown>): ExternalRiskLevel => {
     const tool = getToolByName(toolName);
     const classified = classifyWriteRisk({ toolName, args });
-    if (tool?.riskTier === 'tier_c' || classified === 'tier_c') {
+    if (tool?.riskTier === 'tier_c' || classified === 'tier_c' || hasExplicitTierCFlagDeep(args)) {
       return 'R3';
     }
     if (tool && (tool.readOnly || tool.riskTier === 'read')) {
@@ -559,17 +566,35 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const sessionId = createSessionId();
         const clientInfo = isPlainRecord(params.clientInfo) ? params.clientInfo : {};
         const resolvedClientId = normalizeClientId(clientInfo.name, context.clientId);
-        pruneIdleSessions();
+        let sessionScope = context.scope;
+        if (
+          context.clientId === 'master'
+          && typeof deps.resolveClientPolicy === 'function'
+          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(resolvedClientId)
+        ) {
+          const policy = deps.resolveClientPolicy(resolvedClientId as ExternalClientId);
+          if (policy && !policy.enabled) {
+            return {
+              response: jsonRpcError(rpcId, -32003, `客户端 ${resolvedClientId} 已被禁用`),
+            };
+          }
+          if (policy) {
+            const rank: Record<BridgeScope, number> = { read: 0, write_r1: 1, write_r2_trusted_snapshot: 2 };
+            sessionScope = rank[policy.scope] < rank[sessionScope] ? policy.scope : sessionScope;
+          }
+        }
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
-          clientId: resolvedClientId,
-          scope: context.scope,
+          clientId: context.clientId === 'master' ? resolvedClientId : context.clientId,
+          principalClientId: context.clientId,
+          scope: sessionScope,
           initialized: false,
           createdAt: now(),
           lastActiveAtMs: Date.now(),
           sseStreams: new Set(),
         };
+        pruneIdleSessions();
         sessions.set(sessionId, session);
         return {
           newSessionId: sessionId,
@@ -1090,10 +1115,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     );
 
     if (req.method === 'DELETE') {
-      if (!sessionIdHeader || !closeSession(sessionIdHeader)) {
+      const targetSession = sessionIdHeader ? sessions.get(sessionIdHeader) : undefined;
+      if (!sessionIdHeader || !targetSession) {
         sendJsonResponse(res, 404, { ok: false, error: 'MCP 会话不存在或已结束' });
         return;
       }
+      if (targetSession.principalClientId !== clientId) {
+        sendJsonResponse(res, 403, { ok: false, error: '无权结束其他客户端的 MCP 会话' });
+        return;
+      }
+      closeSession(sessionIdHeader);
       sendJsonResponse(res, 200, { ok: true, terminated: true, sessionId: sessionIdHeader });
       return;
     }
@@ -1104,6 +1135,10 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         session = sessions.get(sessionIdHeader) ?? null;
         if (!session) {
           sendJsonResponse(res, 404, { ok: false, error: 'MCP 会话不存在或已结束' });
+          return;
+        }
+        if (session.principalClientId !== clientId) {
+          sendJsonResponse(res, 403, { ok: false, error: '无权访问其他客户端的 MCP 会话' });
           return;
         }
       }
@@ -1189,11 +1224,19 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         sendJsonResponse(res, 404, jsonRpcError(null, -32001, 'MCP 会话不存在或已失效'));
         return;
       }
+      if (existingSession.principalClientId !== clientId) {
+        sendJsonResponse(res, 403, jsonRpcError(null, -32003, '无权复用其他客户端的 MCP 会话'));
+        return;
+      }
     }
 
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     if (messages.length === 0) {
       sendJsonResponse(res, 400, jsonRpcError(null, -32600, '空 JSON-RPC 批处理请求'));
+      return;
+    }
+    if (messages.length > MAX_JSONRPC_BATCH) {
+      sendJsonResponse(res, 400, jsonRpcError(null, -32600, `JSON-RPC 批处理请求数量超过上限（最多 ${MAX_JSONRPC_BATCH} 条）`));
       return;
     }
 

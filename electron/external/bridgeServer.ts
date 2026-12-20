@@ -32,6 +32,7 @@ import {
   writeBridgeDiscoveryFile,
 } from './discovery';
 import { isR3ForbiddenToolName, resolveInternalToolName } from './toolNaming';
+import { hasExplicitTierCFlagDeep } from './riskEngine';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -80,28 +81,6 @@ const R2_EXACT_TOOL_NAMES = new Set([
   'memory.consolidate',
   'memory.update',
 ]);
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const hasExplicitTierCFlagDeep = (value: unknown, depth = 0): boolean => {
-  if (depth > 4 || !isPlainRecord(value)) {
-    return false;
-  }
-  if (
-    value.hardDelete === true
-    || value.clearAll === true
-    || value.modifySecrets === true
-  ) {
-    return true;
-  }
-  for (const nested of Object.values(value)) {
-    if (isPlainRecord(nested) && hasExplicitTierCFlagDeep(nested, depth + 1)) {
-      return true;
-    }
-  }
-  return false;
-};
 
 export function defaultClassifyToolRisk(
   toolName: string,

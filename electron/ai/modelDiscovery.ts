@@ -10,6 +10,7 @@ import type {
 } from '../../src/shared/ai/providerTypes';
 import { createProviderRegistry, type AIProviderRegistry, ProviderValidationHttpError } from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
+import { formatSafeErrorSnippet, validateAiProviderBaseUrl } from './networkSafety';
 
 const { ipcMain } = electron;
 
@@ -235,6 +236,19 @@ export const discoverAIModels = async (
     );
   }
 
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return buildPreflightError(
+      input,
+      'missing-base-url',
+      err instanceof Error ? err.message : 'Base URL 格式无效',
+      discoveredAt,
+      secretVersion,
+    );
+  }
+
   const registry = deps.registry ?? createProviderRegistry({
     fetchImpl: deps.fetchImpl,
   });
@@ -244,7 +258,7 @@ export const discoverAIModels = async (
   try {
     const discovered = await adapter.listModels({
       providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
+      baseUrl: validatedBaseUrl,
       apiKey,
       timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS,
     });
@@ -268,8 +282,27 @@ export const discoverAIModels = async (
       error: null,
     };
   } catch (error) {
+    const sanitizedError = error instanceof Error
+      ? new Error(formatSafeErrorSnippet(error.message, [apiKey]))
+      : error;
+    if (error instanceof ProviderValidationHttpError) {
+      return normalizeThrownError(
+        new ProviderValidationHttpError(
+          error.statusCode,
+          formatSafeErrorSnippet(error.message, [apiKey]),
+          error.surface,
+        ),
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+        },
+        discoveredAt,
+        Date.now() - startedAt,
+        secretVersion,
+      );
+    }
     return normalizeThrownError(
-      error,
+      sanitizedError,
       {
         ...input,
         baseUrl: normalizedBaseUrl,
@@ -287,6 +320,9 @@ export const setupAIModelDiscovery = (): void => {
   ipcMain.handle(
     'ai:list-models',
     async (_event, input: AIModelDiscoveryInput) => {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('模型探测参数无效');
+      }
       const secretStore = getAiSecretStore();
       const apiKey = secretStore.readApiKey();
       return discoverAIModels(input, {

@@ -37,8 +37,30 @@ export class ExternalRiskError extends Error {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const hasExplicitTierCFlagDeep = (value: unknown, depth = 0): boolean => {
-  if (depth > 4 || !isPlainRecord(value)) {
+export const hasExplicitTierCFlagDeep = (
+  value: unknown,
+  depth = 0,
+  visited = new WeakSet<object>(),
+  maxDepth = 12,
+): boolean => {
+  if (depth > maxDepth || !value || typeof value !== 'object') {
+    return false;
+  }
+  if (visited.has(value)) {
+    return false;
+  }
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (hasExplicitTierCFlagDeep(item, depth + 1, visited, maxDepth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (!isPlainRecord(value)) {
     return false;
   }
   if (
@@ -49,7 +71,7 @@ const hasExplicitTierCFlagDeep = (value: unknown, depth = 0): boolean => {
     return true;
   }
   for (const nested of Object.values(value)) {
-    if (isPlainRecord(nested) && hasExplicitTierCFlagDeep(nested, depth + 1)) {
+    if (nested && typeof nested === 'object' && hasExplicitTierCFlagDeep(nested, depth + 1, visited, maxDepth)) {
       return true;
     }
   }

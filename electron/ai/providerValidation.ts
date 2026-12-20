@@ -21,6 +21,15 @@ import {
   type AIProviderAdapter,
   type AIProviderRegistry,
 } from './providerRegistry';
+import {
+  formatSafeErrorSnippet,
+  isRedirectStatus,
+  readBoundedJson,
+  readBoundedText,
+  validateAiProviderBaseUrl,
+} from './networkSafety';
+
+const MAX_VALIDATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const { ipcMain } = electron;
 
@@ -97,20 +106,28 @@ const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
   return undefined;
 };
 
-const parseErrorMessage = async (response: Response): Promise<string> => {
+const parseErrorMessage = async (
+  response: Response,
+  apiKey?: string | null,
+): Promise<string> => {
   try {
-    const data = await response.clone().json() as {
-      error?: { message?: string };
-      message?: string;
-    };
-
-    return data.error?.message?.trim()
-      || data.message?.trim()
-      || response.statusText
-      || 'Unknown provider error';
+    const raw = await readBoundedText(response, 64 * 1024);
+    try {
+      const data = JSON.parse(raw) as {
+        error?: { message?: string };
+        message?: string;
+      };
+      const candidate = data.error?.message?.trim()
+        || data.message?.trim()
+        || raw.trim()
+        || response.statusText
+        || 'Unknown provider error';
+      return formatSafeErrorSnippet(candidate, [apiKey]);
+    } catch {
+      return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
+    }
   } catch {
-    const text = await response.text();
-    return text.trim() || response.statusText || 'Unknown provider error';
+    return response.statusText || 'Unknown provider error';
   }
 };
 
@@ -122,8 +139,9 @@ const postJson = async (
   timeoutMs: number,
 ): Promise<Response> => {
   try {
-    return await fetchImpl(url, {
+    const response = await fetchImpl(url, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         ...headers,
@@ -131,7 +149,18 @@ const postJson = async (
       body: JSON.stringify(body),
       signal: createAbortSignal(timeoutMs),
     });
+    if (isRedirectStatus(response.status)) {
+      throw new ProviderValidationHttpError(
+        response.status,
+        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+        'responses',
+      );
+    }
+    return response;
   } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw error;
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
@@ -337,7 +366,7 @@ const probeToolCallingCapability = async (
       );
     }
 
-    const data = await response.json() as {
+    const data = await readBoundedJson(response, MAX_VALIDATION_RESPONSE_BYTES) as {
       output?: unknown[];
     };
     const output = Array.isArray(data.output) ? data.output : [];
@@ -730,6 +759,19 @@ export const validateAIConnection = async (
     );
   }
 
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return buildPreflightError(
+      input,
+      'missing-base-url',
+      err instanceof Error ? err.message : 'Base URL 格式无效',
+      testedAt,
+      secretVersion,
+    );
+  }
+
   if (!normalizedModel) {
     return buildPreflightError(
       input,
@@ -750,7 +792,7 @@ export const validateAIConnection = async (
   try {
     const providerResult = await adapter.validateConnection({
       providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
+      baseUrl: validatedBaseUrl,
       model: normalizedModel,
       apiKey,
       timeoutMs: VALIDATION_TIMEOUT_MS,
@@ -910,6 +952,9 @@ export const setupAIProviderValidation = (): void => {
   ipcMain.handle(
     'ai:validate-connection',
     async (_event, input: AIConnectionValidationInput) => {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('连接校验参数无效');
+      }
       const secretStore = getAiSecretStore();
       const apiKey = secretStore.readApiKey();
       return validateAIConnection(input, {

@@ -11,7 +11,15 @@
 // （enabled/provider/endpoint 非 secret，key 走 secretStore），已在交付说明中记录。
 
 import * as electron from 'electron';
-import Store from 'electron-store';
+import { getSharedConfigStore } from '../safeStore';
+import {
+  formatSafeErrorSnippet,
+  isRedirectStatus,
+  readBoundedJson,
+  readBoundedText,
+} from './networkSafety';
+
+const MAX_WEB_SEARCH_BYTES = 2 * 1024 * 1024;
 import type {
   AIAssistantCitation,
   AIAssistantParseErrorCode,
@@ -173,6 +181,7 @@ export const createAIWebSearchService = (
     try {
       const response = await fetchImpl(endpoint, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
         },
@@ -188,8 +197,18 @@ export const createAIWebSearchService = (
         return buildCancelledSearchResult();
       }
 
+      if (isRedirectStatus(response.status)) {
+        return {
+          ok: false,
+          status: 'error',
+          message: '联网搜索接口发生了重定向，为防止密钥泄露已拒绝请求，请填写最终地址。',
+          answer: '',
+          citations: [],
+        };
+      }
+
       if (!response.ok) {
-        const errorText = await response.text().catch(() => '');
+        const errorText = await readBoundedText(response, 64 * 1024).catch(() => '');
         if (response.status === 401 || response.status === 403) {
           return {
             ok: false,
@@ -203,7 +222,7 @@ export const createAIWebSearchService = (
           ok: false,
           status: 'error',
           message: toUserFriendlyErrorMessage(
-            `HTTP ${response.status} ${errorText.slice(0, 120)}`,
+            `HTTP ${response.status} ${formatSafeErrorSnippet(errorText, [apiKey], 120)}`,
             '联网搜索服务暂时不可用，请稍后重试。',
           ),
           answer: '',
@@ -211,7 +230,7 @@ export const createAIWebSearchService = (
         };
       }
 
-      payload = await response.json();
+      payload = await readBoundedJson(response, MAX_WEB_SEARCH_BYTES);
       if (signal?.aborted) {
         return buildCancelledSearchResult();
       }
@@ -222,7 +241,13 @@ export const createAIWebSearchService = (
       return {
         ok: false,
         status: 'error',
-        message: toUserFriendlyErrorMessage(error, '联网搜索请求失败，请检查网络连接后重试。'),
+        message: toUserFriendlyErrorMessage(
+          formatSafeErrorSnippet(
+            error instanceof Error ? error.message : String(error ?? ''),
+            [apiKey],
+          ),
+          '联网搜索请求失败，请检查网络连接后重试。',
+        ),
         answer: '',
         citations: [],
       };
@@ -347,7 +372,7 @@ export const getAIWebSearchService = (): AIWebSearchService | null => webSearchS
 
 export const setupAIWebSearch = (): void => {
   webSearchService = createAIWebSearchService({
-    configStore: new Store({ projectName: 'lifemanager' }),
+    configStore: getSharedConfigStore('lifemanager'),
     secretStore: getAiSecretStore(),
   });
 

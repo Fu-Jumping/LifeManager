@@ -24,6 +24,7 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { renameWithTransientRetrySync } from '../external/discovery';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
@@ -107,12 +108,12 @@ export const archiveCorruptSqliteFile = (sqlitePath: string): string => {
   const archivePath = nextAvailablePath(
     `${sqlitePath}.${CORRUPT_MARKER}${formatTimestamp(new Date())}`,
   );
-  fs.renameSync(sqlitePath, archivePath);
+  renameWithTransientRetrySync(sqlitePath, archivePath);
   for (const suffix of ['-wal', '-shm', '-journal']) {
     const sidecarPath = `${sqlitePath}${suffix}`;
     try {
       if (fs.existsSync(sidecarPath)) {
-        fs.renameSync(sidecarPath, `${archivePath}${suffix}`);
+        renameWithTransientRetrySync(sidecarPath, `${archivePath}${suffix}`);
       }
     } catch {
       try {

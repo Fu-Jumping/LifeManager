@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type {
   BridgeDiscoveryRecord,
   BridgeScope,
@@ -18,8 +19,48 @@ const DEFAULT_POLL_INTERVAL_MS = 150;
 const DEFAULT_LAUNCH_COOLDOWN_MS = 15_000;
 const DEFAULT_LAUNCH_LOCK_STALE_MS = 30_000;
 const HEALTH_PROBE_TIMEOUT_MS = 1_500;
+const MCP_REQUEST_TIMEOUT_MS = 60_000;
+const MCP_DELETE_TIMEOUT_MS = 3_000;
+const MAX_STDIN_BUFFER_BYTES = 16 * 1024 * 1024;
+const MAX_MCP_RESPONSE_BYTES = 16 * 1024 * 1024;
+const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const LAUNCH_LOCK_FILE = 'bridge-launch.lock';
 const LAUNCH_COOLDOWN_FILE = 'bridge-launch-cooldown.json';
+
+const isValidLoopbackHost = (host: unknown): host is string =>
+  typeof host === 'string' && ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+
+const readResponseTextBounded = async (
+  response: Response,
+  maxBytes = MAX_MCP_RESPONSE_BYTES,
+): Promise<string> => {
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`本地桥接响应过大（超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限）`);
+    }
+    return text;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`本地桥接响应过大（超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限）`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+};
 
 export type SpawnFn = typeof spawn;
 
@@ -88,9 +129,12 @@ export const readBridgeDiscoveryFile = async (
     const parsed = JSON.parse(raw) as Partial<BridgeDiscoveryRecord>;
     if (
       typeof parsed?.port === 'number'
+      && Number.isInteger(parsed.port)
       && parsed.port > 0
+      && parsed.port <= 65535
       && typeof parsed.token === 'string'
       && parsed.token.length > 0
+      && (parsed.host === undefined || parsed.host === '' || isValidLoopbackHost(parsed.host))
     ) {
       return {
         pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
@@ -116,8 +160,9 @@ const isProcessAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Windows/POSIX 下目标进程存在但无信号权限时会抛出 EPERM，应视为仍存活。
+    return (error as NodeJS.ErrnoException)?.code === 'EPERM';
   }
 };
 
@@ -215,12 +260,18 @@ const tryAcquireLaunchLock = async (
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const handle = await fs.open(lockPath, 'wx');
-      const payload: LaunchLockPayload = {
-        pid: process.pid,
-        startedAt: Date.now(),
-        token,
-      };
-      await handle.writeFile(JSON.stringify(payload), 'utf8');
+      try {
+        const payload: LaunchLockPayload = {
+          pid: process.pid,
+          startedAt: Date.now(),
+          token,
+        };
+        await handle.writeFile(JSON.stringify(payload), 'utf8');
+      } catch (writeErr) {
+        await handle.close().catch(() => undefined);
+        await fs.rm(lockPath, { force: true }).catch(() => undefined);
+        throw writeErr;
+      }
       await handle.close();
       return { acquired: true, token };
     } catch (error) {
@@ -400,7 +451,7 @@ export const ensureBridgeOnline = async (
     );
   }
 
-  const lockResult = await tryAcquireLaunchLock(lockPath, launchLockStaleMs);
+  let lockResult = await tryAcquireLaunchLock(lockPath, launchLockStaleMs);
   if (!lockResult.acquired) {
     const deadline = Date.now() + readyTimeoutMs;
     while (Date.now() <= deadline) {
@@ -415,11 +466,19 @@ export const ensureBridgeOnline = async (
           `LifeManager 后台桥接冷启动处于冷却期，等待并发启动失败：${cooldownNow.reason}`,
         );
       }
+      // 并发等待期间若锁已消失或已过期，主动接管拉起，避免干等到超时
+      const takeover = await tryAcquireLaunchLock(lockPath, launchLockStaleMs);
+      if (takeover.acquired) {
+        lockResult = takeover;
+        break;
+      }
       await sleepFn(pollIntervalMs);
     }
-    throw new Error(
-      `等待并发启动 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
-    );
+    if (!lockResult.acquired) {
+      throw new Error(
+        `等待并发启动 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms），发现文件：${discoveryPath}`,
+      );
+    }
   }
 
   let child: ReturnType<typeof spawn> | null = null;
@@ -517,7 +576,13 @@ const extractSseJsonPayloads = (sseBody: string): string[] => {
       .filter((line) => line.startsWith('data:'))
       .map((line) => line.slice(5).trimStart());
     if (dataLines.length > 0) {
-      payloads.push(dataLines.join('\n'));
+      const joined = dataLines.join('\n').trim();
+      if (!joined) continue;
+      try {
+        payloads.push(JSON.stringify(JSON.parse(joined)));
+      } catch {
+        payloads.push(joined.replace(/\r?\n/g, ' '));
+      }
     }
   }
   return payloads;
@@ -577,17 +642,25 @@ export const runMcpStdioProxy = async (
     return headers;
   };
 
-  const postJsonRpcOnce = (
+  const postJsonRpcOnce = async (
     payload: unknown,
     bridge: BridgeDiscoveryRecord,
     url: URL,
     sessionId: string | null,
-  ): Promise<Response> =>
-    fetchFn(url.toString(), {
-      method: 'POST',
-      headers: buildRequestHeaders(bridge, sessionId),
-      body: JSON.stringify(payload),
-    });
+  ): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MCP_REQUEST_TIMEOUT_MS);
+    try {
+      return await fetchFn(url.toString(), {
+        method: 'POST',
+        headers: buildRequestHeaders(bridge, sessionId),
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const reconnectAndReplaySession = async (isInitializeRequest: boolean): Promise<void> => {
     currentBridge = await ensureBridgeOnline(options);
@@ -680,7 +753,10 @@ export const runMcpStdioProxy = async (
       }
 
       const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-      const bodyText = await response.text();
+      const bodyText = await readResponseTextBounded(response);
+      if (!response.ok && (!bodyText.trim() || !bodyText.trim().startsWith('{'))) {
+        throw new Error(`HTTP ${response.status}${bodyText.trim() ? `: ${bodyText.trim().slice(0, 160)}` : ''}`);
+      }
       if (!bodyText.trim()) {
         return;
       }
@@ -694,9 +770,18 @@ export const runMcpStdioProxy = async (
 
       try {
         const jsonResp = JSON.parse(bodyText);
+        if (!response.ok && (!jsonResp || typeof jsonResp !== 'object' || !('jsonrpc' in jsonResp))) {
+          const errMsg = typeof (jsonResp as { error?: unknown })?.error === 'string'
+            ? (jsonResp as { error: string }).error
+            : `HTTP ${response.status}`;
+          throw new Error(errMsg);
+        }
         writeLine(JSON.stringify(jsonResp));
-      } catch {
-        writeLine(bodyText.trim());
+      } catch (err) {
+        if (!response.ok) {
+          throw err;
+        }
+        writeLine(bodyText.trim().replace(/\r?\n/g, ' '));
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -719,12 +804,25 @@ export const runMcpStdioProxy = async (
 
   let buffer = '';
   let chain = Promise.resolve();
+  const decoder = new StringDecoder('utf8');
 
   await new Promise<void>((resolve, reject) => {
-    inputStream.setEncoding?.('utf8');
-
     inputStream.on('data', (chunk: Buffer | string) => {
-      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+      buffer += text;
+      if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+        buffer = '';
+        chain = chain.then(async () => {
+          writeLine(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32600, message: '请求行超过长度上限，已丢弃' },
+            }),
+          );
+        });
+        return;
+      }
       let newlineIdx = buffer.indexOf('\n');
       while (newlineIdx !== -1) {
         const rawLine = buffer.slice(0, newlineIdx).trim();
@@ -737,6 +835,7 @@ export const runMcpStdioProxy = async (
     });
 
     inputStream.on('end', () => {
+      buffer += decoder.end();
       const remaining = buffer.trim();
       buffer = '';
       if (remaining) {
@@ -749,12 +848,19 @@ export const runMcpStdioProxy = async (
   });
 
   if (mcpSessionId) {
-    await fetchFn(targetUrl.toString(), {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${currentBridge.token}`,
-        'Mcp-Session-Id': mcpSessionId,
-      },
-    }).catch(() => {});
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
+    try {
+      await fetchFn(targetUrl.toString(), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${currentBridge.token}`,
+          'Mcp-Session-Id': mcpSessionId,
+        },
+        signal: controller.signal,
+      }).catch(() => {});
+    } finally {
+      clearTimeout(timer);
+    }
   }
 };

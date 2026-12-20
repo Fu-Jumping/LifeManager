@@ -22,12 +22,19 @@ const isAllowedExternalUrl = (rawUrl: string): boolean => {
   }
 };
 
-const isAllowedAppNavigation = (
+const normalizeFilePathForCompare = (filePath: string): string => {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+};
+
+export const isAllowedAppNavigation = (
   rawUrl: string,
   allowedOrigins: ReadonlySet<string>,
   allowedFilePaths: ReadonlySet<string>,
 ): boolean => {
-  if (!rawUrl) {
+  if (!rawUrl || rawUrl.includes('\0')) {
     return false;
   }
 
@@ -37,17 +44,66 @@ const isAllowedAppNavigation = (
       return true;
     }
     if (parsed.protocol === 'file:' && allowedFilePaths.size > 0) {
-      let filePath = decodeURIComponent(parsed.pathname);
+      // 阻止 file://attacker/C:/.../dist/index.html 这类带主机名的 UNC 绕过。
+      if (parsed.hostname) {
+        return false;
+      }
+      let filePath: string;
+      try {
+        filePath = decodeURIComponent(parsed.pathname);
+      } catch {
+        return false;
+      }
+      if (filePath.includes('\0')) {
+        return false;
+      }
       if (process.platform === 'win32' && /^\/[A-Za-z]:/.test(filePath)) {
         filePath = filePath.slice(1);
       }
-      const normalized = path.resolve(filePath).toLowerCase();
+      const normalized = normalizeFilePathForCompare(filePath);
       return allowedFilePaths.has(normalized);
     }
     return false;
   } catch {
     return false;
   }
+};
+
+export const resolveDefaultAllowedNavigationTargets = (
+  options: Pick<WindowNavigationGuardOptions, 'allowedOrigins' | 'allowedFilePaths'> = {},
+): {
+  allowedOrigins: Set<string>;
+  allowedFilePaths: Set<string>;
+} => {
+  const allowedOrigins = new Set<string>();
+  for (const origin of options.allowedOrigins ?? []) {
+    try {
+      allowedOrigins.add(new URL(origin).origin);
+    } catch {
+      // 忽略无效 origin 配置
+    }
+  }
+  if (process.env.VITE_DEV_SERVER_URL) {
+    try {
+      allowedOrigins.add(new URL(process.env.VITE_DEV_SERVER_URL).origin);
+    } catch {
+      // 忽略无效开发服务器 URL
+    }
+  }
+
+  const defaultFilePaths: string[] = [];
+  if (electron.app?.isPackaged !== true) {
+    defaultFilePaths.push(path.resolve('dist/index.html'));
+  }
+  if (typeof electron.app?.getAppPath === 'function') {
+    defaultFilePaths.push(path.resolve(electron.app.getAppPath(), 'dist', 'index.html'));
+  }
+  const allowedFilePaths = new Set<string>(
+    (options.allowedFilePaths ?? defaultFilePaths).map((filePath) =>
+      normalizeFilePathForCompare(filePath),
+    ),
+  );
+  return { allowedOrigins, allowedFilePaths };
 };
 
 const openExternalSafely = (rawUrl: string): void => {
@@ -75,31 +131,7 @@ export const attachWindowNavigationGuards = (
     return;
   }
 
-  const allowedOrigins = new Set<string>();
-  for (const origin of options.allowedOrigins ?? []) {
-    try {
-      allowedOrigins.add(new URL(origin).origin);
-    } catch {
-      // 忽略无效 origin 配置
-    }
-  }
-  if (process.env.VITE_DEV_SERVER_URL) {
-    try {
-      allowedOrigins.add(new URL(process.env.VITE_DEV_SERVER_URL).origin);
-    } catch {
-      // 忽略无效开发服务器 URL
-    }
-  }
-
-  const defaultFilePaths = [path.resolve('dist/index.html')];
-  if (typeof electron.app?.getAppPath === 'function') {
-    defaultFilePaths.push(path.resolve(electron.app.getAppPath(), 'dist', 'index.html'));
-  }
-  const allowedFilePaths = new Set<string>(
-    (options.allowedFilePaths ?? defaultFilePaths).map((filePath) =>
-      path.resolve(filePath).toLowerCase(),
-    ),
-  );
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets(options);
   const allowExternalOpen = options.allowExternalOpen ?? true;
 
   if (typeof webContents.setWindowOpenHandler === 'function') {
@@ -112,7 +144,7 @@ export const attachWindowNavigationGuards = (
   }
 
   if (typeof webContents.on === 'function') {
-    webContents.on('will-navigate', (event, url) => {
+    const handleNavigation = (event: { preventDefault: () => void }, url: string) => {
       if (isAllowedAppNavigation(url, allowedOrigins, allowedFilePaths)) {
         return;
       }
@@ -120,6 +152,11 @@ export const attachWindowNavigationGuards = (
       if (allowExternalOpen) {
         openExternalSafely(url);
       }
+    };
+    webContents.on('will-navigate', handleNavigation);
+    webContents.on('will-redirect', handleNavigation);
+    webContents.on('will-attach-webview', (event) => {
+      event.preventDefault();
     });
   }
 };

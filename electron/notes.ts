@@ -7,6 +7,12 @@ import { existsSync, readFileSync, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
+import { getSharedConfigStore } from './safeStore';
+import {
+  assertMainWindowSender,
+  registerAuxiliaryWindowSender,
+  unregisterAuxiliaryWindowSender,
+} from './ipcSenderGuard';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 import { extractMarkdownImageSources } from '../src/utils/markdownUtils';
@@ -82,7 +88,7 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = electron;
 let notesConfigStore: Store | null = null;
 const getNotesConfigStore = (): Store => {
   if (!notesConfigStore) {
-    notesConfigStore = new Store({ projectName: 'lifemanager' });
+    notesConfigStore = getSharedConfigStore('lifemanager');
   }
   return notesConfigStore;
 };
@@ -396,7 +402,9 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
     },
   });
   activeExportWindows.add(exportWin);
+  registerAuxiliaryWindowSender(exportWin.webContents);
   exportWin.on?.('closed', () => {
+    unregisterAuxiliaryWindowSender(exportWin.webContents);
     activeExportWindows.delete(exportWin);
   });
   attachWindowNavigationGuards(exportWin, { allowExternalOpen: false });
@@ -578,7 +586,7 @@ export const exportNoteToPdf = async ({
 
     const data = await printToPdfWithTimeout(targetWebContents);
 
-    await fs.writeFile(outputPath, data);
+    await atomicWriteFileSafe(outputPath, data);
     return {
       success: true as const,
       filePath: outputPath,
@@ -892,16 +900,20 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:open-path', async (_event, targetPath: string) => {
+  registerHandle('notes:open-path', async (event, targetPath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:open-path');
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
       assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true });
-      const targetStat = await fs.stat(safePath);
-      if (!targetStat.isDirectory() && !(targetStat.isFile() && isMarkdownFileName(safePath))) {
+      const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
+      const realTarget = await fs.realpath(safePath).catch(() => safePath);
+      assertNotRootOrInternalNotePath(realTarget, realRoot, { allowRoot: true });
+      const targetStat = await fs.stat(realTarget);
+      if (!targetStat.isDirectory() && !(targetStat.isFile() && isMarkdownFileName(realTarget))) {
         throw createNotesError('INVALID_PATH', '仅支持打开文件夹或 Markdown 笔记文件');
       }
-      const result = await shell.openPath(safePath);
+      const result = await shell.openPath(realTarget);
       if (result) {
         throw createNotesError('INVALID_PATH', result);
       }
@@ -911,8 +923,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:import', async (_event, sourcePath: string, targetDir?: string) => {
+  registerHandle('notes:import', async (event, sourcePath: string, targetDir?: string) => {
     try {
+      assertMainWindowSender(event, 'notes:import');
       assertNoExternalWriteLease('notes:import');
       const root = await ensureRootExists();
       const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
@@ -1017,8 +1030,9 @@ export const setupNotesHandlers = () => {
     return getNotesRoot();
   });
 
-  registerHandle('notes:set-root', async (_event, nextRootPath: string) => {
+  registerHandle('notes:set-root', async (event, nextRootPath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:set-root');
       assertNoExternalWriteLease('notes:set-root');
       if (!nextRootPath || typeof nextRootPath !== 'string') {
         throw createNotesError('INVALID_PATH', 'Invalid notes root path');

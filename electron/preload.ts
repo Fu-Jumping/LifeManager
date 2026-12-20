@@ -89,6 +89,84 @@ import type { AIWebSearchConfig } from './ai/webSearch';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
+const preloadSearchParams = new URLSearchParams(
+  typeof window !== 'undefined' && window.location ? window.location.search : '',
+);
+const isNotesExportPreload = preloadSearchParams.get('notes-export') === '1';
+const isFocusFloatingPreload = preloadSearchParams.get('focusFloating') === '1';
+
+if (isNotesExportPreload) {
+  contextBridge.exposeInMainWorld('electronAPI', {
+    authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
+  });
+  contextBridge.exposeInMainWorld('notesAPI', {
+    readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
+  });
+  contextBridge.exposeInMainWorld('notesExportInternal', {
+    notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
+    notifyError: (message?: string) => ipcRenderer.send('notes:export-view-error', message),
+  });
+} else if (isFocusFloatingPreload) {
+  contextBridge.exposeInMainWorld('electronAPI', {
+    dbRead: () => ipcRenderer.invoke('db:read'),
+    dbSubscribeUpdated: (
+      callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
+    ) => {
+      const listener = (
+        _event: unknown,
+        payload: { key: keyof DBData; value: DBData[keyof DBData] },
+      ) => callback(payload);
+      ipcRenderer.on('db:updated', listener);
+      return () => ipcRenderer.removeListener('db:updated', listener);
+    },
+    focusSessionGetSnapshot: (): Promise<FocusSessionSnapshot | null> =>
+      ipcRenderer.invoke('focus-session:get-snapshot'),
+    focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-session:snapshot', listener);
+      return () => ipcRenderer.removeListener('focus-session:snapshot', listener);
+    },
+    focusSessionOnCompleted: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-session:completed', listener);
+      return () => ipcRenderer.removeListener('focus-session:completed', listener);
+    },
+    focusSessionPause: (): Promise<FocusSessionSnapshot> =>
+      ipcRenderer.invoke('focus-session:pause'),
+    focusSessionResume: (): Promise<FocusSessionSnapshot> =>
+      ipcRenderer.invoke('focus-session:resume'),
+    focusSessionStop: (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> =>
+      ipcRenderer.invoke('focus-session:stop', options),
+    focusFloatingShow: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:show'),
+    focusFloatingHide: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:hide'),
+    focusFloatingToggle: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:toggle'),
+    focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
+    focusFloatingGetDisplaySettings: (): Promise<FocusFloatingDisplaySettings> =>
+      ipcRenderer.invoke('focus-floating:get-display-settings'),
+    focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
+      ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
+    focusFloatingUpdateDisplaySettings: (
+      patch: Partial<FocusFloatingDisplaySettings>,
+    ): Promise<FocusFloatingDisplaySettings> =>
+      ipcRenderer.invoke('focus-floating:update-display-settings', patch),
+    focusFloatingMoveByDelta: (
+      delta: FocusFloatingWindowDelta,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke('focus-floating:move-by-delta', delta),
+    focusFloatingResizeByDelta: (
+      delta: FocusFloatingWindowResizeDelta,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke('focus-floating:resize-by-delta', delta),
+    focusFloatingSubscribeDisplaySettings: (
+      callback: (settings: FocusFloatingDisplaySettings) => void,
+    ) => {
+      const listener = (_event: unknown, settings: FocusFloatingDisplaySettings) => callback(settings);
+      ipcRenderer.on('focus-floating:display-settings', listener);
+      return () => ipcRenderer.removeListener('focus-floating:display-settings', listener);
+    },
+  });
+} else {
+
 contextBridge.exposeInMainWorld('electronAPI', {
   getStartupThemeSnapshot: (): StartupThemeSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
@@ -466,9 +544,4 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   },
 });
 
-if (new URLSearchParams(window.location.search).get('notes-export') === '1') {
-  contextBridge.exposeInMainWorld('notesExportInternal', {
-    notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
-    notifyError: (message?: string) => ipcRenderer.send('notes:export-view-error', message),
-  });
 }

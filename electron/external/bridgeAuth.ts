@@ -285,20 +285,55 @@ export function createBridgeAuthManager(
       return snapshot;
     },
 
-    getClientPolicy: (clientId) => clonePolicy(policies[clientId]),
+    getClientPolicy: (clientId) => {
+      if (!isKnownExternalClientId(clientId)) {
+        throw new Error(`未知的外部客户端标识：${String(clientId)}`);
+      }
+      return clonePolicy(policies[clientId]);
+    },
 
     updateClientPolicy: (clientId, patch) => {
+      if (!isKnownExternalClientId(clientId)) {
+        throw new Error(`未知的外部客户端标识：${String(clientId)}`);
+      }
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new Error('客户端策略更新参数无效');
+      }
       const existing = policies[clientId];
+      if (patch.enabled !== undefined && typeof patch.enabled !== 'boolean') {
+        throw new Error('策略 enabled 字段必须是布尔值');
+      }
+      if (patch.scope !== undefined && (typeof patch.scope !== 'string' || !isBridgeScope(patch.scope))) {
+        throw new Error(`不支持的桥接作用域：${String(patch.scope)}`);
+      }
+      const VALID_GROUPS = new Set<McpToolDomainGroup>([
+        'all',
+        'core',
+        'notes',
+        'wellness',
+        'focus',
+        'memory',
+        'system',
+      ]);
+      let nextAllowedGroups = existing.allowedGroups ? [...existing.allowedGroups] : undefined;
+      if (patch.allowedGroups !== undefined) {
+        if (!Array.isArray(patch.allowedGroups)) {
+          throw new Error('策略 allowedGroups 字段必须是数组');
+        }
+        const validated: McpToolDomainGroup[] = [];
+        for (const group of patch.allowedGroups) {
+          if (typeof group !== 'string' || !VALID_GROUPS.has(group as McpToolDomainGroup)) {
+            throw new Error(`不支持的工具分组：${String(group)}`);
+          }
+          validated.push(group as McpToolDomainGroup);
+        }
+        nextAllowedGroups = validated;
+      }
       const next: BridgeClientPolicy = {
         ...existing,
         enabled: patch.enabled ?? existing.enabled,
         scope: patch.scope ?? existing.scope,
-        allowedGroups:
-          patch.allowedGroups !== undefined
-            ? [...patch.allowedGroups]
-            : existing.allowedGroups
-              ? [...existing.allowedGroups]
-              : undefined,
+        allowedGroups: nextAllowedGroups,
         updatedAt: nowIso(),
       };
       policies[clientId] = next;

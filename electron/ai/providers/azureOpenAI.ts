@@ -17,6 +17,14 @@ import {
   ProviderValidationHttpError,
 } from '../providerRegistry';
 import {
+  formatSafeErrorSnippet,
+  isRedirectStatus,
+  readBoundedJson,
+  readBoundedText,
+} from '../networkSafety';
+
+const MAX_AZURE_RESPONSE_BYTES = 16 * 1024 * 1024;
+import {
   createSseDeltaFeeder,
   extractResponsesPlainTextWithMeta,
   parseResponsesStructuredBodyWithMeta,
@@ -45,20 +53,28 @@ import {
   type StreamTimeoutOptions,
 } from './openaiCompatible';
 
-const parseErrorMessage = async (response: Response): Promise<string> => {
+const parseErrorMessage = async (
+  response: Response,
+  apiKey?: string | null,
+): Promise<string> => {
   try {
-    const data = await response.clone().json() as {
-      error?: { message?: string };
-      message?: string;
-    };
-
-    return data.error?.message?.trim()
-      || data.message?.trim()
-      || response.statusText
-      || 'Unknown provider error';
+    const raw = await readBoundedText(response, 64 * 1024);
+    try {
+      const data = JSON.parse(raw) as {
+        error?: { message?: string };
+        message?: string;
+      };
+      const candidate = data.error?.message?.trim()
+        || data.message?.trim()
+        || raw.trim()
+        || response.statusText
+        || 'Unknown provider error';
+      return formatSafeErrorSnippet(candidate, [apiKey]);
+    } catch {
+      return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
+    }
   } catch {
-    const text = await response.text();
-    return text.trim() || response.statusText || 'Unknown provider error';
+    return response.statusText || 'Unknown provider error';
   }
 };
 
@@ -127,6 +143,7 @@ export const createAzureOpenAIProvider = (deps: {
       try {
         response = await fetchImpl(url, {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             'api-key': apiKey,
@@ -134,6 +151,13 @@ export const createAzureOpenAIProvider = (deps: {
           body: JSON.stringify(body),
           signal: linked.signal,
         });
+        if (isRedirectStatus(response.status)) {
+          throw new ProviderValidationHttpError(
+            response.status,
+            'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+            'responses',
+          );
+        }
       } catch (error) {
         linked.dispose();
         if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
@@ -159,6 +183,7 @@ export const createAzureOpenAIProvider = (deps: {
     try {
       const response = await fetchImpl(url, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           'api-key': apiKey,
@@ -166,10 +191,20 @@ export const createAzureOpenAIProvider = (deps: {
         body: JSON.stringify(body),
         signal: linked.signal,
       });
+      if (isRedirectStatus(response.status)) {
+        throw new ProviderValidationHttpError(
+          response.status,
+          'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+          'responses',
+        );
+      }
       return { response, timeout, disposeSignal: disposeAll };
     } catch (error) {
       disposeAll();
       timeout.dispose();
+      if (error instanceof ProviderValidationHttpError) {
+        throw error;
+      }
       if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
         throw new ProviderRunCancelledError();
       }
@@ -212,7 +247,7 @@ export const createAzureOpenAIProvider = (deps: {
     throwIfRunCancelled(externalSignal);
     let text: string;
     try {
-      text = await response.text();
+      text = await readBoundedText(response, MAX_AZURE_RESPONSE_BYTES);
     } catch (error) {
       if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
         throw new ProviderRunCancelledError();
@@ -235,12 +270,23 @@ export const createAzureOpenAIProvider = (deps: {
       try {
         response = await fetchImpl(`${request.baseUrl}/models`, {
           method: 'GET',
+          redirect: 'manual',
           headers: {
             'api-key': request.apiKey,
           },
           signal: createAbortSignal(request.timeoutMs),
         });
+        if (isRedirectStatus(response.status)) {
+          throw new ProviderValidationHttpError(
+            response.status,
+            'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+            'responses',
+          );
+        }
       } catch (error) {
+        if (error instanceof ProviderValidationHttpError) {
+          throw error;
+        }
         if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
           throw new Error('timeout');
         }
@@ -251,14 +297,14 @@ export const createAzureOpenAIProvider = (deps: {
       if (!response.ok) {
         throw new ProviderValidationHttpError(
           response.status,
-          await parseErrorMessage(response),
+          await parseErrorMessage(response, request.apiKey),
           'responses',
         );
       }
 
       let payload: unknown;
       try {
-        payload = await response.json();
+        payload = await readBoundedJson(response, MAX_AZURE_RESPONSE_BYTES);
       } catch {
         throw new Error('bad-response');
       }
@@ -272,6 +318,7 @@ export const createAzureOpenAIProvider = (deps: {
       try {
         response = await fetchImpl(`${request.baseUrl}/responses`, {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             'Content-Type': 'application/json',
             'api-key': request.apiKey,
@@ -283,7 +330,17 @@ export const createAzureOpenAIProvider = (deps: {
           }),
           signal: createAbortSignal(request.timeoutMs),
         });
+        if (isRedirectStatus(response.status)) {
+          throw new ProviderValidationHttpError(
+            response.status,
+            'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
+            'responses',
+          );
+        }
       } catch (error) {
+        if (error instanceof ProviderValidationHttpError) {
+          throw error;
+        }
         if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
           throw new Error('timeout');
         }
@@ -397,7 +454,10 @@ export const createAzureOpenAIProvider = (deps: {
             },
             ...request.messages.map((message) => ({
               role: message.role,
-              content: [{ type: 'input_text', text: message.content }],
+              content: [{
+                type: message.role === 'assistant' ? 'output_text' : 'input_text',
+                text: message.content,
+              }],
             })),
           ],
           max_output_tokens: request.maxTokens ?? 1200,

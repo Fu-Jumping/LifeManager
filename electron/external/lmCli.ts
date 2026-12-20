@@ -78,6 +78,12 @@ const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
+    if (token === '--') {
+      for (let j = i + 1; j < argv.length; j += 1) {
+        positionals.push(argv[j]!);
+      }
+      break;
+    }
     if (token === '-h') {
       flags.set('help', true);
       continue;
@@ -309,13 +315,24 @@ const callBridgeJson = async <T>(
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await options.fetchFn(url, {
-    method: options.method,
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const text = await response.text();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  let text = '';
+  let response: Response;
+  try {
+    response = await options.fetchFn(url, {
+      method: options.method,
+      headers,
+      signal: controller.signal,
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+    text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) {
+      throw new Error('本地桥接响应超过 16 MB 上限');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
   let parsed: unknown = {};
   if (text.trim()) {
     try {
@@ -457,15 +474,24 @@ export const runCli = async (
     const bearerToken = getStringFlag(flags, 'token');
 
     if (hasBoolFlag(flags, 'all') || !flags.has('client')) {
-      const allConfigs = generateAllClientConfigs({
-        transport: transportRaw,
-        scopePreset: scope,
-        group,
-        cliEntryPath,
-        bridgeUrl,
-        bearerToken,
-        userDataDir,
-      });
+      let allConfigs;
+      try {
+        allConfigs = generateAllClientConfigs({
+          transport: transportRaw,
+          scopePreset: scope,
+          group,
+          cliEntryPath,
+          bridgeUrl,
+          bearerToken,
+          userDataDir,
+        });
+      } catch (err) {
+        return emitError(
+          err instanceof Error ? err.message : String(err),
+          CLI_EXIT_CODES.INVALID_ARGS,
+          { errorCode: 'INVALID_ARGS' },
+        );
+      }
       if (jsonMode) {
         emitJson(allConfigs);
       } else {
@@ -486,16 +512,25 @@ export const runCli = async (
       );
     }
 
-    const snippet = generateClientConfig({
-      clientId: targetClient as ExternalClientId,
-      transport: transportRaw,
-      scopePreset: scope,
-      group,
-      cliEntryPath,
-      bridgeUrl,
-      bearerToken,
-      userDataDir,
-    });
+    let snippet;
+    try {
+      snippet = generateClientConfig({
+        clientId: targetClient as ExternalClientId,
+        transport: transportRaw,
+        scopePreset: scope,
+        group,
+        cliEntryPath,
+        bridgeUrl,
+        bearerToken,
+        userDataDir,
+      });
+    } catch (err) {
+      return emitError(
+        err instanceof Error ? err.message : String(err),
+        CLI_EXIT_CODES.INVALID_ARGS,
+        { errorCode: 'INVALID_ARGS' },
+      );
+    }
     if (jsonMode) {
       emitJson(snippet);
     } else {

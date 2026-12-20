@@ -3,33 +3,44 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const RETRY_DELAYS_MS = [25, 50, 100] as const;
+const RETRY_DELAYS_MS = [25, 50, 100, 150, 200, 250, 300] as const;
 
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface AtomicWriteOptions {
+  mode?: number;
+}
+
 /**
  * 跨平台安全原子写盘：使用 PID + 时间戳 + 随机后缀临时文件避免同毫秒冲突，
- * 在 Windows 遭遇瞬时文件锁（EPERM / EACCES / EBUSY）时退避重试，失败时清理残留临时文件。
+ * 写入后执行最佳努力 datasync，在 Windows 遭遇瞬时文件锁（EPERM / EACCES / EBUSY）时退避重试，失败时清理残留临时文件。
  */
 export const atomicWriteFileSafe = async (
   targetPath: string,
   content: string | Buffer,
+  options?: AtomicWriteOptions,
 ): Promise<void> => {
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   const suffix = randomBytes(4).toString('hex');
   const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${suffix}.tmp`;
 
   try {
-    if (typeof content === 'string') {
-      await fs.writeFile(tempPath, content, 'utf-8');
-    } else {
-      await fs.writeFile(tempPath, content);
+    const openHandle = await fs.open(tempPath, 'w', options?.mode);
+    try {
+      const buffer = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+      await openHandle.writeFile(buffer);
+      await openHandle.datasync().catch(() => undefined);
+    } finally {
+      await openHandle.close();
     }
 
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         await fs.rename(tempPath, targetPath);
+        if (options?.mode !== undefined && process.platform !== 'win32') {
+          await fs.chmod(targetPath, options.mode).catch(() => undefined);
+        }
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException)?.code ?? '';

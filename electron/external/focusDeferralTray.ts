@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { atomicWriteFileSafe } from './atomicFile';
 import type { FocusDeferralItem } from '../../src/shared/externalAgentTypes';
 import type { FocusLog } from '../../src/types';
 
@@ -7,6 +9,8 @@ export interface FocusDeferralTrayDeps {
   createId?: () => string;
   now?: () => string;
   onChange?: (items: FocusDeferralItem[]) => void;
+  /** 可选落盘文件路径，用于在崩溃或退出超时时保留待入库专注记录。 */
+  persistPath?: string;
 }
 
 export interface FlushFocusDeferralResult {
@@ -29,16 +33,62 @@ export interface FocusDeferralTray {
 
 const cloneItem = <T>(value: T): T => structuredClone(value);
 
+const loadPersistedQueue = (persistPath?: string): FocusDeferralItem[] => {
+  if (!persistPath) {
+    return [];
+  }
+  try {
+    if (!fs.existsSync(persistPath)) {
+      return [];
+    }
+    const raw = fs.readFileSync(persistPath, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (item): item is FocusDeferralItem =>
+        Boolean(item)
+        && typeof item === 'object'
+        && typeof (item as FocusDeferralItem).id === 'string'
+        && typeof (item as FocusDeferralItem).enqueuedAt === 'string'
+        && Boolean((item as FocusDeferralItem).focusLog)
+        && typeof (item as FocusDeferralItem).focusLog === 'object',
+    );
+  } catch {
+    return [];
+  }
+};
+
 export const createFocusDeferralTray = (
   deps: FocusDeferralTrayDeps,
 ): FocusDeferralTray => {
   const createId = deps.createId ?? (() => randomUUID());
   const now = deps.now ?? (() => new Date().toISOString());
 
-  let queue: FocusDeferralItem[] = [];
+  let queue: FocusDeferralItem[] = loadPersistedQueue(deps.persistPath);
   let activeFlushPromise: Promise<FlushFocusDeferralResult> | null = null;
+  let persistChain: Promise<void> = Promise.resolve();
+
+  const persistQueueBestEffort = () => {
+    const persistPath = deps.persistPath;
+    if (!persistPath) {
+      return;
+    }
+    const snapshot = JSON.stringify(queue, null, 2);
+    persistChain = persistChain
+      .then(async () => {
+        if (queue.length === 0) {
+          await fs.promises.rm(persistPath, { force: true }).catch(() => undefined);
+          return;
+        }
+        await atomicWriteFileSafe(persistPath, snapshot, { mode: 0o600 });
+      })
+      .catch(() => undefined);
+  };
 
   const notifyChange = () => {
+    persistQueueBestEffort();
     deps.onChange?.(cloneItem(queue));
   };
 
@@ -75,9 +125,15 @@ export const createFocusDeferralTray = (
         const head = queue[0]!;
         try {
           await deps.persistFocusSession(cloneItem(head.focusLog));
-          queue = queue.slice(1);
-          flushedCount += 1;
-          notifyChange();
+          const prevLen = queue.length;
+          queue = queue.filter((item) => item.id !== head.id);
+          if (queue.length !== prevLen) {
+            flushedCount += 1;
+            notifyChange();
+          } else {
+            // 若在落库途中被 clear() 清空且新入队了其他条目，按 ID 跳过删错，继续处理后续项
+            flushedCount += 1;
+          }
         } catch (error) {
           failedCount += 1;
           errors.push({
@@ -89,6 +145,7 @@ export const createFocusDeferralTray = (
         }
       }
 
+      await persistChain;
       return {
         flushedCount,
         failedCount,

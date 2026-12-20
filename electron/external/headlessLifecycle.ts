@@ -112,6 +112,11 @@ export function createHeadlessBridgeLifecycle(
         await deps.onPromoteToGui?.();
         mode = 'gui';
         return { promoted: true, mode: 'gui' };
+      } catch (error) {
+        if (!disposed && mode === 'headless' && !idleExitTriggered) {
+          scheduleIdleCheck(idleTimeoutMs);
+        }
+        throw error;
       } finally {
         promotingPromise = null;
       }
