@@ -535,9 +535,15 @@ const directoryContainsAnySkill = (dirPath: string): boolean => {
 /**
  * 解析内置技能目录根路径（优先定位源码同级 `electron/ai/skills`，并兼容打包产物回退路径）。
  */
-export const resolveDefaultSkillsRoot = (): string => {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+export const resolveDefaultSkillsRoot = (options?: {
+  currentDir?: string;
+  resourcesPath?: string;
+  cwd?: string;
+}): string => {
+  const currentDir = options?.currentDir ?? path.dirname(fileURLToPath(import.meta.url));
+  const resourcesPath = options?.resourcesPath
+    ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const cwd = options?.cwd ?? process.cwd();
 
   const candidates = [
     currentDir,
@@ -549,7 +555,7 @@ export const resolveDefaultSkillsRoot = (): string => {
           path.join(resourcesPath, 'electron', 'ai', 'skills'),
         ]
       : []),
-    path.resolve(process.cwd(), 'electron', 'ai', 'skills'),
+    path.resolve(cwd, 'electron', 'ai', 'skills'),
   ];
 
   for (const candidate of candidates) {
@@ -643,6 +649,13 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
     skills.map((skill) => [skill.summary.name, skill]),
   );
 
+  if (!skillsRoot && skills.length === 0) {
+    console.error(
+      '[skillLoader] 未在默认技能目录发现任何内置技能，请检查打包配置 extraResources:',
+      rootDir,
+    );
+  }
+
   return {
     rootDir,
     skills,
@@ -654,6 +667,10 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
  * 生成紧凑、字节级稳定的 Level 1 技能索引提示词前缀，用于拼入静态 `systemPrompt`。
  */
 export const buildLevel1SkillsIndexPrompt = (catalog: SkillCatalog): string => {
+  if (catalog.skills.length === 0) {
+    return '';
+  }
+
   const lines = [
     '[可用技能目录]',
     '【必做】命中即第一步先调 `skills.load({ name })` 读全文，严禁跳过；限 1 primary+1 overlay，`distressed`/`crisis` 禁排版。',

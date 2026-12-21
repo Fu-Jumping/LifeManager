@@ -135,7 +135,27 @@ const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
 const PERSONAL_DOMAIN_PATTERN =
-  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
+  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|考试|期末|期中|补考|缓考|考前|备考|复习|预习|背书|纯背|刷题|冲刺|挂科|绩点|学分|没学|一点没学|还没学|还没开始学|补课|答辩|结课|考纲|考点|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search|exams?|midterms?|finals?|revision|study\s+plan|cramming)\b)/iu;
+
+const EXPLICIT_MONTH_DAY_GLOBAL_PATTERN =
+  /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01]))/gu;
+
+const CALENDAR_TRIVIA_PATTERN =
+  /(?:什么节日|是什么节|哪个节日|历史上|历史事件|哪一年|起源|来历|由来|为什么定在|是谁的生日)/u;
+
+const SINGLE_DATE_PERSONAL_SCHEDULE_PATTERN =
+  /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号])\s*(?:左右|前后|上午|下午|晚上|早上|中午)?\s*(?:是|要|有|交|考|去|开|答辩|截止|汇报|面试|体检|返校|放假|出发|聚餐|复查|见)/u;
+
+const hasPersonalDateSchedule = (normalized: string): boolean => {
+  if (CALENDAR_TRIVIA_PATTERN.test(normalized)) {
+    return false;
+  }
+  const dateMatches = normalized.match(EXPLICIT_MONTH_DAY_GLOBAL_PATTERN);
+  if (dateMatches && dateMatches.length >= 2) {
+    return true;
+  }
+  return SINGLE_DATE_PERSONAL_SCHEDULE_PATTERN.test(normalized);
+};
 
 const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
   /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|今晚|昨晚|下周[一二三四五六日天]|本周[一二三四五六日天]|帮我查|帮我看看|查下|看下|看看我|查一下我|替我记|帮我记|记一下|记一笔|记到|记上|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
@@ -376,17 +396,20 @@ export const routeTier0 = (
   const hasPersonalDomain = PERSONAL_DOMAIN_PATTERN.test(normalized);
   const hasPersonalPossessive = PERSONAL_POSSESSIVE_OR_QUERY_PATTERN.test(normalized);
   const hasPersonalStateReflection = PERSONAL_STATE_REFLECTION_PATTERN.test(normalized);
+  const hasPersonalDateScheduleCue = hasPersonalDateSchedule(normalized);
   const hasBoundAction = hasBoundViewTarget(options.activeViewContext)
     && DESTRUCTIVE_OR_EDIT_VERB_PATTERN.test(normalized);
   const isGeneralHowTo = GENERIC_QUESTION_HOWTO_PATTERN.test(normalized)
     && !hasPersonalDomain
-    && !hasPersonalPossessive;
+    && !hasPersonalPossessive
+    && !hasPersonalDateScheduleCue;
   const hasConcreteWriteIntent = !isGeneralHowTo && CONCRETE_WRITE_INTENT_PATTERN.test(normalized);
 
   if (
     hasPersonalDomain ||
     hasPersonalPossessive ||
     hasPersonalStateReflection ||
+    hasPersonalDateScheduleCue ||
     hasBoundAction ||
     hasConcreteWriteIntent
   ) {

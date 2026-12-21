@@ -1226,7 +1226,11 @@ export const finalizeAgentStepResult = (
     const salvaged = parseXmlToolCalls(parsed.text);
     visibleText = salvaged.visibleText;
     const decodedSalvagedCalls = normalizeDecodedToolCalls(salvaged.toolCalls);
-    if (ctx.hasTools && toolCalls.length === 0 && decodedSalvagedCalls.length > 0) {
+    const shouldPreserveSalvagedCalls =
+      toolCalls.length === 0
+      && decodedSalvagedCalls.length > 0
+      && (ctx.hasTools || !salvaged.visibleText.trim());
+    if (shouldPreserveSalvagedCalls) {
       toolCalls = decodedSalvagedCalls;
       finishReason = 'tool_calls';
     } else {

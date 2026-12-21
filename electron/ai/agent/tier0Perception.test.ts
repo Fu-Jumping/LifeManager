@@ -219,6 +219,23 @@ describe('tier0Perception', () => {
         routeTier0('外面阴沉沉的一直下毛毛雨，我坐在桌前发了半小时呆，一点都不想动。').route,
       ).toBe('fast_path');
     });
+
+    it('routes colloquial exam schedules, study progress dumps, and multi-date schedules to agent_loop while keeping calendar trivia on fast_path (ISS-057)', () => {
+      const screenshotInput = [
+        '1月7号是软件工程2，这个接近于思政的感觉，主要是背。',
+        '1月12号是习概，也是纯背。',
+        '1月18号是分布式系统，这个还一点没学。',
+      ].join('\n');
+      expect(routeTier0(screenshotInput).route).toBe('agent_loop');
+      expect(routeTier0('1月7号是软件工程2，1月12号是习概，1月18号是分布式系统。').route).toBe('agent_loop');
+      expect(routeTier0('期末考试复习怎么安排比较稳妥？').route).toBe('agent_loop');
+      expect(routeTier0('分布式系统还一点没学，离考试只剩两周了').route).toBe('agent_loop');
+      expect(routeTier0('3月15号要开题答辩').route).toBe('agent_loop');
+
+      // 通用节日/历史知识问答仍走 fast_path
+      expect(routeTier0('10月1日是什么节日？').route).toBe('fast_path');
+      expect(routeTier0('历史上5月4日发生了什么？').route).toBe('fast_path');
+    });
   });
 
   describe('buildDynamicTailContext', () => {

@@ -93,12 +93,86 @@ for (const chunk of jsChunks) {
   }
 }
 
+const collectRelativeFiles = (rootDir, predicate, currentRel = '') => {
+  if (!fs.existsSync(rootDir)) return [];
+  const results = [];
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const rel = currentRel ? `${currentRel}/${entry.name}` : entry.name;
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectRelativeFiles(full, predicate, rel));
+    } else if (entry.isFile() && predicate(rel)) {
+      results.push(rel);
+    }
+  }
+  return results.sort();
+};
+
+const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const extraResources = packageJson.build?.extraResources ?? [];
+const hasSkillsExtraResource = extraResources.some(
+  (item) =>
+    item
+    && item.from === 'electron/ai/skills'
+    && item.to === 'skills'
+    && Array.isArray(item.filter)
+    && item.filter.includes('**/*.md'),
+);
+if (!hasSkillsExtraResource) {
+  failures.push('package.json build.extraResources 缺少 electron/ai/skills -> skills (**/*.md) 配置');
+}
+
+const sourceSkillsDir = path.join(repoRoot, 'electron', 'ai', 'skills');
+const expectedSkillMdFiles = collectRelativeFiles(sourceSkillsDir, (rel) =>
+  rel.toLowerCase().endsWith('.md'),
+);
+const unpackedDir = path.join(repoRoot, 'release', String(packageJson.version ?? ''), 'win-unpacked');
+const unpackedSkillsDir = path.join(unpackedDir, 'resources', 'skills');
+let packagedSkillsStatus = 'skipped_no_unpacked';
+let packagedSkillMdCount = 0;
+let packagedSkillLeakedTsFiles = [];
+
+if (fs.existsSync(unpackedDir)) {
+  if (!fs.existsSync(unpackedSkillsDir)) {
+    packagedSkillsStatus = 'missing_dir';
+    failures.push(`打包产物缺少内置技能目录: ${path.relative(repoRoot, unpackedSkillsDir)}`);
+  } else {
+    const packagedMdFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
+      rel.toLowerCase().endsWith('.md'),
+    );
+    packagedSkillLeakedTsFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
+      /\.(?:ts|tsx|mts|cts)$/i.test(rel),
+    );
+    const packagedMdSet = new Set(packagedMdFiles);
+    const missingMdFiles = expectedSkillMdFiles.filter((rel) => !packagedMdSet.has(rel));
+    packagedSkillMdCount = packagedMdFiles.length;
+
+    if (missingMdFiles.length > 0) {
+      packagedSkillsStatus = 'incomplete';
+      failures.push(`打包产物 skills 目录缺失 Markdown 文件: ${missingMdFiles.join(', ')}`);
+    } else if (packagedSkillLeakedTsFiles.length > 0) {
+      packagedSkillsStatus = 'leaked_ts';
+      failures.push(`打包产物 skills 目录意外包含 TypeScript 文件: ${packagedSkillLeakedTsFiles.join(', ')}`);
+    } else {
+      packagedSkillsStatus = 'ok';
+    }
+  }
+}
+
 const summary = {
   generatedAt: new Date().toISOString(),
   bootSplash: !failures.some((failure) => failure.includes('boot-splash')),
   rawDbReadPrewarm: !failures.some((failure) => failure.includes('raw dbRead')),
   mdxEditorEntryPreloadAbsent: !failures.some((failure) => failure.includes('vendor-mdxeditor')),
   staticChunkGraphAcyclic: !failures.some((failure) => failure.includes('循环依赖')),
+  packagedSkills: {
+    extraResourceConfigured: hasSkillsExtraResource,
+    status: packagedSkillsStatus,
+    expectedMarkdownCount: expectedSkillMdFiles.length,
+    packagedMarkdownCount: packagedSkillMdCount,
+    leakedTsCount: packagedSkillLeakedTsFiles.length,
+  },
   indexPreloads: (() => {
     if (!fs.existsSync(indexHtmlPath)) return [];
     const html = fs.readFileSync(indexHtmlPath, 'utf8');
@@ -116,6 +190,9 @@ console.log(`- boot splash: ${summary.bootSplash ? 'ok' : 'missing'}`);
 console.log(`- raw dbRead prewarm: ${summary.rawDbReadPrewarm ? 'ok' : 'missing'}`);
 console.log(`- mdxeditor entry preload absent: ${summary.mdxEditorEntryPreloadAbsent ? 'ok' : 'present'}`);
 console.log(`- static chunk graph acyclic: ${summary.staticChunkGraphAcyclic ? 'ok' : 'cyclic'}`);
+console.log(
+  `- packaged skills: ${summary.packagedSkills.status} (${summary.packagedSkills.packagedMarkdownCount}/${summary.packagedSkills.expectedMarkdownCount} md, config=${summary.packagedSkills.extraResourceConfigured ? 'ok' : 'missing'})`,
+);
 
 for (const chunk of summary.largestChunks) {
   console.log(`- ${chunk.fileName}: ${chunk.kib} KiB`);

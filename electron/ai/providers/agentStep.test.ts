@@ -946,4 +946,70 @@ describe('provider runAgentStep', () => {
       },
     ]);
   });
+
+  it('preserves salvaged DSML tool calls when tools are omitted and visible text is empty so fast_path can escalate, while stripping stray markup when visible text exists (ISS-057)', async () => {
+    const emptyVisibleSse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"我先尝试加载技能。"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ calls>\\n<｜｜DSML｜｜ invoke name=\\"skills.load\\">\\n<｜｜DSML｜｜ parameter name=\\"name\\" string=\\"true\\">task-and-energy-planning</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n</｜｜DSML｜｜ calls>"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const mixedVisibleSse = [
+      'data: {"choices":[{"delta":{"content":"先别慌，我们先把三门课排个复习顺序。<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name=\\"skills.load\\"><｜｜DSML｜｜ parameter name=\\"name\\" string=\\"true\\">exam-planning</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let idx = 0;
+    const fetchMock = vi.fn(async () => {
+      idx += 1;
+      return new Response((idx === 1 ? emptyVisibleSse : mixedVisibleSse).join(''), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    const streamedEmpty: string[] = [];
+    const stepEmpty = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: undefined,
+      messages: [{ role: 'user', content: '随便聊聊' }],
+      onDelta: { onTextDelta: (chunk) => streamedEmpty.push(chunk) },
+    });
+
+    expect(streamedEmpty.join('')).toBe('');
+    expect(stepEmpty.text).toBe('');
+    expect(stepEmpty.finishReason).toBe('tool_calls');
+    expect(stepEmpty.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'skills.load',
+        argumentsRaw: '{"name":"task-and-energy-planning"}',
+        argumentsParsed: { name: 'task-and-energy-planning' },
+      },
+    ]);
+
+    const streamedMixed: string[] = [];
+    const stepMixed = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: [],
+      messages: [{ role: 'user', content: '随便聊聊' }],
+      onDelta: { onTextDelta: (chunk) => streamedMixed.push(chunk) },
+    });
+
+    expect(streamedMixed.join('')).toBe('先别慌，我们先把三门课排个复习顺序。');
+    expect(stepMixed.text).toBe('先别慌，我们先把三门课排个复习顺序。');
+    expect(stepMixed.toolCalls).toEqual([]);
+  });
 });

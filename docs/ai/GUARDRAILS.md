@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-21（ISS-057）
+- 错误现象：开发态与测试环境全绿，但用户使用打包安装后的桌面端发送期末考试日程时，模型思考显示“技能目录里没给英文代号”并瞎猜 `exam-planning`，最终直接落入“我刚刚没有整理出完整回复”保底句。
+- 错误方向：① `package.json` 的 `build.extraResources` 漏配 `electron/ai/skills/**/*.md`，导致打包产物只有源码环境加载成功、真实安装包内置技能为 0；② `fast_path` 既复用带“必调 `skills.load`”的系统前缀又传 `tools: undefined` 却未在尾部说明当前无工具，同时 `openaiCompatible.ts` 在 `!ctx.hasTools` 时无条件丢弃挽救出的 DSML 工具调用，而 `agentLoop.test.ts` 用 mock `runAgentStep` 绕过了 provider 导致自动升级链断裂一直没被发现；③ `tier0Perception.ts` 漏掉口语考试与多日期行程陈述。
+- 正确做法：所有运行时需读取的非编译静态资产（如内置技能 Markdown）必须显式配置 `build.extraResources` 并在 `scripts/verify-startup-build.mjs` 对 `win-unpacked/resources/*` 做产物级核查；空技能目录不得输出必调指令头；跨层联动逻辑（如 provider 挽救调用 → `agentLoop` 快通道自动升级）必须补齐不 mock provider 的真实链路测试；在不破坏静态 `systemPrompt` 前缀缓存（`RL08`）前提下，在 `fast_path` 尾部显式注明无工具直答约束。
+- 触发条件：新增运行时静态资源目录、修改 `package.json` 打包配置、修改 `skillLoader.ts`、`tier0Perception.ts`、`agentLoop.ts` 快通道或 `openaiCompatible.ts` `finalizeAgentStepResult` 时。
+- 防复犯检查项：`skillLoader.test.ts` 与 `scripts/verify-startup-build.mjs` 必须持续校验 `extraResources` 与 `win-unpacked/resources/skills` 全部 `.md` 齐全且无 `.ts` 泄露；`agentLoop.test.ts` 必须保留使用真实 `createOpenAICompatibleProvider` 的快通道升级与危机隔离验证。
+- 关联模块：package.json / electron/ai/skills/skillLoader.ts / electron/ai/agentIpc.ts / electron/ai/providers/openaiCompatible.ts / electron/ai/agent/agentLoop.ts / electron/ai/agent/tier0Perception.ts / scripts/verify-startup-build.mjs
+
 - 日期：2026-12-21
 - 错误现象：历史 `ISS-024` 修复后，用户在实际使用 DeepSeek 模型提问时仍看到整段 `<｜｜DSML｜｜ calls>` 内部调用标记直接打印在聊天界面且工具全部未执行。
 - 错误方向：当初只按单次抓到的样本写了仅认单竖线 `<｜DSML｜` 的规则；在 `openaiCompatible.ts` 又复制了一份独立入口正则导致两处同步风险；测试只测了单一固定样本，离线 27 项门禁 `CP08` 压根未纳入 DSML 检查。

@@ -2,6 +2,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -399,6 +400,48 @@ describe('skillLoader', () => {
 
       expect(() => loadSkillCatalog(root)).toThrow(/重复技能名称/);
       expect(() => loadSkillCatalog(path.join(root, 'does-not-exist'))).toThrow(/不存在/);
+    });
+
+    it('declares built-in markdown skills in package.json extraResources and resolves packaged resourcesPath/skills cleanly (ISS-057)', () => {
+      const repoRoot = path.resolve(path.dirname(resolveDefaultSkillsRoot()), '../..');
+      const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+        build?: {
+          extraResources?: Array<{ from?: string; to?: string; filter?: string[] }>;
+        };
+      };
+      const extraResources = pkg.build?.extraResources ?? [];
+      const skillsEntry = extraResources.find(
+        (entry) => entry.from === 'electron/ai/skills' && entry.to === 'skills',
+      );
+      expect(skillsEntry, 'package.json build.extraResources 缺少 electron/ai/skills -> skills 打包配置').toBeDefined();
+      expect(skillsEntry?.filter).toContain('**/*.md');
+
+      const fakeBase = makeTempDir('lm-packaged-skills-');
+      const fakeResources = path.join(fakeBase, 'resources');
+      const fakeSkillDir = path.join(fakeResources, 'skills', 'demo-packaged');
+      mkdirSync(fakeSkillDir, { recursive: true });
+      writeFileSync(
+        path.join(fakeSkillDir, 'SKILL.md'),
+        '---\nname: demo-packaged\ncategory: planning\ncomposability: primary\ndescription: 打包内置技能测试。[不触发] 无\n---\n# 打包技能正文\n',
+        'utf8',
+      );
+
+      const resolved = resolveDefaultSkillsRoot({
+        currentDir: path.join(fakeResources, 'app.asar', 'dist-electron'),
+        resourcesPath: fakeResources,
+        cwd: fakeBase,
+      });
+      expect(resolved).toBe(path.join(fakeResources, 'skills'));
+
+      const packagedCatalog = loadSkillCatalog(resolved);
+      expect(packagedCatalog.skills.map((s) => s.summary.name)).toEqual(['demo-packaged']);
+    });
+
+    it('returns empty string from buildLevel1SkillsIndexPrompt when catalog has zero skills (ISS-057)', () => {
+      const emptyDir = makeTempDir('lm-skills-empty-');
+      const emptyCatalog = loadSkillCatalog(emptyDir);
+      expect(emptyCatalog.skills).toEqual([]);
+      expect(buildLevel1SkillsIndexPrompt(emptyCatalog)).toBe('');
     });
   });
 

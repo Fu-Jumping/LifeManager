@@ -67,6 +67,8 @@ const OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS = 60_000;
 const PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ARG_REPAIR_RETRIES = 2;
 const MAX_CONSECUTIVE_TOOL_FAILURES = 3;
+const FAST_PATH_NO_TOOLS_REMINDER =
+  '[当前通道说明] 当前为直答快通道，本轮未挂载任何工具（包括 skills.load）。严禁尝试调用工具或输出任何工具调用标记（如 DSML / XML / tool_call）；请直接用自然简体中文回应用户。';
 
 /**
  * 静态系统提示词前缀：严格保持跨轮、跨会话字节级不变，
@@ -2080,6 +2082,7 @@ export const runAgentLoop = async (
         if (perception.fastPathGuidance) {
           tailBlocks.push(`[响应指引]\n${perception.fastPathGuidance}`);
         }
+        tailBlocks.push(FAST_PATH_NO_TOOLS_REMINDER);
         const userTurnContent = `${normalizedInput}\n\n${tailBlocks.join('\n\n')}`;
         const fastMessages = compactConversationHistory(
           pruneToolObservations([
@@ -2167,6 +2170,9 @@ export const runAgentLoop = async (
             && stepResult.toolCalls.length > 0;
 
           if (shouldEscalateToAgentLoop) {
+            if (streamedText || streamedReasoning) {
+              emitDelta('reset', '');
+            }
             fastPathFallbackUsage = usageSummary;
           } else {
             const finalReplyText = trimmedText

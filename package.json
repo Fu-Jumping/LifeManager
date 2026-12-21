@@ -93,6 +93,13 @@
       {
         "from": "build/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "electron/ai/skills",
+        "to": "skills",
+        "filter": [
+          "**/*.md"
+        ]
       }
     ],
     "publish": [

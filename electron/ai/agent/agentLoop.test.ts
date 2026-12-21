@@ -18,6 +18,7 @@ import {
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from '../providerRegistry';
+import { createOpenAICompatibleProvider } from '../providers/openaiCompatible';
 import type { AIStreamDeltaKind } from '../streamBridge';
 import type {
   AgentRegisteredTool,
@@ -2199,6 +2200,131 @@ describe('agentLoop', () => {
       expect(crisisResult.emotionLevel).toBe('crisis');
       expect(crisisResult.route).toBe('fast_path');
       expect(seenTools[1]).toBeUndefined();
+    });
+
+    it('escalates real OpenAI-compatible fast_path double-pipe DSML tool attempts into agent_loop and keeps crisis isolated (ISS-057)', async () => {
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      let callCount = 0;
+
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedBodies.push(JSON.parse(String(init?.body)));
+        callCount += 1;
+
+        if (callCount === 1) {
+          // fast_path 请求：模型输出思考 + 纯双竖线 DSML 工具调用（无可见正文）
+          const sse = [
+            'data: {"choices":[{"delta":{"reasoning_content":"尝试加载技能"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ calls>\\n<｜｜DSML｜｜ invoke name=\\"skills.load\\">\\n<｜｜DSML｜｜ parameter name=\\"name\\" string=\\"true\\">task-and-energy-planning</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n</｜｜DSML｜｜ calls>"}}]}\n\n',
+            'data: [DONE]\n\n',
+          ].join('');
+          return new Response(sse, {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          });
+        }
+
+        if (callCount === 2) {
+          // 升级进入 agent_loop 后的第 1 步：带 tools，正常发起工具调用
+          const sse = [
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_escalated_1","type":"function","function":{"name":"list_tasks","arguments":"{\\"date\\":\\"2026-12-21\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n',
+            'data: [DONE]\n\n',
+          ].join('');
+          return new Response(sse, {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          });
+        }
+
+        // 升级进入 agent_loop 后的第 2 步：输出完整中文答复
+        const sse = [
+          'data: {"choices":[{"delta":{"content":"已经切到完整通道帮你查完了当前安排。"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join('');
+        return new Response(sse, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      });
+
+      const realProvider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+      const realRegistry: AIProviderRegistry = { get: () => realProvider };
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const streamEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+
+      const result = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-real-fastpath-escalate',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          input: '随便聊聊吧',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ds',
+          toolBus,
+          registry: realRegistry,
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+          onStreamDelta: (_runId, event) => streamEvents.push(event),
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.route).toBe('agent_loop');
+      expect(result.replyText).toBe('已经切到完整通道帮你查完了当前安排。');
+      expect(result.replyText).not.toContain('我刚刚没有整理出完整回复');
+      expect(result.toolTrace).toHaveLength(1);
+      expect(result.toolTrace[0]).toMatchObject({ toolName: 'list_tasks', status: 'succeeded' });
+      expect(capturedBodies).toHaveLength(3);
+      // Request 1 是 fast_path：静态 systemPrompt 保持字节不变、无 tools、用户尾部含快通道提醒
+      expect(capturedBodies[0].tools).toBeUndefined();
+      const req1Messages = capturedBodies[0].messages as Array<{ role: string; content: string }>;
+      expect(req1Messages[0].content).toBe('STATIC_PREFIX_PROMPT');
+      expect(req1Messages[req1Messages.length - 1].content).toContain('[当前通道说明]');
+      // Request 2 已真正升级到 agent_loop：携带真实 tools，且不再携带无工具快通道提醒
+      expect(Array.isArray(capturedBodies[1].tools)).toBe(true);
+      expect((capturedBodies[1].tools as unknown[]).length).toBeGreaterThan(0);
+      const req2Messages = capturedBodies[1].messages as Array<{ role: string; content: string }>;
+      expect(req2Messages[0].content).toBe('STATIC_PREFIX_PROMPT');
+      expect(req2Messages[req2Messages.length - 1].content).not.toContain('[当前通道说明]');
+      // 流式事件零 DSML 泄露，且在升级前发出 reset 清理失败的快通道思考
+      const allStreamedText = streamEvents
+        .filter((e) => e.kind === 'text-delta')
+        .map((e) => e.payload)
+        .join('');
+      expect(allStreamedText).not.toContain('DSML');
+      expect(allStreamedText).toContain('已经切到完整通道帮你查完了当前安排');
+      expect(streamEvents.some((e) => e.kind === 'reset')).toBe(true);
+
+      // 危机场景下即便模型输出 DSML 工具调用，也绝不允许升级到带工具的 agent_loop
+      const crisisFetch = vi.fn(async () => new Response(
+        [
+          'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name=\\"tasks.list\\"></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ].join(''),
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ));
+      const crisisProvider = createOpenAICompatibleProvider({ fetchImpl: crisisFetch as typeof fetch });
+      const crisisResult = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-real-crisis-no-escalate',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          input: '我不想活了',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ds',
+          toolBus,
+          registry: { get: () => crisisProvider },
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+        },
+      );
+      expect(crisisFetch).toHaveBeenCalledTimes(1);
+      expect(crisisResult.route).toBe('fast_path');
+      expect(crisisResult.emotionLevel).toBe('crisis');
+      expect(crisisResult.toolTrace).toEqual([]);
     });
   });
 });

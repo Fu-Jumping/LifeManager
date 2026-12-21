@@ -168,7 +168,10 @@ export const createAIAgentService = (
   const now = deps.now ?? (() => new Date().toISOString());
   const emitDelta = deps.onStreamDelta ?? sendAIStreamDelta;
   const skillCatalog = loadSkillCatalog(deps.skillsRoot);
-  const defaultSystemPrompt = `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${buildLevel1SkillsIndexPrompt(skillCatalog)}`;
+  const level1SkillsIndexPrompt = buildLevel1SkillsIndexPrompt(skillCatalog);
+  const defaultSystemPrompt = level1SkillsIndexPrompt
+    ? `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${level1SkillsIndexPrompt}`
+    : DEFAULT_AGENT_SYSTEM_PROMPT;
 
   // 仅在本次 resume 生命周期内暂存预期版本号，支撑重启后跨 mutateDB 队列的二次同步 OCC 检查。
   const resumeVersionsByKey = new Map<string, AgentExpectedVersion[]>();
