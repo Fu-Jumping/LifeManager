@@ -273,6 +273,23 @@ const parseDsmlInvokesFromContent = (
       paramMatch = DSML_PARAMETER_REGEX.exec(body);
     }
 
+    let normalizedArgs: Record<string, unknown> = args;
+    const argKeys = Object.keys(args);
+    if (
+      isPlainObject(args.arguments)
+      && (
+        (argKeys.length === 1 && argKeys[0] === 'arguments')
+        || (
+          argKeys.length === 2
+          && argKeys.includes('name')
+          && argKeys.includes('arguments')
+          && (typeof args.name !== 'string' || args.name.trim() === name)
+        )
+      )
+    ) {
+      normalizedArgs = args.arguments;
+    }
+
     const id = `dsml_call_${toolCalls.length + 1}`;
     if (!name) {
       toolCalls.push({
@@ -285,8 +302,8 @@ const parseDsmlInvokesFromContent = (
       toolCalls.push({
         id,
         name,
-        argumentsRaw: JSON.stringify(args),
-        argumentsParsed: args,
+        argumentsRaw: JSON.stringify(normalizedArgs),
+        argumentsParsed: normalizedArgs,
       });
     }
     invokeMatch = DSML_INVOKE_REGEX.exec(innerContent);

@@ -791,7 +791,7 @@ describe('openai-compatible provider runChat', () => {
       const body = JSON.parse(String(init?.body));
       expect(body.response_format).toBeUndefined();
       expect(body.temperature).toBe(0.6);
-      expect(body.max_tokens).toBe(1200);
+      expect(body.max_tokens).toBe(8192);
       expect(body.messages).toEqual([
         { role: 'system', content: 'system-prompt' },
         { role: 'user', content: '你好' },

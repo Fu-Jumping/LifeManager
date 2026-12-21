@@ -1012,4 +1012,72 @@ describe('provider runAgentStep', () => {
     expect(stepMixed.text).toBe('先别慌，我们先把三门课排个复习顺序。');
     expect(stepMixed.toolCalls).toEqual([]);
   });
+
+  it('allocates sufficient tiered max_tokens for thinking models (8192) vs standard models (4096) and recognizes deepseek-flash (ISS-058)', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body)));
+      return createJsonResponse(200, {
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '好的' } }],
+        output_text: '好的',
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    // 1. Official deepseek-flash (inherent thinking model) -> 8192 and does NOT send thinking: disabled
+    await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '排期末复习' }],
+    });
+    expect(capturedBodies[0].max_tokens).toBe(8192);
+    expect(capturedBodies[0].thinking).toBeUndefined();
+
+    // 2. Standard OpenAI non-thinking model -> 4096
+    await provider.runAgentStep!({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+    });
+    expect(capturedBodies[1].max_output_tokens).toBe(4096);
+
+    // 3. Explicit reasoningEffort on any model -> 8192
+    await provider.runAgentStep!({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'o3-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '深度推理' }],
+    });
+    expect(capturedBodies[2].max_output_tokens).toBe(8192);
+
+    // 4. Explicit maxTokens override is respected
+    await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      maxTokens: 2048,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '简短回复' }],
+    });
+    expect(capturedBodies[3].max_tokens).toBe(2048);
+  });
 });

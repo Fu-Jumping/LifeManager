@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-21（ISS-058）
+- 错误现象：用户在打包客户端使用 DeepSeek 官方 `deepseek-flash` 并选“详尽”篇幅发送三门期末考试安排时，前 8 项工具均成功执行，但最终回复退化为误导性的「已到达本轮执行上限，以下是当前处理进展」（并夹带「未能完成项：检索历史对话」）。
+- 错误方向：① 此前修 `ISS-036` 时仅调大反思信 `maxTokens` 到 2400，未顺手清理 `openaiCompatible.ts` / `azureOpenAI.ts` 主对话写死的 `1200` 上限；对于思考过程与正文共用 `max_tokens` 的推理模型（如 `deepseek-flash`、`deepseek-reasoner`、`Qwen3`、`GLM-5`、`o3`），3,607 字长思考直接吃光 1200 额度导致 `finish_reason: length` 且正文为空；② `agentLoop.ts` 对空正文既未识别 `length` 截断做压缩思考重试，又把所有空正文统一套用「已到达本轮执行上限」误导文案；③ 历史真模型测试集中在关闭思考的硅基流动旧模型，长期未覆盖强制长思考模型与 `deepseek-flash`。
+- 正确做法：主对话与聊天默认输出上限统一经 `resolveDefaultAgentStepMaxTokens` 分层（常规模型 `4096`，思考类模型或开启思考深度 `8192`）；`agent_loop` 与 `fast_path` 遇到 `finishReason === 'length' | 'max_output_tokens'` 且正文为空时自动压缩思考重试 1 次（保持静态 `systemPrompt` 字节级不变），保底汇总必须如实区分截断/空响应/步数上限/安全保护；新增官方思考模型需同步登记 `agentModelCapabilities.ts` 与 `isModelInherentThinkingMode`。
+- 触发条件：修改 `openaiCompatible.ts` / `azureOpenAI.ts` 输出参数、`agentLoop.ts` 收口/重试/保底逻辑、`agentModelCapabilities.ts` 或接入新思考型模型时。
+- 防复犯检查项：禁止在主对话或聊天请求中写死 `<= 1200` 的 `max_tokens` / `max_output_tokens`；`agentStep.test.ts` 与 `agentLoop.test.ts` 必须持续覆盖思考模型 `8192` 上限与 `finishReason: 'length'` 空正文自动补救。
+- 关联模块：src/shared/ai/agentModelCapabilities.ts / electron/ai/providers/openaiCompatible.ts / electron/ai/providers/azureOpenAI.ts / electron/ai/agent/agentLoop.ts / electron/ai/xmlReactFallback.ts / electron/ai/skills/academic-coaching/SKILL.md
+
 - 日期：2026-12-21（ISS-057）
 - 错误现象：开发态与测试环境全绿，但用户使用打包安装后的桌面端发送期末考试日程时，模型思考显示“技能目录里没给英文代号”并瞎猜 `exam-planning`，最终直接落入“我刚刚没有整理出完整回复”保底句。
 - 错误方向：① `package.json` 的 `build.extraResources` 漏配 `electron/ai/skills/**/*.md`，导致打包产物只有源码环境加载成功、真实安装包内置技能为 0；② `fast_path` 既复用带“必调 `skills.load`”的系统前缀又传 `tools: undefined` 却未在尾部说明当前无工具，同时 `openaiCompatible.ts` 在 `!ctx.hasTools` 时无条件丢弃挽救出的 DSML 工具调用，而 `agentLoop.test.ts` 用 mock `runAgentStep` 绕过了 provider 导致自动升级链断裂一直没被发现；③ `tier0Perception.ts` 漏掉口语考试与多日期行程陈述。

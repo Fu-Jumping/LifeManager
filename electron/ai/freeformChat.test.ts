@@ -55,7 +55,7 @@ describe('AI freeform chat', () => {
       expect(body).toMatchObject({
         model: 'Qwen/Qwen3-8B',
         temperature: 0.6,
-        max_tokens: 1200,
+        max_tokens: 8192,
       });
       expect(body.response_format).toBeUndefined();
       expect(body.messages).toEqual([

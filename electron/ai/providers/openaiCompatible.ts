@@ -756,6 +756,29 @@ export interface PreparedAgentStepContext {
   effectiveToolChoice: 'auto' | 'none' | 'required' | undefined;
 }
 
+export const DEFAULT_AGENT_STEP_MAX_TOKENS = 4096;
+export const THINKING_AGENT_STEP_MAX_TOKENS = 8192;
+
+export const resolveDefaultAgentStepMaxTokens = (
+  providerPreset: AgentStepRequest['providerPreset'],
+  model: string,
+  isThinkingActive: boolean,
+): number => {
+  if (isThinkingActive) {
+    return THINKING_AGENT_STEP_MAX_TOKENS;
+  }
+  const normalizedModel = model.trim().toLowerCase();
+  if (
+    providerPreset === 'deepseek'
+    || /(?:deepseek|reasoner|r1|qwq|thinking|qwen3|glm[-_/. ]?(?:4\.[567]|5|z1)|kimi|gemini-2\.5|gemini-3|(?:^|[/_-])(?:o[134](?:$|[/_-])|gpt-5(?:$|[/_.-])))/.test(
+      normalizedModel,
+    )
+  ) {
+    return THINKING_AGENT_STEP_MAX_TOKENS;
+  }
+  return DEFAULT_AGENT_STEP_MAX_TOKENS;
+};
+
 const isModelInherentThinkingMode = (
   providerPreset: AgentStepRequest['providerPreset'],
   model: string,
@@ -763,7 +786,7 @@ const isModelInherentThinkingMode = (
 ): boolean => {
   const normalizedModel = model.trim().toLowerCase();
   if (providerPreset === 'deepseek') {
-    return /(?:reasoner|r1)/.test(normalizedModel);
+    return /(?:reasoner|r1|flash)/.test(normalizedModel);
   }
   if (providerPreset === 'dashscope-qwen') {
     return /(?:qwq|thinking)/.test(normalizedModel) || /^qwen3(?!.*instruct)/.test(normalizedModel);
@@ -985,7 +1008,8 @@ export const buildResponsesAgentBody = (
   return {
     model: request.model,
     input: inputItems,
-    max_output_tokens: request.maxTokens ?? 1200,
+    max_output_tokens: request.maxTokens
+      ?? resolveDefaultAgentStepMaxTokens(request.providerPreset, request.model, ctx.isThinkingActive),
     ...(request.enableStreaming ? { stream: true } : {}),
     ...responsesExtras,
     ...(request.temperature !== undefined && !ctx.profile.supportsReasoningEffort
@@ -1080,7 +1104,8 @@ const buildChatAgentBody = (
     ...(ctx.profile.supportsReasoningEffort
       ? {}
       : { temperature: request.temperature ?? 0.6 }),
-    max_tokens: request.maxTokens ?? 1200,
+    max_tokens: request.maxTokens
+      ?? resolveDefaultAgentStepMaxTokens(request.providerPreset, request.model, ctx.isThinkingActive),
       ...(ctx.hasTools && !useXmlFallback
         ? {
         tools: ctx.frozen.tools.map((tool) => ({
@@ -1467,6 +1492,11 @@ export const createOpenAICompatibleProvider = (deps: {
         content: message.content,
       }));
 
+      const defaultChatMaxTokens = resolveDefaultAgentStepMaxTokens(
+        request.providerPreset,
+        request.model,
+        isExplicitAIReasoningEffort(request.reasoningEffort),
+      );
       const buildChatBody = (surface: AIValidationSurface): Record<string, unknown> => {
         if (surface === 'responses') {
           return {
@@ -1484,7 +1514,7 @@ export const createOpenAICompatibleProvider = (deps: {
                 }],
               })),
             ],
-            max_output_tokens: request.maxTokens ?? 1200,
+            max_output_tokens: request.maxTokens ?? defaultChatMaxTokens,
             ...(request.enableStreaming ? { stream: true } : {}),
             ...responsesExtras,
           };
@@ -1499,7 +1529,7 @@ export const createOpenAICompatibleProvider = (deps: {
           ...(request.enableStreaming ? { stream: true } : {}),
           ...chatExtras,
           temperature: request.temperature ?? 0.6,
-          max_tokens: request.maxTokens ?? 1200,
+          max_tokens: request.maxTokens ?? defaultChatMaxTokens,
         };
       };
 

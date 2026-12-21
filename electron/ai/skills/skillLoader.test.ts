@@ -569,5 +569,16 @@ describe('skillLoader', () => {
       expect(allowed.has('web.search')).toBe(true);
       expect(allowed.has('memory.save_fact')).toBe(false);
     });
+
+    it('allows read-only chat.search_history in academic-coaching while keeping destructive writes blocked (ISS-058)', () => {
+      const catalog = loadSkillCatalog();
+      const academic = catalog.byName.get('academic-coaching')!;
+      const state = createRunSkillState('neutral');
+      activateSkillInRun(state, academic);
+      const allowed = getEffectiveAllowedTools(state)!;
+      expect(allowed.has('chat.search_history')).toBe(true);
+      expect(allowed.has('memory.save_fact')).toBe(false);
+      expect(allowed.has('task.softDelete')).toBe(false);
+    });
   });
 });

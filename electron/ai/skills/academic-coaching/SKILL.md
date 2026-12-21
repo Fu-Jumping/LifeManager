@@ -6,6 +6,7 @@ allowed-tools:
   - context.get_daily_snapshot
   - records.query
   - records.search_fulltext
+  - chat.search_history
   - planning.get_energy_budget
   - notes.list_tree
   - notes.search

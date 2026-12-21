@@ -43,6 +43,7 @@ import {
   createLinkedAbortSignal,
   createStreamTimeoutController,
   finalizeAgentStepResult,
+  resolveDefaultAgentStepMaxTokens,
   isNativeToolUnsupportedHttpError,
   prepareAgentStepContext,
   readAgentStepNonStreamingBody,
@@ -460,7 +461,12 @@ export const createAzureOpenAIProvider = (deps: {
               }],
             })),
           ],
-          max_output_tokens: request.maxTokens ?? 1200,
+          max_output_tokens: request.maxTokens
+            ?? resolveDefaultAgentStepMaxTokens(
+              'azure-openai',
+              request.model,
+              isExplicitAIReasoningEffort(request.reasoningEffort),
+            ),
           ...(request.enableStreaming ? { stream: true } : {}),
           ...(isExplicitAIReasoningEffort(request.reasoningEffort)
             ? { reasoning: { effort: request.reasoningEffort } }

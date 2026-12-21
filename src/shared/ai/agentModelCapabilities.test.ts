@@ -34,7 +34,7 @@ describe('agentModelCapabilities', () => {
   });
 
   it('resolves DeepSeek and DashScope Qwen thinking-loop constraints', () => {
-    for (const model of ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v3', 'deepseek-v4-flash']) {
+    for (const model of ['deepseek-chat', 'deepseek-reasoner', 'deepseek-flash', 'deepseek-v3', 'deepseek-v4-flash']) {
       const profile = resolveAgentModelToolProfile('deepseek', model);
       expect(profile.nativeToolsMode).toBe('supported');
       expect(profile.preserveReasoningContentInToolLoop).toBe(true);

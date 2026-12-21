@@ -64,7 +64,7 @@ const resolveDefaultToolProfile = (
       });
 
     case 'deepseek': {
-      const isKnownSupported = /^(?:deepseek-chat|deepseek-reasoner|deepseek-v|deepseek-r)/.test(
+      const isKnownSupported = /^(?:deepseek-chat|deepseek-reasoner|deepseek-flash|deepseek-v|deepseek-r)/.test(
         normalizedModel,
       );
       return createBaseProfile({
@@ -114,7 +114,7 @@ const resolveDefaultToolProfile = (
     }
 
     case 'siliconflow': {
-      const isMainlineModel = /(?:qwen|qwq|deepseek[-_/. ]?(?:v3|v4|r1|chat|reasoner)|glm[-_/. ]?(?:4|5|z1)|kimi)/.test(
+      const isMainlineModel = /(?:qwen|qwq|deepseek[-_/. ]?(?:v3|v4|r1|chat|reasoner|flash)|glm[-_/. ]?(?:4|5|z1)|kimi)/.test(
         normalizedModel,
       );
       return createBaseProfile({

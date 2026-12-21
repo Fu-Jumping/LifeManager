@@ -406,4 +406,26 @@ describe('xmlReactFallback', () => {
       expect(emitted.join(''), `${safe.id} stream`).toBe(safe.text);
     }
   });
+
+  it('unwraps nested { name, arguments } parameters inside DSML invoke blocks (ISS-058)', () => {
+    const nestedDsml = [
+      '<｜｜DSML｜｜ calls>',
+      '<｜｜DSML｜｜ invoke name="chat.search_history">',
+      '<｜｜DSML｜｜ parameter name="name" string="true">chat.search_history</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="arguments" string="false">{"query":"考试","limit":20}</｜｜DSML｜｜ parameter>',
+      '</｜｜DSML｜｜ invoke>',
+      '</｜｜DSML｜｜ calls>',
+    ].join('\n');
+
+    const parsed = parseXmlToolCalls(nestedDsml);
+    expect(parsed.visibleText).toBe('');
+    expect(parsed.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'chat.search_history',
+        argumentsRaw: '{"query":"考试","limit":20}',
+        argumentsParsed: { query: '考试', limit: 20 },
+      },
+    ]);
+  });
 });

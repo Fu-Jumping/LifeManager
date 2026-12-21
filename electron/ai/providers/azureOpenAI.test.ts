@@ -238,7 +238,7 @@ describe('azure-openai provider runChat', () => {
 
       const body = JSON.parse(String(init?.body));
       expect(body.text).toBeUndefined();
-      expect(body.max_output_tokens).toBe(1200);
+      expect(body.max_output_tokens).toBe(4096);
       expect(body.reasoning).toBeUndefined();
       expect(body.input).toEqual([
         {

@@ -2326,5 +2326,138 @@ describe('agentLoop', () => {
       expect(crisisResult.emotionLevel).toBe('crisis');
       expect(crisisResult.toolTrace).toEqual([]);
     });
+
+    it('recovers automatically when thinking exhausts max_tokens (finishReason=length, empty text) in both agent_loop and fast_path, and reports truthful truncation notice if retry also truncates (ISS-058)', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const captured: AgentStepRequest[] = [];
+      let callIdx = 0;
+
+      const registry = createTestRegistry(async (req) => {
+        captured.push(req);
+        callIdx += 1;
+        if (callIdx === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            reasoning: '先查一下任务。',
+            toolCalls: [{ id: 'tc-len-1', name: 'list_tasks', argumentsRaw: '{"date":"2026-12-21"}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (callIdx === 2) {
+          // 模拟长思考耗尽 max_tokens 导致正文为空、finishReason = 'length'
+          req.onDelta?.onReasoningDelta?.('很长很长的思考过程被截断在半句...');
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            reasoning: '很长很长的思考过程被截断在半句...',
+            toolCalls: [],
+            finishReason: 'length',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '已根据你的三门考试时间整理好分阶段复习方案。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const streamEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      const recovered = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-length-recover',
+          input: '帮我查今天任务并排三门考试复习',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+          onStreamDelta: (_runId, ev) => streamEvents.push(ev),
+        },
+      );
+
+      expect(recovered.ok).toBe(true);
+      expect(recovered.replyText).toBe('已根据你的三门考试时间整理好分阶段复习方案。');
+      expect(recovered.replyText).not.toContain('已到达本轮执行上限');
+      expect(captured).toHaveLength(3);
+      // 静态 systemPrompt 全程字节不变（守住 RL08）
+      expect(new Set(captured.map((r) => r.systemPrompt)).size).toBe(1);
+      // 重试步禁用工具、传入更大上限并提示压缩思考直出答复
+      expect(captured[2].tools).toEqual([]);
+      expect(captured[2].toolChoice).toBe('none');
+      expect(captured[2].maxTokens).toBeGreaterThanOrEqual(8192);
+      const retryTail = captured[2].messages[captured[2].messages.length - 1];
+      expect(retryTail.content).toContain('压缩内部思考');
+      expect(streamEvents.some((e) => e.kind === 'reset')).toBe(true);
+
+      // 若重试依然因 length 截断为空正文，不得谎报“已到达本轮执行上限”
+      const alwaysLengthRegistry = createTestRegistry(async (req) => {
+        if (req.messages.length === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-len-2', name: 'list_tasks', argumentsRaw: '{"date":"2026-12-21"}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '',
+          reasoning: '仍在思考中...',
+          toolCalls: [],
+          finishReason: 'length',
+        };
+      });
+      const stillTruncated = await runAgentLoop(
+        createBaseInput({ runId: 'run-length-double-trunc', input: '帮我查今天任务' }),
+        { apiKey: 'sk-ok', toolBus, registry: alwaysLengthRegistry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+      expect(stillTruncated.ok).toBe(true);
+      expect(stillTruncated.replyText).not.toContain('已到达本轮执行上限');
+      expect(stillTruncated.replyText).toContain('输出长度上限');
+
+      // fast_path 遇到 length 截断空正文同样自动重试 1 次且不挂任何工具
+      const fastCaptured: AgentStepRequest[] = [];
+      let fastIdx = 0;
+      const fastLengthRegistry = createTestRegistry(async (req) => {
+        fastCaptured.push(req);
+        fastIdx += 1;
+        if (fastIdx === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            reasoning: '想太多被截断...',
+            toolCalls: [],
+            finishReason: 'length',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '我在，有什么想聊的随时说。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const fastRecovered = await runAgentLoop(
+        createBaseInput({ runId: 'run-fast-length-recover', input: '你好' }),
+        { apiKey: 'sk-ok', toolBus, registry: fastLengthRegistry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+      expect(fastRecovered.ok).toBe(true);
+      expect(fastRecovered.route).toBe('fast_path');
+      expect(fastRecovered.replyText).toBe('我在，有什么想聊的随时说。');
+      expect(fastCaptured).toHaveLength(2);
+      expect(fastCaptured[1].tools).toBeUndefined();
+      expect(fastCaptured[1].maxTokens).toBeGreaterThanOrEqual(8192);
+    });
   });
 });
