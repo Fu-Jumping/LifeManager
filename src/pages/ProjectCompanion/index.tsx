@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
-import { PaperPage } from '../../components/paper';
+import { PaperPage, DSButton } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import type { ProjectCompanionSectionKey } from './components/ProjectCompanionSections';
 import { PROJECT_COMPANION_SECTIONS } from './components/ProjectCompanionSections';
@@ -11,6 +11,7 @@ import CountdownTimer from '../CountdownTimer';
 import {
   PROJECT_COMPANION_CREATE_EVENT,
   ProjectCompanionToastContext,
+  type ProjectCompanionToastOptions,
 } from './pcToastContext';
 import './ProjectCompanion.css';
 import './pc-prototype.css';
@@ -47,6 +48,8 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const [leftOpen, setLeftOpen] = useState<boolean>(() => !getInitialNarrow());
   const [railNode, setRailNode] = useState<HTMLElement | null>(null);
   const [toastText, setToastText] = useState('');
+  const [toastAction, setToastAction] = useState<{ label: string; onAction: () => void | Promise<void> } | null>(null);
+  const [toastActionBusy, setToastActionBusy] = useState(false);
   const [toastVisible, setToastVisible] = useState(false);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -59,21 +62,48 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     countdowns: 0,
   });
 
-  const showPcToast = useCallback((message: string) => {
+  const showPcToast = useCallback((message: string, options?: ProjectCompanionToastOptions) => {
+    const nextAction = options?.actionLabel && options?.onAction
+      ? { label: options.actionLabel, onAction: options.onAction }
+      : null;
+    const durationMs = options?.durationMs ?? (nextAction ? 4500 : 2200);
     setToastText(message);
+    setToastAction(nextAction);
+    setToastActionBusy(false);
     setToastVisible(true);
     if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
     if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
-    // 2.2s 后先淡出，再清空文案，避免淡出动画中途文字突然消失。
+    // 到时后先淡出，再清空文案，避免淡出动画中途文字突然消失。
     toastHideTimerRef.current = window.setTimeout(() => {
       setToastVisible(false);
       toastHideTimerRef.current = null;
-    }, 2200);
+    }, durationMs);
     toastClearTimerRef.current = window.setTimeout(() => {
       setToastText('');
+      setToastAction(null);
+      setToastActionBusy(false);
       toastClearTimerRef.current = null;
-    }, 2400);
+    }, durationMs + 200);
   }, []);
+
+  const handleToastActionClick = useCallback(async () => {
+    if (!toastAction || toastActionBusy) return;
+    const run = toastAction.onAction;
+    setToastActionBusy(true);
+    if (toastHideTimerRef.current) {
+      window.clearTimeout(toastHideTimerRef.current);
+      toastHideTimerRef.current = null;
+    }
+    if (toastClearTimerRef.current) {
+      window.clearTimeout(toastClearTimerRef.current);
+      toastClearTimerRef.current = null;
+    }
+    try {
+      await run();
+    } finally {
+      setToastActionBusy(false);
+    }
+  }, [toastAction, toastActionBusy]);
 
   useEffect(() => () => {
     if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
@@ -263,13 +293,27 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           </div>
 
           <div
-            className={`pc-toast${toastVisible ? ' is-show' : ''}`}
+            className={`pc-toast${toastVisible ? ' is-show' : ''}${toastVisible && toastAction ? ' is-interactive' : ''}`}
             id="pc-toast"
             role="status"
             aria-live="polite"
             data-testid="project-companion-toast"
           >
-            {toastText}
+            <span className="pc-toast__text">{toastText}</span>
+            {toastAction ? (
+              <DSButton
+                size="sm"
+                mode="outlined"
+                intent="solid"
+                icon="undo"
+                className="pc-toast__action"
+                disabled={toastActionBusy}
+                data-testid="project-companion-toast-action"
+                onClick={() => void handleToastActionClick()}
+              >
+                {toastAction.label}
+              </DSButton>
+            ) : null}
           </div>
         </div>
       </PaperPage>

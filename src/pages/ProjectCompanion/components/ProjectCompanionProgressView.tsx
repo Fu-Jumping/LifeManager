@@ -6,8 +6,8 @@ import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import type { ProgressRecord, Task } from '../../../types';
 import PaperEmptyState from './PaperEmptyState';
-import { paperFloatingPanelClassNames } from '../../../components/paper';
-import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
+import { PaperPopover, paperFloatingPanelClassNames } from '../../../components/paper';
+import { applyTaskProgress, setProjectTaskStatus, softDeleteProgressRecord } from '../../../commands/taskProgress';
 import { softDeleteTask } from '../../../commands/tasks';
 import {
   getProjectStatus,
@@ -95,6 +95,14 @@ const defaultStepFor = (task: Task): number => (task.progressConfig?.unit === '�
 /** 步进器加减幅度（原型行 33507：分钟型 ±15，其余 ±1）。 */
 const stepDeltaFor = (task: Task): number => (task.progressConfig?.unit === '分钟' ? 15 : 1);
 
+/** 自定义推进浮层快捷档位：按目标上限过滤并去重。 */
+const quickAdvancePresetsFor = (task: Task): number[] => {
+  const total = Math.max(1, Math.round(task.progressConfig?.total || 1));
+  const base = task.progressConfig?.unit === '分钟' ? [15, 30, 45, 60] : [1, 2, 3, 5];
+  const filtered = base.filter((value) => value <= total);
+  return filtered.length > 0 ? filtered : [1];
+};
+
 const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> = ({
   tasks,
   progressRecords,
@@ -113,9 +121,11 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const showPcToast = useProjectCompanionToast();
   const [filter, setFilter] = useState<ProgressFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // 行内步长与详情面板备注步长为组件态（不落库；原型 step 字段即会话内记忆，原型行 33513）。
+  // 行内默认快捷步长与详情面板备注步长为组件态（不落库；快捷编辑弹窗保存时通过 lastSavedStep 同步）。
   const [stepValues, setStepValues] = useState<Record<string, number>>({});
   const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
+  const [customPopoverTaskId, setCustomPopoverTaskId] = useState<string | null>(null);
+  const [customAmountDraft, setCustomAmountDraft] = useState<string>('1');
   const [noteValue, setNoteValue] = useState('');
   const [actingIds, setActingIds] = useState<Set<string>>(() => new Set());
   const actingIdsRef = useRef<Set<string>>(new Set());
@@ -263,7 +273,37 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     setActingIds(new Set(actingIdsRef.current));
   };
 
-  const handleAdvance = async (task: Task) => {
+  const buildUndoProgressToastOptions = (
+    task: Task,
+    recordId: string | undefined,
+    previousManualStatus: 'paused' | 'not_started' | null,
+  ) => {
+    if (!recordId) return undefined;
+    return {
+      actionLabel: '撤销',
+      durationMs: 4500,
+      onAction: async () => {
+        if (!beginTaskAction(task.id)) return;
+        try {
+          const undoResult = await softDeleteProgressRecord(recordId);
+          if (previousManualStatus === 'paused' || previousManualStatus === 'not_started') {
+            await setProjectTaskStatus({ taskId: task.id, date: today, status: previousManualStatus });
+          }
+          if (undoResult.changed) {
+            showPcToast(`已撤销「${task.title}」的本次推进`);
+            onTaskRefresh();
+          }
+        } catch (error) {
+          console.error('Failed to undo project progress:', error);
+          message.error('撤销推进失败，请重试');
+        } finally {
+          endTaskAction(task.id);
+        }
+      },
+    };
+  };
+
+  const handleAdvance = async (task: Task, overrideStep?: number) => {
     const status = getProjectStatus(task, today, dayStartHour);
     if (status === 'completed') return;
     const dayBlockMessage = getDayBlockMessage(task);
@@ -272,8 +312,12 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       return;
     }
     if (!beginTaskAction(task.id)) return;
+    setCustomPopoverTaskId(null);
+    const previousManualStatus = task.projectMeta?.manualStatus ?? null;
     try {
-      const step = commitStepDraft(task, `list:${task.id}`);
+      const step = overrideStep !== undefined
+        ? clampStepFor(task, overrideStep)
+        : getStep(task);
       if (status === 'paused' || status === 'not_started') {
         await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
       }
@@ -293,7 +337,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         ? formatRecordValue(result.record, task)
         : { value: step, unit: task.progressConfig?.unit || '次' };
       setSelectedId(task.id);
-      showPcToast(`${task.title} 已推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`);
+      showPcToast(
+        `${task.title} 已推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`,
+        buildUndoProgressToastOptions(task, result.record?.id, previousManualStatus),
+      );
       onTaskRefresh();
     } catch (error) {
       console.error('Failed to advance project progress:', error);
@@ -301,6 +348,23 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     } finally {
       endTaskAction(task.id);
     }
+  };
+
+  const openCustomPopover = (task: Task) => {
+    setCustomAmountDraft(String(getStep(task)));
+    setCustomPopoverTaskId(task.id);
+  };
+
+  const nudgeCustomAmountDraft = (task: Task, delta: number) => {
+    const parsed = Number.parseInt(customAmountDraft, 10);
+    const base = Number.isNaN(parsed) ? getStep(task) : parsed;
+    setCustomAmountDraft(String(clampStepFor(task, base + delta)));
+  };
+
+  const handleCustomAdvanceSubmit = (task: Task) => {
+    const parsed = Number.parseInt(customAmountDraft, 10);
+    const amount = Number.isNaN(parsed) ? getStep(task) : clampStepFor(task, parsed);
+    void handleAdvance(task, amount);
   };
 
   const handleNoteSubmit = async (task: Task) => {
@@ -314,6 +378,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       return;
     }
     if (!beginTaskAction(task.id)) return;
+    const previousManualStatus = task.projectMeta?.manualStatus ?? null;
     try {
       const step = commitStepDraft(task, `detail:${task.id}`);
       if (status === 'paused' || status === 'not_started') {
@@ -335,7 +400,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         ? formatRecordValue(result.record, task)
         : { value: step, unit: task.progressConfig?.unit || '次' };
       setNoteValue('');
-      showPcToast(`已记录推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`);
+      showPcToast(
+        `已记录推进 ${applied.value > 0 ? '+' : ''}${applied.value} ${applied.unit}`,
+        buildUndoProgressToastOptions(task, result.record?.id, previousManualStatus),
+      );
       onTaskRefresh();
     } catch (error) {
       console.error('Failed to record project note:', error);
@@ -495,8 +563,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
               const isTaskActing = actingIds.has(task.id);
               const rowControlsDisabled = done || Boolean(dayBlockMessage) || isTaskActing;
               const step = getStep(task);
-              const listDraftKey = `list:${task.id}`;
+              const unit = metrics?.unit || '次';
               const stepDelta = stepDeltaFor(task);
+              const quickPresets = quickAdvancePresetsFor(task);
+              const isCustomPopoverOpen = customPopoverTaskId === task.id;
               const dueText = task.endDate ? ` · 截止 ${formatDate(task.endDate)}` : '';
               const badgeClassName = status === 'completed'
                 ? ' is-done'
@@ -554,58 +624,140 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     </div>
                   </div>
                   <div className="pc-proj-row__actions">
-                    <div
-                      className={`pc-stepper${rowControlsDisabled ? ' is-disabled' : ''}`}
-                      title={done ? '该项目已完成' : (dayBlockMessage ?? '调整本次推进步长')}
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="pc-stepper__btn"
-                        aria-label="减少步长"
-                        disabled={rowControlsDisabled}
-                        onClick={() => stepByDelta(task, listDraftKey, -stepDelta)}
+                    {done ? (
+                      <DSButton
+                        size="sm"
+                        mode="secondary"
+                        className="pc-proj-advance-btn is-done"
+                        disabled
+                        data-testid={`project-companion-quick-advance-${task.id}`}
                       >
-                        <FigmaIcon name="minus" size={12} aria-hidden />
-                      </button>
-                      <input
-                        type="number"
-                        className="pc-stepper__input"
-                        min={1}
-                        max={Math.max(1, task.progressConfig?.total || 1)}
-                        value={stepDrafts[listDraftKey] ?? String(step)}
-                        disabled={rowControlsDisabled}
-                        aria-label={`本次推进数量 ${task.title}`}
-                        onChange={(event) => setStepDrafts((previous) => ({ ...previous, [listDraftKey]: event.target.value }))}
-                        onBlur={() => commitStepDraft(task, listDraftKey)}
-                        onKeyDown={(event) => {
-                          if (isImeComposingEvent(event)) return;
-                          if (event.key === 'Enter') {
-                            event.preventDefault();
-                            commitStepDraft(task, listDraftKey);
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="pc-stepper__btn"
-                        aria-label="增加步长"
-                        disabled={rowControlsDisabled}
-                        onClick={() => stepByDelta(task, listDraftKey, stepDelta)}
+                        已完成
+                      </DSButton>
+                    ) : (
+                      <div
+                        className="pc-proj-advance-group"
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        <FigmaIcon name="plus" size={12} aria-hidden />
-                      </button>
-                    </div>
-                    <DSButton
-                      size="sm"
-                      mode={done ? 'secondary' : 'primary'}
-                      className={`pc-proj-advance-btn${done ? ' is-done' : ''}`}
-                      disabled={rowControlsDisabled}
-                      title={!done && dayBlockMessage ? dayBlockMessage : undefined}
-                      onClick={() => void handleAdvance(task)}
-                    >
-                      {done ? '已完成' : '推进'}
-                    </DSButton>
+                        <DSButton
+                          size="sm"
+                          mode="primary"
+                          className="pc-proj-advance-btn pc-proj-advance-btn--split-main"
+                          disabled={rowControlsDisabled}
+                          title={dayBlockMessage ?? `点击立即推进 ${step} ${unit}`}
+                          aria-label={`推进 ${task.title} +${step} ${unit}`}
+                          data-testid={`project-companion-quick-advance-${task.id}`}
+                          onClick={() => void handleAdvance(task)}
+                        >
+                          +{step} {unit}
+                        </DSButton>
+                        <PaperPopover
+                          trigger="click"
+                          placement="bottomRight"
+                          arrow={false}
+                          open={isCustomPopoverOpen && !rowControlsDisabled}
+                          onOpenChange={(nextOpen) => {
+                            if (rowControlsDisabled) return;
+                            if (nextOpen) {
+                              openCustomPopover(task);
+                            } else if (customPopoverTaskId === task.id) {
+                              setCustomPopoverTaskId(null);
+                            }
+                          }}
+                          content={(
+                            <div
+                              className="pc-advance-popover"
+                              data-testid={`project-companion-custom-advance-popover-${task.id}`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <div className="pc-advance-popover__presets" role="group" aria-label="快捷推进档位">
+                                {quickPresets.map((preset) => (
+                                  <DSButton
+                                    key={preset}
+                                    size="sm"
+                                    mode="outlined"
+                                    intent="solid"
+                                    className="pc-advance-popover__preset-btn"
+                                    disabled={rowControlsDisabled}
+                                    onClick={() => void handleAdvance(task, preset)}
+                                  >
+                                    +{preset} {unit}
+                                  </DSButton>
+                                ))}
+                              </div>
+                              <form
+                                className="pc-advance-popover__custom"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  handleCustomAdvanceSubmit(task);
+                                }}
+                              >
+                                <div className="pc-stepper">
+                                  <button
+                                    type="button"
+                                    className="pc-stepper__btn"
+                                    aria-label="减少自定义推进数量"
+                                    disabled={rowControlsDisabled}
+                                    onClick={() => nudgeCustomAmountDraft(task, -stepDelta)}
+                                  >
+                                    <FigmaIcon name="minus" size={12} aria-hidden />
+                                  </button>
+                                  <input
+                                    type="number"
+                                    className="pc-stepper__input"
+                                    min={1}
+                                    max={Math.max(1, task.progressConfig?.total || 1)}
+                                    value={customAmountDraft}
+                                    disabled={rowControlsDisabled}
+                                    aria-label={`自定义推进数量 ${task.title}`}
+                                    onChange={(event) => setCustomAmountDraft(event.target.value)}
+                                    onKeyDown={(event) => {
+                                      if (isImeComposingEvent(event)) return;
+                                      if (event.key === 'Enter') {
+                                        event.preventDefault();
+                                        handleCustomAdvanceSubmit(task);
+                                      }
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="pc-stepper__btn"
+                                    aria-label="增加自定义推进数量"
+                                    disabled={rowControlsDisabled}
+                                    onClick={() => nudgeCustomAmountDraft(task, stepDelta)}
+                                  >
+                                    <FigmaIcon name="plus" size={12} aria-hidden />
+                                  </button>
+                                  <span className="pc-stepper__unit">{unit}</span>
+                                </div>
+                                <DSButton
+                                  htmlType="submit"
+                                  size="sm"
+                                  mode="primary"
+                                  disabled={rowControlsDisabled}
+                                >
+                                  确认推进
+                                </DSButton>
+                              </form>
+                            </div>
+                          )}
+                        >
+                          <DSButton
+                            size="sm"
+                            mode="primary"
+                            iconOnly
+                            icon="chevron-down"
+                            className="pc-proj-advance-more"
+                            disabled={rowControlsDisabled}
+                            title={dayBlockMessage ?? '选择其他推进数量'}
+                            aria-label={`选择其他推进数量 ${task.title}`}
+                            aria-haspopup="dialog"
+                            aria-expanded={isCustomPopoverOpen}
+                            data-testid={`project-companion-custom-advance-trigger-${task.id}`}
+                          />
+                        </PaperPopover>
+                      </div>
+                    )}
                     <DSButton
                       size="sm"
                       mode="outlined"

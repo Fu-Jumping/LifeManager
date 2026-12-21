@@ -117,20 +117,23 @@ describe('ProjectCompanionProgressPanel', () => {
     });
   });
 
-  it('PRJ-04: quick edit onSaved syncs step back to list stepper even after list step was edited', async () => {
+  it('PRJ-04: quick edit onSaved syncs step back to quick-advance button and detail stepper even after step was edited', async () => {
     render(
       <AntdApp>
         <ProjectCompanionProgressPanel />
       </AntdApp>,
     );
 
-    const listInput = (await screen.findByLabelText('本次推进数量 阅读计划')) as HTMLInputElement;
-    expect(listInput.value).toBe('1');
+    const quickAdvanceBtn = await screen.findByTestId('project-companion-quick-advance-p1');
+    expect(quickAdvanceBtn).toHaveTextContent('+1 次');
+    const detailInput = screen.getByLabelText('备注推进数量') as HTMLInputElement;
+    expect(detailInput.value).toBe('1');
 
-    // 在列表里先把步长改成 3（写入视图 stepValues）
-    fireEvent.change(listInput, { target: { value: '3' } });
-    fireEvent.blur(listInput);
-    expect(listInput.value).toBe('3');
+    // 先在详情栏里把步长改成 3（写入视图 stepValues）
+    fireEvent.change(detailInput, { target: { value: '3' } });
+    fireEvent.blur(detailInput);
+    expect(detailInput.value).toBe('3');
+    expect(quickAdvanceBtn).toHaveTextContent('+3 次');
 
     // 打开快编弹窗，把单步步长改成 5 并保存
     fireEvent.click(screen.getByRole('button', { name: '编辑 阅读计划' }));
@@ -141,7 +144,8 @@ describe('ProjectCompanionProgressPanel', () => {
 
     await waitFor(() => {
       expect(saveTask).toHaveBeenCalledTimes(1);
-      expect(listInput.value).toBe('5');
+      expect(detailInput.value).toBe('5');
+      expect(quickAdvanceBtn).toHaveTextContent('+5 次');
     });
   });
 });

@@ -5,7 +5,16 @@
  */
 import { createContext, useContext } from 'react';
 
-export type ShowProjectCompanionToast = (message: string) => void;
+export interface ProjectCompanionToastOptions {
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+  durationMs?: number;
+}
+
+export type ShowProjectCompanionToast = (
+  message: string,
+  options?: ProjectCompanionToastOptions,
+) => void;
 
 export const ProjectCompanionToastContext = createContext<ShowProjectCompanionToast>(() => {});
 

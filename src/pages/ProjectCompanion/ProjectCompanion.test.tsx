@@ -6,12 +6,13 @@ import type { DBData, ProgressRecord, Task } from '../../types';
 import ProjectCompanion from './index';
 
 const getDB = vi.fn();
+const updateDB = vi.fn();
 let database: Partial<DBData>;
 
 vi.mock('../../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
   getDB: (...args: unknown[]) => getDB(...args),
-  updateDB: vi.fn(),
+  updateDB: (...args: unknown[]) => updateDB(...args),
   replaceAllData: vi.fn(),
 }));
 
@@ -66,6 +67,10 @@ describe('ProjectCompanion', () => {
       countdowns: [],
     };
     getDB.mockReset().mockImplementation(async () => database);
+    updateDB.mockReset().mockImplementation(async (key: keyof DBData, value: unknown) => {
+      database = { ...database, [key]: value };
+      return database;
+    });
   });
 
   it('defaults to progress and switches the three embedded panels', async () => {
@@ -295,5 +300,46 @@ describe('ProjectCompanion', () => {
       globalThis.ResizeObserver = OriginalResizeObserver;
       Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });
     }
+  });
+
+  it('shows interactive undo toast after one-click +1 advance and reverts progress on click', async () => {
+    database = {
+      tasks: [projectTask('整理作品集')],
+      progressRecords: [
+        {
+          id: 'seed-rec-1',
+          taskId: '整理作品集',
+          date: '2026-08-01',
+          unitType: 'count',
+          delta: 2,
+          source: 'manager',
+          createdAt: '2026-08-01T08:00:00.000Z',
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      countdowns: [],
+    };
+
+    render(
+      <AntdApp>
+        <ProjectCompanion />
+      </AntdApp>,
+    );
+
+    const quickBtn = await screen.findByTestId('project-companion-quick-advance-整理作品集');
+    expect(quickBtn).toHaveTextContent('+1 次');
+    fireEvent.click(quickBtn);
+
+    const undoBtn = await screen.findByTestId('project-companion-toast-action');
+    expect(undoBtn).toHaveTextContent('撤销');
+    expect(screen.getByTestId('project-companion-toast')).toHaveClass('is-interactive');
+    expect(database.tasks?.[0]?.progressConfig?.currentCount).toBe(3);
+
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(database.tasks?.[0]?.progressConfig?.currentCount).toBe(2);
+      expect(screen.getByTestId('project-companion-toast')).toHaveTextContent('已撤销「整理作品集」的本次推进');
+    });
   });
 });

@@ -836,12 +836,65 @@
   min-inline-size: 30px;
 }
 
+.pc-shell .pc-proj-advance-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 7px;
+}
+
 .pc-shell .pc-proj-advance-btn {
   min-block-size: 30px;
   padding: 4px 11px;
   border-radius: 7px;
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-proj-advance-btn--split-main {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  padding-inline: 11px 9px;
+}
+
+.pc-shell .pc-proj-advance-more {
+  inline-size: 26px;
+  min-inline-size: 26px;
+  min-block-size: 30px;
+  padding: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-start-end-radius: 7px;
+  border-end-end-radius: 7px;
+  border-inline-start: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.pc-advance-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-inline-size: 210px;
+  padding: 2px;
+}
+
+.pc-advance-popover__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pc-advance-popover__preset-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-advance-popover__custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-advance-popover__custom .pc-stepper {
+  flex: 1 1 auto;
 }
 
 .pc-shell .pc-proj-advance-btn.is-done,
@@ -1491,6 +1544,9 @@
   inset-block-end: 28px;
   max-inline-size: calc(100% - 112px);
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   padding: 8px 14px;
   border: 1px solid var(--p-line-strong);
   border-radius: 8px;
@@ -1508,6 +1564,22 @@
 .pc-shell .pc-toast.is-show {
   opacity: 1;
   transform: translateY(0);
+}
+
+.pc-shell .pc-toast.is-interactive {
+  pointer-events: auto;
+}
+
+.pc-shell .pc-toast__text {
+  line-height: 1.4;
+}
+
+.pc-shell .pc-toast__action {
+  flex: none;
+  block-size: 26px;
+  min-block-size: 26px;
+  padding-inline: 8px;
+  font-size: 12px;
 }
 
 

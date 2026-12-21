@@ -4,12 +4,25 @@ import { App as AntdApp } from 'antd';
 import { useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProgressRecord, Task } from '../../../types';
-import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
+import { applyTaskProgress, setProjectTaskStatus, softDeleteProgressRecord } from '../../../commands/taskProgress';
+import { ProjectCompanionToastContext, type ProjectCompanionToastOptions } from '../pcToastContext';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
 vi.mock('../../../commands/taskProgress', () => ({
-  applyTaskProgress: vi.fn(async () => ({ changed: true })),
+  applyTaskProgress: vi.fn(async () => ({
+    changed: true,
+    record: {
+      id: 'rec-created-1',
+      taskId: 'speaking',
+      date: '2026-08-18',
+      unitType: 'count',
+      delta: 1,
+      source: 'manager',
+      createdAt: '2026-08-18T08:00:00.000Z',
+    },
+  })),
   setProjectTaskStatus: vi.fn(async () => ({ changed: true })),
+  softDeleteProgressRecord: vi.fn(async () => ({ changed: true })),
 }));
 
 vi.mock('../../../commands/tasks', () => ({
@@ -89,9 +102,12 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.queryByText('阶段型项目')).not.toBeInTheDocument();
     expect(screen.queryByText('持续型项目')).not.toBeInTheDocument();
 
-    // 行内步进器与推进按钮。
-    expect(screen.getAllByRole('button', { name: '推进' }).length).toBe(2);
-    expect(screen.getAllByRole('button', { name: '增加步长' }).length).toBeGreaterThan(0);
+    // 行内一步直达快捷推进按钮与自定义推进下拉触发器。
+    expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+1 次');
+    expect(screen.getByTestId('project-companion-quick-advance-health')).toHaveTextContent('+1 次');
+    expect(screen.getByTestId('project-companion-custom-advance-trigger-speaking')).toBeInTheDocument();
+    // 底部详情备注栏保留步进器。
+    expect(screen.getByLabelText('备注推进数量')).toBeInTheDocument();
 
     // 选中详情面板（默认选中第一行）；无独立补录按钮行（原型行 33578-33604）。
     expect(screen.getByTestId('project-companion-progress-detail')).toBeInTheDocument();
@@ -108,11 +124,67 @@ describe('ProjectCompanionProgressView', () => {
     expect(onEditProject).toHaveBeenCalledWith(speaking);
   });
 
-  it('honours the step override from the quick edit modal', () => {
+  it('honours the step override from the quick edit modal on the quick-advance button and detail stepper', () => {
     renderView([task('speaking', '英语口语提升路线', 4)], [], { speaking: 5 });
 
-    const inputs = screen.getAllByLabelText('本次推进数量 英语口语提升路线');
-    expect((inputs[0] as HTMLInputElement).value).toBe('5');
+    expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+5 次');
+    const detailStep = screen.getByLabelText('备注推进数量') as HTMLInputElement;
+    expect(detailStep.value).toBe('5');
+  });
+
+  it('advances immediately on one-click +1 button, supports custom popover advance, and triggers undo via toast action', async () => {
+    const speaking = task('speaking', '英语口语提升路线', 4);
+    const toastSpy = vi.fn<(msg: string, opts?: ProjectCompanionToastOptions) => void>();
+    const onTaskRefresh = vi.fn();
+
+    render(
+      <AntdApp>
+        <ProjectCompanionToastContext.Provider value={toastSpy}>
+          <ProjectCompanionProgressView
+            tasks={[speaking]}
+            progressRecords={[]}
+            onTaskRefresh={onTaskRefresh}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+          />
+        </ProjectCompanionToastContext.Provider>
+      </AntdApp>,
+    );
+
+    // 1. 一步直达点击「+1 次」立刻落库并弹出带撤销动作的轻提示
+    fireEvent.click(screen.getByTestId('project-companion-quick-advance-speaking'));
+    await waitFor(() => {
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'speaking',
+        mode: 'delta',
+        value: 1,
+      }));
+    });
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.stringContaining('英语口语提升路线 已推进 +1 次'),
+      expect.objectContaining({ actionLabel: '撤销', onAction: expect.any(Function) }),
+    );
+
+    // 2. 点击轻提示里的撤销回调，调用 softDeleteProgressRecord 撤回刚创建的流水
+    const undoAction = toastSpy.mock.calls[0]?.[1]?.onAction;
+    await act(async () => {
+      await undoAction?.();
+    });
+    expect(softDeleteProgressRecord).toHaveBeenCalledWith('rec-created-1');
+
+    // 3. 点右侧下拉箭头打开自定义推进浮层，点「+3 次」预设立刻推进 3 次且不改写主按钮默认「+1 次」
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-speaking'));
+    const popover = await screen.findByTestId('project-companion-custom-advance-popover-speaking');
+    fireEvent.click(within(popover).getByRole('button', { name: '+3 次' }));
+    await waitFor(() => {
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'speaking',
+        mode: 'delta',
+        value: 3,
+      }));
+    });
+    expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+1 次');
   });
 
   it('shows the paper empty state with the home 3D icon when no project tasks exist', () => {
@@ -212,15 +284,16 @@ describe('ProjectCompanionProgressView', () => {
     // 历史 minute 流水不会错读为当前项目的「次」
     expect(screen.getByText('+30 分钟')).toBeInTheDocument();
 
-    // 步长框允许清空并在 blur 时夹取
-    const listStepInput = screen.getByLabelText('本次推进数量 英语口语') as HTMLInputElement;
-    fireEvent.change(listStepInput, { target: { value: '' } });
-    expect(listStepInput.value).toBe('');
-    fireEvent.change(listStepInput, { target: { value: '4' } });
-    fireEvent.blur(listStepInput);
-    expect(listStepInput.value).toBe('4');
+    // 详情备注栏步长框允许清空并在 blur 时夹取
+    const detailStepInput = screen.getByLabelText('备注推进数量') as HTMLInputElement;
+    fireEvent.change(detailStepInput, { target: { value: '' } });
+    expect(detailStepInput.value).toBe('');
+    fireEvent.change(detailStepInput, { target: { value: '4' } });
+    fireEvent.blur(detailStepInput);
+    expect(detailStepInput.value).toBe('4');
+    expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+4 次');
 
-    // 快编保存后 lastSavedStep 覆写旧 stepValues
+    // 快编保存后 lastSavedStep 覆写旧 stepValues 并同步更新主按钮文案
     rerender(
       <AntdApp>
         <ProjectCompanionProgressView
@@ -234,7 +307,8 @@ describe('ProjectCompanionProgressView', () => {
         />
       </AntdApp>,
     );
-    expect(listStepInput.value).toBe('7');
+    expect(detailStepInput.value).toBe('7');
+    expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+7 次');
   });
 
   it('PRJ-07: filters archived tasks, shows paused/not_started badges & rail counts, and clears paused on advance', async () => {
@@ -278,9 +352,8 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getAllByText('搁置').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('未开始').length).toBeGreaterThanOrEqual(2);
 
-    // 点击搁置项目的「推进」按钮：先清除 manualStatus: 'paused' 再推进
-    const advanceButtons = screen.getAllByRole('button', { name: '推进' });
-    fireEvent.click(advanceButtons[0]);
+    // 点击搁置项目的快捷推进按钮：先清除 manualStatus: 'paused' 再推进
+    fireEvent.click(screen.getByTestId('project-companion-quick-advance-paused-1'));
 
     await waitFor(() => {
       expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
@@ -341,9 +414,10 @@ describe('ProjectCompanionProgressView', () => {
       </AntdApp>,
     );
 
-    const advBtn = screen.getByRole('button', { name: '推进' });
+    const advBtn = screen.getByTestId('project-companion-quick-advance-day-1');
     expect(advBtn).toBeDisabled();
     expect(advBtn).toHaveAttribute('title', '今日天数已记录');
+    expect(screen.getByTestId('project-companion-custom-advance-trigger-day-1')).toBeDisabled();
     expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
 
     const futureDayTask: Task = {
@@ -366,7 +440,7 @@ describe('ProjectCompanionProgressView', () => {
       </AntdApp>,
     );
 
-    const futureAdvBtn = screen.getByRole('button', { name: '推进' });
+    const futureAdvBtn = screen.getByTestId('project-companion-quick-advance-day-future');
     expect(futureAdvBtn).toBeDisabled();
     expect(futureAdvBtn).toHaveAttribute('title', '项目尚未开始');
     expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
@@ -398,15 +472,15 @@ describe('ProjectCompanionProgressView', () => {
         </AntdApp>,
       );
 
-      expect(screen.getByRole('button', { name: '推进' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: '推进' })).toHaveAttribute('title', '今日天数已记录');
+      expect(screen.getByTestId('project-companion-quick-advance-day-rollover')).toBeDisabled();
+      expect(screen.getByTestId('project-companion-quick-advance-day-rollover')).toHaveAttribute('title', '今日天数已记录');
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: '推进' })).not.toBeDisabled();
+        expect(screen.getByTestId('project-companion-quick-advance-day-rollover')).not.toBeDisabled();
       });
     } finally {
       vi.useRealTimers();
@@ -457,7 +531,7 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByTestId('project-companion-progress-detail')).toHaveTextContent('每日阅读天数');
 
     // 推进未开始项目时清除 manualStatus: 'not_started'
-    fireEvent.click(screen.getAllByRole('button', { name: '推进' })[0]);
+    fireEvent.click(screen.getByTestId('project-companion-quick-advance-ns-1'));
     await waitFor(() => {
       expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
         taskId: 'ns-1',
