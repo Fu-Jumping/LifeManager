@@ -954,6 +954,13 @@ export const hasFreshLocalStoreLookupQuery = (userInput: string): boolean => {
   if (/(?:怎么用|怎么保护|如何设置|什么是|为什么会)/u.test(userInput)) {
     return false;
   }
+  if (
+    /(?:有没有必要|要不要|需不需要|该不该|值不值得|适不适合|合不合适|有没有用|有没有意义|有没有道理|有没有建议|有没有办法|你觉得|你认为|你怎么看|给点建议|建不建议|设一些|设几个)/u.test(
+      userInput,
+    )
+  ) {
+    return false;
+  }
   if (/(?:刚才|刚刚|前面|上面|之前聊|再确认一遍|再说一遍)/u.test(userInput)) {
     return false;
   }
@@ -961,7 +968,7 @@ export const hasFreshLocalStoreLookupQuery = (userInput: string): boolean => {
     userInput,
   );
   const hasLookupSignal =
-    /(?:是什么|叫啥|叫什么|多少|哪[几一二两三四五六七八九十天篇条本个]|有没有|完成没有|状态|达标|帮我查|帮我翻|帮我找|帮我看看|翻一下|查一下|我写的|我记的|里写|里记|记录里)/u.test(
+    /(?:是什么|叫啥|叫什么|多少|哪[几一二两三四五六七八九十天篇条本个]|有没有(?!必要|用|意义|道理|建议|办法|关系|帮助|区别|差别|好处|坏处)|完成没有|状态|达标|帮我查|帮我翻|帮我找|帮我看看|翻一下|查一下|我写的|我记的|里写|里记|记录里)/u.test(
       userInput,
     );
   return hasDomainStore && hasLookupSignal;
@@ -1294,6 +1301,7 @@ const executeAgentLoopSteps = async (
         && hasFreshLocalStoreLookupQuery(state.userInput)
         && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
         && !isClarificationOrRefusalReply(sanitizedStepText);
+      const hasClaimedFakeRead = detectUnverifiedReadClaim(sanitizedStepText);
       const isUnverifiedFakeRead =
         !isUnverifiedFakeSave
         && hasAvailableDataTool
@@ -1301,7 +1309,7 @@ const executeAgentLoopSteps = async (
         && state.emotionLevel !== 'distressed'
         && !hasExecutedDataReadTool(state.toolTrace, deps.toolBus)
         && (
-          (hasExplicitPersonalLookupRequest(state.userInput) && detectUnverifiedReadClaim(sanitizedStepText))
+          (hasExplicitPersonalLookupRequest(state.userInput) && hasClaimedFakeRead)
           || requiresMandatoryMultiTurnRead
         );
 
@@ -1320,6 +1328,10 @@ const executeAgentLoopSteps = async (
         emitDelta('reset', '');
         continue;
       }
+
+      const shouldOverwriteWithFakeReadFailsafe =
+        isUnverifiedFakeRead
+        && (hasClaimedFakeRead || (!isSoftLanding && requiresMandatoryMultiTurnRead));
 
       const isLengthTruncatedEmpty =
         !sanitizedStepText.trim()
@@ -1358,7 +1370,7 @@ const executeAgentLoopSteps = async (
 
       const replyText = isUnverifiedFakeSave
         ? FAKE_WRITE_FAILSAFE_NOTICE
-        : isUnverifiedFakeRead
+        : shouldOverwriteWithFakeReadFailsafe
           ? FAKE_READ_FAILSAFE_NOTICE
           : sanitizedStepText.trim()
             ? sanitizedStepText
@@ -1368,7 +1380,7 @@ const executeAgentLoopSteps = async (
       }
       if (isUnverifiedFakeSave) {
         emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_WRITE_FAILSAFE_NOTICE}` : replyText);
-      } else if (isUnverifiedFakeRead) {
+      } else if (shouldOverwriteWithFakeReadFailsafe) {
         emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_READ_FAILSAFE_NOTICE}` : replyText);
       } else if (!stepStreamedText && replyText) {
         emitDelta('text-delta', replyText);

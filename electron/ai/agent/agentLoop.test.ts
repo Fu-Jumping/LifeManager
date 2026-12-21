@@ -2459,5 +2459,44 @@ describe('agentLoop', () => {
       expect(fastCaptured[1].tools).toBeUndefined();
       expect(fastCaptured[1].maxTokens).toBeGreaterThanOrEqual(8192);
     });
+
+    it('does not misclassify multi-turn advisory questions like "有没有必要设任务" as mandatory record lookups and never overwrites honest soft-landing advice (ISS-059)', async () => {
+      // 1. 意见/建议类问句不应被误判为强制查库
+      expect(hasFreshLocalStoreLookupQuery('你觉得有没有必要给这段时间设一些任务或者进度性任务')).toBe(false);
+      expect(hasFreshLocalStoreLookupQuery('要不要给这三门课建几个复习待办？')).toBe(false);
+      expect(hasFreshLocalStoreLookupQuery('你认为每天设一个专注打卡任务有没有用？')).toBe(false);
+
+      // 2. 真实记录查询依然准确命中
+      expect(hasFreshLocalStoreLookupQuery('今天有没有到期的高数任务？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我笔记里有没有写过分布式系统的重点？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('昨天有没有睡眠数据？')).toBe(true);
+
+      // 3. 多轮追问规划意见时，即使前面有工具受阻触发收口，也不应把模型诚实给出的建议清空覆盖成“未完成本地资料检索”
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const honestAdvice = '有必要设少量进度型节点任务，不建议设每天打卡型任务。可以围绕分布式系统和软件工程2各设 2～3 个阶段节点。';
+      const registry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'ok',
+        text: honestAdvice,
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+
+      const res = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-advisory-no-overwrite',
+          input: '你觉得有没有必要给这段时间设一些任务或者进度性任务',
+          history: [
+            { role: 'user', content: '1月7号是软件工程2，1月12号是习概，1月18号是分布式系统。' },
+            { role: 'assistant', content: '已为你规划好三段式复习节奏。' },
+          ],
+        }),
+        { apiKey: 'sk-ok', toolBus, registry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+
+      expect(res.ok).toBe(true);
+      expect(res.replyText).toBe(honestAdvice);
+      expect(res.replyText).not.toContain('暂时无法确认你的笔记或记录里是否有这条内容');
+    });
   });
 });

@@ -238,6 +238,14 @@ const readTagAttribute = (attrs: string, attrName: string): string => {
   return (match?.[1] ?? match?.[2] ?? '').trim();
 };
 
+const DSML_PLACEHOLDER_INVOKE_NAMES = new Set([
+  'tool_call',
+  'function_call',
+  'tool',
+  'function',
+  'call',
+]);
+
 const parseDsmlInvokesFromContent = (
   innerContent: string,
   toolCalls: AgentToolCall[],
@@ -248,9 +256,10 @@ const parseDsmlInvokesFromContent = (
   while (invokeMatch !== null) {
     matchedAny = true;
     const invokeAttrs = invokeMatch[1] ?? '';
-    const name = readTagAttribute(invokeAttrs, 'name');
+    let resolvedName = readTagAttribute(invokeAttrs, 'name');
     const body = invokeMatch[2] ?? '';
     const args: Record<string, unknown> = {};
+    let hasParamTag = false;
 
     DSML_PARAMETER_REGEX.lastIndex = 0;
     let paramMatch: RegExpExecArray | null = DSML_PARAMETER_REGEX.exec(body);
@@ -260,6 +269,7 @@ const parseDsmlInvokesFromContent = (
       const isStringAttr = readTagAttribute(paramAttrs, 'string').toLowerCase();
       const rawParamValue = (paramMatch[2] ?? '').trim();
       if (paramName) {
+        hasParamTag = true;
         if (isStringAttr === 'false') {
           try {
             args[paramName] = JSON.parse(rawParamValue);
@@ -274,24 +284,65 @@ const parseDsmlInvokesFromContent = (
     }
 
     let normalizedArgs: Record<string, unknown> = args;
-    const argKeys = Object.keys(args);
+    if (!hasParamTag) {
+      const trimmedBody = body.trim();
+      const isPlaceholderName = DSML_PLACEHOLDER_INVOKE_NAMES.has(resolvedName.toLowerCase());
+      if (!trimmedBody && isPlaceholderName) {
+        invokeMatch = DSML_INVOKE_REGEX.exec(innerContent);
+        continue;
+      }
+      if (trimmedBody) {
+        try {
+          const parsedBody = parseJsonObjectLenient(trimmedBody);
+          if (isPlainObject(parsedBody)) {
+            if (
+              isPlaceholderName
+              && typeof parsedBody.name === 'string'
+              && parsedBody.name.trim()
+            ) {
+              resolvedName = parsedBody.name.trim();
+              if (isPlainObject(parsedBody.arguments)) {
+                normalizedArgs = parsedBody.arguments;
+              } else if (typeof parsedBody.arguments === 'string' && parsedBody.arguments.trim()) {
+                try {
+                  const nestedArgs = parseJsonObjectLenient(parsedBody.arguments);
+                  if (isPlainObject(nestedArgs)) {
+                    normalizedArgs = nestedArgs;
+                  }
+                } catch {
+                  normalizedArgs = {};
+                }
+              } else {
+                normalizedArgs = {};
+              }
+            } else if (!isPlaceholderName) {
+              normalizedArgs = parsedBody;
+            }
+          }
+        } catch {
+          // 非 JSON 正文保持既有空对象回退行为
+        }
+      }
+    }
+
+    const argKeys = Object.keys(normalizedArgs);
     if (
-      isPlainObject(args.arguments)
+      isPlainObject(normalizedArgs.arguments)
       && (
         (argKeys.length === 1 && argKeys[0] === 'arguments')
         || (
           argKeys.length === 2
           && argKeys.includes('name')
           && argKeys.includes('arguments')
-          && (typeof args.name !== 'string' || args.name.trim() === name)
+          && (typeof normalizedArgs.name !== 'string' || normalizedArgs.name.trim() === resolvedName)
         )
       )
     ) {
-      normalizedArgs = args.arguments;
+      normalizedArgs = normalizedArgs.arguments;
     }
 
     const id = `dsml_call_${toolCalls.length + 1}`;
-    if (!name) {
+    if (!resolvedName) {
       toolCalls.push({
         id,
         name: '',
@@ -301,7 +352,7 @@ const parseDsmlInvokesFromContent = (
     } else {
       toolCalls.push({
         id,
-        name,
+        name: resolvedName,
         argumentsRaw: JSON.stringify(normalizedArgs),
         argumentsParsed: normalizedArgs,
       });

@@ -428,4 +428,53 @@ describe('xmlReactFallback', () => {
       },
     ]);
   });
+
+  it('unwraps raw JSON inside <invoke name="tool_call"> and ignores empty placeholder invoke shells after extracting nested <tool_call> (ISS-059)', () => {
+    const rawJsonInsideInvoke = [
+      '<｜｜DSML｜｜ calls>',
+      '<｜｜DSML｜｜ invoke name="tool_call">',
+      '{"name":"records.query","arguments":{"collection":"tasks","limit":30}}',
+      '</｜｜DSML｜｜ invoke>',
+      '</｜｜DSML｜｜ calls>',
+    ].join('\n');
+
+    const parsedRaw = parseXmlToolCalls(rawJsonInsideInvoke);
+    expect(parsedRaw.visibleText).toBe('');
+    expect(parsedRaw.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'records.query',
+        argumentsRaw: '{"collection":"tasks","limit":30}',
+        argumentsParsed: { collection: 'tasks', limit: 30 },
+      },
+    ]);
+
+    const nestedToolCallInsideInvoke = [
+      '<｜｜DSML｜｜ calls>',
+      '<｜｜DSML｜｜ invoke name="tool_call">',
+      '<tool_call>{"name":"records.query","arguments":{"collection":"tasks"}}</tool_call>',
+      '</｜｜DSML｜｜ invoke>',
+      '<｜｜DSML｜｜ invoke name="tool_call">',
+      '<tool_call>{"name":"planning.get_energy_budget","arguments":{"startDate":"2026-12-21"}}</tool_call>',
+      '</｜｜DSML｜｜ invoke>',
+      '</｜｜DSML｜｜ calls>',
+    ].join('\n');
+
+    const parsedNested = parseXmlToolCalls(nestedToolCallInsideInvoke);
+    expect(parsedNested.visibleText).toBe('');
+    expect(parsedNested.toolCalls).toEqual([
+      {
+        id: 'xml_call_1',
+        name: 'records.query',
+        argumentsRaw: '{"collection":"tasks"}',
+        argumentsParsed: { collection: 'tasks' },
+      },
+      {
+        id: 'xml_call_2',
+        name: 'planning.get_energy_budget',
+        argumentsRaw: '{"startDate":"2026-12-21"}',
+        argumentsParsed: { startDate: '2026-12-21' },
+      },
+    ]);
+  });
 });

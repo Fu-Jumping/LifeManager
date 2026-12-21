@@ -41,7 +41,9 @@ const createBaseProfile = (
   forbidToolChoiceRequiredWhenThinking: false,
   preserveExtraContent: false,
   opaqueToolCallId: false,
-  encodeDotToolNames: false,
+  // OpenAI 及主流兼容接口均要求函数名严格满足 ^[a-zA-Z0-9_-]+$（不允许英文点号），
+  // 全渠道默认在传输边界将 `records.query` 编码为 `records__query` 并在回包解码还原（ISS-054/059）。
+  encodeDotToolNames: true,
   allowStrictToolSchema: false,
   supportsDashscopeEnableThinking: false,
   supportsReasoningEffort: false,
@@ -121,7 +123,6 @@ const resolveDefaultToolProfile = (
         nativeToolsMode: isMainlineModel ? 'supported' : 'probe',
         preserveReasoningContentInToolLoop: true,
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
-        encodeDotToolNames: /(?:kimi|moonshot)/.test(normalizedModel),
         forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
       });
     }
@@ -137,7 +138,6 @@ const resolveDefaultToolProfile = (
         forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
         preserveExtraContent: /gemini/.test(normalizedModel),
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
-        encodeDotToolNames: /(?:kimi|moonshot)/.test(normalizedModel),
         allowStrictToolSchema: /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o[134](?:$|[-_]))/.test(
           normalizedModel,
         ),

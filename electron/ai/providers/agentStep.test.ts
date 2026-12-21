@@ -1080,4 +1080,77 @@ describe('provider runAgentStep', () => {
     });
     expect(capturedBodies[3].max_tokens).toBe(2048);
   });
+
+  it('encodes dotted tool names on the wire for official DeepSeek so native tool_calls succeed without HTTP 400 XML fallback (ISS-059)', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      capturedBodies.push(body);
+      const sentTools = (body.tools as Array<{ function: { name: string } }>) ?? [];
+      for (const t of sentTools) {
+        if (!/^[a-zA-Z0-9_-]+$/.test(t.function.name)) {
+          return createJsonResponse(400, {
+            error: {
+              message: `Invalid 'tools[0].function.name': Expected '^[a-zA-Z0-9_-]+$'.`,
+            },
+          });
+        }
+      }
+      return createJsonResponse(200, {
+        choices: [
+          {
+            finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant',
+              content: '',
+              reasoning_content: '先查待办记录。',
+              tool_calls: [
+                {
+                  id: 'call_ds_native_1',
+                  type: 'function',
+                  function: { name: 'records__query', arguments: '{"collection":"tasks"}' },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const step = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: [
+        {
+          name: 'skills.load',
+          description: 'Load skill',
+          parameters: { type: 'object', properties: { name: { type: 'string' } } },
+        },
+        {
+          name: 'records.query',
+          description: 'Query records',
+          parameters: { type: 'object', properties: { collection: { type: 'string' } } },
+        },
+      ],
+      messages: [{ role: 'user', content: '查待办' }],
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(step.usedXmlFallback).toBe(false);
+    const sentTools = capturedBodies[0].tools as Array<{ function: { name: string } }>;
+    expect(sentTools.map((t) => t.function.name)).toEqual(['records__query', 'skills__load']);
+    expect(step.toolCalls).toEqual([
+      {
+        id: 'call_ds_native_1',
+        name: 'records.query',
+        argumentsRaw: '{"collection":"tasks"}',
+        argumentsParsed: { collection: 'tasks' },
+      },
+    ]);
+  });
 });

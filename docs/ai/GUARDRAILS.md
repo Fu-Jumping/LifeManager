@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-21（ISS-059）
+- 错误现象：官方 DeepSeek `deepseek-flash` 连续多轮对话中所有工具调用全部走 DSML/XML 文本解析而非标准原生 `tool_calls`，第 2 轮追问「你觉得有没有必要给这段时间设一些任务或者进度性任务」时出现 3 次 `{ name: "tool_call", args: {} }` 空调用触发重复停机，并被多轮防假检索规则把模型诚实写出的 600 字建议清空替换为「抱歉，刚才系统实际没有完成本地资料检索……」。
+- 错误方向：① 此前 `ISS-054` 仅给 Kimi 开启 `encodeDotToolNames`，忽略了 OpenAI 与 DeepSeek 官方接口均强制要求函数名满足 `^[a-zA-Z0-9_-]+$`；带点号工具名（`records.query`、`skills.load`）直接报 HTTP 400 并被 `isNativeToolUnsupportedHttpError` 误判为“不支持原生工具”永久打入 XML 文本回退模式；② `xmlReactFallback.ts` 未处理 `<invoke name="tool_call">` 嵌套 JSON 或被抽空后的占位壳；③ `hasFreshLocalStoreLookupQuery` 粗放匹配裸「有没有」+「任务」，把征求意见类问句误判为强制查库，且在 `isSoftLanding` 收口时未核对 `detectUnverifiedReadClaim` 就覆盖清空正文。
+- 正确做法：`agentModelCapabilities.ts` 全渠道默认开启 `encodeDotToolNames: true`（传输边界统一将点号转为双下划线、回包还原），确保所有主流 OpenAI 兼容接口均原生走标准 `tool_calls`；`xmlReactFallback.ts` 兼容解包占位 `<invoke>` 并跳过抽空占位壳；`hasFreshLocalStoreLookupQuery` 严格排除征求意见与规划建议句式，且 `isSoftLanding` 阶段仅在模型真实编造查库结论时覆盖保底提示。
+- 触发条件：修改 `agentModelCapabilities.ts` 工具名编码策略、`xmlReactFallback.ts`、`hasFreshLocalStoreLookupQuery` 或多轮防假检索守卫逻辑时。
+- 防复犯检查项：禁止关闭默认 `encodeDotToolNames` 导致向外发送含 `.` 的 `tools[].function.name`；`agentStep.test.ts`、`xmlReactFallback.test.ts` 与 `agentLoop.test.ts` 必须持续覆盖官方 DeepSeek 原生双下划线工具调用、占位 `tool_call` 解包与多轮意见问句零误伤。
+- 关联模块：src/shared/ai/agentModelCapabilities.ts / electron/ai/xmlReactFallback.ts / electron/ai/agent/agentLoop.ts / electron/ai/providers/agentStep.test.ts
+
 - 日期：2026-12-21（ISS-058）
 - 错误现象：用户在打包客户端使用 DeepSeek 官方 `deepseek-flash` 并选“详尽”篇幅发送三门期末考试安排时，前 8 项工具均成功执行，但最终回复退化为误导性的「已到达本轮执行上限，以下是当前处理进展」（并夹带「未能完成项：检索历史对话」）。
 - 错误方向：① 此前修 `ISS-036` 时仅调大反思信 `maxTokens` 到 2400，未顺手清理 `openaiCompatible.ts` / `azureOpenAI.ts` 主对话写死的 `1200` 上限；对于思考过程与正文共用 `max_tokens` 的推理模型（如 `deepseek-flash`、`deepseek-reasoner`、`Qwen3`、`GLM-5`、`o3`），3,607 字长思考直接吃光 1200 额度导致 `finish_reason: length` 且正文为空；② `agentLoop.ts` 对空正文既未识别 `length` 截断做压缩思考重试，又把所有空正文统一套用「已到达本轮执行上限」误导文案；③ 历史真模型测试集中在关闭思考的硅基流动旧模型，长期未覆盖强制长思考模型与 `deepseek-flash`。

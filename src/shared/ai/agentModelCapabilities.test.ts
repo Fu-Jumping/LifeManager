@@ -122,15 +122,15 @@ describe('agentModelCapabilities', () => {
     expect(resolveAgentModelToolProfile('new-api', 'Custom-Model').nativeToolsMode).toBe('probe');
   });
 
-  it('recognizes GLM-5 models and enables dot-tool encoding for Kimi/Moonshot (ISS-053/054)', () => {
+  it('recognizes GLM-5 models and enables OpenAI-compliant dot-tool encoding universally across providers (ISS-053/054/059)', () => {
     const zhipuGlm5 = resolveAgentModelToolProfile('zhipu', 'glm-5.3-flash');
     expect(zhipuGlm5.nativeToolsMode).toBe('supported');
-    expect(zhipuGlm5.encodeDotToolNames).toBe(false);
+    expect(zhipuGlm5.encodeDotToolNames).toBe(true);
 
     const sfGlm5 = resolveAgentModelToolProfile('siliconflow', 'zai-org/GLM-5.3-Flash');
     expect(sfGlm5.nativeToolsMode).toBe('supported');
     expect(sfGlm5.forbidToolChoiceRequiredWhenThinking).toBe(true);
-    expect(sfGlm5.encodeDotToolNames).toBe(false);
+    expect(sfGlm5.encodeDotToolNames).toBe(true);
 
     const sfKimi = resolveAgentModelToolProfile('siliconflow', 'Pro/moonshotai/Kimi-K2.6');
     expect(sfKimi.nativeToolsMode).toBe('supported');
@@ -139,5 +139,12 @@ describe('agentModelCapabilities', () => {
 
     const officialKimi = resolveAgentModelToolProfile('moonshot-kimi', 'kimi-k2-0905-preview');
     expect(officialKimi.encodeDotToolNames).toBe(true);
+
+    const deepseekFlash = resolveAgentModelToolProfile('deepseek', 'deepseek-flash');
+    expect(deepseekFlash.nativeToolsMode).toBe('supported');
+    expect(deepseekFlash.encodeDotToolNames).toBe(true);
+
+    const openaiGpt = resolveAgentModelToolProfile('openai', 'gpt-4.1-mini');
+    expect(openaiGpt.encodeDotToolNames).toBe(true);
   });
 });
