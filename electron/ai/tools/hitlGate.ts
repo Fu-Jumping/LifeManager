@@ -94,6 +94,8 @@ const TASK_HIGH_IMPACT_FIELDS = [
   'endDate',
   'dateMode',
   'recurringRule',
+  'progressConfig',
+  'projectKind',
 ] as const;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>

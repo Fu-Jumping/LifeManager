@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-21（ISS-060）
+- 错误现象：用户在真实桌面端让 AI 助手新建带计数的进度型任务或把已有普通时间段任务转为进度型任务时，全部被建成普通任务或直接被拒；第 5 轮重建还因为未识别字段被悄悄忽略，在用户库里多出 2 条带“（进度型）”字样的重复普通任务。
+- 错误方向：① `writeTools.ts` 的 `VALID_DATE_MODES`、`task.create`、`task.updateFields`、`tasks.batch_update` 只覆盖了 `single / range / recurring`，长期与界面侧 `TaskEditModal` / `TaskDateConfigModal` 的第 4 种 `progress` 模式脱节，且缺少 `syncProjectTask` 归一化；② `task.create` 静默丢弃未知字段而非拦截报错，导致模型传入进度意图后仍落盘普通任务；③ 历史测试只在“预置现成进度型任务”上测了 `progress.log`，从未验证“从零新建进度任务”与“普通任务原地转换”；④ `readTools.ts` 日期区间与逾期逻辑漏掉 `dateMode === 'progress'` 的 `endDate` 与无截止日持续型项目。
+- 正确做法：AI 写入工具与主界面弹窗共享同一套任务模式（`single / range / recurring / progress`）与单一状态规则 `syncProjectTask`；任何进度模式缺少合法 `progressConfig` 或误传进度别名必须显式拦截绝不静默建普通任务；修改已有任务 `progressConfig` / `projectKind` 走 Tier B 确认、保留原有 `currentCount` 与 `logs`，切回普通模式同步清理项目字段，并保证创建/转换/记进度/改状态/撤销全链路均有回归测试。
+- 触发条件：扩展 `Task` / `DateMode` / `progressConfig` / `projectMeta` 数据结构，或修改 `writeTools.ts`、`readTools.ts`、`hitlGate.ts` 及规划类 `SKILL.md` 时。
+- 防复犯检查项：凡在前端弹窗新增任务模式或关键字段，必须同步排查 `writeTools.ts`、`readTools.ts`、`hitlGate.ts`、`userFacingCopy.ts` 与 `agentUndo.ts` 的能力对齐；`writeTools.test.ts`、`readTools.test.ts`、`agentUndo.test.ts` 必须持续覆盖进度型任务创建、原地转换、防静默降级、日期跨度与完整撤销。
+- 关联模块：electron/ai/tools/writeTools.ts / electron/ai/tools/hitlGate.ts / electron/ai/tools/readTools.ts / src/shared/ai/userFacingCopy.ts / electron/ai/skills/project-and-milestone-coaching/SKILL.md
+
 - 日期：2026-12-21（ISS-059）
 - 错误现象：官方 DeepSeek `deepseek-flash` 连续多轮对话中所有工具调用全部走 DSML/XML 文本解析而非标准原生 `tool_calls`，第 2 轮追问「你觉得有没有必要给这段时间设一些任务或者进度性任务」时出现 3 次 `{ name: "tool_call", args: {} }` 空调用触发重复停机，并被多轮防假检索规则把模型诚实写出的 600 字建议清空替换为「抱歉，刚才系统实际没有完成本地资料检索……」。
 - 错误方向：① 此前 `ISS-054` 仅给 Kimi 开启 `encodeDotToolNames`，忽略了 OpenAI 与 DeepSeek 官方接口均强制要求函数名满足 `^[a-zA-Z0-9_-]+$`；带点号工具名（`records.query`、`skills.load`）直接报 HTTP 400 并被 `isNativeToolUnsupportedHttpError` 误判为“不支持原生工具”永久打入 XML 文本回退模式；② `xmlReactFallback.ts` 未处理 `<invoke name="tool_call">` 嵌套 JSON 或被抽空后的占位壳；③ `hasFreshLocalStoreLookupQuery` 粗放匹配裸「有没有」+「任务」，把征求意见类问句误判为强制查库，且在 `isSoftLanding` 收口时未核对 `detectUnverifiedReadClaim` 就覆盖清空正文。

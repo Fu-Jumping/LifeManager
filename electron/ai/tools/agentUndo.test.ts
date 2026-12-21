@@ -309,4 +309,47 @@ describe('executeAgentUndoToken', () => {
     await executeAgentUndoToken({ undoToken: settingsRes.undoToken! }, { mutateDB: h.mutateDB });
     expect(h.getDb().settings?.general.username).toBe('用户');
   });
+
+  it('ISS-060: undoes progress task creation and in-place ordinary-to-progress conversion cleanly', async () => {
+    const h = createHarness();
+
+    const created = await h.execTool('task.create', {
+      title: '分布式系统精读',
+      dateMode: 'progress',
+      startDate: '2026-12-11',
+      endDate: '2027-01-12',
+      progressConfig: { type: 'count', total: 8, unit: '章' },
+    });
+    expect(created.kind).toBe('ok');
+    if (created.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().tasks.some((t) => t.title === '分布式系统精读' && t.dateMode === 'progress')).toBe(true);
+    const undoCreate = await executeAgentUndoToken({ undoToken: created.undoToken! }, { mutateDB: h.mutateDB });
+    expect(undoCreate.ok).toBe(true);
+    expect(h.getDb().tasks.some((t) => t.title === '分布式系统精读')).toBe(false);
+
+    const converted = await h.execTool(
+      'task.updateFields',
+      {
+        taskId: 't-1',
+        changes: {
+          dateMode: 'progress',
+          endDate: '2026-12-25',
+          progressConfig: { type: 'count', total: 8, unit: '块' },
+        },
+      },
+      true,
+    );
+    expect(converted.kind).toBe('ok');
+    if (converted.kind !== 'ok') throw new Error('expected ok');
+    expect(h.getDb().tasks.find((t) => t.id === 't-1')?.dateMode).toBe('progress');
+    expect(h.getDb().tasks.find((t) => t.id === 't-1')?.progressConfig?.total).toBe(8);
+
+    const undoConvert = await executeAgentUndoToken({ undoToken: converted.undoToken! }, { mutateDB: h.mutateDB });
+    expect(undoConvert.ok).toBe(true);
+    const restored = h.getDb().tasks.find((t) => t.id === 't-1');
+    expect(restored?.dateMode).toBe('single');
+    expect(restored?.progressConfig).toBeUndefined();
+    expect(restored?.projectMeta).toBeUndefined();
+    expect(restored?.endDate).toBeUndefined();
+  });
 });

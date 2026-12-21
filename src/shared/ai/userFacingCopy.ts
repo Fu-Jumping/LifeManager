@@ -573,6 +573,8 @@ export const TASK_FIELD_LABELS: Readonly<Record<string, string>> = {
   endDate: '结束日期',
   dateMode: '日期方式',
   recurringRule: '重复规则',
+  progressConfig: '进度配置',
+  projectKind: '项目类型',
   estimatedTime: '预计耗时',
   startTime: '开始时间',
   endTime: '结束时间',

@@ -49,6 +49,7 @@ import type {
   HabitRecord,
   MealType,
   ProgressRecord,
+  ProjectKind,
   ReflectionLetter,
   ReflectionLetterActionStatus,
   ReflectionLetterObservation,
@@ -148,7 +149,10 @@ const VALID_TASK_SCENES: readonly TaskScene[] = [
   'self_growth',
   'finance',
 ];
-const VALID_DATE_MODES: readonly DateMode[] = ['single', 'range', 'recurring'];
+const VALID_DATE_MODES: readonly DateMode[] = ['single', 'range', 'recurring', 'progress'];
+const VALID_PROGRESS_TYPES = ['count', 'time'] as const;
+const VALID_PROJECT_KINDS: readonly ProjectKind[] = ['stage', 'continuous'];
+const VALID_TIME_PROGRESS_UNITS = ['分钟', '小时', '天'] as const;
 const VALID_RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
 const VALID_MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const VALID_DIET_FEELINGS: readonly DietFeeling[] = [
@@ -172,6 +176,8 @@ const TASK_PATCH_ALLOWED_KEYS = new Set<string>([
   'endDate',
   'dateMode',
   'recurringRule',
+  'progressConfig',
+  'projectKind',
   'estimatedTime',
   'startTime',
   'endTime',
@@ -181,6 +187,51 @@ const TASK_PATCH_ALLOWED_KEYS = new Set<string>([
   'status',
   'isDailyPlan',
 ]);
+
+interface NormalizedProgressConfigInput {
+  type: 'count' | 'time';
+  total: number;
+  unit: string;
+  currentCount?: number;
+}
+
+const PROGRESS_CONFIG_SCHEMA = {
+  type: 'object',
+  description:
+    '进度型任务（dateMode="progress"）的进度配置：type 为 count（按次数/章/块/题等）或 time（按分钟/小时/天），total 为大于 0 的目标总量，unit 为单位（如"章""块""题""次""天""小时""分钟"），currentCount 可选（默认 0）。',
+  properties: {
+    type: { type: 'string', enum: [...VALID_PROGRESS_TYPES] },
+    total: { type: 'number' },
+    unit: { type: 'string' },
+    currentCount: { type: 'number' },
+  },
+  required: ['total', 'unit'],
+};
+
+const TASK_CHANGES_SCHEMA = {
+  type: 'object',
+  description:
+    '要修改的任务字段集合；将普通任务原地升级为进度型时传 dateMode: "progress" 与 progressConfig（保留原起止日期，无需重建）；切回普通模式时传 dateMode: "single"|"range"|"recurring"。',
+  properties: {
+    title: { type: 'string' },
+    description: { type: 'string' },
+    planDate: { type: 'string' },
+    startDate: { type: 'string' },
+    endDate: { type: ['string', 'null'] },
+    dateMode: { type: 'string', enum: [...VALID_DATE_MODES] },
+    recurringRule: { type: 'object' },
+    progressConfig: PROGRESS_CONFIG_SCHEMA,
+    projectKind: { type: 'string', enum: [...VALID_PROJECT_KINDS] },
+    estimatedTime: { type: 'number' },
+    startTime: { type: 'string' },
+    endTime: { type: 'string' },
+    color: { type: 'string' },
+    scene: { type: 'string', enum: [...VALID_TASK_SCENES, 'habit'] },
+    quadrant: { type: 'string', enum: [...VALID_TASK_QUADRANTS] },
+    status: { type: 'string', enum: [...VALID_TASK_STATUSES] },
+    isDailyPlan: { type: 'boolean' },
+  },
+};
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -426,6 +477,216 @@ const validateRecurringRule = (
   };
 };
 
+const validateProgressConfig = (
+  value: unknown,
+): { ok: true; value: NormalizedProgressConfigInput } | { ok: false; error: string } => {
+  if (!isPlainRecord(value)) {
+    return { ok: false, error: 'progressConfig 必须为对象（含 type、total、unit）' };
+  }
+
+  const total = value.total;
+  if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) {
+    return { ok: false, error: 'progressConfig.total 必须为大于 0 的数字' };
+  }
+
+  const rawUnit = value.unit;
+  if (rawUnit !== undefined && !isNonEmptyString(rawUnit)) {
+    return { ok: false, error: 'progressConfig.unit 必须为非空字符串' };
+  }
+  const trimmedUnit = typeof rawUnit === 'string' ? rawUnit.trim() : undefined;
+
+  const rawType = value.type;
+  if (rawType !== undefined && rawType !== 'count' && rawType !== 'time') {
+    return { ok: false, error: 'progressConfig.type 仅支持 count 或 time' };
+  }
+  const type: 'count' | 'time' =
+    rawType ?? (trimmedUnit === '分钟' || trimmedUnit === '小时' ? 'time' : 'count');
+
+  let unit: string;
+  if (type === 'time') {
+    unit = trimmedUnit ?? '分钟';
+    if (!(VALID_TIME_PROGRESS_UNITS as readonly string[]).includes(unit)) {
+      return { ok: false, error: 'time 类型的 progressConfig.unit 仅支持 分钟 / 小时 / 天' };
+    }
+  } else {
+    unit = trimmedUnit ?? '次';
+  }
+
+  let currentCount: number | undefined;
+  if (value.currentCount !== undefined) {
+    if (
+      typeof value.currentCount !== 'number'
+      || !Number.isFinite(value.currentCount)
+      || value.currentCount < 0
+    ) {
+      return { ok: false, error: 'progressConfig.currentCount 必须为非负数字' };
+    }
+    currentCount = value.currentCount;
+  }
+
+  return {
+    ok: true,
+    value: {
+      type,
+      total,
+      unit,
+      ...(currentCount !== undefined ? { currentCount } : {}),
+    },
+  };
+};
+
+const validateMergedTaskUpdate = (
+  target: Task,
+  changes: Record<string, unknown>,
+): { ok: true } | { ok: false; error: string } => {
+  const effectiveDateMode: DateMode | undefined =
+    changes.dateMode !== undefined
+      ? (changes.dateMode as DateMode)
+      : changes.progressConfig !== undefined || changes.projectKind !== undefined
+        ? 'progress'
+        : target.dateMode;
+
+  if (
+    effectiveDateMode === 'progress'
+    && changes.progressConfig === undefined
+    && !target.progressConfig
+  ) {
+    return { ok: false, error: '转为 progress 模式必须提供 progressConfig（含 type、total、unit）' };
+  }
+
+  const effectiveStartDate =
+    changes.startDate !== undefined
+      ? (changes.startDate as string | undefined)
+      : changes.planDate !== undefined && (effectiveDateMode === undefined || effectiveDateMode === 'single')
+        ? (changes.planDate as string | undefined)
+        : (target.startDate ?? target.planDate);
+
+  const effectiveEndDate =
+    changes.endDate === null || changes.projectKind === 'continuous'
+      ? undefined
+      : typeof changes.endDate === 'string'
+        ? changes.endDate
+        : effectiveDateMode === 'single' || effectiveDateMode === 'recurring'
+          ? undefined
+          : target.endDate;
+
+  if (effectiveStartDate && effectiveEndDate && effectiveEndDate < effectiveStartDate) {
+    return { ok: false, error: 'endDate 不能早于 startDate' };
+  }
+
+  return { ok: true };
+};
+
+const applyTaskChangesToRecord = (
+  current: Task,
+  changes: Record<string, unknown>,
+  nowIso: string,
+  dayStartHour: number,
+  logicalToday: string,
+): Task => {
+  const {
+    progressConfig: rawProgressConfig,
+    projectKind: rawProjectKind,
+    endDate: rawEndDate,
+    ...restChanges
+  } = changes;
+
+  const incomingProgressConfig = rawProgressConfig as NormalizedProgressConfigInput | undefined;
+  const incomingProjectKind = rawProjectKind as ProjectKind | undefined;
+  const effectiveDateMode: DateMode | undefined =
+    changes.dateMode !== undefined
+      ? (changes.dateMode as DateMode)
+      : incomingProgressConfig !== undefined || incomingProjectKind !== undefined
+        ? 'progress'
+        : current.dateMode;
+
+  const shouldSyncStartDate =
+    changes.planDate !== undefined
+    && changes.startDate === undefined
+    && (effectiveDateMode === undefined || effectiveDateMode === 'single');
+
+  let nextTask: Task = {
+    ...current,
+    ...(restChanges as Partial<Task>),
+    ...(effectiveDateMode !== undefined ? { dateMode: effectiveDateMode } : {}),
+    ...(typeof rawEndDate === 'string' ? { endDate: rawEndDate } : {}),
+    ...(shouldSyncStartDate ? { startDate: changes.planDate as string } : {}),
+    updatedAt: nowIso,
+  };
+
+  if (rawEndDate === null || incomingProjectKind === 'continuous') {
+    delete nextTask.endDate;
+  }
+
+  if (effectiveDateMode === 'progress') {
+    const resolvedStartDate = nextTask.startDate ?? nextTask.planDate ?? logicalToday;
+    nextTask.startDate = resolvedStartDate;
+    nextTask.planDate = nextTask.planDate ?? resolvedStartDate;
+
+    if (incomingProgressConfig) {
+      const prevCfg = current.progressConfig;
+      const isNonDayTime =
+        incomingProgressConfig.type === 'time' && incomingProgressConfig.unit !== '天';
+      let resolvedCurrentCount: number;
+      if (isNonDayTime) {
+        if (incomingProgressConfig.currentCount !== undefined) {
+          const mins = toMinutes(incomingProgressConfig.currentCount, incomingProgressConfig.unit);
+          nextTask.timeSpent = mins;
+          resolvedCurrentCount = mins;
+        } else {
+          resolvedCurrentCount =
+            prevCfg?.type === 'time' && prevCfg.unit !== '天'
+              ? (prevCfg.currentCount ?? 0)
+              : 0;
+        }
+      } else {
+        resolvedCurrentCount =
+          incomingProgressConfig.currentCount !== undefined
+            ? incomingProgressConfig.currentCount
+            : (prevCfg?.currentCount ?? 0);
+      }
+      nextTask.progressConfig = {
+        type: incomingProgressConfig.type,
+        total: incomingProgressConfig.total,
+        unit: incomingProgressConfig.unit,
+        currentCount: resolvedCurrentCount,
+        logs: prevCfg?.logs ? structuredClone(prevCfg.logs) : [],
+      };
+    }
+
+    const nextKind: ProjectKind =
+      incomingProjectKind
+      ?? (rawEndDate !== undefined || current.dateMode !== 'progress'
+        ? (nextTask.endDate ? 'stage' : 'continuous')
+        : (current.projectMeta?.kind ?? (nextTask.endDate ? 'stage' : 'continuous')));
+
+    if (nextKind === 'continuous') {
+      delete nextTask.endDate;
+    }
+
+    nextTask.projectMeta = {
+      ...(current.projectMeta ?? { status: 'not_started', manualStatus: null }),
+      kind: nextKind,
+    };
+
+    nextTask = {
+      ...syncProjectTask(nextTask, logicalToday, dayStartHour).task,
+      updatedAt: nowIso,
+    };
+  } else if (changes.dateMode !== undefined && changes.dateMode !== 'progress') {
+    delete nextTask.progressConfig;
+    delete nextTask.projectMeta;
+    if (
+      (changes.dateMode === 'single' || changes.dateMode === 'recurring')
+      && rawEndDate === undefined
+    ) {
+      delete nextTask.endDate;
+    }
+  }
+
+  return nextTask;
+};
+
 const validateTaskPatchObject = (
   rawChanges: unknown,
   requireNonEmpty: boolean,
@@ -460,17 +721,27 @@ const validateTaskPatchObject = (
         break;
       }
       case 'planDate':
-      case 'startDate':
-      case 'endDate': {
+      case 'startDate': {
         if (!isValidIsoDate(value)) {
           return { ok: false, error: `${key} 必须为有效的 YYYY-MM-DD 日期` };
         }
         normalized[key] = value.trim();
         break;
       }
+      case 'endDate': {
+        if (value === null) {
+          normalized.endDate = null;
+          break;
+        }
+        if (!isValidIsoDate(value)) {
+          return { ok: false, error: 'endDate 必须为有效的 YYYY-MM-DD 日期或 null' };
+        }
+        normalized.endDate = value.trim();
+        break;
+      }
       case 'dateMode': {
         if (typeof value !== 'string' || !(VALID_DATE_MODES as readonly string[]).includes(value)) {
-          return { ok: false, error: 'dateMode 仅支持 single / range / recurring' };
+          return { ok: false, error: 'dateMode 仅支持 single / range / recurring / progress' };
         }
         normalized.dateMode = value;
         break;
@@ -481,6 +752,24 @@ const validateTaskPatchObject = (
           return ruleCheck;
         }
         normalized.recurringRule = ruleCheck.value;
+        break;
+      }
+      case 'progressConfig': {
+        const progressCheck = validateProgressConfig(value);
+        if (!progressCheck.ok) {
+          return progressCheck;
+        }
+        normalized.progressConfig = progressCheck.value;
+        break;
+      }
+      case 'projectKind': {
+        if (
+          typeof value !== 'string'
+          || !(VALID_PROJECT_KINDS as readonly string[]).includes(value)
+        ) {
+          return { ok: false, error: 'projectKind 仅支持 stage 或 continuous' };
+        }
+        normalized.projectKind = value;
         break;
       }
       case 'estimatedTime': {
@@ -554,8 +843,20 @@ const validateTaskPatchObject = (
     return { ok: false, error: 'range 模式必须同时提供 startDate 与 endDate' };
   }
 
-  if (normalized.dateMode === 'recurring' && normalized.endDate !== undefined) {
+  if (normalized.dateMode === 'recurring' && normalized.endDate !== undefined && normalized.endDate !== null) {
     return { ok: false, error: 'recurring 模式不能同时设置 endDate' };
+  }
+
+  if (
+    normalized.dateMode !== undefined
+    && normalized.dateMode !== 'progress'
+    && (normalized.progressConfig !== undefined || normalized.projectKind !== undefined)
+  ) {
+    return { ok: false, error: '非 progress 模式不能设置 progressConfig 或 projectKind' };
+  }
+
+  if (normalized.projectKind === 'continuous' && typeof normalized.endDate === 'string') {
+    return { ok: false, error: '持续型进度任务（continuous）不能设置 endDate' };
   }
 
   return { ok: true, changes: normalized };
@@ -935,7 +1236,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const taskCreateTool = buildWriteTool({
     name: 'task.create',
-    description: '创建单个任务',
+    description:
+      '创建单个任务（支持 single 单日、range 时间段、recurring 周期重复、以及 progress 进度型任务；创建进度型任务时设置 dateMode="progress" 并提供 progressConfig）',
     label: '新建任务',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['title'], {
@@ -944,8 +1246,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       planDate: { type: 'string' },
       startDate: { type: 'string' },
       endDate: { type: 'string' },
-      dateMode: { type: 'string', enum: ['single', 'range', 'recurring'] },
+      dateMode: { type: 'string', enum: [...VALID_DATE_MODES] },
       recurringRule: { type: 'object' },
+      progressConfig: PROGRESS_CONFIG_SCHEMA,
+      projectKind: { type: 'string', enum: [...VALID_PROJECT_KINDS] },
       quadrant: { type: 'string', enum: [...VALID_TASK_QUADRANTS] },
       scene: { type: 'string', enum: [...VALID_TASK_SCENES, 'habit'] },
       status: { type: 'string', enum: [...VALID_TASK_STATUSES] },
@@ -959,9 +1263,24 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (!isNonEmptyString(args.title)) {
         return { ok: false, error: 'task.create 缺少有效 title' };
       }
-      const dateMode = args.dateMode === undefined ? 'single' : args.dateMode;
+      if (
+        args.progressConfig === undefined
+        && typeof args.taskType === 'string'
+        && /progress/i.test(args.taskType)
+      ) {
+        return {
+          ok: false,
+          error: '创建进度型任务请设置 dateMode: "progress" 并提供 progressConfig（含 type、total、unit），不要使用 taskType',
+        };
+      }
+      const dateMode =
+        args.dateMode === undefined
+          ? args.progressConfig !== undefined
+            ? 'progress'
+            : 'single'
+          : args.dateMode;
       if (typeof dateMode !== 'string' || !(VALID_DATE_MODES as readonly string[]).includes(dateMode)) {
-        return { ok: false, error: 'task.create dateMode 无效' };
+        return { ok: false, error: 'task.create dateMode 仅支持 single / range / recurring / progress' };
       }
       if (args.planDate !== undefined && !isValidIsoDate(args.planDate)) {
         return { ok: false, error: 'task.create planDate 必须为 YYYY-MM-DD' };
@@ -971,6 +1290,22 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       }
       if (args.endDate !== undefined && !isValidIsoDate(args.endDate)) {
         return { ok: false, error: 'task.create endDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        args.projectKind !== undefined
+        && (typeof args.projectKind !== 'string'
+          || !(VALID_PROJECT_KINDS as readonly string[]).includes(args.projectKind))
+      ) {
+        return { ok: false, error: 'projectKind 仅支持 stage 或 continuous' };
+      }
+      if (dateMode !== 'progress' && args.projectKind !== undefined) {
+        return { ok: false, error: '仅 progress 模式支持设置 projectKind' };
+      }
+      if (dateMode !== 'progress' && args.progressConfig !== undefined) {
+        return {
+          ok: false,
+          error: '非 progress 模式不能设置 progressConfig，若需进度型任务请将 dateMode 设为 progress',
+        };
       }
       if (dateMode === 'range') {
         if (!isValidIsoDate(args.startDate) || !isValidIsoDate(args.endDate)) {
@@ -986,6 +1321,26 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         if (args.recurringRule === undefined) {
           return { ok: false, error: 'recurring 模式必须提供 recurringRule' };
+        }
+      }
+      let progressConfig: NormalizedProgressConfigInput | undefined;
+      if (dateMode === 'progress') {
+        if (args.progressConfig === undefined) {
+          return {
+            ok: false,
+            error: 'progress 模式必须提供 progressConfig（含 type、total、unit）',
+          };
+        }
+        const progressCheck = validateProgressConfig(args.progressConfig);
+        if (!progressCheck.ok) {
+          return progressCheck;
+        }
+        progressConfig = progressCheck.value;
+        if (args.recurringRule !== undefined) {
+          return { ok: false, error: 'progress 模式不能同时设置 recurringRule' };
+        }
+        if (args.projectKind === 'continuous' && args.endDate !== undefined) {
+          return { ok: false, error: '持续型进度任务（continuous）不能设置 endDate' };
         }
       }
       let recurringRule: Task['recurringRule'];
@@ -1041,11 +1396,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const planDate = typeof args.planDate === 'string'
         ? args.planDate.trim()
-        : dateMode === 'range' && typeof args.startDate === 'string'
+        : (dateMode === 'range' || dateMode === 'progress') && typeof args.startDate === 'string'
           ? args.startDate.trim()
           : undefined;
       const startDate = typeof args.startDate === 'string' ? args.startDate.trim() : planDate;
       const endDate = typeof args.endDate === 'string' ? args.endDate.trim() : undefined;
+      if (startDate !== undefined && endDate !== undefined && endDate < startDate) {
+        return { ok: false, error: 'endDate 不能早于 startDate' };
+      }
 
       return {
         ok: true,
@@ -1059,6 +1417,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(endDate !== undefined ? { endDate } : {}),
           dateMode,
           ...(recurringRule ? { recurringRule } : {}),
+          ...(progressConfig ? { progressConfig } : {}),
+          ...(args.projectKind ? { projectKind: args.projectKind } : {}),
           ...(args.quadrant ? { quadrant: args.quadrant } : {}),
           ...(args.scene ? { scene: args.scene } : {}),
           ...(args.status ? { status: args.status } : {}),
@@ -1070,7 +1430,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         },
       };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx, nowIso) => {
       const title = args.title as string;
       const description = args.description as string | undefined;
       if (containsSensitiveCredential(`${title}\n${description ?? ''}`).matched) {
@@ -1082,6 +1442,17 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             false,
           ),
         };
+      }
+      const snapshotDayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const defaultLogicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, snapshotDayStartHour);
+      if (args.dateMode === 'progress' && typeof args.endDate === 'string') {
+        const effectiveStart = (args.startDate as string | undefined) ?? defaultLogicalToday;
+        if (args.endDate < effectiveStart) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', 'endDate 不能早于 startDate', true),
+          };
+        }
       }
       const scene = normalizeAIAssistantTaskScene(args.scene as TaskScene | 'habit' | undefined)
         ?? inferTaskSceneFromText(title, description)
@@ -1097,22 +1468,30 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           targetCount: 1,
           label: '新建任务',
           summary: `新建任务「${title}」`,
-          mutate: (draft, nowIso, makeId) => {
+          mutate: (draft, writeNowIso, makeId) => {
             const id = makeId();
-            const dayStartHour = draft.settings?.schedule?.dayStartHour;
+            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const logicalToday = resolveLogicalTodayDate(ctx.nowIso, writeNowIso, dayStartHour);
             const resolvedStartDate = args.startDate !== undefined
               ? (args.startDate as string)
-              : args.dateMode === 'recurring'
-                ? ((args.planDate as string | undefined) ?? resolveLogicalTodayDate(undefined, nowIso, dayStartHour))
+              : args.dateMode === 'recurring' || args.dateMode === 'progress'
+                ? ((args.planDate as string | undefined) ?? logicalToday)
                 : undefined;
-            const task: Task = {
+            const resolvedPlanDate =
+              args.planDate !== undefined
+                ? (args.planDate as string)
+                : args.dateMode === 'progress'
+                  ? resolvedStartDate
+                  : undefined;
+
+            let task: Task = {
               id,
               title,
               ...(description !== undefined ? { description } : {}),
               status,
               scene,
               quadrant,
-              ...(args.planDate !== undefined ? { planDate: args.planDate as string } : {}),
+              ...(resolvedPlanDate !== undefined ? { planDate: resolvedPlanDate } : {}),
               dateMode: args.dateMode as DateMode,
               ...(resolvedStartDate !== undefined ? { startDate: resolvedStartDate } : {}),
               ...(args.endDate !== undefined ? { endDate: args.endDate as string } : {}),
@@ -1127,15 +1506,51 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               ...(args.startTime !== undefined ? { startTime: args.startTime as string } : {}),
               ...(args.endTime !== undefined ? { endTime: args.endTime as string } : {}),
               color,
-              createdAt: nowIso,
-              updatedAt: nowIso,
+              createdAt: writeNowIso,
+              updatedAt: writeNowIso,
               ...({ deletedAt: null } as unknown as Pick<Task, 'deletedAt'>),
             };
+
+            if (args.dateMode === 'progress' && args.progressConfig) {
+              const rawCfg = args.progressConfig as NormalizedProgressConfigInput;
+              const isNonDayTime = rawCfg.type === 'time' && rawCfg.unit !== '天';
+              const initialTimeSpent =
+                isNonDayTime && rawCfg.currentCount !== undefined && rawCfg.currentCount > 0
+                  ? toMinutes(rawCfg.currentCount, rawCfg.unit)
+                  : 0;
+              const projectKind: ProjectKind =
+                (args.projectKind as ProjectKind | undefined)
+                ?? (task.endDate ? 'stage' : 'continuous');
+              task = {
+                ...task,
+                timeSpent: initialTimeSpent,
+                progressConfig: {
+                  type: rawCfg.type,
+                  total: rawCfg.total,
+                  unit: rawCfg.unit,
+                  currentCount: isNonDayTime ? initialTimeSpent : (rawCfg.currentCount ?? 0),
+                  logs: [],
+                },
+                projectMeta: {
+                  kind: projectKind,
+                  status: 'not_started',
+                  manualStatus: null,
+                },
+              };
+              task = {
+                ...syncProjectTask(task, logicalToday, dayStartHour).task,
+                updatedAt: writeNowIso,
+              };
+            }
+
             draft.tasks = [...(draft.tasks ?? []), task];
             return {
               changedKeys: ['tasks'],
               data: { task },
-              summary: `已创建任务「${task.title}」`,
+              summary:
+                task.dateMode === 'progress' && task.progressConfig
+                  ? `已创建进度任务「${task.title}」（目标 ${task.progressConfig.total}${task.progressConfig.unit}）`
+                  : `已创建任务「${task.title}」`,
               undoToken: JSON.stringify({
                 kind: 'create-rollback',
                 domain: 'tasks',
@@ -1151,12 +1566,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const taskUpdateFieldsTool = buildWriteTool({
     name: 'task.updateFields',
-    description: '修改单个任务字段',
+    description:
+      '修改单个任务字段（支持原地将普通任务升级为进度型任务：在 changes 中传 dateMode="progress" 与 progressConfig，或修改已有进度配置）',
     label: '修改任务字段',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['taskId', 'changes'], {
       taskId: { type: 'string' },
-      changes: { type: 'object' },
+      changes: TASK_CHANGES_SCHEMA,
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.taskId)) {
@@ -1174,7 +1590,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         },
       };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx) => {
       const taskId = args.taskId as string;
       const changes = args.changes as Record<string, unknown>;
       const patchText = [changes.title, changes.description]
@@ -1198,23 +1614,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
-      // AI-14：合并既有任务记录后再校验 startDate <= endDate。
-      if (changes.startDate !== undefined || changes.endDate !== undefined) {
-        const effectiveDateMode = (changes.dateMode as Task['dateMode'] | undefined) ?? target.dateMode;
-        const effectiveStartDate = changes.startDate !== undefined
-          ? (changes.startDate as string | undefined)
-          : (changes.planDate !== undefined && (effectiveDateMode === undefined || effectiveDateMode === 'single')
-              ? (changes.planDate as string | undefined)
-              : target.startDate);
-        const effectiveEndDate = changes.endDate !== undefined
-          ? (changes.endDate as string | undefined)
-          : target.endDate;
-        if (effectiveStartDate && effectiveEndDate && effectiveEndDate < effectiveStartDate) {
-          return {
-            ok: false,
-            outcome: blockedOutcome('invalid_args', 'endDate 不能早于 startDate', true),
-          };
-        }
+      const mergedCheck = validateMergedTaskUpdate(target, changes);
+      if (!mergedCheck.ok) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', mergedCheck.error, true),
+        };
       }
 
       const changedLabels = Object.keys(changes).map((key) => TASK_FIELD_LABELS[key] ?? '相关内容');
@@ -1238,18 +1643,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             }
             const current = draft.tasks[idx];
             const previousTask = structuredClone(current);
+            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
-            const shouldSyncStartDate =
-              changes.planDate !== undefined
-              && changes.startDate === undefined
-              && (current.dateMode === undefined || current.dateMode === 'single');
-
-            const updatedTask: Task = {
-              ...current,
-              ...(changes as Partial<Task>),
-              ...(shouldSyncStartDate ? { startDate: changes.planDate as string } : {}),
-              updatedAt: nowIso,
-            };
+            const updatedTask = applyTaskChangesToRecord(
+              current,
+              changes,
+              nowIso,
+              dayStartHour,
+              logicalToday,
+            );
 
             draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
 
@@ -1563,7 +1966,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const tasksBatchUpdateTool = buildWriteTool({
     name: 'tasks.batch_update',
-    description: '批量更新多个任务字段',
+    description: '批量更新多个任务字段（支持批量升级为进度型任务）',
     label: '批量更新任务',
     defaultRiskTier: 'tier_b',
     parameters: buildObjectSchema(['items'], {
@@ -1571,7 +1974,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         type: 'array',
         items: buildObjectSchema(['taskId', 'changes'], {
           taskId: { type: 'string' },
-          changes: { type: 'object' },
+          changes: TASK_CHANGES_SCHEMA,
         }),
       },
     }),
@@ -1602,7 +2005,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       return { ok: true, normalized: { items: normalizedItems } };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx) => {
       const items = args.items as Array<{ taskId: string; changes: Record<string, unknown> }>;
       const tasks = snapshot.tasks ?? [];
       const targets: Task[] = [];
@@ -1612,6 +2015,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           return {
             ok: false,
             outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
+          };
+        }
+        const mergedCheck = validateMergedTaskUpdate(found, item.changes);
+        if (!mergedCheck.ok) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', `任务 ${found.title}：${mergedCheck.error}`, true),
           };
         }
         targets.push(found);
@@ -1628,6 +2038,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             const byId = new Map(items.map((item) => [item.taskId, item.changes]));
             const previousItems: Task[] = [];
             const updatedTasks: Task[] = [];
+            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
             draft.tasks = (draft.tasks ?? []).map((task) => {
               const changes = byId.get(task.id);
@@ -1636,16 +2048,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               }
               previousItems.push(structuredClone(task));
 
-              const syncStart =
-                changes.planDate !== undefined
-                && changes.startDate === undefined
-                && (task.dateMode === undefined || task.dateMode === 'single');
-              const nextTask: Task = {
-                ...task,
-                ...(changes as Partial<Task>),
-                ...(syncStart ? { startDate: changes.planDate as string } : {}),
-                updatedAt: nowIso,
-              };
+              const nextTask = applyTaskChangesToRecord(
+                task,
+                changes,
+                nowIso,
+                dayStartHour,
+                logicalToday,
+              );
               updatedTasks.push(nextTask);
               return nextTask;
             });

@@ -1422,4 +1422,73 @@ describe('readTools', () => {
       expect(items.some((item) => item.id === 'rec-daily')).toBe(false);
     }
   });
+
+  it('ISS-060: honors endDate span for stage progress tasks and does not mark open-ended continuous progress tasks overdue', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks = [
+      {
+        id: 'prog-stage-1',
+        title: '分布式系统精读',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        planDate: '2026-12-21',
+        startDate: '2026-12-21',
+        endDate: '2027-01-12',
+        progressConfig: { type: 'count', total: 8, unit: '章', currentCount: 1 },
+        projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-12-21T00:00:00.000Z',
+        updatedAt: '2026-12-21T00:00:00.000Z',
+      },
+      {
+        id: 'prog-cont-1',
+        title: '算法题长期刷题',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        planDate: '2026-12-01',
+        startDate: '2026-12-01',
+        progressConfig: { type: 'count', total: 100, unit: '题', currentCount: 20 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => snapshot, ftsRepo: null }));
+
+    const queryMid = await bus.executeToolCall(
+      {
+        id: 'prog-range-q',
+        name: 'records.query',
+        args: { collection: 'tasks', dateRange: { start: '2026-12-28', end: '2027-01-03' } },
+      },
+      makeContext(),
+    );
+    expect(queryMid.kind).toBe('ok');
+    if (queryMid.kind === 'ok') {
+      const items = (queryMid.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((item) => item.id)).toContain('prog-stage-1');
+    }
+
+    const snapMid = await bus.executeToolCall(
+      {
+        id: 'prog-snap-mid',
+        name: 'context.get_daily_snapshot',
+        args: { date: '2026-12-28' },
+      },
+      makeContext(),
+    );
+    expect(snapMid.kind).toBe('ok');
+    if (snapMid.kind === 'ok') {
+      const taskData = (snapMid.data as {
+        tasks: { planned: Array<{ id: string }>; overdue: Array<{ id: string }> };
+      }).tasks;
+      expect(taskData.planned.map((item) => item.id)).toContain('prog-stage-1');
+      expect(taskData.overdue.map((item) => item.id)).not.toContain('prog-stage-1');
+      expect(taskData.overdue.map((item) => item.id)).not.toContain('prog-cont-1');
+    }
+  });
 });

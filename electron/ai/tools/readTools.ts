@@ -280,9 +280,10 @@ const getTaskAnchorSpan = (task: Task): { start: string; end: string } | null =>
   if (!start) {
     return null;
   }
-  const end = task.endDate && (!task.planDate || task.dateMode === 'range')
-    ? task.endDate
-    : start;
+  const end =
+    task.endDate && (!task.planDate || task.dateMode === 'range' || task.dateMode === 'progress')
+      ? task.endDate
+      : start;
   return {
     start,
     end: end >= start ? end : start,
@@ -966,6 +967,9 @@ const isTaskOverdueOnDate = (task: Task, date: string): boolean => {
     return false;
   }
   if (task.status === 'completed' || (task.status as string) === 'done' || (task.status as string) === 'cancelled') {
+    return false;
+  }
+  if (task.dateMode === 'progress' && !task.endDate) {
     return false;
   }
   const span = getTaskAnchorSpan(task);

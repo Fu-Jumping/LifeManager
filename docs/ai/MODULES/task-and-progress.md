@@ -2,7 +2,7 @@
 
 适用范围：修改任务管理、项目型任务、进度记录、甘特/日历/看板交互、DailySummary 任务可见性
 
-最后更新时间：2026-05-09
+最后更新时间：2026-12-21
 
 ## 1. 模块角色
 
@@ -143,3 +143,9 @@
 项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并使用项目陪跑专属 `ProjectCompanionProgressView` 承载摘要、项目卡和记录流。项目进度写入来源沿用已有 `manager`，不增加同步协议值。
 
 任务管理顶部旧 `进度` 视图入口已移除；历史 `progress` activeView 会回退到列表视图。项目关联、六步创建向导、跨对象评分和历史迁移不属于当前阶段。项目陪跑不复制项目数据，也不建立新的关系表。
+
+## 8. AI 助手对进度型任务的写入与查询支持（ISS-060）
+
+- `electron/ai/tools/writeTools.ts` 中的 `task.create`、`task.updateFields`、`tasks.batch_update` 统一支持 `dateMode: 'progress'`、`progressConfig`（`count` / `time`、目标总量、单位、初始进度）与 `projectKind`（`stage` / `continuous`），并复用 `syncProjectTask` 归一化 `projectMeta` 与完成状态。
+- `task.create` 严禁在缺少合法 `progressConfig` 或误传 `taskType` 别名时静默退化创建普通任务；`task.updateFields` / `tasks.batch_update` 修改 `progressConfig` 或 `projectKind` 归入 Tier B 确认卡，支持原地升级、修改目标时保留既有 `currentCount` 与 `logs`、切回普通模式时同步清理项目字段、以及通过 `agentUndo` 完整撤销恢复。
+- `electron/ai/tools/readTools.ts` 在按日期区间查询与判断逾期时，将阶段型 `progress` 任务的 `endDate` 纳入跨度计算，且不对无截止日期的持续型进度任务误判逾期。

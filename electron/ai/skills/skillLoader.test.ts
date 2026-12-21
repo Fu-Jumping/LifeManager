@@ -264,6 +264,16 @@ describe('skillLoader', () => {
       expect(periodicReflection.summary.allowedTools).toContain('memory.list_commitments');
       expect(periodicReflection.summary.allowedTools).toContain('memory.save_commitment');
 
+      const projectCoaching = catalog.byName.get('project-and-milestone-coaching')!;
+      expect(projectCoaching.summary.allowedTools).toContain('taskProgress.set_status');
+      expect(projectCoaching.summary.allowedTools).toContain('task.softDelete');
+
+      const academicCoaching = catalog.byName.get('academic-coaching')!;
+      expect(academicCoaching.summary.allowedTools).toContain('taskProgress.set_status');
+
+      const energyPlanning = catalog.byName.get('task-and-energy-planning')!;
+      expect(energyPlanning.summary.allowedTools).toContain('taskProgress.set_status');
+
       const localRecall = catalog.byName.get('local-recall')!;
       expect(localRecall.summary.allowedTools).toBeDefined();
       expect(localRecall.summary.allowedTools).not.toContain('web.search');

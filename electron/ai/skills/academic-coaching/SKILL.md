@@ -19,6 +19,7 @@ allowed-tools:
   - countdown.upsert
   - focusLog.create
   - progress.log
+  - taskProgress.set_status
   - memory.search
   - profile.get
   - web.search

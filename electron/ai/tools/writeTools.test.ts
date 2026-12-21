@@ -1980,5 +1980,330 @@ describe('writeTools', () => {
       );
       expect(res).toMatchObject({ kind: 'blocked', code: 'conflict', recoverable: true });
     });
+
+    it('ISS-060: creates stage/continuous/time progress tasks via task.create and rejects missing or conflicting progress config', async () => {
+      const { getTool, getDb } = setupHarness();
+      const taskCreate = getTool('task.create');
+
+      // 1. 阶段型计数进度任务（带起止日期）
+      const stageCountRes = await taskCreate.execute(
+        {
+          title: '分布式系统 · 第一轮精读',
+          dateMode: 'progress',
+          startDate: '2026-12-11',
+          endDate: '2027-01-12',
+          scene: 'study',
+          quadrant: 'q1',
+          progressConfig: {
+            type: 'count',
+            total: 8,
+            unit: '章',
+          },
+        },
+        createCtx({ currentToolCallId: 'c-prog-stage' }),
+      );
+      expect(stageCountRes.kind).toBe('ok');
+      const stageTask = getDb().tasks.find((t) => t.title === '分布式系统 · 第一轮精读');
+      expect(stageTask).toMatchObject({
+        dateMode: 'progress',
+        startDate: '2026-12-11',
+        endDate: '2027-01-12',
+        planDate: '2026-12-11',
+        status: 'todo',
+        progressConfig: {
+          type: 'count',
+          total: 8,
+          unit: '章',
+          currentCount: 0,
+        },
+        projectMeta: {
+          kind: 'stage',
+          status: 'in_progress',
+          manualStatus: null,
+        },
+      });
+
+      // 新建后的进度任务可直接记录进度与调整项目状态
+      const logRes = await getTool('progress.log').execute(
+        { taskId: stageTask!.id, value: 2, date: '2026-12-11', note: '看完前两章' },
+        createCtx({ currentToolCallId: 'c-prog-stage-log' }),
+      );
+      expect(logRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === stageTask!.id)?.progressConfig?.currentCount).toBe(2);
+
+      const statusRes = await getTool('taskProgress.set_status').execute(
+        { taskId: stageTask!.id, status: 'paused', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-prog-stage-status' }),
+      );
+      expect(statusRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === stageTask!.id)?.projectMeta?.status).toBe('paused');
+
+      // 2. 持续型进度任务（省略 dateMode 仅传 progressConfig 自动归为 progress，未来 startDate 初始化为 not_started）
+      const continuousRes = await taskCreate.execute(
+        {
+          title: '习概 · 背诵打卡',
+          startDate: '2026-12-15',
+          progressConfig: {
+            type: 'time',
+            total: 4,
+            unit: '天',
+          },
+        },
+        createCtx({ currentToolCallId: 'c-prog-cont' }),
+      );
+      expect(continuousRes.kind).toBe('ok');
+      const contTask = getDb().tasks.find((t) => t.title === '习概 · 背诵打卡');
+      expect(contTask).toMatchObject({
+        dateMode: 'progress',
+        startDate: '2026-12-15',
+        planDate: '2026-12-15',
+        progressConfig: {
+          type: 'time',
+          total: 4,
+          unit: '天',
+          currentCount: 0,
+        },
+        projectMeta: {
+          kind: 'continuous',
+          status: 'not_started',
+          manualStatus: null,
+        },
+      });
+      expect(contTask?.endDate).toBeUndefined();
+
+      // 3. 时长型（小时）进度任务，默认 startDate 取逻辑今日
+      const hourRes = await taskCreate.execute(
+        {
+          title: '深度学习实战项目',
+          dateMode: 'progress',
+          progressConfig: {
+            type: 'time',
+            total: 20,
+            unit: '小时',
+          },
+        },
+        createCtx({ currentToolCallId: 'c-prog-hour' }),
+      );
+      expect(hourRes.kind).toBe('ok');
+      const hourTask = getDb().tasks.find((t) => t.title === '深度学习实战项目');
+      expect(hourTask).toMatchObject({
+        dateMode: 'progress',
+        startDate: '2026-12-11',
+        progressConfig: {
+          type: 'time',
+          total: 20,
+          unit: '小时',
+          currentCount: 0,
+        },
+        projectMeta: {
+          kind: 'continuous',
+          status: 'in_progress',
+        },
+      });
+
+      // 4. 异常拦截：绝不静默降级创建普通任务
+      const tasksCountBeforeErrors = getDb().tasks.length;
+      const missingCfg = await taskCreate.execute(
+        { title: '缺配置的进度任务', dateMode: 'progress', startDate: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-prog-err-1' }),
+      );
+      expect(missingCfg.kind).toBe('blocked');
+
+      const aliasWithoutCfg = await taskCreate.execute(
+        { title: '错传别名字段', taskType: 'progress', startDate: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-prog-err-2' }),
+      );
+      expect(aliasWithoutCfg.kind).toBe('blocked');
+
+      const modeConflict = await taskCreate.execute(
+        {
+          title: '模式冲突任务',
+          dateMode: 'range',
+          startDate: '2026-12-11',
+          endDate: '2026-12-20',
+          progressConfig: { type: 'count', total: 5, unit: '章' },
+        },
+        createCtx({ currentToolCallId: 'c-prog-err-3' }),
+      );
+      expect(modeConflict.kind).toBe('blocked');
+
+      const badTimeUnit = await taskCreate.execute(
+        {
+          title: '错误时长单位',
+          dateMode: 'progress',
+          progressConfig: { type: 'time', total: 5, unit: '章' },
+        },
+        createCtx({ currentToolCallId: 'c-prog-err-4' }),
+      );
+      expect(badTimeUnit.kind).toBe('blocked');
+
+      const continuousWithEnd = await taskCreate.execute(
+        {
+          title: '持续型带结束日期冲突',
+          dateMode: 'progress',
+          projectKind: 'continuous',
+          startDate: '2026-12-11',
+          endDate: '2026-12-20',
+          progressConfig: { type: 'count', total: 5, unit: '章' },
+        },
+        createCtx({ currentToolCallId: 'c-prog-err-5' }),
+      );
+      expect(continuousWithEnd.kind).toBe('blocked');
+
+      expect(getDb().tasks).toHaveLength(tasksCountBeforeErrors);
+    });
+
+    it('ISS-060: converts existing range/single tasks into progress tasks in place via task.updateFields and tasks.batch_update, preserves logs/currentCount on edits, and clears project fields when leaving progress mode', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seeded = structuredClone(getDb());
+      seeded.tasks.push({
+        id: 'task-range-exam',
+        title: '习概 · 第一轮复习',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        planDate: '2026-12-11',
+        startDate: '2026-12-11',
+        endDate: '2026-12-28',
+        dateMode: 'range',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-10T08:00:00.000Z',
+        updatedAt: '2026-12-11T08:00:00.000Z',
+      });
+      setDb(seeded);
+
+      const updateTool = getTool('task.updateFields');
+
+      // 1. 原地将 range 任务升级为 progress（需走 Tier B 确认）
+      const pauseRes = await updateTool.execute(
+        {
+          taskId: 'task-range-exam',
+          changes: {
+            dateMode: 'progress',
+            progressConfig: { type: 'count', total: 8, unit: '块' },
+          },
+        },
+        createCtx({ currentToolCallId: 'c-conv-1' }),
+      );
+      expect(pauseRes.kind).toBe('needs_approval');
+      if (pauseRes.kind !== 'needs_approval') {
+        throw new Error('expected needs_approval');
+      }
+      expect(pauseRes.draft.summary).toContain('进度配置');
+
+      const approveRes = await updateTool.execute(
+        {
+          taskId: 'task-range-exam',
+          changes: {
+            dateMode: 'progress',
+            progressConfig: { type: 'count', total: 8, unit: '块' },
+          },
+        },
+        createCtx({
+          currentToolCallId: 'c-conv-1',
+          approvedIdempotencyKeys: new Set([pauseRes.draft.idempotencyKey]),
+        }),
+      );
+      expect(approveRes.kind).toBe('ok');
+
+      const converted = getDb().tasks.find((t) => t.id === 'task-range-exam');
+      expect(converted).toMatchObject({
+        dateMode: 'progress',
+        startDate: '2026-12-11',
+        endDate: '2026-12-28',
+        progressConfig: {
+          type: 'count',
+          total: 8,
+          unit: '块',
+          currentCount: 0,
+        },
+        projectMeta: {
+          kind: 'stage',
+          status: 'in_progress',
+          manualStatus: null,
+        },
+      });
+
+      // 2. 转换后立即记进度，随后仅修改目标总量 8 -> 10 时保留原 currentCount 与 logs
+      const logRes = await getTool('progress.log').execute(
+        { taskId: 'task-range-exam', value: 3, date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-conv-log' }),
+      );
+      expect(logRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-range-exam')?.progressConfig?.currentCount).toBe(3);
+
+      const retargetRes = await updateTool.execute(
+        {
+          taskId: 'task-range-exam',
+          changes: {
+            progressConfig: { type: 'count', total: 10, unit: '块' },
+          },
+        },
+        createCtx({ currentToolCallId: 'c-conv-retarget', bypassHitlWithSnapshot: true }),
+      );
+      expect(retargetRes.kind).toBe('ok');
+      const retargeted = getDb().tasks.find((t) => t.id === 'task-range-exam');
+      expect(retargeted?.progressConfig?.total).toBe(10);
+      expect(retargeted?.progressConfig?.currentCount).toBe(3);
+      expect(retargeted?.progressConfig?.logs).toHaveLength(1);
+
+      // 3. 切回普通 single 模式时自动清理 progressConfig 与 projectMeta
+      const revertToSingle = await updateTool.execute(
+        {
+          taskId: 'task-range-exam',
+          changes: {
+            dateMode: 'single',
+            planDate: '2026-12-12',
+          },
+        },
+        createCtx({ currentToolCallId: 'c-conv-revert', bypassHitlWithSnapshot: true }),
+      );
+      expect(revertToSingle.kind).toBe('ok');
+      const reverted = getDb().tasks.find((t) => t.id === 'task-range-exam');
+      expect(reverted?.dateMode).toBe('single');
+      expect(reverted?.progressConfig).toBeUndefined();
+      expect(reverted?.projectMeta).toBeUndefined();
+
+      // 4. 仅传 progressConfig 不传 dateMode 时，自动升级普通任务为 progress，不产生半残状态
+      const autoUpgradeRes = await updateTool.execute(
+        {
+          taskId: 'task-2',
+          changes: {
+            progressConfig: { type: 'count', total: 5, unit: '组' },
+          },
+        },
+        createCtx({ currentToolCallId: 'c-conv-auto', bypassHitlWithSnapshot: true }),
+      );
+      expect(autoUpgradeRes.kind).toBe('ok');
+      const autoUpgraded = getDb().tasks.find((t) => t.id === 'task-2');
+      expect(autoUpgraded?.dateMode).toBe('progress');
+      expect(autoUpgraded?.progressConfig).toMatchObject({ type: 'count', total: 5, unit: '组', currentCount: 0 });
+      expect(autoUpgraded?.projectMeta?.kind).toBe('continuous');
+
+      // 5. tasks.batch_update 同样支持批量转为进度型并正确同步 projectMeta
+      const batchRes = await getTool('tasks.batch_update').execute(
+        {
+          items: [
+            {
+              taskId: 'task-1',
+              changes: {
+                dateMode: 'progress',
+                endDate: '2026-12-20',
+                progressConfig: { type: 'count', total: 6, unit: '章' },
+              },
+            },
+          ],
+        },
+        createCtx({ currentToolCallId: 'c-conv-batch', bypassHitlWithSnapshot: true }),
+      );
+      expect(batchRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-1')).toMatchObject({
+        dateMode: 'progress',
+        endDate: '2026-12-20',
+        progressConfig: { type: 'count', total: 6, unit: '章', currentCount: 0 },
+        projectMeta: { kind: 'stage', status: 'in_progress' },
+      });
+    });
   });
 });

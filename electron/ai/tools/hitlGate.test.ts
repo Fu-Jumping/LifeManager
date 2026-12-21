@@ -277,6 +277,23 @@ describe('hitlGate', () => {
       expect(
         classifyWriteRisk({
           toolName: 'task.updateFields',
+          args: {
+            taskId: 'task-1',
+            changes: { progressConfig: { type: 'count', total: 8, unit: '章' } },
+          },
+        }),
+      ).toBe('tier_b');
+
+      expect(
+        classifyWriteRisk({
+          toolName: 'task.updateFields',
+          args: { taskId: 'task-1', changes: { projectKind: 'continuous' } },
+        }),
+      ).toBe('tier_b');
+
+      expect(
+        classifyWriteRisk({
+          toolName: 'task.updateFields',
           args: { taskId: 'task-1', changes: { quadrant: 'q1' } },
           targetCount: 2,
         }),

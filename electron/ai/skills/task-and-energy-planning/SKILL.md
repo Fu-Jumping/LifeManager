@@ -24,6 +24,7 @@ allowed-tools:
   - habit.checkIn
   - focusLog.create
   - progress.log
+  - taskProgress.set_status
   - countdown.upsert
   - skills.load
   - skills.read_reference
