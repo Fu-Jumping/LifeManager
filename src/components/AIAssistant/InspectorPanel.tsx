@@ -1,24 +1,20 @@
-import { memo, useEffect, useId, useState } from 'react';
+import { memo, useEffect, useId } from 'react';
 import { ActionProposalCards } from './ActionProposalCards';
 import {
   AgentPendingApprovalCard,
   type AgentPendingApprovalApproveInput,
 } from './AgentPendingApprovalCard';
-import { ProfileAndMemoryPanel } from './ProfileAndMemoryPanel';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
 import { buildCandidateSummaryRows } from './chatCardUtils';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { applyUserWorkbenchEdit, type WorkbenchUserEditAction } from './workbenchSync';
-import { DSButton, DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
 import { CHART_XKEY_LABELS } from '../../shared/ai/userFacingCopy';
 import {
   BoltIcon,
-  ChevronsLeftIcon,
-  ChevronsRightIcon,
   ClipboardIcon,
   ClockIcon,
   FileTextIcon,
-  MemoryStackIcon,
 } from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
@@ -69,6 +65,7 @@ const CITATION_SOURCE_TYPE_LABELS: Record<AIMemoryEvidenceSourceType, string> = 
 export interface InspectorPanelProps {
   open: boolean;
   selection: AIInspectorSelection | null;
+  surfaceMode?: 'workbench' | 'drawer';
   /**
    * 候选快照索引（侧边栏#2）：页面按消息流 candidate-set 块派生（消息 id → payload），
    * 引用经块对象身份浅比较缓存。selection.blockId 命中时候选页签渲染该消息轮次
@@ -600,8 +597,6 @@ export const InspectorPanel = memo(function InspectorPanel ({
   evidenceContent,
   historyContent,
   onTabSelect,
-  onToggleInspector,
-  onCloseInspector,
   onConfirmProposal,
   onRejectProposal,
   onUndoExecution,
@@ -615,27 +610,12 @@ export const InspectorPanel = memo(function InspectorPanel ({
   onRefreshAgentConflict,
   workbenchState,
   onWorkbenchEdit,
-  memorySnapshot,
-  memoryLoading,
-  incognito,
-  onRefreshMemory,
-  onConsolidateMemory,
-  consolidatingMemory,
-  onResolveProfileProposal,
-  onUpsertProfileField,
-  onSetProfileLock,
-  onUpdateMemoryItem,
-  onForgetMemoryItem,
 }: InspectorPanelProps) {
   // 渲染计数观察（流式#2 验收线）：effect 仅在面板真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
-  const [evidenceViewOverride, setEvidenceViewOverride] = useState<{
-    citationId: string | undefined;
-    view: 'evidence' | 'memory';
-  } | null>(null);
   const activeKey = selection?.tab ?? 'candidates';
   // 定位字段指向已处理 / 不存在的提案时回退全量列表，避免「有提案却显示空态」。
   const selectedProposal = selection?.proposalId
@@ -729,113 +709,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
     evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
   );
 
-  const hasMemoryPanel = memorySnapshot !== undefined || Boolean(memoryLoading);
-  const pendingProposalCount = (memorySnapshot?.pendingProposals ?? []).filter(
-    (item) => item.status === 'pending',
-  ).length;
-  const defaultEvidenceView: 'evidence' | 'memory' =
-    selectedLetter
-    || selectedCitation
-    || hasEvidenceWorkbenchArtifact
-    || (citations?.length ?? 0) > 0
-      ? 'evidence'
-      : 'memory';
-  const activeEvidenceView: 'evidence' | 'memory' =
-    evidenceViewOverride && evidenceViewOverride.citationId === selection?.citationId
-      ? evidenceViewOverride.view
-      : defaultEvidenceView;
-
-  const evidenceTabContent: ReactNode = hasMemoryPanel ? (
-    <div className="aiwb-card-stack">
-      <div
-        role="group"
-        aria-label="依据视图切换"
-        data-testid="ai-inspector-evidence-switcher"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-          gap: 6,
-        }}
-      >
-        <DSButton
-          size="sm"
-          intent={activeEvidenceView === 'evidence' ? 'themed' : 'solid'}
-          mode={activeEvidenceView === 'evidence' ? 'secondary' : 'outlined'}
-          icon={<FileTextIcon size={13} />}
-          aria-pressed={activeEvidenceView === 'evidence'}
-          data-testid="ai-inspector-evidence-view-evidence"
-          onClick={() =>
-            setEvidenceViewOverride({
-              citationId: selection?.citationId,
-              view: 'evidence',
-            })
-          }
-        >
-          本轮依据
-        </DSButton>
-        <DSButton
-          size="sm"
-          intent={activeEvidenceView === 'memory' ? 'themed' : 'solid'}
-          mode={activeEvidenceView === 'memory' ? 'secondary' : 'outlined'}
-          icon={<MemoryStackIcon size={13} />}
-          aria-pressed={activeEvidenceView === 'memory'}
-          data-testid="ai-inspector-evidence-view-memory"
-          onClick={() =>
-            setEvidenceViewOverride({
-              citationId: selection?.citationId,
-              view: 'memory',
-            })
-          }
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <span>画像与记忆</span>
-            {pendingProposalCount > 0 ? (
-              <span
-                data-testid="ai-inspector-memory-proposal-badge"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minWidth: 16,
-                  height: 16,
-                  padding: '0 5px',
-                  borderRadius: 9999,
-                  border: '1px solid color-mix(in srgb, var(--awb-warn) 35%, var(--awb-border))',
-                  background: 'var(--awb-warn-soft)',
-                  color: 'var(--awb-warn-strong)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  fontVariantNumeric: 'tabular-nums',
-                  lineHeight: '14px',
-                }}
-              >
-                {pendingProposalCount}
-              </span>
-            ) : null}
-          </span>
-        </DSButton>
-      </div>
-      {activeEvidenceView === 'memory' ? (
-        <ProfileAndMemoryPanel
-          snapshot={memorySnapshot ?? null}
-          loading={memoryLoading}
-          incognito={incognito}
-          onRefresh={onRefreshMemory}
-          onConsolidate={onConsolidateMemory}
-          consolidating={consolidatingMemory}
-          onResolveProposal={onResolveProfileProposal}
-          onUpsertProfile={onUpsertProfileField}
-          onSetProfileLock={onSetProfileLock}
-          onUpdateMemory={onUpdateMemoryItem}
-          onForgetMemory={onForgetMemoryItem}
-        />
-      ) : (
-        roundEvidenceContent
-      )}
-    </div>
-  ) : (
-    roundEvidenceContent
-  );
+  const evidenceTabContent: ReactNode = roundEvidenceContent;
 
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
     candidates: selectedCandidateSnapshot ? (
@@ -900,86 +774,42 @@ export const InspectorPanel = memo(function InspectorPanel ({
     ),
   };
 
-  const handleCollapse = () => {
-    if (onToggleInspector) {
-      onToggleInspector();
-      return;
-    }
-    onCloseInspector?.();
-  };
-
-  const handleExpand = () => {
-    if (onToggleInspector) {
-      onToggleInspector();
-      return;
-    }
-    onTabSelect?.(activeKey);
-  };
-
   return (
-    <>
-      {!open ? (
-        <button
-          type="button"
-          className="aiwb-panel__expand"
-          data-testid="ai-inspector-expand-toggle"
-          aria-label="展开右侧边栏"
-          aria-expanded={false}
-          title="展开右侧边栏"
-          onClick={handleExpand}
+    <section className="aiwb-panel" data-open={open} inert={!open || undefined}>
+      <div className="aiwb-panel__inner">
+        <header className="aiwb-panel__head">
+          <div className="aiwb-rail" role="tablist" aria-label="详情页签">
+            {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
+              const Icon = TAB_ICONS[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeKey === key}
+                  tabIndex={open ? 0 : -1}
+                  className="aiwb-rail__tab"
+                  data-active={activeKey === key}
+                  onClick={() => onTabSelect?.(key)}
+                >
+                  <Icon size={14} strokeWidth={2.1} />
+                  <span>{TAB_LABELS[key]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </header>
+        <div
+          className="aiwb-panel__detail"
+          role="tabpanel"
+          data-testid={`ai-inspector-tab-${activeKey}`}
+          aria-hidden={!open}
         >
-          <ChevronsLeftIcon size={14} strokeWidth={2.2} />
-          <span>展开</span>
-        </button>
-      ) : null}
-      <section className="aiwb-panel" data-open={open} inert={!open || undefined}>
-        <div className="aiwb-panel__inner">
-          <header className="aiwb-panel__head">
-            <div className="aiwb-rail" role="tablist" aria-label="详情页签">
-              {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
-                const Icon = TAB_ICONS[key];
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeKey === key}
-                    tabIndex={open ? 0 : -1}
-                    className="aiwb-rail__tab"
-                    data-active={activeKey === key}
-                    onClick={() => onTabSelect?.(key)}
-                  >
-                    <Icon size={14} strokeWidth={2.1} />
-                    <span>{TAB_LABELS[key]}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="aiwb-panel__toggle"
-              data-testid="ai-inspector-collapse-toggle"
-              aria-label="折叠右侧边栏"
-              aria-expanded={open}
-              tabIndex={open ? 0 : -1}
-              title="折叠右侧边栏"
-              onClick={handleCollapse}
-            >
-              <ChevronsRightIcon size={14} strokeWidth={2.2} />
-            </button>
-          </header>
-          <div
-            className="aiwb-panel__detail"
-            role="tabpanel"
-            data-testid={`ai-inspector-tab-${activeKey}`}
-            aria-hidden={!open}
-          >
-            <div className="aiwb-panel__body aiwb-scroll">
-              {tabBodies[activeKey]}
-            </div>
+          <div className="aiwb-panel__body aiwb-scroll">
+            {tabBodies[activeKey]}
           </div>
         </div>
-      </section>
-    </>
+      </div>
+    </section>
   );
 });

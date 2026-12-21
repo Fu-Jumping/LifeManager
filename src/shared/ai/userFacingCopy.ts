@@ -35,6 +35,7 @@ export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
   'emotional-support': '情绪陪伴',
   'focus-session-coach': '专注陪跑',
   'health-and-rhythm-detective': '作息与健康规律分析',
+  'local-recall': '本地记录回看',
   'memory-and-profile-steward': '个人画像与记忆',
   'notes-knowledge-curator': '笔记检索与整理',
   'output-formatting-aesthetics': '内容排版整理',

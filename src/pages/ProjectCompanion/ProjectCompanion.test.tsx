@@ -193,6 +193,7 @@ describe('ProjectCompanion', () => {
 
       // 宽容器：左栏展开、遮罩隐藏
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
       expect(backdrop).toHaveAttribute('hidden');
 
       // 容器缩小到 < 980（即使 window.innerWidth 仍是 1440）：左栏收起、遮罩保持隐藏
@@ -205,15 +206,18 @@ describe('ProjectCompanion', () => {
         });
       });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
       expect(backdrop).toHaveAttribute('hidden');
 
       // 窄容器下手动展开左栏：浮层抽屉打开，遮罩立即同步显示；点击遮罩关闭
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
       expect(backdrop).not.toHaveAttribute('hidden');
 
       fireEvent.click(backdrop);
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
       expect(backdrop).toHaveAttribute('hidden');
 
       // 容器恢复 >= 980：左栏自动展开、遮罩隐藏

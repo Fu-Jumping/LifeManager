@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DatePicker } from 'antd';
 import type { Dayjs } from 'dayjs';
-import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../components/paper';
 import { useHealthCsvImport } from './HealthCsvContext';
 import type { HealthRecordSection } from './HealthRecordScene';
@@ -81,7 +81,7 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
         <DSGhostButton
           size="sm"
           iconOnly
-          icon={<FigmaIcon name="sidebar-left" size={15} className="i" />}
+          icon={<FigmaIcon name={getSidebarToggleIconName(leftOpen)} size={15} className="i" />}
           className="health-topbar__toggle sidebar-toggle"
           id="health-toggle-left-btn"
           data-testid="health-toggle-left-btn"

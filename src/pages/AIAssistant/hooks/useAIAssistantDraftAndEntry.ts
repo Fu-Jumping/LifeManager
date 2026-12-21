@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AIInspectorSelection } from '../../../components/AIAssistant/useAIChatController';
-import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../services/aiChatOrchestrator';
+import type { AIQuickTaskModeId } from '../../../shared/ai/quickTaskModes';
 import {
   clearLocalAIAssistantDraft,
   getLocalAIAssistantDraftScopeKey,
@@ -65,7 +65,7 @@ export interface UseAIAssistantDraftAndEntryOptions {
     inspectorSelection?: AIInspectorSelection | null;
   }) => void;
   setChatComposerText: (text: string) => void;
-  startWeeklyReflectionConversation: () => Promise<void>;
+  activateQuickModeById: (modeId: AIQuickTaskModeId) => void;
   dayStartHour?: number;
   logicalToday?: string;
   isDrawerSurface?: boolean;
@@ -102,7 +102,7 @@ export function useAIAssistantDraftAndEntry({
   chatInspectorSelection,
   chatHydrate,
   setChatComposerText,
-  startWeeklyReflectionConversation,
+  activateQuickModeById,
   dayStartHour = 0,
   logicalToday,
   isDrawerSurface = false,
@@ -358,8 +358,14 @@ export function useAIAssistantDraftAndEntry({
     }
 
     if (entryContext.initialIntent === 'weekly-reflection') {
-      setChatComposerText(WEEKLY_REFLECTION_COMMAND_TEXT);
-      void startWeeklyReflectionConversation();
+      const normalizedSuggested = nextSuggestedInput.trim();
+      const shouldPrefill = Boolean(
+        normalizedSuggested
+        && normalizedSuggested !== '帮我做本周复盘'
+        && normalizedSuggested !== '请帮我做一次本周复盘',
+      );
+      setChatComposerText(shouldPrefill ? normalizedSuggested : '');
+      activateQuickModeById('weekly-reflection');
       return;
     }
 
@@ -371,7 +377,7 @@ export function useAIAssistantDraftAndEntry({
     entryContext,
     incomingEntryDraftScopeKey,
     input,
-    startWeeklyReflectionConversation,
+    activateQuickModeById,
     parseResult,
     recallQuery,
     recallResult,

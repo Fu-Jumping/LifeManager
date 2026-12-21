@@ -2160,5 +2160,45 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('escalates short prompts to agent_loop when explicitSkill is provided, while keeping crisis guardrail on fast_path', async () => {
+      const seenTools: Array<number | undefined> = [];
+      const registry = createTestRegistry(async (req) => {
+        seenTools.push(req.tools?.length);
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '已收到。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+
+      const explicitResult = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-explicit-escalate',
+          input: '定积分换元法怎么选？',
+          explicitSkill: 'academic-coaching',
+        }),
+        { apiKey: 'sk-ok', toolBus, registry },
+      );
+      expect(explicitResult.ok).toBe(true);
+      expect(explicitResult.route).toBe('agent_loop');
+      expect(seenTools[0]).toBeGreaterThan(0);
+
+      const crisisResult = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-explicit-crisis',
+          input: '我不想活了',
+          explicitSkill: 'academic-coaching',
+        }),
+        { apiKey: 'sk-ok', toolBus, registry },
+      );
+      expect(crisisResult.ok).toBe(true);
+      expect(crisisResult.emotionLevel).toBe('crisis');
+      expect(crisisResult.route).toBe('fast_path');
+      expect(seenTools[1]).toBeUndefined();
+    });
   });
 });

@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Dropdown, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { DSButton, FigmaIcon } from '../../components/design-system';
+import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
@@ -978,7 +978,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                     title="展开或收起文档目录"
                     onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
                   >
-                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                    <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
                   <span className="notes-head-path" title={rootPath || ''}>
                     {formatJournalHeaderPath(activeRelativePath)}
@@ -1130,7 +1130,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                     title="展开或收起文档目录"
                     onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
                   >
-                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                    <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
                   <span className="notes-head-path">日记库</span>
                 </div>

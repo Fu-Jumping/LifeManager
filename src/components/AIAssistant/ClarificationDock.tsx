@@ -17,6 +17,10 @@ export interface ClarificationDockProps {
    * 而回答标记已先落库——不禁用会造成「回答永久丢失」（选项/草稿仍可勾选起草）。
    */
   busy?: boolean;
+  /** 底部输入区弹层展开时自动收折为单行紧凑摘要，避免视觉遮挡。 */
+  compact?: boolean;
+  /** 点击紧凑态「展开」按钮回调，通知上层收起底部弹层。 */
+  onRequestExpand?: () => void;
 }
 
 /** 单题本地草稿：选项选择与自由文本互不覆盖。 */
@@ -34,6 +38,8 @@ export const ClarificationDock = ({
   states,
   onAnswer,
   busy = false,
+  compact = false,
+  onRequestExpand,
 }: ClarificationDockProps) => {
   // 草稿 key 用 state.id：question.id 可能跨轮重复（哈希合成 id 同题同 id），
   // 同题新一轮澄清不应继承旧轮草稿。
@@ -109,6 +115,36 @@ export const ClarificationDock = ({
       [state.id]: { ...EMPTY_DRAFT },
     }));
   };
+
+  if (compact) {
+    return (
+      <section
+        className="aiwb-dock aiwb-dock--compact"
+        role="region"
+        aria-label="待回答澄清"
+        data-testid="ai-chat-clarification-dock"
+        data-compact="true"
+        data-busy={busy || undefined}
+      >
+        <div className="aiwb-dock__head aiwb-dock__head--compact">
+          <p className="aiwb-dock__title">AI 需要你的确认</p>
+          <span className="aiwb-dock__badge" aria-label={`待回答 ${states.length} 条`}>
+            {`${states.length} 条待回答`}
+          </span>
+          {onRequestExpand ? (
+            <button
+              type="button"
+              className="aiwb-dock__expand"
+              data-testid="ai-chat-dock-expand"
+              onClick={onRequestExpand}
+            >
+              展开
+            </button>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section

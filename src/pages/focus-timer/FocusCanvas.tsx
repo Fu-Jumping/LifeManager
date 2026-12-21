@@ -1,5 +1,5 @@
 import React from 'react';
-import { DSFocusIndicator, DSGhostButton, FigmaIcon } from '../../components/design-system';
+import { DSFocusIndicator, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
 import { useFocusToast } from './useFocusToast';
 import { buildFocusIdleClockSub } from './focusClockSub';
@@ -197,7 +197,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
           <DSGhostButton
             size="sm"
             iconOnly
-            icon={<FigmaIcon name="sidebar-left" size={16} className="i" aria-hidden={true} />}
+            icon={<FigmaIcon name={getSidebarToggleIconName(!leftHidden)} size={16} className="i" aria-hidden={true} />}
             className="focus-topbar__toggle sidebar-toggle"
             id="focus-toggle-left-btn"
             data-testid="focus-toggle-left"

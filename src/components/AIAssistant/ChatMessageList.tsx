@@ -1,18 +1,24 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
+import { getQuickTaskModeById } from '../../shared/ai/quickTaskModes';
 import { tryCopyTextSafely } from '../../utils/clipboard';
 import {
+  CalendarIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClipboardIcon,
   CopyIcon,
   FileTextIcon,
-  LeafIcon,
+  HistoryIcon,
   LightbulbIcon,
+  MoonIcon,
   PenLineIcon,
   RetryIcon,
   SparkleIcon,
+  SunIcon,
   UserIcon,
   WrenchIcon,
+  BookIcon,
 } from './aiWorkbenchIcons';
 import { ActionProposalCards } from './ActionProposalCards';
 import {
@@ -47,10 +53,35 @@ import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatMessageQuickMode,
   AIModelRuntimeMode,
   AIAssistantParsePayload,
   AIToolCallTrace,
 } from '../../types/ai';
+
+const renderUserQuickModeIcon = (modeId: string) => {
+  const icon = getQuickTaskModeById(modeId)?.icon;
+  switch (icon) {
+    case 'moon':
+      return <MoonIcon size={11} strokeWidth={2.1} />;
+    case 'book':
+      return <BookIcon size={11} strokeWidth={2.1} />;
+    case 'pen-line':
+      return <PenLineIcon size={11} strokeWidth={2.1} />;
+    case 'history':
+      return <HistoryIcon size={11} strokeWidth={2.1} />;
+    case 'calendar':
+      return <CalendarIcon size={11} strokeWidth={2.1} />;
+    case 'sun':
+      return <SunIcon size={11} strokeWidth={2.1} />;
+    case 'file-text':
+      return <FileTextIcon size={11} strokeWidth={2.1} />;
+    case 'clipboard':
+      return <ClipboardIcon size={11} strokeWidth={2.1} />;
+    default:
+      return <SparkleIcon size={11} strokeWidth={2.1} />;
+  }
+};
 
 export interface ChatMessageListProps {
   messages: AIChatMessage[];
@@ -76,10 +107,10 @@ export interface ChatMessageListProps {
    * 静态卡（dock 是唯一回答入口），状态表缺省或未命中时保持可交互 ClarificationCard。
    */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
-  /** 失败重试：页面把上一条用户消息文本原样重发。 */
-  onRetry?: (text: string) => void;
-  /** 引用用户消息：把原文回填输入框，由页面负责聚焦。 */
-  onEditUserMessage?: (text: string) => void;
+  /** 失败重试：页面把上一条用户消息文本（及当时所选模式）原样重发。 */
+  onRetry?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
+  /** 引用用户消息：把原文（及当时所选模式）回填输入框，由页面负责聚焦。 */
+  onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
   /** 将已完成的助手回复一键存入笔记。 */
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   /** 回合进行中禁用重试、澄清与存入笔记等触发新请求的按钮。 */
@@ -120,8 +151,8 @@ export interface ChatMessageRowSharedProps {
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
-  onRetry?: (text: string) => void;
-  onEditUserMessage?: (text: string) => void;
+  onRetry?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
+  onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
@@ -759,17 +790,20 @@ const renderBlock = (
   return null;
 };
 
-/** 查找失败回复之前最近一条用户消息文本（重试原样重发）。 */
-const findPrecedingUserText = (
+/** 查找失败回复之前最近一条用户消息文本与当时所选快捷模式（重试原样重发）。 */
+const findPrecedingUserTurn = (
   messages: AIChatMessage[],
   endIndex: number,
-): string => {
+): { text: string; quickMode?: AIChatMessageQuickMode } => {
   for (let index = endIndex - 1; index >= 0; index -= 1) {
     if (messages[index].role === 'user') {
-      return messages[index].text ?? '';
+      return {
+        text: messages[index].text ?? '',
+        ...(messages[index].quickMode ? { quickMode: messages[index].quickMode } : {}),
+      };
     }
   }
-  return '';
+  return { text: '' };
 };
 
 /**
@@ -785,13 +819,15 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   isLatest: boolean;
   /** 失败重试文本（父级预解析，保持本组件免于依赖整个消息数组）。 */
   retryText: string;
+  /** 失败重试时一并带回的快捷模式标记。 */
+  retryQuickMode?: AIChatMessageQuickMode;
   /** 关联到本条消息的待审批 Agent 运行（列表层按 assistantMessageId 派生以保持非匹配行引用稳定）。 */
   pendingRuns?: readonly AgentPendingRunSummary[];
   /** 本条消息关联待审批运行的冲突告警文案（列表层派生以隔离跨消息干扰）。 */
   conflictByRunId?: Readonly<Record<string, string>>;
   shared: ChatMessageRowSharedProps;
 }) {
-  const { message, isLatest, retryText, pendingRuns, conflictByRunId, shared } = item;
+  const { message, isLatest, retryText, retryQuickMode, pendingRuns, conflictByRunId, shared } = item;
   // 渲染计数观察（流式#1 验收线）：effect 仅在本行真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
@@ -853,12 +889,26 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
       data-context-excluded={message.contextExcluded ? 'true' : undefined}
     >
       <div className="aiwb-msg__row">
-        <div className="aiwb-msg__bubble">
-          {message.blocks.map((block, blockIndex) => (
-            <div key={`${message.id}-${block.kind}-${blockIndex}`}>
-              {renderBlock(block, message, shared)}
-            </div>
-          ))}
+        <div className="aiwb-msg__bubble-col">
+          {message.quickMode ? (
+            <span
+              className="aiwb-msg__mode-badge"
+              data-testid="ai-msg-mode-badge"
+              data-mode-id={message.quickMode.id}
+            >
+              <span className="aiwb-msg__mode-badge__icon" aria-hidden="true">
+                {renderUserQuickModeIcon(message.quickMode.id)}
+              </span>
+              <span>{message.quickMode.label}</span>
+            </span>
+          ) : null}
+          <div className="aiwb-msg__bubble">
+            {message.blocks.map((block, blockIndex) => (
+              <div key={`${message.id}-${block.kind}-${blockIndex}`}>
+                {renderBlock(block, message, shared)}
+              </div>
+            ))}
+          </div>
         </div>
         <span className="aiwb-avatar aiwb-avatar--user" aria-hidden="true">
           <UserIcon size={16} strokeWidth={2.1} />
@@ -871,7 +921,11 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             type="button"
             className="aiwb-msg__action"
             aria-label="引用到输入框"
-            onClick={() => shared.onEditUserMessage?.(message.text ?? '')}
+            onClick={() => (
+              message.quickMode
+                ? shared.onEditUserMessage?.(message.text ?? '', message.quickMode)
+                : shared.onEditUserMessage?.(message.text ?? '')
+            )}
           >
             <PenLineIcon size={13} strokeWidth={2.1} />
             <span>引用</span>
@@ -893,16 +947,14 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
       className={`aiwb-msg--assistant${message.status === 'streaming' ? ' aiwb-msg--pending' : ''}${message.contextExcluded ? ' aiwb-msg--context-excluded' : ''}`}
       aria-label="AI 助手 消息"
       data-message-id={message.id}
+      data-latest={isLatest ? 'true' : undefined}
       data-context-excluded={message.contextExcluded ? 'true' : undefined}
     >
-      <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
-        <LeafIcon size={18} strokeWidth={2.1} />
-      </span>
       <div className="aiwb-msg__content">
         {processSteps.length >= 1 ? (
           <ActivityTrace
             steps={processSteps}
-            autoExpand={isLatest}
+            autoExpand={isLatest && message.status === 'streaming'}
           />
         ) : null}
         {visibleBlocks.map((block, blockIndex) => (
@@ -966,7 +1018,11 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 disabled={shared.busy}
                 onClick={() => {
                   if (shared.busy) return;
-                  shared.onRetry?.(retryText);
+                  if (retryQuickMode) {
+                    shared.onRetry?.(retryText, retryQuickMode);
+                  } else {
+                    shared.onRetry?.(retryText);
+                  }
                 }}
               >
                 <RetryIcon size={13} strokeWidth={2.1} />
@@ -986,6 +1042,8 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
               <AgentPendingApprovalCard
                 key={run.runId}
                 pendingRun={run}
+                presentation="inline-summary"
+                onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
                 busy={shared.busyAgentRunIds?.has(run.runId)}
                 conflictMessage={conflictByRunId?.[run.runId]}
                 onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
@@ -1001,7 +1059,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
 });
 
 /**
- * 消息流——用户右对齐胶囊气泡，AI 头像 + 内容列（工作过程/正文/卡片/操作）。
+ * 消息流——用户右对齐胶囊气泡，AI 无头像内容列（工作过程/正文/卡片/操作）。
  * memo 化（流式#1）：页面侧回调 useCallback 化后，流式 flush 引发的页面重渲染
  * 在本层直接命中缓存；isLatest 在列表层预计算，行组件不依赖整个消息数组。
  */
@@ -1122,16 +1180,18 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
 
   return (
     <div className="aiwb-thread">
-      {props.messages.map((message, index) => (
+      {props.messages.map((message, index) => {
+        const retryTurn =
+          message.role === 'assistant' && message.status === 'failed'
+            ? findPrecedingUserTurn(props.messages, index)
+            : { text: '' };
+        return (
         <Fragment key={message.id}>
           <ChatMessageItem
             message={message}
             isLatest={message.role === 'assistant' && message.id === latestAssistantId}
-            retryText={
-              message.role === 'assistant' && message.status === 'failed'
-                ? findPrecedingUserText(props.messages, index)
-                : ''
-            }
+            retryText={retryTurn.text}
+            retryQuickMode={retryTurn.quickMode}
             pendingRuns={
               message.role === 'assistant'
                 ? pendingRunsByMessageId.get(message.id)
@@ -1157,7 +1217,8 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
             </div>
           ) : null}
         </Fragment>
-      ))}
+        );
+      })}
     </div>
   );
 });

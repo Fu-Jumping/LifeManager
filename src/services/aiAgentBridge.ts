@@ -6,6 +6,7 @@ import type {
   AIAssistantClarificationQuestion,
   AIChatBlock,
   AIChatMessage,
+  AIChatMessageQuickMode,
   AIClarificationState,
   AIToolCallTrace,
 } from '../types/ai';
@@ -80,6 +81,7 @@ export interface MapAgentRunResultParams {
   userText: string;
   createdAt?: string;
   result: AgentRunResult;
+  quickMode?: AIChatMessageQuickMode;
 }
 
 export interface MappedAgentChatTurn {
@@ -101,6 +103,7 @@ export interface RunAgentTurnThroughBridgeParams {
   streamHandle?: AgentBridgeStreamHandle;
   userText: string;
   userMessageId?: string;
+  quickMode?: AIChatMessageQuickMode;
   onWorkbenchSnapshot?: (snapshot: AgentWorkbenchStateSnapshot) => void;
   onWorkbenchDelta?: (delta: AgentWorkbenchStateDelta) => void;
   onSkillLoaded?: (skillName: string) => void;
@@ -338,6 +341,7 @@ export const mapAgentRunResultToChatTurn = (
     text: params.userText,
     blocks: [{ kind: 'text', text: params.userText }],
     status: 'complete',
+    ...(params.quickMode ? { quickMode: params.quickMode } : {}),
   };
 
   const toolCalls = mapToolTraceToChatTrace(
@@ -526,6 +530,7 @@ export const runAgentTurnThroughBridge = async (
     userText: params.userText,
     createdAt: params.input.nowIso,
     result,
+    ...(params.quickMode ? { quickMode: params.quickMode } : {}),
   });
 
   const cancelled = result.status === 'cancelled' || params.streamHandle?.isCancelled?.() === true;

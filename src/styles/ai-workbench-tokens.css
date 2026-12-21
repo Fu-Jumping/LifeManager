@@ -9,9 +9,9 @@
   --awb-surface-soft: var(--lm-paper-surface-subtle);
   --awb-surface-elevated: var(--lm-paper-surface-elevated);
   --awb-surface-hover: var(--lm-paper-surface-hover);
-  --awb-composer-bg: var(--lm-paper-surface-subtle);
+  --awb-composer-bg: var(--lm-paper-surface-elevated);
   --awb-rail-selected-bg: var(--lm-rail-selected-bg);
-  --awb-field: var(--lm-paper-surface-subtle);
+  --awb-field: var(--lm-paper-surface-elevated);
   --awb-card-soft: var(--lm-paper-surface-subtle);
   --awb-primary: var(--lm-paper-accent);
   --awb-primary-deep: var(--lm-paper-accent-hover);
@@ -61,7 +61,7 @@
 
   /* 尺寸（保持新版 AI 工作台尺度，不随纸面适配改变） */
   --awb-rail-width: 64px;
-  --awb-panel-width: 340px;
+  --awb-panel-width: 400px;
   --awb-column-max: 760px;
 
   /* 滚动条：中性暖灰，不再用绿色 */
@@ -97,7 +97,7 @@
 }
 
 html[data-color-mode='dark'] .aiwb-root {
-  --awb-composer-bg: var(--lm-paper-surface-elevated);
+  --awb-composer-bg: var(--lm-paper-surface-subtle);
   --awb-code-bg: var(--lm-paper-bg);
   --awb-user-bubble-bg: var(--lm-paper-surface-subtle);
 }

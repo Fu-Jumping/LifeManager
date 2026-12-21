@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { DSButton, FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../../components/design-system';
 import { PaperPopover } from '../../../components/paper';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 import TaskManagerViewSwitch from './TaskManagerViewSwitch';
@@ -69,17 +69,14 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
       <div className="task-manager-toolbar__views">
         <button
           type="button"
-          className={[
-            'task-manager-toolbar__rail-toggle',
-            leftRailOpen ? 'task-manager-toolbar__rail-toggle--active' : '',
-          ].filter(Boolean).join(' ')}
+          className="task-manager-toolbar__rail-toggle"
           data-testid="task-manager-rail-toggle"
           aria-expanded={leftRailOpen}
           aria-label={leftRailOpen ? '收起范围栏' : '展开范围栏'}
           title={leftRailOpen ? '收起范围栏' : '展开范围栏'}
           onClick={onToggleLeftRail}
         >
-          <FigmaIcon name={leftRailOpen ? 'sidebar-close' : 'sidebar-open'} size={16} />
+          <FigmaIcon name={getSidebarToggleIconName(leftRailOpen)} size={16} />
         </button>
         <TaskManagerViewSwitch activeView={activeView} onChange={onViewChange} />
       </div>

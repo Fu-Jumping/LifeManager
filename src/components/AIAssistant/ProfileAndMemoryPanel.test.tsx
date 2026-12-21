@@ -388,6 +388,8 @@ describe('ProfileAndMemoryPanel', () => {
       />,
     );
 
+    fireEvent.click(screen.getByTestId('ai-memory-tab-commitments'));
+
     const commitmentsSection = screen.getByTestId('ai-memory-section-commitments');
     expect(within(commitmentsSection).getByText('每周跑三次步')).toBeInTheDocument();
     expect(within(commitmentsSection).getByText('温和提醒')).toBeInTheDocument();
@@ -414,6 +416,8 @@ describe('ProfileAndMemoryPanel', () => {
         onForgetMemory={onForgetMemory}
       />,
     );
+
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
 
     // 置顶项排在最前，且展示 provenance 出处与 validFrom 日期
     const memoryItems = screen.getAllByTestId(/^ai-memory-item-/);
@@ -510,5 +514,32 @@ describe('ProfileAndMemoryPanel', () => {
 
     resolveConsolidate?.();
     await Promise.resolve();
+  });
+
+  it('switches top tabs cleanly, omits empty proposals section, and hides memory toolbar when empty', () => {
+    render(
+      <ProfileAndMemoryPanel
+        snapshot={{
+          generatedAt: '2026-12-21T10:00:00.000Z',
+          pendingProposals: [],
+          profileFields: [],
+          softCommitments: [],
+          memories: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-memory-tab-profile')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('ai-memory-section-proposals')).toBeNull();
+    expect(screen.getByText('暂无长期个人画像')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    expect(screen.getByTestId('ai-memory-tab-memories')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByLabelText('按标题、内容或标签筛选')).toBeNull();
+    expect(screen.getByText('暂无长期记忆')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-memory-tab-commitments'));
+    expect(screen.getByTestId('ai-memory-tab-commitments')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('暂无进行中的温和约定')).toBeInTheDocument();
   });
 });

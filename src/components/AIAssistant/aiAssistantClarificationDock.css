@@ -3,14 +3,43 @@
    颜色/圆角/动效一律取 --awb-* 主题令牌，固定浅色白底与 composer 卡观感一致。 */
 
 .aiwb-dock {
+  box-sizing: border-box;
   width: 100%;
-  border: 1px solid var(--awb-border);
-  border-radius: var(--awb-radius-card);
-  background: var(--awb-surface);
-  box-shadow: var(--awb-shadow-1);
+  border: 0;
+  border-radius: var(--awb-radius-panel);
+  background: var(--awb-composer-bg);
+  box-shadow: var(--awb-shadow-1), 0 6px 20px rgba(43, 37, 30, 0.05);
   padding: 14px 16px 16px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   animation: aiwb-dock-enter var(--awb-motion-enter, 200ms) ease-out;
+}
+
+.aiwb-dock--compact {
+  padding: 8px 12px;
+  background: var(--awb-surface-soft);
+  box-shadow: none;
+}
+
+.aiwb-dock__head--compact {
+  justify-content: flex-start;
+}
+
+.aiwb-dock__expand {
+  margin-left: auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--awb-radius-btn);
+  background: var(--awb-surface);
+  color: var(--awb-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.aiwb-dock__expand:hover {
+  background: var(--awb-surface-hover);
 }
 
 /* 进场 200ms 上浮；用户偏好减少动效时直接呈现终态。 */
@@ -49,10 +78,10 @@
 .aiwb-dock__badge {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--awb-accent-line, var(--awb-border));
+  border: 0;
   border-radius: var(--awb-radius-pill);
   background: var(--awb-accent-soft, var(--awb-surface-soft));
-  padding: 1px 10px;
+  padding: 2px 10px;
   color: var(--awb-accent-strong, var(--awb-primary-deep));
   font-size: 12px;
   line-height: 18px;
@@ -94,21 +123,21 @@
 .aiwb-dock__chip {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--awb-border-strong);
+  border: 0;
   border-radius: var(--awb-radius-pill);
-  background: var(--awb-surface);
-  padding: 4px 13px;
+  background: var(--awb-surface-soft);
+  padding: 5px 13px;
   color: var(--awb-text-muted);
   font-family: inherit;
   font-size: 13px;
   line-height: 18px;
   cursor: pointer;
-  transition: border-color var(--awb-motion-fast, 120ms) ease, background var(--awb-motion-fast, 120ms) ease;
+  transition: background var(--awb-motion-fast, 120ms) ease, color var(--awb-motion-fast, 120ms) ease;
 }
 
 .aiwb-dock__chip:hover {
-  border-color: var(--awb-border);
-  background: var(--awb-surface-soft);
+  background: var(--awb-surface-hover);
+  color: var(--awb-text);
 }
 
 .aiwb-dock__chip:focus-visible {
@@ -117,9 +146,8 @@
 }
 
 .aiwb-dock__chip[data-selected="true"] {
-  border-color: var(--awb-border-strong);
-  background: var(--awb-surface-soft);
-  color: var(--awb-primary-strong);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
   font-weight: 600;
 }
 
@@ -133,9 +161,9 @@
 .aiwb-dock__input {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--awb-border-strong);
+  border: 0;
   border-radius: var(--awb-radius-panel);
-  background: var(--awb-field);
+  background: var(--awb-surface-soft);
   padding: 7px 12px;
   font-family: inherit;
   font-size: 13px;
@@ -148,24 +176,25 @@
 
 .aiwb-dock__input:focus {
   outline: none;
-  border-color: var(--awb-border-strong);
+  box-shadow: var(--awb-focus-ring);
 }
 
 .aiwb-dock__submit {
   flex-shrink: 0;
-  border: 1px solid var(--awb-border-strong);
+  border: 0;
   border-radius: var(--awb-radius-panel);
-  background: var(--awb-surface-soft);
+  background: var(--awb-accent-soft);
   padding: 7px 14px;
   color: var(--awb-accent-strong, var(--awb-primary-deep));
   font-family: inherit;
   font-size: 13px;
+  font-weight: 500;
   line-height: 18px;
   cursor: pointer;
 }
 
 .aiwb-dock__submit:hover:not(:disabled) {
-  background: var(--awb-surface-soft);
+  background: var(--awb-surface-hover);
 }
 
 .aiwb-dock__submit:focus-visible {
@@ -174,8 +203,7 @@
 }
 
 .aiwb-dock__submit:disabled {
-  border-color: var(--awb-border-strong);
-  background: var(--awb-card-soft);
+  background: var(--awb-surface-soft);
   color: var(--awb-text-faint);
   cursor: not-allowed;
 }

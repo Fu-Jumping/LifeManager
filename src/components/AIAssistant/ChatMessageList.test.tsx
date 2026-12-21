@@ -427,13 +427,15 @@ describe('ChatMessageList', () => {
     );
 
     expect(screen.getByText('自然语言分析')).toBeInTheDocument();
-    // 最新一条回复的时间线自动展开；步骤行（无思考步骤）仍逐条收起。
-    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+    // 已完成的回复默认收起工作过程，点击后展开逐条步骤。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开查看内容' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开处理步骤' })).toHaveAttribute('aria-expanded', 'false');
 
-    // 手动收起后再展开，逐条开合能力保持不变。
+    // 手动展开后再收起，逐条开合能力保持不变。
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: '收起工作过程' }));
     expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
@@ -626,7 +628,7 @@ describe('ChatMessageList agent working-process affordances', () => {
     render(
       <ChatMessageList
         {...baseProps}
-        messages={[message]}
+        messages={[{ ...message, status: 'streaming' }]}
         onInspect={vi.fn()}
       />,
     );
@@ -647,8 +649,8 @@ describe('ChatMessageList agent working-process affordances', () => {
 
     // 分析摘要 / 查看内容 / 调用工具三类过程步骤；运营卡不再列为步骤。
     expect(screen.getByText('工作过程 · 3 步')).toBeInTheDocument();
-    // 最新回复时间线自动展开。
-    expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
+    // 已完成回复默认收起。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toBeInTheDocument();
 
     expect(screen.getByText('分析摘要')).toBeInTheDocument();
     expect(screen.getByText('查看内容')).toBeInTheDocument();
@@ -880,16 +882,16 @@ describe('ChatMessageList 思考过程步骤', () => {
   };
 
   it('auto-expands the latest thinking step and falls back to a one-line preview when collapsed', () => {
-    render(
+    const { rerender } = render(
       <ChatMessageList
         {...baseProps}
-        messages={[thinkingMessage]}
+        messages={[{ ...thinkingMessage, status: 'streaming' }]}
         onInspect={vi.fn()}
       />,
     );
 
     expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
-    // 最新回复自动展开：外层与思考步骤默认展开，预览行不渲染。
+    // 生成中最新回复自动展开：外层与思考步骤默认展开，预览行不渲染。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('region', { name: '思考过程内容' }))
@@ -898,9 +900,15 @@ describe('ChatMessageList 思考过程步骤', () => {
       .toHaveTextContent('再去本地记录里找证据');
     expect(screen.queryByText('先判断这是回忆类问题')).not.toBeInTheDocument();
 
-    // 手动收起思考步骤后回到一行预览。
-    fireEvent.click(screen.getByRole('button', { name: '收起思考过程' }));
-    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
+    // 生成完成后自动收起为单行摘要。
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...thinkingMessage, status: 'complete' }]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('先判断这是回忆类问题')).toBeInTheDocument();
   });
 
@@ -983,32 +991,31 @@ describe('ChatMessageList 思考过程步骤', () => {
     const { rerender } = render(
       <ChatMessageList
         {...baseProps}
-        messages={[message]}
+        messages={[{ ...message, status: 'streaming' }]}
         onInspect={vi.fn()}
       />,
     );
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
 
-    // 语义更新（autoExpand 角色感知）：用户消息（含乐观占位）入列后，
-    // 旧回复仍是最后一条 assistant，不再闪收。
+    // 用户消息（含乐观占位）入列后，仍在流式的旧回复不闪收。
     rerender(
       <ChatMessageList
         {...baseProps}
-        messages={[message, followUpUserMessage]}
+        messages={[{ ...message, status: 'streaming' }, followUpUserMessage]}
         onInspect={vi.fn()}
       />,
     );
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
 
-    // 新的 assistant 消息入列成为最新后，旧回复才自动收回。
+    // 新的 assistant 消息入列成为最新后，旧回复自动收回。
     rerender(
       <ChatMessageList
         {...baseProps}
-        messages={[message, followUpUserMessage, followUpAssistantMessage]}
+        messages={[{ ...message, status: 'streaming' }, followUpUserMessage, followUpAssistantMessage]}
         onInspect={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getAllByRole('button', { name: '展开工作过程' })[0]).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('progressively discloses long thinking text with an expand toggle', () => {
@@ -1104,8 +1111,7 @@ describe('ChatMessageList 思考过程步骤', () => {
       />,
     );
 
-    // 默认展开；手动收起思考步骤回到一行预览。
-    fireEvent.click(screen.getByRole('button', { name: '收起思考过程' }));
+    // 默认收起直接显示一行预览。
     const detail = container.querySelector('.aiwb-trace__detail');
     expect(detail?.textContent).toBe(`${'这'.repeat(80)}…`);
   });
@@ -1119,12 +1125,12 @@ describe('ChatMessageList 思考过程步骤', () => {
       />,
     );
 
-    const traceToggle = screen.getByRole('button', { name: '收起工作过程' });
+    const traceToggle = screen.getByRole('button', { name: '展开工作过程' });
     const traceRevealId = traceToggle.getAttribute('aria-controls');
     expect(traceRevealId).toBeTruthy();
     expect(document.getElementById(traceRevealId ?? '')).not.toBeNull();
 
-    const stepToggle = screen.getByRole('button', { name: '收起思考过程' });
+    const stepToggle = screen.getByRole('button', { name: '展开思考过程' });
     const stepRevealId = stepToggle.getAttribute('aria-controls');
     expect(stepRevealId).toBeTruthy();
     expect(document.getElementById(stepRevealId ?? '')).not.toBeNull();
@@ -1562,12 +1568,10 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
 
     expect(aiAssistantRenderCounters.chatMessageItem).toBe(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
-    expect(onApproveAgentRun).toHaveBeenCalledWith({
-      runId: 'run-awaiting-1',
-      approvedToolCallIds: ['tc-del-1'],
-      modifiedArgsByToolCallId: {},
-    });
+    // 流内含可编辑字段的待审批卡渲染为轻摘要，不重复出现输入框，点击跳转右栏工作台
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '在工作台核对并执行' }));
+    expect(onInspect).toHaveBeenCalledWith({ tab: 'actions' });
 
     fireEvent.click(screen.getByRole('button', { name: '刷新最新数据' }));
     expect(onRefreshAgentConflict).toHaveBeenCalledWith('run-awaiting-1');
@@ -1738,7 +1742,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       />,
     );
 
-    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '在工作台核对并执行' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
@@ -1786,5 +1790,103 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('仅块正文'));
     expect(copyButtons[0].querySelector('[data-figma-icon="check"]')).not.toBeNull();
+  });
+
+  it('renders subtle quickMode badge on user messages and forwards quickMode on edit and retry (Round 6)', () => {
+    const quickMode = {
+      id: 'weekly-reflection' as const,
+      label: '本周复盘',
+      skillName: 'periodic-reflection',
+    };
+    const userMsg: AIChatMessage = {
+      id: 'msg-user-mode',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-21T08:00:00.000Z',
+      text: '这周重点看睡眠',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: '这周重点看睡眠' }],
+      quickMode,
+    };
+    const failedAssistant: AIChatMessage = {
+      id: 'msg-assistant-failed-mode',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-21T08:00:05.000Z',
+      text: '请求失败',
+      status: 'failed',
+      errorMessage: '网络超时',
+      blocks: [],
+    };
+    const onRetry = vi.fn();
+    const onEditUserMessage = vi.fn();
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, failedAssistant]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+        onEditUserMessage={onEditUserMessage}
+      />,
+    );
+
+    const badge = screen.getByTestId('ai-msg-mode-badge');
+    expect(badge).toHaveTextContent('本周复盘');
+    expect(badge).toHaveAttribute('data-mode-id', 'weekly-reflection');
+
+    fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+    expect(onEditUserMessage).toHaveBeenCalledWith('这周重点看睡眠', quickMode);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetry).toHaveBeenCalledWith('这周重点看睡眠', quickMode);
+  });
+
+  it('omits avatar on assistant messages while keeping user message avatar', () => {
+    const userMsg: AIChatMessage = {
+      id: 'msg-user-avatar-check',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-21T08:00:00.000Z',
+      text: '帮我看一下今天安排',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: '帮我看一下今天安排' }],
+    };
+    const completeAssistant: AIChatMessage = {
+      id: 'msg-assistant-avatar-complete',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-21T08:00:03.000Z',
+      text: '这是今天的安排建议。',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: '这是今天的安排建议。' }],
+    };
+    const streamingAssistant: AIChatMessage = {
+      id: 'msg-assistant-avatar-streaming',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-21T08:00:06.000Z',
+      text: '',
+      status: 'streaming',
+      blocks: [{ kind: 'text', text: '' }],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, completeAssistant, streamingAssistant]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const userArticle = container.querySelector('article[data-message-id="msg-user-avatar-check"]');
+    const completeArticle = container.querySelector('article[data-message-id="msg-assistant-avatar-complete"]');
+    const streamingArticle = container.querySelector('article[data-message-id="msg-assistant-avatar-streaming"]');
+
+    expect(userArticle?.querySelector('.aiwb-avatar--user')).not.toBeNull();
+    expect(completeArticle?.querySelector('.aiwb-avatar')).toBeNull();
+    expect(completeArticle?.querySelector('.aiwb-avatar--assistant')).toBeNull();
+    expect(streamingArticle?.querySelector('.aiwb-avatar')).toBeNull();
+    expect(streamingArticle?.querySelector('.aiwb-avatar--assistant')).toBeNull();
   });
 });

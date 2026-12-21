@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import type { AIChatSession } from '../../types/ai';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
-import { PlusIcon } from './aiWorkbenchIcons';
+import { PlusIcon, SearchIcon } from './aiWorkbenchIcons';
 import {
   formatConversationTime,
   groupConversationsByRecency,
@@ -19,8 +19,7 @@ export interface ConversationSidebarProps {
   onNewConversation: () => void;
 }
 
-/** 左侧会话侧边栏（ChatGPT / Claude 桌面版形态）：新对话 + 时间分组对话列表。
-    底部区域为「定时任务」等后续功能预留，本轮不渲染任何入口。 */
+/** 左侧会话侧边栏：新对话 + 搜索过滤 + 时间分组对话列表。 */
 export const ConversationSidebar = ({
   open,
   sessions,
@@ -29,11 +28,24 @@ export const ConversationSidebar = ({
   onSelectSession,
   onNewConversation,
 }: ConversationSidebarProps) => {
+  const [searchQuery, setSearchQuery] = useState('');
   const todayKey = useLogicalToday(0);
   const now = useMemo(() => new Date(), [todayKey, sessions]);
+
+  const filteredSessions = useMemo(() => {
+    const keyword = searchQuery.trim().toLowerCase();
+    if (!keyword) {
+      return sessions;
+    }
+    return sessions.filter((session) => {
+      const title = (session.title || '新对话').toLowerCase();
+      return title.includes(keyword);
+    });
+  }, [searchQuery, sessions]);
+
   const groups = useMemo(
-    () => groupConversationsByRecency(sessions, now.toISOString()),
-    [sessions, now],
+    () => groupConversationsByRecency(filteredSessions, now.toISOString()),
+    [filteredSessions, now],
   );
 
   return (
@@ -62,10 +74,25 @@ export const ConversationSidebar = ({
             <PlusIcon size={15} strokeWidth={2.2} />
             <span>新对话</span>
           </button>
+          <label className="aiwb-sidebar__search">
+            <SearchIcon size={13} strokeWidth={2.1} />
+            <input
+              type="search"
+              data-testid="ai-chat-sidebar-search"
+              aria-label="搜索历史对话"
+              placeholder="搜索对话…"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </label>
         </div>
         <nav className="aiwb-sidebar__list aiwb-scroll" aria-label="对话列表">
           {groups.length === 0 ? (
-            <p className="aiwb-sidebar__empty">还没有历史对话，发一条消息开始吧。</p>
+            <p className="aiwb-sidebar__empty">
+              {searchQuery.trim()
+                ? '未找到匹配的对话。'
+                : '还没有历史对话，发一条消息开始吧。'}
+            </p>
           ) : (
             groups.map((group) => (
               <section key={group.key} className="aiwb-sidebar__group">
@@ -73,6 +100,7 @@ export const ConversationSidebar = ({
                 <ul className="aiwb-sidebar__items" role="list">
                   {group.sessions.map((session) => {
                     const isActive = session.id === activeSessionId;
+                    const displayTitle = session.title || '新对话';
                     const sourceLabel = session.source === 'ai-assistant'
                       ? null
                       : getAIAssistantEntrySourceUi(session.source).sourceLabel;
@@ -86,7 +114,7 @@ export const ConversationSidebar = ({
                           data-active={isActive || undefined}
                           aria-current={isActive ? 'true' : undefined}
                           aria-disabled={busy || undefined}
-                          title={session.title}
+                          title={sourceLabel ? `${displayTitle} · ${sourceLabel}` : displayTitle}
                           onClick={() => {
                             if (busy) {
                               return;
@@ -94,14 +122,9 @@ export const ConversationSidebar = ({
                             onSelectSession(session);
                           }}
                         >
-                          <span className="aiwb-sidebar__item-title">{session.title || '新对话'}</span>
-                          <span className="aiwb-sidebar__item-meta">
-                            {sourceLabel ? (
-                              <span className="aiwb-sidebar__item-source">{sourceLabel}</span>
-                            ) : null}
-                            <span className="aiwb-sidebar__item-time">
-                              {formatConversationTime(session.updatedAt || session.createdAt, now)}
-                            </span>
+                          <span className="aiwb-sidebar__item-title">{displayTitle}</span>
+                          <span className="aiwb-sidebar__item-time">
+                            {formatConversationTime(session.updatedAt || session.createdAt, now)}
                           </span>
                         </button>
                       </li>
@@ -112,7 +135,6 @@ export const ConversationSidebar = ({
             ))
           )}
         </nav>
-        <div className="aiwb-sidebar__footer" />
       </div>
     </aside>
   );

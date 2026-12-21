@@ -786,16 +786,15 @@
   inline-size: 28px;
   block-size: 28px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--lm-paper-text-secondary);
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #page-calendar .cal-icon-btn:hover {
   background: var(--cal-subtle);
-  border-color: var(--cal-line);
   color: var(--lm-paper-text);
 }
 

@@ -6,7 +6,7 @@ import type { DBData } from '../../types';
 import type { StatisticsRangeType } from './exportLogic';
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
-import { DSButton, DSGhostButton, DSSegmented, FigmaIcon } from '../../components/design-system';
+import { DSButton, DSGhostButton, DSSegmented, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { buildStatisticsViewModel } from './statisticsMetrics';
@@ -1489,7 +1489,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             <DSGhostButton
               size="sm"
               iconOnly
-              icon="sidebar-left"
+              icon={getSidebarToggleIconName(leftOpen)}
               className="sidebar-toggle"
               data-testid="stat-toggle-left-btn"
               data-side="left"

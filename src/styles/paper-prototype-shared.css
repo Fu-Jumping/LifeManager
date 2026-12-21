@@ -27,9 +27,11 @@
   min-inline-size: 32px;
   block-size: 32px;
   min-block-size: 32px;
+  border: 0;
   border-radius: 8px;
+  background: transparent;
 }
-.sidebar-toggle[data-side="left"] .i { transform: scaleX(-1); }
+/* 原生 sidebar-left / sidebar-left-filled 已自带左侧分栏朝向，不再通过 scaleX(-1) 镜像翻转 */
 .sr-only {
   position: absolute;
   inline-size: 1px;

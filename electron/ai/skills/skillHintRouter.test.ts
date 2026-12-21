@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
+  formatExplicitSkillTailContext,
   formatSkillRoutingTailHint,
   suggestSkillsForTurn,
 } from './skillHintRouter';
@@ -180,5 +181,51 @@ describe('skillHintRouter', () => {
         catalog,
       }),
     ).toEqual([]);
+  });
+
+  it('routes local-recall read-only queries and formats explicit skill tail context with supplement priority', () => {
+    expect(
+      suggestSkillsForTurn({
+        input: '只看本地记录，回看我上周的任务完成得怎么样？',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['local-recall']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '回看我上周记录，顺便新建一个明天复习的任务',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual([]);
+
+    const defaultTail = formatExplicitSkillTailContext({
+      skillName: 'periodic-reflection',
+      skillTitle: '周期复盘',
+      modeLabel: '本周复盘',
+      body: '复盘正文规则',
+      references: ['weekly-template.md'],
+      hasUserSupplement: false,
+      readOnlyMode: false,
+    });
+    expect(defaultTail).toContain('[用户显式选择的快捷模式]');
+    expect(defaultTail).toContain('默认启动说明');
+    expect(defaultTail).toContain('weekly-template.md');
+    expect(defaultTail).toContain('复盘正文规则');
+
+    const supplementReadOnlyTail = formatExplicitSkillTailContext({
+      skillName: 'local-recall',
+      skillTitle: '本地记录回看',
+      modeLabel: '本地回看',
+      body: '只读回看规则',
+      references: [],
+      hasUserSupplement: true,
+      readOnlyMode: true,
+    });
+    expect(supplementReadOnlyTail).toContain('补充内容优先原则');
+    expect(supplementReadOnlyTail).toContain('只读边界提示');
+    expect(supplementReadOnlyTail).toContain('权限约束');
+    expect(supplementReadOnlyTail).toContain('只读回看规则');
   });
 });

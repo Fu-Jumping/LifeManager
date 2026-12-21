@@ -1,8 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import {
+  LEAKED_INTERNAL_MARKUP_MATRIX,
+  SAFE_NORMAL_TEXT_SAMPLES,
+} from './eval/internalMarkupFixtures';
 import { freezeToolDefinitions } from './toolSchemaFreeze';
 import {
   buildXmlReactToolInstructions,
+  containsInternalToolOrThinkingMarkup,
   createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
@@ -229,5 +234,176 @@ describe('xmlReactFallback', () => {
     }
     filter.flush();
     expect(visible.join('')).toBe('开始查询。查询完毕。');
+  });
+
+  it('parses double-pipe DeepSeek DSML calls, tool_calls, attribute variants, and strips stray tags (ISS-056)', () => {
+    const doublePipeSample = [
+      '<｜｜DSML｜｜ calls>',
+      '<｜｜DSML｜｜ invoke name="context.get_daily_snapshot">',
+      '<｜｜DSML｜｜ parameter name="date" string="true">2026-12-21</｜｜DSML｜｜ parameter>',
+      '</｜｜DSML｜｜ invoke>',
+      '<｜｜DSML｜｜ invoke name="records.query">',
+      '<｜｜DSML｜｜ parameter name="collection" string="true">sleepRecords</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="dateRange" string="false">{"start": "2026-12-14", "end": "2026-12-21"}</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="limit" string="false">14</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="sortBy" string="true">date</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="sortOrder" string="true">desc</｜｜DSML｜｜ parameter>',
+      '</｜｜DSML｜｜ invoke>',
+      '<｜｜DSML｜｜ invoke name="journal.read_range">',
+      '<｜｜DSML｜｜ parameter name="startDate" string="true">2026-12-14</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="endDate" string="true">2026-12-21</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="limit" string="false">10</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="mode" string="true">summary_list</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="sortOrder" string="true">desc</｜｜DSML｜｜ parameter>',
+      '</｜｜DSML｜｜ invoke>',
+      '<｜｜DSML｜｜ invoke name="records.query">',
+      '<｜｜DSML｜｜ parameter name="collection" string="true">focusLogs</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="dateRange" string="false">{"start": "2026-12-14", "end": "2026-12-21"}</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="limit" string="false">30</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="sortBy" string="true">date</｜｜DSML｜｜ parameter>',
+      '<｜｜DSML｜｜ parameter name="sortOrder" string="true">desc</｜｜DSML｜｜ parameter>',
+      '</｜｜DSML｜｜ invoke>',
+      '</｜｜DSML｜｜ calls>',
+    ].join('\n');
+
+    const parsed = parseXmlToolCalls(doublePipeSample);
+    expect(parsed.visibleText).toBe('');
+    expect(parsed.toolCalls).toHaveLength(4);
+    expect(parsed.toolCalls[0]).toEqual({
+      id: 'dsml_call_1',
+      name: 'context.get_daily_snapshot',
+      argumentsRaw: '{"date":"2026-12-21"}',
+      argumentsParsed: { date: '2026-12-21' },
+    });
+    expect(parsed.toolCalls[1]).toEqual({
+      id: 'dsml_call_2',
+      name: 'records.query',
+      argumentsRaw: '{"collection":"sleepRecords","dateRange":{"start":"2026-12-14","end":"2026-12-21"},"limit":14,"sortBy":"date","sortOrder":"desc"}',
+      argumentsParsed: {
+        collection: 'sleepRecords',
+        dateRange: { start: '2026-12-14', end: '2026-12-21' },
+        limit: 14,
+        sortBy: 'date',
+        sortOrder: 'desc',
+      },
+    });
+    expect(parsed.toolCalls[2]).toEqual({
+      id: 'dsml_call_3',
+      name: 'journal.read_range',
+      argumentsRaw: '{"startDate":"2026-12-14","endDate":"2026-12-21","limit":10,"mode":"summary_list","sortOrder":"desc"}',
+      argumentsParsed: {
+        startDate: '2026-12-14',
+        endDate: '2026-12-21',
+        limit: 10,
+        mode: 'summary_list',
+        sortOrder: 'desc',
+      },
+    });
+    expect(parsed.toolCalls[3]?.name).toBe('records.query');
+    expect(parsed.toolCalls[3]?.argumentsParsed).toMatchObject({ collection: 'focusLogs', limit: 30 });
+
+    const variantSample = [
+      '先看看记录。',
+      '<||DSML|| tool_calls>',
+      "<||DSML|| invoke name='records.query'>",
+      "<||DSML|| parameter string='false' name='limit'>5</||DSML|| parameter>",
+      "<||DSML|| parameter name='collection' string='true'>tasks</||DSML|| parameter>",
+      '</||DSML|| invoke>',
+      '</||DSML|| tool_calls>',
+      '马上回来。',
+    ].join('\n');
+    const parsedVariant = parseXmlToolCalls(variantSample);
+    expect(parsedVariant.visibleText).toBe('先看看记录。\n\n马上回来。');
+    expect(parsedVariant.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'records.query',
+        argumentsRaw: '{"limit":5,"collection":"tasks"}',
+        argumentsParsed: { limit: 5, collection: 'tasks' },
+      },
+    ]);
+
+    const orphanCloseSample = '前缀<｜｜DSML｜｜ invoke name="context.get_daily_snapshot"><｜｜DSML｜｜ parameter name="date" string="true">2026-12-21</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>后缀';
+    const parsedOrphan = parseXmlToolCalls(orphanCloseSample);
+    expect(parsedOrphan.toolCalls).toHaveLength(1);
+    expect(parsedOrphan.visibleText).toBe('前缀后缀');
+
+    expect(stripInternalToolMarkup('保留前缀\n<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="a">')).toBe('保留前缀');
+    expect(stripInternalToolMarkup('保留前后</｜｜DSML｜｜ calls>正文')).toBe('保留前后正文');
+
+    expect(containsInternalToolOrThinkingMarkup(doublePipeSample)).toBe(true);
+    expect(containsInternalToolOrThinkingMarkup('<||DSML|| tool_calls>')).toBe(true);
+    expect(containsInternalToolOrThinkingMarkup('</｜｜DSML｜｜ calls>')).toBe(true);
+    expect(containsInternalToolOrThinkingMarkup('<|tool_calls_section_begin|>')).toBe(true);
+    expect(containsInternalToolOrThinkingMarkup('思考完</think>正文')).toBe(true);
+    expect(containsInternalToolOrThinkingMarkup('普通回答 a < b 且 <说明> 正常')).toBe(false);
+  });
+
+  it('stream-filters double-pipe DSML and tool_calls split char-by-char without leaking or breaking normal angle brackets (ISS-056)', () => {
+    const samples = [
+      '前文<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="records.query"><｜｜DSML｜｜ parameter name="limit" string="false">14</｜｜DSML｜｜ parameter></｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>后文',
+      '前文<||DSML|| tool_calls><||DSML|| invoke name="a"></||DSML|| invoke></||DSML|| tool_calls>后文',
+      '前文<｜｜DSML｜｜ invoke name="a"></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>后文',
+    ];
+
+    for (const full of samples) {
+      for (const step of [1, 2, 3]) {
+        const emitted: string[] = [];
+        const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+        for (let i = 0; i < full.length; i += step) {
+          filter.push(full.slice(i, i + step));
+        }
+        filter.flush();
+        const joined = emitted.join('');
+        expect(joined).toBe('前文后文');
+        expect(joined).not.toContain('DSML');
+        expect(joined).not.toContain('invoke');
+      }
+    }
+
+    const normalEmitted: string[] = [];
+    const normalFilter = createXmlToolTagStreamFilter((chunk) => normalEmitted.push(chunk));
+    const normalText = '条件 x < y 且 <｜｜普通标签> 照常显示';
+    for (let i = 0; i < normalText.length; i += 1) {
+      normalFilter.push(normalText[i]!);
+    }
+    normalFilter.flush();
+    expect(normalEmitted.join('')).toBe(normalText);
+  });
+
+  it('passes the shared cross-vendor abnormal markup matrix and preserves safe normal samples', () => {
+    for (const sample of LEAKED_INTERNAL_MARKUP_MATRIX) {
+      expect(containsInternalToolOrThinkingMarkup(sample.rawText), sample.id).toBe(true);
+      const parsed = parseXmlToolCalls(sample.rawText);
+      expect(parsed.toolCalls.map((c) => c.name), sample.id).toEqual(sample.expectedToolNames);
+      expect(parsed.visibleText, sample.id).toBe(sample.expectedVisibleText);
+      expect(containsInternalToolOrThinkingMarkup(parsed.visibleText), sample.id).toBe(false);
+      expect(containsInternalToolOrThinkingMarkup(stripInternalToolMarkup(sample.rawText)), sample.id).toBe(false);
+
+      if (sample.checkStreamFilter) {
+        const emitted: string[] = [];
+        const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+        for (let i = 0; i < sample.rawText.length; i += 2) {
+          filter.push(sample.rawText.slice(i, i + 2));
+        }
+        filter.flush();
+        const streamed = emitted.join('');
+        expect(containsInternalToolOrThinkingMarkup(streamed), `${sample.id} stream`).toBe(false);
+        expect(streamed.replace(/\n{3,}/g, '\n\n').trim(), `${sample.id} stream visible`).toBe(sample.expectedVisibleText);
+      }
+    }
+
+    for (const safe of SAFE_NORMAL_TEXT_SAMPLES) {
+      if (safe.expectUnchangedByStrip) {
+        expect(stripInternalToolMarkup(safe.text), safe.id).toBe(safe.text);
+      }
+      const emitted: string[] = [];
+      const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+      for (let i = 0; i < safe.text.length; i += 1) {
+        filter.push(safe.text[i]!);
+      }
+      filter.flush();
+      expect(emitted.join(''), `${safe.id} stream`).toBe(safe.text);
+    }
   });
 });

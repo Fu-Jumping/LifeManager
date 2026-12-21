@@ -308,10 +308,9 @@ export function useAIAssistantInspectorContent({
     ? candidateSnapshots[candidateSnapshots.length - 1].blockId
     : null;
 
-  const evidenceInspectorContent = (
-    <>
-  <Card
-    title="记忆中心"
+  const memoryCardsContent = (
+    <Card
+      title="记忆中心"
     extra={(
       <Space size={8}>
         <Tag color={MEMORY_STATUS_META.active.color}>
@@ -525,7 +524,9 @@ export function useAIAssistantInspectorContent({
       ))}
     </Space>
   </Card>
+  );
 
+  const evidenceInspectorContent = (
   <Card title="回看">
     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
       <Paragraph type="secondary" style={{ marginBottom: 0 }}>
@@ -689,7 +690,6 @@ export function useAIAssistantInspectorContent({
       ) : null}
     </Space>
   </Card>
-    </>
   );
 
   const linkageStatusLabel = (() => {
@@ -705,16 +705,6 @@ export function useAIAssistantInspectorContent({
     (proposal) => proposal.status === 'pending',
   ).length;
   const pendingWorkbenchCount = pendingProposalCount + chatPendingCandidates.length;
-  const isMemoryInspectorActive = chatInspectorOpen
-    && chatInspectorSelection?.tab === 'evidence';
-
-  const handleToggleMemoryCenter = () => {
-    if (isMemoryInspectorActive) {
-      chatCloseInspector();
-      return;
-    }
-    handleInspectorTabSelect('evidence');
-  };
 
   const handleToggleWorkbench = useCallback(() => {
     if (chatInspectorOpen) {
@@ -739,11 +729,10 @@ export function useAIAssistantInspectorContent({
     inspectorCitations,
     candidateSnapshots,
     latestCandidateBlockId,
+    memoryCardsContent,
     evidenceInspectorContent,
     linkageStatusLabel,
     pendingWorkbenchCount,
-    isMemoryInspectorActive,
-    handleToggleMemoryCenter,
     handleToggleWorkbench,
   };
 }

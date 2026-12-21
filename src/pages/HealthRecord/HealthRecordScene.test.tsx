@@ -201,14 +201,17 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
 
     const toggle = screen.getByTestId('health-toggle-left-btn');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
     expect(screen.getByTestId('health-side')).not.toHaveAttribute('hidden');
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
     expect(screen.getByTestId('health-side')).toHaveAttribute('hidden');
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
     expect(screen.getByTestId('health-side')).not.toHaveAttribute('hidden');
   });
 

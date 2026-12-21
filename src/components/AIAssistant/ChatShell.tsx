@@ -29,6 +29,12 @@ export interface ChatShellProps {
   sidebar?: ReactNode;
   /** 左侧会话栏是否处于展开状态（供拖拽分隔条可见性与宽度守卫使用）。 */
   sidebarOpen?: boolean;
+  /** 窄窗遮罩点击关闭左侧会话栏。 */
+  onCloseSidebar?: () => void;
+  /** 抽屉/窄窗遮罩点击关闭右侧详情栏。 */
+  onCloseInspector?: () => void;
+  /** 输入区弹层打开状态：开启时给弹层计算避让澄清坞的安全距离。 */
+  composerPopoverOpen?: boolean;
   /** 顶栏下方反馈/撤销/跨日提示条插槽。 */
   notices?: ReactNode;
   /** 规格 AREA-04：对话流。 */
@@ -42,8 +48,12 @@ export interface ChatShellProps {
    * 不传或传 undefined 时不留任何空壳 DOM。
    */
   clarificationDock?: ReactNode;
-  /** 规格 AREA-21：空会话启动态（派生区）。 */
+  /** 规格 AREA-21：空会话启动态（派生区，位于居中输入框上方）。 */
   startup?: ReactNode;
+  /** 空会话背景层（如交互式点阵软件图标）。 */
+  startupBackground?: ReactNode;
+  /** 空会话快捷入口区（位于居中输入框下方）。 */
+  startupSuggestions?: ReactNode;
   isEmpty?: boolean;
   inspectorOpen: boolean;
   surfaceMode?: 'workbench' | 'drawer';
@@ -68,12 +78,17 @@ export const ChatShell = ({
   header,
   sidebar,
   sidebarOpen = true,
+  onCloseSidebar,
+  onCloseInspector,
+  composerPopoverOpen = false,
   notices,
   stream,
   inspector,
   composer,
   clarificationDock,
   startup,
+  startupBackground,
+  startupSuggestions,
   isEmpty = false,
   inspectorOpen,
   surfaceMode = 'workbench',
@@ -84,8 +99,10 @@ export const ChatShell = ({
 }: ChatShellProps) => {
   const streamRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const dockWrapRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [popoverClearance, setPopoverClearance] = useState(10);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readAIChatSidebarWidth());
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => readAIChatInspectorWidth());
@@ -273,16 +290,62 @@ export const ChatShell = ({
     spec.persistWidth(nextWidth);
   }, [getResizeSpec, inspectorOpen, isLeftVisible]);
 
+  useEffect(() => {
+    if (!clarificationDock || !composerPopoverOpen) {
+      setPopoverClearance(10);
+      return;
+    }
+    const dockEl = dockWrapRef.current;
+    if (!dockEl) {
+      setPopoverClearance(10);
+      return;
+    }
+    const updateClearance = () => {
+      const h = Math.ceil(dockEl.getBoundingClientRect().height);
+      setPopoverClearance(h > 0 ? h + 14 : 10);
+    };
+    updateClearance();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(updateClearance);
+    observer.observe(dockEl);
+    return () => observer.disconnect();
+  }, [clarificationDock, composerPopoverOpen]);
+
   const bodyStyle = {
     '--aiwb-sidebar-width': `${sidebarWidth}px`,
     '--aiwb-inspector-width': `${inspectorWidth}px`,
   } as CSSProperties;
+
+  const composerZoneStyle = {
+    '--aiwb-popover-clearance': `${popoverClearance}px`,
+  } as CSSProperties;
+
+  const renderFooter = (isStartup: boolean) => (
+    <footer
+      className={isStartup ? 'aiwb-composer-zone aiwb-composer-zone--startup' : 'aiwb-composer-zone'}
+      aria-label="输入区"
+      data-testid="ai-chat-composer"
+      data-has-dock={clarificationDock ? 'true' : undefined}
+      data-popover-open={composerPopoverOpen ? 'true' : undefined}
+      style={composerZoneStyle}
+    >
+      {clarificationDock ? (
+        <div ref={dockWrapRef} className="aiwb-dock-slot">
+          {clarificationDock}
+        </div>
+      ) : null}
+      {composer}
+    </footer>
+  );
 
   return (
     <section
       className="aiwb-workspace"
       aria-label="AI 对话工作台"
       data-inspector-open={inspectorOpen}
+      data-sidebar-open={isLeftVisible}
       data-surface-mode={surfaceMode}
     >
       <header
@@ -299,6 +362,14 @@ export const ChatShell = ({
         data-resizing={resizingSide ? 'true' : undefined}
         style={bodyStyle}
       >
+        {isLeftVisible ? (
+          <div
+            className="aiwb-pane-backdrop aiwb-pane-backdrop--sidebar"
+            data-testid="ai-sidebar-backdrop"
+            aria-hidden="true"
+            onClick={onCloseSidebar}
+          />
+        ) : null}
         {sidebar}
         {sidebar ? (
           <div
@@ -322,17 +393,18 @@ export const ChatShell = ({
         <div className="aiwb-workspace__main">
           {isEmpty ? (
             <div className="aiwb-startup-shell">
-              <div className="aiwb-startup-center">
-                {startup}
+              {startupBackground}
+              <div className="aiwb-startup-stage">
+                <div className="aiwb-startup-center">
+                  {startup}
+                </div>
+                {renderFooter(true)}
+                {startupSuggestions ? (
+                  <div className="aiwb-startup-suggestions">
+                    {startupSuggestions}
+                  </div>
+                ) : null}
               </div>
-              <footer
-                className="aiwb-composer-zone aiwb-composer-zone--startup"
-                aria-label="输入区"
-                data-testid="ai-chat-composer"
-              >
-                {clarificationDock}
-                {composer}
-              </footer>
             </div>
           ) : (
             <>
@@ -347,30 +419,25 @@ export const ChatShell = ({
                   {stream}
                 </main>
                 {scrolledUp ? (
-                  <button
-                    type="button"
-                    className="aiwb-scroll-bottom"
-                    aria-label="回到底部"
-                    data-testid="ai-chat-scroll-bottom"
-                    onClick={() => {
-                      nearBottomRef.current = true;
-                      setScrolledUp(false);
-                      scrollToBottom();
-                    }}
-                  >
-                    <ArrowDownIcon size={14} strokeWidth={2.2} />
-                    <span>回到底部</span>
-                  </button>
+                  <div className="aiwb-scroll-bottom-slot">
+                    <button
+                      type="button"
+                      className="aiwb-scroll-bottom"
+                      aria-label="回到底部"
+                      data-testid="ai-chat-scroll-bottom"
+                      onClick={() => {
+                        nearBottomRef.current = true;
+                        setScrolledUp(false);
+                        scrollToBottom();
+                      }}
+                    >
+                      <ArrowDownIcon size={14} strokeWidth={2.2} />
+                      <span>回到底部</span>
+                    </button>
+                  </div>
                 ) : null}
               </div>
-              <footer
-                className="aiwb-composer-zone"
-                aria-label="输入区"
-                data-testid="ai-chat-composer"
-              >
-                {clarificationDock}
-                {composer}
-              </footer>
+              {renderFooter(false)}
             </>
           )}
         </div>
@@ -391,6 +458,14 @@ export const ChatShell = ({
           onDoubleClick={() => resetWidth('right')}
           onKeyDown={(event) => handleResizerKeyDown('right', event)}
         />
+        {inspectorOpen ? (
+          <div
+            className="aiwb-pane-backdrop aiwb-pane-backdrop--inspector"
+            data-testid="ai-inspector-backdrop"
+            aria-hidden="true"
+            onClick={onCloseInspector}
+          />
+        ) : null}
         <aside
           className="aiwb-aside"
           aria-label="详情栏"

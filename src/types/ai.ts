@@ -982,6 +982,14 @@ export type AIChatBlock =
   | { kind: 'reflection-letter'; letterId: string }
   | { kind: 'warning'; warnings: string[] };
 
+import type { AIQuickTaskModeId } from '../shared/ai/quickTaskModes';
+
+export interface AIChatMessageQuickMode {
+  id: AIQuickTaskModeId;
+  label: string;
+  skillName: string;
+}
+
 export interface AIChatMessage {
   id: string;
   sessionId: string;
@@ -998,6 +1006,8 @@ export interface AIChatMessage {
    * 仅流式占位消息携带，正式消息不带（additive 合同，2026-11-15）。
    */
   streamStatus?: string;
+  /** 用户发送该轮消息时显式选中的快捷模式标记（纯增量可选字段）。 */
+  quickMode?: AIChatMessageQuickMode;
 }
 
 export interface AIActionPreview {

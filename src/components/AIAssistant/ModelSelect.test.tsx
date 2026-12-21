@@ -44,6 +44,7 @@ describe('ModelSelect', () => {
     const trigger = screen.getByTestId('ai-chat-model-trigger');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveTextContent('Qwen/Qwen3-8B');
+    expect(trigger.querySelectorAll('svg')).toHaveLength(1);
 
     const menu = openMenu();
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -183,5 +184,129 @@ describe('ModelSelect', () => {
     openMenu();
 
     expect(screen.getByTestId('ai-chat-model-refresh')).toBeDisabled();
+  });
+
+  it('closes menu and triggers onOpenSettings when clicking configure endpoint in configured and unconfigured states', () => {
+    const onOpenSettings = vi.fn();
+    const { rerender } = render(
+      <ModelSelect
+        model="gpt-4.1-mini"
+        options={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true }]}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        onOpenSettings={onOpenSettings}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    openMenu();
+    fireEvent.click(screen.getByTestId('ai-chat-model-settings'));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ai-chat-model-menu')).toBeNull();
+
+    rerender(
+      <ModelSelect
+        model=""
+        options={[]}
+        loading={false}
+        error={null}
+        notConfigured
+        onOpenSettings={onOpenSettings}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    openMenu();
+    expect(screen.getByTestId('ai-chat-model-not-configured')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-chat-model-settings'));
+    expect(onOpenSettings).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('ai-chat-model-menu')).toBeNull();
+  });
+
+  it('supports reasoning effort slider and tick clicks without selecting a model on slider keys', () => {
+    const onReasoningEffortChange = vi.fn();
+    const handlers = renderModelSelect({
+      reasoningEffort: 'low',
+      onReasoningEffortChange,
+    });
+
+    openMenu();
+    const slider = screen.getByTestId('ai-chat-effort-slider') as HTMLInputElement;
+    expect(slider.value).toBe('1');
+    expect(screen.getByTestId('ai-chat-effort-value')).toHaveTextContent('低');
+
+    fireEvent.change(slider, { target: { value: '3' } });
+    expect(onReasoningEffortChange).toHaveBeenCalledWith('high');
+
+    fireEvent.keyDown(slider, { key: 'Home' });
+    fireEvent.keyDown(slider, { key: 'End' });
+    fireEvent.keyDown(slider, { key: 'Enter' });
+    expect(handlers.onChange).not.toHaveBeenCalled();
+
+    const mediumTick = screen
+      .getAllByTestId('ai-chat-effort-option')
+      .find((el) => el.dataset.effort === 'medium') as HTMLButtonElement;
+    fireEvent.click(mediumTick);
+    expect(onReasoningEffortChange).toHaveBeenLastCalledWith('medium');
+  });
+
+  it('updates sliding reply-length indicator index and triggers callback', () => {
+    const onReplyLengthChange = vi.fn();
+    const { rerender } = render(
+      <ModelSelect
+        model="gpt-4.1-mini"
+        options={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true }]}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        replyLength="detailed"
+        onReplyLengthChange={onReplyLengthChange}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    openMenu();
+    const indicator = screen.getByTestId('ai-chat-reply-length-indicator');
+    expect(indicator.style.getPropertyValue('--seg-index')).toBe('0');
+
+    const balancedBtn = screen
+      .getAllByTestId('ai-chat-reply-length-option')
+      .find((el) => el.dataset.replyLength === 'balanced') as HTMLButtonElement;
+    fireEvent.click(balancedBtn);
+    expect(onReplyLengthChange).toHaveBeenCalledWith('balanced');
+
+    rerender(
+      <ModelSelect
+        model="gpt-4.1-mini"
+        options={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true }]}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        replyLength="balanced"
+        onReplyLengthChange={onReplyLengthChange}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-chat-reply-length-indicator').style.getPropertyValue('--seg-index')).toBe('1');
+
+    rerender(
+      <ModelSelect
+        model="gpt-4.1-mini"
+        options={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true }]}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        replyLength="concise"
+        onReplyLengthChange={onReplyLengthChange}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-chat-reply-length-indicator').style.getPropertyValue('--seg-index')).toBe('2');
   });
 });

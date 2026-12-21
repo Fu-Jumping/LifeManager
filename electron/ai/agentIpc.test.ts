@@ -731,6 +731,127 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
     }
   });
 
+  it('pre-activates explicitSkill in user tail without mutating static systemPrompt and enforces read-only local-recall guardrails', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    const streamEvents: Array<{ runId: string; kind: string; payload: string }> = [];
+    const seenSystemPrompts: string[] = [];
+    const seenUserTailMessages: string[] = [];
+
+    try {
+      const { registry } = createStubRegistry([
+        (req) => {
+          seenSystemPrompts.push(req.systemPrompt);
+          seenUserTailMessages.push(req.messages.at(-1)?.content ?? '');
+          return {
+            surface: 'chat-completions',
+            message: 'try-write-and-web-under-local-recall',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call-local-recall-write',
+                name: 'task.create',
+                argumentsRaw: '{"title":"不该写入的任务"}',
+                argumentsParsed: { title: '不该写入的任务' },
+              },
+              {
+                id: 'call-local-recall-web',
+                name: 'web.search',
+                argumentsRaw: '{"query":"今天天气"}',
+                argumentsParsed: { query: '今天天气' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        },
+        (req) => {
+          const toolMessages = req.messages.filter((msg) => msg.role === 'tool');
+          expect(toolMessages.some((m) => m.content.includes('tool_not_allowed'))).toBe(true);
+          return {
+            surface: 'chat-completions',
+            message: 'local-recall-done',
+            text: '当前处于只读的本地回看模式，没有改动你的记录。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+        (req) => {
+          seenSystemPrompts.push(req.systemPrompt);
+          seenUserTailMessages.push(req.messages.at(-1)?.content ?? '');
+          return {
+            surface: 'chat-completions',
+            message: 'crisis-done',
+            text: '我在你身边，先慢慢深呼吸一下。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        onStreamDelta: (runId, event) => {
+          streamEvents.push({ runId, kind: event.kind, payload: event.payload });
+        },
+        now: () => '2026-12-11T12:00:00.000Z',
+      });
+
+      const localRecallResult = await service.run({
+        runId: 'run-explicit-local-recall',
+        sessionId: 'session-explicit',
+        assistantMessageId: 'msg-explicit-1',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '帮我看看上周睡眠，顺便新建一个明天复习任务',
+        webSearchEnabled: true,
+        explicitSkill: 'local-recall',
+        explicitSkillMeta: {
+          modeId: 'local-recall',
+          modeLabel: '本地回看',
+          hasUserSupplement: true,
+        },
+      });
+
+      expect(localRecallResult.ok).toBe(true);
+      expect(localRecallResult.route).toBe('agent_loop');
+      expect(streamEvents.some((evt) => evt.runId === 'run-explicit-local-recall' && evt.kind === 'skill-loaded' && evt.payload.includes('local-recall'))).toBe(true);
+      expect(seenUserTailMessages[0]).toContain('[用户显式选择的快捷模式]');
+      expect(seenUserTailMessages[0]).toContain('补充内容优先原则');
+      expect(seenUserTailMessages[0]).toContain('只读边界提示');
+      expect(localRecallResult.toolTrace.find((item) => item.toolCallId === 'call-local-recall-write')?.errorCode).toBe('tool_not_allowed');
+      expect(localRecallResult.toolTrace.find((item) => item.toolCallId === 'call-local-recall-web')?.errorCode).toBe('tool_not_allowed');
+      expect(store.data.tasks).toHaveLength(2);
+
+      const crisisResult = await service.run({
+        runId: 'run-explicit-crisis-guard',
+        sessionId: 'session-explicit',
+        assistantMessageId: 'msg-explicit-2',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '我不想活了',
+        explicitSkill: 'academic-coaching',
+        explicitSkillMeta: {
+          modeId: 'academic-coaching',
+          modeLabel: '学业陪跑',
+          hasUserSupplement: true,
+        },
+      });
+
+      expect(crisisResult.emotionLevel).toBe('crisis');
+      expect(crisisResult.route).toBe('fast_path');
+      expect(seenSystemPrompts[0]).toBe(seenSystemPrompts[1]);
+      expect(seenUserTailMessages[1]).not.toContain('[用户显式选择的快捷模式]');
+    } finally {
+      store.close();
+    }
+  });
+
   it('loads Level 3 skill reference safely and blocks directory traversal attempts', async () => {
     const { store, notesRoot, mutateDB } = await setupRealEnvironment();
     try {

@@ -414,11 +414,9 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     );
 
     const returnBtn = await screen.findByTestId('ai-topbar-return-source-btn');
-    const settingsBtn = screen.getByTestId('ai-topbar-settings-btn');
-    expect(returnBtn).toHaveClass('lm-ds-btn');
-    expect(settingsBtn).toHaveClass('lm-ds-btn');
+    expect(returnBtn).toHaveClass('aiwb-top-link');
     expect(returnBtn).toHaveTextContent('返回原页面');
-    expect(settingsBtn).toHaveTextContent('设置');
+    expect(screen.queryByTestId('ai-topbar-settings-btn')).not.toBeInTheDocument();
 
     fireEvent.click(returnBtn);
     expect(onReturnToSource).toHaveBeenCalledWith(expect.objectContaining({
@@ -426,7 +424,8 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       source: 'daily-summary',
     }));
 
-    fireEvent.click(settingsBtn);
+    fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+    fireEvent.click(await screen.findByTestId('ai-chat-model-settings'));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -440,7 +439,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByTestId('ai-topbar-return-source-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-topbar-return-source-btn')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ai-topbar-settings-btn')).not.toBeInTheDocument();
   });
 
@@ -758,35 +757,24 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(screen.queryByTestId('ai-task-title-0')).not.toBeInTheDocument();
   });
 
-  it('AI-05: intercepts natural-language weekly reflection requests with ReflectionConsentModal and surfaces pack build errors', async () => {
+  it('AI-05: routes weekly reflection requests and quick mode chips directly to aiAgentRun without ReflectionConsentModal', async () => {
     const dbSnapshot = createEmptyDbSnapshot();
-    const api = setupElectronApi(dbSnapshot, { withAgentRuntime: true });
-    runReflectionMock.mockResolvedValue({
-      ok: true,
-      error: null,
-      providerPreset: 'openai',
-      providerKind: 'openai-compatible',
-      normalizedBaseUrl: 'https://api.openai.com/v1',
-      normalizedModel: 'gpt-4.1-mini',
-      surface: 'responses',
-      readiness: 'green',
-      generatedAt: '2026-12-17T08:30:00.000Z',
-      latencyMs: 20,
-      message: 'ok',
-      warnings: [],
-      letter: {
-        observations: [
-          {
-            dimension: 'task',
-            text: '口语周复盘完成。',
-            dataStatus: 'sufficient',
-            evidence: ['任务 1/1'],
-          },
-        ],
-        suggestedAction: { title: '保持规律作息' },
-        lastWeekReviewComment: '',
-        encouragement: '稳步前进。',
-      },
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      aiAgentRun: vi.fn(async (input: AgentRunInput) => ({
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? 'run-weekly-agent',
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已按你的要求完成本周复盘。',
+        toolTrace: [],
+        usageSummary: { promptTokens: 10, completionTokens: 20, cachedInputTokens: 0, steps: 1, durationMs: 20 },
+        error: null,
+      })),
     });
 
     render(
@@ -800,43 +788,51 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       await Promise.resolve();
     });
 
-    // 下一次 dbRead 抛错用于验证 startWeeklyReflectionConversation 的 catch 反馈，之后恢复正常
-    resetRawDbSnapshotForTests();
-    (api.dbRead as ReturnType<typeof vi.fn>)
-      .mockRejectedValueOnce(new Error('读取复盘快照失败'))
-      .mockResolvedValue(dbSnapshot);
-
+    // 1. 自然语言周复盘：直接进入 Agent 运行时并显式绑定 periodic-reflection，不弹隐私确认窗。
     await act(async () => {
       fireEvent.change(textbox, { target: { value: '复盘一下我这周' } });
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
-
-    expect(await screen.findByText('读取复盘快照失败')).toBeInTheDocument();
-    expect(runReflectionMock).not.toHaveBeenCalled();
-    expect(api.aiAgentRun).not.toHaveBeenCalled();
-
-    // 再次发送口语周复盘：应先弹出隐私确认框，未确认前绝不直接发送
-    await act(async () => {
-      fireEvent.change(textbox, { target: { value: '复盘一下我这周' } });
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    });
-
-    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
-    expect(runReflectionMock).not.toHaveBeenCalled();
-    expect(api.aiAgentRun).not.toHaveBeenCalled();
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
-    });
-
     await waitFor(() => {
-      expect(runReflectionMock).toHaveBeenCalledTimes(1);
+      expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
     });
-    expect(runReflectionMock.mock.calls[0]?.[0]?.userRequest).toBe('复盘一下我这周');
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    expect(runReflectionMock).not.toHaveBeenCalled();
+    expect((api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({
+      input: '复盘一下我这周',
+      explicitSkill: 'periodic-reflection',
+      explicitSkillMeta: { hasUserSupplement: true },
+    });
+
+    // 2. 通过 `/` 菜单选择扩展模式「精力排期」，保留已输入草稿，发送时透传 explicitSkill 且单轮卸下。
+    const activeTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(activeTextbox, { target: { value: '优先排上午的高数' } });
+    });
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '精力排期' }));
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('精力排期');
+    expect(activeTextbox).toHaveValue('优先排上午的高数');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    await waitFor(() => {
+      expect(api.aiAgentRun).toHaveBeenCalledTimes(2);
+    });
+    expect((api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[1]?.[0]).toMatchObject({
+      input: '优先排上午的高数',
+      explicitSkill: 'task-and-energy-planning',
+      explicitSkillMeta: {
+        modeId: 'energy-planning',
+        modeLabel: '精力排期',
+        hasUserSupplement: true,
+      },
+    });
+    expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-msg-mode-badge')).toHaveTextContent('精力排期');
   });
 
   it('AI-06: retains user bubble with cancellation notice on backend cancelled: true and shows visible error on failure', async () => {
@@ -966,6 +962,11 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
+    // 流内仅呈轻摘要，点击「在工作台核对并执行」打开右侧工作台后再执行审批
+    const openInspectorBtn = await screen.findByRole('button', { name: '在工作台核对并执行' });
+    await act(async () => {
+      fireEvent.click(openInspectorBtn);
+    });
     const approveBtns = await screen.findAllByRole('button', { name: '确认执行' });
     const rejectBtns = await screen.findAllByRole('button', { name: '取消操作' });
 
@@ -1085,6 +1086,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(persistedMessageCountBeforeIncognito).toBe(2);
 
     // 切入无痕模式：立即清理残留草稿，后续输入不再写入 localStorage
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const incognitoBtn = screen.getByTestId('ai-composer-incognito-toggle');
     await act(async () => {
       fireEvent.click(incognitoBtn);
@@ -1220,6 +1222,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     );
 
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-composer-incognito-toggle'));
     });
@@ -1230,6 +1233,10 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
+    const openBtn = await screen.findByRole('button', { name: '在工作台核对并执行' });
+    await act(async () => {
+      fireEvent.click(openBtn);
+    });
     const approveButtons = await screen.findAllByRole('button', { name: '确认执行' });
     await act(async () => {
       fireEvent.click(approveButtons[0]!);
@@ -1413,13 +1420,14 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
-    expect(screen.getByRole('button', { name: '清空上下文' })).toBeDisabled();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeDisabled();
 
     await act(async () => {
       releaseSecondRun?.();
     });
     expect(await screen.findByText('二次生成结束')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '清空上下文' })).not.toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: '清空上下文' })).not.toBeDisabled();
 
     // 新建对话同样重置工作台态
     await act(async () => {

@@ -126,6 +126,13 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     const toggle = screen.getByTestId('stat-toggle-left-btn');
     expect(toggle).toHaveClass('sidebar-toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
 
     const tablist = screen.getByTestId('stat-range-tabs');
     expect(tablist).toHaveClass('tm-tablist');

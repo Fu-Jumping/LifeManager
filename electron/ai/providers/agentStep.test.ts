@@ -881,4 +881,69 @@ describe('provider runAgentStep', () => {
     expect(step2.text).toBe('收到。');
     expect(step2.toolCalls[0].name).toBe('skills.load');
   });
+
+  it('filters leaked double-pipe DSML markup across split chunks and salvages all tool calls (ISS-056)', async () => {
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"<｜"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"｜DSML｜"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"｜ calls>\\n<｜｜DSML｜｜ invoke name=\\"context.get_daily_snapshot\\">\\n<｜｜DSML｜｜ parameter name=\\"date\\" string=\\"true\\">2026-12-21</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ invoke name=\\"records.query\\">\\n<｜｜DSML｜｜ parameter name=\\"collection\\" string=\\"true\\">sleepRecords</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"dateRange\\" string=\\"false\\">{\\"start\\": \\"2026-12-14\\", \\"end\\": \\"2026-12-21\\"}</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"limit\\" string=\\"false\\">14</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n</｜"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"｜DSML｜｜ calls>"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const fetchMock = vi.fn(async () => new Response(sseChunks.join(''), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+
+    const streamedText: string[] = [];
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: [
+        {
+          name: 'context.get_daily_snapshot',
+          description: 'Daily snapshot',
+          parameters: { type: 'object', properties: { date: { type: 'string' } } },
+        },
+        {
+          name: 'records.query',
+          description: 'Query records',
+          parameters: { type: 'object', properties: { collection: { type: 'string' } } },
+        },
+      ],
+      messages: [{ role: 'user', content: '你能看看我最近的一些记录吗？' }],
+      onDelta: {
+        onTextDelta: (chunk) => streamedText.push(chunk),
+      },
+    });
+
+    expect(streamedText.join('')).toBe('');
+    expect(result.text).toBe('');
+    expect(result.finishReason).toBe('tool_calls');
+    expect(result.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'context.get_daily_snapshot',
+        argumentsRaw: '{"date":"2026-12-21"}',
+        argumentsParsed: { date: '2026-12-21' },
+      },
+      {
+        id: 'dsml_call_2',
+        name: 'records.query',
+        argumentsRaw: '{"collection":"sleepRecords","dateRange":{"start":"2026-12-14","end":"2026-12-21"},"limit":14}',
+        argumentsParsed: {
+          collection: 'sleepRecords',
+          dateRange: { start: '2026-12-14', end: '2026-12-21' },
+          limit: 14,
+        },
+      },
+    ]);
+  });
 });

@@ -434,7 +434,18 @@ describe('FocusTimer paper scene（原型 24090-24387 重建）', () => {
     const targets = createTargetsResult();
     const { rerender } = renderScene({ targets });
 
-    fireEvent.click(screen.getByTitle('切换左侧目标与记录栏'));
+    const focusLeftToggle = screen.getByTitle('切换左侧目标与记录栏');
+    const initiallyExpanded = focusLeftToggle.getAttribute('aria-expanded') === 'true';
+    expect(focusLeftToggle.querySelector('svg')).toHaveAttribute(
+      'data-figma-icon',
+      initiallyExpanded ? 'sidebar-left-filled' : 'sidebar-left',
+    );
+    fireEvent.click(focusLeftToggle);
+    expect(focusLeftToggle).toHaveAttribute('aria-expanded', String(!initiallyExpanded));
+    expect(focusLeftToggle.querySelector('svg')).toHaveAttribute(
+      'data-figma-icon',
+      !initiallyExpanded ? 'sidebar-left-filled' : 'sidebar-left',
+    );
     expect(within(screen.getByTestId('focus-left-rail')).getByRole('button', { name: '今日任务' })).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: '番茄钟' }));

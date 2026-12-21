@@ -651,19 +651,23 @@ describe('AIAssistantPage', () => {
     };
   });
 
-  it('opens with a chat shell composer, inspector, and Cherry-style tool controls', async () => {
+  it('opens with a chat shell composer, inspector, and compact + tools menu', async () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByRole('textbox', { name: 'AI 输入' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: '本地知识库与日志' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: '本周复盘' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '学业陪跑' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '清空上下文' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('menuitemcheckbox', { name: '本地知识库与日志' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('menuitem', { name: '本周复盘' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '学业陪跑' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'MCP' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '清消息' })).not.toBeInTheDocument();
 
-
+    // 右栏默认关闭，点击顶栏「工作台」按钮后展开
+    expect(screen.getByTestId('ai-chat-inspector')).toHaveAttribute('data-open', 'false');
+    await clickWithAct(screen.getByTestId('ai-topbar-inspector-toggle'));
+    expect(screen.getByTestId('ai-chat-inspector')).toHaveAttribute('data-open', 'true');
     expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
@@ -804,7 +808,8 @@ describe('AIAssistantPage', () => {
     expect(await within(stream).findByText('今天记录一个任务')).toBeInTheDocument();
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
 
-    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitem', { name: '清空上下文' }));
 
     expect(within(stream).getByText('今天记录一个任务')).toBeInTheDocument();
   });
@@ -829,7 +834,8 @@ describe('AIAssistantPage', () => {
     });
 
     // 清空上下文：消息仍显示（界面保留），但下一轮不再喂给模型。
-    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitem', { name: '清空上下文' }));
     const stream = await screen.findByTestId('ai-chat-stream');
     expect(within(stream).getByText('你好')).toBeInTheDocument();
     expect(within(stream).getByText('这是助手的自由回复。')).toBeInTheDocument();
@@ -1271,7 +1277,8 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
-    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+    await clickWithAct(await screen.findByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
 
     await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
       value: '帮我搜索一下我的任务记录',
@@ -1313,7 +1320,8 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
-    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+    await clickWithAct(await screen.findByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
 
     await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
       value: '帮我搜索一下我的任务记录',
@@ -1435,7 +1443,8 @@ describe('AIAssistantPage', () => {
 
     // 切换后发起一轮新的澄清：恢复的 answered 状态与新 pending 状态一起留存。
     // 外部搜索确认澄清要求 webSearch 已开启（本地摘要外发需先确认）。
-    await clickWithAct(await screen.findByRole('button', { name: '联网增强' }));
+    await clickWithAct(await screen.findByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
     await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
       value: '帮我搜索一下我的任务记录',
     });
@@ -2015,7 +2024,8 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('保留但不进上下文')).toBeInTheDocument();
-    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitem', { name: '清空上下文' }));
 
     expect(screen.getByText('保留但不进上下文')).toBeInTheDocument();
     await waitFor(() => {
@@ -2059,7 +2069,8 @@ describe('AIAssistantPage', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     await screen.findByRole('textbox', { name: 'AI 输入' });
-    await clickWithAct(screen.getByRole('button', { name: '联网增强' }));
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
 
     await waitFor(() => {
       expect(dbUpdateMock).toHaveBeenCalledWith(
@@ -2130,13 +2141,14 @@ describe('AIAssistantPage', () => {
     await screen.findByRole('textbox', { name: 'AI 输入' });
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId('ai-chat-effort-trigger'));
+      fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
       await Promise.resolve();
     });
 
-    // 思考强度四档：默认/低/中/高，选中「高」。
-    const effortList = screen.getByTestId('ai-chat-effort-menu').querySelector('[role="listbox"]');
-    const highOption = effortList?.children[3] as HTMLElement;
+    // 合并模型弹层内嵌思考强度四档：默认/低/中/高，选中「高」。
+    const highOption = screen
+      .getAllByTestId('ai-chat-effort-option')
+      .find((item) => item.dataset.effort === 'high') as HTMLElement;
     expect(highOption?.dataset.effort).toBe('high');
 
     await act(async () => {
@@ -2666,7 +2678,8 @@ describe('AIAssistantPage', () => {
 
     const shell = await screen.findByRole('region', { name: 'AI 对话工作台' });
     expect(await screen.findByRole('button', { name: '发送' })).toBeInTheDocument();
-    expect(screen.getByText('全局对话')).toBeInTheDocument();
+    expect(screen.queryByText('全局对话')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-startup-dot-matrix')).toBeInTheDocument();
 
     // 防回归：壳层节点不得携带固定全高内联样式，布局全部交给样式表。
     expect(shell.getAttribute('style') ?? '').not.toContain('height');
@@ -2689,6 +2702,8 @@ describe('AIAssistantPage', () => {
       const sidebar = await screen.findByTestId('ai-chat-sidebar');
       const inspector = screen.getByTestId('ai-chat-inspector');
       expect(sidebar).toHaveAttribute('data-open', 'true');
+      expect(inspector).toHaveAttribute('data-open', 'false');
+      await clickWithAct(screen.getByTestId('ai-topbar-inspector-toggle'));
       expect(inspector).toHaveAttribute('data-open', 'true');
 
       const input = screen.getByRole('textbox', { name: 'AI 输入' });
@@ -3451,9 +3466,10 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
     expect(screen.getByText('工作过程 · 1 步')).toBeInTheDocument();
 
-    // 最新回复自动展开工作过程，思考步骤一并展开。
-    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
+    // 已完成回复默认收起工作过程，点击展开后思考步骤可见。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
+    await clickWithAct(screen.getByRole('button', { name: '展开思考过程' }));
 
     expect(screen.getByText('思考过程')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
@@ -3534,8 +3550,9 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('最新建议仍然强调固定作息。')).toBeInTheDocument();
-    // 最新回复时间线自动展开；处理步骤仍需手动展开。
-    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+    // 已完成回复默认收起工作过程，点击展开后再展开处理步骤。
+    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
+    await clickWithAct(screen.getByRole('button', { name: '展开工作过程' }));
     await clickWithAct(screen.getByRole('button', { name: '展开处理步骤' }));
 
     // 处理步骤只在上方工作过程内静态展示，右栏不再提供工具页签。
@@ -3546,24 +3563,35 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
 });
 
 describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
-  it('无入口日期时日期胶囊跟随真实今天，跨天后窗口重新可见即更新', async () => {
+  it('无入口日期时隐藏无交互日期胶囊，且发送锚点随真实今天跨天更新', async () => {
     vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({}));
     try {
       renderPage();
 
-      const infoBar = await waitFor(() => {
-        const node = document.querySelector('.aiwb-header-bar');
-        expect(node).not.toBeNull();
-        return node as HTMLElement;
+      await waitFor(() => {
+        expect(screen.getByRole('textbox', { name: 'AI 输入' })).toBeInTheDocument();
       });
-      expect(infoBar.textContent).toContain('2026-11-09');
+      expect(document.querySelector('.aiwb-header-bar')).toBeNull();
 
-      // 系统时间跨天 + 窗口重新可见 → 日期胶囊更新为当天（含隐藏的 60s 轮询语义）。
+      // 系统时间跨天 + 窗口重新可见 → 实际请求锚点日期更新为当天。
       vi.setSystemTime(new Date('2026-11-10T10:00:00'));
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      expect(infoBar.textContent).toContain('2026-11-10');
+      await submitMainParseInput(
+        screen.getByRole('textbox', { name: 'AI 输入' }),
+        screen.getByRole('button', { name: '发送' }) as HTMLButtonElement,
+        '今天记录一下',
+      );
+      await waitFor(() => {
+        expect(parseInputMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            context: expect.objectContaining({ activeDate: '2026-11-10' }),
+          }),
+          expect.anything(),
+        );
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -3571,6 +3599,7 @@ describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
 
   it('带入口日期时锚点冻结在入口日期，不随真实今天翻日', async () => {
     vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({}));
     try {
       renderPage({
         entryContext: {
@@ -3581,19 +3610,28 @@ describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
         },
       });
 
-      const infoBar = await waitFor(() => {
-        const node = document.querySelector('.aiwb-header-bar');
-        expect(node).not.toBeNull();
-        return node as HTMLElement;
+      await waitFor(() => {
+        expect(screen.getByRole('textbox', { name: 'AI 输入' })).toBeInTheDocument();
       });
-      expect(infoBar.textContent).toContain('2026-11-05');
+      expect(document.querySelector('.aiwb-header-bar')).toBeNull();
 
       vi.setSystemTime(new Date('2026-11-10T10:00:00'));
       await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      expect(infoBar.textContent).toContain('2026-11-05');
-      expect(infoBar.textContent).not.toContain('2026-11-10');
+      await submitMainParseInput(
+        screen.getByRole('textbox', { name: 'AI 输入' }),
+        screen.getByRole('button', { name: '发送' }) as HTMLButtonElement,
+        '帮我看看那天',
+      );
+      await waitFor(() => {
+        expect(parseInputMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            context: expect.objectContaining({ activeDate: '2026-11-05' }),
+          }),
+          expect.anything(),
+        );
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -3620,36 +3658,60 @@ describe('阶段 3：AI 顶栏记忆中心与工作台切换入口', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     const memoryBtn = await screen.findByTestId('ai-topbar-memory-btn');
-    await waitFor(() => {
-      expect(memoryBtn).toHaveTextContent('记忆中心1');
-    });
-
-    await clickWithAct(memoryBtn);
-    expect(await screen.findByTestId('ai-inspector-tab-evidence')).toBeInTheDocument();
-    expect(screen.getByText('晚间复盘习惯')).toBeInTheDocument();
-
     const workbenchToggle = screen.getByTestId('ai-topbar-inspector-toggle');
     const inspectorAside = screen.getByTestId('ai-chat-inspector');
-    expect(inspectorAside).toHaveAttribute('data-open', 'true');
+    expect(memoryBtn).toHaveAttribute('aria-label', '记忆与画像');
+    expect(screen.queryByTestId('ai-topbar-settings-btn')).toBeNull();
+    await waitFor(() => {
+      expect(memoryBtn).toHaveTextContent('1');
+    });
 
-    await clickWithAct(workbenchToggle);
+    const sidebarToggle = screen.getByTestId('ai-chat-sidebar-toggle');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+    expect(memoryBtn.querySelector('svg')).toHaveAttribute('data-figma-icon', 'memory-stack');
+    expect(workbenchToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'appstore');
+
+    await clickWithAct(sidebarToggle);
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
+    await clickWithAct(sidebarToggle);
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+
+    // 打开独立「记忆与画像」弹窗时，右侧工作台保持关闭、两颗按钮互不干扰，且以图标中空/实心切换体现状态。
+    await clickWithAct(memoryBtn);
+    const memoryModal = await screen.findByTestId('ai-memory-center-modal');
+    expect(within(memoryModal).getByText('晚间复盘习惯')).toBeInTheDocument();
     expect(inspectorAside).toHaveAttribute('data-open', 'false');
+    expect(memoryBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(memoryBtn.querySelector('svg')).toHaveAttribute('data-figma-icon', 'memory-stack-filled');
+    expect(workbenchToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(workbenchToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'appstore');
+
+    await clickWithAct(within(memoryModal).getByRole('button', { name: '关闭弹窗' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-memory-center-modal')).toBeNull();
+    });
+    expect(memoryBtn.querySelector('svg')).toHaveAttribute('data-figma-icon', 'memory-stack');
 
     await clickWithAct(workbenchToggle);
     expect(inspectorAside).toHaveAttribute('data-open', 'true');
+    expect(workbenchToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'appstore-filled');
 
-    // 右栏自身折叠/展开按钮与顶栏工作台开关同步，4 个页签位于右栏头部。
+    // 4 个页签位于右栏头部，展开与收起仅保留顶栏工作台图标按钮这一处入口。
     const inspectorHeader = document.querySelector('.aiwb-panel__head') as HTMLElement;
     expect(inspectorHeader).not.toBeNull();
     expect(within(inspectorHeader).getAllByRole('tab')).toHaveLength(4);
+    expect(screen.queryByTestId('ai-inspector-collapse-toggle')).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-expand-toggle')).toBeNull();
 
-    await clickWithAct(screen.getByTestId('ai-inspector-collapse-toggle'));
+    await clickWithAct(workbenchToggle);
     expect(inspectorAside).toHaveAttribute('data-open', 'false');
     expect(workbenchToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(workbenchToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'appstore');
 
-    await clickWithAct(screen.getByTestId('ai-inspector-expand-toggle'));
+    await clickWithAct(workbenchToggle);
     expect(inspectorAside).toHaveAttribute('data-open', 'true');
     expect(workbenchToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(workbenchToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'appstore-filled');
 
     expect(screen.getByRole('button', { name: '发送' })).not.toBeDisabled();
   });
@@ -3938,7 +4000,8 @@ describe('AI 助手第 4 批 M5：多轮意图上下文、coach 历史与取消�
     await sendChatMessage('怎么调整学习计划？');
     expect(runCoachMock).toHaveBeenCalledTimes(1);
 
-    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    await clickWithAct(screen.getByTestId('ai-composer-tools-trigger'));
+    await clickWithAct(screen.getByRole('menuitem', { name: '清空上下文' }));
 
     await waitFor(() => {
       const sessions = dbSnapshotRef.current.aiChatSessions as Array<{ lastRouteId?: string | null }>;

@@ -4,20 +4,23 @@ const TOOL_CALL_OPEN_TAG = '<tool_call';
 const TOOL_CALL_OPEN_REGEX = /<tool_call(?:\s[^>]*)?>/i;
 const TOOL_CALL_CLOSE_TAG = '</tool_call>';
 const TOOL_CALL_BLOCK_REGEX = /```(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*```|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
-const DSML_CALLS_BLOCK_REGEX = /```(?:xml|dsml)?\s*<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>\s*```|<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/gi;
-const DSML_INVOKE_REGEX = /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*invoke>/gi;
-const DSML_PARAMETER_REGEX = /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*parameter>/gi;
-const DSML_OPEN_TAG_REGEX = /<[｜|]DSML[｜|]\s*(?:(function_)?calls|invoke)\b/i;
-const DSML_CALLS_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/i;
-const DSML_INVOKE_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*invoke>/i;
-const KIMI_CALLS_BLOCK_REGEX = /```(?:xml|json|kimi)?\s*<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>\s*```|<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>/gi;
-const KIMI_SINGLE_CALL_REGEX = /<[｜|]tool_call_begin[｜|]>([^<\n]+?)<[｜|]tool_call_argument_begin[｜|]>([\s\S]*?)<[｜|]tool_call_end[｜|]>/gi;
-const KIMI_SECTION_OPEN_REGEX = /<[｜|]tool_calls?_section_begin[｜|]>/i;
-const KIMI_SECTION_CLOSE_REGEX = /<[｜|]tool_calls?_section_end[｜|]>/i;
-const KIMI_CALL_OPEN_REGEX = /<[｜|]tool_call_begin[｜|]>/i;
-const KIMI_CALL_CLOSE_REGEX = /<[｜|]tool_call_end[｜|]>/i;
-const KIMI_STRAY_TAG_REGEX = /<[｜|]tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]>/gi;
-const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]DSML[｜|][\s\S]*$|<[｜|]tool_calls?_section_begin[｜|]>[\s\S]*$|<[｜|]tool_call_begin[｜|]>[\s\S]*$)/gi;
+const DSML_CALLS_BLOCK_REGEX = /```(?:xml|dsml)?\s*<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>\s*```|<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
+const DSML_INVOKE_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b([^>]*)>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/gi;
+const DSML_PARAMETER_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b([^>]*)>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/gi;
+const DSML_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:(?:function|tool)_)?calls?|invoke)\b/i;
+const DSML_CALLS_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/i;
+const DSML_INVOKE_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/i;
+const DSML_STRAY_TAG_REGEX = /<\/?[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/gi;
+const DSML_STRAY_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/i;
+const KIMI_CALLS_BLOCK_REGEX = /```(?:xml|json|kimi)?\s*<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>\s*```|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/gi;
+const KIMI_SINGLE_CALL_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>([^<\n]+?)<[｜|]{1,4}tool_call_argument_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_call_end[｜|]{1,4}>/gi;
+const KIMI_SECTION_OPEN_REGEX = /<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>/i;
+const KIMI_SECTION_CLOSE_REGEX = /<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/i;
+const KIMI_CALL_OPEN_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>/i;
+const KIMI_CALL_CLOSE_REGEX = /<[｜|]{1,4}tool_call_end[｜|]{1,4}>/i;
+const KIMI_STRAY_TAG_REGEX = /<[｜|]{1,4}tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]{1,4}>/gi;
+const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]{1,4}DSML[｜|]{1,4}[\s\S]*$|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>[\s\S]*$|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>[\s\S]*$)/gi;
+const INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX = /(?:<tool_call\b|<\/?[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<\/?think\b)/i;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -229,6 +232,12 @@ const normalizeVisibleMarkupText = (rawText: string): string =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
+const readTagAttribute = (attrs: string, attrName: string): string => {
+  const escaped = attrName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = attrs.match(new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return (match?.[1] ?? match?.[2] ?? '').trim();
+};
+
 const parseDsmlInvokesFromContent = (
   innerContent: string,
   toolCalls: AgentToolCall[],
@@ -238,16 +247,18 @@ const parseDsmlInvokesFromContent = (
   let invokeMatch: RegExpExecArray | null = DSML_INVOKE_REGEX.exec(innerContent);
   while (invokeMatch !== null) {
     matchedAny = true;
-    const name = (invokeMatch[1] ?? '').trim();
+    const invokeAttrs = invokeMatch[1] ?? '';
+    const name = readTagAttribute(invokeAttrs, 'name');
     const body = invokeMatch[2] ?? '';
     const args: Record<string, unknown> = {};
 
     DSML_PARAMETER_REGEX.lastIndex = 0;
     let paramMatch: RegExpExecArray | null = DSML_PARAMETER_REGEX.exec(body);
     while (paramMatch !== null) {
-      const paramName = (paramMatch[1] ?? '').trim();
-      const isStringAttr = paramMatch[2];
-      const rawParamValue = (paramMatch[3] ?? '').trim();
+      const paramAttrs = paramMatch[1] ?? '';
+      const paramName = readTagAttribute(paramAttrs, 'name');
+      const isStringAttr = readTagAttribute(paramAttrs, 'string').toLowerCase();
+      const rawParamValue = (paramMatch[2] ?? '').trim();
       if (paramName) {
         if (isStringAttr === 'false') {
           try {
@@ -382,7 +393,18 @@ const stripLeakedThinkingMarkup = (text: string): string => {
 };
 
 /**
- * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 调用块及泄漏的思考标签），防止原样展示给用户。
+ * 检测文本中是否包含内部工具调用标记（<tool_call>、DeepSeek DSML 单/多竖线、Kimi 调用块）或泄漏思考标签。
+ * 作为 provider 收口与解析层的单一事实源，避免多处正则漂移。
+ */
+export const containsInternalToolOrThinkingMarkup = (text: string): boolean => {
+  if (!text) {
+    return false;
+  }
+  return INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX.test(text);
+};
+
+/**
+ * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 单/多竖线调用块、Kimi 调用块及泄漏思考标签），防止原样展示给用户。
  */
 export const stripInternalToolMarkup = (text: string): string => {
   if (!text) {
@@ -396,6 +418,7 @@ export const stripInternalToolMarkup = (text: string): string => {
   cleaned = cleaned.replace(KIMI_CALLS_BLOCK_REGEX, '');
   cleaned = cleaned.replace(KIMI_SINGLE_CALL_REGEX, '');
   cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');
+  cleaned = cleaned.replace(DSML_STRAY_TAG_REGEX, '');
   cleaned = cleaned.replace(KIMI_STRAY_TAG_REGEX, '');
   return normalizeVisibleMarkupText(cleaned);
 };
@@ -480,50 +503,61 @@ export const createXmlToolTagStreamFilter = (
   let buffer = '';
   let activeMarkupKind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single' | null = null;
 
-  const OPEN_TAG_PREFIX_TARGETS = [
-    TOOL_CALL_OPEN_TAG,
-    '<｜dsml｜',
-    '<|dsml|',
-    '<|tool_calls_section_begin|>',
-    '<｜tool_calls_section_begin｜>',
-    '<|tool_call_section_begin|>',
-    '<｜tool_call_section_begin｜>',
-    '<|tool_call_begin|>',
-    '<｜tool_call_begin｜>',
+  const KIMI_OPEN_NAMES = [
+    'tool_calls_section_begin',
+    'tool_call_section_begin',
+    'tool_call_begin',
   ];
 
-  const KIMI_SECTION_CLOSE_TARGETS = [
-    '<|tool_calls_section_end|>',
-    '<｜tool_calls_section_end｜>',
-    '<|tool_call_section_end|>',
-    '<｜tool_call_section_end｜>',
+  const KIMI_SECTION_CLOSE_NAMES = [
+    'tool_calls_section_end',
+    'tool_call_section_end',
   ];
 
-  const KIMI_CALL_CLOSE_TARGETS = [
-    '<|tool_call_end|>',
-    '<｜tool_call_end｜>',
+  const KIMI_CALL_CLOSE_NAMES = [
+    'tool_call_end',
   ];
 
-  const findPartialTagTailStart = (
-    candidateBuffer: string,
-    targets: readonly string[],
-  ): number => {
+  const matchesPartialPipedToken = (
+    tailLower: string,
+    targetNames: readonly string[],
+  ): boolean => {
+    if (tailLower === '<') {
+      return true;
+    }
+    const match = tailLower.match(/^<[｜|]{1,4}([a-z_]*)(?:[｜|]{1,4})?$/);
+    if (!match) {
+      return false;
+    }
+    const body = match[1] ?? '';
+    const hasTrailingPipe = /[｜|]$/.test(tailLower) && body.length > 0;
+    return targetNames.some((name) => (
+      hasTrailingPipe ? body === name : name.startsWith(body)
+    ));
+  };
+
+  const findPartialOpenTailStart = (candidateBuffer: string): number => {
     const lastLtIndex = candidateBuffer.lastIndexOf('<');
     if (lastLtIndex < 0) {
       return -1;
     }
 
     const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
+    if (tailLower.length <= TOOL_CALL_OPEN_TAG.length && TOOL_CALL_OPEN_TAG.startsWith(tailLower)) {
+      return lastLtIndex;
+    }
     if (/^<tool_call(?:\s[^>]*)?$/i.test(tailLower)) {
       return lastLtIndex;
     }
-    if (/^<[｜|]dsml[｜|]\s*[a-z_]*$/i.test(tailLower)) {
+    // 兼容单/多全角或半角竖线的 DSML 开标签与孤立闭合标签跨 chunk 切分
+    if (/^<[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{1,4}(?:\s*[a-z_]*)?)?)?)?)?)?$/i.test(tailLower)) {
       return lastLtIndex;
     }
-    for (const targetTag of targets) {
-      if (tailLower.length <= targetTag.length && targetTag.startsWith(tailLower)) {
-        return lastLtIndex;
-      }
+    if (/^<\/(?:[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{0,4}[^>]*)?)?)?)?)?)?$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
+    if (matchesPartialPipedToken(tailLower, KIMI_OPEN_NAMES)) {
+      return lastLtIndex;
     }
 
     return -1;
@@ -533,37 +567,39 @@ export const createXmlToolTagStreamFilter = (
     candidateBuffer: string,
     kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single',
   ): number => {
-    if (kind === 'kimi-section') {
-      return findPartialTagTailStart(candidateBuffer, KIMI_SECTION_CLOSE_TARGETS);
-    }
-    if (kind === 'kimi-single') {
-      return findPartialTagTailStart(candidateBuffer, KIMI_CALL_CLOSE_TARGETS);
+    if (kind === 'kimi-section' || kind === 'kimi-single') {
+      const lastLtIndex = candidateBuffer.lastIndexOf('<');
+      if (lastLtIndex < 0) {
+        return -1;
+      }
+      const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
+      const targets = kind === 'kimi-section' ? KIMI_SECTION_CLOSE_NAMES : KIMI_CALL_CLOSE_NAMES;
+      return matchesPartialPipedToken(tailLower, targets) ? lastLtIndex : -1;
     }
 
     const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
-    if (lastClosePrefixIndex < 0) {
-      return candidateBuffer.endsWith('<') ? candidateBuffer.length - 1 : -1;
+    if (lastClosePrefixIndex >= 0) {
+      const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
+      if (kind === 'xml') {
+        if (tailLower.length < TOOL_CALL_CLOSE_TAG.length && TOOL_CALL_CLOSE_TAG.startsWith(tailLower)) {
+          return lastClosePrefixIndex;
+        }
+      } else if (/^<\/(?:[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{0,4}[^>]*)?)?)?)?)?)?$/i.test(tailLower)) {
+        return lastClosePrefixIndex;
+      }
     }
 
-    const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
-    if (kind === 'xml') {
-      return tailLower.length < TOOL_CALL_CLOSE_TAG.length && TOOL_CALL_CLOSE_TAG.startsWith(tailLower)
-        ? lastClosePrefixIndex
-        : -1;
-    }
-
-    if (
-      /^<\/(?:[｜|](?:d(?:s(?:m(?:l(?:[｜|][^>]*)?)?)?)?)?)?$/i.test(tailLower)
-    ) {
-      return lastClosePrefixIndex;
-    }
-    return -1;
+    return candidateBuffer.endsWith('<') ? candidateBuffer.length - 1 : -1;
   };
 
   const drain = (isFlush: boolean): void => {
     for (;;) {
       if (activeMarkupKind === null) {
-        const candidates: Array<{ kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single'; index: number; length: number }> = [];
+        const candidates: Array<{
+          kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'dsml-stray-close' | 'kimi-section' | 'kimi-single';
+          index: number;
+          length: number;
+        }> = [];
 
         const xmlOpenMatch = TOOL_CALL_OPEN_REGEX.exec(buffer);
         if (xmlOpenMatch) {
@@ -576,6 +612,14 @@ export const createXmlToolTagStreamFilter = (
             kind: isInvokeOnly ? 'dsml-invoke' : 'dsml-calls',
             index: dsmlOpenMatch.index,
             length: dsmlOpenMatch[0].length,
+          });
+        }
+        const dsmlStrayCloseMatch = DSML_STRAY_CLOSE_TAG_REGEX.exec(buffer);
+        if (dsmlStrayCloseMatch) {
+          candidates.push({
+            kind: 'dsml-stray-close',
+            index: dsmlStrayCloseMatch.index,
+            length: dsmlStrayCloseMatch[0].length,
           });
         }
         const kimiSectionMatch = KIMI_SECTION_OPEN_REGEX.exec(buffer);
@@ -596,7 +640,9 @@ export const createXmlToolTagStreamFilter = (
             onVisibleDelta(visibleBefore);
           }
           buffer = buffer.slice(earliest.index + earliest.length);
-          activeMarkupKind = earliest.kind;
+          if (earliest.kind !== 'dsml-stray-close') {
+            activeMarkupKind = earliest.kind;
+          }
           continue;
         }
 
@@ -608,7 +654,7 @@ export const createXmlToolTagStreamFilter = (
           return;
         }
 
-        const partialStart = findPartialTagTailStart(buffer, OPEN_TAG_PREFIX_TARGETS);
+        const partialStart = findPartialOpenTailStart(buffer);
         if (partialStart >= 0) {
           const safePrefix = buffer.slice(0, partialStart);
           if (safePrefix) {

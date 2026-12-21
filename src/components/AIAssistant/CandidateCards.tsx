@@ -427,15 +427,50 @@ const formatTaskSceneLabel = (value: AIAssistantTaskCandidate['scene']): string 
   return TASK_SCENE_OPTIONS.find((item) => item.value === value)?.plainLabel ?? value;
 };
 
+const TASK_QUADRANT_ALIASES: Record<string, keyof typeof TASK_QUADRANTS> = {
+  q1: 'q1',
+  important_urgent: 'q1',
+  urgent_important: 'q1',
+  q2: 'q2',
+  important_not_urgent: 'q2',
+  q3: 'q3',
+  not_important_urgent: 'q3',
+  urgent_not_important: 'q3',
+  q4: 'q4',
+  not_important_not_urgent: 'q4',
+  someday: 'someday',
+  later: 'someday',
+  backlog: 'someday',
+};
+
+const TASK_STATUS_ALIASES: Record<string, keyof typeof TASK_STATUSES> = {
+  todo: 'todo',
+  pending: 'todo',
+  blocked: 'blocked',
+  waiting: 'blocked',
+  in_review: 'in_review',
+  review: 'in_review',
+  completed: 'completed',
+  done: 'completed',
+};
+
+const TASK_SCENE_ALIASES: Record<string, keyof typeof TASK_SCENES> = {
+  life: 'life',
+  study: 'study',
+  internship: 'internship',
+  club: 'club',
+  self_growth: 'self_growth',
+  finance: 'finance',
+};
+
 const renderTaskSceneLabel = (value: AIAssistantTaskCandidate['scene']): React.ReactNode => {
   if (!value) {
     return null;
   }
 
-  const meta = value in TASK_SCENES
-    ? TASK_SCENES[value as keyof typeof TASK_SCENES]
-    : null;
-  return meta ? <IconLabel name={meta.iconName} label={formatTaskSceneLabel(value)} size={14} /> : formatTaskSceneLabel(value);
+  const normalizedKey = TASK_SCENE_ALIASES[String(value).trim().toLowerCase()];
+  const meta = normalizedKey ? TASK_SCENES[normalizedKey] : null;
+  return meta ? <IconLabel name={meta.iconName} label={formatTaskSceneLabel(normalizedKey)} size={14} /> : formatTaskSceneLabel(value);
 };
 
 const renderTaskQuadrantLabel = (value: AIAssistantTaskCandidate['quadrant']): React.ReactNode => {
@@ -443,7 +478,8 @@ const renderTaskQuadrantLabel = (value: AIAssistantTaskCandidate['quadrant']): R
     return null;
   }
 
-  const meta = TASK_QUADRANTS[value];
+  const normalizedKey = TASK_QUADRANT_ALIASES[String(value).trim().toLowerCase()];
+  const meta = normalizedKey ? TASK_QUADRANTS[normalizedKey] : null;
   return meta ? <IconLabel name={meta.iconName} label={meta.label} size={14} /> : value;
 };
 
@@ -452,7 +488,8 @@ const renderTaskStatusLabel = (value: AIAssistantTaskCandidate['status']): React
     return null;
   }
 
-  const meta = TASK_STATUSES[value];
+  const normalizedKey = TASK_STATUS_ALIASES[String(value).trim().toLowerCase()];
+  const meta = normalizedKey ? TASK_STATUSES[normalizedKey] : null;
   return meta ? <IconLabel name={meta.iconName} label={meta.label} size={14} /> : value;
 };
 

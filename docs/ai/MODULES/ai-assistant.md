@@ -768,6 +768,53 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
   - `electron/ai/agent/agentLoop.ts` 新增系统提示第 `9.` 条，并在多轮进全工具链时把 `perception.fastPathGuidance` 注入 `[响应指引]`：纯闲聊与道晚安严禁擅自写库、顺手调用今日快览盘点未完成待办/逾期报销单、推销记账/写日记/建待办（含“回来告诉我我帮你记上 / 要不要追加到今天日记”等委婉尾巴）、生硬复述画像时刻或连续多轮复读同一建议，同时硬禁用“我懂/我理解你”、长破折号（`——`）、全变体“不是……而是……”（含“往往/主要/其实不是……而是……”与“不在于……而在于……”）及零散碎句；遇到连续多天迷糊/自我否定/回望日记时悄悄调用只读工具核查真实记录再温柔托底，且在自我否定的连续每一轮均过滤未完成/逾期任务；推荐饮食严格贴合清淡无辣与过敏原禁忌；同时增加**假保存防伪造核查**（用户明确请求写入但写工具调用为 0 且回复声称“已记上/已保存”时重跑一次纠偏，仍未落库则替换为诚实未保存提示）、`<ds_safety>` 内部安全标签流式/静态过滤，以及 `electron/ai/agent/replyStylePolish.ts`（`polishAssistantReplyStyle` / `createAssistantReplyStreamPolisher`：在流式与非流式输出出口一致地将普通正文里残留的「不是……而是……」「不在于……而在于……」转折句及偶发单个长破折号 `——` 润色为自然正面口语，并严格跳过分隔线、署名行、代码块、行内代码、Markdown 表格、引用块、未配对引号、`前者/后者` 指代句及 `crisis` 危机求助状态）。`electron/ai/memory/memoryGuards.ts` 与 `electron/ai/skills/emotional-support/SKILL.md` 同步更新只读陪跑与背景参考边界。
   - `electron/ai/skills/skillHintRouter.ts` 收紧 `daily-checkin-and-closing` 规则，避免普通聊及“睡前”误触发日结技能；`electron/ai/memory/inlineMemoryExtractor.ts` 过滤调侃自嘲外号与“记一下今天喝水吧”等一次性动作口语；`electron/ai/tools/writeTools.ts` 的 `sleep.upsert` 在用户仅抱怨晚睡未提供具体起床时刻时拦截编造起床时间。
 
+#### 2.1.49 AI 助手界面极简高级化重构（2026-12-20，当前生效形态）
+
+实施计划：`docs/plans/2026-12-20-ai-assistant-ui-redesign-plan.md`。仅改动渲染层界面、组件、样式、对应测试与文档，未触及主进程 IPC、SQLite 存储、备份恢复或编排器消息协议。
+
+- **空间减压与四栏解死锁（P1 / P7 / P8）**：
+  - `src/App.tsx` 进入 AI 助手工作台（`key === '11'`）时自动折叠主侧栏为图标轨（约 `74px`），离开时恢复原状态（用户手动切换折叠按钮时清除恢复记忆）；精简 AI `<Drawer>` 头部高度（`padding: '10px 16px', minHeight: 48`），保留 `ai-drawer-settings-button` 与 `ai-drawer-close-button`。
+  - `src/pages/AIAssistant/index.tsx` 将 `defaultInspectorOpen` 改为 `false`（右侧工作台默认关闭，按需展开），默认宽与 `--awb-panel-width` 由 `340px` 提至 `400px`（`workbenchPaneResize.ts` 与 `ai-workbench-tokens.css` 同步）。
+  - `ChatInfoBar.tsx` 移除冗余「模式 标准」文案并支持 `compact?: boolean`（抽屉态隐藏重复来源名称）；工作台非空会话顶栏居中显示 `activeSessionTitle`；抽屉态隐藏重复的 `ai-topbar-return-source-btn`。
+  - `ConversationSidebar.tsx` 移除空底部 footer，新增会话标题实时搜索框（`data-testid="ai-chat-sidebar-search"`，`aria-label="搜索历史对话"`）与空匹配提示。
+- **输入区单行化、弹层清障与安全槽（P2 / P3）**：
+  - `ComposerBar.tsx` 底部工具栏改为单行 `flex-wrap: nowrap`：左侧 `+` 工具菜单（`ai-composer-tools-trigger` / `ai-composer-tools-menu`，收纳联网增强、本地知识库与日志、无痕模式 `ai-composer-incognito-toggle`、快捷短语与清空上下文）与 `/` 快捷指令菜单（`ai-composer-slash-trigger` / `ai-composer-slash-menu`，输入单个 `/` 同样唤起）；已开启工具以轻量可关闭微胶囊呈现（`ai-composer-flag-web-search` / `ai-composer-flag-incognito`）；右侧合并「模型 · 思考」触发钮与发送/停止钮。
+  - `ModelSelect.tsx` 取消硬编码截断宽度并支持可选内嵌 `思考深度`（`data-testid="ai-chat-effort-option"`）与 `回复篇幅`（`data-testid="ai-chat-reply-length-option"`）分段控件及 `onOpenChange` / `closeSignal`。`ReasoningEffortSelect.tsx` 与 `ReplyLengthSelect.tsx` 独立组件继续保留。
+  - `ClarificationDock.tsx` + `aiAssistantClarificationDock.css` 新增 `compact?: boolean` 与 `onRequestExpand?: () => void`（`ai-chat-dock-expand`），并为 `.aiwb-dock` 补齐 `box-sizing: border-box` 修复抽屉态右缘溢出。输入区弹层展开时澄清坞收折为单行，且 `ChatShell.tsx` 通过 `ResizeObserver` 写入动态 `--aiwb-popover-clearance` 确保两者零重叠。
+  - `ChatShell.tsx` 将 `ai-chat-scroll-bottom` 放入独立安全槽 `.aiwb-scroll-bottom-slot`；新增窄窗/抽屉遮罩（`ai-sidebar-backdrop` / `ai-inspector-backdrop`，仅使用 `var(--lm-dialog-backdrop)`，零 `backdrop-filter`）。
+- **审批单点编辑、降噪与枚举修复（P4 / P5 / P6 / P7）**：
+  - `AgentPendingApprovalCard.tsx` 新增 `presentation?: 'full' | 'inline-summary'` 与 `onOpenInInspector?: () => void`；消息流内含可编辑字段的待审批项改为轻摘要卡（`ai-agent-open-inspector-${runId}`），表单仅在右侧工作台渲染，消除双重输入表单。
+  - `ActionProposalCards.tsx` 将状态徽标与操作按钮迁至底部水平栏 `.aiwb-card__actions--footer`，标题独占一行消除竖排。
+  - `ChatMessageList.tsx` 中 `ActivityTrace` 改为 `autoExpand={isLatest && message.status === 'streaming'}`（仅流式生成中自动展开，完成后收起）；历史消息操作条 Hover/Focus 显现，最新 AI 回复以 `data-latest="true"` 克制常显。
+  - `InspectorPanel.tsx` 新增 `surfaceMode?: 'workbench' | 'drawer'`，移除旧悬浮耳标 `ai-inspector-expand-toggle`，抽屉态头部新增 `返回对话`（`ai-inspector-drawer-back`）。
+  - `CandidateCards.tsx` 补充 `TASK_QUADRANT_ALIASES`（含 `important_not_urgent` → `q2`）、`TASK_STATUS_ALIASES`、`TASK_SCENE_ALIASES`，阻断非标准英文枚举漏出界面。
+- **验证与红线核查**：目标测试 36/36 文件 469/469 全通过；`GUARDRAILS.md` §2.10 扫描干净（`ai-workbench-tokens.css` 零 `#hex`、AI CSS 零 `backdrop-filter`）；`npm run lint`、`npx tsc -b`、`npx vite build` 均退出 0；隔离 `LM_RENDERER_ONLY=1` 真实渲染 Playwright 截图核验（`1440×900` 浅/深色、澄清+模型弹层 `overlapArea: 0`、窄窗 `960×720` 零溢出、伴随抽屉单顶栏与 `dockFitsInsideDrawer: true`）全部通过。
+- **第二轮精修：全面去框线化、纯白轻浮输入框、顶栏纯图标与居中欢迎页点阵背景（2026-12-21）**：
+  - 实施计划：`docs/plans/2026-12-21-ai-assistant-borderless-and-welcome-redesign-plan.md`。
+  - **画布与输入区提亮**：`src/styles/ai-workbench-tokens.css` 将 `--awb-composer-bg` / `--awb-field` 改为浅色 `var(--lm-paper-surface-elevated)`（纯白柔和浮起在 `#FBF9F6` 暖白纸上）、深色 `var(--lm-paper-surface-subtle)`（柔和暖炭抬升在 `#161513` 上），零硬编码 `#hex`。
+  - **全面去框线化**：`src/pages/AIAssistant/index.css` 与 `aiAssistantClarificationDock.css` 清除按钮、图标外框、输入框、顶栏底线、右栏栏头底线、消息操作条、卡片、澄清坞及弹层上的硬 `1px` 线框，改用柔和表面色阶差（主区 `--awb-bg`、两侧栏 `--awb-surface-soft` / 深色 `--awb-surface`）、轻量环境投影、悬停浅底与聚焦光环表达层级，零 `backdrop-filter`。
+  - **顶栏纯图标化与去重**：`aiWorkbenchIcons.tsx` 新增 `WorkbenchIcon`（`appstore` 2×2 模块图标）；`src/pages/AIAssistant/index.tsx` 将右上三枚入口（`ai-topbar-memory-btn` / `ai-topbar-inspector-toggle` / `ai-topbar-settings-btn`）改为无边框纯图标钮（0 计数隐藏数字，非零显示右上紧凑角标），返回原页面改为无边框 `.aiwb-top-link`；`src/App.tsx` 伴随抽屉头部 `ai-drawer-settings-button` 同步改为无边框纯图标 `DSGhostButton`；`InspectorPanel.tsx` 删除重复的 `ai-inspector-collapse-toggle` 与 `ai-inspector-drawer-back`，栏头仅保留 4 页签条；`ChatInfoBar.tsx` 移除无交互的 `sourceLabel` 与 `activeDate` 死胶囊，仅在无痕模式或联动详情展开时渲染。
+  - **新对话居中布局与交互点阵背景**：新建 `StartupDotMatrixBackground.tsx`（`data-testid="ai-startup-dot-matrix"`，`aria-hidden="true"`），采样 `homeV1Assets.appLogo`（`imgFrame11.png` 三阶圆角成长柱 + 叶片镂空，含数学轮廓首帧保底）渲染响应式点阵背景，鼠标移动/悬浮时周围点阵平滑改变深浅、尺寸与主题强调色（监听 `data-color-mode` / `data-theme`，尊重减少动态效果偏好）；`ChatShell.tsx` 扩展 `startupBackground` 与 `startupSuggestions` 插槽，实现「问候语 → 居中输入框（垂直居中 `~0.477`）→ 紧凑 4 张快捷入口卡」布局。
+  - **测试对齐**：更新 `aiPaperTokens.test.ts`、`InspectorPanel.test.tsx`、`AIAssistant.bugfixes.test.tsx`、`index.test.tsx`（跨天日期翻日断言改为验证实际请求的 `context.activeDate`），新增 `StartupDotMatrixBackground.test.tsx`；隔离 `LM_RENDERER_ONLY=1` 复核 9 张浅/深色及鼠标悬停点阵截图全部达标且零控制台/页面报错。
+- **第三轮精修：顶栏职责彻底拆分（方案 2）与欢迎页点阵图标上移零遮挡（2026-12-21）**：
+  - 实施计划：`docs/plans/2026-12-21-ai-assistant-header-ia-and-emblem-plan.md`。
+  - **点阵应用图标上移**：在 `src/pages/AIAssistant/index.tsx` 的问候语正上方新增 `.aiwb-startup__emblem-slot`（`data-testid="ai-startup-emblem-slot"`，桌面 `176×176` / 窄窗 `132×132` / 抽屉 `112×112`）；`StartupDotMatrixBackground.tsx` 改为双层绘制——底层极轻稀疏环境点阵 + 上方精准锚定该槽的高清 `21×21` LifeManager 三阶成长柱与中心叶片镂空点阵，彻底消除遮挡。
+  - **右上角双图标职责拆分**：新建 `MemoryCenterModal.tsx`（基于标准 `PaperModal`，`dataTestId="ai-memory-center-modal"`）承载跨对话的个人画像与长期记忆（有快照渲染 `ProfileAndMemoryPanel`，无快照回退 `memoryCardsContent`）；`useAIAssistantInspectorContent.tsx` 拆分 `memoryCardsContent` 与 `evidenceInspectorContent`（仅留本地回看），移除 `isMemoryInspectorActive` / `handleToggleMemoryCenter`；`InspectorPanel.tsx` 移除内部重复的「本轮依据 | 画像与记忆」切换器。顶栏仅保留互不干扰的 2 枚纯图标钮：`ai-topbar-memory-btn`（控制独立弹窗，角标优先待审数）与 `ai-topbar-inspector-toggle`（控制右侧工作台，角标仅计当前对话待处理项）。
+  - **移除反常理全局设置齿轮**：删除 AI 页 `ai-topbar-settings-btn` 与伴随抽屉 `ai-drawer-settings-button`；在 `ModelSelect.tsx`（经 `ComposerBar.tsx` 透传 `onOpenSettings`）弹层底部 `.aiwb-model-menu__meta` 新增无边框 `ai-chat-model-settings`（「配置接口」，未配置态同样展示），抽屉内点击仍先关闭抽屉再直达 AI 设置页签。
+  - **验证**：新增 `MemoryCenterModal.test.tsx`，更新 `ModelSelect.test.tsx`、`InspectorPanel.test.tsx`、`AIAssistant.bugfixes.test.tsx`、`index.test.tsx`、`AIAssistant.agentRuntime.test.tsx`、`App.aiAssistantSurface.test.tsx`、`App.aiAssistantNavigation.test.tsx`；全部 38/38 测试文件通过、`GUARDRAILS.md` §2.10 扫描干净（无新增裸 `<Modal>`/`<Drawer>`）、`npm run lint` / `npx tsc -b` / `npx vite build` 均退出 0；隔离 `LM_RENDERER_ONLY=1` 复核 9 张截图全部达标且零控制台/页面报错。
+- **第四轮精修：模型按钮去星标与弹层贴附、滑条/滑动过渡、三栏同色分割线与旧版任务栏图标点阵（2026-12-21）**：
+  - 实施计划：`docs/plans/2026-12-21-ai-assistant-popover-surfaces-and-legacy-emblem-plan.md`。
+  - **模型触发器与弹层锚定**：`ModelSelect.tsx` 移除触发器左侧 `SparkleIcon`（改用 flex `gap: 5px` 仅留模型名与展开箭头），移除 `.aiwb-composer .aiwb-model-select { position: static; }` 让 `.aiwb-model-menu` 直接贴在按钮正上方（`bottom: calc(100% + 8px)`，经 `useLayoutEffect` 在主栏/抽屉边界夹紧 `--aiwb-model-menu-shift-x`），列表限高 `200px` 并加轻量上浮展开动画 `awb-popover-up`；`handleMenuKeyDown` 对调参区与底栏按键放行避免误选模型。
+  - **思考深度滑条与回复篇幅滑动指示**：`思考深度` 改为原生 4 档 `<input type="range">` 滑条（`ai-chat-effort-slider`）叠加可点击刻度按钮（保留 `ai-chat-effort-option` 锚点）；`回复篇幅`（`详尽 / 中等 / 简洁`）增加 `.aiwb-seg-indicator` 滑动底块（`240ms cubic-bezier(0.2, 0, 0, 1)`），深浅色清晰区分。
+  - **三栏统一底色与顶栏分割线**：左右侧栏、中间对话区与深色模式下所有面板背景统一为 `var(--awb-bg)`，仅靠既有 `1px` `var(--awb-divider)` `.aiwb-resizer` 竖线分隔；`.aiwb-header` 增加 `border-bottom: 1px solid var(--awb-divider)`；窄窗浮层模式补回侧边分隔线，选中会话项补 `var(--awb-shadow-1)`。
+  - **旧版任务栏图标点阵**：`StartupDotMatrixBackground.tsx` 改用 `src/assets/logo.ico`（Windows 任务栏旧版图标），采样网格升至 `25×25`，内置精确首帧掩码 `LEGACY_LOGO_ROWS_25`（三根分离阶梯柱 + 尖叶大镂空 + 弯曲中心叶脉），深色模式自动对调渐变深浅端以保持左下深→右上亮。
+- **第五轮精修：滑条刻度对齐、左按钮弹层贴附、`35×35` 渐变点阵放大与单行无左色条会话列表（2026-12-21）**：
+  - 实施计划：`docs/plans/2026-12-21-ai-assistant-r5-alignment-logo-and-sidebar-plan.md`。
+  - **滑条对齐**：`.aiwb-effort-slider__control` 增加 `margin-inline: 12.5%`、`.aiwb-effort-slider__ticks` `gap: 0`，使 4 个档位圆点与「默认 / 低 / 中 / 高」文字中心严格对齐，输入热区左右各外扩 `10px`。
+  - **左侧按钮弹层贴附**：`.aiwb-composer__menu-anchor` 改为 `position: relative`，`.aiwb-composer-menu` 改为 `bottom: calc(100% + 8px)`、`width: min(264px, calc(100cqi - 56px))` 与 `awb-popover-up` 轻量动画，使 `+` 与 `/` 上拉菜单紧贴各自按钮展开。
+  - **高精度渐变点阵**：`StartupDotMatrixBackground.tsx` 升级为 `35×35`（`LEGACY_LOGO_ROWS_35`），槽位扩至桌面 `224×224` / 窄窗 `160×160` / 抽屉 `136×136`，基于主题色 `--lm-paper-accent` 经 HSL 偏移派生三段对角渐变（深青绿 → 翠绿 → 春嫩黄绿）。
+  - **单行无左色条会话列表**：`ConversationSidebar.tsx` 移除来源小徽章与两行元信息结构（来源并入悬停 `title`），单行呈现「标题（自动省略）+ 右侧时间」；`index.css` 删除 `.aiwb-sidebar__item::before` 左侧色条。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -1347,3 +1394,36 @@ UI 实现注意：
 - `ExternalAgentHubModal`
 - `bridge-discovery.json`
 - `--headless-bridge`
+- `ai-composer-tools-trigger`
+- `ai-composer-slash-trigger`
+- `ai-chat-sidebar-search`
+- `ai-inspector-drawer-back`
+- `inline-summary`
+- `--aiwb-popover-clearance`
+- `TASK_QUADRANT_ALIASES`
+- `WorkbenchIcon`
+- `StartupDotMatrixBackground`
+- `ai-startup-dot-matrix`
+- `aiwb-top-link`
+- `MemoryCenterModal`
+- `ai-memory-center-modal`
+- `ai-startup-emblem-slot`
+- `ai-chat-model-settings`
+- `ai-chat-effort-slider`
+- `ai-chat-reply-length-indicator`
+- `LEGACY_LOGO_ROWS_35`
+- `awb-popover-up`
+- `quickTaskModes`
+- `ai-composer-active-mode`
+- `ai-msg-mode-badge`
+- `local-recall`
+- `explicitSkill`
+- `formatExplicitSkillTailContext`
+
+### Round 6 更新（2026-12-21）：快捷入口升级为输入框模式标签 + 后端技能显式绑定
+
+- 单一真源：`src/shared/ai/quickTaskModes.ts` 定义 8 个快捷模式（欢迎页与 `+` 菜单 4 项高频：`本周复盘` / `学业陪跑` / `快速记录` / `本地回看`；`/` 菜单开放全部 8 项，新增 `精力排期` / `晨起·睡前日结` / `笔记整理` / `长文拆解`）。
+- 只读新技能：新增 `electron/ai/skills/local-recall/SKILL.md`（内置技能由 14 项增至 15 项），工具白名单严格只读且不含 `web.search`，运行期物理拦截写操作与联网请求。
+- 显式技能预激活：`AgentRunInput` 增量扩展 `explicitSkill` 与 `explicitSkillMeta`；`agentLoop.ts` 在非 `crisis` 情绪下将带 `explicitSkill` 的短提问提升为 `agent_loop`；`agentIpc.ts` 预激活对应技能并立即发射 `skill-loaded`，将模式尾部说明与技能正文拼入用户轮次尾部（不改写静态 `DEFAULT_AGENT_SYSTEM_PROMPT`）。
+- 输入框模式交互与用户补充：点击任意模式仅挂可点 `×`（或空输入退格）取消的标签并切换动态 placeholder，不自动发送、不覆盖已有文字；仅 `allowEmptySend: true` 的 4 个模式（`本周复盘` / `本地回看` / `精力排期` / `晨起·睡前日结`）支持空输入点亮发送并带默认文案执行；补充输入后原样保留用户话语，尾部注入「补充内容优先原则」。
+- 单轮生效与本周复盘统一：发送后立即卸下模式标签，已发用户消息上方保留轻巧标记（`AIChatMessage.quickMode`，重试与引用一并带回）；「本周复盘」统一走新版 Agent 运行时（`periodic-reflection`），移除 AI 助手页中的 `ReflectionConsentModal` 及相关拦截分支；日历页 `WeeklyReflectionLauncherModal` 跳转后自动挂上「本周复盘」标签并聚焦输入框；「存入笔记」调用显式忽略输入栏当前模式以免被只读模式拦截。

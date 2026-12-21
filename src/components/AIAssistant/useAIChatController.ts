@@ -5,6 +5,7 @@ import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatMessageQuickMode,
   AIChatPendingCandidateRef,
   AIChatSession,
   AIAssistantParsePayload,
@@ -85,6 +86,12 @@ interface ActiveChatRunState {
   };
 }
 
+/** 单轮发送附加选项：显式快捷模式标记及是否包含用户补充内容。 */
+export interface AIChatSendMessageOptions {
+  quickMode?: AIChatMessageQuickMode | null;
+  hasUserSupplement?: boolean;
+}
+
 export interface UseAIChatControllerOptions {
   initialSession?: AIChatSession | null;
   initialMessages?: AIChatMessage[];
@@ -98,6 +105,7 @@ export interface UseAIChatControllerOptions {
   onSendMessage?: (
     text: string,
     stream?: AIChatTurnStreamHandle,
+    sendOptions?: AIChatSendMessageOptions,
   ) => Promise<{
     userMessage: AIChatMessage;
     assistantMessage: AIChatMessage;
@@ -158,7 +166,10 @@ export interface UseAIChatControllerResult {
     updater: (message: AIChatMessage) => AIChatMessage,
   ) => void;
   setComposerText: (value: string) => void;
-  sendMessage: (overrideText?: string) => Promise<void>;
+  sendMessage: (
+    overrideText?: string,
+    sendOptions?: AIChatSendMessageOptions,
+  ) => Promise<void>;
   cancelTurn: () => void;
   clearMessages: () => Promise<void>;
   clearContext: () => Promise<void>;
@@ -297,7 +308,10 @@ export const useAIChatController = (
     setInspectorOpen(false);
   }, []);
 
-  const sendMessage = useCallback(async (overrideText?: string) => {
+  const sendMessage = useCallback(async (
+    overrideText?: string,
+    sendOptions?: AIChatSendMessageOptions,
+  ) => {
     const text = (typeof overrideText === 'string' ? overrideText : composerText).trim();
     if (!text || chatBusyRef.current || activeRunRef.current) {
       return;
@@ -318,6 +332,7 @@ export const useAIChatController = (
     const sessionSnapshot = activeSession;
     const sessionId = sessionSnapshot?.id ?? 'session-pending';
     const userCreatedAt = new Date().toISOString();
+    const activeQuickModeMeta = sendOptions?.quickMode ?? undefined;
     const optimisticMessage: AIChatMessage = {
       id: optimisticId,
       sessionId,
@@ -326,6 +341,7 @@ export const useAIChatController = (
       text,
       status: 'complete',
       blocks: [{ kind: 'text', text }],
+      ...(activeQuickModeMeta ? { quickMode: activeQuickModeMeta } : {}),
     };
 
     setMessages((current) => [...current, optimisticMessage]);
@@ -390,6 +406,7 @@ export const useAIChatController = (
             text,
             status: 'complete',
             blocks: [{ kind: 'text', text }],
+            ...(activeQuickModeMeta ? { quickMode: activeQuickModeMeta } : {}),
           },
           assistantMessage: {
             id: assistantMessageId,
@@ -501,7 +518,9 @@ export const useAIChatController = (
     }
 
     try {
-      const result = await optionsRef.current.onSendMessage?.(text, streamHandle);
+      const result = sendOptions
+        ? await optionsRef.current.onSendMessage?.(text, streamHandle, sendOptions)
+        : await optionsRef.current.onSendMessage?.(text, streamHandle);
       // 收口前清掉未决 flush 定时器：占位消息即将原地替换为正式消息（同一 id），
       // 迟到的 flush 只会空映射，不参与渲染。
       clearFlushTimer();

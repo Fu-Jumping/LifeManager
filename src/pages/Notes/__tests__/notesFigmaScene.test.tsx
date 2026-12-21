@@ -124,6 +124,15 @@ describe('Notes prototype workbench scene', () => {
     const leftRail = container.querySelector('#notes-left-rail');
     expect(leftRail).toBeTruthy();
     expect(leftRail).not.toHaveAttribute('hidden');
+    const sidebarToggle = screen.getByRole('button', { name: '展开或收起文档目录' });
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+    fireEvent.click(sidebarToggle);
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
+    fireEvent.click(sidebarToggle);
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
     expect(container.querySelector('.notes-lib-tabs')).toBeTruthy();
     expect(container.querySelector('.notes-icon-bar')).toBeTruthy();
     expect(container.querySelector('.notes-import-bar')).toBeTruthy();

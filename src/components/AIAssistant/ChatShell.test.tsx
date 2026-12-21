@@ -355,7 +355,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     fireEvent.click(sendButton);
     expect(onSend).toHaveBeenCalledTimes(1);
 
-    // 布局合同：主栏最小宽度 + 容器查询 + 双侧栏窄窗收口 + 控件行换行，共同防止发送钮被右栏挤挡且抽屉不被 28vw 误伤。
+    // 布局合同：主栏最小宽度 + 容器查询 + 单行工具栏 + 1160px 窄窗浮层收口，共同防止发送钮被右栏挤挡且抽屉不被误伤。
     expect(aiAssistantCss).toMatch(
       /\.aiwb-workspace__main\s*\{[^}]*min-width:\s*min\(340px,\s*40vw\)[^}]*container-type:\s*inline-size/s,
     );
@@ -363,10 +363,10 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
       /@container\s*\(max-width:\s*560px\)[\s\S]*\.aiwb-startup__cards\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
     expect(aiAssistantCss).toMatch(
-      /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*wrap/s,
+      /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*nowrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /@media \(max-width: 1080px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*max-width:\s*min\(320px,\s*28vw\)/,
+      /@media \(max-width: 1160px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 

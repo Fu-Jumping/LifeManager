@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-21
+- 错误现象：历史 `ISS-024` 修复后，用户在实际使用 DeepSeek 模型提问时仍看到整段 `<｜｜DSML｜｜ calls>` 内部调用标记直接打印在聊天界面且工具全部未执行。
+- 错误方向：当初只按单次抓到的样本写了仅认单竖线 `<｜DSML｜` 的规则；在 `openaiCompatible.ts` 又复制了一份独立入口正则导致两处同步风险；测试只测了单一固定样本，离线 27 项门禁 `CP08` 压根未纳入 DSML 检查。
+- 正确做法：所有模型内部工具/思考标记的识别、提取、脱敏与流式过滤统一收口到 `electron/ai/xmlReactFallback.ts` 单一事实源（`containsInternalToolOrThinkingMarkup` / `parseXmlToolCalls` / `stripInternalToolMarkup` / `createXmlToolTagStreamFilter`）；按「一类格式变体」防守（全角/半角多竖线、`calls`/`function_calls`/`tool_calls`、属性顺序与单双引号、孤立闭合标签与未闭合残片、逐字流式切分），并同步写入单元测试矩阵与离线门禁 `CP08`。
+- 触发条件：新增或修改任何模型内部标记（DSML、XML `<tool_call>`、Kimi、`<think>` 等）的解析、脱敏或流式过滤逻辑时。
+- 防复犯检查项：禁止在 `openaiCompatible.ts` / `azureOpenAI.ts` 手写重复的标记检测正则；单元测试与离线门禁 `CP08` 必须覆盖单/双竖线、全角/半角、变体容器名、属性乱序、孤立闭合标签及逐字符流式分片。
+- 关联模块：electron/ai/xmlReactFallback.ts / electron/ai/providers/openaiCompatible.ts / electron/ai/eval/agentEvalSuite.ts
+
 - 日期：2026-12-10
 - 错误现象：界面检查与数据核对脚本曾按运行当天的「今天 / 本周 / 星期几」现算目标，换一天重跑就出现目标日期漂移、样本数对不上或补录区间失效。
 - 错误方向：把「现在」当成稳定输入，没有在脚本入口冻结锚定日期，也没有把锚定值写进报告。
@@ -2408,3 +2416,85 @@
   12. 番茄钟休息段禁弹久坐提醒、多轮跨轮累计专注时长触发久坐提醒；倒计时休眠超时唤醒按理论到点时刻结算。
 - 防复犯检查项：禁止直接对 UTC ISO 字符串执行 `.slice(0, 10)` 或 `.slice(11, 16)` 当作本地日期/钟点；`FocusLog` 拆分与冲突检测必须显式区分 `dateKind: 'physical' | 'logical'`；习惯排期统一复用 `src/utils/habitSchedule.ts`；非法日历日（如 `2026-02-31`）必须经 `isValidCalendarDate` 校验阻断。
 - 关联模块：全站时间基座 / `src/utils/logicalDate.ts` / `src/utils/habitSchedule.ts` / `src/hooks/useLogicalToday.ts` / `docs/plans/2026-12-19-time-calculation-audit-remediation-plan.md`
+
+- 日期：2026-12-20
+- 对话类型：关键修改 / 关键偏好（AI 助手界面极简高级化重构定稿，P1–P8 全部落地）
+- 对话摘要：用户对照主流通用 AI 智能体体验要求优化 AI 助手界面，完成体检与独立交互原型确认后拍板直接实施（`2,直接实施`）。
+- 落地动作与当前权威规范：
+  1. 进入 AI 助手工作台（`key === '11'`）时自动折叠主侧栏为图标轨（离开恢复，手动操作后清除）；右侧工作台默认关闭（`defaultInspectorOpen: false`），展开默认宽度 `400px`（`RIGHT_INSPECTOR_DEFAULT_WIDTH` 与 `--awb-panel-width` 同步）。
+  2. 输入区保持单行 `flex-wrap: nowrap` 工具栏：左侧 `+` 工具菜单与 `/` 快捷指令菜单，开启态功能以可关闭微胶囊提示；右侧为自适应宽度「模型 · 思考」合并弹层（内嵌思考深度与回复篇幅分段控件）及发送/停止钮；弹层展开时澄清坞自动收折单行并通过 `--aiwb-popover-clearance` 动态抬高保证零重叠。
+  3. 待审批项确立「流内轻摘要卡 ↔ 右侧工作台单点编辑」分工；`ActionProposalCards` 标题独占一行、按钮放底部水平栏；`ActivityTrace` 仅在流式生成态自动展开，结束后自动收起；历史消息操作条 Hover/Focus 显现。
+  4. 伴随抽屉隐藏重复「返回原页面」与来源徽标，精简外层抽屉头部；窄窗（`<= 1160px`）与抽屉展开右栏使用 `var(--lm-dialog-backdrop)` 暗化遮罩覆盖并提供「返回对话」按钮；禁止在 AI 样式文件新增 `backdrop-filter` 或在 `ai-workbench-tokens.css` 写入硬编码 `#hex`。
+  5. `CandidateCards.tsx` 维持象限/状态/场景非标准英文枚举的中文归一化映射，严禁向界面漏出原始英文枚举值（如 `important_not_urgent`）。
+  6. `.aiwb-dock` 显式保留 `box-sizing: border-box` 防止窄抽屉内右边缘溢出。
+- 关联模块：AI 助手 / `src/App.tsx` / `src/pages/AIAssistant/*` / `src/components/AIAssistant/*` / `src/styles/ai-workbench-tokens.css` / `docs/plans/2026-12-20-ai-assistant-ui-redesign-plan.md`
+
+- 日期：2026-12-21
+- 对话类型：关键修改 / 关键偏好（AI 助手全面去框线化、纯白轻浮输入框、顶栏纯图标去重与欢迎页点阵背景）
+- 对话摘要：用户反馈首版改版仍存在框线与分割线过多、浅色输入框底色偏深、顶栏右侧三按钮无需中文且工作台图标需更贴切、右栏栏头折叠钮重复、顶端「每日总结 + 日期」无交互意义，并要求新对话空态把输入框置于界面中部且配随鼠标变化的软件图标点阵背景。
+- 落地动作与当前权威规范：
+  1. **全面去框线**：AI 工作台按钮、图标外框、输入框、顶栏底线、右栏栏头底线、卡片、澄清坞与弹层禁止回退硬 `1px` 线框，一律通过柔和表面色阶差（主区 `--awb-bg`、侧栏/右栏 `--awb-surface-soft` 或深色 `--awb-surface`）、轻量环境投影、悬停浅底与聚焦光环区分层次；浅色输入框固定为纯白 `var(--lm-paper-surface-elevated)`，深色固定为柔和暖炭 `var(--lm-paper-surface-subtle)`。
+  2. **顶栏极简纯图标与唯一入口**：记忆中心、工作台（使用 `WorkbenchIcon` / `appstore` 2×2 模块图标）、设置（含伴随抽屉头部设置钮）统一为无边框纯图标按钮，0 计数不显示数字、非零用紧凑右上角标；右栏栏头不再重复放置折叠钮或抽屉返回钮（`ai-inspector-collapse-toggle` / `ai-inspector-drawer-back` 均已删除），展开与收起统一由顶栏工作台图标（及窄窗/抽屉遮罩）控制；`ChatInfoBar` 不再展示无交互的来源与日期死胶囊，仅在无痕模式或联动详情展开时显示。
+  3. **新对话居中欢迎页与交互点阵背景**：空会话按「问候语 → 居中输入框 → 紧凑 4 张快捷入口卡」布局，背景使用 `StartupDotMatrixBackground` 渲染 LifeManager 三阶成长柱 + 叶片镂空点阵，随鼠标移动/悬浮平滑改变深浅、尺寸与当前主题强调色，并尊重 `prefers-reduced-motion`。
+- 关联模块：AI 助手 / `src/App.tsx` / `src/pages/AIAssistant/*` / `src/components/AIAssistant/StartupDotMatrixBackground.tsx` / `src/components/AIAssistant/ChatInfoBar.tsx` / `src/components/AIAssistant/InspectorPanel.tsx` / `src/styles/ai-workbench-tokens.css` / `docs/plans/2026-12-21-ai-assistant-borderless-and-welcome-redesign-plan.md`
+
+- 日期：2026-12-21（第三轮）
+- 对话类型：关键修改 / 关键偏好（右上角职责拆分为方案 2 + 欢迎页点阵应用图标上移零遮挡）
+- 对话摘要：用户反馈欢迎页点阵应用图标被输入框与快捷卡遮住，且右上角三枚按钮逻辑混乱（记忆与工作台共抢右侧栏、齿轮设置弹出全局「用户选项」），并拍板采用方案 2。
+- 落地动作与当前权威规范：
+  1. 欢迎页点阵应用图标锚定在问候语正上方的专用占位槽 `ai-startup-emblem-slot`（`176/132/112px` 响应式），禁止再把主图标置于输入框正后方被遮挡。
+  2. 顶栏右上角固定只保留 2 枚互不干扰的无框线纯图标按钮：`ai-topbar-memory-btn` 打开基于 `PaperModal` 的独立 `MemoryCenterModal`（「记忆与画像」，跨对话档案）；`ai-topbar-inspector-toggle` 专控右侧 `InspectorPanel`（「工作台」，仅含当前对话的候选/动作/依据与回看/历史，不得再放重复的记忆切换条）。
+  3. 禁止在 AI 页顶栏或伴随抽屉头部重新放置打开全局「用户选项」的设置齿轮；「配置接口」入口统一放在 `ModelSelect` 弹层底部（`ai-chat-model-settings`），抽屉内点击仍先关抽屉再直达 AI 设置页签。
+- 关联模块：AI 助手 / `src/App.tsx` / `src/pages/AIAssistant/*` / `src/components/AIAssistant/MemoryCenterModal.tsx` / `src/components/AIAssistant/StartupDotMatrixBackground.tsx` / `src/components/AIAssistant/ModelSelect.tsx` / `src/components/AIAssistant/InspectorPanel.tsx` / `docs/plans/2026-12-21-ai-assistant-header-ia-and-emblem-plan.md`
+
+- 日期：2026-12-21（第四轮）
+- 对话类型：关键修改 / 关键偏好（模型弹层贴附与调参动效、三栏同色仅靠分割线、旧版任务栏图标点阵）
+- 对话摘要：用户反馈模型按钮左侧不应有星星图标、展开的上拉框应贴着按钮而非贴输入框上方、思考深度改为滑条、回复篇幅三档切换要有过渡动画、左右侧栏与中间区域同色且仅靠分割线（含顶栏下分割线），并要求欢迎页点阵使用 Windows 任务栏旧版 `logo.ico` 图标而非左上角新版图标。
+- 落地动作与当前权威规范：
+  1. `ModelSelect` 触发器禁止加左侧星标，仅保留模型名称与右侧展开箭头；弹层直接锚定模型按钮正上方展开并按主栏/抽屉边界水平夹紧；`思考深度` 维持 4 档滑条（支持拖拽、键盘与点击刻度），`回复篇幅` 维持带 `.aiwb-seg-indicator` 滑动过渡的三档切换。
+  2. AI 工作台左对话列表、中间对话区、右侧工作台背景色统一为 `var(--awb-bg)`，仅靠 `1px` `var(--awb-divider)` 分割线分隔，且 AI 页顶栏下方保留 `1px` 分割线（此前第二轮无顶栏底线规定由本轮用户明确偏好覆写）。
+  3. 欢迎页点阵 `StartupDotMatrixBackground` 固定使用旧版 Windows 任务栏图标 `src/assets/logo.ico`（三根独立阶梯柱 + 尖叶大镂空 + 弯曲中心叶脉），不再使用 `homeV1Assets.appLogo`（`imgFrame11.png`）。
+- 关联模块：AI 助手 / `src/components/AIAssistant/ModelSelect.tsx` / `src/components/AIAssistant/StartupDotMatrixBackground.tsx` / `src/pages/AIAssistant/index.css` / `src/styles/aiPaperTokens.test.ts` / `docs/plans/2026-12-21-ai-assistant-popover-surfaces-and-legacy-emblem-plan.md`
+
+- 日期：2026-12-21（第五轮）
+- 对话类型：关键修改 / 关键偏好（滑条刻度对齐、左按钮弹层贴附、高精度渐变旧版点阵与单行无左色条会话列表）
+- 对话摘要：用户反馈思考强度滑条应向内收缩对齐下方档位文字、输入框左下两个按钮 `+` 与 `/` 的上拉菜单也需紧贴各自按钮展开、新对话点阵图标需更大更高精度并增加色彩渐变，且左侧对话列表选中态不要有左侧色条、每项尽量单行显示。
+- 落地动作与当前权威规范：
+  1. 思考深度滑条轨道固定 `margin-inline: 12.5%` 配 `gap: 0` 四等分刻度，保证 4 个圆点严格对齐文字中心；`+` 与 `/` 菜单均以自身按钮容器（`position: relative`）向上 `8px` 贴附展开。
+  2. 欢迎页旧版任务栏图标点阵维持 `src/assets/logo.ico` 真源，升级为 `35×35`（`224/160/136px`）并由当前主题色派生三段对角渐变（深青绿 → 翠绿 → 春嫩黄绿）。
+  3. 左侧会话列表项固定单行「标题 + 右侧时间」（来源收入悬停 `title`），禁止再加 `.aiwb-sidebar__item::before` 左侧彩色竖条。
+- 关联模块：AI 助手 / `src/components/AIAssistant/ConversationSidebar.tsx` / `src/components/AIAssistant/StartupDotMatrixBackground.tsx` / `src/pages/AIAssistant/index.css` / `src/styles/aiPaperTokens.test.ts` / `docs/plans/2026-12-21-ai-assistant-r5-alignment-logo-and-sidebar-plan.md`
+
+- 日期：2026-12-21（第六轮）
+- 对话类型：关键修改 / 关键偏好（快捷入口模式标签化、15 项内置技能与本周复盘统一）
+- 对话摘要：用户反馈欢迎页快捷卡只是往输入框追加文字前缀，确认升级为「输入框模式标签 + 后端技能显式绑定」：1. 欢迎页保留 4 卡，`/` 菜单开放更多现成技能（8 项）；2. 本周复盘统一接入新版智能体并去掉多余隐私确认弹窗；3. 全部卡片统一只挂标签不自动发送、不覆盖已有文字，允许补写内容覆盖默认范围；4. 模式标签单轮生效，已发消息保留轻巧标记。
+- 落地动作与当前权威规范：
+  1. 快捷模式定义统一收敛于 `src/shared/ai/quickTaskModes.ts`，欢迎页与 `+` 菜单展示 4 项高频，`/` 菜单展示全部 8 项并支持实时筛选与回车选中；点击仅挂 `ai-composer-active-mode` 标签并切换提示文案，不自动发送、不覆盖已有草稿。
+  2. 新增只读技能 `electron/ai/skills/local-recall/SKILL.md`（内置技能现共 15 项），严禁在 `local-recall` 中加入任何写入工具或 `web.search`；`explicitSkill` 预激活说明与技能正文仅拼入用户轮次尾部，禁止改动静态 `DEFAULT_AGENT_SYSTEM_PROMPT`，且 `crisis` 情绪护栏优先级始终高于 `explicitSkill`。
+  3. AI 助手页不再渲染 `ReflectionConsentModal`；「本周复盘」直接走新版 Agent 运行时（`periodic-reflection`），日历页跳转仅挂标签并聚焦输入框；「存入笔记」固定忽略输入栏当前挂起的模式标签。
+- 关联模块：AI 助手 / `src/shared/ai/quickTaskModes.ts` / `electron/ai/skills/local-recall/SKILL.md` / `electron/ai/skills/skillHintRouter.ts` / `electron/ai/agent/agentLoop.ts` / `electron/ai/agentIpc.ts` / `src/components/AIAssistant/ComposerBar.tsx` / `src/components/AIAssistant/ChatMessageList.tsx` / `src/pages/AIAssistant/*` / `docs/plans/2026-12-21-ai-assistant-quick-task-skill-modes-plan.md`
+
+- 日期：2026-12-21（第七轮）
+- 对话类型：关键偏好（AI 助手回复移除左侧头像）
+- 对话摘要：用户反馈 AI 助手回复左侧不应显示头像。
+- 落地动作与当前权威规范：移除 `ChatMessageList.tsx` 中助手消息的 `.aiwb-avatar--assistant` 与未用 `LeafIcon` 导入，并清理 `src/pages/AIAssistant/index.css` 中的 `.aiwb-avatar--assistant`、`.aiwb-msg--assistant` 多余 `column-gap: 12px` 与 `awb-avatar-breathe` 呼吸动画；AI 助手回复正文直接左对齐阅读列，仅用户消息保留右侧 `.aiwb-avatar--user` 头像。
+- 关联模块：AI 助手 / `src/components/AIAssistant/ChatMessageList.tsx` / `src/pages/AIAssistant/index.css` / `src/components/AIAssistant/ChatMessageList.test.tsx` / `src/styles/aiPaperTokens.test.ts`
+
+- 日期：2026-12-21（第八轮）
+- 对话类型：关键修改 / 误改踩坑回填（记忆与画像弹窗彻底重做为顶部极简标签页 + 编辑风列表）
+- 错误现象：初版只修了 `box-sizing: border-box` 裁边与去框线，但仍沿用「待确认 / 长期画像 / 温和约定 / 记忆库」四板块纵向硬堆骨架、大块底色卡片套叠、每行堆砌多色彩色胶囊标签与常驻大按钮，且空状态出现四条空框 + 冗余计数条，用户反馈仍然很丑。
+- 错误方向：把旧侧栏表单原样搬进宽弹窗做小修小补，没有围绕弹窗阅读场景重做信息架构和视觉降噪。
+- 落地动作与当前权威规范：
+  1. `MemoryCenterModal` 宽度收敛至 `720px`、去掉多余副标题与顶栏关闭钮外框线，并与下方统一顶部标签栏（`.aiwb-mem-bar`：`个人画像` / `记忆库` / `温和约定` + 右侧轻量 `刷新` / `整理沉淀`）无缝衔接。
+  2. 待确认画像更新建议仅在存在待审条目时浮现在 `个人画像` 页签顶部（左侧细强调竖条 + 删除线旧值 → 新值对比），0 条时彻底隐藏不占空框。
+  3. 列表条目放弃大块底色方块与五颜六色标签，改用纯纸面极细分隔线行（`.aiwb-mem-row`）+ 内联点分隔弱化元信息 + 悬停显亮轻量操作；记忆库为空时隐藏搜索栏与筛选条，各页签展示克制的居中留白空状态。
+  4. 容器内所有后代继续强制 `box-sizing: border-box`，防止 body 挂载弹窗内元素右侧溢出裁切。
+- 关联模块：AI 助手 / `src/components/AIAssistant/MemoryCenterModal.tsx` / `src/components/AIAssistant/ProfileAndMemoryPanel.tsx` / `src/pages/AIAssistant/index.css` / `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx` / `src/styles/aiPaperTokens.test.ts`
+
+- 日期：2026-12-21（第九轮 / 第十轮全站统一）
+- 对话类型：关键偏好（全软件侧边栏折叠展开等小按钮以图标中空/实心切态，不再用颜色区分状态）
+- 对话摘要：用户反馈侧边栏折叠展开等小按钮不应该有不同颜色状态，而是通过按钮图标本身样式改变（如中空区域变实）来体现展开/收起，并要求将全软件所有页面的侧边栏按钮统一加上“展开填实 / 收起中空”的变化。
+- 落地动作与当前权威规范：
+  1. `src/assets/figma-icons/iconRegistry.ts` 维护 `sidebar-left-filled`、`sidebar-right-filled`、`memory-stack-filled`、`appstore-filled` 四组同几何实心图标；`src/components/design-system/sidebarToggleIcon.ts` 导出 `getSidebarToggleIconName(expanded, side)` 作为全站侧栏开合图标唯一映射源，`aiWorkbenchIcons.tsx` 的 `PanelLeftIcon` / `PanelRightIcon` / `MemoryStackIcon` / `WorkbenchIcon` 接收 `active` 并在中空与实心之间切换。
+  2. 全应用所有可折叠侧栏开关与展开/折叠图标按钮（主窗口 `App.tsx`、AI 助手、周历与右侧检查器收起钮、笔记文档与大纲收起钮、日记库、健康记录、任务管理左栏与右侧详情收起钮、项目陪跑、专注时钟含照片背景态、数据统计）统一执行“展开填实 `sidebar-left-filled` / 收起中空 `sidebar-left`”及**纯图标无框线**（`border: 0; background: transparent;`，常驻与悬停态均严禁加边框，仅悬停给中性浅灰反馈）；永久移除 `src/styles/paper-prototype-shared.css` 的 `.sidebar-toggle[data-side="left"] .i` 镜像规则、`TaskManagerScene.css` 的 `.task-manager-toolbar__rail-toggle--active` 与边框、`pc-prototype.css` / `focus-prototype.css` 折叠钮边框与实底、`Notes/notes-prototype.css` 的 `.notes-rail-toggle[aria-expanded="true"]` 与悬停边框，以及 AI 助手顶栏与输入区工具按钮的 `[aria-expanded="true"]` 主题色高亮。
+- 关联模块：设计系统 / App Shell / 全站 9 个带侧栏页面 / `src/assets/figma-icons/iconRegistry.ts` / `src/components/design-system/sidebarToggleIcon.ts` / `src/styles/paper-prototype-shared.css` / `docs/plans/2026-12-21-global-sidebar-toggle-icons-plan.md`

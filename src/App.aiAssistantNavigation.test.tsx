@@ -580,7 +580,8 @@ describe('App AI assistant navigation', () => {
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
     expect(screen.getByTestId('ai-entry-input')).toHaveTextContent('daily summary seed');
 
-    fireEvent.click(screen.getByTestId('ai-drawer-settings-button'));
+    expect(screen.queryByTestId('ai-drawer-settings-button')).toBeNull();
+    fireEvent.click(await findPageAction('Open AI Settings'));
 
     expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
     await waitFor(() => {

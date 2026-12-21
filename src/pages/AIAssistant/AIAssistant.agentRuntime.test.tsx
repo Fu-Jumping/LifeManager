@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
@@ -504,27 +504,36 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).not.toContain('Markdown');
     expect(await screen.findByText('已为你准备好笔记保存草稿。')).toBeInTheDocument();
 
-    // 打开记忆中心，审批待审画像提案
+    // 打开独立「记忆与画像」弹窗审批待审画像提案，再关闭弹窗继续测试输入框
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-topbar-memory-btn'));
     });
-    expect(await screen.findByText('上午 9:00-11:00 高效学习')).toBeInTheDocument();
+    const memoryModal = await screen.findByTestId('ai-memory-center-modal');
+    expect(await within(memoryModal).findByText('上午 9:00-11:00 高效学习')).toBeInTheDocument();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /^采纳$/ }));
+      fireEvent.click(within(memoryModal).getByRole('button', { name: /^采纳$/ }));
     });
     await waitFor(() => {
       expect(aiProfileResolveProposalMock).toHaveBeenCalledWith(
         expect.objectContaining({ proposalId: 'prop-1', decision: 'accepted' }),
       );
     });
+    await act(async () => {
+      fireEvent.click(within(memoryModal).getByRole('button', { name: '关闭弹窗' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-memory-center-modal')).toBeNull();
+    });
 
     // 开启无痕模式，发送消息必带 incognito: true 且历史清空
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const incognitoToggle = screen.getByTestId('ai-composer-incognito-toggle');
     expect(incognitoToggle).toHaveAttribute('aria-pressed', 'false');
     await act(async () => {
       fireEvent.click(incognitoToggle);
     });
     expect(incognitoToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ai-composer-flag-incognito')).toBeInTheDocument();
 
     const liveTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
@@ -1070,14 +1079,25 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
 
     renderAgentPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: '发起本周复盘' }));
-    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
+    fireEvent.click(await screen.findByRole('button', { name: '本周复盘' }));
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
 
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => {
-      expect(runReflectionMock).toHaveBeenCalledTimes(1);
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
     });
+    expect(runReflectionMock).not.toHaveBeenCalled();
     expect(parseInputMock).not.toHaveBeenCalled();
+    expect(aiAgentRunMock.mock.calls[0]?.[0]).toMatchObject({
+      explicitSkill: 'periodic-reflection',
+      explicitSkillMeta: {
+        modeId: 'weekly-reflection',
+        modeLabel: '本周复盘',
+        hasUserSupplement: false,
+      },
+    });
+    expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
 
     // 在同一个会话内发送普通消息也应继续走新版智能体，不应回退旧版 parseInput
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -1088,10 +1108,10 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
     await waitFor(() => {
-      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
     });
 
-    // 点「+ 新对话」后发普通消息仍走新版智能体；且新会话再点「本周复盘」应重新弹确认框
+    // 点「+ 新对话」后发普通消息仍走新版智能体；且新会话再点「本周复盘」仍挂模式标签且无弹窗
     fireEvent.click(screen.getByTestId('ai-chat-sidebar-new'));
     const nextTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
@@ -1101,12 +1121,14 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
     await waitFor(() => {
-      expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(3);
     });
     expect(parseInputMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
-    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
   });
 
   it('restores the last active workbench session across entry scopes after restart without affecting drawers (ISS-047)', async () => {
@@ -1248,8 +1270,14 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
 
     expect(await screen.findByText('我是关闭前最后聊过的新工作台会话')).toBeInTheDocument();
     expect(screen.queryByText('我是较早的每日总结旧会话内容')).toBeNull();
-    expect(screen.getByTestId('ai-chat-reply-length-trigger')).toHaveTextContent('简洁');
-    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ai-composer-flag-web-search')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+    const conciseOption = screen
+      .getAllByTestId('ai-chat-reply-length-option')
+      .find((el) => el.getAttribute('data-reply-length') === 'concise');
+    expect(conciseOption).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'true');
 
     workbenchRender.unmount();
 

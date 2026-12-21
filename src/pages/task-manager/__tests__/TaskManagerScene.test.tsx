@@ -781,6 +781,8 @@ describe('TaskManagerScene paper workbench contract', () => {
 
     const toggleBtn = screen.getByTestId('task-manager-rail-toggle');
     expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(toggleBtn).not.toHaveClass('task-manager-toolbar__rail-toggle--active');
+    expect(toggleBtn.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
     fireEvent.click(toggleBtn);
     expect(viewState.toggleLeftRail).toHaveBeenCalledTimes(1);
   });
@@ -799,7 +801,9 @@ describe('TaskManagerScene paper workbench contract', () => {
     );
 
     expect(screen.getByTestId('task-manager-left-rail')).toHaveAttribute('hidden');
-    expect(screen.getByTestId('task-manager-rail-toggle')).toHaveAttribute('aria-expanded', 'false');
+    const collapsedToggle = screen.getByTestId('task-manager-rail-toggle');
+    expect(collapsedToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(collapsedToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
 
     const scopeBar = screen.getByTestId('task-manager-scope-bar');
     expect(scopeBar).toHaveTextContent('明天 · 学业/课程');

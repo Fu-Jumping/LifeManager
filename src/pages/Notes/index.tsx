@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import { App, Dropdown, Form, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
-import { DSButton, DSInput, FigmaIcon } from '../../components/design-system';
+import { DSButton, DSInput, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
@@ -1832,7 +1832,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     title="展开或收起文档目录"
                     onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
                   >
-                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                    <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
                   <button
                     type="button"
@@ -2013,7 +2013,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     title="展开或收起文档目录"
                     onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
                   >
-                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                    <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
                   <button
                     type="button"

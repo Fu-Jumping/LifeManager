@@ -286,4 +286,29 @@ describe('CandidateCards P2-3: weekly review week target', () => {
     expect(screen.getByText('周回顾草稿（追加到上周）')).toBeInTheDocument();
     expect(screen.getByText('那周其实挺充实的')).toBeInTheDocument();
   });
+
+  it('normalizes non-standard quadrant enum strings like important_not_urgent into Chinese labels', () => {
+    const base = createResult();
+    render(
+      <CandidateCards
+        result={{
+          ...base,
+          parsed: {
+            ...base.parsed,
+            dailySummaryDraft: null,
+            tasks: [
+              {
+                title: '整理高数错题',
+                isDailyPlan: false,
+                quadrant: 'important_not_urgent' as unknown as 'q2',
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText('重要不紧急')).toBeInTheDocument();
+    expect(screen.queryByText('important_not_urgent')).toBeNull();
+  });
 });

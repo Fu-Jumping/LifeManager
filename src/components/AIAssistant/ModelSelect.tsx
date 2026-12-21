@@ -1,13 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { AIModelReasoningEffort, AIReplyLength } from '../../types/ai';
+import { FigmaIcon } from '../design-system';
 import {
   CheckIcon,
   ChevronDownIcon,
   RefreshIcon,
   SearchIcon,
-  SparkleIcon,
 } from './aiWorkbenchIcons';
 import { filterAIModelOptions, type ResolvedAIModelOption } from './modelSelectUtils';
+import { REASONING_EFFORT_OPTIONS } from './reasoningEffortOptions';
+import { REPLY_LENGTH_OPTIONS } from './replyLengthOptions';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 export interface ModelSelectProps {
@@ -17,6 +20,13 @@ export interface ModelSelectProps {
   error: string | null;
   notConfigured: boolean;
   providerLabel?: string;
+  reasoningEffort?: AIModelReasoningEffort;
+  onReasoningEffortChange?: (effort: AIModelReasoningEffort) => void;
+  replyLength?: AIReplyLength;
+  onReplyLengthChange?: (length: AIReplyLength) => void;
+  onOpenChange?: (open: boolean) => void;
+  closeSignal?: number;
+  onOpenSettings?: () => void;
   onChange: (model: string) => void;
   onRefresh: () => void;
 }
@@ -32,19 +42,61 @@ export const ModelSelect = ({
   error,
   notConfigured,
   providerLabel,
+  reasoningEffort,
+  onReasoningEffortChange,
+  replyLength,
+  onReplyLengthChange,
+  onOpenChange,
+  closeSignal,
+  onOpenSettings,
   onChange,
   onRefresh,
 }: ModelSelectProps) => {
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [highlightIndex, setHighlightIndex] = useState(0);
-  const [alignEnd, setAlignEnd] = useState(false);
+  const [menuShiftX, setMenuShiftX] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
+  const onOpenChangeRef = useRef(onOpenChange);
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  useEffect(() => {
+    onOpenChangeRef.current?.(open);
+  }, [open]);
+
+  useEffect(() => {
+    if (!closeSignal) {
+      return;
+    }
+    setOpen(false);
+  }, [closeSignal]);
+
+  const activeEffortOption = REASONING_EFFORT_OPTIONS.find(
+    (option) => option.value === reasoningEffort,
+  );
+  const showEffortSuffix = Boolean(
+    onReasoningEffortChange && activeEffortOption && activeEffortOption.value !== 'default',
+  );
+  const hasInlineTuning = Boolean(onReasoningEffortChange || onReplyLengthChange);
+  const activeEffortIndex = Math.max(
+    0,
+    REASONING_EFFORT_OPTIONS.findIndex((option) => option.value === (reasoningEffort ?? 'default')),
+  );
+  const effortCount = REASONING_EFFORT_OPTIONS.length;
+  const effortProgress = effortCount > 1 ? activeEffortIndex / (effortCount - 1) : 0;
+  const currentEffortOption = REASONING_EFFORT_OPTIONS[activeEffortIndex] ?? REASONING_EFFORT_OPTIONS[0];
+  const activeReplyLengthIndex = Math.max(
+    0,
+    REPLY_LENGTH_OPTIONS.findIndex((option) => option.value === (replyLength ?? 'detailed')),
+  );
 
   const filteredOptions = useMemo(
     () => (notConfigured ? [] : filterAIModelOptions(options, keyword)),
@@ -86,7 +138,7 @@ export const ModelSelect = ({
         searchRef.current?.focus();
       }
     } else {
-      setAlignEnd(false);
+      setMenuShiftX(0);
     }
   }, [open, notConfigured]);
 
@@ -95,12 +147,18 @@ export const ModelSelect = ({
       return;
     }
     const menuRect = menuRef.current.getBoundingClientRect();
+    if (menuRect.width <= 0) {
+      return;
+    }
     const boundaryEl = rootRef.current?.closest('.aiwb-workspace__main') as HTMLElement | null;
-    const rightLimit = boundaryEl
-      ? boundaryEl.getBoundingClientRect().right - 8
-      : window.innerWidth - 8;
-    if (menuRect.right > rightLimit && menuRect.width > 0) {
-      setAlignEnd(true);
+    const leftLimit = boundaryEl ? boundaryEl.getBoundingClientRect().left + 8 : 8;
+    const rightLimit = boundaryEl ? boundaryEl.getBoundingClientRect().right - 8 : window.innerWidth - 8;
+    if (menuRect.left < leftLimit) {
+      const neededShift = Math.ceil(leftLimit - menuRect.left);
+      const maxShift = Math.max(0, Math.floor(rightLimit - menuRect.right));
+      setMenuShiftX(Math.min(neededShift, maxShift));
+    } else if (menuRect.right > rightLimit) {
+      setMenuShiftX(-Math.ceil(menuRect.right - rightLimit));
     }
   }, [open]);
 
@@ -161,6 +219,10 @@ export const ModelSelect = ({
       closeMenu();
       return;
     }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('.aiwb-model-menu__tuning, .aiwb-model-menu__meta')) {
+      return;
+    }
     const isFromSearch = event.target === searchRef.current;
     if (filteredOptions.length === 0) {
       return;
@@ -200,8 +262,9 @@ export const ModelSelect = ({
         onClick={() => (open ? closeMenu() : setOpen(true))}
         onKeyDown={handleTriggerKeyDown}
       >
-        <SparkleIcon size={12} strokeWidth={2.2} />
-        <span className="aiwb-chip-model__label">{model}</span>
+        <span className="aiwb-chip-model__label">
+          {showEffortSuffix ? `${model} · ${activeEffortOption?.label}` : model}
+        </span>
         <ChevronDownIcon size={12} strokeWidth={2.4} />
       </button>
       {open && (
@@ -210,7 +273,11 @@ export const ModelSelect = ({
           tabIndex={-1}
           className="aiwb-model-menu"
           data-testid="ai-chat-model-menu"
-          data-align={alignEnd ? 'end' : undefined}
+          style={
+            menuShiftX !== 0
+              ? ({ '--aiwb-model-menu-shift-x': `${menuShiftX}px` } as CSSProperties)
+              : undefined
+          }
           role="dialog"
           aria-label="选择模型"
           onKeyDown={handleMenuKeyDown}
@@ -267,9 +334,112 @@ export const ModelSelect = ({
               </>
             )}
           </div>
-          {!notConfigured && (
+          {hasInlineTuning ? (
+            <div className="aiwb-model-menu__tuning">
+              {onReasoningEffortChange ? (
+                <div className="aiwb-model-menu__tuning-group">
+                  <div className="aiwb-model-menu__tuning-head">
+                    <span className="aiwb-model-menu__section-label">思考深度</span>
+                    <span
+                      className="aiwb-model-menu__section-value"
+                      data-testid="ai-chat-effort-value"
+                    >
+                      {currentEffortOption.label}
+                    </span>
+                  </div>
+                  <div
+                    className="aiwb-effort-slider"
+                    style={{ '--effort-progress': String(effortProgress) } as CSSProperties}
+                  >
+                    <div className="aiwb-effort-slider__control">
+                      <input
+                        type="range"
+                        className="aiwb-effort-slider__input"
+                        data-testid="ai-chat-effort-slider"
+                        aria-label="思考深度"
+                        aria-valuetext={currentEffortOption.label}
+                        min={0}
+                        max={effortCount - 1}
+                        step={1}
+                        value={activeEffortIndex}
+                        onChange={(event) => {
+                          const next = REASONING_EFFORT_OPTIONS[Number(event.target.value)];
+                          if (next) {
+                            onReasoningEffortChange(next.value);
+                          }
+                        }}
+                      />
+                      <div className="aiwb-effort-slider__rail" aria-hidden="true">
+                        <span className="aiwb-effort-slider__fill" />
+                        {REASONING_EFFORT_OPTIONS.map((option, idx) => (
+                          <span
+                            key={option.value}
+                            className="aiwb-effort-slider__dot"
+                            data-passed={idx <= activeEffortIndex || undefined}
+                            data-active={idx === activeEffortIndex || undefined}
+                            style={{ left: `${effortCount > 1 ? (idx / (effortCount - 1)) * 100 : 0}%` }}
+                          />
+                        ))}
+                      </div>
+                      <span className="aiwb-effort-slider__thumb" aria-hidden="true" />
+                    </div>
+                    <div className="aiwb-effort-slider__ticks" role="group" aria-label="思考深度档位">
+                      {REASONING_EFFORT_OPTIONS.map((option, idx) => {
+                        const active = idx === activeEffortIndex;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            className="aiwb-effort-slider__tick"
+                            data-testid="ai-chat-effort-option"
+                            data-effort={option.value}
+                            aria-pressed={active}
+                            onClick={() => onReasoningEffortChange(option.value)}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              {onReplyLengthChange ? (
+                <div className="aiwb-model-menu__tuning-group">
+                  <span className="aiwb-model-menu__section-label">回复篇幅</span>
+                  <div className="aiwb-seg-group aiwb-seg-group--3" role="group" aria-label="回复篇幅">
+                    <span
+                      className="aiwb-seg-indicator"
+                      aria-hidden="true"
+                      data-testid="ai-chat-reply-length-indicator"
+                      style={{ '--seg-index': String(activeReplyLengthIndex) } as CSSProperties}
+                    />
+                    {REPLY_LENGTH_OPTIONS.map((option) => {
+                      const active = (replyLength ?? 'detailed') === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className="aiwb-seg-btn"
+                          data-testid="ai-chat-reply-length-option"
+                          data-reply-length={option.value}
+                          aria-pressed={active}
+                          onClick={() => onReplyLengthChange(option.value)}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {(!notConfigured || onOpenSettings) && (
             <div className="aiwb-model-menu__meta">
-              {error ? (
+              {notConfigured ? (
+                <span>未配置服务商</span>
+              ) : error ? (
                 <span className="aiwb-model-menu__error" data-testid="ai-chat-model-error">
                   {error}
                   <button
@@ -290,18 +460,35 @@ export const ModelSelect = ({
                   {providerLabel && !loading ? ` · ${providerLabel}` : ''}
                 </span>
               )}
-              {!notConfigured && (
-                <button
-                  type="button"
-                  className="aiwb-model-menu__refresh"
-                  data-testid="ai-chat-model-refresh"
-                  aria-label="刷新模型列表"
-                  disabled={loading}
-                  onClick={() => onRefresh()}
-                >
-                  <RefreshIcon size={13} strokeWidth={2.1} />
-                </button>
-              )}
+              <div className="aiwb-model-menu__meta-actions">
+                {onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="aiwb-model-menu__settings"
+                    data-testid="ai-chat-model-settings"
+                    aria-label="配置接口"
+                    onClick={() => {
+                      closeMenu();
+                      onOpenSettings();
+                    }}
+                  >
+                    <FigmaIcon name="settings" size={12} />
+                    <span>配置接口</span>
+                  </button>
+                ) : null}
+                {!notConfigured && (
+                  <button
+                    type="button"
+                    className="aiwb-model-menu__refresh"
+                    data-testid="ai-chat-model-refresh"
+                    aria-label="刷新模型列表"
+                    disabled={loading}
+                    onClick={() => onRefresh()}
+                  >
+                    <RefreshIcon size={13} strokeWidth={2.1} />
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

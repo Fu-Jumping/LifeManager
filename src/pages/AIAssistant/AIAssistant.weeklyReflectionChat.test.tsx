@@ -370,24 +370,30 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     }));
   });
 
-  it('opens the one-time consent modal from the quick phrase and sends after confirmation', async () => {
+  it('attaches weekly-reflection mode chip without modal or auto-send, sends directly on blank or supplemented submit, and clears chip after send', async () => {
     const { container } = renderPage();
 
-    const quickButton = await screen.findByRole('button', { name: '本周复盘' });
+    fireEvent.click(await screen.findByTestId('ai-composer-tools-trigger'));
+    const quickButton = await screen.findByRole('menuitem', { name: '本周复盘' });
     fireEvent.click(quickButton);
 
-    const modal = await screen.findByTestId('reflection-consent-modal');
-    expect(modal).toBeInTheDocument();
-    expect(screen.getByTestId('reflection-consent-coverage')).toBeInTheDocument();
+    // 统一走新模式标签：不弹隐私确认窗，不自动发送。
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
+    expect(runReflectionMock).not.toHaveBeenCalled();
 
-    const journalToggle = screen.getByTestId('reflection-consent-journal-toggle') as HTMLInputElement;
-    expect(journalToggle.checked).toBe(false);
-
-    fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
+    // 空输入直接发送：采用默认提示文案并在已发消息上保留轻巧模式标记，输入框标签自动卸下。
+    const sendBtn = screen.getByRole('button', { name: '发送' });
+    expect(sendBtn).not.toHaveAttribute('data-empty');
+    fireEvent.click(sendBtn);
 
     await waitFor(() => {
       expect(runReflectionMock).toHaveBeenCalledTimes(1);
     });
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-msg-mode-badge')).toHaveTextContent('本周复盘');
+    });
+    expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
     expect(saveReflectionLetterMock).toHaveBeenCalledTimes(1);
     const saveInput = saveReflectionLetterMock.mock.calls[0][0];
     expect(saveInput.weekStart).toBeDefined();
@@ -398,23 +404,26 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('[data-testid^="ai-chat-reflection-letter-"]').length).toBe(1);
     });
-    // 正式版信息架构：对话流内是轻摘要卡，信全文在右侧详情栏查看。
     await fireEvent.click(screen.getByRole('button', { name: '在详情栏查看全文' }));
     expect(await screen.findByText('本周任务推进整体稳定。')).toBeInTheDocument();
     expect(container.textContent).toContain('确认后才会写入任务');
 
-    // 同会话二次触发：不再弹确认，直接发送。
-    fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
+    // 二次触发并补充要求：依然不弹隐私确认窗，原样发送补充文字（旧版非 Agent 回退对无「复盘」字样的自由补充走 parseInput，因此显式加上「复盘」以验证同一周复盘回退路径）。
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+    fireEvent.change(textbox, { target: { value: '本周复盘重点看睡眠，别提饮食' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => {
       expect(runReflectionMock).toHaveBeenCalledTimes(2);
     });
-    // 弹层退场动画期间 DOM 仍在，负向断言必须等它真正卸载（否则并发跑时出现时序假失败）。
-    await waitFor(() => {
-      expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
-    });
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
+    expect(screen.getByText('本周复盘重点看睡眠，别提饮食')).toBeInTheDocument();
   });
 
-  it('opens the consent modal even when AI is not ready and surfaces the real error after confirm', async () => {
+  it('surfaces real error directly when AI is not ready without opening consent modal', async () => {
     readStatusMock.mockResolvedValue({ hasKey: false, storageMode: 'safe-storage', canPersist: false, secretVersion: 0 });
     runReflectionMock.mockImplementation(async () => ({
       ...createReflectionSuccess('letter-x'),
@@ -430,11 +439,13 @@ describe('AIAssistantPage weekly reflection conversation', () => {
 
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周复盘' }));
+    fireEvent.click(await screen.findByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '本周复盘' }));
 
-    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
+    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
 
-    fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     await waitFor(() => {
       expect(runReflectionMock).toHaveBeenCalledTimes(1);
@@ -445,8 +456,9 @@ describe('AIAssistantPage weekly reflection conversation', () => {
   it('writes the confirmed action proposal back to the reflection letter', async () => {
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周复盘' }));
-    fireEvent.click(await screen.findByTestId('reflection-consent-confirm'));
+    fireEvent.click(await screen.findByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '本周复盘' }));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
 
     const confirmButton = await waitFor(() => {
       const button = screen.getByRole('button', { name: '确认行动' });

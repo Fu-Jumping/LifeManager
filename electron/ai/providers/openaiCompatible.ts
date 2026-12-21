@@ -34,6 +34,7 @@ import {
 } from '../toolSchemaFreeze';
 import {
   buildXmlReactToolInstructions,
+  containsInternalToolOrThinkingMarkup,
   createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
@@ -1221,7 +1222,7 @@ export const finalizeAgentStepResult = (
   let toolCalls = normalizeDecodedToolCalls(parsed.toolCalls);
   let finishReason = parsed.finishReason;
 
-  if (/(?:<tool_call|<[｜|]DSML[｜|]|<[｜|]tool_calls?_section_begin[｜|]>|<[｜|]tool_call_begin[｜|]>|<\/?think\b)/i.test(parsed.text)) {
+  if (containsInternalToolOrThinkingMarkup(parsed.text)) {
     const salvaged = parseXmlToolCalls(parsed.text);
     visibleText = salvaged.visibleText;
     const decodedSalvagedCalls = normalizeDecodedToolCalls(salvaged.toolCalls);

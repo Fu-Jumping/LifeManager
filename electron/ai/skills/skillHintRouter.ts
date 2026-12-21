@@ -99,6 +99,12 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
     matches: (text) =>
       /(?:个人画像|画像字段|长期记忆|目标起床时间画像|记住了.*哪些.*画像|可见的个人画像)/u.test(text),
   },
+  {
+    name: 'local-recall',
+    matches: (text) =>
+      /(?:本地回看|回看.*记录|仅基于本机|只看本地|上周.*完成.*怎么样|最近.*记录.*怎么样)/u.test(text)
+      && !/(?:新建|创建|修改|改期|顺延|删除|删掉|记一下|记一笔|补充进|写进|打卡|存入笔记|联网|实时|最新新闻)/u.test(text),
+  },
 ];
 
 const EXPLICIT_CAPTURE_ACTION_PATTERN =
@@ -205,4 +211,66 @@ export const formatSkillRoutingTailHint = (skillNames: readonly string[]): strin
     '[技能路由提示]',
     `本轮需求匹配内置技能 ${quoted}。请在调用其他业务工具或输出正文之前，第一步先调用 ${calls} 读取完整执行规程并严格遵守其中的工具白名单与安全要求，严禁跳过。`,
   ].join('\n');
+};
+
+export interface FormatExplicitSkillTailContextParams {
+  skillName: string;
+  skillTitle: string;
+  modeLabel?: string;
+  body: string;
+  references: readonly string[];
+  hasUserSupplement: boolean;
+  readOnlyMode: boolean;
+}
+
+/**
+ * 格式化用户显式选中快捷模式时的用户轮次尾部块（严禁修改静态 systemPrompt）。
+ * 显式预加载并激活技能正文，明确用户补充内容优先级与只读模式边界。
+ */
+export const formatExplicitSkillTailContext = ({
+  skillName,
+  skillTitle,
+  modeLabel,
+  body,
+  references,
+  hasUserSupplement,
+  readOnlyMode,
+}: FormatExplicitSkillTailContextParams): string => {
+  const displayMode = modeLabel?.trim() || skillTitle;
+  const refHint = references.length > 0
+    ? `如需读取该模式配套参考模板，可调用 \`skills.read_reference({ skillName: "${skillName}", fileName })\`（可用：${references.join(', ')}）。`
+    : '本模式无额外参考模板。';
+  const lines = [
+    '[用户显式选择的快捷模式]',
+    `- 模式名称：${displayMode}（对应已预激活技能 \`${skillName}\`，标题：${skillTitle}）`,
+    `- 预激活状态：该技能规程与权限边界已在当前回合正式生效，本轮无需再重复调用 \`skills.load({ name: "${skillName}" })\`。${refHint}`,
+  ];
+
+  if (hasUserSupplement) {
+    lines.push(
+      '- 【补充内容优先原则】：用户在当前模式中补充了具体要求。用户补充的时间区间、关注主题、排除维度、目标对象或约束条件优先于技能默认范围与默认维度；严禁机械套用默认模板或硬提用户要求排除的内容。',
+    );
+    if (readOnlyMode) {
+      lines.push(
+        '- 【只读边界提示】：若用户补充内容顺带要求创建、修改或删除记录，请先高质量完成相关本地记录的只读回看与梳理，并在回复末尾用一句自然中文温和提示：当前处于只读的本地回看模式，没有改动你的记录，下一句直接说明即可执行。',
+      );
+    }
+  } else {
+    lines.push(
+      '- 【默认启动说明】：用户未额外补充条件，直接按该模式默认方式启动；请严格按照下方规程的标准流程与默认时间范围完成处理。',
+    );
+  }
+
+  if (readOnlyMode) {
+    lines.push(
+      '- 【权限约束】：当前模式严格只读且不联网，所有写入类与联网类工具已在运行期被拦截；严禁声称已修改数据或已联网查询。',
+    );
+  }
+
+  const trimmedBody = body.trim();
+  if (trimmedBody) {
+    lines.push('', `[已加载技能规程：${skillName}]`, trimmedBody);
+  }
+
+  return lines.join('\n');
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../../components/design-system';
 import type { ProjectCompanionSectionKey } from './ProjectCompanionSections';
 import { PROJECT_COMPANION_SECTIONS } from './ProjectCompanionSections';
 
@@ -105,7 +105,7 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
         <DSGhostButton
           size="md"
           iconOnly
-          icon="sidebar-left"
+          icon={getSidebarToggleIconName(leftOpen)}
           className="pc-topbar__toggle sidebar-toggle"
           id="pc-toggle-left-btn"
           data-side="left"

@@ -1965,6 +1965,11 @@ export const runAgentLoop = async (
     hasHistory: historyMessages.length > 0,
     replyLength: input.replyLength,
   });
+  const hasExplicitSkill = normalizeOptionalString(input.explicitSkill).length > 0;
+  const effectiveRoute: AgentRouteDecision =
+    hasExplicitSkill && perception.emotionLevel !== 'crisis' && perception.route === 'fast_path'
+      ? 'agent_loop'
+      : perception.route;
 
   const preflight = validateProviderPreflight(input, deps.apiKey);
   if (!preflight.ok) {
@@ -1972,7 +1977,7 @@ export const runAgentLoop = async (
       runId,
       sessionId,
       assistantMessageId,
-      route: perception.route,
+      route: effectiveRoute,
       emotionLevel: perception.emotionLevel,
       circadianWindow: perception.circadianWindow,
       error: preflight.error,
@@ -1984,7 +1989,7 @@ export const runAgentLoop = async (
       runId,
       sessionId,
       assistantMessageId,
-      route: perception.route,
+      route: effectiveRoute,
       emotionLevel: perception.emotionLevel,
       circadianWindow: perception.circadianWindow,
       error: {
@@ -1995,7 +2000,7 @@ export const runAgentLoop = async (
     });
   }
 
-  if (perception.route === 'clarify_first') {
+  if (effectiveRoute === 'clarify_first') {
     const question = perception.clarificationPrompt?.question
       ?? '请补充你要操作的具体目标名称：';
     return {
@@ -2024,7 +2029,7 @@ export const runAgentLoop = async (
       runId,
       sessionId,
       assistantMessageId,
-      route: perception.route,
+      route: effectiveRoute,
       emotionLevel: perception.emotionLevel,
       circadianWindow: perception.circadianWindow,
       error: {
@@ -2049,7 +2054,7 @@ export const runAgentLoop = async (
           runId,
           sessionId,
           assistantMessageId,
-          route: perception.route,
+          route: effectiveRoute,
           emotionLevel: perception.emotionLevel,
           circadianWindow: perception.circadianWindow,
           status: 'cancelled',
@@ -2067,7 +2072,7 @@ export const runAgentLoop = async (
           : '';
 
       let fastPathFallbackUsage: AgentUsageSummary | null = null;
-      if (perception.route === 'fast_path') {
+      if (effectiveRoute === 'fast_path') {
         const tailBlocks = [perception.dynamicTailContext];
         if (normalizedMemoryTail) {
           tailBlocks.push(normalizedMemoryTail);
@@ -2267,7 +2272,7 @@ export const runAgentLoop = async (
           incognito: input.incognito === true,
           ...(input.webSearchEnabled !== undefined ? { webSearchEnabled: input.webSearchEnabled } : {}),
           hasPriorHistory: historyMessages.length > 0,
-          route: fastPathFallbackUsage ? 'agent_loop' : perception.route,
+          route: fastPathFallbackUsage ? 'agent_loop' : effectiveRoute,
           emotionLevel: perception.emotionLevel,
           circadianWindow: perception.circadianWindow,
           nowIso,

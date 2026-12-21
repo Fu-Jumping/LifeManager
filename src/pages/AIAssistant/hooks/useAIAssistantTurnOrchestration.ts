@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   useAIChatController,
+  type AIChatSendMessageOptions,
   type AIChatTurnStreamHandle,
   type AIInspectorSelection,
 } from '../../../components/AIAssistant/useAIChatController';
@@ -46,9 +47,13 @@ import {
   isWeeklyReflectionRequest,
   runAIChatTurn,
   WEB_SEARCH_CONSENT_CLARIFICATION_ID,
-  WEEKLY_REFLECTION_COMMAND_TEXT,
 } from '../../../services/aiChatOrchestrator';
 import { getDB } from '../../../services/db';
+import {
+  getQuickTaskModeById,
+  toChatMessageQuickMode,
+  type AIQuickTaskModeDefinition,
+} from '../../../shared/ai/quickTaskModes';
 import {
   applyReflectionProposalConfirmed,
   applyReflectionProposalRejected,
@@ -56,8 +61,6 @@ import {
   isReflectionProposalId,
   parseReflectionLetterId,
 } from '../../../services/reflectionActionBridge';
-import { resolveReflectionWindow } from '../../../services/reflectionWindow';
-import { buildWeeklyReflectionPack } from '../../../services/weeklyReflectionPack';
 import type {
   AIConnectionValidationResult,
   AIProviderPreset,
@@ -78,11 +81,11 @@ import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatMessageQuickMode,
   AIChatPendingCandidateRef,
   AIChatSession,
   AIClarificationState,
   AIModelRuntimeSettings,
-  WeeklyReflectionPack,
 } from '../../../types/ai';
 import {
   buildChatClarificationStatusByQuestionId,
@@ -208,6 +211,8 @@ export interface UseAIAssistantTurnOrchestrationOptions {
   setCandidateUiMeta: Dispatch<SetStateAction<CandidateUiMeta>>;
   createCandidateUiMeta: (payload: AIAssistantParsePayload) => CandidateUiMeta;
   setWriteFeedback: Dispatch<SetStateAction<{ type: 'success' | 'error'; text: string } | null>>;
+  activeQuickMode?: AIQuickTaskModeDefinition | null;
+  setActiveQuickMode?: Dispatch<SetStateAction<AIQuickTaskModeDefinition | null>>;
   incognito?: boolean;
   defaultInspectorOpen?: boolean;
   surfaceMode?: 'workbench' | 'drawer';
@@ -237,6 +242,8 @@ export function useAIAssistantTurnOrchestration({
   setCandidateUiMeta,
   createCandidateUiMeta,
   setWriteFeedback,
+  activeQuickMode = null,
+  setActiveQuickMode,
   incognito = false,
   defaultInspectorOpen,
   surfaceMode = 'workbench',
@@ -246,15 +253,15 @@ export function useAIAssistantTurnOrchestration({
   const [agentConflictByRunId, setAgentConflictByRunId] = useState<Record<string, string>>({});
   const [workbenchState, setWorkbenchState] = useState<AgentWorkbenchStateSnapshot | null>(null);
   const pendingWorkbenchDeltaSummaryRef = useRef<string | null>(null);
-  const pendingWeeklyReflectionTextRef = useRef<string | null>(null);
-  const reflectionStartingRef = useRef(false);
   const clarificationSubmittingRef = useRef(false);
   const chatBusyRef = useRef(false);
+  const activeQuickModeRef = useRef<AIQuickTaskModeDefinition | null>(activeQuickMode);
   const incognitoRef = useRef(incognito);
   const incognitoAssistantMessageIdsRef = useRef<Set<string>>(new Set());
   const incognitoPendingRunIdsRef = useRef<Set<string>>(new Set());
   const onMemoryChangedRef = useRef(onMemoryChanged);
   useEffect(() => {
+    activeQuickModeRef.current = activeQuickMode;
     incognitoRef.current = incognito;
     onMemoryChangedRef.current = onMemoryChanged;
   });
@@ -264,16 +271,8 @@ export function useAIAssistantTurnOrchestration({
   // 侧边栏#3：持久化执行记录（aiActionExecutions 集合），刷新后历史页签仍有数据。
   const [persistedChatExecutions, setPersistedChatExecutions] = useState<AIActionExecution[]>([]);
   const [latestUndoableAction, setLatestUndoableAction] = useState<AIAssistantUndoableAutoAction | null>(null);
-  // 周复盘对话化：信件数据源（消息块渲染 + 确认链路回写后刷新）与一次性外发确认状态。
+  // 周复盘对话化：保留历史回顾信数据源（供既有信件卡片与日历回链查看）。
   const [reflectionLetters, setReflectionLetters] = useState<ReflectionLetter[]>([]);
-  const [reflectionConsent, setReflectionConsent] = useState<{
-    sessionId: string;
-    confirmed: boolean;
-    includeJournalExcerpts: boolean;
-  } | null>(null);
-  const [reflectionConsentOpen, setReflectionConsentOpen] = useState(false);
-  const [reflectionConsentPack, setReflectionConsentPack] = useState<WeeklyReflectionPack | null>(null);
-  const [reflectionBusy, setReflectionBusy] = useState(false);
   // 澄清状态的同步镜像：回答点击与回合落库在同一条异步链上分两次保存会话，
   // 闭包里的 useState 值会滞后；ref 保证 merge 恒读到最新集合。
   const chatClarificationsRef = useRef<AIClarificationState[]>([]);
@@ -614,11 +613,16 @@ export function useAIAssistantTurnOrchestration({
     return matched;
   };
 
-  // 回合发送入口（第 4 批已接通 turnContext / lastRouteId 多轮意图上下文）。
-  const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
+  // 回合发送入口（第 4 批已接通 turnContext / lastRouteId 多轮意图上下文；Round 6 统一本周复盘至 Agent 运行时）。
+  const handleSendChatMessage = async (
+    text: string,
+    stream?: AIChatTurnStreamHandle,
+    sendOptions?: AIChatSendMessageOptions,
+  ) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     const isIncognitoTurn = incognitoRef.current;
+    const quickModeSnapshot = sendOptions?.quickMode ?? undefined;
     if (isIncognitoTurn && stream?.assistantMessageId) {
       incognitoAssistantMessageIdsRef.current.add(stream.assistantMessageId);
     }
@@ -629,23 +633,21 @@ export function useAIAssistantTurnOrchestration({
         'AI 助手配置尚未加载完成，请稍候重试。',
         stream?.assistantMessageId,
       );
+      const taggedFailedTurn = quickModeSnapshot
+        ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
+        : failedTurn;
       if (isIncognitoTurn) {
-        return failedTurn;
+        return taggedFailedTurn;
       }
       // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
       // 非流式轮次 stream 为空，行为与现状一致。
-      return persistChatTurnResult(failedTurn);
+      return persistChatTurnResult(taggedFailedTurn);
     }
 
-    // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
-    const isWeeklyReflectionTurn = isWeeklyReflectionRequest(text);
-    const activeReflectionConsent =
-      reflectionConsent && reflectionConsent.sessionId === activeChatId
-        ? reflectionConsent
-        : null;
-    const useAgentRuntime =
-      isAgentRuntimeAvailable()
-      && !isWeeklyReflectionTurn;
+    const isWeeklyReflectionTurn =
+      quickModeSnapshot?.id === 'weekly-reflection'
+      || isWeeklyReflectionRequest(text);
+    const useAgentRuntime = isAgentRuntimeAvailable();
 
     if (useAgentRuntime) {
       const chatHistory = isIncognitoTurn ? [] : buildChatHistoryEntries(chatController.messages);
@@ -655,6 +657,17 @@ export function useAIAssistantTurnOrchestration({
         ? `${text}\n\n[右侧工作台最近手动调整]\n${pendingDeltaNote}`
         : text;
       const activePage = activeEntryContext?.currentPage ?? 'ai-assistant';
+      const resolvedExplicitSkill =
+        quickModeSnapshot?.skillName
+        ?? (isWeeklyReflectionTurn ? 'periodic-reflection' : undefined);
+      const resolvedExplicitSkillMeta = resolvedExplicitSkill
+        ? {
+            ...(quickModeSnapshot ? { modeId: quickModeSnapshot.id, modeLabel: quickModeSnapshot.label } : {}),
+            hasUserSupplement: quickModeSnapshot
+              ? sendOptions?.hasUserSupplement !== false
+              : true,
+          }
+        : undefined;
 
       let bridgeOut: Awaited<ReturnType<typeof runAgentTurnThroughBridge>>;
       try {
@@ -677,10 +690,13 @@ export function useAIAssistantTurnOrchestration({
               ...(activeEntryContext?.activeDate ? { selectedDate: effectiveActiveDate } : {}),
             },
             ...(isIncognitoTurn ? { incognito: true } : {}),
+            ...(resolvedExplicitSkill ? { explicitSkill: resolvedExplicitSkill } : {}),
+            ...(resolvedExplicitSkillMeta ? { explicitSkillMeta: resolvedExplicitSkillMeta } : {}),
             nowIso: new Date().toISOString(),
           },
           streamHandle: stream,
           userText: text,
+          ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
           onWorkbenchSnapshot: (nextSnapshot) => {
             setWorkbenchState(nextSnapshot);
           },
@@ -704,7 +720,10 @@ export function useAIAssistantTurnOrchestration({
           toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
           stream?.assistantMessageId,
         );
-        return isIncognitoTurn ? failedTurn : persistChatTurnResult(failedTurn);
+        const taggedFailedTurn = quickModeSnapshot
+          ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
+          : failedTurn;
+        return isIncognitoTurn ? taggedFailedTurn : persistChatTurnResult(taggedFailedTurn);
       }
 
       if (stream?.isCancelled?.()) {
@@ -872,10 +891,10 @@ export function useAIAssistantTurnOrchestration({
           : {}),
         ...(webSearchConsent ? { webSearchConsent } : {}),
         turnContext,
-        ...(isWeeklyReflectionTurn && activeReflectionConsent
+        ...(isWeeklyReflectionTurn
           ? {
             reflectionOptions: {
-              includeJournalExcerpts: activeReflectionConsent.includeJournalExcerpts,
+              includeJournalExcerpts: false,
             },
           }
           : {}),
@@ -890,7 +909,10 @@ export function useAIAssistantTurnOrchestration({
         toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
         stream?.assistantMessageId,
       );
-      return isIncognitoTurn ? failedTurn : persistChatTurnResult(failedTurn);
+      const taggedFailedTurn = quickModeSnapshot
+        ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
+        : failedTurn;
+      return isIncognitoTurn ? taggedFailedTurn : persistChatTurnResult(taggedFailedTurn);
     }
 
     // 若本回合已在停止操作后晚到返回，彻底忽略后续写信、提案与入库动作；
@@ -898,9 +920,12 @@ export function useAIAssistantTurnOrchestration({
     if (stream?.isCancelled?.()) {
       return;
     }
+    const resolvedUserMessage = quickModeSnapshot
+      ? { ...result.userMessage, quickMode: quickModeSnapshot }
+      : result.userMessage;
     if (result.cancelled) {
       const cancelledTurn = buildBackendCancelledTurn(
-        result.userMessage,
+        resolvedUserMessage,
         result.assistantMessage,
         activeChatId,
       );
@@ -1011,7 +1036,7 @@ export function useAIAssistantTurnOrchestration({
       };
       return {
         userMessage: {
-          ...result.userMessage,
+          ...resolvedUserMessage,
           sessionId: activeChatId,
         },
         assistantMessage,
@@ -1029,6 +1054,7 @@ export function useAIAssistantTurnOrchestration({
 
     return persistChatTurnResult({
       ...result,
+      userMessage: resolvedUserMessage,
       ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
     });
   };
@@ -1393,121 +1419,76 @@ export function useAIAssistantTurnOrchestration({
     });
   }, [chatController.removePendingCandidates]);
 
-  const sendChatMessageSafely = useCallback(async (text: string) => {
-    try {
-      await chatController.sendMessage(text);
-    } catch (error) {
-      setWriteFeedback({
-        type: 'error',
-        text: toUserFriendlyErrorMessage(error, '消息发送失败，请重试'),
-      });
-    }
-  }, [chatController.sendMessage, setWriteFeedback]);
+    const sendChatMessageSafely = useCallback(async (
+      text: string,
+      sendOptions?: AIChatSendMessageOptions,
+    ) => {
+      try {
+        await chatController.sendMessage(text, sendOptions);
+      } catch (error) {
+        setWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(error, '消息发送失败，请重试'),
+        });
+      }
+    }, [chatController.sendMessage, setWriteFeedback]);
 
-  // 发起一次复盘对话：同会话内已确认过外发范围则直接发送，否则打开一次性确认弹层。
-  const startWeeklyReflectionConversation = useCallback(async (requestedText?: string) => {
-    if (reflectionStartingRef.current || reflectionBusy || chatBusyRef.current) {
-      return;
-    }
+    const dispatchUserChatMessage = useCallback((
+      text: string,
+      sendOptions?: AIChatSendMessageOptions,
+    ) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return;
+      }
+      void sendChatMessageSafely(text, sendOptions);
+    }, [sendChatMessageSafely]);
 
-    const targetText = requestedText?.trim() || WEEKLY_REFLECTION_COMMAND_TEXT;
-    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
-    if (reflectionConsent?.confirmed && reflectionConsent.sessionId === activeChatId) {
-      pendingWeeklyReflectionTextRef.current = null;
-      void sendChatMessageSafely(targetText);
-      return;
-    }
+    /** 失败重试：把上一条用户消息及对应快捷模式原样重发（流式#1 回调稳定化）。 */
+    const handleRetryChatMessage = useCallback((
+      text: string,
+      quickMode?: AIChatMessageQuickMode,
+    ) => {
+      const modeDef = quickMode ? getQuickTaskModeById(quickMode.id) : null;
+      const hasUserSupplement = modeDef ? text.trim() !== modeDef.defaultPrompt : true;
+      dispatchUserChatMessage(
+        text,
+        quickMode ? { quickMode, hasUserSupplement } : undefined,
+      );
+    }, [dispatchUserChatMessage]);
 
-    reflectionStartingRef.current = true;
-    pendingWeeklyReflectionTextRef.current = targetText;
-    setReflectionBusy(true);
-    try {
-      const snapshot = await getDB();
-      const window = resolveReflectionWindow(effectiveActiveDate);
-      const pack = buildWeeklyReflectionPack(snapshot, {
-        weekStart: window.weekStart,
-        weekEnd: window.weekEnd,
-      });
-      setReflectionConsentPack(pack);
-      setReflectionConsentOpen(true);
-    } catch (error) {
-      pendingWeeklyReflectionTextRef.current = null;
-      setWriteFeedback({
-        type: 'error',
-        text: toUserFriendlyErrorMessage(error, '无法准备本周复盘数据，请稍后重试'),
-      });
-    } finally {
-      reflectionStartingRef.current = false;
-      setReflectionBusy(false);
-    }
-  }, [
-    chatController.activeSession?.id,
-    chatSession.id,
-    effectiveActiveDate,
-    reflectionBusy,
-    reflectionConsent?.confirmed,
-    reflectionConsent?.sessionId,
-    sendChatMessageSafely,
-    setWriteFeedback,
-  ]);
-
-  const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
-    if (reflectionStartingRef.current || chatBusyRef.current) {
-      return;
-    }
-    reflectionStartingRef.current = true;
-    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
-    const targetText = pendingWeeklyReflectionTextRef.current?.trim() || WEEKLY_REFLECTION_COMMAND_TEXT;
-    pendingWeeklyReflectionTextRef.current = null;
-    setReflectionConsent({
-      sessionId: activeChatId,
-      confirmed: true,
-      includeJournalExcerpts,
-    });
-    setReflectionConsentOpen(false);
-    void sendChatMessageSafely(targetText).finally(() => {
-      reflectionStartingRef.current = false;
-    });
-  };
-
-  const handleReflectionConsentCancel = useCallback(() => {
-    pendingWeeklyReflectionTextRef.current = null;
-    setReflectionConsentOpen(false);
-  }, []);
-
-  const dispatchUserChatMessage = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return;
-    }
-    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
-    if (
-      isWeeklyReflectionRequest(trimmed)
-      && !(reflectionConsent?.confirmed && reflectionConsent.sessionId === activeChatId)
-    ) {
-      void startWeeklyReflectionConversation(trimmed);
-      return;
-    }
-    void sendChatMessageSafely(text);
-  }, [
-    chatController.activeSession?.id,
-    chatSession.id,
-    reflectionConsent?.confirmed,
-    reflectionConsent?.sessionId,
-    sendChatMessageSafely,
-    startWeeklyReflectionConversation,
-  ]);
-
-  /** 失败重试：把上一条用户消息原样重发（流式#1 回调稳定化）。 */
-  const handleRetryChatMessage = useCallback((text: string) => {
-    dispatchUserChatMessage(text);
-  }, [dispatchUserChatMessage]);
-
-  /** 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。 */
-  const handleSendComposerMessage = useCallback((text: string) => {
-    setInput('');
-    dispatchUserChatMessage(text);
-  }, [dispatchUserChatMessage, setInput]);
+    /** 发送即清空旧解析输入镜像与当前单轮模式标签，与 composer 乐观清空保持一致。 */
+    const handleSendComposerMessage = useCallback((
+      rawText: string,
+      options?: { ignoreActiveQuickMode?: boolean },
+    ) => {
+      const ignoreMode = options?.ignoreActiveQuickMode === true;
+      const currentMode = ignoreMode ? null : activeQuickModeRef.current;
+      const trimmed = rawText.trim();
+      const hasUserSupplement = trimmed.length > 0;
+      if (!hasUserSupplement && !currentMode?.allowEmptySend) {
+        return;
+      }
+      const effectiveText = hasUserSupplement
+        ? trimmed
+        : (currentMode?.defaultPrompt ?? '');
+      if (!effectiveText) {
+        return;
+      }
+      setInput('');
+      if (!ignoreMode) {
+        setActiveQuickMode?.(null);
+      }
+      dispatchUserChatMessage(
+        effectiveText,
+        currentMode
+          ? {
+              quickMode: toChatMessageQuickMode(currentMode),
+              hasUserSupplement,
+            }
+          : undefined,
+      );
+    }, [dispatchUserChatMessage, setActiveQuickMode, setInput]);
 
   /** 右栏页签切换：清空旧定位字段，避免残留上一轮提案 / 依据 / 候选快照。 */
   const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
@@ -1719,14 +1700,11 @@ export function useAIAssistantTurnOrchestration({
     setChatClarifications([]);
     setWorkbenchState(null);
     pendingWorkbenchDeltaSummaryRef.current = null;
-    setReflectionConsent(null);
-    setReflectionConsentOpen(false);
-    setReflectionConsentPack(null);
-    pendingWeeklyReflectionTextRef.current = null;
+    setActiveQuickMode?.(null);
     setLatestUndoableAction(null);
     setAgentConflictByRunId({});
     setPendingAgentRuns([]);
-  }, []);
+  }, [setActiveQuickMode]);
 
   const handleWorkbenchEdit = useCallback(
     (delta: AgentWorkbenchStateDelta, nextState: AgentWorkbenchStateSnapshot) => {
@@ -1761,13 +1739,6 @@ export function useAIAssistantTurnOrchestration({
     removePoolCandidatesByEntity,
     reflectionLetters,
     refreshReflectionLetters,
-    reflectionConsentOpen,
-    setReflectionConsentOpen,
-    reflectionConsentPack,
-    reflectionBusy,
-    startWeeklyReflectionConversation,
-    handleReflectionConsentConfirm,
-    handleReflectionConsentCancel,
     handleRetryChatMessage,
     handleSendComposerMessage,
     handleInspectorTabSelect,

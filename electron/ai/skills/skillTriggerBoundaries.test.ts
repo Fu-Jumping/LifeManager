@@ -16,7 +16,7 @@ interface SkillTriggerBoundarySpec {
   }[];
 }
 
-const ALL_14_BOUNDARY_SPECS: readonly SkillTriggerBoundarySpec[] = [
+const ALL_15_BOUNDARY_SPECS: readonly SkillTriggerBoundarySpec[] = [
   {
     skillName: 'brain-dump-triage',
     positivePrompts: [
@@ -255,6 +255,23 @@ const ALL_14_BOUNDARY_SPECS: readonly SkillTriggerBoundarySpec[] = [
       { prompt: '帮我把《学习方法笔记》重命名或追加一段总结', expectedAlternative: 'notes-knowledge-curator' },
     ],
   },
+  {
+    skillName: 'local-recall',
+    positivePrompts: [
+      '开启本地回看，帮我查一下最近 7 天任务完成得怎么样',
+      '只看本地记录，回顾我上周的任务与专注情况',
+      '仅基于本机数据回答我最近记录怎么样',
+      '帮我回看上个月的习惯和睡眠记录',
+      '用本地回看帮我翻一下最近有哪些未完成任务',
+    ],
+    nearMissNegativePrompts: [
+      { prompt: '帮我新建一个明天交实验报告的待办', expectedAlternative: 'direct-single-tool' },
+      { prompt: '帮我把这周的周复盘回顾信写出来', expectedAlternative: 'periodic-reflection' },
+      { prompt: '帮我翻翻11月的历史日记看看当时写了什么原话', expectedAlternative: 'diary-deep-analysis' },
+      { prompt: '分析我睡眠时长和饮水达标率的相关性', expectedAlternative: 'health-and-rhythm-detective' },
+      { prompt: '上网搜索一下今天的最新新闻', expectedAlternative: 'web-search' },
+    ],
+  },
 ];
 
 const THIRD_PERSON_DISALLOWED_PATTERNS: readonly RegExp[] = [
@@ -346,6 +363,12 @@ const SKILL_ROUTE_MATCHERS: readonly DeterministicRuleMatcher[] = [
     matches: (p) =>
       /(?:任务排期|避开.*满课|过期积压|改期减负|安排太满|精力预算.*调期|重新排个时间表)/.test(p),
   },
+  {
+    skillName: 'local-recall',
+    matches: (p) =>
+      /(?:本地回看|回看.*记录|仅基于本机|只看本地|上周.*完成.*怎么样|最近.*记录.*怎么样)/.test(p)
+      && !/(?:新建|创建|修改|改期|顺延|删除|删掉|记一下|记一笔|补充进|写进|打卡|存入笔记|联网|实时|最新新闻)/.test(p),
+  },
 ];
 
 const classifyPrompt = (prompt: string): string | null => {
@@ -357,11 +380,11 @@ const classifyPrompt = (prompt: string): string | null => {
   return null;
 };
 
-describe('14-skill trigger boundaries and guardrails', () => {
+describe('15-skill trigger boundaries and guardrails', () => {
   const catalog = loadSkillCatalog();
 
-  it('enforces third-person descriptions with explicit [不触发] negative constraints across all 14 skills', () => {
-    expect(catalog.skills).toHaveLength(14);
+  it('enforces third-person descriptions with explicit [不触发] negative constraints across all 15 skills', () => {
+    expect(catalog.skills).toHaveLength(15);
 
     for (const skill of catalog.skills) {
       const desc = skill.summary.description;
@@ -409,12 +432,18 @@ describe('14-skill trigger boundaries and guardrails', () => {
     const notesCurator = catalog.byName.get('notes-knowledge-curator')!.body;
     expect(notesCurator).toContain('Tier B');
     expect(notesCurator).toContain('notes.read');
+
+    const localRecall = catalog.byName.get('local-recall')!;
+    expect(localRecall.body).toContain('严格只读');
+    expect(localRecall.summary.allowedTools).not.toContain('web.search');
+    expect(localRecall.summary.allowedTools).not.toContain('task.create');
+    expect(localRecall.summary.allowedTools).not.toContain('notes.create_note');
   });
 
-  it('achieves 100% precision and recall across >=5 positives and >=5 near-miss negatives for all 14 skills', () => {
-    expect(ALL_14_BOUNDARY_SPECS).toHaveLength(14);
+  it('achieves 100% precision and recall across >=5 positives and >=5 near-miss negatives for all 15 skills', () => {
+    expect(ALL_15_BOUNDARY_SPECS).toHaveLength(15);
 
-    for (const spec of ALL_14_BOUNDARY_SPECS) {
+    for (const spec of ALL_15_BOUNDARY_SPECS) {
       expect(catalog.byName.has(spec.skillName)).toBe(true);
       expect(spec.positivePrompts.length).toBeGreaterThanOrEqual(5);
       expect(spec.nearMissNegativePrompts.length).toBeGreaterThanOrEqual(5);

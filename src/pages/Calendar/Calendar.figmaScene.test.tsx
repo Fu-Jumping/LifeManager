@@ -84,7 +84,15 @@ describe('CalendarPage prototype workbench', () => {
     expect(leftRail).not.toBeNull();
     expect(leftRail).not.toHaveAttribute('hidden');
     expect(screen.getByTestId('calendar-mini-calendar')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '切换侧边日期与待排栏' })).toHaveAttribute('aria-expanded', 'true');
+    const leftToggle = screen.getByRole('button', { name: '切换侧边日期与待排栏' });
+    expect(leftToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(leftToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+    fireEvent.click(leftToggle);
+    expect(leftToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(leftToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
+    fireEvent.click(leftToggle);
+    expect(leftToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(leftToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
 
     const inspector = document.querySelector('#cal-inspector');
     expect(inspector).not.toBeNull();

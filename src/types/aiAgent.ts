@@ -88,6 +88,12 @@ export type AgentRunStatus =
   | 'cancelled'
   | 'error';
 
+export interface AgentExplicitSkillMeta {
+  modeId?: string;
+  modeLabel?: string;
+  hasUserSupplement?: boolean;
+}
+
 export interface AgentRunInput {
   runId?: string;
   sessionId: string;
@@ -108,6 +114,10 @@ export interface AgentRunInput {
   complexMode?: boolean;
   isProactiveSuggestion?: boolean;
   incognito?: boolean;
+  /** 用户通过输入框模式标签或快捷入口显式指定的主技能名称。 */
+  explicitSkill?: string;
+  /** 显式模式补充元信息（用于用户轮次尾部注入补充优先级提示，不改静态 systemPrompt）。 */
+  explicitSkillMeta?: AgentExplicitSkillMeta;
   nowIso?: string;
 }
 

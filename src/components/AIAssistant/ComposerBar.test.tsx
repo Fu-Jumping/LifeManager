@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AI_QUICK_TASK_MODES,
+  COMPOSER_TOOLS_QUICK_MODES,
+  getQuickTaskModeById,
+} from '../../shared/ai/quickTaskModes';
 import { ComposerBar } from './ComposerBar';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
@@ -59,48 +64,52 @@ describe('ComposerBar', () => {
       '继续追问，或输入指令（如：把周五的任务移到上午）...',
     );
     expect(screen.getByTestId('ai-chat-model-trigger')).toHaveTextContent('gpt-test');
-    expect(screen.getByTestId('ai-chat-effort-trigger')).toHaveTextContent('思考 · 默认');
+    expect(screen.getByTestId('ai-composer-tools-trigger')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-composer-slash-trigger')).toBeInTheDocument();
   });
 
-  it('routes reasoning effort changes from the effort selector', () => {
+  it('routes reasoning effort changes from the merged model popover', () => {
     const handlers = renderComposer({ reasoningEffort: 'high' });
 
-    expect(screen.getByTestId('ai-chat-effort-trigger')).toHaveTextContent('思考 · 高');
+    expect(screen.getByTestId('ai-chat-model-trigger')).toHaveTextContent('gpt-test · 高');
 
-    fireEvent.click(screen.getByTestId('ai-chat-effort-trigger'));
+    fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+    const slider = screen.getByTestId('ai-chat-effort-slider') as HTMLInputElement;
+    expect(slider.value).toBe('3');
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(handlers.onReasoningEffortChange).toHaveBeenCalledWith('medium');
+
     const options = screen.getAllByTestId('ai-chat-effort-option');
     fireEvent.click(options[1]);
 
     expect(handlers.onReasoningEffortChange).toHaveBeenCalledWith('low');
   });
 
-  it('exposes exactly the six capability pills and no legacy entries', () => {
+  it('exposes capabilities inside the + tools menu and no legacy entries', () => {
     renderComposer();
 
-    expect(screen.getByRole('button', { name: '联网增强' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '本地知识库与日志' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '本周复盘' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '学业陪跑' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '清空上下文' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '本地记录' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '翻译' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemcheckbox', { name: '本地知识库与日志' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '本周复盘' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '学业陪跑' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'MCP' })).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
     expect(screen.queryByTestId('ai-composer-incognito-toggle')).not.toBeInTheDocument();
   });
 
-  it('renders incognito toggle only when onToggleIncognito is provided and reflects aria-pressed', () => {
+  it('renders incognito toggle inside tools menu only when onToggleIncognito is provided', () => {
     const onToggleIncognito = vi.fn();
     renderComposer({ incognito: false, onToggleIncognito });
 
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const toggleBtn = screen.getByTestId('ai-composer-incognito-toggle');
     expect(toggleBtn).toBeInTheDocument();
     expect(toggleBtn).toHaveTextContent('无痕模式');
     expect(toggleBtn).toHaveAttribute('aria-label', '无痕模式');
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
     expect(toggleBtn).not.toHaveAttribute('data-on');
-    expect(toggleBtn.closest('.aiwb-composer__pills-left')).not.toBeNull();
 
     fireEvent.click(toggleBtn);
     expect(onToggleIncognito).toHaveBeenCalledTimes(1);
@@ -122,10 +131,12 @@ describe('ComposerBar', () => {
     expect(textbox).toHaveValue('');
   });
 
-  it('marks incognito toggle pressed and active when incognito is true', () => {
+  it('marks incognito toggle pressed and renders dismissible flag chip when incognito is true', () => {
     const onToggleIncognito = vi.fn();
     renderComposer({ incognito: true, onToggleIncognito });
 
+    expect(screen.getByTestId('ai-composer-flag-incognito')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     const toggleBtn = screen.getByTestId('ai-composer-incognito-toggle');
     expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
     expect(toggleBtn).toHaveAttribute('data-on', 'true');
@@ -136,11 +147,14 @@ describe('ComposerBar', () => {
 
     fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
     fireEvent.click(screen.getAllByTestId('ai-chat-model-option')[1]);
-    fireEvent.click(screen.getByRole('button', { name: '联网增强' }));
-    fireEvent.click(screen.getByRole('button', { name: '本地知识库与日志' }));
-    fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
-    fireEvent.click(screen.getByRole('button', { name: '学业陪跑' }));
-    fireEvent.click(screen.getByRole('button', { name: '清空上下文' }));
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '本地知识库与日志' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '学业陪跑' }));
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '清空上下文' }));
 
     expect(handlers.onModelChange).toHaveBeenCalledWith('qwen-test');
     expect(handlers.onToolStateChange).toHaveBeenCalledWith({
@@ -163,7 +177,8 @@ describe('ComposerBar', () => {
   it('marks enabled tool pills and sends the message', () => {
     const handlers = renderComposer();
 
-    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute(
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toHaveAttribute(
       'aria-pressed',
       'false',
     );
@@ -346,24 +361,24 @@ describe('ComposerBar', () => {
 
       rerender(<ComposerBar {...props} incognito={true} />);
       expect(aiAssistantRenderCounters.composerBar).toBe(1);
+      expect(screen.getByTestId('ai-composer-flag-incognito')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
       expect(screen.getByTestId('ai-composer-incognito-toggle')).toHaveAttribute(
         'aria-pressed',
         'true',
       );
     });
 
-    it('renders ReplyLengthSelect when onReplyLengthChange is provided and emits new length', () => {
+    it('renders reply length segmented controls inside the model popover when onReplyLengthChange is provided', () => {
       const onReplyLengthChange = vi.fn();
       renderComposer({
         replyLength: 'detailed',
         onReplyLengthChange,
       });
 
-      const trigger = screen.getByTestId('ai-chat-reply-length-trigger');
-      expect(trigger).toHaveTextContent('篇幅 · 详尽');
-
-      fireEvent.click(trigger);
+      fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
       const options = screen.getAllByTestId('ai-chat-reply-length-option');
+      expect(options[0]).toHaveAttribute('aria-pressed', 'true');
       fireEvent.click(options[2]);
 
       expect(onReplyLengthChange).toHaveBeenCalledWith('concise');
@@ -372,9 +387,128 @@ describe('ComposerBar', () => {
 
   it('disables clear context button when busy is true (AI-09)', () => {
     const handlers = renderComposer({ busy: true });
-    const clearButton = screen.getByRole('button', { name: '清空上下文' });
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    const clearButton = screen.getByRole('menuitem', { name: '清空上下文' });
     expect(clearButton).toBeDisabled();
     fireEvent.click(clearButton);
     expect(handlers.onClearContext).not.toHaveBeenCalled();
+  });
+
+  describe('quick mode chips & slash filtering (Round 6)', () => {
+    it('renders active mode chip, switches placeholder, allows blank send only for allowEmptySend modes, and dismisses cleanly', () => {
+      const weekly = getQuickTaskModeById('weekly-reflection')!;
+      const academic = getQuickTaskModeById('academic-coaching')!;
+      const onClearQuickMode = vi.fn();
+      const handlers = renderComposer({
+        value: '',
+        activeQuickMode: weekly,
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode,
+      });
+
+      expect(screen.getByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
+      const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+      expect(textbox).toHaveAttribute('placeholder', weekly.placeholder);
+
+      const sendBtn = screen.getByRole('button', { name: '发送' });
+      expect(sendBtn).not.toHaveAttribute('data-empty');
+      expect(sendBtn).not.toHaveAttribute('disabled');
+
+      fireEvent.click(sendBtn);
+      expect(handlers.onSend).toHaveBeenCalledWith('');
+
+      fireEvent.keyDown(textbox, { key: 'Backspace' });
+      expect(onClearQuickMode).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId('ai-composer-active-mode'));
+      expect(onClearQuickMode).toHaveBeenCalledTimes(2);
+
+      // 需补充内容的模式在空输入时仍标记 data-empty 且不可提交空白。
+      const second = renderComposer({
+        value: '',
+        activeQuickMode: academic,
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode,
+      });
+      const secondSendButtons = screen.getAllByRole('button', { name: '发送' });
+      const academicSendBtn = secondSendButtons[secondSendButtons.length - 1];
+      expect(academicSendBtn).toHaveAttribute('data-empty', 'true');
+      fireEvent.click(academicSendBtn);
+      expect(second.onSend).not.toHaveBeenCalled();
+    });
+
+    it('exposes all 8 modes in slash menu, filters live on /query, selects via Enter, and preserves existing draft text', () => {
+      const onSelectQuickMode = vi.fn();
+      const handlers = renderComposer({
+        value: '',
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode,
+        onClearQuickMode: vi.fn(),
+      });
+      const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+
+      fireEvent.change(textbox, { target: { value: '/' } });
+      const slashMenu = screen.getByTestId('ai-composer-slash-menu');
+      expect(slashMenu.querySelectorAll('[data-mode-id]').length).toBe(8);
+
+      fireEvent.change(textbox, { target: { value: '/排期' } });
+      expect(slashMenu.querySelectorAll('[data-mode-id]').length).toBe(1);
+      fireEvent.keyDown(textbox, { key: 'Enter' });
+      expect(onSelectQuickMode).toHaveBeenCalledWith(getQuickTaskModeById('energy-planning'));
+      expect(handlers.onSend).not.toHaveBeenCalled();
+      expect(textbox).toHaveValue('');
+
+      // 已有普通文字时点击 `/` 菜单项，保留原有草稿。
+      fireEvent.change(textbox, { target: { value: '明天记得复习线代' } });
+      fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
+      fireEvent.click(screen.getByRole('menuitem', { name: '学业陪跑' }));
+      expect(onSelectQuickMode).toHaveBeenCalledWith(getQuickTaskModeById('academic-coaching'));
+      expect(textbox).toHaveValue('明天记得复习线代');
+    });
+
+    it('keeps memo skip-render when quick mode props are reference-stable', () => {
+      const props = {
+        value: '',
+        model: 'gpt-test',
+        modelOptions,
+        modelOptionsLoading: false,
+        modelOptionsError: null,
+        modelOptionsNotConfigured: false,
+        reasoningEffort: 'default' as const,
+        toolState: {
+          localRecords: true,
+          webSearch: false,
+          knowledgeBase: false,
+          mcp: false,
+        },
+        quickPhrases: ['本周复盘', '学业陪跑'],
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        activeQuickMode: null,
+        busy: false,
+        placeholder: '继续追问，或输入指令（如：把周五的任务移到上午）...',
+        onChange: vi.fn(),
+        onSend: vi.fn(),
+        onModelChange: vi.fn(),
+        onModelOptionsRefresh: vi.fn(),
+        onReasoningEffortChange: vi.fn(),
+        onToolStateChange: vi.fn(),
+        onQuickPhrase: vi.fn(),
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode: vi.fn(),
+        onClearContext: vi.fn(),
+      };
+      const { rerender } = render(<ComposerBar {...props} />);
+      aiAssistantRenderCounters.composerBar = 0;
+
+      rerender(<ComposerBar {...props} />);
+      rerender(<ComposerBar {...props} />);
+      expect(aiAssistantRenderCounters.composerBar).toBe(0);
+    });
   });
 });

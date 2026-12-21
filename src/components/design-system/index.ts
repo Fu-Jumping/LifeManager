@@ -1,4 +1,5 @@
 export { FigmaIcon, type FigmaIconProps, type FigmaIconName } from './FigmaIcon';
+export { getSidebarToggleIconName, type SidebarToggleSide } from './sidebarToggleIcon';
 export {
   DSButton,
   type DSButtonProps,

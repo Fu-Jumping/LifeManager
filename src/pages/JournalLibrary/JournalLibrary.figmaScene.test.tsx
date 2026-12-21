@@ -184,9 +184,13 @@ describe('JournalLibrary prototype workbench scene', () => {
     expect(within(outline).getByText('2026-05-10')).toBeInTheDocument();
     expect(within(outline).getByTestId('notes-outline-link')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '展开或收起文档目录' }));
+    const sidebarToggle = screen.getByRole('button', { name: '展开或收起文档目录' });
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left-filled');
+    fireEvent.click(sidebarToggle);
     expect(container.querySelector('#notes-left-rail')).toHaveAttribute('hidden');
-    expect(screen.getByRole('button', { name: '展开或收起文档目录' })).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebarToggle.querySelector('svg')).toHaveAttribute('data-figma-icon', 'sidebar-left');
   });
 
   it('renders mood dot with real color in tree, allows 1-char search, shows mood placeholder & filter empty recovery, local time and full more menu', async () => {

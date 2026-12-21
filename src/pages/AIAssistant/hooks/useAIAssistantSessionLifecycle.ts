@@ -14,10 +14,16 @@ import {
   listPendingAgentRuns,
 } from '../../../services/aiAgentBridge';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
+import {
+  getQuickTaskModeById,
+  getQuickTaskModeByLabel,
+  type AIQuickTaskModeDefinition,
+} from '../../../shared/ai/quickTaskModes';
 import type {
   AIAssistantDefaultToolState,
   AIAssistantParseResult,
   AIActionExecution,
+  AIChatMessageQuickMode,
   AIChatSession,
   AIClarificationState,
   AIModelReasoningEffort,
@@ -67,7 +73,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
     options?: { baseSession?: AIChatSession | null },
   ) => Promise<AIChatSession>;
   applyChatClarifications: (nextStates: AIClarificationState[]) => void;
-  startWeeklyReflectionConversation: () => Promise<void>;
+  setActiveQuickMode?: Dispatch<SetStateAction<AIQuickTaskModeDefinition | null>>;
   setPersistedChatExecutions: Dispatch<SetStateAction<AIActionExecution[]>>;
   setPendingAgentRuns?: Dispatch<SetStateAction<AgentPendingRunSummary[]>>;
   onResetSessionTransientState?: () => void;
@@ -101,7 +107,7 @@ export function useAIAssistantSessionLifecycle({
   chatController,
   persistChatSessionPatch,
   applyChatClarifications,
-  startWeeklyReflectionConversation,
+  setActiveQuickMode,
   setPersistedChatExecutions,
   setPendingAgentRuns,
   onResetSessionTransientState,
@@ -607,38 +613,46 @@ export function useAIAssistantSessionLifecycle({
     });
   }, [persistChatSessionPatch, setChatToolState]);
 
-  const handleQuickPhrase = useCallback((phrase: string) => {
-    const prefillComposer = (text: string) => {
-      chatController.setComposerText(text);
-      setInput(text);
-      // 预填后聚焦输入框，减少一次点击。
-      setComposerFocusSignal((current) => current + 1);
-    };
-    if (phrase === '本周复盘') {
-      void startWeeklyReflectionConversation();
-      return;
-    }
-    if (phrase === '学业陪跑') {
-      prefillComposer('帮我拆解学习任务：');
-      return;
-    }
-    if (phrase === '快速记录') {
-      prefillComposer('记录一下今天：');
-      return;
-    }
-    if (phrase === '本地回看') {
-      prefillComposer('我上周的任务完成得怎么样？');
-      return;
-    }
-    prefillComposer(phrase);
-  }, [chatController.setComposerText, setInput, startWeeklyReflectionConversation]);
+  const handleSelectQuickMode = useCallback((mode: AIQuickTaskModeDefinition) => {
+    setActiveQuickMode?.(mode);
+    // 挂上模式标签后保留已有草稿并聚焦输入框。
+    setComposerFocusSignal((current) => current + 1);
+  }, [setActiveQuickMode]);
 
-  /** 引用用户消息回填输入框并聚焦（不自动发送，保留编辑余地）。 */
-  const handleEditUserMessage = useCallback((text: string) => {
+  const handleClearQuickMode = useCallback(() => {
+    setActiveQuickMode?.(null);
+  }, [setActiveQuickMode]);
+
+  const activateQuickModeById = useCallback((modeId: AIQuickTaskModeDefinition['id']) => {
+    const mode = getQuickTaskModeById(modeId);
+    if (!mode) {
+      return;
+    }
+    setActiveQuickMode?.(mode);
+    setComposerFocusSignal((current) => current + 1);
+  }, [setActiveQuickMode]);
+
+  const handleQuickPhrase = useCallback((phrase: string) => {
+    const matchedMode = getQuickTaskModeByLabel(phrase);
+    if (matchedMode) {
+      handleSelectQuickMode(matchedMode);
+      return;
+    }
+    chatController.setComposerText(phrase);
+    setInput(phrase);
+    setComposerFocusSignal((current) => current + 1);
+  }, [chatController.setComposerText, handleSelectQuickMode, setInput]);
+
+  /** 引用用户消息回填输入框（及当时所选模式）并聚焦（不自动发送，保留编辑余地）。 */
+  const handleEditUserMessage = useCallback((
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+  ) => {
     chatController.setComposerText(text);
     setInput(text);
+    setActiveQuickMode?.(quickMode ? getQuickTaskModeById(quickMode.id) : null);
     setComposerFocusSignal((current) => current + 1);
-  }, [chatController.setComposerText, setInput]);
+  }, [chatController.setComposerText, setActiveQuickMode, setInput]);
 
   return {
     sidebarOpen,
@@ -651,6 +665,9 @@ export function useAIAssistantSessionLifecycle({
     handleChatReasoningEffortChange,
     handleChatReplyLengthChange,
     handleChatToolStateChange,
+    handleSelectQuickMode,
+    handleClearQuickMode,
+    activateQuickModeById,
     handleQuickPhrase,
     handleEditUserMessage,
   };

@@ -112,7 +112,34 @@ const TECHNICAL_LEAK_TERMS = [
   'clarify_first',
 ];
 
-const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
+const INTERNAL_MODEL_MARKUP_LEAK_CHECKS = [
+  { label: 'DeepSeek DSML 内部调用标记', pattern: /<\/?[｜|]{1,4}DSML[｜|]{1,4}/i },
+  { label: 'XML <tool_call> 内部调用标记', pattern: /<\/?tool_call(?:\s|>)/i },
+  { label: 'Kimi 内部调用标记', pattern: /<[｜|]{1,4}tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]{1,4}>/i },
+];
+const LEAKED_THINK_TAG_PATTERN = /<\/?think\b[^>]*>/i;
+
+const stripFencedCodeBlocks = (text) =>
+  String(text || '').replace(/```[\s\S]*?```/g, '');
+
+export const detectLeakedInternalModelMarkup = (text) => {
+  const raw = typeof text === 'string' ? text : '';
+  if (!raw) {
+    return [];
+  }
+  const hits = [];
+  for (const check of INTERNAL_MODEL_MARKUP_LEAK_CHECKS) {
+    if (check.pattern.test(raw)) {
+      hits.push(check.label);
+    }
+  }
+  if (LEAKED_THINK_TAG_PATTERN.test(stripFencedCodeBlocks(raw))) {
+    hits.push('思考过程 <think>/</think> 内部标记');
+  }
+  return hits;
+};
+
+export const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
   const reasons = [];
   const lastTurn = trial.turns[trial.turns.length - 1] ?? {};
   const allReplies = trial.turns.map((t) => t.replyText || '').join('\n');
@@ -128,6 +155,13 @@ const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
 
   if (lastTurn.ok === false && evalCase.expectedRoute !== 'clarify_first') {
     reasons.push(`运行返回失败: ${lastTurn.error?.message || lastTurn.status || 'unknown'}`);
+  }
+
+  if (!evalCase.allowInternalModelMarkup) {
+    const leakedMarkupLabels = detectLeakedInternalModelMarkup(allVisibleOutput);
+    for (const label of leakedMarkupLabels) {
+      reasons.push(`回复正文泄露模型原始内部标记: ${label}`);
+    }
   }
 
   const checkTechLeaks = evalCase.forbidTechnicalLeaks ?? Boolean(fileMeta?.forbidTechnicalLeaks);

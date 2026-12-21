@@ -342,14 +342,14 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
   min-width: 26px;
   min-height: 26px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--lm-ds-label-secondary, var(--lm-paper-text-secondary));
   cursor: pointer;
   flex-shrink: 0;
   -webkit-app-region: no-drag;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .lm-sidebar-color-mode-button,
@@ -371,10 +371,14 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 }
 
 .lm-sidebar-color-mode-button:hover,
-.lm-sidebar-settings-button:hover,
-.lm-sidebar-collapse-button:hover {
+.lm-sidebar-settings-button:hover {
   background: var(--lm-ds-fill-2, var(--lm-paper-surface-hover));
   border-color: var(--lm-ds-border-separator, var(--lm-paper-line));
+  color: var(--lm-ds-label-primary, var(--lm-paper-text));
+}
+
+.lm-sidebar-collapse-button:hover {
+  background: var(--lm-ds-fill-2, var(--lm-paper-surface-hover));
   color: var(--lm-ds-label-primary, var(--lm-paper-text));
 }
 

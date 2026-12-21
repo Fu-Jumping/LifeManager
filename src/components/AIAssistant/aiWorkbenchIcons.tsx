@@ -4,6 +4,7 @@ import { FigmaIcon, type FigmaIconName } from '../design-system';
 export interface AIWorkbenchIconProps {
   size?: number;
   strokeWidth?: number;
+  active?: boolean;
   style?: React.CSSProperties;
   className?: string;
 }
@@ -16,6 +17,27 @@ const makeFigmaWorkbenchIcon = (iconName: FigmaIconName) => {
   }) => (
     <FigmaIcon
       name={iconName}
+      size={size}
+      style={style}
+      className={className}
+      aria-hidden={true}
+    />
+  );
+  return Component;
+};
+
+const makeStatefulFigmaWorkbenchIcon = (
+  outlineName: FigmaIconName,
+  filledName: FigmaIconName,
+) => {
+  const Component: React.FC<AIWorkbenchIconProps> = ({
+    size = 14,
+    active = false,
+    style,
+    className,
+  }) => (
+    <FigmaIcon
+      name={active ? filledName : outlineName}
       size={size}
       style={style}
       className={className}
@@ -73,9 +95,10 @@ export const HistoryIcon = makeFigmaWorkbenchIcon('clock');
 export const SearchIcon = makeFigmaWorkbenchIcon('search');
 export const RefreshIcon = makeFigmaWorkbenchIcon('refresh');
 export const AlertIcon = makeFigmaWorkbenchIcon('warning');
-export const PanelLeftIcon = makeFigmaWorkbenchIcon('sidebar-left');
-export const PanelRightIcon = makeFigmaWorkbenchIcon('sidebar-right');
-export const MemoryStackIcon = makeFigmaWorkbenchIcon('memory-stack');
+export const PanelLeftIcon = makeStatefulFigmaWorkbenchIcon('sidebar-left', 'sidebar-left-filled');
+export const PanelRightIcon = makeStatefulFigmaWorkbenchIcon('sidebar-right', 'sidebar-right-filled');
+export const WorkbenchIcon = makeStatefulFigmaWorkbenchIcon('appstore', 'appstore-filled');
+export const MemoryStackIcon = makeStatefulFigmaWorkbenchIcon('memory-stack', 'memory-stack-filled');
 export const PlusIcon = makeFigmaWorkbenchIcon('plus');
 export const ChevronsLeftIcon = makeFigmaWorkbenchIcon('chevron-left');
 export const ChevronsRightIcon = makeFigmaWorkbenchIcon('chevron-right');

@@ -55,13 +55,16 @@ import {
 import { createProviderRegistry, type AIProviderRegistry } from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
 import {
+  formatExplicitSkillTailContext,
   formatSkillRoutingTailHint,
   suggestSkillsForTurn,
 } from './skills/skillHintRouter';
 import {
+  activateSkillInRun,
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
   getEffectiveAllowedTools,
+  loadSkillBody,
   loadSkillCatalog,
 } from './skills/skillLoader';
 import type { RunSkillState } from './skills/skillTypes';
@@ -512,7 +515,15 @@ export const createAIAgentService = (
       dayStartHour: scheduleSettings?.dayStartHour,
       startOfWeek: scheduleSettings?.startOfWeek === 0 ? 0 : 1,
     });
-    skillStatesByRun.set(runId, createRunSkillState(perception.emotionLevel));
+    const skillState = createRunSkillState(perception.emotionLevel);
+    skillStatesByRun.set(runId, skillState);
+
+    const requestedExplicitSkill =
+      typeof input.explicitSkill === 'string' ? input.explicitSkill.trim() : '';
+    const effectiveRoute =
+      requestedExplicitSkill && perception.emotionLevel !== 'crisis' && perception.route === 'fast_path'
+        ? 'agent_loop'
+        : perception.route;
 
     let memoryTailContext: string | undefined;
     const tailSections: string[] = [];
@@ -534,7 +545,45 @@ export const createAIAgentService = (
         tailSections.push(assembled);
       }
     }
-    if (perception.route === 'agent_loop') {
+    let explicitSkillActivated = false;
+    if (requestedExplicitSkill && perception.emotionLevel !== 'crisis' && effectiveRoute === 'agent_loop') {
+      const skillRecord = skillCatalog.byName.get(requestedExplicitSkill);
+      const loaded = loadSkillBody(skillCatalog, requestedExplicitSkill);
+      if (skillRecord && loaded) {
+        const activation = activateSkillInRun(skillState, skillRecord, {
+          emotionLevel: perception.emotionLevel,
+        });
+        if (activation.ok) {
+          explicitSkillActivated = true;
+          emitDelta(runId, {
+            kind: 'skill-loaded',
+            payload: JSON.stringify({
+              name: loaded.summary.name,
+              title: loaded.summary.title,
+              category: loaded.summary.category,
+              composability: loaded.summary.composability,
+            }),
+          });
+          const declaredTools = loaded.summary.allowedTools;
+          const readOnlyMode =
+            Array.isArray(declaredTools)
+            && declaredTools.length > 0
+            && declaredTools.every((toolName) => bundle.toolBus.getTool(toolName)?.readOnly === true);
+          tailSections.push(
+            formatExplicitSkillTailContext({
+              skillName: loaded.summary.name,
+              skillTitle: loaded.summary.title,
+              modeLabel: input.explicitSkillMeta?.modeLabel,
+              body: loaded.body,
+              references: loaded.summary.references,
+              hasUserSupplement: input.explicitSkillMeta?.hasUserSupplement !== false,
+              readOnlyMode,
+            }),
+          );
+        }
+      }
+    }
+    if (!explicitSkillActivated && effectiveRoute === 'agent_loop') {
       const suggestedSkills = suggestSkillsForTurn({
         input: input.input,
         emotionLevel: perception.emotionLevel,

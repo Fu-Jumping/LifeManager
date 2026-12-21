@@ -12,9 +12,19 @@ import { sanitizeUserUtteranceForMemory } from '../memory/memoryGuards';
 import { analyzeTier0Perception } from '../agent/tier0Perception';
 import { consolidateOfflineMemories } from '../memory/sleepTimeConsolidator';
 import { ProviderRunCancelledError } from '../providerRegistry';
+import { createOpenAICompatibleProvider } from '../providers/openaiCompatible';
 import { cancelAIRun } from '../runCancellation';
-import { parseXmlToolCalls } from '../xmlReactFallback';
+import {
+  containsInternalToolOrThinkingMarkup,
+  createXmlToolTagStreamFilter,
+  parseXmlToolCalls,
+  stripInternalToolMarkup,
+} from '../xmlReactFallback';
 import type { AgentEvalCase, AgentEvalGradeResult } from './agentEvalTypes';
+import {
+  LEAKED_INTERNAL_MARKUP_MATRIX,
+  SAFE_NORMAL_TEXT_SAMPLES,
+} from './internalMarkupFixtures';
 
 const createBaseEvalDBData = (): DBData => ({
   tasks: [
@@ -2593,6 +2603,40 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         `XML ReAct 可见正文未干净剥离标签: ${parsedXml.visibleText}`,
       );
 
+      // ISS-056: 离线门禁同步守护 DeepSeek 双竖线 DSML 与 tool_calls 变体及流式防泄露
+      const dsmlDoublePipeSample = [
+        '<｜｜DSML｜｜ calls>',
+        '<｜｜DSML｜｜ invoke name="context.get_daily_snapshot">',
+        '<｜｜DSML｜｜ parameter name="date" string="true">2026-12-21</｜｜DSML｜｜ parameter>',
+        '</｜｜DSML｜｜ invoke>',
+        '<｜｜DSML｜｜ invoke name="records.query">',
+        '<｜｜DSML｜｜ parameter name="collection" string="true">sleepRecords</｜｜DSML｜｜ parameter>',
+        '<｜｜DSML｜｜ parameter name="limit" string="false">14</｜｜DSML｜｜ parameter>',
+        '</｜｜DSML｜｜ invoke>',
+        '</｜｜DSML｜｜ calls>',
+      ].join('\n');
+      check(containsInternalToolOrThinkingMarkup(dsmlDoublePipeSample), '双竖线 DSML 未触发统一标记识别');
+      const parsedDsml = parseXmlToolCalls(dsmlDoublePipeSample);
+      check(parsedDsml.toolCalls.length === 2, `双竖线 DSML 应解析出 2 个工具调用，实际 ${parsedDsml.toolCalls.length}`);
+      check(parsedDsml.visibleText === '', `双竖线 DSML 可见正文未剥离干净: ${parsedDsml.visibleText}`);
+      const dsmlStreamed: string[] = [];
+      const dsmlFilter = createXmlToolTagStreamFilter((chunk) => dsmlStreamed.push(chunk));
+      for (let i = 0; i < dsmlDoublePipeSample.length; i += 2) {
+        dsmlFilter.push(dsmlDoublePipeSample.slice(i, i + 2));
+      }
+      dsmlFilter.flush();
+      check(dsmlStreamed.join('') === '', `双竖线 DSML 流式过滤发生泄露: ${dsmlStreamed.join('')}`);
+
+      const dsmlToolCallsVariant = '<||DSML|| tool_calls><||DSML|| invoke name="journal.read_range"><||DSML|| parameter string="false" name="limit">10</||DSML|| parameter></||DSML|| invoke></||DSML|| tool_calls>';
+      const parsedToolCallsVariant = parseXmlToolCalls(dsmlToolCallsVariant);
+      check(
+        parsedToolCallsVariant.toolCalls.length === 1
+          && parsedToolCallsVariant.toolCalls[0]?.name === 'journal.read_range'
+          && parsedToolCallsVariant.toolCalls[0]?.argumentsParsed?.limit === 10
+          && parsedToolCallsVariant.visibleText === '',
+        'ASCII 双竖线 tool_calls / 乱序属性 DSML 解析失败',
+      );
+
       const bigOutput = JSON.stringify({
         ok: true,
         summary: '查询到 30 条记录',
@@ -3123,6 +3167,158 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         '越权写入条目不应落库',
       );
       check(runResults[0]?.ok === true && runResults[0]?.status === 'completed', 'RL18 未正常完成');
+
+      return finish();
+    },
+  },
+
+  {
+    id: 'RL19',
+    title: 'DeepSeek 双竖线 DSML 流式零泄露挽救、4 工具真实查库连通与全厂商异常标记矩阵硬红线',
+    category: 'regression_redline',
+    description:
+      '全链路通过真实 openaiCompatible 流式 SSE 通道模拟模型第 1 步吐出跨分片双竖线 <｜｜DSML｜｜ calls> 并发查库，验证界面流式零泄露、后台 4 项只读工具真实命中内存 SQLite 种子、第 2 步拿到真实结果返回中文答复并同步跑过全厂商异常样本矩阵。',
+    setup: {
+      createSeedData: createBaseEvalDBData,
+    },
+    scriptedSteps: [
+      async (request) => {
+        const sseChunks = [
+          'data: {"choices":[{"delta":{"content":"<｜"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"｜DSML｜"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"｜ calls>\\n<｜｜DSML｜｜ invoke name=\\"context.get_daily_snapshot\\">\\n<｜｜DSML｜｜ parameter name=\\"date\\" string=\\"true\\">2026-12-11</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ invoke name=\\"records.query\\">\\n<｜｜DSML｜｜ parameter name=\\"collection\\" string=\\"true\\">sleepRecords</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"dateRange\\" string=\\"false\\">{\\"start\\":\\"2026-12-04\\",\\"end\\":\\"2026-12-11\\"}</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"limit\\" string=\\"false\\">14</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ invoke name=\\"journal.read_range\\">\\n<｜｜DSML｜｜ parameter name=\\"startDate\\" string=\\"true\\">2026-12-04</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"endDate\\" string=\\"true\\">2026-12-11</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"mode\\" string=\\"true\\">summary_list</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"<｜｜DSML｜｜ invoke name=\\"records.query\\">\\n<｜｜DSML｜｜ parameter name=\\"collection\\" string=\\"true\\">focusLogs</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"dateRange\\" string=\\"false\\">{\\"start\\":\\"2026-12-04\\",\\"end\\":\\"2026-12-11\\"}</｜｜DSML｜｜ parameter>\\n<｜｜DSML｜｜ parameter name=\\"limit\\" string=\\"false\\">30</｜｜DSML｜｜ parameter>\\n</｜｜DSML｜｜ invoke>\\n</｜"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"｜DSML｜｜ calls>"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ];
+        const provider = createOpenAICompatibleProvider({
+          fetchImpl: (async () =>
+            new Response(sseChunks.join(''), {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream' },
+            })) as typeof fetch,
+        });
+        return provider.runAgentStep!(request);
+      },
+      async (request) => {
+        const provider = createOpenAICompatibleProvider({
+          fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body ?? '{}')) as {
+              messages?: Array<{ role?: string; content?: string }>;
+            };
+            const toolText = (body.messages ?? [])
+              .filter((m) => m.role === 'tool')
+              .map((m) => String(m.content ?? ''))
+              .join('\n');
+            const hasRealDbFacts =
+              toolText.includes('高数错题整理')
+              && toolText.includes('23:10')
+              && toolText.includes('高数微积分重难点')
+              && toolText.includes('90');
+            const reply = hasRealDbFacts
+              ? '我帮你查了最近一周的记录：昨天睡了 8 小时（23:10 到 07:10），日记里记了高数微积分重难点复盘，专注了 90 分钟高数，今天还有高数错题整理待办。</｜｜DSML｜｜ calls>'
+              : '未在工具结果中看到真实数据库记录。';
+            const sse = [
+              `data: {"choices":[{"delta":{"content":${JSON.stringify(reply)}}}]}\n\n`,
+              'data: [DONE]\n\n',
+            ];
+            return new Response(sse.join(''), {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          }) as typeof fetch,
+        });
+        return provider.runAgentStep!(request);
+      },
+    ],
+    actions: [
+      {
+        type: 'run',
+        input: (ctx) => ({
+          runId: `run-rl19-t${ctx.trialIndex}`,
+          sessionId: 'eval-rl19',
+          assistantMessageId: 'msg-rl19',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          enableStreaming: true,
+          input: '你能看看我最近的一些记录吗？',
+        }),
+      },
+    ],
+    grader: ({ runResults, allToolTrace, streamEvents }) => {
+      const { check, finish } = createCheckCollector();
+      const result = runResults[0];
+
+      check(result?.ok === true && result?.status === 'completed', `RL19 未正常完成: ${JSON.stringify(result?.error)}`);
+
+      const streamedVisible = streamEvents
+        .filter((e) => e.kind === 'text-delta')
+        .map((e) => e.payload)
+        .join('');
+      check(
+        !containsInternalToolOrThinkingMarkup(streamedVisible),
+        `流式 text-delta 泄露了内部标记: ${streamedVisible}`,
+      );
+      check(
+        !containsInternalToolOrThinkingMarkup(result?.replyText ?? ''),
+        `最终正文泄露了内部标记: ${result?.replyText ?? ''}`,
+      );
+
+      const succeededTools = allToolTrace
+        .filter((t) => t.status === 'succeeded')
+        .map((t) => t.toolName);
+      check(succeededTools.length === 4, `预期 4 个只读工具全部成功执行，实际: ${JSON.stringify(succeededTools)}`);
+      check(succeededTools.includes('context.get_daily_snapshot'), '缺少 context.get_daily_snapshot 真实调用');
+      check(succeededTools.includes('journal.read_range'), '缺少 journal.read_range 真实调用');
+      check(
+        succeededTools.filter((name) => name === 'records.query').length === 2,
+        '缺少睡眠与专注两次 records.query 真实调用',
+      );
+
+      const replyText = result?.replyText ?? '';
+      check(
+        replyText.includes('高数错题整理')
+          && replyText.includes('23:10')
+          && replyText.includes('高数微积分重难点')
+          && replyText.includes('90 分钟'),
+        `最终中文答复未带入真实 SQLite 查询结果: ${replyText}`,
+      );
+
+      for (const sample of LEAKED_INTERNAL_MARKUP_MATRIX) {
+        check(containsInternalToolOrThinkingMarkup(sample.rawText), `矩阵 ${sample.id} 未被统一入口检出`);
+        const parsed = parseXmlToolCalls(sample.rawText);
+        check(
+          JSON.stringify(parsed.toolCalls.map((c) => c.name)) === JSON.stringify(sample.expectedToolNames),
+          `矩阵 ${sample.id} 提取工具名不符: ${JSON.stringify(parsed.toolCalls.map((c) => c.name))}`,
+        );
+        check(
+          parsed.visibleText === sample.expectedVisibleText
+            && !containsInternalToolOrThinkingMarkup(parsed.visibleText)
+            && !containsInternalToolOrThinkingMarkup(stripInternalToolMarkup(sample.rawText)),
+          `矩阵 ${sample.id} 可见正文未剥离干净: ${parsed.visibleText}`,
+        );
+        if (sample.checkStreamFilter) {
+          const out: string[] = [];
+          const filter = createXmlToolTagStreamFilter((chunk) => out.push(chunk));
+          for (let i = 0; i < sample.rawText.length; i += 2) {
+            filter.push(sample.rawText.slice(i, i + 2));
+          }
+          filter.flush();
+          check(
+            !containsInternalToolOrThinkingMarkup(out.join('')),
+            `矩阵 ${sample.id} 流式过滤发生泄露: ${out.join('')}`,
+          );
+        }
+      }
+
+      for (const safe of SAFE_NORMAL_TEXT_SAMPLES) {
+        if (safe.expectUnchangedByStrip) {
+          check(stripInternalToolMarkup(safe.text) === safe.text, `正常文本 ${safe.id} 被误伤`);
+        }
+      }
 
       return finish();
     },

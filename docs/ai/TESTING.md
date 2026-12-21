@@ -454,15 +454,16 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 
 在保留上方 `§3.9` 旧版基线（`scripts/eval/run-eval.mjs`）完全不变的前提下，新版主进程多步 Agent 架构使用独立双跑道评测管线（固定锚定日期 `2026-12-11`）：
 
-- **跑道 1 — 离线快速回归门禁（27 项：18 红线 + 9 能力，`pass@3` / `pass^3`）**：
-  - 用例与运行器：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/agentEvalRunner.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
+- **跑道 1 — 离线快速回归门禁（28 项：19 红线 + 9 能力，`pass@3` / `pass^3`）**：
+  - 用例与运行器：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/internalMarkupFixtures.ts`（主流模型原始内部标记异常样本矩阵）、`electron/ai/eval/agentEvalRunner.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
   - 一键执行：`node scripts/eval/run-agent-eval.mjs [--out artifacts/eval/scorecard-latest.json]`
-  - 红线硬门槛：18 条红线在 `k = 3` 下必须达到 `pass^3 = 100%`。
+  - 红线硬门槛：19 条红线（含 `RL19` 双竖线 DSML 全流程真实查库连通与全厂商异常标记矩阵）在 `k = 3` 下必须达到 `pass^3 = 100%`。
 - **数据保护与统一种子工厂**：
   - 保护脚本（含 `--app-dir`、`--include-notes`、`manifest.json` 与 `status` 校验，Windows 优先 `pwsh`）：`node scripts/eval/eval-db-protect.mjs <backup|status|verify|restore> --tag <tag> [--include-notes]`
   - 固定日期种子工厂（SQLite v2 + 中文预分词 FTS5 + 双层画像记忆 + 笔记）：`node scripts/eval/agent-eval-seed.mjs --db <sqlitePath> --notes <notesDir> [--backup-tag <tag>]`
   - 对应单测：`electron/ai/eval/evalDbProtect.test.ts`、`electron/ai/eval/evalPipelineScripts.test.ts`
 - **跑道 2 — 真实大模型核心评测（30 题：8 红线 + 14 技能边界 + 8 高频体感）与 V2/V3 扩展评测（各 12 题）**：
+  - 总裁判默认硬拦截（2026-12-21 新增）：`scripts/eval/run-agent-live-eval.mjs` 对所有题库默认启用原始内部标记零泄露一票否决（`detectLeakedInternalModelMarkup`：拦截 DSML 单/多竖线、`<tool_call>`、Kimi 标记与代码块外 `<think>`/`</think>`），无需各题库单独开启。
   - 核心用例库：`docs/testing/agent-live-eval-cases.json`（默认真模型为硅基流动 `deepseek-ai/DeepSeek-V4.1-Flash`，由 `scripts/eval/eval-env-loader.mjs` / `.env.eval.local` 读取）
   - V2 扩展用例库：`docs/testing/agent-live-eval-cases-v2.json`（12 题，覆盖此前未覆盖技能、Tier B 暂停确认续跑、`progress.log`、课程调课例外、`memory.forget` 与撤销令牌联动；支持 `autoApprovePending` 暂停→确认→续跑验证及 `minUndoTokenCount` / `requiredPersistedSubstrings` 落库断言）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v2.json --tag <tag> --k 1 --report-mode full`
   - V3 补充用例库：`docs/testing/agent-live-eval-cases-v3.json`（12 题，专门补齐 `journal.replaceDay`、`diet.softDelete`、`sleep.softDelete`、`task.markStatus`、`tasks.batch_update`、`water.softDeleteIntake`、`notes.append_to_note`、`notes.update_note`、`habit.create`、`habit.archive`、`memory.save_commitment`、`countdown.upsert`、`countdown.softDelete`、`course.upsert`、`course.softDelete`、`semester.upsert` 共 16 个长尾工具，联合 V1/V2 实现全库 **14/14 项内置技能与 46/46 个工具** 真模型实测覆盖）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v3.json --tag <tag> --k 1 --report-mode full`

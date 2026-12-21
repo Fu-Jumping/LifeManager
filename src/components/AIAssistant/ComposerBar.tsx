@@ -1,5 +1,10 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  filterQuickTaskModes,
+  type AIQuickTaskModeDefinition,
+  type AIQuickTaskModeIcon,
+} from '../../shared/ai/quickTaskModes';
 import type {
   AIAssistantDefaultToolState,
   AIModelReasoningEffort,
@@ -8,16 +13,49 @@ import type {
 import {
   BookIcon,
   BroomIcon,
+  CalendarIcon,
+  CheckIcon,
+  ClipboardIcon,
+  CloseIcon,
   EyeOffIcon,
+  FileTextIcon,
   GlobeIcon,
+  HistoryIcon,
+  MoonIcon,
+  PenLineIcon,
+  PlusIcon,
   SendIcon,
+  SparkleIcon,
   StopIcon,
+  SunIcon,
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
-import { ReasoningEffortSelect } from './ReasoningEffortSelect';
-import { ReplyLengthSelect } from './ReplyLengthSelect';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+
+const renderQuickModeIcon = (icon: AIQuickTaskModeIcon, size = 14) => {
+  switch (icon) {
+    case 'moon':
+      return <MoonIcon size={size} strokeWidth={2.05} />;
+    case 'book':
+      return <BookIcon size={size} strokeWidth={2.05} />;
+    case 'pen-line':
+      return <PenLineIcon size={size} strokeWidth={2.05} />;
+    case 'history':
+      return <HistoryIcon size={size} strokeWidth={2.05} />;
+    case 'calendar':
+      return <CalendarIcon size={size} strokeWidth={2.05} />;
+    case 'sun':
+      return <SunIcon size={size} strokeWidth={2.05} />;
+    case 'file-text':
+      return <FileTextIcon size={size} strokeWidth={2.05} />;
+    case 'clipboard':
+      return <ClipboardIcon size={size} strokeWidth={2.05} />;
+    default:
+      return <SparkleIcon size={size} strokeWidth={2.05} />;
+  }
+};
 
 export interface ComposerBarProps {
   value: string;
@@ -31,26 +69,34 @@ export interface ComposerBarProps {
   replyLength?: AIReplyLength;
   toolState: AIAssistantDefaultToolState;
   quickPhrases: string[];
+  /** `+` 工具菜单内展示的核心快捷模式（优先于 quickPhrases）。 */
+  quickModes?: readonly AIQuickTaskModeDefinition[];
+  /** `/` 快捷指令菜单内展示的全部模式（优先于 quickPhrases）。 */
+  slashModes?: readonly AIQuickTaskModeDefinition[];
+  /** 当前已挂起的输入框模式标签（单轮生效）。 */
+  activeQuickMode?: AIQuickTaskModeDefinition | null;
   busy: boolean;
   placeholder?: string;
   /** 无痕模式状态：开启时本轮对话不读取也不沉淀长期记忆与个人画像。 */
   incognito?: boolean;
-  /** 聚焦信号：数值递增时把焦点移回输入框（快捷入口预填 / 引用回填后触发）。 */
+  /** 聚焦信号：数值递增时把焦点移回输入框（快捷入口选中 / 引用回填后触发）。 */
   focusSignal?: number;
-  /**
-   * 草稿提交通知（流式#6 输入草稿局部化）：击键只更新本组件本地 state，
-   * onChange 仅在失焦/发送/清空等「草稿落地」时机通知页面（草稿持久化镜像），
-   * 不再逐键驱动整页重渲染。
-   */
+  /** 外部请求关闭所有底部弹层（如点击澄清卡「展开」）。 */
+  collapsePopoversSignal?: number;
+  /** 任一输入区向上弹层展开/收起回调，供澄清停靠坞自动退让收折实现零重叠。 */
+  onPopoverOpenChange?: (open: boolean) => void;
   onChange: (value: string) => void;
   onSend: (text: string) => void;
   onCancel?: () => void;
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
+  onOpenSettings?: () => void;
   onReasoningEffortChange: (effort: AIModelReasoningEffort) => void;
   onReplyLengthChange?: (length: AIReplyLength) => void;
   onToolStateChange: (toolState: AIAssistantDefaultToolState) => void;
   onQuickPhrase: (phrase: string) => void;
+  onSelectQuickMode?: (mode: AIQuickTaskModeDefinition) => void;
+  onClearQuickMode?: () => void;
   onClearContext: () => void;
   /** 切换无痕模式；未传入时不渲染切换按钮以保持现有布局兼容。 */
   onToggleIncognito?: () => void;
@@ -69,18 +115,13 @@ const toggleTool = (
 /** 输入框自适应高度上限（px），与 CSS max-height 保持一致。 */
 const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
-/* 渲染计数测试观察走 ./useAIChatController 导出的 aiAssistantRenderCounters.composerBar
- * （流式#6 渲染治理验收线；组件文件不能承载非组件导出，见该处注释）。 */
-
 /**
- * 输入区（主流智能体单卡结构）：上方自适应高度输入框，下方控件行
- * （模型 / 工具开关 / 快捷指令 / 清空上下文 + 圆形发送键）。
- * Enter 发送、Shift+Enter 换行；输入法组合输入中的 Enter 不触发发送。
- * 附件/语音按钮不渲染（应用无对应能力，不放置无行为控件）。
- * memo 化（流式#6 渲染治理）：输入草稿为本地 state，页面侧回调 useCallback 化后，
- * 流式 flush / 无关状态变化引发的整页重渲染不再重建输入区。
+ * 输入区（极简单行工具栏 + 自适应输入框）：
+ * - 次要开关（联网增强 / 本地知识库与日志 / 无痕模式 / 快捷入口 / 清空上下文）收纳在 `+` 工具菜单；
+ * - `/` 按钮或空输入敲入 `/` 唤出快捷指令菜单；
+ * - 模型、思考深度与回复篇幅合并为一个自适应宽度弹层，恒定单行零截断。
  */
-export const ComposerBar = memo(function ComposerBar ({
+export const ComposerBar = memo(function ComposerBar({
   value,
   model,
   modelOptions,
@@ -92,44 +133,70 @@ export const ComposerBar = memo(function ComposerBar ({
   replyLength = 'detailed',
   toolState,
   quickPhrases,
+  quickModes,
+  slashModes,
+  activeQuickMode,
   busy,
   placeholder,
   incognito,
   focusSignal,
+  collapsePopoversSignal,
+  onPopoverOpenChange,
   onChange,
   onSend,
   onCancel,
   onModelChange,
   onModelOptionsRefresh,
+  onOpenSettings,
   onReasoningEffortChange,
   onReplyLengthChange,
   onToolStateChange,
   onQuickPhrase,
+  onSelectQuickMode,
+  onClearQuickMode,
   onClearContext,
   onToggleIncognito,
   onFlushDraft,
 }: ComposerBarProps) {
-  // 渲染计数观察（流式#6 验收线）：effect 仅在输入区真实提交渲染时执行，
-  // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
     aiAssistantRenderCounters.composerBar += 1;
   });
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // 输入草稿为本地 state：击键不再经过页面级 state（composerText 逐键驱动整页渲染）。
+  const composerRef = useRef<HTMLElement | null>(null);
+  const toolsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const slashTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [draft, setDraft] = useState(value);
+  const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | null>(null);
+  const [modelOpen, setModelOpen] = useState(false);
+
   const draftRef = useRef(draft);
   const valueRef = useRef(value);
   const onChangeRef = useRef(onChange);
   const onFlushDraftRef = useRef(onFlushDraft);
+  const onPopoverOpenChangeRef = useRef(onPopoverOpenChange);
 
   useEffect(() => {
     draftRef.current = draft;
     valueRef.current = value;
     onChangeRef.current = onChange;
     onFlushDraftRef.current = onFlushDraft;
+    onPopoverOpenChangeRef.current = onPopoverOpenChange;
   });
 
-  // 外部预填/清空（value prop 变化）同步到本地草稿；击 keystroke 不改 value prop，不会回环。
+  const anyPopoverOpen = activeMenu !== null || modelOpen;
+  useEffect(() => {
+    onPopoverOpenChangeRef.current?.(anyPopoverOpen);
+  }, [anyPopoverOpen]);
+
+  useEffect(() => {
+    if (!collapsePopoversSignal) {
+      return;
+    }
+    setActiveMenu(null);
+    setModelOpen(false);
+  }, [collapsePopoversSignal]);
+
   useEffect(() => {
     setDraft((current) => (current === value ? current : value));
   }, [value]);
@@ -167,25 +234,91 @@ export const ComposerBar = memo(function ComposerBar ({
     textareaRef.current?.focus();
   }, [focusSignal]);
 
+  useEffect(() => {
+    if (!activeMenu) {
+      return undefined;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
+        setActiveMenu(null);
+      }
+    };
+    const handleCaptureEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isImeComposingEvent(event)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const targetTrigger = activeMenu === 'tools' ? toolsTriggerRef.current : slashTriggerRef.current;
+      setActiveMenu(null);
+      targetTrigger?.focus();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleCaptureEsc, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleCaptureEsc, true);
+    };
+  }, [activeMenu]);
+
   const commitDraft = (nextValue: string) => {
     setDraft(nextValue);
     onChange(nextValue);
   };
 
+  const canSubmit = !busy && (Boolean(draft.trim()) || Boolean(activeQuickMode?.allowEmptySend));
+  const effectivePlaceholder = activeQuickMode?.placeholder ?? placeholder;
+  const slashQuery = draft.startsWith('/') ? draft : '';
+  const slashFilterKeyword = slashQuery.replace(/^\/+/, '').trim().toLowerCase();
+  const filteredSlashModes = useMemo(
+    () => (slashModes ? filterQuickTaskModes(slashQuery, slashModes) : []),
+    [slashModes, slashQuery],
+  );
+  const showClearContextInSlash =
+    !slashFilterKeyword || '清空上下文'.toLowerCase().includes(slashFilterKeyword);
+
   const submitDraft = () => {
-    if (busy) {
+    if (!canSubmit) {
       return;
     }
-    const text = draft.trim();
-    if (!text) {
-      return;
-    }
-    onSend(draft);
+    const submittedText = draft;
+    setActiveMenu(null);
+    onSend(submittedText);
     commitDraft('');
   };
 
+  const handleDraftChange = (nextValue: string) => {
+    setDraft(nextValue);
+    if (nextValue.startsWith('/') && (slashModes?.length || quickPhrases.length > 0)) {
+      setModelOpen(false);
+      setActiveMenu('slash');
+    } else if (activeMenu === 'slash' && !nextValue.startsWith('/')) {
+      setActiveMenu(null);
+    }
+  };
+
+  const handleQuickModeSelect = (mode: AIQuickTaskModeDefinition) => {
+    if (busy) {
+      return;
+    }
+    setActiveMenu(null);
+    if (draft.startsWith('/')) {
+      commitDraft('');
+    }
+    if (onSelectQuickMode) {
+      onSelectQuickMode(mode);
+    } else {
+      onQuickPhrase(mode.label);
+    }
+    textareaRef.current?.focus();
+  };
+
+  const handleQuickModeClear = () => {
+    onClearQuickMode?.();
+    textareaRef.current?.focus();
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    // 中文输入法候选态（组合输入未上屏）时 Enter 属于选词，不发送。
     if (
       event.nativeEvent.isComposing
       || event.keyCode === 229
@@ -193,30 +326,378 @@ export const ComposerBar = memo(function ComposerBar ({
     ) {
       return;
     }
+    if (
+      event.key === 'Backspace'
+      && !draft
+      && activeQuickMode
+      && onClearQuickMode
+      && (event.currentTarget.selectionStart ?? 0) === 0
+      && (event.currentTarget.selectionEnd ?? 0) === 0
+    ) {
+      event.preventDefault();
+      onClearQuickMode();
+      return;
+    }
     if (event.repeat || event.key !== 'Enter' || event.shiftKey) {
       return;
+    }
+    if (slashModes && draft.trim().startsWith('/') && activeMenu === 'slash') {
+      if (filteredSlashModes.length > 0) {
+        event.preventDefault();
+        handleQuickModeSelect(filteredSlashModes[0]);
+        return;
+      }
+      if (showClearContextInSlash && slashFilterKeyword) {
+        event.preventDefault();
+        handleClearContextSelect();
+        return;
+      }
     }
     event.preventDefault();
     submitDraft();
   };
 
+  const handleQuickPhraseSelect = (phrase: string) => {
+    if (busy) {
+      return;
+    }
+    setActiveMenu(null);
+    if (draft.startsWith('/')) {
+      commitDraft('');
+    }
+    onQuickPhrase(phrase);
+  };
+
+  const handleClearContextSelect = () => {
+    if (busy) {
+      return;
+    }
+    setActiveMenu(null);
+    if (draft.startsWith('/')) {
+      commitDraft('');
+    }
+    onClearContext();
+  };
+
+  const hasActiveFlags = Boolean(toolState.webSearch || incognito);
+
   return (
-    <section className="aiwb-composer">
+    <section className="aiwb-composer" ref={composerRef}>
+      {activeQuickMode ? (
+        <div className="aiwb-composer__mode-row" aria-label="已选快捷模式">
+          <button
+            type="button"
+            className="aiwb-mode-chip"
+            data-testid="ai-composer-active-mode"
+            data-mode-id={activeQuickMode.id}
+            aria-label={`取消「${activeQuickMode.label}」模式`}
+            onClick={handleQuickModeClear}
+          >
+            <span className="aiwb-mode-chip__icon" aria-hidden="true">
+              {renderQuickModeIcon(activeQuickMode.icon, 13)}
+            </span>
+            <span>{activeQuickMode.label}</span>
+            <span className="aiwb-mode-chip__close" aria-hidden="true">
+              <CloseIcon size={11} strokeWidth={2.4} />
+            </span>
+          </button>
+        </div>
+      ) : null}
       <div className="aiwb-composer__inputrow">
         <textarea
           ref={textareaRef}
           className="aiwb-composer__input"
           aria-label="AI 输入"
           value={draft}
-          placeholder={placeholder}
-          onChange={(event) => setDraft(event.target.value)}
+          placeholder={effectivePlaceholder}
+          onChange={(event) => handleDraftChange(event.target.value)}
           onBlur={() => onChange(draft)}
           onKeyDown={handleKeyDown}
           rows={2}
         />
       </div>
+      {hasActiveFlags ? (
+        <div className="aiwb-composer__active-flags" aria-label="已开启的辅助模式">
+          {toolState.webSearch ? (
+            <button
+              type="button"
+              className="aiwb-active-flag"
+              data-testid="ai-composer-flag-web-search"
+              aria-label="关闭联网增强"
+              onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
+            >
+              <GlobeIcon size={12} strokeWidth={2.1} />
+              <span>联网增强</span>
+              <CloseIcon size={11} strokeWidth={2.4} />
+            </button>
+          ) : null}
+          {incognito && onToggleIncognito ? (
+            <button
+              type="button"
+              className="aiwb-active-flag aiwb-active-flag--warn"
+              data-testid="ai-composer-flag-incognito"
+              aria-label="关闭无痕模式"
+              onClick={onToggleIncognito}
+            >
+              <EyeOffIcon size={12} strokeWidth={2.1} />
+              <span>无痕模式</span>
+              <CloseIcon size={11} strokeWidth={2.4} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="aiwb-composer__pills">
         <div className="aiwb-composer__pills-left">
+          <div className="aiwb-composer__menu-anchor">
+            <button
+              ref={toolsTriggerRef}
+              type="button"
+              className="aiwb-round-tool"
+              data-testid="ai-composer-tools-trigger"
+              aria-label="更多工具与选项"
+              aria-haspopup="menu"
+              aria-expanded={activeMenu === 'tools'}
+              onClick={() => {
+                setModelOpen(false);
+                setActiveMenu((current) => (current === 'tools' ? null : 'tools'));
+              }}
+            >
+              <PlusIcon size={15} strokeWidth={2.2} />
+            </button>
+            {activeMenu === 'tools' ? (
+              <div
+                className="aiwb-composer-menu aiwb-composer-menu--left"
+                data-testid="ai-composer-tools-menu"
+                role="menu"
+                aria-label="工具与选项"
+              >
+                <button
+                  type="button"
+                  className="aiwb-composer-menu__item"
+                  role="menuitemcheckbox"
+                  aria-label="联网增强"
+                  aria-checked={toolState.webSearch}
+                  aria-pressed={toolState.webSearch}
+                  data-on={toolState.webSearch || undefined}
+                  onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
+                >
+                  <span className="aiwb-composer-menu__lead">
+                    <GlobeIcon size={14} strokeWidth={2.1} />
+                    <span>联网增强</span>
+                  </span>
+                  <span className={`aiwb-composer-menu__state${toolState.webSearch ? ' is-on' : ''}`}>
+                    {toolState.webSearch ? '已开' : '已关'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="aiwb-composer-menu__item"
+                  role="menuitemcheckbox"
+                  aria-label="本地知识库与日志"
+                  aria-checked={toolState.knowledgeBase}
+                  aria-pressed={toolState.knowledgeBase}
+                  data-on={toolState.knowledgeBase || undefined}
+                  onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
+                >
+                  <span className="aiwb-composer-menu__lead">
+                    <BookIcon size={14} strokeWidth={2.1} />
+                    <span>本地知识库与日志</span>
+                  </span>
+                  <span className={`aiwb-composer-menu__state${toolState.knowledgeBase ? ' is-on' : ''}`}>
+                    {toolState.knowledgeBase ? '已开' : '已关'}
+                  </span>
+                </button>
+                {onToggleIncognito ? (
+                  <button
+                    type="button"
+                    className="aiwb-composer-menu__item"
+                    role="menuitemcheckbox"
+                    aria-label="无痕模式"
+                    aria-checked={Boolean(incognito)}
+                    aria-pressed={Boolean(incognito)}
+                    data-on={incognito || undefined}
+                    data-testid="ai-composer-incognito-toggle"
+                    onClick={onToggleIncognito}
+                  >
+                    <span className="aiwb-composer-menu__lead">
+                      <EyeOffIcon size={14} strokeWidth={2.1} />
+                      <span>无痕模式</span>
+                    </span>
+                    <span className={`aiwb-composer-menu__state${incognito ? ' is-on' : ''}`}>
+                      {incognito ? '已开' : '已关'}
+                    </span>
+                  </button>
+                ) : null}
+                {quickModes && quickModes.length > 0 ? (
+                  <>
+                    <div className="aiwb-composer-menu__sep" />
+                    {quickModes.map((mode) => {
+                      const isModeActive = activeQuickMode?.id === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          className="aiwb-composer-menu__item"
+                          role="menuitem"
+                          aria-label={mode.label}
+                          data-mode-id={mode.id}
+                          data-active={isModeActive || undefined}
+                          disabled={busy}
+                          onClick={() => handleQuickModeSelect(mode)}
+                        >
+                          <span className="aiwb-composer-menu__lead">
+                            {renderQuickModeIcon(mode.icon, 14)}
+                            <span>{mode.label}</span>
+                          </span>
+                          {isModeActive ? <CheckIcon size={13} strokeWidth={2.2} /> : null}
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : quickPhrases.length > 0 ? (
+                  <>
+                    <div className="aiwb-composer-menu__sep" />
+                    {quickPhrases.map((phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        className="aiwb-composer-menu__item"
+                        role="menuitem"
+                        aria-label={phrase}
+                        disabled={busy}
+                        onClick={() => handleQuickPhraseSelect(phrase)}
+                      >
+                        <span className="aiwb-composer-menu__lead">
+                          <SparkleIcon size={14} strokeWidth={2.1} />
+                          <span>{phrase}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                ) : null}
+                <div className="aiwb-composer-menu__sep" />
+                <button
+                  type="button"
+                  className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
+                  role="menuitem"
+                  aria-label="清空上下文"
+                  disabled={busy}
+                  onClick={handleClearContextSelect}
+                >
+                  <span className="aiwb-composer-menu__lead">
+                    <BroomIcon size={14} strokeWidth={2.1} />
+                    <span>清空上下文</span>
+                  </span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <div className="aiwb-composer__menu-anchor">
+            <button
+              ref={slashTriggerRef}
+              type="button"
+              className="aiwb-round-tool aiwb-round-tool--slash"
+              data-testid="ai-composer-slash-trigger"
+              aria-label="快捷指令"
+              title="快捷指令 (/)"
+              aria-haspopup="menu"
+              aria-expanded={activeMenu === 'slash'}
+              onClick={() => {
+                setModelOpen(false);
+                setActiveMenu((current) => (current === 'slash' ? null : 'slash'));
+              }}
+            >
+              <span aria-hidden="true">/</span>
+            </button>
+            {activeMenu === 'slash' ? (
+              <div
+                className="aiwb-composer-menu aiwb-composer-menu--left aiwb-composer-menu--slash"
+                data-testid="ai-composer-slash-menu"
+                role="menu"
+                aria-label="快捷指令"
+              >
+                {slashModes ? (
+                  <>
+                    {filteredSlashModes.map((mode) => {
+                      const isModeActive = activeQuickMode?.id === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          className="aiwb-composer-menu__item"
+                          role="menuitem"
+                          aria-label={mode.label}
+                          data-mode-id={mode.id}
+                          data-active={isModeActive || undefined}
+                          disabled={busy}
+                          onClick={() => handleQuickModeSelect(mode)}
+                        >
+                          <span className="aiwb-composer-menu__lead">
+                            {renderQuickModeIcon(mode.icon, 14)}
+                            <span>{`/${mode.label}`}</span>
+                          </span>
+                          {isModeActive ? <CheckIcon size={13} strokeWidth={2.2} /> : null}
+                        </button>
+                      );
+                    })}
+                    {filteredSlashModes.length === 0 && !showClearContextInSlash ? (
+                      <div className="aiwb-composer-menu__empty">未找到匹配的快捷模式</div>
+                    ) : null}
+                    {showClearContextInSlash ? (
+                      <>
+                        {filteredSlashModes.length > 0 ? <div className="aiwb-composer-menu__sep" /> : null}
+                        <button
+                          type="button"
+                          className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
+                          role="menuitem"
+                          disabled={busy}
+                          onClick={handleClearContextSelect}
+                        >
+                          <span className="aiwb-composer-menu__lead">
+                            <BroomIcon size={14} strokeWidth={2.1} />
+                            <span>/清空上下文</span>
+                          </span>
+                        </button>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {quickPhrases.map((phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        className="aiwb-composer-menu__item"
+                        role="menuitem"
+                        disabled={busy}
+                        onClick={() => handleQuickPhraseSelect(phrase)}
+                      >
+                        <span className="aiwb-composer-menu__lead">
+                          <SparkleIcon size={14} strokeWidth={2.1} />
+                          <span>{`/${phrase}`}</span>
+                        </span>
+                      </button>
+                    ))}
+                    <div className="aiwb-composer-menu__sep" />
+                    <button
+                      type="button"
+                      className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={handleClearContextSelect}
+                    >
+                      <span className="aiwb-composer-menu__lead">
+                        <BroomIcon size={14} strokeWidth={2.1} />
+                        <span>/清空上下文</span>
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="aiwb-composer__pills-right">
           <ModelSelect
             model={model}
             options={modelOptions}
@@ -224,82 +705,21 @@ export const ComposerBar = memo(function ComposerBar ({
             error={modelOptionsError}
             notConfigured={modelOptionsNotConfigured}
             providerLabel={modelProviderLabel}
+            reasoningEffort={reasoningEffort}
+            onReasoningEffortChange={onReasoningEffortChange}
+            replyLength={replyLength}
+            onReplyLengthChange={onReplyLengthChange}
+            closeSignal={collapsePopoversSignal}
+            onOpenChange={(open) => {
+              setModelOpen(open);
+              if (open) {
+                setActiveMenu(null);
+              }
+            }}
+            onOpenSettings={onOpenSettings}
             onChange={onModelChange}
             onRefresh={onModelOptionsRefresh}
           />
-          <ReasoningEffortSelect
-            value={reasoningEffort}
-            onChange={onReasoningEffortChange}
-          />
-          {onReplyLengthChange ? (
-            <ReplyLengthSelect
-              value={replyLength}
-              onChange={onReplyLengthChange}
-            />
-          ) : null}
-          <button
-            type="button"
-            className="aiwb-chip-toggle"
-            aria-label="联网增强"
-            aria-pressed={toolState.webSearch}
-            data-on={toolState.webSearch || undefined}
-            onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
-          >
-            <GlobeIcon size={14} strokeWidth={2.1} />
-            <span>联网增强</span>
-          </button>
-          <button
-            type="button"
-            className="aiwb-chip-toggle"
-            aria-label="本地知识库与日志"
-            aria-pressed={toolState.knowledgeBase}
-            data-on={toolState.knowledgeBase || undefined}
-            onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
-          >
-            <BookIcon size={14} strokeWidth={2.1} />
-            <span>本地知识库与日志</span>
-          </button>
-          {onToggleIncognito ? (
-            <button
-              type="button"
-              className="aiwb-chip-toggle"
-              aria-label="无痕模式"
-              aria-pressed={Boolean(incognito)}
-              data-on={incognito || undefined}
-              data-testid="ai-composer-incognito-toggle"
-              onClick={onToggleIncognito}
-            >
-              <EyeOffIcon size={14} strokeWidth={2.1} />
-              <span>无痕模式</span>
-            </button>
-          ) : null}
-          {quickPhrases.map((phrase) => (
-            <button
-              key={phrase}
-              type="button"
-              className="aiwb-chip-toggle"
-              aria-label={phrase}
-              disabled={busy}
-              onClick={() => {
-                if (busy) return;
-                onQuickPhrase(phrase);
-              }}
-            >
-              <span>{phrase}</span>
-            </button>
-          ))}
-        </div>
-        <div className="aiwb-composer__pills-right">
-          <button
-            type="button"
-            className="aiwb-chip-clear"
-            aria-label="清空上下文"
-            disabled={busy}
-            onClick={onClearContext}
-          >
-            <BroomIcon size={14} strokeWidth={2.1} />
-            <span>清空上下文</span>
-          </button>
           {busy && onCancel ? (
             <button
               type="button"
@@ -318,10 +738,9 @@ export const ComposerBar = memo(function ComposerBar ({
               aria-label="发送"
               aria-busy={busy}
               data-busy={busy || undefined}
-              data-empty={!draft.trim() || undefined}
+              data-empty={!canSubmit || undefined}
               disabled={busy}
               onMouseDown={(event) => {
-                // 阻止按下发送键瞬间触发输入框 onBlur 引起父级重渲染，从而中断同一次鼠标 click。
                 event.preventDefault();
               }}
               onClick={submitDraft}

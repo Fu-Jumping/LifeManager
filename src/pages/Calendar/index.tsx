@@ -49,6 +49,7 @@ import {
   DSButton,
   DSGhostButton,
   FigmaIcon,
+  getSidebarToggleIconName,
 } from '../../components/design-system';
 import { formatMonthDay } from '../../utils/dateFormatting';
 import type {
@@ -1097,7 +1098,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             aria-expanded={leftOpen}
             aria-label="切换侧边日期与待排栏"
             title="切换侧边日期与待排栏"
-            icon={<FigmaIcon name="sidebar-right" size={16} className="i" />}
+            icon={<FigmaIcon name={getSidebarToggleIconName(leftOpen)} size={16} className="i" />}
             onClick={() => {
               setLeftOpen((open) => {
                 const next = !open;

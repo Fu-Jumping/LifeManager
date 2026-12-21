@@ -74,14 +74,19 @@ vi.mock('./pages/AIAssistant', () => ({
   default: ({
     surfaceMode,
     entryContext,
+    onOpenSettings,
   }: {
     surfaceMode?: string;
     entryContext?: { sourceLabel?: string } | null;
+    onOpenSettings?: () => void;
   }) => (
     <div>
       <div>AIAssistantPage</div>
       <div data-testid="ai-surface-mode">{surfaceMode ?? 'workbench'}</div>
       <div data-testid="ai-entry-source">{entryContext?.sourceLabel ?? 'none'}</div>
+      <button type="button" data-testid="mock-ai-open-settings" onClick={onOpenSettings}>
+        配置接口
+      </button>
     </div>
   ),
 }));
@@ -209,14 +214,15 @@ describe('App AI assistant surface', () => {
     expect(screen.getByText('DailySummary')).toBeInTheDocument();
   });
 
-  it('opens AI settings from the drawer header and closes the drawer from the custom header action', async () => {
+  it('removes the duplicate drawer settings button, opens AI settings via page callback, and closes the drawer from the header close icon', async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('global-ai-float-button'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-drawer-settings-button')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('ai-drawer-settings-button'));
+    fireEvent.click(screen.getByTestId('mock-ai-open-settings'));
     expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
 
     fireEvent.click(screen.getByTestId('ai-drawer-close-button'));

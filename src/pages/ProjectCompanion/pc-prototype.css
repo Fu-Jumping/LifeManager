@@ -133,9 +133,9 @@
   block-size: 32px;
   min-block-size: 32px;
   padding: 0;
-  border: 1px solid var(--p-line);
+  border: 0;
   border-radius: 8px;
-  background: var(--p-bg);
+  background: transparent;
   color: var(--p-text-2);
 }
 
@@ -147,7 +147,6 @@
 }
 
 .pc-shell .pc-topbar__toggle:hover {
-  border-color: var(--p-line-strong);
   background: var(--p-fill);
   color: var(--p-text);
 }

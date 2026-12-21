@@ -125,57 +125,6 @@ export const ActionProposalCards = ({
                 ) : null}
               </p>
             </div>
-            <div className="aiwb-card__actions">
-              <span className={`aiwb-btn ${tagClassName}`}>
-                {getModeTag(proposal, variant, execution)}
-              </span>
-              {canConfirm ? (
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--primary"
-                  aria-label={variant === 'reflection' ? '确认行动' : '确认'}
-                  disabled={proposalBusy}
-                  onClick={() => onConfirm(proposal.id)}
-                >
-                  {variant === 'reflection' ? '确认行动' : '确认'}
-                </button>
-              ) : null}
-              {canReject ? (
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--soft"
-                  aria-label={variant === 'reflection' ? '婉拒' : '拒绝'}
-                  disabled={proposalBusy}
-                  onClick={() => onReject(proposal.id)}
-                >
-                  {variant === 'reflection' ? '婉拒' : '拒绝'}
-                </button>
-              ) : null}
-              {execution?.undoAvailable && !execution.undoneAt ? (
-                <>
-                  <span className="aiwb-btn aiwb-btn--tag">可撤销</span>
-                  <button
-                    type="button"
-                    className="aiwb-btn aiwb-btn--undo"
-                    aria-label="撤销"
-                    disabled={executionBusy}
-                    onClick={() => onUndo(execution.id)}
-                  >
-                    撤销
-                  </button>
-                </>
-              ) : null}
-              {hasPreview && onInspect ? (
-                <button
-                  type="button"
-                  className="aiwb-icon-btn"
-                  aria-label={`在详情栏查看 ${proposal.title}`}
-                  onClick={() => onInspect(proposal.id)}
-                >
-                  <ChevronRightIcon size={12} strokeWidth={2.6} />
-                </button>
-              ) : null}
-            </div>
           </div>
           {proposal.summary || proposal.preview ? (
             <div className="aiwb-card__body">
@@ -200,6 +149,57 @@ export const ActionProposalCards = ({
               ) : null}
             </div>
           ) : null}
+          <div className="aiwb-card__actions aiwb-card__actions--footer">
+            <span className={`aiwb-btn ${tagClassName}`}>
+              {getModeTag(proposal, variant, execution)}
+            </span>
+            {canConfirm ? (
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--primary"
+                aria-label={variant === 'reflection' ? '确认行动' : '确认'}
+                disabled={proposalBusy}
+                onClick={() => onConfirm(proposal.id)}
+              >
+                {variant === 'reflection' ? '确认行动' : '确认'}
+              </button>
+            ) : null}
+            {canReject ? (
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--soft"
+                aria-label={variant === 'reflection' ? '婉拒' : '拒绝'}
+                disabled={proposalBusy}
+                onClick={() => onReject(proposal.id)}
+              >
+                {variant === 'reflection' ? '婉拒' : '拒绝'}
+              </button>
+            ) : null}
+            {execution?.undoAvailable && !execution.undoneAt ? (
+              <>
+                <span className="aiwb-btn aiwb-btn--tag">可撤销</span>
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--undo"
+                  aria-label="撤销"
+                  disabled={executionBusy}
+                  onClick={() => onUndo(execution.id)}
+                >
+                  撤销
+                </button>
+              </>
+            ) : null}
+            {hasPreview && onInspect ? (
+              <button
+                type="button"
+                className="aiwb-icon-btn"
+                aria-label={`在详情栏查看 ${proposal.title}`}
+                onClick={() => onInspect(proposal.id)}
+              >
+                <ChevronRightIcon size={12} strokeWidth={2.6} />
+              </button>
+            ) : null}
+          </div>
         </section>
       );
     })}

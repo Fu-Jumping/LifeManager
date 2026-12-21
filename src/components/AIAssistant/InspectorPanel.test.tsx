@@ -326,13 +326,12 @@ describe('InspectorPanel 头部页签与展开/折叠开关', () => {
     onUndoExecution: vi.fn(),
   };
 
-  it('places all 4 tabs inside the top header and replaces close with collapse toggle', () => {
-    const onToggleInspector = vi.fn();
+  it('places all 4 tabs inside the top header without duplicate collapse or back buttons', () => {
     render(
       <InspectorPanel
         {...baseProps}
         open
-        onToggleInspector={onToggleInspector}
+        onToggleInspector={vi.fn()}
       />,
     );
 
@@ -341,29 +340,33 @@ describe('InspectorPanel 头部页签与展开/折叠开关', () => {
     expect(within(header).getAllByRole('tab')).toHaveLength(4);
     expect(screen.queryByRole('button', { name: '收起详情' })).toBeNull();
     expect(screen.queryByTestId('ai-inspector-expand-toggle')).toBeNull();
-
-    const collapseBtn = screen.getByTestId('ai-inspector-collapse-toggle');
-    expect(collapseBtn).toHaveAttribute('aria-label', '折叠右侧边栏');
-    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(collapseBtn);
-    expect(onToggleInspector).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ai-inspector-collapse-toggle')).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-drawer-back')).toBeNull();
   });
 
-  it('renders expand toggle when collapsed and delegates click to onToggleInspector', () => {
-    const onToggleInspector = vi.fn();
-    render(
+  it('keeps duplicate controls removed in both collapsed and drawer modes', () => {
+    const { rerender } = render(
       <InspectorPanel
         {...baseProps}
         open={false}
-        onToggleInspector={onToggleInspector}
+        onToggleInspector={vi.fn()}
       />,
     );
 
-    const expandBtn = screen.getByTestId('ai-inspector-expand-toggle');
-    expect(expandBtn).toHaveAttribute('aria-label', '展开右侧边栏');
-    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(expandBtn);
-    expect(onToggleInspector).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ai-inspector-expand-toggle')).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-collapse-toggle')).toBeNull();
+
+    rerender(
+      <InspectorPanel
+        {...baseProps}
+        open
+        surfaceMode="drawer"
+        onToggleInspector={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-inspector-drawer-back')).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-collapse-toggle')).toBeNull();
   });
 });
 
@@ -719,49 +722,7 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
     expect(screen.getByText('传统本地证据')).toBeInTheDocument();
   });
 
-  it('auto-selects memory view when no citation or reflection is active and shows proposal badge', () => {
-    const onResolveProfileProposal = vi.fn();
-    render(
-      <InspectorPanel
-        open
-        selection={{ tab: 'evidence' }}
-        proposals={[]}
-        executions={[]}
-        evidenceContent={<p>本轮备用证据</p>}
-        memorySnapshot={memorySnapshot}
-        incognito
-        onResolveProfileProposal={onResolveProfileProposal}
-        onConfirmProposal={vi.fn()}
-        onRejectProposal={vi.fn()}
-        onUndoExecution={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId('ai-inspector-evidence-switcher')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-inspector-evidence-view-memory')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByTestId('ai-inspector-memory-proposal-badge')).toHaveTextContent('1');
-    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-memory-incognito-banner')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '采纳' }));
-    expect(onResolveProfileProposal).toHaveBeenCalledWith({
-      proposalId: 'prop-insp-1',
-      decision: 'accepted',
-    });
-
-    // 手动切换至「本轮依据」并切回
-    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-evidence'));
-    expect(screen.getByText('本轮备用证据')).toBeInTheDocument();
-    expect(screen.queryByTestId('ai-profile-memory-panel')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-memory'));
-    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
-  });
-
-  it('defaults to evidence view when citations exist or citationId changes while allowing toggle', () => {
+  it('keeps the evidence tab focused on round evidence without a duplicated memory switcher', () => {
     const webCitation = {
       evidenceId: 'cit-1',
       label: '作息研究摘要',
@@ -769,21 +730,33 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
       sourceId: 'https://example.com/circadian',
       excerpt: '固定睡眠窗口有助于恢复。',
     };
-    const secondCitation = {
-      evidenceId: 'cit-2',
-      label: '另一条依据',
-      sourceType: 'journal' as const,
-      sourceId: 'journal-2',
-      excerpt: '早睡一天后精力明显提升。',
-    };
 
     const { rerender } = render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence' }}
+        proposals={[]}
+        executions={[]}
+        evidenceContent={<p>本轮备用证据</p>}
+        memorySnapshot={memorySnapshot}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-inspector-evidence-switcher')).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-evidence-view-memory')).toBeNull();
+    expect(screen.queryByTestId('ai-profile-memory-panel')).toBeNull();
+    expect(screen.getByText('本轮备用证据')).toBeInTheDocument();
+
+    rerender(
       <InspectorPanel
         open
         selection={{ tab: 'evidence', citationId: 'cit-1' }}
         proposals={[]}
         executions={[]}
-        citations={[webCitation, secondCitation]}
+        citations={[webCitation]}
         memorySnapshot={memorySnapshot}
         onConfirmProposal={vi.fn()}
         onRejectProposal={vi.fn()}
@@ -792,35 +765,6 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
     );
 
     expect(screen.getByTestId('ai-inspector-citation-cit-1')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-inspector-evidence-view-evidence')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-
-    // 用户手动切到画像与记忆
-    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-memory'));
-    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
-
-    // 当点击新 citationId 时自动恢复显示新依据详情
-    rerender(
-      <InspectorPanel
-        open
-        selection={{ tab: 'evidence', citationId: 'cit-2' }}
-        proposals={[]}
-        executions={[]}
-        citations={[webCitation, secondCitation]}
-        memorySnapshot={memorySnapshot}
-        onConfirmProposal={vi.fn()}
-        onRejectProposal={vi.fn()}
-        onUndoExecution={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId('ai-inspector-citation-cit-2')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-inspector-evidence-view-evidence')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
   });
 
   it('preserves memo skip-render when memorySnapshot and callbacks remain reference-stable', () => {

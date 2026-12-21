@@ -22,6 +22,7 @@ import {
   DSTodoCheck,
   DSWeeklySummaryCard,
   FigmaIcon,
+  getSidebarToggleIconName,
 } from './index';
 
 const ANTD_ICON_PACKAGE = ['@ant-design', 'icons'].join('/');
@@ -112,6 +113,15 @@ describe('Figma design system library', () => {
       expect(svg.innerHTML).toContain('currentColor');
     }
     expect(screen.getByRole('img', { name: '新增' })).toBeInTheDocument();
+  });
+
+  it('maps sidebar toggle icons cleanly between filled (expanded) and hollow (collapsed)', () => {
+    expect(getSidebarToggleIconName(true)).toBe('sidebar-left-filled');
+    expect(getSidebarToggleIconName(false)).toBe('sidebar-left');
+    expect(getSidebarToggleIconName(true, 'left')).toBe('sidebar-left-filled');
+    expect(getSidebarToggleIconName(false, 'left')).toBe('sidebar-left');
+    expect(getSidebarToggleIconName(true, 'right')).toBe('sidebar-right-filled');
+    expect(getSidebarToggleIconName(false, 'right')).toBe('sidebar-right');
   });
 
   it('renders Button and GhostButton variants with expected classes and click handling', () => {

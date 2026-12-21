@@ -19,6 +19,9 @@ export interface AgentPendingApprovalCardProps {
   pendingRun: AgentPendingRunSummary;
   busy?: boolean;
   conflictMessage?: string | null;
+  /** full：右栏完整表单编辑器；inline-summary：流内轻摘要卡（含可编辑字段时不再重复渲染输入框）。 */
+  presentation?: 'full' | 'inline-summary';
+  onOpenInInspector?: () => void;
   onApprove: (input: AgentPendingApprovalApproveInput) => void;
   onReject: (runId: string) => void;
   onRefreshOnConflict?: (runId: string) => void;
@@ -76,6 +79,8 @@ export const AgentPendingApprovalCard = ({
   pendingRun,
   busy = false,
   conflictMessage,
+  presentation = 'full',
+  onOpenInInspector,
   onApprove,
   onReject,
   onRefreshOnConflict,
@@ -105,6 +110,13 @@ export const AgentPendingApprovalCard = ({
   const selectedSet = useMemo(() => new Set(selectedToolCallIds), [selectedToolCallIds]);
   const hasConflict = Boolean(conflictMessage && conflictMessage.trim().length > 0);
   const canApprove = !busy && selectedToolCallIds.length > 0;
+  const hasEditableFields = useMemo(
+    () => pendingRun.pendingActions.some(
+      (draft) => (editableFieldsByToolCallId.get(draft.toolCallId)?.length ?? 0) > 0,
+    ),
+    [editableFieldsByToolCallId, pendingRun.pendingActions],
+  );
+  const isInlineSummary = presentation === 'inline-summary';
 
   const toggleActionSelection = (toolCallId: string, checked: boolean) => {
     setSelectedToolCallIds((current) => {
@@ -311,31 +323,87 @@ export const AgentPendingApprovalCard = ({
         ) : null}
 
         <div className="aiwb-card-stack">
-          {pendingRun.pendingActions.map(renderDraftRow)}
+          {isInlineSummary && hasEditableFields ? (
+            pendingRun.pendingActions.map((draft) => (
+              <div
+                key={draft.toolCallId}
+                className="aiwb-fieldcard aiwb-fieldcard--summary"
+                role="group"
+                aria-label={draft.label}
+                data-testid={`ai-agent-pending-action-${draft.toolCallId}`}
+              >
+                <p className="aiwb-card__title" style={{ margin: 0 }}>{draft.label}</p>
+                {draft.summary ? (
+                  <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', marginTop: 4 }}>
+                    {draft.summary}
+                  </p>
+                ) : null}
+              </div>
+            ))
+          ) : (
+            pendingRun.pendingActions.map(renderDraftRow)
+          )}
         </div>
 
         <div
           className="aiwb-card__actions aiwb-card__actions--footer"
           style={{ flexWrap: 'wrap', gap: 8 }}
         >
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--primary"
-            disabled={!canApprove}
-            onClick={handleApproveClick}
-          >
-            {busy ? <LoaderIcon size={14} /> : <CheckIcon size={14} strokeWidth={2.2} />}
-            <span>确认执行</span>
-          </button>
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--soft"
-            disabled={busy}
-            onClick={() => onReject(pendingRun.runId)}
-          >
-            <CloseIcon size={14} strokeWidth={2.2} />
-            <span>取消操作</span>
-          </button>
+          {isInlineSummary && hasEditableFields && onOpenInInspector ? (
+            <>
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--primary"
+                data-testid={`ai-agent-open-inspector-${pendingRun.runId}`}
+                disabled={busy}
+                onClick={onOpenInInspector}
+              >
+                <CheckIcon size={14} strokeWidth={2.2} />
+                <span>在工作台核对并执行</span>
+              </button>
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--soft"
+                disabled={busy}
+                onClick={() => onReject(pendingRun.runId)}
+              >
+                <CloseIcon size={14} strokeWidth={2.2} />
+                <span>取消操作</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--primary"
+                disabled={!canApprove}
+                onClick={handleApproveClick}
+              >
+                {busy ? <LoaderIcon size={14} /> : <CheckIcon size={14} strokeWidth={2.2} />}
+                <span>确认执行</span>
+              </button>
+              {isInlineSummary && onOpenInInspector ? (
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--outline"
+                  data-testid={`ai-agent-open-inspector-${pendingRun.runId}`}
+                  disabled={busy}
+                  onClick={onOpenInInspector}
+                >
+                  <span>在工作台查看</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="aiwb-btn aiwb-btn--soft"
+                disabled={busy}
+                onClick={() => onReject(pendingRun.runId)}
+              >
+                <CloseIcon size={14} strokeWidth={2.2} />
+                <span>取消操作</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </section>

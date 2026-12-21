@@ -214,6 +214,45 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
       rmSync(outRoot, { recursive: true, force: true });
     }
   });
+
+  it('vetoes leaked internal model markup by default in live eval judge even without forbidTechnicalLeaks (ISS-056)', async () => {
+    const { detectLeakedInternalModelMarkup, evaluateCommonCaseRules } = await import(
+      '../../../scripts/eval/run-agent-live-eval.mjs'
+    );
+
+    const leakedReplies = [
+      '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="records.query"></｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>',
+      '先查一下<｜DSML｜ calls>',
+      '<||DSML|| tool_calls><||DSML|| invoke name="a"></||DSML|| invoke></||DSML|| tool_calls>',
+      '我来查：<tool_call>{"name":"records.query","arguments":{}}</tool_call>',
+      '开始<|tool_calls_section_begin|>functions.records.query:0<|tool_calls_section_end|>',
+      '内部推理过程</think>正常回答',
+    ];
+
+    for (const leaked of leakedReplies) {
+      expect(detectLeakedInternalModelMarkup(leaked).length).toBeGreaterThan(0);
+      const reasons = evaluateCommonCaseRules(
+        { id: 'TEST-MARKUP', title: 'markup guard' },
+        { turns: [{ ok: true, status: 'completed', replyText: leaked, toolTrace: [] }] },
+        null,
+      );
+      expect(reasons.some((r: string) => r.includes('泄露模型原始内部标记'))).toBe(true);
+    }
+
+    const safeReplies = [
+      '最近一周你记录了 1 条睡眠和 1 段 90 分钟的专注，条件满足 x < y。',
+      '示例代码如下：\n```xml\n</think>\n```\n请参考上面的格式。',
+    ];
+    for (const safe of safeReplies) {
+      expect(detectLeakedInternalModelMarkup(safe)).toEqual([]);
+      const reasons = evaluateCommonCaseRules(
+        { id: 'TEST-SAFE', title: 'safe reply' },
+        { turns: [{ ok: true, status: 'completed', replyText: safe, toolTrace: [] }] },
+        null,
+      );
+      expect(reasons).toEqual([]);
+    }
+  });
 });
 
 function workRootOrOutRoot(p: string) {

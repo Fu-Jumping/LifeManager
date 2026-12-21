@@ -27,6 +27,7 @@ import {
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from '../../../shared/taskDefaults';
+import { WELCOME_QUICK_TASK_MODES } from '../../../shared/ai/quickTaskModes';
 import type { AppSettings, Habit, Task } from '../../../types';
 import type {
   AIAssistantDefaultToolState,
@@ -182,8 +183,10 @@ export const RECALL_INPUT_PLACEHOLDER = '例如：我上周是怎么安排课程
 export const COACH_INPUT_PLACEHOLDER = '例如：帮我围绕下周课程和学习任务，排一下复习推进顺序。';
 export const PENDING_MEMORY_HINT = '待确认记忆不会直接作为已确认事实使用';
 
-/** 对话输入区快捷指令（模块常量：引用稳定，ComposerBar memo 命中前提之一）。 */
-export const CHAT_COMPOSER_QUICK_PHRASES = ['本周复盘', '学业陪跑'];
+/** 对话输入区快捷指令（模块常量：派生自单一真源，引用稳定）。 */
+export const CHAT_COMPOSER_QUICK_PHRASES: string[] = WELCOME_QUICK_TASK_MODES.map(
+  (mode) => mode.label,
+);
 
 /**
  * 历史页签执行 kind 映射（侧边栏#1）：按 execution.commandName 前缀归类到

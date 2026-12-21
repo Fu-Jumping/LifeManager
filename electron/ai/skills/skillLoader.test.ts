@@ -36,6 +36,7 @@ const EXPECTED_BUILTIN_SKILLS = [
   { name: 'emotional-support', category: 'steward', composability: 'overlay', refs: [] },
   { name: 'focus-session-coach', category: 'planning', composability: 'primary', refs: [] },
   { name: 'health-and-rhythm-detective', category: 'analysis', composability: 'primary', refs: [] },
+  { name: 'local-recall', category: 'analysis', composability: 'primary', refs: [] },
   { name: 'memory-and-profile-steward', category: 'steward', composability: 'primary', refs: [] },
   { name: 'notes-knowledge-curator', category: 'analysis', composability: 'primary', refs: [] },
   { name: 'output-formatting-aesthetics', category: 'steward', composability: 'overlay', refs: ['format-matrix.md'] },
@@ -178,13 +179,13 @@ describe('skillLoader', () => {
     });
   });
 
-  describe('built-in 14-skill catalog & Level 1/2/3 loading', () => {
-    it('discovers all 14 built-in skills and 3 references sorted deterministically ascending by name', () => {
+  describe('built-in 15-skill catalog & Level 1/2/3 loading', () => {
+    it('discovers all 15 built-in skills and 3 references sorted deterministically ascending by name', () => {
       const root = resolveDefaultSkillsRoot();
       expect(path.basename(root)).toBe('skills');
 
       const catalog = loadSkillCatalog(root);
-      expect(catalog.skills).toHaveLength(14);
+      expect(catalog.skills).toHaveLength(15);
       expect(catalog.skills.map((s) => s.summary.name)).toEqual(
         EXPECTED_BUILTIN_SKILLS.map((s) => s.name),
       );
@@ -205,12 +206,12 @@ describe('skillLoader', () => {
       expect(byCategory).toEqual({
         capture: 3,
         planning: 4,
-        analysis: 4,
+        analysis: 5,
         steward: 3,
       });
     });
 
-    it('ensures every declared allowed-tool in all 14 skills is a real tool and emotional-support is strictly read-only', () => {
+    it('ensures every declared allowed-tool in all 15 skills is a real tool and read-only skills block writes', () => {
       const catalog = loadSkillCatalog();
       const realToolNames = collectAllRealToolNames(catalog);
 
@@ -261,6 +262,16 @@ describe('skillLoader', () => {
       const periodicReflection = catalog.byName.get('periodic-reflection')!;
       expect(periodicReflection.summary.allowedTools).toContain('memory.list_commitments');
       expect(periodicReflection.summary.allowedTools).toContain('memory.save_commitment');
+
+      const localRecall = catalog.byName.get('local-recall')!;
+      expect(localRecall.summary.allowedTools).toBeDefined();
+      expect(localRecall.summary.allowedTools).not.toContain('web.search');
+      for (const writeTool of forbiddenWriteTools) {
+        expect(localRecall.summary.allowedTools).not.toContain(writeTool);
+      }
+      expect(localRecall.summary.allowedTools).toContain('records.query');
+      expect(localRecall.summary.allowedTools).toContain('notes.read');
+      expect(localRecall.summary.allowedTools).toContain('memory.search');
     });
 
     it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {
@@ -278,7 +289,7 @@ describe('skillLoader', () => {
 
       const estimatedTokens = estimatePromptTokens(promptA);
       expect(estimatedTokens).toBeGreaterThanOrEqual(700);
-      expect(estimatedTokens).toBeLessThanOrEqual(900);
+      expect(estimatedTokens).toBeLessThanOrEqual(980);
     });
 
     it('loads Level 2 body cleanly and returns null for unknown skills', () => {

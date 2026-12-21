@@ -7,17 +7,29 @@ import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
 import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
+import { MemoryCenterModal } from '../../components/AIAssistant/MemoryCenterModal';
+import { StartupDotMatrixBackground } from '../../components/AIAssistant/StartupDotMatrixBackground';
 import {
   BookIcon,
+  CalendarIcon,
+  ClipboardIcon,
+  FileTextIcon,
   HistoryIcon,
   MemoryStackIcon,
   MoonIcon,
   PanelLeftIcon,
-  PanelRightIcon,
   PenLineIcon,
+  SunIcon,
+  WorkbenchIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
-import { DSButton, FigmaIcon } from '../../components/design-system';
-import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
+import { FigmaIcon } from '../../components/design-system';
+import {
+  AI_QUICK_TASK_MODES,
+  COMPOSER_TOOLS_QUICK_MODES,
+  WELCOME_QUICK_TASK_MODES,
+  type AIQuickTaskModeDefinition,
+  type AIQuickTaskModeIcon,
+} from '../../shared/ai/quickTaskModes';
 import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatModelOptions';
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
 import { aiMemoryRepository } from '../../repositories/aiMemoryRepository';
@@ -85,6 +97,27 @@ export interface AIAssistantPageProps {
   entryContext?: AIAssistantEntryContext | null;
 }
 
+const renderStartupModeIcon = (icon: AIQuickTaskModeIcon) => {
+  switch (icon) {
+    case 'moon':
+      return <MoonIcon size={18} strokeWidth={1.9} />;
+    case 'book':
+      return <BookIcon size={18} strokeWidth={1.9} />;
+    case 'pen-line':
+      return <PenLineIcon size={18} strokeWidth={1.9} />;
+    case 'history':
+      return <HistoryIcon size={18} strokeWidth={1.9} />;
+    case 'calendar':
+      return <CalendarIcon size={18} strokeWidth={1.9} />;
+    case 'sun':
+      return <SunIcon size={18} strokeWidth={1.9} />;
+    case 'file-text':
+      return <FileTextIcon size={18} strokeWidth={1.9} />;
+    case 'clipboard':
+      return <ClipboardIcon size={18} strokeWidth={1.9} />;
+  }
+};
+
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
   isSurfaceActive = true,
@@ -98,6 +131,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [availableTasks, setAvailableTasks] = useState<Task[]>([]);
   const [availableHabits, setAvailableHabits] = useState<Habit[]>([]);
   const [input, setInput] = useState('');
+  const [activeQuickMode, setActiveQuickMode] = useState<AIQuickTaskModeDefinition | null>(null);
   const [chatModel, setChatModel] = useState('');
   // 思考强度：会话级设置，default 不发送参数（跟随服务商默认）。
   const [chatReasoningEffort, setChatReasoningEffort] =
@@ -122,6 +156,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   );
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [incognito, setIncognito] = useState(false);
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [composerPopoverOpen, setComposerPopoverOpen] = useState(false);
+  const [collapsePopoversSignal, setCollapsePopoversSignal] = useState(0);
   const [savingNoteMessageIds, setSavingNoteMessageIds] = useState<Set<string>>(() => new Set());
   const [retryingPersist, setRetryingPersist] = useState(false);
   const parseInFlightRef = useRef(false);
@@ -410,12 +447,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatPendingClarifications,
     removePoolCandidatesByEntity,
     reflectionLetters,
-    reflectionConsentOpen,
-    reflectionConsentPack,
-    reflectionBusy,
-    startWeeklyReflectionConversation,
-    handleReflectionConsentConfirm,
-    handleReflectionConsentCancel,
     handleRetryChatMessage,
     handleSendComposerMessage,
     handleInspectorTabSelect,
@@ -449,8 +480,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setCandidateUiMeta,
     createCandidateUiMeta,
     setWriteFeedback,
+    activeQuickMode,
+    setActiveQuickMode,
     incognito,
-    defaultInspectorOpen: !isDrawerSurface,
+    defaultInspectorOpen: false,
     surfaceMode,
     onMemoryChanged: memoryCenter.refreshMemory,
   });
@@ -467,6 +500,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const snippet = trimmed.length > 1500 ? truncateUtf16Safe(trimmed, 1500, '\n...') : trimmed;
       handleSendComposerMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
+        { ignoreActiveQuickMode: true },
       );
       return;
     }
@@ -516,6 +550,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleChatReasoningEffortChange,
     handleChatReplyLengthChange,
     handleChatToolStateChange,
+    handleSelectQuickMode,
+    handleClearQuickMode,
+    activateQuickModeById,
     handleQuickPhrase,
     handleEditUserMessage,
   } = useAIAssistantSessionLifecycle({
@@ -543,7 +580,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatController,
     persistChatSessionPatch,
     applyChatClarifications,
-    startWeeklyReflectionConversation,
+    setActiveQuickMode,
     setPersistedChatExecutions,
     setPendingAgentRuns,
     onResetSessionTransientState: resetSessionTurnTransientState,
@@ -631,7 +668,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: chatController.inspectorSelection,
     chatHydrate: chatController.hydrate,
     setChatComposerText: chatController.setComposerText,
-    startWeeklyReflectionConversation,
+    activateQuickModeById,
     dayStartHour,
     logicalToday,
     isDrawerSurface,
@@ -712,11 +749,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     inspectorCitations,
     candidateSnapshots,
     latestCandidateBlockId,
+    memoryCardsContent,
     evidenceInspectorContent,
     linkageStatusLabel,
     pendingWorkbenchCount,
-    isMemoryInspectorActive,
-    handleToggleMemoryCenter,
     handleToggleWorkbench,
   } = useAIAssistantInspectorContent({
     parseResult,
@@ -845,6 +881,28 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return null;
   }, [chatController.messages]);
 
+  const activeSessionTitle = useMemo(() => {
+    if (isDrawerSurface || chatController.messages.length === 0) {
+      return '';
+    }
+    const rawTitle = chatController.activeSession?.title?.trim() ?? '';
+    return rawTitle && rawTitle !== '新对话' ? rawTitle : '';
+  }, [chatController.activeSession?.title, chatController.messages.length, isDrawerSurface]);
+
+  const handleRequestExpandDock = useCallback(() => {
+    setCollapsePopoversSignal((count) => count + 1);
+  }, []);
+
+  const handleToggleMemoryModal = useCallback(() => {
+    setMemoryModalOpen((prev) => {
+      const next = !prev;
+      if (next && memoryCenter.available) {
+        void memoryCenter.refreshMemory();
+      }
+      return next;
+    });
+  }, [memoryCenter]);
+
   return (
     <div
       className="aiwb-root"
@@ -853,6 +911,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       <ChatShell
         surfaceMode={surfaceMode}
         sidebarOpen={!isDrawerSurface && sidebarOpen}
+        onCloseSidebar={handleToggleSidebar}
+        onCloseInspector={chatController.closeInspector}
+        composerPopoverOpen={composerPopoverOpen}
         inspectorOpen={chatController.inspectorOpen}
         isEmpty={chatController.messages.length === 0}
         sessionKey={chatController.activeSession?.id ?? chatSession.id}
@@ -875,6 +936,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             states={chatPendingClarifications}
             onAnswer={chatController.answerClarification}
             busy={chatController.chatBusy}
+            compact={composerPopoverOpen}
+            onRequestExpand={handleRequestExpandDock}
           />
         ) : undefined}
         scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}:${chatController.streamVersion}`}
@@ -890,147 +953,127 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   aria-expanded={sidebarOpen}
                   onClick={handleToggleSidebar}
                 >
-                  <PanelLeftIcon size={16} strokeWidth={2} />
+                  <PanelLeftIcon size={16} strokeWidth={2} active={sidebarOpen} />
                 </button>
               ) : null}
-              {activeEntryContext && onReturnToSource ? (
-                <DSButton
-                  size="sm"
-                  intent="solid"
-                  mode="outlined"
-                  icon={<FigmaIcon name="arrow-left" size={14} />}
+              {!isDrawerSurface && activeEntryContext && onReturnToSource ? (
+                <button
+                  type="button"
+                  className="aiwb-top-link"
                   data-testid="ai-topbar-return-source-btn"
                   aria-label="返回原页面"
                   onClick={() => onReturnToSource(activeEntryContext)}
                 >
-                  返回原页面
-                </DSButton>
+                  <FigmaIcon name="arrow-left" size={14} />
+                  <span>返回原页面</span>
+                </button>
               ) : null}
               <ChatInfoBar
-                sourceLabel={sourceLabel}
-                activeDate={effectiveActiveDate}
-                mode={chatRuntimeSettings.mode}
                 incognito={incognito}
+                compact={isDrawerSurface}
                 statusLabel={linkageStatusLabel}
               />
             </div>
+            {activeSessionTitle ? (
+              <h1 className="aiwb-header__title" title={activeSessionTitle}>
+                {activeSessionTitle}
+              </h1>
+            ) : null}
             <div className="aiwb-header__right">
-              <button
-                type="button"
-                className="aiwb-top-action"
-                data-testid="ai-topbar-memory-btn"
-                aria-expanded={isMemoryInspectorActive}
-                title="查看并管理 AI 记忆与回看依据"
-                onClick={handleToggleMemoryCenter}
-              >
-                <MemoryStackIcon size={15} strokeWidth={2} />
-                <span>记忆中心</span>
-                <span className="aiwb-top-action__num">
-                  {memoryCenter.memorySnapshot
-                    ? memoryCenter.memorySnapshot.memories.length
-                    : memoryAndCoach.visibleMemoryCards.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="aiwb-top-action"
-                data-testid="ai-topbar-inspector-toggle"
-                aria-expanded={chatController.inspectorOpen}
-                aria-label={chatController.inspectorOpen ? '收起工作台' : '展开工作台'}
-                title="依据、候选、动作与历史记录"
-                onClick={handleToggleWorkbench}
-              >
-                <PanelRightIcon size={15} strokeWidth={2} />
-                <span>工作台</span>
-                {(pendingWorkbenchCount + pendingAgentRuns.length + memoryCenter.pendingProposalCount) > 0 ? (
-                  <span className="aiwb-top-action__count">
-                    {pendingWorkbenchCount + pendingAgentRuns.length + memoryCenter.pendingProposalCount}
-                  </span>
-                ) : null}
-              </button>
-              {surfaceMode === 'workbench' && onOpenSettings ? (
-                <DSButton
-                  size="sm"
-                  intent="solid"
-                  mode="outlined"
-                  icon={<FigmaIcon name="settings" size={14} />}
-                  data-testid="ai-topbar-settings-btn"
-                  aria-label="设置"
-                  onClick={onOpenSettings}
-                >
-                  设置
-                </DSButton>
-              ) : null}
+              {(() => {
+                const memoryCount = memoryCenter.memorySnapshot
+                  ? memoryCenter.memorySnapshot.memories.length
+                  : memoryAndCoach.visibleMemoryCards.length;
+                const memoryPendingCount = memoryCenter.pendingProposalCount;
+                const memoryBadgeCount = memoryPendingCount > 0 ? memoryPendingCount : memoryCount;
+                const workbenchPendingCount = pendingWorkbenchCount + pendingAgentRuns.length;
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className="aiwb-top-action"
+                      data-testid="ai-topbar-memory-btn"
+                      aria-expanded={memoryModalOpen}
+                      aria-label="记忆与画像"
+                      title="记忆与画像（跨对话生效的个人档案与长期记忆）"
+                      onClick={handleToggleMemoryModal}
+                    >
+                      <MemoryStackIcon size={16} strokeWidth={1.9} active={memoryModalOpen} />
+                      {memoryBadgeCount > 0 ? (
+                        <span
+                          className={
+                            memoryPendingCount > 0
+                              ? 'aiwb-top-action__badge aiwb-top-action__badge--accent'
+                              : 'aiwb-top-action__badge'
+                          }
+                        >
+                          {memoryBadgeCount}
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      className="aiwb-top-action"
+                      data-testid="ai-topbar-inspector-toggle"
+                      aria-expanded={chatController.inspectorOpen}
+                      aria-label={chatController.inspectorOpen ? '收起工作台' : '展开工作台'}
+                      title={chatController.inspectorOpen ? '收起工作台' : '工作台（候选、动作、依据与历史）'}
+                      onClick={handleToggleWorkbench}
+                    >
+                      <WorkbenchIcon size={16} strokeWidth={1.9} active={chatController.inspectorOpen} />
+                      {workbenchPendingCount > 0 ? (
+                        <span className="aiwb-top-action__badge aiwb-top-action__badge--accent">
+                          {workbenchPendingCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </>
         )}
+        startupBackground={<StartupDotMatrixBackground />}
         startup={(
           <div className="aiwb-startup" data-testid="ai-chat-startup">
+            <div
+              className="aiwb-startup__emblem-slot"
+              data-testid="ai-startup-emblem-slot"
+              aria-hidden="true"
+            />
             <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
             <p className="aiwb-startup__hint">
               {sourceLabel
-                ? `已了解你当前在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`
-                : '可以直接记录、提问、发起整理，或从下面的入口开始。'}
+                ? `已了解你在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`
+                : '可以直接记录、提问，或从下面的快捷入口开始。'}
             </p>
-            <div className="aiwb-startup__cards">
-              <button
-                type="button"
-                className="aiwb-startup-card"
-                aria-label="发起本周复盘"
-                disabled={chatController.chatBusy || reflectionBusy}
-                onClick={() => handleQuickPhrase('本周复盘')}
-              >
-                <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <MoonIcon size={20} strokeWidth={2} />
-                </span>
-                <span className="aiwb-startup-card__body">
-                  <span className="aiwb-startup-card__title">本周复盘</span>
-                  <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封有据可查的温和复盘，并确认一个小行动。</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="aiwb-startup-card"
-                aria-label="开始学业陪跑"
-                onClick={() => handleQuickPhrase('学业陪跑')}
-              >
-                <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <BookIcon size={20} strokeWidth={2} />
-                </span>
-                <span className="aiwb-startup-card__body">
-                  <span className="aiwb-startup-card__title">学业陪跑</span>
-                  <span className="aiwb-startup-card__desc">把学习任务拆成可推进的小步骤，随时追问进度和下一步。</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="aiwb-startup-card"
-                aria-label="快速记录今天"
-                onClick={() => handleQuickPhrase('快速记录')}
-              >
-                <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <PenLineIcon size={20} strokeWidth={2} />
-                </span>
-                <span className="aiwb-startup-card__body">
-                  <span className="aiwb-startup-card__title">快速记录</span>
-                  <span className="aiwb-startup-card__desc">像平时聊天一样记下任务、睡眠、饮食和心情，我来帮你整理成待确认卡片。</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="aiwb-startup-card"
-                aria-label="回看本地记录"
-                onClick={() => handleQuickPhrase('本地回看')}
-              >
-                <span className="aiwb-startup-card__icon" aria-hidden="true">
-                  <HistoryIcon size={20} strokeWidth={2} />
-                </span>
-                <span className="aiwb-startup-card__body">
-                  <span className="aiwb-startup-card__title">本地回看</span>
-                  <span className="aiwb-startup-card__desc">基于本机记录回答「上周做了什么」，不外发任何数据。</span>
-                </span>
-              </button>
-            </div>
+          </div>
+        )}
+        startupSuggestions={(
+          <div className="aiwb-startup__cards">
+            {WELCOME_QUICK_TASK_MODES.map((mode) => {
+              const isModeActive = activeQuickMode?.id === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className="aiwb-startup-card"
+                  data-mode-id={mode.id}
+                  data-active={isModeActive || undefined}
+                  aria-label={mode.label}
+                  aria-pressed={isModeActive}
+                  onClick={() => handleSelectQuickMode(mode)}
+                >
+                  <span className="aiwb-startup-card__icon" aria-hidden="true">
+                    {renderStartupModeIcon(mode.icon)}
+                  </span>
+                  <span className="aiwb-startup-card__body">
+                    <span className="aiwb-startup-card__title">{mode.label}</span>
+                    <span className="aiwb-startup-card__desc">{mode.description}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
         stream={(
@@ -1068,6 +1111,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <InspectorPanel
             open={chatController.inspectorOpen}
             selection={chatController.inspectorSelection}
+            surfaceMode={surfaceMode}
             candidateSnapshots={candidateSnapshots}
             latestCandidateBlockId={latestCandidateBlockId}
             proposals={chatController.proposals}
@@ -1121,8 +1165,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             incognito={incognito}
             onToggleIncognito={handleToggleIncognito}
             quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
+            quickModes={COMPOSER_TOOLS_QUICK_MODES}
+            slashModes={AI_QUICK_TASK_MODES}
+            activeQuickMode={activeQuickMode}
             busy={chatController.chatBusy}
             focusSignal={composerFocusSignal}
+            collapsePopoversSignal={collapsePopoversSignal}
+            onPopoverOpenChange={setComposerPopoverOpen}
             placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={handleChatComposerChange}
             onFlushDraft={flushComposerDraft}
@@ -1130,21 +1179,32 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onCancel={chatController.cancelTurn}
             onModelChange={handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
+            onOpenSettings={onOpenSettings}
             onReasoningEffortChange={handleChatReasoningEffortChange}
             onReplyLengthChange={handleChatReplyLengthChange}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}
+            onSelectQuickMode={handleSelectQuickMode}
+            onClearQuickMode={handleClearQuickMode}
             onClearContext={chatController.clearContext}
           />
         )}
         />
-      <ReflectionConsentModal
-        open={reflectionConsentOpen}
-        pack={reflectionConsentPack}
-        providerModel={activeChatModel}
-        loading={reflectionBusy}
-        onConfirm={handleReflectionConsentConfirm}
-        onCancel={handleReflectionConsentCancel}
+      <MemoryCenterModal
+        open={memoryModalOpen}
+        onClose={() => setMemoryModalOpen(false)}
+        memorySnapshot={memoryCenter.memorySnapshot}
+        memoryLoading={memoryCenter.memoryLoading}
+        incognito={incognito}
+        legacyMemoryContent={memoryCardsContent}
+        onRefreshMemory={memoryCenter.refreshMemory}
+        onConsolidateMemory={memoryCenter.consolidateMemory}
+        consolidatingMemory={memoryCenter.consolidatingMemory}
+        onResolveProfileProposal={memoryCenter.resolveProfileProposal}
+        onUpsertProfileField={memoryCenter.upsertProfileField}
+        onSetProfileLock={memoryCenter.setProfileLock}
+        onUpdateMemoryItem={memoryCenter.updateMemoryItem}
+        onForgetMemoryItem={memoryCenter.forgetMemoryItem}
       />
     </div>
   );

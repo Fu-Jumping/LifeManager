@@ -608,6 +608,7 @@ const AppInner: React.FC = () => {
     const saved = localStorage.getItem('sidebarCollapsed');
     return saved === null ? true : saved === 'true'; // Default to true (collapsed)
   });
+  const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
 
   const [isFocusActive, setIsFocusActive] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
@@ -1053,6 +1054,7 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleCollapse = (value: boolean) => {
+      prevCollapsedBeforeAIRef.current = null;
       setCollapsed(value);
       safeLocalStorageSetItem('sidebarCollapsed', String(value));
   };
@@ -1103,9 +1105,17 @@ const AppInner: React.FC = () => {
       }
       setAiSurfaceMode('workbench');
       setIsAIDrawerOpen(false);
+      // 进入 AI 工作台时自动收窄主导航为图标轨，把横向空间让给对话主舞台
+      if (currentKey !== '11' && !collapsed) {
+        prevCollapsedBeforeAIRef.current = false;
+        setCollapsed(true);
+      }
       if (!alreadyOnWorkbench) {
         dispatchAISurfaceSync();
       }
+    } else if (currentKey === '11' && prevCollapsedBeforeAIRef.current !== null) {
+      setCollapsed(prevCollapsedBeforeAIRef.current);
+      prevCollapsedBeforeAIRef.current = null;
     }
 
     setCurrentKey(key);
@@ -1865,7 +1875,7 @@ const AppInner: React.FC = () => {
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
                     <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                      <FigmaIcon name="sidebar-left" size={15} />
+                      <FigmaIcon name={collapsed ? 'sidebar-left' : 'sidebar-left-filled'} size={15} />
                     </span>
                   </button>
                 </div>
@@ -2022,28 +2032,21 @@ const AppInner: React.FC = () => {
         destroyOnHidden={false}
         rootClassName={paperModalCompatClassNames.drawer}
         extra={(
-          <Space size={8}>
-            <DSButton
-              size="sm"
-              intent="solid"
-              mode="outlined"
-              data-testid="ai-drawer-settings-button"
-              icon="settings"
-              onClick={handleOpenAIDrawerSettings}
-            >
-              设置
-            </DSButton>
-            <DSGhostButton
-              size="sm"
-              iconOnly
-              data-testid="ai-drawer-close-button"
-              aria-label="关闭 AI 助手"
-              icon="close"
-              onClick={handleCloseAIDrawer}
-            />
-          </Space>
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            data-testid="ai-drawer-close-button"
+            aria-label="关闭 AI 助手"
+            title="关闭 AI 助手"
+            icon="close"
+            onClick={handleCloseAIDrawer}
+          />
         )}
         styles={{
+          header: {
+            padding: '10px 16px',
+            minHeight: 48,
+          },
           body: {
             padding: 0,
           },
@@ -2054,7 +2057,7 @@ const AppInner: React.FC = () => {
             surfaceMode="drawer"
             isSurfaceActive={isAIDrawerOpen}
             entryContext={aiAssistantEntry}
-            onOpenSettings={() => openUserOptions('ai')}
+            onOpenSettings={handleOpenAIDrawerSettings}
             onReturnToSource={handleReturnFromAIAssistant}
           />
         </Suspense>

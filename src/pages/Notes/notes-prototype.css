@@ -210,30 +210,23 @@
   flex: none;
 }
 
-/* 左右抽屉切换按钮：清晰轮廓与展开反馈 */
+/* 左右抽屉切换按钮：纯图标无框线 */
 #page-notes .notes-rail-toggle {
   inline-size: 32px;
   min-inline-size: 32px;
   block-size: 32px;
   min-block-size: 32px;
   padding: 0;
-  border: 1px solid var(--n-line);
+  border: 0;
   border-radius: 8px;
-  background: var(--n-bg);
+  background: transparent;
   color: var(--n-text-2);
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 #page-notes .notes-rail-toggle:hover {
   background: var(--lm-paper-surface-hover);
-  border-color: var(--n-line-strong);
   color: var(--n-text);
-}
-
-#page-notes .notes-rail-toggle[aria-expanded="true"] {
-  background: var(--n-accent-soft);
-  border-color: var(--n-accent-line);
-  color: var(--n-accent-strong);
 }
 
 #page-notes .notes-rail-toggle .i {
@@ -1501,17 +1494,16 @@ dialog.paper-dialog.notes-del-folder-dialog {
   inline-size: 28px;
   block-size: 28px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--n-text-2);
   flex: none;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 #page-notes .notes-head-icon-btn:hover {
   background: var(--lm-paper-surface-hover);
-  border-color: var(--n-line);
   color: var(--n-text);
 }
 
@@ -3089,19 +3081,23 @@ dialog.paper-dialog.notes-del-folder-dialog {
   inline-size: 28px;
   block-size: 28px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--n-text-2);
   cursor: pointer;
 }
 
-#page-notes .notes-head-icon-btn:hover,
-#page-notes .notes-head-icon-btn:focus-visible {
-  border-color: var(--n-line);
+#page-notes .notes-head-icon-btn:hover {
   background: var(--lm-paper-surface-hover);
   color: var(--n-text);
-  outline: none;
+}
+
+#page-notes .notes-head-icon-btn:focus-visible {
+  background: var(--lm-paper-surface-hover);
+  color: var(--n-text);
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
 }
 
 #page-notes .notes-stage-head {
