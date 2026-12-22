@@ -1826,4 +1826,39 @@ describe('main window bootstrap', () => {
       | undefined;
     beforeQuitListener?.({ preventDefault: vi.fn() });
   });
+
+  it('does not access destroyed BrowserWindow webContents or id when closed event fires', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0]!;
+    const closedListener = win.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+      | (() => void)
+      | undefined;
+    expect(closedListener).toBeTypeOf('function');
+
+    // Simulate real Electron 40 native behavior: by the time 'closed' fires, win is destroyed
+    // and reading win.webContents or win.id throws TypeError: Object has been destroyed.
+    win.isDestroyed = vi.fn(() => true);
+    Object.defineProperty(win, 'webContents', {
+      configurable: true,
+      get: () => {
+        throw new TypeError('Object has been destroyed');
+      },
+    });
+    Object.defineProperty(win, 'id', {
+      configurable: true,
+      get: () => {
+        throw new TypeError('Object has been destroyed');
+      },
+    });
+
+    expect(() => closedListener!()).not.toThrow();
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    beforeQuitListener?.({ preventDefault: vi.fn() });
+  });
 });

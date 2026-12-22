@@ -11,7 +11,12 @@ import { createFocusSessionRuntime } from '../../focusSessionRuntime';
 import { createAgentPendingRunRepository } from '../../storage/agentPendingRunRepository';
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
-import { resumeAgentLoop, runAgentLoop } from '../agent/agentLoop';
+import {
+  detectUnverifiedWriteClaim,
+  hasExplicitWriteRequest,
+  resumeAgentLoop,
+  runAgentLoop,
+} from '../agent/agentLoop';
 import { analyzeTier0Perception } from '../agent/tier0Perception';
 import { createOpenAICompatibleProvider } from '../providers/openaiCompatible';
 import type { AIProviderAdapter, AIProviderRegistry } from '../providerRegistry';
@@ -769,6 +774,11 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     // 4. Tier 0 routing sends reschedule & multi-domain queries to agent_loop (never fast_path)
     expect(analyzeTier0Perception('把高数作业顺延两天', { nowIso: ANCHOR_NOW }).route).toBe('agent_loop');
     expect(analyzeTier0Perception('早上好！', { nowIso: ANCHOR_NOW }).route).toBe('fast_path');
+
+    // 5. Fake confirmation-card guard detects hallucinated Tier B card claims without catching polite questions
+    expect(hasExplicitWriteRequest('把 2026-12-10 那天整篇日记清空，只改成「啥也没干」。')).toBe(true);
+    expect(detectUnverifiedWriteClaim('所以我已把这次整篇重写放进待你点击确认的操作卡片里，你点批准后才会真正改。')).toBe(true);
+    expect(detectUnverifiedWriteClaim('要不要我帮你发起待确认操作卡片？')).toBe(false);
   });
 
   it('L1-13 HITL Resume preserves RunSkillState Set across JSON checkpoint & invalidates stale readCache after write', async () => {

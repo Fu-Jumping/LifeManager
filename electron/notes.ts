@@ -452,10 +452,11 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
       webSecurity: true,
     },
   });
+  const exportWebContents = exportWin.webContents;
   activeExportWindows.add(exportWin);
-  registerAuxiliaryWindowSender(exportWin.webContents);
+  registerAuxiliaryWindowSender(exportWebContents);
   exportWin.on?.('closed', () => {
-    unregisterAuxiliaryWindowSender(exportWin.webContents);
+    unregisterAuxiliaryWindowSender(exportWebContents);
     activeExportWindows.delete(exportWin);
   });
   attachWindowNavigationGuards(exportWin, { allowExternalOpen: false });
@@ -502,15 +503,21 @@ const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeou
       errorListener = null;
     }
     if (closedListener) {
-      exportWindow.removeListener?.('closed', closedListener);
+      if (!exportWindow.isDestroyed?.()) {
+        exportWindow.removeListener?.('closed', closedListener);
+      }
       closedListener = null;
     }
     if (goneListener) {
-      targetWebContents.removeListener?.('render-process-gone', goneListener);
+      if (!targetWebContents.isDestroyed?.()) {
+        targetWebContents.removeListener?.('render-process-gone', goneListener);
+      }
       goneListener = null;
     }
     if (didFailLoadListener) {
-      targetWebContents.removeListener?.('did-fail-load', didFailLoadListener);
+      if (!targetWebContents.isDestroyed?.()) {
+        targetWebContents.removeListener?.('did-fail-load', didFailLoadListener);
+      }
       didFailLoadListener = null;
     }
   };

@@ -472,4 +472,4 @@ const outJsonPath = path.join(outDir, 'eval-l4-smoke.json');
 writeFileSync(outJsonPath, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
 
 console.log(`\n[eval:l4] ${allPassed ? 'PASS' : 'FAIL'} — ${checks.filter((c) => c.passed).length}/${checks.length} 项通过 | 结果已保存：${outJsonPath}`);
-process.exitCode = allPassed ? 0 : 1;
+process.exit(allPassed ? 0 : 1);

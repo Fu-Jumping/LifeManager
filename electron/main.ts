@@ -475,7 +475,7 @@ function registerWindowIpc () {
 
     const nextFullscreen = enabled === true;
     window.setFullScreen(nextFullscreen);
-    if (mainWindow && window.id === mainWindow.id) {
+    if (mainWindow && !mainWindow.isDestroyed() && window.id === mainWindow.id) {
       focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
     }
     return window.isFullScreen();
@@ -810,6 +810,7 @@ function createWindow () {
     }
   });
 
+  const winWebContents = win.webContents;
   win.setMenuBarVisibility(false);
   attachWindowNavigationGuards(win, { allowExternalOpen: true });
 
@@ -829,11 +830,11 @@ function createWindow () {
   });
 
   win.on('maximize', () => {
-    win.webContents.send('window-maximized-state', true);
+    safeWebContentsSend(win, 'window-maximized-state', true);
   });
 
   win.on('unmaximize', () => {
-    win.webContents.send('window-maximized-state', false);
+    safeWebContentsSend(win, 'window-maximized-state', false);
   });
 
   const ZOOM_STEP = 0.1;
@@ -887,19 +888,19 @@ function createWindow () {
   const autoUpdaterHandlers: Array<[string, (...args: unknown[]) => void]> = [];
   if (UPDATES_ENABLED) {
     const onUpdateAvailable = (info: unknown) => {
-      if (!win.isDestroyed()) win.webContents.send('update-available', info);
+      safeWebContentsSend(win, 'update-available', info);
     };
     const onUpdateNotAvailable = (info: unknown) => {
-      if (!win.isDestroyed()) win.webContents.send('update-not-available', info);
+      safeWebContentsSend(win, 'update-not-available', info);
     };
     const onUpdateError = (err: unknown) => {
-      if (!win.isDestroyed()) win.webContents.send('update-error', String(err));
+      safeWebContentsSend(win, 'update-error', String(err));
     };
     const onDownloadProgress = (progressObj: unknown) => {
-      if (!win.isDestroyed()) win.webContents.send('download-progress', progressObj);
+      safeWebContentsSend(win, 'download-progress', progressObj);
     };
     const onUpdateDownloaded = (info: unknown) => {
-      if (!win.isDestroyed()) win.webContents.send('update-downloaded', info);
+      safeWebContentsSend(win, 'update-downloaded', info);
     };
     autoUpdaterHandlers.push(
       ['update-available', onUpdateAvailable],
@@ -935,13 +936,13 @@ function createWindow () {
   });
   win.on('closed', () => {
     focusFloatingWindowManager?.setMainFullscreen(false);
-    unregisterMainWindowSender(win.webContents);
+    unregisterMainWindowSender(winWebContents);
     cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
     for (const [eventName, listener] of autoUpdaterHandlers) {
       autoUpdater.removeListener(eventName, listener);
     }
-    if (mainWindow?.id === win.id) {
+    if (mainWindow === win) {
       mainWindow = null;
     }
   });
@@ -951,7 +952,7 @@ function createWindow () {
     void trayManager?.handleWindowClose(event, win);
   });
 
-  registerMainWindowSender(win.webContents);
+  registerMainWindowSender(winWebContents);
   mainWindow = win;
   return win;
 }

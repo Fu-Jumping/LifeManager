@@ -727,8 +727,9 @@ export const createFocusFloatingWindowManager = ({
           webSecurity: true,
         },
       });
+      const winWebContents = win.webContents;
       floatingWindow = win;
-      registerAuxiliaryWindowSender(win.webContents);
+      registerAuxiliaryWindowSender(winWebContents);
       attachWindowNavigationGuards(win, { allowExternalOpen: false });
 
       win.setAlwaysOnTop(true, 'floating');
@@ -737,7 +738,7 @@ export const createFocusFloatingWindowManager = ({
       win.on('resize', scheduleNativeResizeCommit);
       win.on('resized', commitNativeResizeState);
       win.on('closed', () => {
-        unregisterAuxiliaryWindowSender(win.webContents);
+        unregisterAuxiliaryWindowSender(winWebContents);
         clearNativeResizeCommitTimer();
         if (floatingWindow === win) {
           floatingWindow = null;

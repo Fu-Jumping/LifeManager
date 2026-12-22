@@ -1076,4 +1076,21 @@ describe('focus floating window manager', () => {
 
     expect(revealMainWindowMock).toHaveBeenCalledTimes(1);
   });
+
+  it('does not throw when closed event fires after BrowserWindow native object is destroyed', async () => {
+    const manager = createManager();
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+
+    win.isDestroyed = vi.fn(() => true);
+    Object.defineProperty(win, 'webContents', {
+      configurable: true,
+      get: () => {
+        throw new TypeError('Object has been destroyed');
+      },
+    });
+
+    expect(() => win.emit('closed')).not.toThrow();
+    expect(manager.getWindow()).toBeNull();
+  });
 });
