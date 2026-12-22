@@ -25,6 +25,8 @@ npm run eval:l1
 npm run eval:l2
 npm run eval:l3
 npm run eval:l4
+npm run eval:real
+npm run eval:persona
 npm run build
 npm run dev
 ```
@@ -34,10 +36,12 @@ npm run dev
 - `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
-- `eval:l1`：L1 离线空库生命链门禁（既有 28 项 `k=3` 红线/能力 + 12 组空库全周期非 Mock 守卫，~15 秒 / ¥0）
+- `eval:l1`：L1 离线安全与状态机总门禁（既有 28 项 `k=3` 红线/能力 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 15 技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
 - `eval:l2`：L2 主力渠道 6 支流式与原生调用零退化硬探针（支持 `--mode dry-run` 零成本干跑、`--provider deepseek`）
 - `eval:l3`：L3 精选 14 组多轮真人剧本（4 红线 + 10 能力，支持 `--mode dry-run`）
-- `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe`）真机 5 项冒烟验收（~16 秒 / ¥0，支持 `--live`）
+- `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe` 或 `--exe <安装路径>`）真机 10 项验收（含打包技能、流式落盘、项目进度直点、界面手改后聊天撤销覆盖保护弹窗、设置无改动关闭、记忆中文标签、睡眠纯午睡/跨午夜提示、真实关窗零崩溃与正式库 MD5 零漂移，~24 秒 / ¥0，支持 `--live`）
+- `eval:real`：精选 24 组高对抗真人多轮固定剧本（跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
+- `eval:persona`：5 组动态 AI 扮演真人评测（另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/修改确认卡，含中途模拟界面手改库触发撤销保护，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
 - `build`：做 TypeScript + Vite 正式构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 

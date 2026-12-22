@@ -326,6 +326,26 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
       rmSync(outRoot, { recursive: true, force: true });
     }
   });
+
+  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (5 dynamic personas)', () => {
+    const realDry = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts/eval/run-eval-real.mjs'), '--dry-run'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
+    expect(realDry.status).toBe(0);
+    expect(realDry.stdout).toContain('S01');
+    expect(realDry.stdout).toContain('S47');
+
+    const personaDry = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts/eval/run-eval-persona.mjs'), '--dry-run'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
+    expect(personaDry.status).toBe(0);
+    expect(personaDry.stdout).toContain('P1_EXAM_NEGOTIATOR');
+    expect(personaDry.stdout).toContain('P5_DIARY_AND_PRIVACY_SKEPTIC');
+  });
 });
 
 function workRootOrOutRoot(p: string) {
