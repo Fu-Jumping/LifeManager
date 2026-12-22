@@ -542,4 +542,71 @@ describe('ProfileAndMemoryPanel', () => {
     expect(screen.getByTestId('ai-memory-tab-commitments')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('暂无进行中的温和约定')).toBeInTheDocument();
   });
+
+  it('renders raw English profile keys like study_preference as Chinese labels and submits Chinese label on edit (RC-6)', () => {
+    const onUpsertProfile = vi.fn();
+    render(
+      <ProfileAndMemoryPanel
+        snapshot={createMockSnapshot({
+          profileFields: [
+            {
+              fieldKey: 'study_preference',
+              category: 'study',
+              label: 'study_preference',
+              valueText: '番茄钟配合先易后难',
+              authority: 'ai_inferred',
+              confidence: 0.9,
+              evidenceCount: 2,
+              evidenceRefs: [],
+              privacyLevel: 'standard',
+              updatedBy: 'ai',
+              createdAt: '2026-12-20T00:00:00.000Z',
+              updatedAt: '2026-12-20T00:00:00.000Z',
+            },
+            {
+              fieldKey: 'custom_unknown_metric',
+              category: 'personal',
+              label: 'custom_unknown_metric',
+              valueText: '喜欢安静环境',
+              authority: 'ai_inferred',
+              confidence: 0.7,
+              evidenceCount: 1,
+              evidenceRefs: [],
+              privacyLevel: 'standard',
+              updatedBy: 'ai',
+              createdAt: '2026-12-20T00:00:00.000Z',
+              updatedAt: '2026-12-20T00:00:00.000Z',
+            },
+          ],
+        })}
+        onUpsertProfile={onUpsertProfile}
+      />,
+    );
+
+    const studyField = screen.getByTestId('ai-profile-field-study_preference');
+    expect(studyField).toHaveAttribute('aria-label', '学习偏好');
+    expect(within(studyField).getByText('学习偏好')).toBeInTheDocument();
+    expect(within(studyField).queryByText('study_preference')).toBeNull();
+
+    const unknownField = screen.getByTestId('ai-profile-field-custom_unknown_metric');
+    expect(unknownField).toHaveAttribute('aria-label', '个人偏好');
+    expect(within(unknownField).queryByText('custom_unknown_metric')).toBeNull();
+
+    fireEvent.click(within(studyField).getByRole('button', { name: '编辑' }));
+    expect(within(studyField).getByLabelText('编辑偏好内容 学习偏好')).toBeInTheDocument();
+    expect(within(studyField).getByLabelText('隐私等级 学习偏好')).toBeInTheDocument();
+    fireEvent.change(within(studyField).getByTestId('ai-profile-edit-input-study_preference'), {
+      target: { value: '上午专注攻克难题' },
+    });
+    fireEvent.click(within(studyField).getByRole('button', { name: '保存' }));
+
+    expect(onUpsertProfile).toHaveBeenCalledWith({
+      fieldKey: 'study_preference',
+      category: 'study',
+      label: '学习偏好',
+      valueText: '上午专注攻克难题',
+      privacyLevel: 'standard',
+      lock: false,
+    });
+  });
 });

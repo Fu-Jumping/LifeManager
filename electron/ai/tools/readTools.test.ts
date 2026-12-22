@@ -1692,4 +1692,99 @@ describe('readTools', () => {
       expect(deletedIntake?.deletedAt).toBe('2026-12-11T03:30:00.000Z');
     }
   });
+
+  it('RC-6: normalizes invalid progressConfig totals/counts and exposes finite diet calories in query and daily snapshot', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks.push({
+      id: 't-dirty-progress',
+      title: '脏数据进度项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-12-11',
+      planDate: '2026-12-11',
+      isDailyPlan: true,
+      timeSpent: 0,
+      progressConfig: {
+        type: 'count',
+        total: null as unknown as number,
+        unit: '页',
+        currentCount: -3,
+      },
+      createdAt: '2026-12-11T00:00:00.000Z',
+      updatedAt: '2026-12-11T00:00:00.000Z',
+    });
+    snapshot.dietRecords.push({
+      id: 'diet-cal-1',
+      date: '2026-12-11',
+      time: '12:30',
+      type: 'lunch',
+      name: '轻食鸡胸肉碗',
+      tags: ['healthy'],
+      cost: 28,
+      calories: 520,
+      createdAt: '2026-12-11T04:30:00.000Z',
+      updatedAt: '2026-12-11T04:30:00.000Z',
+      deletedAt: null,
+    });
+
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: () => snapshot,
+        ftsRepo: null,
+        memoryRepo: null,
+        now: () => '2026-12-11T08:00:00.000Z',
+      }),
+    );
+
+    const taskQuery = await bus.executeToolCall(
+      {
+        id: 'rc6-q-tasks',
+        name: 'records.query',
+        args: { collection: 'tasks', dateRange: { start: '2026-12-11', end: '2026-12-11' } },
+      },
+      makeContext(),
+    );
+    expect(taskQuery.kind).toBe('ok');
+    if (taskQuery.kind === 'ok') {
+      const items = (taskQuery.data as { items: Array<Record<string, unknown>> }).items;
+      const dirty = items.find((item) => item.id === 't-dirty-progress');
+      expect(dirty?.progressSummary).toEqual({
+        type: 'count',
+        total: 1,
+        unit: '页',
+        currentCount: 0,
+      });
+    }
+
+    const dietQuery = await bus.executeToolCall(
+      {
+        id: 'rc6-q-diet',
+        name: 'records.query',
+        args: { collection: 'dietRecords', dateRange: { start: '2026-12-11', end: '2026-12-11' } },
+      },
+      makeContext(),
+    );
+    expect(dietQuery.kind).toBe('ok');
+    if (dietQuery.kind === 'ok') {
+      const items = (dietQuery.data as { items: Array<Record<string, unknown>> }).items;
+      const calMeal = items.find((item) => item.id === 'diet-cal-1');
+      expect(calMeal?.calories).toBe(520);
+    }
+
+    const snapRes = await bus.executeToolCall(
+      { id: 'rc6-snap', name: 'context.get_daily_snapshot', args: { date: '2026-12-11' } },
+      makeContext(),
+    );
+    expect(snapRes.kind).toBe('ok');
+    if (snapRes.kind === 'ok') {
+      const data = snapRes.data as {
+        tasks: { planned: Array<{ id: string; progressConfig?: { total: number; currentCount: number } }> };
+        diet: { meals: Array<{ id: string; calories?: number }> };
+      };
+      const dirtyTask = data.tasks.planned.find((t) => t.id === 't-dirty-progress');
+      expect(dirtyTask?.progressConfig).toMatchObject({ total: 1, currentCount: 0 });
+      const calMeal = data.diet.meals.find((m) => m.id === 'diet-cal-1');
+      expect(calMeal?.calories).toBe(520);
+    }
+  });
 });

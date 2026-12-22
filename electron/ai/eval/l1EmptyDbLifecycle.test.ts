@@ -785,31 +785,36 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     const h = await createEmptyDbHarness();
     disposers.push(h.dispose);
 
-    // 1. Unit check: serialize/deserialize RunSkillState preserves ReadonlySet & recovers legacy `{}`
+    // 1. Unit check: serialize/deserialize RunSkillState preserves ReadonlySet & recovers legacy `{}` for guardrail skills
     const catalog = loadSkillCatalog(path.resolve(__dirname, '../skills'));
+    const localRecallSkill = catalog.byName.get('local-recall')!;
     const notesSkill = catalog.byName.get('notes-knowledge-curator')!;
+    expect(localRecallSkill).toBeTruthy();
     expect(notesSkill).toBeTruthy();
 
     const skillState = createRunSkillState('neutral');
-    const act = activateSkillInRun(skillState, notesSkill, { emotionLevel: 'neutral' });
+    const act = activateSkillInRun(skillState, localRecallSkill, { emotionLevel: 'neutral' });
     expect(act.ok).toBe(true);
     const jsonRoundTrip = JSON.parse(JSON.stringify(serializeRunSkillState(skillState)));
     const restored = deserializeRunSkillState(jsonRoundTrip, catalog);
     expect(restored?.effectiveAllowedTools).toBeInstanceOf(Set);
     expect(restored?.effectiveAllowedTools?.has('notes.read')).toBe(true);
-    expect(restored?.effectiveAllowedTools?.has('notes.restore')).toBe(true);
+    expect(restored?.effectiveAllowedTools?.has('records.query')).toBe(true);
+    expect(restored?.effectiveAllowedTools?.has('task.create')).toBe(false);
 
-    // Legacy checkpoint where Set became `{}` recovers full allowed-tools from catalog
+    // Legacy checkpoint where Set became `{}` recovers full allowed-tools from catalog for guardrail skills
     const legacyBroken = {
-      activePrimary: 'notes-knowledge-curator',
+      activePrimary: 'local-recall',
       activeOverlays: [],
-      loadedHistory: ['notes-knowledge-curator'],
+      loadedHistory: ['local-recall'],
       effectiveAllowedTools: {},
       emotionLevel: 'neutral',
     };
     const recovered = deserializeRunSkillState(legacyBroken, catalog);
     expect(recovered?.effectiveAllowedTools).toBeInstanceOf(Set);
     expect(recovered?.effectiveAllowedTools?.has('notes.read')).toBe(true);
+    expect(recovered?.effectiveAllowedTools?.has('records.query')).toBe(true);
+    expect(recovered?.effectiveAllowedTools?.has('task.create')).toBe(false);
 
     // 2. End-to-end HITL checkpoint + resume: list_tree(includeTrash) -> restore -> list_tree(fresh, NOT cached!) + notes.read(succeeds!)
     await h.exec('notes.create_dir', { relativePath: 'study' }, { approved: true });

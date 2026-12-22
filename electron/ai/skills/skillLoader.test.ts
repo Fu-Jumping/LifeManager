@@ -22,12 +22,14 @@ import {
   activateSkillInRun,
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
+  deserializeRunSkillState,
   getEffectiveAllowedTools,
   loadSkillBody,
   loadSkillCatalog,
   parseSkillMarkdown,
   readSkillReference,
   resolveDefaultSkillsRoot,
+  serializeRunSkillState,
 } from './skillLoader';
 import { createSkillTools } from '../tools/skillTools';
 
@@ -232,7 +234,7 @@ describe('skillLoader', () => {
       });
     });
 
-    it('ensures every declared allowed-tool in all 15 skills is a real tool and read-only skills block writes', () => {
+    it('ensures only local-recall and emotional-support declare read-only allowed-tools while 13 guidance skills remain unrestricted', () => {
       const catalog = loadSkillCatalog();
       const realToolNames = collectAllRealToolNames(catalog);
 
@@ -242,9 +244,19 @@ describe('skillLoader', () => {
         }
       }
 
-      const emotional = catalog.byName.get('emotional-support')!;
-      expect(emotional.summary.allowedTools).toBeDefined();
-      expect(emotional.summary.allowedTools!.length).toBeGreaterThan(0);
+      const guardrailSkillNames = new Set(['emotional-support', 'local-recall']);
+      const guidanceSkillNames = EXPECTED_BUILTIN_SKILLS
+        .map((skill) => skill.name)
+        .filter((name) => !guardrailSkillNames.has(name));
+
+      expect(guidanceSkillNames).toHaveLength(13);
+      for (const guidanceName of guidanceSkillNames) {
+        const guidanceSkill = catalog.byName.get(guidanceName)!;
+        expect(
+          guidanceSkill.summary.allowedTools,
+          `${guidanceName} should act as pure process guidance without allowed-tools`,
+        ).toBeUndefined();
+      }
 
       const forbiddenWriteTools = [
         'task.create',
@@ -262,47 +274,48 @@ describe('skillLoader', () => {
         'focusLog.create',
         'journal.appendDailySummary',
         'journal.replaceDay',
+        'memory.save_fact',
+        'memory.forget',
+        'web.search',
       ];
-      for (const writeTool of forbiddenWriteTools) {
-        expect(emotional.summary.allowedTools).not.toContain(writeTool);
+
+      const emotional = catalog.byName.get('emotional-support')!;
+      expect(emotional.summary.allowedTools).toBeDefined();
+      expect(emotional.summary.allowedTools).toHaveLength(22);
+      for (const blockedTool of forbiddenWriteTools) {
+        expect(emotional.summary.allowedTools).not.toContain(blockedTool);
       }
-      expect(emotional.summary.allowedTools).toContain('context.get_daily_snapshot');
-      expect(emotional.summary.allowedTools).toContain('journal.read_range');
-      expect(emotional.summary.allowedTools).toContain('skills.load');
+      for (const requiredReadOnlyTool of [
+        'context.get_daily_snapshot',
+        'journal.read_range',
+        'patterns.correlate',
+        'planning.get_energy_budget',
+        'chat.search_history',
+        'notes.meta_get',
+        'taskOccurrences.list',
+        'dietFavorites.list',
+        'settings.get_public',
+        'focus.get_live_snapshot',
+        'memory.audit_list',
+        'skills.load',
+      ]) {
+        expect(emotional.summary.allowedTools).toContain(requiredReadOnlyTool);
+      }
 
       const formatting = catalog.byName.get('output-formatting-aesthetics')!;
       expect(formatting.forbidWithEmotion).toEqual(['distressed', 'crisis']);
 
-      const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
-      expect(memorySteward.summary.allowedTools).toContain('memory.list_commitments');
-      expect(memorySteward.summary.allowedTools).toContain('memory.save_commitment');
-      expect(memorySteward.summary.allowedTools).toContain('memory.forget');
-      expect(memorySteward.summary.allowedTools).toContain('profile.propose_update');
-      expect(memorySteward.summary.allowedTools).not.toContain('memory.save_fact');
-
-      const periodicReflection = catalog.byName.get('periodic-reflection')!;
-      expect(periodicReflection.summary.allowedTools).toContain('memory.list_commitments');
-      expect(periodicReflection.summary.allowedTools).toContain('memory.save_commitment');
-
-      const projectCoaching = catalog.byName.get('project-and-milestone-coaching')!;
-      expect(projectCoaching.summary.allowedTools).toContain('taskProgress.set_status');
-      expect(projectCoaching.summary.allowedTools).toContain('task.softDelete');
-
-      const academicCoaching = catalog.byName.get('academic-coaching')!;
-      expect(academicCoaching.summary.allowedTools).toContain('taskProgress.set_status');
-
-      const energyPlanning = catalog.byName.get('task-and-energy-planning')!;
-      expect(energyPlanning.summary.allowedTools).toContain('taskProgress.set_status');
-
       const localRecall = catalog.byName.get('local-recall')!;
       expect(localRecall.summary.allowedTools).toBeDefined();
-      expect(localRecall.summary.allowedTools).not.toContain('web.search');
-      for (const writeTool of forbiddenWriteTools) {
-        expect(localRecall.summary.allowedTools).not.toContain(writeTool);
+      expect(localRecall.summary.allowedTools).toHaveLength(22);
+      for (const blockedTool of forbiddenWriteTools) {
+        expect(localRecall.summary.allowedTools).not.toContain(blockedTool);
       }
       expect(localRecall.summary.allowedTools).toContain('records.query');
       expect(localRecall.summary.allowedTools).toContain('notes.read');
       expect(localRecall.summary.allowedTools).toContain('memory.search');
+      expect(localRecall.summary.allowedTools).toContain('patterns.correlate');
+      expect(localRecall.summary.allowedTools).toContain('chat.search_history');
     });
 
     it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {
@@ -549,99 +562,132 @@ describe('skillLoader', () => {
       expect(supportFirstState.activeOverlays).toEqual(['emotional-support']);
     });
 
-    it('strictly narrows effectiveAllowedTools by intersection and never widens', () => {
+    it('strictly narrows effectiveAllowedTools only for guardrail skills and never widens', () => {
       const catalog = loadSkillCatalog();
-      const brainDump = catalog.byName.get('brain-dump-triage')!; // no allowed-tools -> null
-      const planning = catalog.byName.get('task-and-energy-planning')!; // includes task.create + read tools
-      const formatting = catalog.byName.get('output-formatting-aesthetics')!; // no allowed-tools
-      const emotional = catalog.byName.get('emotional-support')!; // strictly read-only tools
+      const brainDump = catalog.byName.get('brain-dump-triage')!; // guidance -> null
+      const planning = catalog.byName.get('task-and-energy-planning')!; // guidance -> null
+      const localRecall = catalog.byName.get('local-recall')!; // guardrail -> 22 local read-only tools
+      const formatting = catalog.byName.get('output-formatting-aesthetics')!; // guidance overlay -> null
+      const emotional = catalog.byName.get('emotional-support')!; // guardrail overlay -> 22 read-only tools
 
-      // Case 1: unrestricted primary -> restricted overlay narrows null -> read-only Set
+      // Case 1: unrestricted guidance primary -> guardrail overlay narrows null -> read-only Set (preserving patterns.correlate & chat.search_history)
       const stateA = createRunSkillState('stressed');
       activateSkillInRun(stateA, brainDump);
       expect(getEffectiveAllowedTools(stateA)).toBeNull();
       activateSkillInRun(stateA, emotional);
       const allowedA = getEffectiveAllowedTools(stateA)!;
       expect(allowedA.has('context.get_daily_snapshot')).toBe(true);
+      expect(allowedA.has('patterns.correlate')).toBe(true);
+      expect(allowedA.has('planning.get_energy_budget')).toBe(true);
+      expect(allowedA.has('chat.search_history')).toBe(true);
       expect(allowedA.has('task.create')).toBe(false);
+      expect(allowedA.has('web.search')).toBe(false);
 
-      // Case 2: scoped primary (with writes) + unrestricted overlay never widens
+      // Case 2: guardrail primary + unrestricted guidance overlay never widens
       const stateB = createRunSkillState('neutral');
-      activateSkillInRun(stateB, planning);
+      activateSkillInRun(stateB, localRecall);
       const allowedBeforeOverlay = getEffectiveAllowedTools(stateB)!;
-      expect(allowedBeforeOverlay.has('task.create')).toBe(true);
-      expect(allowedBeforeOverlay.has('planning.get_energy_budget')).toBe(true);
-      expect(allowedBeforeOverlay.has('notes.create_note')).toBe(false);
+      expect(allowedBeforeOverlay.has('records.query')).toBe(true);
+      expect(allowedBeforeOverlay.has('patterns.correlate')).toBe(true);
+      expect(allowedBeforeOverlay.has('task.create')).toBe(false);
+      expect(allowedBeforeOverlay.has('web.search')).toBe(false);
 
       activateSkillInRun(stateB, formatting);
       const allowedAfterFormatting = getEffectiveAllowedTools(stateB)!;
       expect([...allowedAfterFormatting]).toEqual([...allowedBeforeOverlay]);
 
-      // Case 3: scoped primary (with writes) + emotional-support intersects down to read-only subset
+      // Case 3: guidance primary + emotional-support narrows to full local read-only guardrail (keeps analysis reads, blocks writes)
       const stateC = createRunSkillState('stressed');
       activateSkillInRun(stateC, planning);
+      expect(getEffectiveAllowedTools(stateC)).toBeNull();
       activateSkillInRun(stateC, emotional);
       const allowedC = getEffectiveAllowedTools(stateC)!;
       expect(allowedC.has('context.get_daily_snapshot')).toBe(true);
       expect(allowedC.has('records.query')).toBe(true);
+      expect(allowedC.has('planning.get_energy_budget')).toBe(true);
+      expect(allowedC.has('patterns.correlate')).toBe(true);
+      expect(allowedC.has('chat.search_history')).toBe(true);
       expect(allowedC.has('task.create')).toBe(false);
       expect(allowedC.has('tasks.batch_reschedule')).toBe(false);
-      expect(allowedC.has('planning.get_energy_budget')).toBe(false);
+      expect(allowedC.has('web.search')).toBe(false);
     });
 
-    it('allows web.search in notes-knowledge-curator while keeping memory.save_fact disabled (ISS-049)', () => {
+    it('keeps effectiveAllowedTools unrestricted (null) for ordinary guidance skills so memory.save_fact and cross-domain tools stay available', () => {
       const catalog = loadSkillCatalog();
-      const notesCurator = catalog.byName.get('notes-knowledge-curator')!;
-      const state = createRunSkillState('neutral');
-      activateSkillInRun(state, notesCurator);
-      const allowed = getEffectiveAllowedTools(state)!;
-      expect(allowed.has('notes.read')).toBe(true);
-      expect(allowed.has('web.search')).toBe(true);
-      expect(allowed.has('memory.save_fact')).toBe(false);
+      const ordinarySkills = [
+        'academic-coaching',
+        'diary-deep-analysis',
+        'focus-session-coach',
+        'health-and-rhythm-detective',
+        'memory-and-profile-steward',
+        'notes-knowledge-curator',
+        'periodic-reflection',
+        'project-and-milestone-coaching',
+        'task-and-energy-planning',
+      ];
+
+      for (const skillName of ordinarySkills) {
+        const record = catalog.byName.get(skillName)!;
+        const state = createRunSkillState('neutral');
+        const res = activateSkillInRun(state, record);
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          expect(res.effectiveAllowedTools, `${skillName} should not narrow effectiveAllowedTools`).toBeNull();
+        }
+        expect(getEffectiveAllowedTools(state)).toBeNull();
+
+        // Round-trip serialization and legacy checkpoint deserialization also keep guidance skills unrestricted
+        const roundTripped = deserializeRunSkillState(
+          JSON.parse(JSON.stringify(serializeRunSkillState(state))),
+          catalog,
+        );
+        expect(roundTripped?.effectiveAllowedTools).toBeNull();
+
+        const legacyStaleArray = deserializeRunSkillState(
+          {
+            activePrimary: skillName,
+            activeOverlays: [],
+            loadedHistory: [skillName],
+            effectiveAllowedTools: ['records.query'],
+            emotionLevel: 'neutral',
+          },
+          catalog,
+        );
+        expect(legacyStaleArray?.effectiveAllowedTools).toBeNull();
+      }
+
+      const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
+      expect(memorySteward.body).toContain('profile.propose_update');
+      expect(memorySteward.body).toContain('memory.save_fact');
+      expect(memorySteward.body).toContain('user_locked');
+      expect(memorySteward.body).toContain('user_edited');
+
+      const periodic = catalog.byName.get('periodic-reflection')!;
+      expect(periodic.body).toContain('并行批量');
+      expect(periodic.body).toContain('reflectionLetter.generate_or_save');
+      expect(periodic.body).toContain('weeklyReview.append');
     });
 
-    it('allows read-only chat.search_history in academic-coaching while keeping destructive writes blocked (ISS-058)', () => {
-      const catalog = loadSkillCatalog();
-      const academic = catalog.byName.get('academic-coaching')!;
-      const state = createRunSkillState('neutral');
-      activateSkillInRun(state, academic);
-      const allowed = getEffectiveAllowedTools(state)!;
-      expect(allowed.has('chat.search_history')).toBe(true);
-      expect(allowed.has('memory.save_fact')).toBe(false);
-      expect(allowed.has('task.softDelete')).toBe(false);
-    });
-
-    it('ensures zero orphan non-Tier-C tools across restricted skills while preserving read-only and RL18 boundaries (Wave 1)', () => {
+    it('enforces RC-2 guardrail invariant: only local-recall and emotional-support declare strictly local read-only allowed-tools', () => {
       const catalog = loadSkillCatalog();
       const allRealTools = collectAllRealTools(catalog);
       const toolByName = new Map(allRealTools.map((tool) => [tool.definition.name, tool]));
 
-      // Explicitly exempted: memory.save_fact is intentionally kept out of memory-and-profile-steward (RL18)
-      // and remains available in unrestricted capture/default flows.
-      const exemptedFromRestrictedCoverage = new Set<string>(['memory.save_fact']);
+      const skillsWithAllowedTools = catalog.skills
+        .filter((skill) => skill.summary.allowedTools && skill.summary.allowedTools.length > 0)
+        .map((skill) => skill.summary.name);
 
-      const coveredByRestrictedSkills = new Set<string>();
-      for (const skill of catalog.skills) {
-        if (!skill.summary.allowedTools) continue;
-        for (const toolName of skill.summary.allowedTools) {
-          coveredByRestrictedSkills.add(toolName);
-        }
-      }
+      expect(skillsWithAllowedTools).toEqual(['emotional-support', 'local-recall']);
 
-      const missingTools = allRealTools
-        .filter((tool) => tool.riskTier !== 'tier_c' && !exemptedFromRestrictedCoverage.has(tool.definition.name))
-        .map((tool) => tool.definition.name)
-        .filter((name) => !coveredByRestrictedSkills.has(name));
-
-      expect(missingTools, `以下真实工具未编入任何受限技能的 allowed-tools: ${missingTools.join(', ')}`).toEqual([]);
-
-      // Strictly read-only skills must NEVER declare any write tool
-      for (const readOnlySkillName of ['emotional-support', 'local-recall', 'diary-deep-analysis']) {
-        const skill = catalog.byName.get(readOnlySkillName)!;
+      // Strictly read-only guardrail skills must NEVER declare any write tool, tier_c tool, or web.search
+      for (const guardrailName of ['emotional-support', 'local-recall']) {
+        const skill = catalog.byName.get(guardrailName)!;
         expect(skill.summary.allowedTools).toBeDefined();
+        expect(skill.summary.allowedTools).not.toContain('web.search');
         for (const toolName of skill.summary.allowedTools ?? []) {
           const tool = toolByName.get(toolName);
-          expect(tool?.readOnly, `${readOnlySkillName} 不得包含写入工具 ${toolName}`).toBe(true);
+          expect(tool?.readOnly, `${guardrailName} 不得包含写入工具 ${toolName}`).toBe(true);
+          expect(tool?.riskTier).not.toBe('tier_c');
         }
       }
     });

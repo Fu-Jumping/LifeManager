@@ -242,7 +242,9 @@ describe('memoryIpc', () => {
     expect(service.setProfileLock({ fieldKey: 'k', locked: true }).ok).toBe(false);
     expect(service.resolveProfileProposal({ proposalId: 'p', decision: 'accepted' }).ok).toBe(false);
     expect(service.updateMemoryItem({ id: 'm', pinned: true }).ok).toBe(false);
-    expect(service.forgetMemoryItem({ id: 'm' })).toEqual({
+    expect(
+      service.forgetMemoryItem({ id: 'm' }),
+    ).toEqual({
       ok: false,
       forgotten: false,
       error: '记忆功能尚未准备好，请稍后再试',
@@ -291,5 +293,56 @@ describe('memoryIpc', () => {
     } finally {
       (memoryModule as { setExternalWriteLeaseGuard?: (g: ((c: string) => void) | null) => void }).setExternalWriteLeaseGuard?.(null);
     }
+  });
+
+  it('RC-5: normalizes Chinese profile field label on non-edited proposal acceptance', () => {
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    const repo = createAgentMemoryRepository(sqliteDb);
+    const fixedNow = '2026-12-22T10:00:00.000Z';
+
+    const service = createAIMemoryService({
+      getSnapshot: () => createEmptyDBData(),
+      getSqliteDatabase: () => sqliteDb,
+      now: () => fixedNow,
+    });
+
+    const p1 = repo.proposeProfileRevision({
+      fieldKey: 'wake_target',
+      proposedValue: '每天 07:00 起床',
+      rationale: '连续一周早起',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's1', date: '2026-12-21' }],
+      confidence: 0.9,
+      nowIso: fixedNow,
+    });
+    expect(p1.created).toBe(true);
+
+    // 非编辑分支直接采纳且未传 label，自动补齐中文标签
+    const accepted1 = service.resolveProfileProposal({
+      proposalId: p1.proposal!.id,
+      decision: 'accepted',
+    });
+    expect(accepted1.ok).toBe(true);
+    expect(accepted1.field?.label).toBe('目标起床时间');
+
+    // 传入英文 key 作为 label 时仍规范化为中文标签
+    const p2 = repo.proposeProfileRevision({
+      fieldKey: 'sleep_target',
+      proposedValue: '23:00 前入睡',
+      rationale: '近期作息稳定',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's2', date: '2026-12-21' }],
+      confidence: 0.88,
+      nowIso: fixedNow,
+    });
+    expect(p2.created).toBe(true);
+    const accepted2 = service.resolveProfileProposal({
+      proposalId: p2.proposal!.id,
+      decision: 'accepted',
+      label: 'sleep_target',
+    });
+    expect(accepted2.ok).toBe(true);
+    expect(accepted2.field?.label).toBe('目标入睡时间');
+
+    store.close();
   });
 });

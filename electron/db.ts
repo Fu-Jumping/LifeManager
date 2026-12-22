@@ -234,6 +234,45 @@ export const purgeExpiredDeletedTasks = (
   return purgedCount > 0 ? { tasks: kept, purgedCount } : { tasks, purgedCount: 0 };
 };
 
+const sanitizeTaskProgressConfig = (
+  progressConfig: Task['progressConfig'],
+): { progressConfig: Task['progressConfig']; changed: boolean } => {
+  if (!progressConfig || typeof progressConfig !== 'object') {
+    return { progressConfig, changed: false };
+  }
+  const rawCurrent = progressConfig.currentCount;
+  const hasCurrent = rawCurrent !== undefined;
+  const finiteCurrentCount =
+    typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) && rawCurrent >= 0
+      ? rawCurrent
+      : 0;
+
+  const rawTotal = progressConfig.total;
+  const legacyTarget = (progressConfig as unknown as { targetCount?: unknown }).targetCount;
+  const hasValidTotal = typeof rawTotal === 'number' && Number.isFinite(rawTotal) && rawTotal > 0;
+  const nextTotal = hasValidTotal
+    ? rawTotal
+    : typeof legacyTarget === 'number' && Number.isFinite(legacyTarget) && legacyTarget > 0
+      ? legacyTarget
+      : Math.max(1, finiteCurrentCount);
+
+  const currentChanged = hasCurrent ? rawCurrent !== finiteCurrentCount : false;
+  const totalChanged = !hasValidTotal;
+
+  if (!currentChanged && !totalChanged) {
+    return { progressConfig, changed: false };
+  }
+
+  return {
+    progressConfig: {
+      ...progressConfig,
+      total: nextTotal,
+      ...(currentChanged ? { currentCount: finiteCurrentCount } : {}),
+    },
+    changed: true,
+  };
+};
+
 const applyTaskMigrations = (
   tasks: Task[],
   dayStartHour?: number,
@@ -256,6 +295,14 @@ const applyTaskMigrations = (
     if (!updated.quadrant) {
       updated.quadrant = 'q2';
       changed = true;
+    }
+
+    if (updated.progressConfig) {
+      const sanitizedProgress = sanitizeTaskProgressConfig(updated.progressConfig);
+      if (sanitizedProgress.changed) {
+        updated.progressConfig = sanitizedProgress.progressConfig;
+        changed = true;
+      }
     }
 
     return updated;
@@ -284,19 +331,68 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
 
   const metadataFallbackIso = new Date().toISOString();
   const settings = mergeSettings(snapshot.settings);
+  const hasTasksArray = Array.isArray(snapshot.tasks);
   const migratedTasks = applyTaskMigrations(
-    Array.isArray(snapshot.tasks) ? (snapshot.tasks.filter(isPlainObject) as unknown as Task[]) : [],
+    hasTasksArray ? (snapshot.tasks!.filter(isPlainObject) as unknown as Task[]) : [],
     settings.schedule?.dayStartHour,
   );
+  const rawDietCaloriesById = new Map<string, number>();
+  if (Array.isArray(snapshot.dietRecords)) {
+    for (const rawRecord of snapshot.dietRecords) {
+      if (
+        isPlainObject(rawRecord)
+        && typeof rawRecord.id === 'string'
+        && rawRecord.id
+        && typeof rawRecord.calories === 'number'
+        && Number.isFinite(rawRecord.calories)
+        && rawRecord.calories >= 0
+      ) {
+        rawDietCaloriesById.set(rawRecord.id, Math.round(rawRecord.calories));
+      }
+    }
+  }
   const expandedCollections = normalizeExpandedSyncCollections(
     snapshot,
     settings.diet.dailyWaterGoal,
   );
+  const normalizedDietRecords = rawDietCaloriesById.size > 0
+    ? expandedCollections.dietRecords.map((record) => {
+        const calories = rawDietCaloriesById.get(record.id);
+        return calories !== undefined ? { ...record, calories } : record;
+      })
+    : expandedCollections.dietRecords;
+
+  let progressRecords = Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [];
+  let taskOccurrences = Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [];
+  let courses = expandedCollections.courses;
+
+  if (
+    hasTasksArray
+    && (progressRecords.length > 0 || taskOccurrences.length > 0 || (migratedTasks.tasks.length > 0 && courses.length > 0))
+  ) {
+    const cleanedDependents = cleanupOrphanedTaskDependentsInCollections({
+      remainingTaskIds: new Set(migratedTasks.tasks.map((task) => task.id)),
+      progressRecords,
+      taskOccurrences,
+      courses: migratedTasks.tasks.length > 0 ? courses : [],
+    });
+    if (cleanedDependents.progressRecordsChanged) {
+      progressRecords = cleanedDependents.progressRecords;
+    }
+    if (cleanedDependents.taskOccurrencesChanged) {
+      taskOccurrences = cleanedDependents.taskOccurrences;
+    }
+    if (migratedTasks.tasks.length > 0 && cleanedDependents.coursesChanged) {
+      courses = cleanedDependents.courses;
+    }
+  }
 
   return {
     ...createEmptyData(),
     ...snapshot,
     ...expandedCollections,
+    dietRecords: normalizedDietRecords,
+    courses,
     tasks: migratedTasks.tasks as DBData['tasks'],
     habits: Array.isArray(snapshot.habits)
       ? snapshot.habits.filter(isPlainObject).map((habit) => normalizeHabit(habit as unknown as Habit, metadataFallbackIso))
@@ -307,8 +403,8 @@ const normalizeSnapshot = (snapshot: Partial<DBData>, requireCoreArrays: boolean
     focusLogs: Array.isArray(snapshot.focusLogs)
       ? snapshot.focusLogs.filter(isPlainObject).map((log) => normalizeFocusLog(log as unknown as FocusLog, metadataFallbackIso))
       : [],
-    progressRecords: Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
-    taskOccurrences: Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [],
+    progressRecords,
+    taskOccurrences,
     countdowns: Array.isArray(snapshot.countdowns) ? snapshot.countdowns : [],
     journals: isJournalMap(snapshot.journals)
       ? Object.fromEntries(

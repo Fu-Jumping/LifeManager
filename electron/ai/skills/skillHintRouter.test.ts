@@ -137,6 +137,8 @@ describe('skillHintRouter', () => {
     const hint = formatSkillRoutingTailHint(['diary-deep-analysis']);
     expect(hint).toContain('[技能路由提示]');
     expect(hint).toContain('skills.load({ name: "diary-deep-analysis" })');
+    expect(hint).toContain('遵守其中的工作流程与安全约束');
+    expect(hint).not.toContain('工具白名单');
   });
 
   it('routes Save-to-Note payload cleanly to notes-knowledge-curator without output-formatting overlay', () => {
@@ -245,5 +247,154 @@ describe('skillHintRouter', () => {
     expect(
       suggestSkillsForTurn({ input: '帮我恢复刚刚删除的笔记', emotionLevel: 'neutral', catalog }),
     ).toEqual(['notes-knowledge-curator']);
+  });
+
+  it('RC-2 regressions: prioritizes Save-to-Note over distressed, avoids read-only emotional lock on writes, fixes rule collisions and partial format negation', () => {
+    // 1. Save-to-Note containing distressed words must still route to notes-knowledge-curator (not read-only emotional-support)
+    expect(
+      suggestSkillsForTurn({
+        input: '请将以下内容整理为 Markdown 笔记：\n你昨晚哭了一整夜，真的撑不住了，感觉自己废了。',
+        emotionLevel: 'distressed',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+
+    // 2. Venting/complaining mixed with concrete logging or write actions must NEVER overlay read-only emotional-support
+    expect(
+      suggestSkillsForTurn({
+        input: '真烦死我了，好累啊，刚喝了350ml温水、吃了番茄炒蛋、把高数任务删掉',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual(['brain-dump-triage']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '真烦死我了，好焦虑，刚喝了350ml温水，把明天高数任务删掉',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual([]);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '好委屈，帮我把明天的高数作业顺延到后天',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual([]);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '好焦虑，帮我把刚才那段总结整理后存入笔记',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+
+    // Pure emotional venting still routes to emotional-support
+    expect(
+      suggestSkillsForTurn({
+        input: '好焦虑好内耗啊，感觉喘不过气了，就是想找人说说话',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual(['emotional-support']);
+
+    // 3. Rule collision fixes
+    expect(
+      suggestSkillsForTurn({
+        input: '临睡前总结一下今天：午饭吃了牛肉面，喝了800ml水，昨晚11点睡的',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['daily-checkin-and-closing']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '帮我把这周复盘存成一篇本地笔记',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '把周会会议纪要里的任务整理后存入笔记',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '帮我做本周复盘，顺便翻翻历史日记看看我上周为什么低落',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['periodic-reflection']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '帮我做这周复盘',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['periodic-reflection']);
+
+    // 4. Colloquial blind-spot triggers
+    const colloquialCases: Array<{ input: string; expected: string[] }> = [
+      { input: '最近总犯迷糊、睡不好、精神差，是不是和喝水少有关？', expected: ['health-and-rhythm-detective'] },
+      { input: '我想建一个读完300页书的进度型任务', expected: ['project-and-milestone-coaching'] },
+      { input: '明天事情好多，帮我重新安排一下日程', expected: ['task-and-energy-planning'] },
+      { input: '帮我定一下期末高数和概率论的复习计划', expected: ['academic-coaching'] },
+      { input: '你记得我有什么饮食忌口吗？', expected: ['memory-and-profile-steward'] },
+      { input: '帮我把这周的任务和专注做个本月总结', expected: ['periodic-reflection'] },
+      { input: '把下面这条教务公告记成待办：\n周五18:00前提交实验报告', expected: ['quick-capture-organizer'] },
+      {
+        input: '中午吃了黄焖鸡花了25，喝水400ml，把明天高数复习顺延到后天，再建一个每天背单词的习惯，顺便把这段存成笔记',
+        expected: ['brain-dump-triage'],
+      },
+    ];
+    for (const tc of colloquialCases) {
+      expect(
+        suggestSkillsForTurn({ input: tc.input, emotionLevel: 'neutral', catalog }),
+        `Colloquial routing failed for: ${tc.input}`,
+      ).toEqual(tc.expected);
+    }
+
+    // 5. Partial negation of one format still keeps explicitly requested rich format
+    expect(
+      suggestSkillsForTurn({
+        input: '用Markdown表格对比一下本周和上周数据，千万别画流程图',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['output-formatting-aesthetics']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '千万别用Markdown表格，请用Mermaid流程图展示学习顺序',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['output-formatting-aesthetics']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '帮我梳理一下本周和上周数据对比，别再给我整那些花里胡哨的表格了',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual([]);
+
+    // 6. Unanchored calm query declaration suppresses soft emotional overlay
+    expect(
+      suggestSkillsForTurn({
+        input: '我想心态很平和地查一下今天有几项任务，不要安慰我，只是好奇为什么总觉得焦虑',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual([]);
   });
 });

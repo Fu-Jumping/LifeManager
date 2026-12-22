@@ -7,6 +7,7 @@ allowed-tools:
   - journal.read_range
   - memory.search
   - memory.list_commitments
+  - memory.audit_list
   - reflectionLetters.list
   - profile.get
   - records.query
@@ -14,6 +15,14 @@ allowed-tools:
   - notes.list_tree
   - notes.search
   - notes.read
+  - notes.meta_get
+  - patterns.correlate
+  - planning.get_energy_budget
+  - chat.search_history
+  - taskOccurrences.list
+  - dietFavorites.list
+  - settings.get_public
+  - focus.get_live_snapshot
   - skills.load
   - skills.read_reference
 description: "只读共情与反说教护栏，禁甩待办；用于焦虑低落倾诉。[不触发] 平静查数或求排期解题。"

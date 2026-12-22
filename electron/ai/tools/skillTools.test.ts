@@ -96,9 +96,10 @@ describe('skillTools', () => {
         references: ['weekly-template.md'],
         alreadyActive: false,
       });
-      const payload = firstOutcome.data as { body: string; effectiveAllowedTools: string[] };
+      const payload = firstOutcome.data as { body: string; effectiveAllowedTools: string[] | null };
       expect(payload.body).toContain('weekly-template.md');
-      expect(payload.effectiveAllowedTools).toContain('weeklyReview.append');
+      expect(payload.body).toContain('并行批量');
+      expect(payload.effectiveAllowedTools).toBeNull();
     }
     expect(onSkillLoaded).toHaveBeenCalledTimes(1);
     expect(onSkillLoaded.mock.calls[0]?.[0]).toBe('run-skill-1');
@@ -238,6 +239,7 @@ describe('skillTools', () => {
         )
       ).kind,
     ).toBe('ok');
+    expect(getEffectiveAllowedTools(state)).toBeNull();
 
     expect(
       (
@@ -252,6 +254,10 @@ describe('skillTools', () => {
     expect(activeAllowed.has('task.create')).toBe(false);
     expect(activeAllowed.has('tasks.batch_reschedule')).toBe(false);
     expect(activeAllowed.has('notes.create_note')).toBe(false);
+    expect(activeAllowed.has('web.search')).toBe(false);
+    expect(activeAllowed.has('patterns.correlate')).toBe(true);
+    expect(activeAllowed.has('planning.get_energy_budget')).toBe(true);
+    expect(activeAllowed.has('chat.search_history')).toBe(true);
 
     const blockedTaskWrite = await bus.executeToolCall(
       { id: 'w1', name: 'task.create', args: { title: '强制安排任务' } },
@@ -358,12 +364,13 @@ describe('skillTools', () => {
   it('respects aborted signals and ctx.allowedTools restriction', async () => {
     const catalog = loadSkillCatalog();
     const state = createRunSkillState('neutral');
-    const registry = createAgentToolRegistry(
-      createSkillTools({
-        catalog,
-        getRunSkillState: () => state,
-      }),
-    );
+    const skillTools = createSkillTools({
+      catalog,
+      getRunSkillState: () => state,
+    });
+    const registry = createAgentToolRegistry(skillTools);
+    const skillsLoadTool = skillTools.find((tool) => tool.definition.name === 'skills.load')!;
+    const skillsReadRefTool = skillTools.find((tool) => tool.definition.name === 'skills.read_reference')!;
 
     const controller = new AbortController();
     controller.abort();
@@ -386,5 +393,53 @@ describe('skillTools', () => {
       code: 'tool_not_allowed',
       recoverable: false,
     });
+    if (disallowedRes.kind === 'blocked') {
+      expect(disallowedRes.message).toContain('准备回复方法');
+      expect(disallowedRes.message).not.toContain('skills.load');
+    }
+
+    // Directly exercise skillTools.ts isToolAllowedByRunOrCtx (both ctx.allowedTools & run state branches)
+    const directCtxBlocked = await skillsLoadTool.execute(
+      { name: 'periodic-reflection' },
+      makeContext({ allowedTools: new Set(['context.get_daily_snapshot']) }),
+    );
+    expect(directCtxBlocked).toMatchObject({
+      kind: 'blocked',
+      code: 'tool_not_allowed',
+      recoverable: false,
+    });
+    if (directCtxBlocked.kind === 'blocked') {
+      expect(directCtxBlocked.message).toContain('准备回复方法');
+      expect(directCtxBlocked.message).not.toContain('skills.load');
+    }
+
+    state.effectiveAllowedTools = new Set(['context.get_daily_snapshot']);
+    const runScopeBlockedLoad = await registry.executeToolCall(
+      { id: 'd2', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      makeContext(),
+    );
+    expect(runScopeBlockedLoad).toMatchObject({
+      kind: 'blocked',
+      code: 'tool_not_allowed',
+      recoverable: false,
+    });
+    if (runScopeBlockedLoad.kind === 'blocked') {
+      expect(runScopeBlockedLoad.message).toContain('准备回复方法');
+      expect(runScopeBlockedLoad.message).not.toContain('skills.load');
+    }
+
+    const runScopeBlockedRef = await skillsReadRefTool.execute(
+      { skillName: 'periodic-reflection', fileName: 'weekly-template.md' },
+      makeContext(),
+    );
+    expect(runScopeBlockedRef).toMatchObject({
+      kind: 'blocked',
+      code: 'tool_not_allowed',
+      recoverable: false,
+    });
+    if (runScopeBlockedRef.kind === 'blocked') {
+      expect(runScopeBlockedRef.message).toContain('查看排版示例');
+      expect(runScopeBlockedRef.message).not.toContain('skills.read_reference');
+    }
   });
 });

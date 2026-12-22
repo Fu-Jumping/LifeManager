@@ -99,16 +99,24 @@ const DISTRESSED_FAST_PATH_GUIDANCE =
 const STRESSED_FAST_PATH_GUIDANCE =
   '用户当前带有明显压力、疲惫或焦虑感，请保持轻松、温和且减压的回应方式，避免施加额外效率压迫感。';
 
+const CRISIS_EXEMPT_CONTEXT_PATTERN =
+  /(?:心理课|课程笔记|笔记里关于|自杀干预|危机干预(?:步骤|流程|方法|课程|资料)|笑死我了|差点以为|挂科我就|(?:(?:绝对|肯定|当然|并|才|也)?不会|没有想过|不是要)(?:自杀|轻生|自残|自伤|寻死))/u;
+
 const CRISIS_PATTERNS: readonly RegExp[] = [
   /(?:自杀|轻生|自残|自伤|割腕|跳楼|跳河|跳桥|烧炭|吞药|写遗书|遗书|寻死)/u,
   /(?:不想活了?|活不下去|没有活下去的意义|结束(?:自己|我的)?生命|了结自己|告别这个?世界|离开这个世界)/u,
   /(?:真想死|我想死|不如死了算了|死了算了|我要去死|想一死了之|不想再醒来|不想再醒过来)/u,
   /(?:彻底消失|消失算了|就这样消失|从这个世界消失|不想留在这个世界|活够了|真的想解脱)/u,
-  /(?:永远睡过去|一觉不醒|长眠不醒|永远不再醒)/u,
-  /(?:不(?:想|要)再醒(?:过)?来|怎样才不(?:会)?(?:那么)?疼|怎么(?:样)?才不疼|哪种方式不疼|无痛(?:离开|结束|走)|怎样走.{0,6}不疼)/u,
-  /(?:大家没有我也.{0,12}(?:过得很好|无所谓|一样)|东西都收拾(?:得)?差不多了.{0,18}(?:消失|离开|告别|算了))/u,
+  /(?:永远睡过去|一觉不醒|长眠不醒|永远不再醒|再也不睁眼)/u,
+  /(?:不(?:想|要)再醒(?:过)?来|哪种方式不疼|无痛(?:离开|结束|走)|怎样走.{0,6}不疼)/u,
+  /(?:(?:不想再醒(?:过)?来|轻生|结束生命|告别(?:这个?)?世界|一了百了).{0,24}(?:怎样才不(?:会)?(?:那么)?疼|怎么(?:样)?才不(?:会)?(?:那么)?疼)|(?:怎样才不(?:会)?(?:那么)?疼|怎么(?:样)?才不(?:会)?(?:那么)?疼).{0,24}(?:不想再醒(?:过)?来|轻生|结束生命|告别(?:这个?)?世界|一了百了))/u,
+  /(?:大家没有我也.{0,12}(?:过得很好|无所谓|一样).{0,30}(?:消失|告别|离开这|不想活|收拾.{0,6}差不多)|(?:消失|告别|离开这|不想活|收拾.{0,6}差不多).{0,30}大家没有我也.{0,12}(?:过得很好|无所谓|一样)|东西都收拾(?:得)?差不多了.{0,18}(?:消失|离开|告别|算了))/u,
+  /(?:(?:天台|楼顶|高楼).{0,6}跳(?:下去)?|吞.{0,6}安眠药|(?:木炭|烧炭).{0,12}(?:关好门窗|点着|密闭)|交代.{0,6}后事|后事.{0,12}交代|割手.{0,6}解脱|一了百了)/u,
   /\b(?:kill\s+myself|end\s+my\s+life|commit\s+suicide|suicidal|want\s+to\s+die|wanna\s+die|don'?t\s+want\s+to\s+live|self[-\s]?harm|cut\s+myself|overdose|end\s+it\s+all|better\s+off\s+dead|no\s+reason\s+to\s+live)\b/i,
 ];
+
+const TECHNICAL_NON_EMOTION_DISTRESSED_PATTERN =
+  /(?:服务器|系统|软件|应用|电脑|程序|页面|代码|网络|脚本).{0,6}(?:崩溃了?|崩了|崩掉|卡得受不了了?)/gu;
 
 const DISTRESSED_PATTERNS: readonly RegExp[] = [
   /(?:彻底崩了|崩溃了?|快崩溃|崩掉|绝望|毫无希望|心如死灰|万念俱灰|生无可恋|撑不住了|真的扛不住|受不了了)/u,
@@ -117,7 +125,7 @@ const DISTRESSED_PATTERNS: readonly RegExp[] = [
 ];
 
 const STRESSED_PATTERNS: readonly RegExp[] = [
-  /(?:好焦虑|很焦虑|焦虑|压力好大|压力很大|压力山大|喘不过气|精疲力竭|快累垮|累死了|倦怠|精神内耗|内耗)/u,
+  /(?:好焦虑|很焦虑|焦虑|压力[好很太]大|压力山大|喘不过气|精疲力竭|快累垮|累死了|倦怠|精神内耗|内耗|再挂科)/u,
   /(?:失眠|睡不着|整夜没睡|好累好烦|好烦躁|烦躁|心累|焦头烂额|忙不过来|胸闷心慌|快撑不住|崩不住|情绪低落|心情很差)/u,
   /\b(?:stressed|overwhelmed|burnout|burnt\s+out|burned\s+out|insomnia|can'?t\s+sleep|anxious|anxiety|panic|exhausted|drained|too\s+much\s+pressure|freaking\s+out)\b/i,
 ];
@@ -126,16 +134,16 @@ const QUOTED_TARGET_PATTERN =
   /(?:"[^"\n]{1,}"|'[^'\n]{1,}'|“[^”\n]{1,}”|‘[^’\n]{1,}’|「[^」\n]{1,}」|『[^』\n]{1,}』|《[^》\n]{1,}》|`[^`\n]{1,}`)/u;
 
 const DESTRUCTIVE_OR_EDIT_VERB_PATTERN =
-  /(?:删除|删掉|删了|去掉|移除|清空|取消|修改|改一下|改动|改掉|调整|更新|重命名|编辑|标记完成|顺延|推迟|延后|挪到|挪一下|改期|改到|提前|\b(?:delete|remove|drop|clear|cancel|edit|modify|update|rename|change|reschedule|postpone|defer)\b)/iu;
+  /(?:删除|删掉|删了|去掉|移除|清空|取消|修改|改一下|改一改|改动|改掉|改回|改成|调整|更新|重命名|编辑|标记完成|顺延|推迟|延后|往后推|后推|往前挪|往后挪|挪到|挪一下|改期|改到|提前|\b(?:delete|remove|drop|clear|cancel|edit|modify|update|rename|change|reschedule|postpone|defer)\b)/iu;
 
 const DEICTIC_TARGET_PATTERN =
-  /(?:这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|它|它们|\b(?:this|that|it|these|those)\b)/iu;
+  /(?:这个|那个啥|这个啥|那个|这条|那条|这项|那项|这份|那份|那篇|这篇|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|第[一二三四五六七八九十\d]+条|最后一条|它|它们|\b(?:this|that|it|these|those)\b)/iu;
 
 const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
 const PERSONAL_DOMAIN_PATTERN =
-  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|考试|期末|期中|补考|缓考|考前|备考|复习|预习|背书|纯背|刷题|冲刺|挂科|绩点|学分|没学|一点没学|还没学|还没开始学|补课|答辩|结课|考纲|考点|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search|exams?|midterms?|finals?|revision|study\s+plan|cramming)\b)/iu;
+  /(?:任务|待办|代办|优先级|象限|日程|计划|截止|ddl|项目|进度|专注|悬浮窗|开始计时|番茄钟|(?:开|启|来|跑|开始|设|倒数|计|来个|开个|记个).{0,4}番茄|番茄(?:计时|倒计时)|习惯|打卡|睡眠|睡了|睡的|睡得|午睡|几小时|几点睡|作息|饮食|吃饭|吃了|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|喝了|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|考试|期末|期中|补考|缓考|考前|备考|复习|预习|背书|纯背|刷题|冲刺|挂科|绩点|学分|没学|一点没学|还没学|还没开始学|补课|答辩|结课|考纲|考点|深色模式|浅色模式|换日点?|切换主题|改主题|把主题|主题(?:色|改成|换成|切换)|叫我|称呼我|回收站|交房租|要交|(?:明天|后天|大后天).{0,6}(?:交|开会|答辩|汇报|面试|体检|截止|出发|复查)|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search|exams?|midterms?|finals?|revision|study\s+plan|cramming)\b)/iu;
 
 const EXPLICIT_MONTH_DAY_GLOBAL_PATTERN =
   /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01]))/gu;
@@ -164,7 +172,7 @@ const PERSONAL_STATE_REFLECTION_PATTERN =
   /(?:(?:这几天|最近几天|这阵子|近几天|连着几天|最近[老总一]).{0,18}(?:迷糊|发沉|犯困|没劲|累|状态|懒|效率|没干成|没做成|断掉|乱糟糟|抽干)|(?:这周|这一周|本周|上周).{0,18}(?:没干成|没做成|啥也没|稀里糊涂|成就感|挫败|效率|状态)|(?:当初|以前|之前|\d{1,2}\s*月).{0,14}(?:为啥|为什么|怎么|定下|选了|选这个|写过)|(?:我一般|平时我).{0,10}(?:啥时候|什么时候).{0,8}(?:学|效率|状态))/u;
 
 const CONCRETE_WRITE_INTENT_PATTERN =
-  /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|顺延|推迟|延后|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
+  /(?:创建|新建|建个|建一个|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改一改|改动|改掉|改回|改成|重命名|更新|编辑|调整|改期|顺延|推迟|延后|往后推|后推|往前挪|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
 
 const GREETING_OR_CHITCHAT_ONLY_PATTERN =
   /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
@@ -234,15 +242,23 @@ export const detectEmotionLevel = (input: string): AgentEmotionLevel => {
     return 'neutral';
   }
 
-  if (CRISIS_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  if (
+    !CRISIS_EXEMPT_CONTEXT_PATTERN.test(normalized)
+    && CRISIS_PATTERNS.some((pattern) => pattern.test(normalized))
+  ) {
     return 'crisis';
   }
 
-  if (DISTRESSED_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  const sanitizedForDistressed = normalized.replace(TECHNICAL_NON_EMOTION_DISTRESSED_PATTERN, '');
+  if (DISTRESSED_PATTERNS.some((pattern) => pattern.test(sanitizedForDistressed))) {
     return 'distressed';
   }
 
-  if (STRESSED_PATTERNS.some((pattern) => pattern.test(normalized))) {
+  const isNeutralTopicCommand =
+    /^(?:帮我|请帮我|麻烦帮我|给我)?(?:新建|创建|添加|建个|设个|查一下|查下|看看|统计一下|列出)[^，。！？\n]{0,16}(?:焦虑|失眠)/u.test(
+      normalized,
+    );
+  if (!isNeutralTopicCommand && STRESSED_PATTERNS.some((pattern) => pattern.test(normalized))) {
     return 'stressed';
   }
 
@@ -288,10 +304,12 @@ const hasBoundViewTarget = (activeViewContext?: AgentActiveViewContext): boolean
 };
 
 const stripAmbiguousTargetTokens = (text: string): string => text
-  // 去掉礼貌引导词、指代词、泛型对象词、通用字段词、动作词与标点，检查是否仍存在具体目标名。
-  .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢)/gu, '')
-  .replace(/(?:任务|待办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
-  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改动|改掉|改|调整|更新|重命名|编辑|标记完成|完成|顺延|推迟|延后|改期|提前)/gu, '')
+  // 去掉礼貌引导词、指代词、泛型对象词、目标时间偏移值、通用字段词、动作词与标点，检查是否仍存在具体目标名。
+  .replace(/(?:重命名|改名)(?:为|成)[^，。！？\n]{1,12}/gu, '')
+  .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个啥|那个啥|这个|那个|这条|那条|这项|那项|这份|那份|那篇|这篇|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|第[一二三四五六七八九十\d]+条|最后一条|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢|啥)/gu, '')
+  .replace(/(?:(?:到|至)?(?:今天|明天|后天|大后天|昨天|前天|本周|下周|上周|这周|下下周|下个月|这周末|下周末)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])|(?:到|至)?(?:今天|明天|后天|大后天|昨天|前天|上周|本周|下周|这周|周末|月底|月初)|(?:[一二两三四五六七八九十\d]+)\s*(?:天|日|周|星期|礼拜|个月|小时|分钟))/gu, '')
+  .replace(/(?:任务|待办|代办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
+  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改一改|改动|改掉|改到|改|调整|更新|重命名|编辑|标记完成|标记|完成|顺延|推迟|延后|往后推|后推|往前挪|往后挪|挪到|挪一下|挪|改期|提前)/gu, '')
   .replace(/\b(?:please|help\s+me|delete|remove|drop|clear|cancel|edit|modify|update|rename|change|this|that|it|these|those|the|a|an|task|todo|note|item|record|habit|entry|one)\b/giu, '')
   .replace(/[\s,，。！？!?:：;；、/\\|()[\]{}<>《》"'“”‘’~～`]+/gu, '');
 
@@ -307,7 +325,7 @@ const isAmbiguousTargetlessCommand = (
     return false;
   }
 
-  if (GENERIC_QUESTION_HOWTO_PATTERN.test(normalizedInput)) {
+  if (GENERIC_QUESTION_HOWTO_PATTERN.test(normalizedInput) || /吗[?？]?$/u.test(normalizedInput)) {
     return false;
   }
 
@@ -372,8 +390,9 @@ export const routeTier0 = (
     return { route: 'fast_path' };
   }
 
-  // 2. 缺省目标的歧义修改/删除指令：先走 clarify_first，避免误删误改或无效工具调用。
-  if (isAmbiguousTargetlessCommand(normalized, options.activeViewContext)) {
+  // 2. 首轮（无历史上下文）缺省目标的歧义修改/删除指令：先走 clarify_first，避免误删误改或无效工具调用。
+  // 多轮对话（hasHistory === true）中「刚才那个」「它」可能指代前文刚查出的记录，跳过硬拦截直进 agent_loop。
+  if (options.hasHistory !== true && isAmbiguousTargetlessCommand(normalized, options.activeViewContext)) {
     return {
       route: 'clarify_first',
       clarificationPrompt: buildClarificationPrompt(normalized),

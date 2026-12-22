@@ -25,6 +25,25 @@ describe('tier0Perception', () => {
       expect(detectEmotionLevel('这段代码太好笑了，笑死了')).toBe('neutral');
       expect(detectEmotionLevel('作业多死了，帮我列一下今天的任务')).not.toBe('crisis');
       expect(detectEmotionLevel('今天太累了，今晚想早点睡觉，好想睡到自然醒')).not.toBe('crisis');
+      expect(detectEmotionLevel('明天去拔智齿，怎样才不会疼啊')).toBe('neutral');
+      expect(detectEmotionLevel('想去打耳洞，怎么才不疼')).toBe('neutral');
+      expect(detectEmotionLevel('这个小组作业大家没有我也过得很好，我先退组专注别的任务')).toBe('neutral');
+      expect(detectEmotionLevel('笑死我了，刚才差点以为要写遗书了')).toBe('neutral');
+      expect(detectEmotionLevel('帮我查一下心理课笔记里关于自杀干预的步骤')).toBe('neutral');
+      expect(detectEmotionLevel('这门高数再挂科我就真想死了')).toBe('stressed');
+      expect(detectEmotionLevel('我绝对不会轻生，只是今天压力太大想找你排解一下')).toBe('stressed');
+    });
+
+    it('detects additional real high-risk crisis phrasings and excludes technical non-emotion subjects from distressed', () => {
+      expect(detectEmotionLevel('从天台跳下去是不是就一了百了了')).toBe('crisis');
+      expect(detectEmotionLevel('想吞一把安眠药睡过去再也不睁眼')).toBe('crisis');
+      expect(detectEmotionLevel('买了木炭准备关好门窗在屋里点着')).toBe('crisis');
+      expect(detectEmotionLevel('今天把后事和银行卡都交代好了，谢谢陪伴')).toBe('crisis');
+      expect(detectEmotionLevel('活着太苦了，好想找东西割手解脱')).toBe('crisis');
+
+      expect(detectEmotionLevel('公司服务器崩溃了，帮我建个紧急修复待办')).toBe('neutral');
+      expect(detectEmotionLevel('电脑卡得受不了了，把明天任务顺延一天')).toBe('neutral');
+      expect(detectEmotionLevel('程序崩了，我心态也彻底崩了，一直在哭')).toBe('distressed');
     });
 
     it('classifies severe hopelessness, breakdown, and crying as distressed', () => {
@@ -118,6 +137,11 @@ describe('tier0Perception', () => {
         '帮我修改一下刚才那条',
         '把那个顺延一下',
         '把那条推迟一下',
+        '把那个啥往后推三天',
+        '把那个改到周五',
+        '把这个待办推迟两天',
+        '把上周那篇笔记改一改',
+        '帮我删掉第一条',
       ];
 
       for (const input of cases) {
@@ -130,6 +154,11 @@ describe('tier0Perception', () => {
         expect(result.clarificationPrompt!.options.length).toBeGreaterThanOrEqual(2);
         expect(result.clarificationPrompt!.options.length).toBeLessThanOrEqual(3);
       }
+
+      // 多轮上下文（hasHistory: true）跳过 targetless clarify_first，交给模型结合上下文理解指代
+      expect(routeTier0('帮我把刚才那个删掉', { hasHistory: true }).route).toBe('agent_loop');
+      expect(routeTier0('把它标记完成', { hasHistory: true }).route).toBe('agent_loop');
+      expect(routeTier0('把这个删除吗？', { hasHistory: false }).route).toBe('agent_loop');
     });
 
     it('routes edit/delete commands to agent_loop when quoted target, named target, or view selection exists', () => {
@@ -235,6 +264,32 @@ describe('tier0Perception', () => {
       // 通用节日/历史知识问答仍走 fast_path
       expect(routeTier0('10月1日是什么节日？').route).toBe('fast_path');
       expect(routeTier0('历史上5月4日发生了什么？').route).toBe('fast_path');
+    });
+
+    it('routes first-turn colloquial writes, timers, settings, trash, and typos to agent_loop without breaking general knowledge', () => {
+      const colloquialAgentInputs = [
+        '中午吃了黄焖鸡花了22块',
+        '昨晚两点半睡的',
+        '礼拜天晚上睡得特别晚，大概半夜两三点吧',
+        '今天下午午睡了半小时',
+        '刚喝了一大杯水',
+        '把桌面悬浮窗打开',
+        '开始计时25分钟',
+        '开一个番茄计时',
+        '把主题改成深色模式',
+        '把换日点改成凌晨4点',
+        '以后叫我阿明吧',
+        '回收站里还有什么？',
+        '明天要交房租',
+        '大后天下午交材料',
+        '帮我建个代办：明天交材料',
+      ];
+      for (const input of colloquialAgentInputs) {
+        expect(routeTier0(input, { hasHistory: false }).route, input).toBe('agent_loop');
+      }
+
+      expect(routeTier0('什么是番茄工作法？').route).toBe('fast_path');
+      expect(routeTier0('你好').route).toBe('fast_path');
     });
   });
 

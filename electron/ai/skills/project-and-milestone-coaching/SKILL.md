@@ -2,32 +2,6 @@
 name: project-and-milestone-coaching
 category: planning
 composability: primary
-allowed-tools:
-  - planning.get_energy_budget
-  - context.get_daily_snapshot
-  - records.query
-  - records.search_fulltext
-  - taskOccurrences.list
-  - memory.search
-  - profile.get
-  - task.create
-  - task.updateFields
-  - task.markStatus
-  - task.softDelete
-  - task.restore
-  - taskOccurrence.upsert
-  - progress.log
-  - taskProgress.set_status
-  - taskProgress.soft_delete
-  - habit.create
-  - habit.update
-  - habit.checkIn
-  - habit.archive
-  - habitRecord.soft_delete
-  - countdown.upsert
-  - countdown.softDelete
-  - skills.load
-  - skills.read_reference
 description: "结合 progressRecords、习惯与倒计时倒推里程碑；用于长期推进。[不触发] 一次性待办。"
 ---
 

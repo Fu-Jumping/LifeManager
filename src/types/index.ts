@@ -447,6 +447,7 @@ export interface DietRecord {
   tags: FoodSource[];
   feeling?: DietFeeling;
   cost?: number;
+  calories?: number;
   healthScore?: 1 | 2 | 3 | 4 | 5;
   createdAt: string;
   updatedAt: string;

@@ -58,6 +58,7 @@ import {
 } from './replyStylePolish';
 import {
   formatToolDisplayName,
+  formatToolErrorForUser,
   formatVersionConflictMessage,
   PENDING_RUN_STATUS_LABELS,
   toUserFriendlyErrorMessage,
@@ -126,11 +127,13 @@ export interface AgentLoopDeps {
     ctx?: { runId: string; sessionId: string },
   ) => Promise<VerifyExpectedVersionsResult>;
   getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
+  /** 动态运行期步数下限（仅在调用方未显式传入 maxSteps 时生效，例如重型复盘技能）。 */
+  getDynamicMinMaxSteps?: (runId: string) => number | undefined;
   /** 动态记忆与画像上下文（仅拼在用户轮次尾部，绝不修改静态 systemPrompt）。 */
   memoryTailContext?: string;
   onStreamDelta?: (
     runId: string,
-    event: { kind: AIStreamDeltaKind; payload: string },
+    event: { kind: AIStreamDeltaKind; payload: string; stepIndex?: number },
   ) => void;
   signal?: AbortSignal;
   systemPrompt?: string;
@@ -157,6 +160,7 @@ interface AgentPendingCheckpointState {
     input: string;
     allowedTools?: string[];
     maxSteps?: number;
+    hasExplicitMaxSteps?: boolean;
     complexMode?: boolean;
     isProactiveSuggestion?: boolean;
     incognito?: boolean;
@@ -326,12 +330,17 @@ const normalizeProviderError = (
 const createDeltaEmitter = (
   runId: string,
   onStreamDelta?: AgentLoopDeps['onStreamDelta'],
-): ((kind: AIStreamDeltaKind, payload: string) => void) => (kind, payload) => {
+): ((kind: AIStreamDeltaKind, payload: string, stepIndex?: number) => void) => (
+  kind,
+  payload,
+  stepIndex,
+) => {
+  const event = stepIndex !== undefined ? { kind, payload, stepIndex } : { kind, payload };
   if (onStreamDelta) {
-    onStreamDelta(runId, { kind, payload });
+    onStreamDelta(runId, event);
     return;
   }
-  sendAIStreamDelta(runId, { kind, payload });
+  sendAIStreamDelta(runId, event);
 };
 
 const linkAbortSignals = (
@@ -868,20 +877,45 @@ export const hasExecutedWriteTool = (
   return false;
 };
 
+const WRITE_NOUN_MODIFIER_SCRUB_PATTERN =
+  /(?:(?:我|你|之前|以前|最近|上次|昨天|今天|前天|刚才|刚刚|已有|历史|本地|当前)?(?:保存|创建|新建|记录|写入|写|修改|改|恢复|删除|删掉|记)的|(?:最近|历史|本地|今天|昨天|所有|全部|这些|那些)?记录(?:中|里|内)|笔记(?:记录)?里|查(?:一下|查|看|找)[^，。！？\n]{0,12}(?:保存|创建|记录))/gu;
+
 export const hasExplicitWriteRequest = (userInput: string): boolean => {
   if (typeof userInput !== 'string' || !userInput.trim()) {
     return false;
   }
-  return /(?:帮我记|替我记|给我记|顺手记|记一下|记一笔|记到|记上|记录|写入|写进|写一篇|补记|补录|新建|创建|建个待办|加个待办|添加待办|顺延|推迟|延后|挪到|改期|删掉|删除|清空|覆盖|重写|替换|改成|恢复|打卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存|存成笔记|追加到日记|追加进日记|帮我记住|忘掉|遗忘)/u.test(
-    userInput,
+  const scrubbed = userInput.replace(WRITE_NOUN_MODIFIER_SCRUB_PATTERN, ' ');
+  if (
+    /(?:不要|别|不用|先不|先别)(?:帮我|替我|给我|把[^，。！？\n]{0,12})?(?:保存|记录|记(?:任何|东西|下来)?|创建|新建|修改|删除|删掉|写入|改|打卡)/u.test(
+      scrubbed,
+    )
+  ) {
+    return false;
+  }
+  // 排除纯操作咨询/疑问句（不含「帮我/替我/给我」等明确代劳请求）
+  const hasExplicitDelegation = /(?:帮我|替我|给我|麻烦你|请你)/u.test(scrubbed);
+  if (
+    !hasExplicitDelegation
+    && (/(?:怎么|如何|怎样|怎么办)(?:删除|删掉|修改|恢复|新建|创建|改|[？?]?$)/u.test(scrubbed)
+      || /(?:可以|能|能不能|可不可以)[^，。！？\n]{0,14}(?:改成|恢复|删除|删掉|修改|新建|创建)[^，。！？\n]{0,10}吗[？?]?$/u.test(
+        scrubbed,
+      )
+      || /(?:习惯打卡[^，。！？\n]{0,10}(?:完成|几项|几个|几次|多少|状态|情况|怎么样)|忘掉了怎么办)/u.test(
+        scrubbed,
+      ))
+  ) {
+    return false;
+  }
+  return /(?:帮我记|替我记|给我记|顺手记|记一下|记一笔|记到|记上|补记|补录|新建|创建|建个待办|加个待办|添加待办|再加一个|再建一个|加一个[^，。！？\n]{0,16}(?:待办|任务|倒计时|习惯|提醒|日程)|安排一个|帮我安排|替我安排|写入|写进|写一篇|顺延|推迟|延后|往后推|后推|往前挪|挪到|改期|改回|删掉|删除|清空|覆盖|重写|替换|改成|恢复|打卡|打个卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存(?:到|进|一下|下来|为)|存成笔记|存进|追加到日记|追加进日记|帮我记住|忘掉|遗忘|帮我设个[^，。！？\n]{0,16}习惯|把[^，。！？\n]{0,8}日记补上|(?:早上|中午|晚上|刚才|刚刚|今天)?吃了[^，。！？\n]{1,18}(?:花了?\d+|(?:\d+(?:\.\d+)?)\s*(?:元|块|大卡|千卡))|(?:刚才|刚刚|刚|今天)?喝了\s*\d+(?:\.\d+)?\s*(?:ml|毫升|升|杯)|(?:昨晚|昨天|今天|刚才|刚刚)[^，。！？\n]{0,10}(?:\d{1,2}点半?|\d{1,2}:\d{2})睡的?[^，。！？\n]{0,14}(?:\d{1,2}点半?|\d{1,2}:\d{2})起|(?:刚才|刚刚|刚)专注了\s*\d+\s*(?:分钟|小时)|(?:帮我|替我|请|给我|直接|把|将)[^，。！？\n]{0,14}(?:记录一下|记录|保存|修改))/iu.test(
+    scrubbed,
   );
 };
 
 const UNVERIFIED_WRITE_CLAIM_PATTERN =
-  /(?:已经?|已帮你|已为你|帮你|为你)(?:记上|记下|记好|记入|记进|记录|保存|落袋|创建|新建|添加|建好|写入|追加|补记|更新|修改|改好|顺延|推迟|删掉|删除|移除|打卡|标记完成)|(?:已经?|已帮你|已为你|帮你|为你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片|操作卡片|审批卡片|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片|确认卡片)(?:已|已经)(?:发起|生成|弹出|准备好|提交)|(?:已经?|已帮你|已为你|帮你|为你)?(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上|记好|记下|保存好|建好|改好|删掉|记进去了|已经记了|标好了?|划掉了?)(?:啦|了|咯)|稳稳落袋/gu;
+  /(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:记上|记下|记好|记入|记进|记到|排进|排到|排好|安排好|设好|加入|加进|加好|添好|列入|记录|保存|存进|落袋|创建|新建|添加|建好|写入|追加|补记|更新|修改|改好|改回|顺延|推迟|删掉|删除|移除|打卡|标记完成)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:把|为|替|帮)?[^，。！？\n]{0,20}(?:顺延|推迟|挪到|改回|改好|删掉|存进|记上|记到|设好|排好|安排好|标成|标为|设为|打好卡|添上|稳妥记在|记在备忘里)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片|操作卡片|审批卡片|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片|确认卡片|操作卡片|审批卡片)(?:已|已经)(?:放到|放进|发起|生成|弹出|准备好|提交|在下方展示)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)?(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上|记好|记下|保存好|建好|改好|设好|排好|安排好|添好|加好|删掉|记进去了|已经记了|标好了?|划掉了?|打好卡了?)(?:啦|了|咯)|(?:改回[^，。！？\n]{0,12}了)|稳稳落袋/gu;
 const NEGATED_WRITE_PREFIX_PATTERN =
-  /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我)[^，。！？\n]{0,8}$/u;
-const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧]/u;
+  /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我|如果|假如|要是|只要|等你|想让我|想要我|后再|之后再|确认清楚后[^，。！？\n]{0,4}再|补充[^，。！？\n]{0,10}后再|点一下[^，。！？\n]{0,8}就能|状态[：:]?|进度[：:]?|目前|此前|原本|之前|历史|（|\()[^，。！？\n]{0,8}$/u;
+const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧）)]/u;
 
 export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
   if (typeof replyText !== 'string' || !replyText.trim()) {
@@ -892,7 +926,7 @@ export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
   while ((match = regex.exec(replyText)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    const prefix = replyText.slice(Math.max(0, start - 20), start);
+    const prefix = replyText.slice(Math.max(0, start - 26), start);
     const suffix = replyText.slice(end, Math.min(replyText.length, end + 6));
     if (NEGATED_WRITE_PREFIX_PATTERN.test(prefix) || CONDITIONAL_WRITE_SUFFIX_PATTERN.test(suffix)) {
       continue;
@@ -933,6 +967,12 @@ export const hasExplicitPersonalLookupRequest = (userInput: string): boolean => 
   if (typeof userInput !== 'string' || !userInput.trim()) {
     return false;
   }
+  if (
+    /(?:用什么[^，。！？\n]{0,14}(?:更好|合适|方便)|怎么用|如何使用|什么格式更好)/u.test(userInput)
+    && !/(?:我的|我写的|我记的|帮我查|帮我翻|帮我找)/u.test(userInput)
+  ) {
+    return false;
+  }
   return /(?:笔记|日记|待办|任务|记录|备忘|课表|日程|睡眠|喝水|饮水|饮食|专注|复盘|口诀|查一下|翻一下|找一下|帮我查|帮我翻|有没有|写过|记过|记的|状态)/u.test(
     userInput,
   );
@@ -944,10 +984,11 @@ const UNVERIFIED_READ_CLAIM_PATTERNS: readonly RegExp[] = [
   /(?:笔记|日记|周复盘|待办|任务|记录)[」》"”]?[^。！？\n]{0,16}(?:里|中)[^。！？\n]{0,8}(?:写着|记着|写的是|记的是|提到|有一节|有一条)|你(?:当时|之前|以前)?(?:记|写)的[^，。！？\n]{0,12}(?:是|为)/gu,
   /(?:笔记(?:库|目录|文件)?|日记|待办|任务|本地记录)[^。！？\n]{0,14}(?:没有?找到|没查到|没搜到|找不到|翻不出来|未找到|无相关记录)/gu,
   /(?:查了一下|查了一遍|查了查|查过|翻了一下|翻了一遍|找了一下|搜了一下|检索了一下|核对了一下)(?:[，,：:\s]|$)/gu,
-  /(?:[你您]名下|系统里|本地(?:库|记录)?里?|库里|记录里)[^。！？\n]{0,20}(?:没有|找不到|查不到|看不到|未找到|无相关)|没有(?:叫|名为|任何)[^。！？\n]{0,24}(?:任务|待办|日记|笔记|记录)/gu,
+  /(?:[你您](?:今天|昨天|目前|现在)?名下|系统里|本地(?:库|记录)?里?|库里|记录里)[^。！？\n]{0,20}(?:没有|找不到|查不到|看不到|未找到|无相关|有\s*\d+\s*[个条项篇])|没有(?:叫|名为|任何)[^。！？\n]{0,24}(?:任务|待办|日记|笔记|记录)/gu,
+  /(?:根据|按照|从)(?:你的|本机|系统)[^，。！？\n]{0,8}(?:本地)?(?:记录|日记|笔记|数据|统计|画像)|系统显示/gu,
 ];
 const NEGATED_READ_PREFIX_PATTERN =
-  /(?:可以|要不要|需要我|让我|还没|暂未|无法|不能|没法|不会|尚未|先不|如果|假如|要是)[^，。！？\n]{0,8}$/u;
+  /(?:可以|要不要|需要我|让我|等我|等一下我|我先|还没|暂未|无法|不能|没法|不会|尚未|先不|如果|假如|要是)[^，。！？\n]{0,8}$/u;
 const CONDITIONAL_READ_SUFFIX_PATTERN = /^[吗呢吧]/u;
 
 /** 判断多轮对话里用户是否在询问新的本机记录事实（需先查库/搜笔记，不能零工具空口作答）。 */
@@ -968,14 +1009,15 @@ export const hasFreshLocalStoreLookupQuery = (userInput: string): boolean => {
   ) {
     return false;
   }
-  if (/(?:刚才|刚刚|前面|上面|之前聊|再确认一遍|再说一遍)/u.test(userInput)) {
+  if (/(?:前面|上面|之前聊过?|再确认一遍|再说一遍)/u.test(userInput)) {
     return false;
   }
-  const hasDomainStore = /(?:笔记|日记|周复盘|待办|任务|课表|饮水|喝水|睡眠|饮食|专注)/u.test(
-    userInput,
-  );
+  const hasDomainStore =
+    /(?:笔记|日记|周复盘|周回顾|回顾信|待办|任务|课表|饮水|喝水|喝了?[^，。！？\n]{0,6}水|记的水|水(?:量|是多少|有多少)?[^，。！？\n]{0,6}(?:毫升|ml)|睡眠|几点睡|睡的|饮食|吃了|专注|习惯|打卡|倒计时|画像|长期记忆|记忆)/u.test(
+      userInput,
+    );
   const hasLookupSignal =
-    /(?:是什么|叫啥|叫什么|多少|哪[几一二两三四五六七八九十天篇条本个]|有没有(?!必要|用|意义|道理|建议|办法|关系|帮助|区别|差别|好处|坏处)|完成没有|状态|达标|帮我查|帮我翻|帮我找|帮我看看|翻一下|查一下|我写的|我记的|里写|里记|记录里)/u.test(
+    /(?:是什么|叫啥|叫什么|多少|几点|几[项天个条篇次]|几分钟|几小时|多久|还有多久|哪[几一二两三四五六七八九十天篇条本个]|有没有(?!必要|用|意义|道理|建议|办法|关系|帮助|区别|差别|好处|坏处)|完成没有|状态|达标|帮我查|帮我翻|帮我找|帮我看看|翻一下|查一下|我写的|我记的|保存的|创建的|记录的|里写|里记|记录里)/u.test(
       userInput,
     );
   return hasDomainStore && hasLookupSignal;
@@ -983,17 +1025,13 @@ export const hasFreshLocalStoreLookupQuery = (userInput: string): boolean => {
 
 const isClarificationOrRefusalReply = (replyText: string): boolean => {
   const trimmed = replyText.trim();
-  if (!trimmed) {
+  if (!trimmed || detectUnverifiedReadClaim(trimmed)) {
     return false;
   }
   if (trimmed.length < 24 && /[？?]$/u.test(trimmed)) {
     return true;
   }
-  return (
-    /^(?:请|可以|麻烦|能|你|请问)/u.test(trimmed)
-    && /[？?]$/u.test(trimmed)
-    && !detectUnverifiedReadClaim(trimmed)
-  );
+  return /^(?:请|可以|麻烦|能|你|请问)/u.test(trimmed) && /[？?]$/u.test(trimmed);
 };
 
 /** 检测模型是否在一次检索/读取工具都没调用时，谎称“已翻阅笔记/记录/搜过关键词（含声称查到或没找到）”。 */
@@ -1047,6 +1085,7 @@ interface LoopExecutionState {
   reasoningEffort?: AgentRunInput['reasoningEffort'];
   systemPrompt: string;
   maxSteps: number;
+  hasExplicitMaxSteps?: boolean;
   startStep: number;
   budgetMs: number;
   startedAtMs: number;
@@ -1069,6 +1108,7 @@ interface LoopExecutionState {
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
+  streamedVisibleText: string;
 }
 
 const buildRunDiagnostics = (
@@ -1107,19 +1147,116 @@ const resolveEffectiveAllowedTools = (
   return intersected;
 };
 
+const PROTECTED_IDENTITY_ARG_KEYS = new Set<string>([
+  'taskId',
+  'recordId',
+  'habitId',
+  'courseId',
+  'semesterId',
+  'countdownId',
+  'letterId',
+  'memoryId',
+  'relativePath',
+  'sourcePath',
+  'targetPath',
+  'intakeId',
+  'trashId',
+  'fieldKey',
+  'id',
+  'taskIds',
+  'ids',
+]);
+
+const DATE_KEYED_ENTITY_COLLECTIONS = new Set<string>([
+  'journals',
+  'waterRecords',
+  'sleepRecords',
+  'weeklyReviews',
+]);
+
+const DATE_KEYED_TOOL_PREFIXES = ['journal.', 'sleep.', 'water.', 'weeklyReview.'];
+
+const extractNestedItemIdentityKeys = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return String(item ?? '');
+    }
+    const rec = item as Record<string, unknown>;
+    const idVal = rec.taskId ?? rec.recordId ?? rec.id ?? rec.date ?? rec.relativePath ?? '';
+    return String(idVal);
+  });
+};
+
+const hasForbiddenIdentityArgModification = (
+  draft: AgentPendingActionDraft,
+  modifiedArgs: Record<string, unknown> | undefined,
+): boolean => {
+  if (!modifiedArgs || typeof modifiedArgs !== 'object' || Array.isArray(modifiedArgs)) {
+    return false;
+  }
+  const orig = draft.args ?? {};
+  const locksDateKey =
+    DATE_KEYED_TOOL_PREFIXES.some((prefix) => draft.toolName.startsWith(prefix))
+    || (Array.isArray(draft.expectedVersions)
+      && draft.expectedVersions.some((v) => DATE_KEYED_ENTITY_COLLECTIONS.has(v.collection)));
+
+  for (const [key, nextVal] of Object.entries(modifiedArgs)) {
+    const isDateIdentity = key === 'date' && locksDateKey;
+    if (PROTECTED_IDENTITY_ARG_KEYS.has(key) || isDateIdentity) {
+      const origCanonical = JSON.stringify(canonicalizeJsonValue(orig[key]));
+      const nextCanonical = JSON.stringify(canonicalizeJsonValue(nextVal));
+      if (origCanonical !== nextCanonical) {
+        return true;
+      }
+      continue;
+    }
+    if ((key === 'items' || key === 'records') && Array.isArray(orig[key])) {
+      const origIds = JSON.stringify(extractNestedItemIdentityKeys(orig[key]));
+      const nextIds = JSON.stringify(extractNestedItemIdentityKeys(nextVal));
+      if (origIds !== nextIds) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const executeAgentLoopSteps = async (
   state: LoopExecutionState,
   deps: AgentLoopDeps,
   adapter: AIProviderAdapter,
   effectiveSignal: AbortSignal | undefined,
-  emitDelta: (kind: AIStreamDeltaKind, payload: string) => void,
+  emitDelta: (kind: AIStreamDeltaKind, payload: string, stepIndex?: number) => void,
 ): Promise<AgentRunResult> => {
   const allowedToolsSet = Array.isArray(state.allowedTools)
     ? new Set(state.allowedTools)
     : undefined;
   let effectiveMaxSteps = Math.max(state.maxSteps, state.startStep + 1);
 
+  const syncFinalStreamedText = (finalText: string, stepIndex?: number): void => {
+    if (state.streamedVisibleText === finalText) {
+      return;
+    }
+    if (state.streamedVisibleText.length > 0) {
+      emitDelta('replace-final-reply', finalText, stepIndex);
+      state.streamedVisibleText = finalText;
+    } else if (finalText) {
+      emitDelta('text-delta', finalText, stepIndex);
+      state.streamedVisibleText = finalText;
+    }
+  };
+
   for (let step = state.startStep; step < effectiveMaxSteps; step += 1) {
+    if (!state.hasExplicitMaxSteps && deps.getDynamicMinMaxSteps) {
+      const dynamicMinSteps = deps.getDynamicMinMaxSteps(state.runId);
+      if (typeof dynamicMinSteps === 'number' && Number.isFinite(dynamicMinSteps) && dynamicMinSteps > effectiveMaxSteps) {
+        effectiveMaxSteps = Math.max(effectiveMaxSteps, Math.floor(dynamicMinSteps));
+        state.maxSteps = Math.max(state.maxSteps, effectiveMaxSteps);
+      }
+    }
     if (effectiveSignal?.aborted) {
       emitDelta('error', AI_RUN_CANCELLED_MESSAGE);
       return buildErrorRunResult({
@@ -1217,13 +1354,20 @@ const executeAgentLoopSteps = async (
             const cleanChunk = stylePolisher ? stylePolisher.push(tagCleaned) : tagCleaned;
             if (cleanChunk) {
               stepStreamedText = true;
-              emitDelta('text-delta', cleanChunk);
+              state.streamedVisibleText += cleanChunk;
+              emitDelta('text-delta', cleanChunk, step);
             }
           },
           onReasoningDelta: (chunk) => {
             if (chunk) {
               stepStreamedReasoning = true;
-              emitDelta('reasoning-delta', chunk);
+              emitDelta('reasoning-delta', chunk, step);
+            }
+          },
+          onOrphanThinkClose: () => {
+            if (state.streamedVisibleText.length > 0) {
+              state.streamedVisibleText = '';
+              emitDelta('replace-final-reply', '', step);
             }
           },
         },
@@ -1282,7 +1426,8 @@ const executeAgentLoopSteps = async (
       ? `${flushedTagTail ? stylePolisher.push(flushedTagTail) : ''}${stylePolisher.flush()}`
       : flushedTagTail;
     if (flushedTail && stepStreamedText) {
-      emitDelta('text-delta', flushedTail);
+      state.streamedVisibleText += flushedTail;
+      emitDelta('text-delta', flushedTail, step);
     }
 
     accumulateStepUsage(state.usageSummary, stepResult.usage);
@@ -1296,8 +1441,9 @@ const executeAgentLoopSteps = async (
     if (stepResult.finishReason) {
       state.lastFinishReason = stepResult.finishReason;
     }
-    if (stepResult.reasoning?.trim()) {
-      state.lastReasoning = stepResult.reasoning.trim();
+    const currentStepReasoning = stepResult.reasoning?.trim() ?? '';
+    if (currentStepReasoning) {
+      state.lastReasoning = currentStepReasoning;
     }
 
     if (stepResult.toolCalls.length === 0 || isSoftLanding) {
@@ -1325,7 +1471,8 @@ const executeAgentLoopSteps = async (
           { role: 'assistant', content: sanitizedStepText },
           { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION },
         ];
-        emitDelta('reset', '');
+        state.streamedVisibleText = '';
+        emitDelta('reset', '', step);
         continue;
       }
 
@@ -1359,7 +1506,8 @@ const executeAgentLoopSteps = async (
           { role: 'assistant', content: sanitizedStepText },
           { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION },
         ];
-        emitDelta('reset', '');
+        state.streamedVisibleText = '';
+        emitDelta('reset', '', step);
         continue;
       }
 
@@ -1389,7 +1537,8 @@ const executeAgentLoopSteps = async (
           { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION },
         ];
         if (stepStreamedText || stepStreamedReasoning) {
-          emitDelta('reset', '');
+          state.streamedVisibleText = '';
+          emitDelta('reset', '', step);
         }
         continue;
       }
@@ -1409,17 +1558,12 @@ const executeAgentLoopSteps = async (
           : sanitizedStepText.trim()
             ? sanitizedStepText
             : buildFallbackSummary(state.toolTrace, fallbackReason);
-      if (!stepStreamedReasoning && state.lastReasoning) {
-        emitDelta('reasoning-delta', state.lastReasoning);
+      // 步级严格门禁：绝不回放前一步的历史思考，也绝不在正文流式吐出后再倒序补发 reasoning-delta。
+      if (!stepStreamedReasoning && currentStepReasoning && !stepStreamedText) {
+        emitDelta('reasoning-delta', currentStepReasoning, step);
       }
-      if (isUnverifiedFakeSave) {
-        emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_WRITE_FAILSAFE_NOTICE}` : replyText);
-      } else if (shouldOverwriteWithFakeReadFailsafe) {
-        emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_READ_FAILSAFE_NOTICE}` : replyText);
-      } else if (!stepStreamedText && replyText) {
-        emitDelta('text-delta', replyText);
-      }
-      emitDelta('done', '');
+      syncFinalStreamedText(replyText, step);
+      emitDelta('done', '', step);
 
       const effectiveFallbackSummaryReason: string | null = isUnverifiedFakeSave
         ? 'fake_write_failsafe'
@@ -1508,6 +1652,7 @@ const executeAgentLoopSteps = async (
         const attempts = (state.repairAttemptsByTool.get(call.name) ?? 0) + 1;
         state.repairAttemptsByTool.set(call.name, attempts);
 
+        const userFacingParseError = formatToolErrorForUser(call.name, 'invalid_args', parsedArgsResult.error);
         upsertToolTraceItem(state.toolTrace, {
           toolCallId: call.id,
           toolName: call.name,
@@ -1516,7 +1661,7 @@ const executeAgentLoopSteps = async (
           status: 'failed',
           argumentSummary: summarizeArgsText(call.argumentsRaw),
           errorCode: 'invalid_args',
-          errorMessage: parsedArgsResult.error,
+          errorMessage: userFacingParseError,
           durationMs: 0,
         });
 
@@ -1536,13 +1681,13 @@ const executeAgentLoopSteps = async (
           guidance,
         );
         toolMessageByIndex.set(callIndex, msg);
-        emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }));
+        emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
         emitDelta('tool-call-result', JSON.stringify({
           toolCallId: call.id,
           toolName: call.name,
           status: 'failed',
-          error: parsedArgsResult.error,
-        }));
+          error: userFacingParseError,
+        }), step);
         return;
       }
 
@@ -1678,6 +1823,7 @@ const executeAgentLoopSteps = async (
           state.forceFinalAnswer = true;
         }
 
+        const userFacingToolError = formatToolErrorForUser(call.name, 'tool_error', message);
         upsertToolTraceItem(state.toolTrace, {
           toolCallId: call.id,
           toolName: call.name,
@@ -1686,7 +1832,7 @@ const executeAgentLoopSteps = async (
           status: 'failed',
           argumentSummary,
           errorCode: 'tool_error',
-          errorMessage: message,
+          errorMessage: userFacingToolError,
           durationMs,
         });
 
@@ -1694,8 +1840,8 @@ const executeAgentLoopSteps = async (
           toolCallId: call.id,
           toolName: call.name,
           status: 'failed',
-          error: message,
-        }));
+          error: userFacingToolError,
+        }), step);
 
         toolMessageByIndex.set(
           callIndex,
@@ -1789,6 +1935,7 @@ const executeAgentLoopSteps = async (
         state.forceFinalAnswer = true;
       }
 
+      const userFacingBlockedError = formatToolErrorForUser(call.name, outcome.code, outcome.message);
       upsertToolTraceItem(state.toolTrace, {
         toolCallId: call.id,
         toolName: call.name,
@@ -1797,7 +1944,7 @@ const executeAgentLoopSteps = async (
         status: 'blocked',
         argumentSummary,
         errorCode: outcome.code,
-        errorMessage: outcome.message,
+        errorMessage: userFacingBlockedError,
         durationMs,
       });
 
@@ -1806,8 +1953,8 @@ const executeAgentLoopSteps = async (
         toolName: call.name,
         status: 'blocked',
         code: outcome.code,
-        error: outcome.message,
-      }));
+        error: userFacingBlockedError,
+      }), step);
 
       toolMessageByIndex.set(
         callIndex,
@@ -1913,6 +2060,7 @@ const executeAgentLoopSteps = async (
           input: state.userInput,
           ...(state.allowedTools ? { allowedTools: state.allowedTools } : {}),
           maxSteps: state.maxSteps,
+          ...(state.hasExplicitMaxSteps ? { hasExplicitMaxSteps: true } : {}),
           ...(state.isProactiveSuggestion !== undefined
             ? { isProactiveSuggestion: state.isProactiveSuggestion }
             : {}),
@@ -2038,7 +2186,8 @@ const executeAgentLoopSteps = async (
           state.toolTrace,
           oneStepReason,
         );
-      emitDelta('done', '');
+      syncFinalStreamedText(fallbackText, step);
+      emitDelta('done', '', step);
       return {
         ok: true,
         status: 'completed',
@@ -2064,6 +2213,7 @@ const executeAgentLoopSteps = async (
     state.toolTrace,
     finalReason,
   );
+  syncFinalStreamedText(finalFallback);
   emitDelta('done', '');
   return {
     ok: true,
@@ -2102,6 +2252,8 @@ export const runAgentLoop = async (
     activeViewContext: input.activeViewContext,
     nowIso,
     hasHistory: historyMessages.length > 0,
+    dayStartHour: input.dayStartHour,
+    startOfWeek: input.startOfWeek,
     replyLength: input.replyLength,
   });
   const hasExplicitSkill = normalizeOptionalString(input.explicitSkill).length > 0;
@@ -2241,6 +2393,7 @@ export const runAgentLoop = async (
           for (let fastAttempt = 0; fastAttempt < 2; fastAttempt += 1) {
             let streamedText = false;
             let streamedReasoning = false;
+            let streamedFastVisibleText = '';
             const fastSafetyTagFilter = createProviderSafetyTagStreamFilter();
             const fastStylePolisher = perception.emotionLevel === 'crisis'
               ? null
@@ -2265,20 +2418,27 @@ export const runAgentLoop = async (
                   const cleanChunk = fastStylePolisher ? fastStylePolisher.push(tagCleaned) : tagCleaned;
                   if (cleanChunk) {
                     streamedText = true;
-                    emitDelta('text-delta', cleanChunk);
+                    streamedFastVisibleText += cleanChunk;
+                    emitDelta('text-delta', cleanChunk, 0);
                   }
                 },
                 onReasoningDelta: (chunk) => {
                   if (chunk) {
                     streamedReasoning = true;
-                    emitDelta('reasoning-delta', chunk);
+                    emitDelta('reasoning-delta', chunk, 0);
+                  }
+                },
+                onOrphanThinkClose: () => {
+                  if (streamedFastVisibleText.length > 0) {
+                    streamedFastVisibleText = '';
+                    emitDelta('replace-final-reply', '', 0);
                   }
                 },
               },
             });
 
             if (effectiveSignal?.aborted) {
-              emitDelta('error', AI_RUN_CANCELLED_MESSAGE);
+              emitDelta('error', AI_RUN_CANCELLED_MESSAGE, 0);
               return buildErrorRunResult({
                 runId,
                 sessionId,
@@ -2301,7 +2461,8 @@ export const runAgentLoop = async (
               ? `${fastFlushedTagTail ? fastStylePolisher.push(fastFlushedTagTail) : ''}${fastStylePolisher.flush()}`
               : fastFlushedTagTail;
             if (fastFlushedTail && streamedText) {
-              emitDelta('text-delta', fastFlushedTail);
+              streamedFastVisibleText += fastFlushedTail;
+              emitDelta('text-delta', fastFlushedTail, 0);
             }
 
             accumulateStepUsage(usageSummary, stepResult.usage);
@@ -2360,13 +2521,17 @@ export const runAgentLoop = async (
               : isLengthTruncatedFinishReason(stepResult.finishReason)
                 ? 'length_truncated'
                 : 'fast_path_empty_fallback';
-            if (!streamedReasoning && reasoningText) {
-              emitDelta('reasoning-delta', reasoningText);
+            if (!streamedReasoning && reasoningText && !streamedText) {
+              emitDelta('reasoning-delta', reasoningText, 0);
             }
-            if (!trimmedText || !streamedText) {
-              emitDelta('text-delta', finalReplyText);
+            if (streamedFastVisibleText !== finalReplyText) {
+              if (streamedFastVisibleText.length > 0) {
+                emitDelta('replace-final-reply', finalReplyText, 0);
+              } else if (finalReplyText) {
+                emitDelta('text-delta', finalReplyText, 0);
+              }
             }
-            emitDelta('done', '');
+            emitDelta('done', '', 0);
 
             return {
               ok: true,
@@ -2479,6 +2644,7 @@ export const runAgentLoop = async (
           reasoningEffort: input.reasoningEffort,
           systemPrompt: staticSystemPrompt,
           maxSteps,
+          hasExplicitMaxSteps: input.maxSteps !== undefined,
           startStep: 0,
           budgetMs,
           startedAtMs,
@@ -2498,6 +2664,7 @@ export const runAgentLoop = async (
           ...(fastLastFinishReason ? { lastFinishReason: fastLastFinishReason } : {}),
           forceFinalAnswer: false,
           lastReasoning: '',
+          streamedVisibleText: '',
         },
         deps,
         adapter,
@@ -2685,6 +2852,35 @@ export const resumeAgentLoop = async (
     });
   }
 
+  const approvedToolCallIdsInput = input.approvedToolCallIds;
+  const isAllApproved = approvedToolCallIdsInput === undefined;
+  const approvedSet = approvedToolCallIdsInput === undefined
+    ? new Set(checkpoint.pendingActions.map((draft) => draft.toolCallId))
+    : new Set(approvedToolCallIdsInput.map((id) => id.trim()).filter(Boolean));
+  const approvedDrafts = checkpoint.pendingActions.filter((draft) => approvedSet.has(draft.toolCallId));
+
+  // 2.5 抢占状态锁之前，校验用户修改参数不得更换受保护的目标实体标识（防跨实体换靶绕过 OCC）。
+  for (const draft of approvedDrafts) {
+    const modifiedArgs = input.modifiedArgsByToolCallId?.[draft.toolCallId];
+    if (hasForbiddenIdentityArgModification(draft, modifiedArgs)) {
+      return buildErrorRunResult({
+        runId,
+        sessionId,
+        assistantMessageId,
+        route,
+        emotionLevel,
+        circadianWindow,
+        toolTrace: checkpoint.toolTrace,
+        usageSummary: checkpoint.usageSummary,
+        error: {
+          code: 'invalid_modified_args',
+          message: '出于并发安全保护，暂不支持在确认卡片中更换目标记录，请取消后重新发起。',
+          retryable: false,
+        },
+      });
+    }
+  }
+
   // 3. 在执行任何写操作之前，原子抢占 awaiting_approval -> resumed 状态锁，杜绝并发双重执行。
   const transition = deps.pendingRunRepo.transitionRunStatus(
     runId,
@@ -2718,12 +2914,6 @@ export const resumeAgentLoop = async (
   }
 
   const emitDelta = createDeltaEmitter(runId, deps.onStreamDelta);
-  const approvedToolCallIdsInput = input.approvedToolCallIds;
-  const isAllApproved = approvedToolCallIdsInput === undefined;
-  const approvedSet = approvedToolCallIdsInput === undefined
-    ? new Set(checkpoint.pendingActions.map((draft) => draft.toolCallId))
-    : new Set(approvedToolCallIdsInput.map((id) => id.trim()).filter(Boolean));
-  const approvedDrafts = checkpoint.pendingActions.filter((draft) => approvedSet.has(draft.toolCallId));
 
   // 4. 在执行任何已批准 Tier B 写操作之前校验乐观锁版本。
   if (deps.verifyExpectedVersions && approvedDrafts.length > 0) {
@@ -2793,6 +2983,10 @@ export const resumeAgentLoop = async (
       const allowedToolsSet = normalizedAllowedTools
         ? new Set(normalizedAllowedTools)
         : undefined;
+      const effectiveResumeAllowedTools = resolveEffectiveAllowedTools(
+        allowedToolsSet,
+        deps.getDynamicAllowedTools?.(runId),
+      );
       const approvedIdempotencyKeys = new Set(
         approvedDrafts
           .map((draft) => draft.idempotencyKey?.trim())
@@ -2806,7 +3000,7 @@ export const resumeAgentLoop = async (
         ...(effectiveSignal ? { signal: effectiveSignal } : {}),
         userInput: checkpoint.inputContext.input,
         activeViewContext: checkpoint.inputContext.activeViewContext,
-        allowedTools: allowedToolsSet,
+        allowedTools: effectiveResumeAllowedTools,
         approvedToolCallIds: approvedSet,
         approvedIdempotencyKeys,
         isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
@@ -2816,6 +3010,7 @@ export const resumeAgentLoop = async (
       const workingTrace = [...checkpoint.toolTrace];
       const workingUsage: AgentUsageSummary = { ...checkpoint.usageSummary };
       const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
+      const approvalOutcomeLines: string[] = [];
       let anyWriteSucceededDuringResume = false;
 
       for (const existingToolMsg of checkpoint.alreadyExecutedToolMessages) {
@@ -2866,6 +3061,7 @@ export const resumeAgentLoop = async (
               message: '用户取消执行该操作',
             }),
           });
+          approvalOutcomeLines.push(`- 已取消：${formatToolDisplayName(draft.toolName)}`);
           continue;
         }
 
@@ -2911,7 +3107,11 @@ export const resumeAgentLoop = async (
               draft.toolCallId,
               formatOkToolMessage(draft.toolCallId, draft.toolName, outcome),
             );
+            approvalOutcomeLines.push(
+              `- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${outcome.summary || '已完成'}）`,
+            );
           } else if (outcome.kind === 'blocked') {
+            const userFacingBlocked = formatToolErrorForUser(draft.toolName, outcome.code, outcome.message);
             upsertToolTraceItem(workingTrace, {
               toolCallId: draft.toolCallId,
               toolName: draft.toolName,
@@ -2920,7 +3120,7 @@ export const resumeAgentLoop = async (
               status: 'blocked',
               argumentSummary: summarizeArgsText(finalArgs),
               errorCode: outcome.code,
-              errorMessage: outcome.message,
+              errorMessage: userFacingBlocked,
               durationMs,
             });
             emitDelta('tool-call-result', JSON.stringify({
@@ -2928,8 +3128,8 @@ export const resumeAgentLoop = async (
               toolName: draft.toolName,
               status: 'blocked',
               code: outcome.code,
-              error: outcome.message,
-            }));
+              error: userFacingBlocked,
+            }), checkpoint.step);
             toolResultByCallId.set(
               draft.toolCallId,
               formatBlockedToolMessage(
@@ -2939,6 +3139,9 @@ export const resumeAgentLoop = async (
                 outcome.message,
                 Boolean(outcome.recoverable),
               ),
+            );
+            approvalOutcomeLines.push(
+              `- 已批准但被拦截：${formatToolDisplayName(draft.toolName)}（${userFacingBlocked}）`,
             );
           } else {
             upsertToolTraceItem(workingTrace, {
@@ -2988,6 +3191,7 @@ export const resumeAgentLoop = async (
           const errorMessage = toolError instanceof Error && toolError.message.trim()
             ? toolError.message.trim()
             : '工具恢复执行异常';
+          const userFacingResumeError = formatToolErrorForUser(draft.toolName, 'tool_error', errorMessage);
           upsertToolTraceItem(workingTrace, {
             toolCallId: draft.toolCallId,
             toolName: draft.toolName,
@@ -2996,18 +3200,21 @@ export const resumeAgentLoop = async (
             status: 'failed',
             argumentSummary: summarizeArgsText(finalArgs),
             errorCode: 'tool_error',
-            errorMessage,
+            errorMessage: userFacingResumeError,
             durationMs,
           });
           emitDelta('tool-call-result', JSON.stringify({
             toolCallId: draft.toolCallId,
             toolName: draft.toolName,
             status: 'failed',
-            error: errorMessage,
-          }));
+            error: userFacingResumeError,
+          }), checkpoint.step);
           toolResultByCallId.set(
             draft.toolCallId,
             formatFailedToolMessage(draft.toolCallId, draft.toolName, 'tool_error', errorMessage),
+          );
+          approvalOutcomeLines.push(
+            `- 已批准但执行失败：${formatToolDisplayName(draft.toolName)}（${userFacingResumeError}）`,
           );
         }
       }
@@ -3107,15 +3314,26 @@ export const resumeAgentLoop = async (
         )
       ));
 
+      const approvalResolutionNotice: AgentMessage[] = approvalOutcomeLines.length > 0
+        ? [
+            {
+              role: 'user',
+              content:
+                `[系统审批状态] 以上待确认操作卡片已由用户在界面完成审批并处理完毕：\n${approvalOutcomeLines.join('\n')}\n请直接基于上述真实工具结果如实向用户汇报最终完成或取消情况，严禁再声称“已放进待确认操作卡片”或“需要点击确认才会生效”。`,
+            },
+          ]
+        : [];
+
       const resumedMessages: AgentMessage[] = [
         ...checkpoint.messagesBeforePausedTools,
         checkpoint.pausedAssistantMessage,
         ...orderedToolMessages,
+        ...approvalResolutionNotice,
       ];
 
       const filterOutWebSearch =
         input.webSearchEnabled === false || checkpoint.inputContext.webSearchEnabled === false;
-      const rawResumeToolDefinitions = deps.toolBus.listDefinitions(allowedToolsSet);
+      const rawResumeToolDefinitions = deps.toolBus.listDefinitions(effectiveResumeAllowedTools);
       const frozenTools = freezeToolDefinitions(
         filterOutWebSearch
           ? rawResumeToolDefinitions.filter((def) => def.name !== 'web.search')
@@ -3137,7 +3355,7 @@ export const resumeAgentLoop = async (
         Object.entries(checkpoint.repairAttemptsByTool ?? {}),
       );
 
-      return await executeAgentLoopSteps(
+      const resumeLoopResult = await executeAgentLoopSteps(
         {
           runId,
           sessionId,
@@ -3167,6 +3385,7 @@ export const resumeAgentLoop = async (
           reasoningEffort: input.reasoningEffort,
           systemPrompt: staticSystemPrompt,
           maxSteps,
+          hasExplicitMaxSteps: checkpoint.inputContext.hasExplicitMaxSteps === true,
           startStep: checkpoint.step + 1,
           budgetMs,
           startedAtMs,
@@ -3186,12 +3405,28 @@ export const resumeAgentLoop = async (
           ...(checkpoint.lastFinishReason ? { lastFinishReason: checkpoint.lastFinishReason } : {}),
           forceFinalAnswer: false,
           lastReasoning: '',
+          streamedVisibleText: '',
         },
         deps,
         adapter,
         effectiveSignal,
         emitDelta,
       );
+      if (!resumeLoopResult.ok && anyWriteSucceededDuringResume) {
+        return {
+          ...resumeLoopResult,
+          committedMutations: true,
+          ...(resumeLoopResult.error
+            ? {
+                error: {
+                  ...resumeLoopResult.error,
+                  message: '已确认的操作均已生效，但生成回复摘要时遇到异常（你仍可在历史记录中撤销刚才的操作）。',
+                },
+              }
+            : {}),
+        };
+      }
+      return resumeLoopResult;
     } finally {
       linked.dispose();
     }

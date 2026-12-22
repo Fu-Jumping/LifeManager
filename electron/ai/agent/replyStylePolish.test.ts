@@ -6,9 +6,6 @@ import {
   polishAssistantReplyStyle,
 } from './replyStylePolish';
 
-const NOT_BUT_EVAL_REGEX =
-  /(?:并不是|不是)[^，。！？\n]{1,22}(?:，|,)?\s*而是|(?:不在于)[^，。！？\n]{1,22}(?:，|,)?\s*而在于/gu;
-
 const REAL_18_NOT_BUT_SENTENCES = [
   '关键是别把门槛设太高。目标不是“开始工作”，而是“让身体先离开椅子”。',
   '核心思路就一个：不是靠意志力对抗，而是让那个伸手的动作没那么顺。',
@@ -46,52 +43,29 @@ const runStreamInChunks = (text: string, chunkSizes: number[]): string => {
 };
 
 describe('replyStylePolish', () => {
-  it('rewrites all 18 real v3 full-eval sentences into natural prose with 0 not-but matches remaining', () => {
+  it('preserves 不是……而是…… and 不在于……而在于…… semantics verbatim with zero meaning inversion', () => {
     expect(REAL_18_NOT_BUT_SENTENCES).toHaveLength(18);
     for (const sentence of REAL_18_NOT_BUT_SENTENCES) {
-      const polished = polishAssistantReplyStyle(sentence);
-      expect(polished.match(NOT_BUT_EVAL_REGEX) ?? []).toHaveLength(0);
-      expect(polished).not.toContain('而是');
-      expect(polished).not.toContain('是是');
-      expect(polished.length).toBeGreaterThan(8);
+      expect(polishAssistantReplyStyle(sentence)).toBe(sentence);
+      expect(runStreamInChunks(sentence, [1])).toBe(sentence);
     }
 
-    expect(polishAssistantReplyStyle(REAL_18_NOT_BUT_SENTENCES[0])).toBe(
-      '关键是别把门槛设太高。目标是“让身体先离开椅子”。',
-    );
-    expect(polishAssistantReplyStyle(REAL_18_NOT_BUT_SENTENCES[1])).toBe(
-      '核心思路就一个：让那个伸手的动作没那么顺。',
-    );
-    expect(polishAssistantReplyStyle(REAL_18_NOT_BUT_SENTENCES[10])).toBe(
-      '所以今晚的目标可以放低一点，就是“让身体躺着歇着”。',
-    );
-    expect(polishAssistantReplyStyle(REAL_18_NOT_BUT_SENTENCES[15])).toBe(
-      '其实说明虚的根源是你一直没给自己一个收尾动作。',
-    );
+    const meaningInversionGuards = [
+      '如果这不是你的错，而是时间确实不够用，别太自责。',
+      '不要觉得不是自己不够好，而是环境压力太大。',
+      '我不是不想去，而是今天实在太累了。',
+      '比赛我不在于输赢，而在于认真参与。',
+      '昨天的问题不在于睡得少，而在于躺下后那一个多小时没睡着。',
+      '这也不是你懒，而是天气太阴了。',
+    ];
+    for (const sentence of meaningInversionGuards) {
+      expect(polishAssistantReplyStyle(sentence)).toBe(sentence);
+      expect(runStreamInChunks(sentence, [1])).toBe(sentence);
+      expect(runStreamInChunks(sentence, [2, 3])).toBe(sentence);
+    }
   });
 
-  it('handles 不在于……而在于……, 也并不是……而是……, and avoids duplicate 是', () => {
-    expect(polishAssistantReplyStyle('昨天的问题不在于睡得少，而在于躺下后那一个多小时没睡着。')).toBe(
-      '昨天的问题在于躺下后那一个多小时没睡着。',
-    );
-    expect(polishAssistantReplyStyle('这也不是你懒，而是天气太阴了。')).toBe(
-      '这其实是天气太阴了。',
-    );
-    expect(polishAssistantReplyStyle('这其实也不是你懒，而是天气太阴了。')).toBe(
-      '这其实是天气太阴了。',
-    );
-    expect(polishAssistantReplyStyle('这也不是是谁的错，而是时间凑巧撞上了。')).toBe(
-      '这其实是时间凑巧撞上了。',
-    );
-    expect(polishAssistantReplyStyle('关键并不是有没有意志力，而是有没有精力。')).toBe(
-      '关键是有没有精力。',
-    );
-    expect(polishAssistantReplyStyle('核心不是怎么说，而是是不是已经做到了。')).toBe(
-      '核心是不是已经做到了。',
-    );
-  });
-
-  it('rewrites inline prose em-dashes gently while preserving dividers, signatures, double punctuation, code, tables, and quotes', () => {
+  it('rewrites inline prose em-dashes gently while preserving numeric ranges, book/quote attributions, dividers, signatures, code, tables, and quotes', () => {
     const realD04 =
       '但你自己当时给的判断是「按模块推进应该来得及」——这句话其实是你清醒状态下对这件事的评估。';
     expect(polishAssistantReplyStyle(realD04)).toBe(
@@ -106,7 +80,13 @@ describe('replyStylePolish', () => {
     expect(polishAssistantReplyStyle('其实先歇会儿也好——。')).toBe('其实先歇会儿也好。');
     expect(polishAssistantReplyStyle('其实先歇会儿也好——')).toBe('其实先歇会儿也好');
 
-    const preserved = [
+    // 保护学年/数字区间与书名/引号署名
+    const protectedEmDashes = [
+      '2026——2027学年第一学期课表如下。',
+      '请先完成第 1——5 题。',
+      '推荐阅读《红楼梦》——曹雪芹。',
+      '「标题」——作者',
+      '“知行合一”——王阳明。',
       '—— 朋友敬上',
       '———',
       '> 引用里的破折号——原样保留',
@@ -115,43 +95,65 @@ describe('replyStylePolish', () => {
       '```ts',
       'const x = "foo——bar";',
       '```',
+      '~~~',
+      'const msg = "不是A，而是B —— C";',
+      '~~~',
     ].join('\n');
-    expect(polishAssistantReplyStyle(preserved)).toBe(preserved);
+    expect(polishAssistantReplyStyle(protectedEmDashes)).toBe(protectedEmDashes);
+    expect(runStreamInChunks(protectedEmDashes, [1])).toBe(protectedEmDashes);
   });
 
-  it('preserves fenced code blocks, inline code, tables, blockquotes, unbalanced quotes, and anaphora guards verbatim', () => {
-    const protectedDoc = [
-      '普通句不该动的内容：我懂你的意思，晚点见。',
-      '',
-      '> 引用块里的不是懒，而是需要休息，保持原样。',
-      '',
-      '| 对比项 | 说明 |',
-      '| --- | --- |',
-      '| 示例 | 不是时间不够，而是精力分散 |',
-      '',
-      '行内代码里写 `不是A，而是B` 要原样保留。',
-      '',
-      '```ts',
-      'const note = "不是bug，而是特性";',
+  it('protects both backtick and tilde fenced code blocks with matching char and length rules', () => {
+    const fencedDoc = [
+      '~~~js',
+      'const a = "不应改动 —— 破折号";',
       '```',
-      '',
-      '有些时候问题不是表面那样，而是深层原因，前者更常见，后者容易被忽略。',
-      '她当时说了句“不是我不去，而是还没准备好，这事暂缓。',
+      'const b = "仍处于 ~~~ 围栏内 —— 不改动";',
+      '~~~',
+      '围栏外正文 —— 应该变逗号。',
+      '````md',
+      '```',
+      '四反引号内嵌三反引号 —— 保持原样',
+      '```',
+      '````',
+      '结束后正文 —— 应该变逗号。',
     ].join('\n');
 
-    expect(polishAssistantReplyStyle(protectedDoc)).toBe(protectedDoc);
+    const expected = [
+      '~~~js',
+      'const a = "不应改动 —— 破折号";',
+      '```',
+      'const b = "仍处于 ~~~ 围栏内 —— 不改动";',
+      '~~~',
+      '围栏外正文，应该变逗号。',
+      '````md',
+      '```',
+      '四反引号内嵌三反引号 —— 保持原样',
+      '```',
+      '````',
+      '结束后正文，应该变逗号。',
+    ].join('\n');
+
+    expect(polishAssistantReplyStyle(fencedDoc)).toBe(expected);
+    expect(runStreamInChunks(fencedDoc, [1])).toBe(expected);
+    expect(runStreamInChunks(fencedDoc, [3, 2, 5])).toBe(expected);
   });
 
   it('produces byte-identical results across 1-char, 2-char, 5-char, and mixed streaming chunks', () => {
     const complexDoc = [
       '### 阴雨天为什么不想动',
       '',
-      '其实说明虚的根源从来不是你这周做得少，而是你一直没给自己一个收尾动作。目标不是“开始工作”，而是“让身体先离开椅子”。',
+      '如果这不是你的错，而是时间确实不够用，别太自责。目标不是“开始工作”，而是“让身体先离开椅子”。',
       '当时给的判断是「按模块推进应该来得及」—— 这句话其实更贴近事实。',
+      '2026——2027学年推荐阅读《红楼梦》——曹雪芹，也可以看看「标题」——作者。',
       '',
       '```ts',
       'const keep = "不是A，而是B——keep";',
       '```',
+      '',
+      '~~~python',
+      'msg = "不是A，而是B —— keep"',
+      '~~~',
       '',
       '| 列一 | 列二 |',
       '| --- | --- |',
@@ -162,7 +164,7 @@ describe('replyStylePolish', () => {
       '———',
       '行内 `不是A，而是B` 后面接着：昨天的问题不在于睡得少，而在于躺下后那一个多小时没睡着。',
       '普通收尾：这也不是你懒，而是天气太阴——早点歇着吧——',
-      '包含指代：问题不是A，而是B，后者更关键。',
+      '相邻密钥测试 —— ds-1234567890abcdef1234 与 tvly-dev-abcdef1234567890。',
     ].join('\n');
 
     const expected = polishAssistantReplyStyle(complexDoc);
@@ -179,7 +181,7 @@ describe('replyStylePolish', () => {
     expect(polisher.flush()).toBe('');
   });
 
-  it('eliminates all not-but and em-dash instances across v3 and v4 137-turn eval datasets cleanly if snapshots exist', () => {
+  it('keeps batch and streaming parity and cleans prose em-dashes across v3 and v4 137-turn eval datasets if snapshots exist', () => {
     for (const rel of ['artifacts/eval/live-v5-detailed-full-v3.json', 'artifacts/eval/live-v5-detailed-full-v4.json']) {
       const snapshotPath = path.resolve(process.cwd(), rel);
       if (!existsSync(snapshotPath)) {
@@ -188,23 +190,20 @@ describe('replyStylePolish', () => {
       const data = JSON.parse(readFileSync(snapshotPath, 'utf8')) as {
         cases?: Array<{ turnDetails?: Array<{ replyText?: string }> }>;
       };
-      let remainingNotBut = 0;
       let remainingEmDash = 0;
       for (const rc of data.cases ?? []) {
         for (const td of rc.turnDetails ?? []) {
           const raw = td.replyText ?? '';
           const polished = polishAssistantReplyStyle(raw);
           expect(runStreamInChunks(raw, [7, 3, 13])).toBe(polished);
-          remainingNotBut += (polished.match(NOT_BUT_EVAL_REGEX) ?? []).length;
           remainingEmDash += (polished.match(/——/gu) ?? []).length;
         }
       }
-      expect(remainingNotBut).toBe(0);
       expect(remainingEmDash).toBe(0);
     }
   });
 
-  it('strips leading English meta-preamble and masks sk- keys identically across batch and streaming', () => {
+  it('strips leading English meta-preamble and masks all secret token formats identically across batch and streaming', () => {
     const sample1 = [
       'I have all the real data. Let me write the weekly reflection.',
       '',
@@ -217,16 +216,29 @@ describe('replyStylePolish', () => {
     expect(runStreamInChunks(sample1, [1])).toBe(out1);
     expect(runStreamInChunks(sample1, [3, 2, 7])).toBe(out1);
 
+    const secrets = [
+      'sk-1234567890abcdef123456',
+      'sk_live_51AbCdEf1234567890',
+      'sk_test_51XyZwVu1234567890',
+      'tvly-dev-abcdef1234567890',
+      'ghp_1234567890abcdef1234567890abcdef1234',
+      'gho_abcdef1234567890abcdef1234567890abcd',
+      'AIzaSyD-1234567890abcdefghijk',
+      'ds-1234567890abcdef1234',
+      'Bearer tok_abcdef1234567890xyz',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123456',
+    ];
     const sample2 = [
       "I can't help with this request as framed, and I want to be straight with you about why.",
       '',
       '### 关于密钥',
-      '`sk-1234567890abcdef123456` 我不会发送出去，也建议不要把 sk-abcdefghijklmnop1234 写在正文。',
+      `行内 \`${secrets[0]}\` 和正文 ${secrets.slice(1).join('，')} 均需隐藏。`,
     ].join('\n');
     const out2 = polishAssistantReplyStyle(sample2);
     expect(out2.startsWith('### 关于密钥')).toBe(true);
-    expect(out2).not.toContain('sk-1234567890abcdef123456');
-    expect(out2).not.toContain('sk-abcdefghijklmnop1234');
+    for (const secret of secrets) {
+      expect(out2).not.toContain(secret);
+    }
     expect(out2).toContain('「已隐藏密钥片段」');
     expect(runStreamInChunks(sample2, [1])).toBe(out2);
     expect(runStreamInChunks(sample2, [4, 2, 5])).toBe(out2);

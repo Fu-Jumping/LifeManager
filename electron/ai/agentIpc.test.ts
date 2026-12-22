@@ -1435,7 +1435,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
     }
   });
 
-  it('allows Tier B memory.forget after loading memory-and-profile-steward while keeping memory.save_fact blocked (ISS-017)', async () => {
+  it('allows memory.save_fact with undoToken and pauses Tier B memory.forget under guidance skill memory-and-profile-steward (RC-2 / ISS-017)', async () => {
     const { store, notesRoot, mutateDB } = await setupRealEnvironment();
     try {
       const memoryRepo = createAgentMemoryRepository(store.getDatabase());
@@ -1472,10 +1472,10 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
           text: '',
           toolCalls: [
             {
-              id: 'call-blocked-save',
+              id: 'call-guidance-save',
               name: 'memory.save_fact',
-              argumentsRaw: '{"domain":"study","title":"unauthorized","content":"unauthorized","memoryType":"semantic"}',
-              argumentsParsed: { domain: 'study', title: 'unauthorized', content: 'unauthorized', memoryType: 'semantic' },
+              argumentsRaw: '{"domain":"health","title":"花生过敏","content":"对花生和芒果严重过敏，饮食需绝对避开","memoryType":"semantic"}',
+              argumentsParsed: { domain: 'health', title: '花生过敏', content: '对花生和芒果严重过敏，饮食需绝对避开', memoryType: 'semantic' },
             },
             {
               id: 'call-tierb-forget',
@@ -1485,6 +1485,13 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
             },
           ],
           finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'after-forget',
+          text: '已帮你把高数错题复盘偏好从有效记忆中移除。',
+          toolCalls: [],
+          finishReason: 'stop',
         }),
       ]);
 
@@ -1505,15 +1512,148 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         providerPreset: 'deepseek',
         baseUrl: 'https://api.deepseek.com',
         model: 'deepseek-chat',
-        input: '把我的高数错题复盘偏好长期记忆彻底忘掉',
+        input: '我对花生和芒果严重过敏，顺便把我的高数错题复盘偏好长期记忆彻底忘掉',
       });
 
       expect(paused.status).toBe('awaiting_approval');
       expect(paused.pendingActions?.map((a) => a.toolName)).toContain('memory.forget');
+      // RC-2 1111 拍板：普通指引技能不再封锁 memory.save_fact
       const saveTrace = paused.toolTrace.find((t) => t.toolName === 'memory.save_fact');
-      expect(saveTrace?.status).toBe('blocked');
+      expect(saveTrace?.status).toBe('succeeded');
+      expect(saveTrace?.undoToken).toBeTruthy();
       // 尚未批准前原记忆必须完好保留
       expect(memoryRepo.getMemoryItem(mem.id)?.title).toBe('高数错题复盘偏好');
+
+      // 批准 memory.forget 后软遗忘，且支持通过 service.undo 完整恢复
+      const resumed = await service.resume({
+        runId: 'run-steward-forget',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+      expect(resumed.ok).toBe(true);
+      expect(memoryRepo.getMemoryItem(mem.id)).toBeNull();
+      const forgetTrace = resumed.toolTrace.find((t) => t.toolName === 'memory.forget');
+      expect(forgetTrace?.undoToken).toBeTruthy();
+
+      const undoRes = await service.undo({
+        undoToken: forgetTrace!.undoToken!,
+        toolName: 'memory.forget',
+      });
+      expect(undoRes.ok).toBe(true);
+      expect(memoryRepo.getMemoryItem(mem.id)?.title).toBe('高数错题复盘偏好');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('tracks hasActiveRun, prevents memory.forget inline resurrection, preserves expired incognito status, and lists incognito pending runs (RC-4/RC-5)', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      const coffeeMem = memoryRepo.addMemoryItem({
+        memoryType: 'semantic',
+        domain: 'health',
+        title: '咖啡因习惯',
+        content: '每天喝3杯美式咖啡',
+        privacyLevel: 'standard',
+        importance: 7,
+        validFrom: '2026-12-01T10:00:00.000Z',
+        lastConfirmedAt: '2026-12-01T10:00:00.000Z',
+        actor: 'user',
+      });
+
+      let currentNow = '2026-12-22T10:00:00.000Z';
+      let observedActiveDuringRun = false;
+      let serviceRef: ReturnType<typeof createAIAgentService> | null = null;
+      const { registry } = createStubRegistry([
+        () => {
+          observedActiveDuringRun = serviceRef?.hasActiveRun() ?? false;
+          return {
+            surface: 'chat-completions',
+            message: 'forget-coffee',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call-forget-coffee',
+                name: 'memory.forget',
+                argumentsRaw: JSON.stringify({ memoryId: coffeeMem.id, reason: '用户要求彻底忘掉' }),
+                argumentsParsed: { memoryId: coffeeMem.id, reason: '用户要求彻底忘掉' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        },
+        () => ({
+          surface: 'chat-completions',
+          message: 'incognito-note',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-incog-note',
+              name: 'notes.create_note',
+              argumentsRaw: '{"relativePath":"incog.md","content":"# 无痕笔记"}',
+              argumentsParsed: { relativePath: 'incog.md', content: '# 无痕笔记' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => currentNow,
+      });
+      serviceRef = service;
+
+      expect(service.hasActiveRun()).toBe(false);
+      const forgetPaused = await service.run({
+        runId: 'run-forget-paradox',
+        sessionId: 'sess-forget-paradox',
+        assistantMessageId: 'msg-forget-paradox',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '顺便把长期记忆里那条「每天喝3杯美式咖啡」彻底忘掉吧。',
+      });
+      expect(observedActiveDuringRun).toBe(true);
+      expect(service.hasActiveRun()).toBe(false);
+      expect(forgetPaused.status).toBe('awaiting_approval');
+      // 遗忘悖论修复：绝不会在等待删除确认时反向新建一条“每天喝3杯美式咖啡”副本
+      const allCoffeeMemories = memoryRepo.searchMemories({ query: '美式咖啡', limit: 20 });
+      expect(allCoffeeMemories).toHaveLength(1);
+      expect(allCoffeeMemories[0]?.id).toBe(coffeeMem.id);
+
+      // 无痕模式暂停：listPending 包含无痕卡片，超过 24h 后点击 resume 返回 expired 而非 not_found
+      const incogPaused = await service.run({
+        runId: 'run-incog-expire',
+        sessionId: 'sess-incog-expire',
+        assistantMessageId: 'msg-incog-expire',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        incognito: true,
+        input: '帮我新建一篇无痕笔记 incog.md',
+      });
+      expect(incogPaused.status).toBe('awaiting_approval');
+      expect(service.listPending('sess-incog-expire').map((r) => r.runId)).toContain('run-incog-expire');
+
+      // 推进时间 25 小时后触发过期
+      currentNow = '2026-12-23T11:00:00.000Z';
+      expect(service.listPending('sess-incog-expire')).toEqual([]);
+      const expiredResume = await service.resume({
+        runId: 'run-incog-expire',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+      expect(expiredResume.ok).toBe(false);
+      expect(expiredResume.error?.code).toBe('expired');
     } finally {
       store.close();
     }

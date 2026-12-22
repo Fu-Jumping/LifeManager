@@ -16,7 +16,10 @@ import type {
   AgentToolExecutionOutcome,
   AgentToolValidationResult,
 } from './toolContract';
-import { formatSkillDisplayName } from '../../../src/shared/ai/userFacingCopy';
+import {
+  formatSkillDisplayName,
+  formatToolDisplayName,
+} from '../../../src/shared/ai/userFacingCopy';
 
 export interface SkillToolsDeps {
   catalog: SkillCatalog;
@@ -48,12 +51,13 @@ const isToolAllowedByRunOrCtx = (
   ctx: AgentToolContext,
   state: RunSkillState,
 ): string | null => {
+  const displayName = formatToolDisplayName(toolName);
   if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(toolName)) {
-    return `当前会话未授权调用工具：${toolName}`;
+    return `当前会话未授权执行「${displayName}」`;
   }
   const runAllowed = getEffectiveAllowedTools(state);
   if (runAllowed !== null && !runAllowed.has(toolName)) {
-    return `当前已激活技能的作用域未授权调用工具：${toolName}`;
+    return `当前模式暂不允许执行「${displayName}」`;
   }
   return null;
 };

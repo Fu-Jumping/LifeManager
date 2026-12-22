@@ -198,11 +198,21 @@ export const createAIMemoryService = (
       : null;
     const wasLocked = fieldBeforeResolve?.authority === 'user_locked';
 
+    const preferredRawLabel =
+      fieldBeforeResolve?.label && /[\u4e00-\u9fff]/.test(fieldBeforeResolve.label)
+        ? fieldBeforeResolve.label
+        : req.label ?? fieldBeforeResolve?.label;
+    const normalizedLabel = pendingMatch
+      ? formatProfileFieldLabel(pendingMatch.fieldKey, preferredRawLabel)
+      : req.label
+        ? formatProfileFieldLabel(undefined, req.label)
+        : undefined;
+
     const resolved = repo.resolveProfileProposal(req.proposalId, req.decision, {
       nowIso,
       ...(req.cooldownDays !== undefined ? { cooldownDays: req.cooldownDays } : {}),
       ...(req.category ? { category: req.category } : {}),
-      ...(req.label ? { label: req.label } : {}),
+      ...(normalizedLabel ? { label: normalizedLabel } : {}),
     });
 
     const editedValue = typeof req.editedValueText === 'string'

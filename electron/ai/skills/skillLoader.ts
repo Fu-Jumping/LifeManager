@@ -880,8 +880,47 @@ export const serializeRunSkillState = (state: RunSkillState): SerializedRunSkill
   ...(state.emotionLevel !== undefined ? { emotionLevel: state.emotionLevel } : {}),
 });
 
+const recomputeAllowedToolsFromCatalog = (
+  activeNames: readonly string[],
+  catalog: SkillCatalog,
+): {
+  allKnownInCatalog: boolean;
+  anyDeclaredGuardrail: boolean;
+  recomputed: Set<string> | null;
+} => {
+  let allKnownInCatalog = activeNames.length > 0;
+  let anyDeclaredGuardrail = false;
+  let recomputed: Set<string> | null = null;
+
+  for (const skillName of activeNames) {
+    const record = catalog.byName.get(skillName);
+    if (!record) {
+      allKnownInCatalog = false;
+      continue;
+    }
+    const declared = record.summary.allowedTools;
+    if (Array.isArray(declared) && declared.length > 0) {
+      anyDeclaredGuardrail = true;
+      const declaredSet = new Set(declared);
+      if (recomputed === null) {
+        recomputed = declaredSet;
+      } else {
+        recomputed = new Set([...recomputed].filter((tool) => declaredSet.has(tool)));
+      }
+    }
+  }
+
+  return {
+    allKnownInCatalog,
+    anyDeclaredGuardrail,
+    recomputed,
+  };
+};
+
 /**
  * 从 HITL 检查点反序列化恢复运行态技能状态，兼容 string[]、Set 以及早期被 JSON 序列化成 `{}` 的旧检查点。
+ * 仅声明了 `allowedTools` 的护栏技能（如 `local-recall`、`emotional-support`）会恢复收窄集合；
+ * 普通流程指引技能（`allowedTools === undefined`）保持 `effectiveAllowedTools = null` 不被收窄。
  */
 export const deserializeRunSkillState = (
   raw: unknown,
@@ -900,37 +939,29 @@ export const deserializeRunSkillState = (
   const loadedHistory = Array.isArray(obj.loadedHistory)
     ? obj.loadedHistory.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : [];
+  const activeNames = [
+    ...(activePrimary ? [activePrimary] : []),
+    ...activeOverlays,
+  ];
   const rawAllowed = obj.effectiveAllowedTools;
   let effectiveAllowedTools: ReadonlySet<string> | null = null;
 
-  if (rawAllowed instanceof Set) {
-    effectiveAllowedTools = new Set(
-      [...rawAllowed].filter((item): item is string => typeof item === 'string'),
-    );
-  } else if (Array.isArray(rawAllowed)) {
-    effectiveAllowedTools = new Set(
-      rawAllowed.filter((item): item is string => typeof item === 'string'),
-    );
-  } else if (rawAllowed && typeof rawAllowed === 'object' && catalog) {
-    // 兼容早期把 Set 直接 JSON.stringify 成 `{}` 的历史检查点：按已激活技能重新计算权限交集。
-    const activeNames = [
-      ...(activePrimary ? [activePrimary] : []),
-      ...activeOverlays,
-    ];
-    let recomputed: Set<string> | null = null;
-    for (const skillName of activeNames) {
-      const record = catalog.byName.get(skillName);
-      const declared = record?.summary.allowedTools;
-      if (declared && declared.length > 0) {
-        const declaredSet = new Set(declared);
-        if (recomputed === null) {
-          recomputed = declaredSet;
-        } else {
-          recomputed = new Set([...recomputed].filter((tool) => declaredSet.has(tool)));
-        }
-      }
+  if (rawAllowed instanceof Set || Array.isArray(rawAllowed)) {
+    const entries = [...rawAllowed].filter((item): item is string => typeof item === 'string');
+    if (catalog && activeNames.length > 0) {
+      const { allKnownInCatalog, anyDeclaredGuardrail } = recomputeAllowedToolsFromCatalog(
+        activeNames,
+        catalog,
+      );
+      effectiveAllowedTools = allKnownInCatalog && !anyDeclaredGuardrail
+        ? null
+        : new Set(entries);
+    } else {
+      effectiveAllowedTools = new Set(entries);
     }
-    effectiveAllowedTools = recomputed;
+  } else if (rawAllowed && typeof rawAllowed === 'object' && catalog) {
+    // 兼容早期把 Set 直接 JSON.stringify 成 `{}` 的历史检查点：仅按已激活护栏技能重新计算权限交集。
+    effectiveAllowedTools = recomputeAllowedToolsFromCatalog(activeNames, catalog).recomputed;
   }
 
   const emotionLevel = typeof obj.emotionLevel === 'string'
@@ -976,7 +1007,9 @@ const isEmotionBlockedForSkill = (
 };
 
 /**
- * 在当前运行态内激活技能：执行互斥叠加限制、情绪安全护栏及工具权限交集收窄（绝不扩权）。
+ * 在当前运行态内激活技能：执行互斥叠加限制、情绪安全护栏及护栏技能工具权限交集收窄（绝不扩权）。
+ * 仅声明了 `allowedTools` 的护栏技能会设置或收窄 `effectiveAllowedTools`；
+ * 普通流程指引技能（`allowedTools === undefined`）保持既有权限状态不变。
  */
 export const activateSkillInRun = (
   state: RunSkillState,
@@ -1041,7 +1074,7 @@ export const activateSkillInRun = (
 
   let nextAllowedTools = state.effectiveAllowedTools;
   const declaredTools = skill.summary.allowedTools;
-  if (declaredTools && declaredTools.length > 0) {
+  if (Array.isArray(declaredTools) && declaredTools.length > 0) {
     const declaredSet = new Set(declaredTools);
     if (nextAllowedTools === null) {
       nextAllowedTools = declaredSet;

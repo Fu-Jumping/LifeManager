@@ -8,6 +8,7 @@ import {
   formatSkillLoadingStatus,
   formatToolCompletedStep,
   formatToolDisplayName,
+  formatToolErrorForUser,
   formatToolProgressStatus,
   formatVersionConflictMessage,
   toUserFriendlyErrorMessage,
@@ -87,5 +88,80 @@ describe('userFacingCopy', () => {
     expect(containsTechnicalCopyLeak('调用了 settings.update_public')).toBe(true);
     expect(containsTechnicalCopyLeak('调用了 taskProgress.set_status')).toBe(true);
     expect(containsTechnicalCopyLeak('已更新待办内容')).toBe(false);
+  });
+
+  it('translates tool errors via whitelist and blocks raw tool/skill/parameter leaks (RC-6)', () => {
+    // 1. 保留纯中文业务说明
+    const dupDietMsg = '检测到 2026-12-10 同餐次已存在完全相同的饮食记录「食堂番茄牛肉面」（18 元），请先向用户查重提醒并核实是否为重复记账，切勿直接重复写入。';
+    expect(formatToolErrorForUser('diet.create', 'invalid_args', dupDietMsg)).toBe(dupDietMsg);
+
+    const sleepAskMsg = '用户未提供具体的起床时间点（可能只是在吐槽晚睡）。请先温柔确认具体入睡与起床时间后再记录。';
+    expect(formatToolErrorForUser('sleep.upsert', 'invalid_args', sleepAskMsg)).toBe(sleepAskMsg);
+
+    // 2. 拦截英文工具名、参数名、函数调用形态并走白名单模板
+    expect(
+      formatToolErrorForUser(
+        'task.create',
+        'invalid_args',
+        '操作参数包含不支持的字段（bogusField），请改用受支持的参数：title、planDate、progressConfig',
+      ),
+    ).toBe('整理「创建待办任务」参数时遇到格式问题，助手正在重新核对');
+
+    expect(
+      formatToolErrorForUser(
+        'notes.restore',
+        'not_found',
+        '未在笔记受控回收目录中找到可恢复项（请先调用 notes.list_tree({ includeTrash: true }) 查看可恢复列表）',
+      ),
+    ).toBe('没有找到对应的记录或文件');
+
+    expect(
+      formatToolErrorForUser('task.create', 'tool_not_allowed', '当前已激活技能未授权调用工具：task.create'),
+    ).toBe('当前对话模式下暂不允许执行「创建待办任务」');
+
+    expect(formatToolErrorForUser('records.hard_delete', 'tier_c_forbidden', 'raw')).toBe(
+      '出于数据与隐私安全考虑，助手不允许执行这项高风险操作',
+    );
+    expect(formatToolErrorForUser('task.updateFields', 'version_conflict', 'OCC conflict')).toContain(
+      '刷新最新数据',
+    );
+    expect(formatToolErrorForUser('notes.read', 'path_denied', 'relativePath denied')).toBe(
+      '该路径不在允许访问的笔记范围内',
+    );
+    expect(formatToolErrorForUser('memory.save_fact', 'permission_denied', 'excluded_from_ai')).toBe(
+      '该内容已受隐私或安全保护，无法执行此操作',
+    );
+
+    // 3. 强化后的 leak 检测覆盖全量工具命名空间、15 套技能 slug、常见参数名与代码标识符守卫
+    expect(containsTechnicalCopyLeak('调用了 memory.save_fact 保存记忆')).toBe(true);
+    expect(containsTechnicalCopyLeak('companion.tone 仅支持 gentle / calm / light。')).toBe(true);
+    expect(containsTechnicalCopyLeak('已加载技能 emotional-support，请切换')).toBe(true);
+    expect(containsTechnicalCopyLeak('当前为 academic-coaching 模式')).toBe(true);
+    expect(containsTechnicalCopyLeak('请提供 progressConfig 中的 currentCount 与 projectKind')).toBe(true);
+    expect(containsTechnicalCopyLeak('请传入合法的 dateMode 或 recurringRule')).toBe(true);
+    expect(containsTechnicalCopyLeak('操作参数包含不支持的字段（bogusField）')).toBe(true);
+    expect(containsTechnicalCopyLeak('需要经由 HITL 审批流确认')).toBe(true);
+    expect(containsTechnicalCopyLeak('customField 必须为正整数')).toBe(true);
+    expect(containsTechnicalCopyLeak('已帮你把今天喝水记上 500ml 啦')).toBe(false);
+
+    expect(
+      toUserFriendlyErrorMessage(
+        '操作参数包含不支持的字段（bogusField），请改用受支持的参数：title、planDate',
+        '操作失败',
+      ),
+    ).toBe('操作失败');
+    expect(
+      toUserFriendlyErrorMessage('companion.tone 仅支持 gentle / calm / light。', '设置无效'),
+    ).toBe('设置无效');
+
+    // 4. 画像键翻译与英文标识符拦截
+    expect(formatProfileFieldLabel('study_preference', 'study_preference')).toBe('学习偏好');
+    expect(formatProfileFieldLabel('learning_style')).toBe('学习方式');
+    expect(formatProfileFieldLabel('sleep_schedule', 'sleep_schedule')).toBe('作息习惯');
+    expect(formatProfileFieldLabel('diet_restrictions')).toBe('饮食忌口');
+    expect(formatProfileFieldLabel('goal_focus')).toBe('近期目标');
+    expect(formatProfileFieldLabel('unknown_snake_key', 'unknown_snake_key')).toBe('个人偏好');
+    expect(formatProfileFieldLabel('other_key', 'rawCamelKey')).toBe('个人偏好');
+    expect(formatProfileFieldLabel('other_key', 'raw-kebab-key')).toBe('个人偏好');
   });
 });

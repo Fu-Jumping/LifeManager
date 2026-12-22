@@ -2,18 +2,6 @@
 name: diary-deep-analysis
 category: analysis
 composability: primary
-allowed-tools:
-  - journal.read_range
-  - records.search_fulltext
-  - records.query
-  - context.get_daily_snapshot
-  - memory.search
-  - memory.list_commitments
-  - reflectionLetters.list
-  - chat.search_history
-  - profile.get
-  - skills.load
-  - skills.read_reference
 description: "先调 journal.read_range 与全文检索再区分事实与推测；用于溯源日记。[不触发] 周复盘信。"
 ---
 

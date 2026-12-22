@@ -1773,7 +1773,8 @@ describe('agentLoop', () => {
       );
 
       expect(fastRes.status).toBe('completed');
-      expect(fastRes.replyText).toBe('外面一直下雨。\n核心思路就一个：让那个伸手的动作没那么顺。');
+      // RC-1 1111 拍板：停用「不是……而是……」语义删改器，完整保留原句语义，仅保持流式与落库一致。
+      expect(fastRes.replyText).toBe('外面一直下雨。\n核心思路就一个：不是靠意志力对抗，而是让那个伸手的动作没那么顺。');
       expect(fastStreamed.join('')).toBe(fastRes.replyText);
 
       // 2. Non-streaming & streaming agent_loop (hasHistory=true routes to agent_loop)
@@ -1813,7 +1814,7 @@ describe('agentLoop', () => {
       );
 
       expect(loopRes.status).toBe('completed');
-      expect(loopRes.replyText).toBe('真正消耗人的往往是落差之后反复琢磨，这样很累。\n`不是A，而是B` 原样保留。');
+      expect(loopRes.replyText).toBe('真正消耗人的往往不是那一下落差，而是落差之后反复琢磨，这样很累。\n`不是A，而是B` 原样保留。');
       expect(loopStreamed.join('')).toBe(loopRes.replyText);
 
       // 3. Crisis safety bypass: exact phrasing & em-dash untouched
@@ -2606,6 +2607,218 @@ describe('agentLoop', () => {
         fallbackSummaryReason: null,
         lastFinishReason: 'stop',
       });
+    });
+
+    it('enforces RC-1/RC-2/RC-3/RC-5/RC-6 hub guarantees: write/read guard non-conflict, stream replace sync, no late reasoning replay, target-swap OCC guard, and dayStartHour passthrough', async () => {
+      // 1. RC-1: 查询含裸词「保存的/创建的/记录的/最近记录中」不触发写请求且不关闭防假读
+      expect(hasExplicitWriteRequest('帮我查一下我保存的笔记里写了什么')).toBe(false);
+      expect(hasExplicitWriteRequest('我之前创建的那个任务叫什么名字？')).toBe(false);
+      expect(hasExplicitWriteRequest('我昨天记录的喝水有多少毫升？')).toBe(false);
+      expect(hasExplicitWriteRequest('结合最近记录中的任务，帮我盘点一下')).toBe(false);
+      expect(hasFreshLocalStoreLookupQuery('帮我查一下我保存的笔记里写了什么')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我之前创建的那个任务叫什么名字？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我昨天记录的喝水有多少毫升？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我今天一共喝了多少水？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我昨晚几点睡的？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('我刚才记的水是多少毫升？')).toBe(true);
+
+      // 真写请求不漏判，真虚报不漏拦，历史状态与条件句不误拦
+      expect(hasExplicitWriteRequest('把「冲刺高数真题集」优先级再改回第一象限吧！')).toBe(true);
+      expect(hasExplicitWriteRequest('再加一个 2027-01-05 的「数据结构期末考试」倒计时。')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我安排一个明天上午 10:00 到 11:30 的「刷二叉树专项题」待办。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('优先级已经改回第一象限了。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('如果你想要我帮你记上，请告诉我具体毫升数。')).toBe(false);
+      expect(detectUnverifiedWriteClaim('历史任务状态：已建好（昨天的任务已打卡）。')).toBe(false);
+      expect(detectUnverifiedReadClaim('根据你的本地记录，你昨天喝了 1800ml。')).toBe(true);
+
+      // 2. RC-3: 多步工具循环中不在 text-delta 后倒序重放前一步 reasoning-delta，且透传 dayStartHour/startOfWeek
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const capturedEvents: Array<{ kind: string; payload: string; stepIndex?: number }> = [];
+      let capturedFirstUserPrompt = '';
+      let multiStepCalls = 0;
+      const multiStepRegistry = createTestRegistry(async (req) => {
+        multiStepCalls += 1;
+        if (multiStepCalls === 1) {
+          const userMsg = req.messages.find((m) => m.role === 'user');
+          capturedFirstUserPrompt = typeof userMsg?.content === 'string' ? userMsg.content : '';
+          req.onDelta?.onReasoningDelta?.('第0步思考');
+          return {
+            surface: 'chat-completions',
+            message: 'step0',
+            text: '',
+            reasoning: '第0步思考',
+            toolCalls: [{ id: 'c-list', name: 'records.query', argumentsRaw: '{}', argumentsParsed: {} }],
+            finishReason: 'tool_calls',
+          };
+        }
+        req.onDelta?.onTextDelta?.('今天任务都整理好了。');
+        return {
+          surface: 'chat-completions',
+          message: 'step1',
+          text: '今天任务都整理好了。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const multiRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-rc3-reasoning-order',
+          input: '帮我查一下今天有哪些任务',
+          nowIso: '2026-12-22T02:30:00+08:00',
+          dayStartHour: 4,
+          startOfWeek: 0,
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: multiStepRegistry,
+          onStreamDelta: (_id, evt) => {
+            capturedEvents.push(evt);
+          },
+        },
+      );
+
+      expect(multiRes.status).toBe('completed');
+      expect(capturedFirstUserPrompt).toContain('2026-12-21');
+      expect(capturedFirstUserPrompt).toContain('04:00');
+      expect(capturedFirstUserPrompt).toContain('周日');
+      const firstTextIdx = capturedEvents.findIndex((e) => e.kind === 'text-delta');
+      const reasoningIndices = capturedEvents
+        .map((e, idx) => (e.kind === 'reasoning-delta' ? idx : -1))
+        .filter((idx) => idx >= 0);
+      expect(reasoningIndices).toEqual([0]);
+      expect(firstTextIdx).toBeGreaterThan(reasoningIndices[0]!);
+
+      // 3. RC-3: 触发 fake_write_failsafe 覆盖流式文本时发射 replace-final-reply 保证流式终态与 replyText 完全一致
+      const deleteTaskTierBTool: AgentRegisteredTool = {
+        definition: {
+          name: 'task.softDelete',
+          description: '软删除任务（Tier B 审批）',
+          parameters: {
+            type: 'object',
+            properties: { taskId: { type: 'string' } },
+            required: ['taskId'],
+          },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async (args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'call-del-1';
+          if (ctx.approvedToolCallIds?.has(callId)) {
+            return { kind: 'ok', summary: `已删除任务 ${String(args.taskId)}`, data: { deleted: true } };
+          }
+          return {
+            kind: 'needs_approval',
+            draft: {
+              toolCallId: callId,
+              toolName: 'task.softDelete',
+              riskTier: 'tier_b',
+              args,
+              summary: `删除任务 ${String(args.taskId)}`,
+              expectedVersions: [{ collection: 'tasks', entityId: String(args.taskId), expectedUpdatedAt: '2026-12-22T01:00:00.000Z' }],
+              idempotencyKey: `del:${String(args.taskId)}`,
+            },
+          };
+        },
+      };
+      const failsafeEvents: Array<{ kind: string; payload: string }> = [];
+      const fakeWriteRegistry = createTestRegistry(async (req) => {
+        const fakeText = '优先级已经改回第一象限了。';
+        req.onDelta?.onTextDelta?.(fakeText);
+        return {
+          surface: 'chat-completions',
+          message: 'fake',
+          text: fakeText,
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const fakeWriteRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-rc3-failsafe-sync',
+          input: '把「高数真题」优先级改回第一象限',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL, deleteTaskTierBTool]),
+          pendingRunRepo,
+          registry: fakeWriteRegistry,
+          onStreamDelta: (_id, evt) => {
+            failsafeEvents.push(evt);
+          },
+        },
+      );
+      expect(fakeWriteRes.diagnostics?.fallbackSummaryReason).toBe('fake_write_failsafe');
+      let renderedText = '';
+      for (const evt of failsafeEvents) {
+        if (evt.kind === 'reset') renderedText = '';
+        else if (evt.kind === 'text-delta') renderedText += evt.payload;
+        else if (evt.kind === 'replace-final-reply') renderedText = evt.payload;
+      }
+      expect(renderedText).toBe(fakeWriteRes.replyText);
+
+      // 3b. RC-1 S03 回归：拦截「设好了 / 记到 / 排好了」空口写入声称，放行否定与条件句
+      expect(detectUnverifiedWriteClaim('倒计时设好了：「数据结构期末考试」定在 2027 年 1 月 5 日。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('明天上午 10:00 到 11:30 的待办「刷二叉树专项题」已经记到日程里了。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('明天上午的复习安排好了。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('倒计时还没设好，等我确认日期后再帮你设好。')).toBe(false);
+      expect(detectUnverifiedWriteClaim('需要我帮你设好这个倒计时吗？')).toBe(false);
+      expect(detectUnverifiedWriteClaim('等你把时间安排好了告诉我一声就行。')).toBe(false);
+
+      // 4. RC-5 WC-01: resumeAgentLoop 禁止 modifiedArgsByToolCallId 换靶修改 taskId，且不消耗原待审批卡片
+      const pauseRegistry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'pause-delete',
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-del-1',
+            name: 'task.softDelete',
+            argumentsRaw: '{"taskId":"t1"}',
+            argumentsParsed: { taskId: 't1' },
+          },
+        ],
+        finishReason: 'tool_calls',
+      }));
+      const fixedResumeNow = () => '2026-12-11T09:35:00+08:00';
+      const paused = await runAgentLoop(
+        createBaseInput({ runId: 'run-rc5-target-swap', input: '把任务 t1 删掉' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([deleteTaskTierBTool]),
+          pendingRunRepo,
+          registry: pauseRegistry,
+          now: fixedResumeNow,
+        },
+      );
+      expect(paused.status).toBe('awaiting_approval');
+
+      const swappedRes = await resumeAgentLoop(
+        {
+          runId: 'run-rc5-target-swap',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com',
+          model: 'deepseek-chat',
+          modifiedArgsByToolCallId: { 'call-del-1': { taskId: 't2' } },
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([deleteTaskTierBTool]),
+          pendingRunRepo,
+          registry: pauseRegistry,
+          now: fixedResumeNow,
+        },
+      );
+      expect(swappedRes.ok).toBe(false);
+      expect(swappedRes.error?.code).toBe('invalid_modified_args');
+      // 待审批卡片未被破坏，仍保持 awaiting_approval
+      expect(pendingRunRepo.getPendingRun('run-rc5-target-swap')?.status).toBe('awaiting_approval');
+
+      db.close();
     });
   });
 });

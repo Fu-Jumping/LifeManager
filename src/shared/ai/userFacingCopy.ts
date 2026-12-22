@@ -623,15 +623,32 @@ export const PROFILE_FIELD_LABELS: Readonly<Record<string, string>> = {
   study_peak_hours: '高效学习时段',
   focus_peak_hours: '高效专注时段',
   preferred_name: '常用称呼',
+  nickname: '常用称呼',
   communication_style: '沟通风格',
+  communication_preference: '沟通偏好',
   caffeine_habit: '咖啡因习惯',
   diet_allergies: '饮食忌口',
+  diet_restrictions: '饮食忌口',
+  food_allergies: '食物过敏',
   diet_preference: '饮食偏好',
   current_focus: '近期重心',
+  goal_focus: '近期目标',
   hydration_target: '每日饮水目标',
   water_target: '每日饮水目标',
   exercise_routine: '运动习惯',
   commute_schedule: '通勤作息',
+  study_preference: '学习偏好',
+  learning_style: '学习方式',
+  sleep_schedule: '作息习惯',
+  sleep_habit: '睡眠习惯',
+  work_schedule: '作息安排',
+  daily_routine: '日常作息',
+  focus_preference: '专注偏好',
+  reading_preference: '阅读偏好',
+  writing_style: '表达偏好',
+  study_goal: '学习目标',
+  stress_triggers: '压力来源',
+  relaxation_preference: '放松方式',
 };
 
 export const TASK_FIELD_LABELS: Readonly<Record<string, string>> = {
@@ -752,27 +769,35 @@ export const WEB_SEARCH_STATUS_LABELS: Readonly<Record<string, string>> = {
 };
 
 const KEBAB_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+){1,}$/;
+const TECHNICAL_IDENTIFIER_KEY_REGEX =
+  /^(?:[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+|[a-z]+[A-Z][a-zA-Z0-9]*|[a-z0-9_]+)$/u;
 const HAS_CJK_REGEX = /[\u4e00-\u9fff]/;
 const IPC_PREFIX_REGEX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
+const CAMEL_CASE_IDENTIFIER_REGEX = /\b[a-z]+[A-Z][A-Za-z0-9]*\b/;
+const SNAKE_CASE_IDENTIFIER_REGEX = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
+const DOT_IDENTIFIER_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\b/;
+const FUNCTION_CALL_SYNTAX_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\s*\(/;
 
 export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
   /\bversion_mismatch\b/i,
   /\bcontent_hash_mismatch\b/i,
   /\bmissing_or_deleted\b/i,
   /\bcreated_concurrently\b/i,
-  /\bOCC\b/,
+  /\b(?:OCC|HITL|SQLite|FTS5)\b/i,
   /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|courseExceptions|semesters|progressRecords|taskOccurrences|dietFavorites|reflectionLetters|aiChatMessages)\b(?::[a-z0-9_-]+)?/,
-  /\bwake_target\b/,
-  /\bstudy_peak(?:_hours)?\b/,
-  /\bsleep_target\b/,
-  /\boutput-formatting-aesthetics\b/,
+  /\b(?:wake_target|study_peak(?:_hours)?|sleep_target|study_preference|learning_style|sleep_schedule|work_schedule|diet_restrictions|food_allergies|focus_preference|reading_preference|goal_focus|communication_preference)\b/,
+  /\b(?:academic-coaching|brain-dump-triage|daily-checkin-and-closing|diary-deep-analysis|emotional-support|focus-session-coach|health-and-rhythm-detective|local-recall|memory-and-profile-steward|notes-knowledge-curator|output-formatting-aesthetics|periodic-reflection|project-and-milestone-coaching|quick-capture-organizer|task-and-energy-planning)\b/,
   /\b(?:user_locked|user_edited|ai_inferred|excluded_from_ai|local_only)\b/,
   /\b(?:summary_list|full_entries|recently_met|due_soon|gentle_nudge|distressed|crisis)\b/,
   /\bTier\s*[ABC0]\b/i,
-  /\brecords\.(?:query|search_fulltext|hard_delete)\b/,
-  /\bnotes\.(?:create_note|append_to_note|update_note|meta_get|meta_set|create_dir|rename|move|soft_delete)\b/,
-  /\b(?:taskProgress|reflectionLetter|dietFavorite|courseException|habitRecord|focusLog|taskOccurrence)\.[a-z_]+/i,
-  /\bsettings\.(?:get_public|update_public|api_key|privacy)\b/,
+  /\b(?:task|tasks|sleep|diet|dietFavorite|dietFavorites|water|habit|habitRecord|focus|focusLog|journal|weeklyReview|course|courseException|semester|countdown|progress|taskProgress|taskOccurrence|taskOccurrences|reflectionLetter|reflectionLetters|memory|profile|notes|records|context|planning|patterns|skills|settings|chat|web|system|companion|schedule|notifications)\.[a-zA-Z_][a-zA-Z0-9_]*/,
+  /\b(?:relativePath|sourcePath|targetPath|trashId|taskId|recordId|habitId|courseId|semesterId|countdownId|letterId|memoryId|intakeId|fieldKey|proposedValue|bedtime|bedTime|wakeTime|startTime|endTime|planDate|startDate|endDate|dateMode|dateRange|progressConfig|projectKind|currentCount|recurringRule|includeTrash|bogusField|weekStart|weekEnd|sourceType|sourceId|searchReplace|oldText|newText|sortBy|sortOrder|actionStatus|settingsPatch|customMinutes|initialTimeSeconds|sleepLatencyMinutes|nightAwakenings|wakeEnergy|healthScore|mealType|appendText|lifeLog|targetDate|totalWeeks|isDailyPlan|estimatedTime|targetTable)\b/,
+  /操作参数包含不支持的字段|请改用受支持的参数|请先调用/,
+  /(?:\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b).{0,16}(?:必须|缺少|无效|仅支持|不支持|不能为空|格式|提供|传入|参数|字段)/,
+  /(?:缺少(?:有效的?)?|无效的?|不支持的?|必须提供|请提供|请传入)\s*(?:\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b)/,
+  /(?:^|[\s，,。：:（(])[a-z][a-zA-Z0-9_./-]{1,28}\s*(?:必须(?:为|是|提供|大于|小于|包含)|仅支持|值无效|不能为空)/,
+  /(?:缺少(?:有效的?)?|必须提供)\s*[a-z][a-zA-Z0-9_./-]{1,28}(?:[\s，,。：:）)]|$)/,
+  /\b[A-Za-z_][A-Za-z0-9_.]*\(\s*\{/,
   /\bnetwork:[a-z-]+/i,
   /数据分级\s*S1/,
   /参数：\s*\{/,
@@ -866,17 +891,95 @@ export const formatProfileFieldLabel = (
   existingLabel?: string | null,
 ): string => {
   const existing = typeof existingLabel === 'string' ? existingLabel.trim() : '';
-  if (existing && HAS_CJK_REGEX.test(existing)) {
+  const key = typeof fieldKey === 'string' ? fieldKey.trim() : '';
+  if (existing && HAS_CJK_REGEX.test(existing) && !containsTechnicalCopyLeak(existing)) {
     return existing;
   }
-  const key = typeof fieldKey === 'string' ? fieldKey.trim() : '';
-  if (PROFILE_FIELD_LABELS[key]) {
+  if (key && PROFILE_FIELD_LABELS[key]) {
     return PROFILE_FIELD_LABELS[key];
   }
-  if (existing) {
+  if (existing && PROFILE_FIELD_LABELS[existing]) {
+    return PROFILE_FIELD_LABELS[existing];
+  }
+  if (
+    existing
+    && existing !== key
+    && !TECHNICAL_IDENTIFIER_KEY_REGEX.test(existing)
+    && !containsTechnicalCopyLeak(existing)
+  ) {
     return existing;
   }
   return '个人偏好';
+};
+
+const isCleanUserFacingChineseMessage = (message: string): boolean => {
+  if (!message || !HAS_CJK_REGEX.test(message)) {
+    return false;
+  }
+  if (containsTechnicalCopyLeak(message)) {
+    return false;
+  }
+  if (
+    CAMEL_CASE_IDENTIFIER_REGEX.test(message)
+    || SNAKE_CASE_IDENTIFIER_REGEX.test(message)
+    || DOT_IDENTIFIER_REGEX.test(message)
+    || FUNCTION_CALL_SYNTAX_REGEX.test(message)
+    || /[{}`]/.test(message)
+    || /^(?:TypeError|ReferenceError|SyntaxError|RangeError|Error):/i.test(message)
+    || /\n\s+at\s+\S+/.test(message)
+  ) {
+    return false;
+  }
+  return true;
+};
+
+/**
+ * 面向用户界面的工具错误白名单翻译器：
+ * - 若原始报错为纯中文业务说明（无技术标识符/工具名/参数名/函数调用形态），保留具体说明；
+ * - 否则按错误码走固定中文模板，彻底隔绝内部英文参数、集合与工具名外露。
+ */
+export const formatToolErrorForUser = (
+  toolName: string,
+  code: string | undefined,
+  rawMessage: string | undefined,
+): string => {
+  const displayName = formatToolDisplayName(toolName);
+  const normalizedCode = typeof code === 'string' ? code.trim().toLowerCase() : '';
+  const stripped = typeof rawMessage === 'string'
+    ? rawMessage.replace(IPC_PREFIX_REGEX, '').trim()
+    : '';
+
+  if (normalizedCode === 'version_conflict') {
+    return formatVersionConflictMessage();
+  }
+
+  if (
+    stripped
+    && isCleanUserFacingChineseMessage(stripped)
+    && !(normalizedCode === 'not_found' && /\b[a-z][a-z0-9]*-[a-z0-9_-]+\b/i.test(stripped))
+  ) {
+    return stripped;
+  }
+
+  switch (normalizedCode) {
+    case 'invalid_args':
+      return `整理「${displayName}」参数时遇到格式问题，助手正在重新核对`;
+    case 'tool_not_allowed':
+      return `当前对话模式下暂不允许执行「${displayName}」`;
+    case 'not_found':
+      return '没有找到对应的记录或文件';
+    case 'tier_c_forbidden':
+      return '出于数据与隐私安全考虑，助手不允许执行这项高风险操作';
+    case 'path_denied':
+      return '该路径不在允许访问的笔记范围内';
+    case 'permission_denied':
+      return '该内容已受隐私或安全保护，无法执行此操作';
+    default:
+      return toUserFriendlyErrorMessage(
+        stripped,
+        `执行「${displayName}」时遇到一点问题，请稍后再试`,
+      );
+  }
 };
 
 export const formatVersionConflictMessage = (

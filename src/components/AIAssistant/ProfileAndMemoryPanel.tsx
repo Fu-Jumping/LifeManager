@@ -379,7 +379,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         onUpsertProfile({
           fieldKey: field.fieldKey,
           category: field.category,
-          label: field.label,
+          label: formatProfileFieldLabel(field.fieldKey, field.label),
           valueText: nextValue,
           privacyLevel: nextPrivacy,
           lock: field.authority === 'user_locked',
@@ -834,25 +834,26 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     const isLocked = field.authority === 'user_locked';
                     const isEditing = editingField?.fieldKey === field.fieldKey;
                     const categoryLabel = formatProfileCategoryLabel(field.category);
+                    const fieldDisplayLabel = formatProfileFieldLabel(field.fieldKey, field.label);
 
                     return (
                       <div
                         key={field.fieldKey}
                         className={`aiwb-mem-row${isEditing ? ' aiwb-mem-row--editing' : ''}`}
                         role="group"
-                        aria-label={field.label}
+                        aria-label={fieldDisplayLabel}
                         data-testid={`ai-profile-field-${field.fieldKey}`}
                       >
                         {isEditing ? (
                           <div className="aiwb-mem-edit-stack">
                             <div className="aiwb-mem-row__head">
-                              <span className="aiwb-mem-row__title">{field.label}</span>
+                              <span className="aiwb-mem-row__title">{fieldDisplayLabel}</span>
                               <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
                               <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
                             </div>
                             <DSInput
                               size="sm"
-                              aria-label={`编辑偏好内容 ${field.label}`}
+                              aria-label={`编辑偏好内容 ${fieldDisplayLabel}`}
                               data-testid={`ai-profile-edit-input-${field.fieldKey}`}
                               wrapperClassName="aiwb-mem-input"
                               value={editingField.valueText}
@@ -866,7 +867,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                             <div className="aiwb-mem-form-foot">
                               <MemorySelect
                                 compact
-                                aria-label={`隐私等级 ${field.label}`}
+                                aria-label={`隐私等级 ${fieldDisplayLabel}`}
                                 data-testid={`ai-profile-edit-privacy-${field.fieldKey}`}
                                 value={editingField.privacyLevel}
                                 disabled={controlsBusy}
@@ -916,7 +917,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           <div className="aiwb-mem-row__split">
                             <div className="aiwb-mem-row__main">
                               <div className="aiwb-mem-row__head">
-                                <span className="aiwb-mem-row__title">{field.label}</span>
+                                <span className="aiwb-mem-row__title">{fieldDisplayLabel}</span>
                                 <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>
                                 <span className="aiwb-mem-meta-plain">{categoryLabel}</span>
                                 <span className="aiwb-mem-meta-sep" aria-hidden="true">·</span>

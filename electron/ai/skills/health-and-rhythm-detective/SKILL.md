@@ -2,36 +2,6 @@
 name: health-and-rhythm-detective
 category: analysis
 composability: primary
-allowed-tools:
-  - patterns.correlate
-  - planning.get_energy_budget
-  - records.query
-  - context.get_daily_snapshot
-  - journal.read_range
-  - records.search_fulltext
-  - dietFavorites.list
-  - memory.search
-  - memory.list_commitments
-  - memory.save_commitment
-  - profile.get
-  - diet.create
-  - diet.update
-  - diet.softDelete
-  - dietFavorite.upsert
-  - dietFavorite.soft_delete
-  - water.setAmount
-  - water.set_goal
-  - water.softDeleteIntake
-  - water.restore_intake
-  - sleep.upsert
-  - sleep.batch_upsert
-  - sleep.softDelete
-  - habit.checkIn
-  - habit.update
-  - habitRecord.soft_delete
-  - journal.appendDailySummary
-  - skills.load
-  - skills.read_reference
 description: "先调 patterns.correlate 查作息饮食关联，样本<5天必声明。[不触发] 纯崩溃求安慰。"
 ---
 

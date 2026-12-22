@@ -2,40 +2,6 @@
 name: notes-knowledge-curator
 category: analysis
 composability: primary
-allowed-tools:
-  - notes.list_tree
-  - notes.search
-  - notes.read
-  - notes.meta_get
-  - notes.meta_set
-  - notes.create_dir
-  - notes.create_note
-  - notes.append_to_note
-  - notes.update_note
-  - notes.rename
-  - notes.move
-  - notes.soft_delete
-  - notes.restore
-  - records.search_fulltext
-  - records.query
-  - context.get_daily_snapshot
-  - planning.get_energy_budget
-  - task.create
-  - task.updateFields
-  - task.markStatus
-  - task.softDelete
-  - diet.create
-  - diet.update
-  - water.setAmount
-  - journal.appendDailySummary
-  - journal.update_meta
-  - habit.checkIn
-  - countdown.upsert
-  - memory.search
-  - profile.get
-  - web.search
-  - skills.load
-  - skills.read_reference
 description: "搜读 Notes 笔记、梳提纲并调写入发确认卡。[不触发] 仅查 DailySummary 日记。"
 ---
 

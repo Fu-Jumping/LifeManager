@@ -560,4 +560,120 @@ describe('electron db IPC handlers', () => {
 
     vi.useRealTimers();
   });
+
+  it('sanitizes invalid progressConfig total/currentCount and cleans orphaned task dependents during snapshot normalization (RC-6)', async () => {
+    const mod = await import('./db');
+    const nowIso = '2026-12-22T08:00:00.000Z';
+
+    const normalized = mod.normalizeStoredDBSnapshot({
+      tasks: [
+        {
+          id: 'task-dirty-1',
+          title: '脏进度任务 A',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-22',
+          progressConfig: {
+            type: 'count',
+            total: null as unknown as number,
+            unit: '章',
+            currentCount: 5,
+          },
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'task-dirty-2',
+          title: '脏进度任务 B',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-22',
+          progressConfig: {
+            type: 'count',
+            total: -10,
+            unit: '题',
+            currentCount: -2,
+          },
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      progressRecords: [
+        {
+          id: 'pr-valid',
+          taskId: 'task-dirty-1',
+          date: '2026-12-22',
+          unitType: 'count',
+          delta: 1,
+          createdAt: nowIso,
+        },
+        {
+          id: 'pr-orphan',
+          taskId: 'task-gone-forever',
+          date: '2026-12-22',
+          unitType: 'count',
+          delta: 2,
+          createdAt: nowIso,
+        },
+      ],
+      taskOccurrences: [
+        {
+          id: 'occ-valid',
+          taskId: 'task-dirty-1',
+          occurrenceDate: '2026-12-22',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'occ-orphan',
+          taskId: 'task-gone-forever',
+          occurrenceDate: '2026-12-22',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      courses: [
+        {
+          id: 'course-1',
+          name: '高等数学',
+          color: '#1688be',
+          semesterId: 'sem-1',
+          schedule: [],
+          linkedTaskIds: ['task-dirty-1', 'task-gone-forever'],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+      dietRecords: [
+        {
+          id: 'diet-cal-keep',
+          date: '2026-12-22',
+          time: '12:00',
+          type: 'lunch',
+          name: '牛肉饭',
+          tags: [],
+          calories: 650,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
+    });
+
+    expect(normalized.tasks.find((t) => t.id === 'task-dirty-1')?.progressConfig).toMatchObject({
+      total: 5,
+      currentCount: 5,
+    });
+    expect(normalized.tasks.find((t) => t.id === 'task-dirty-2')?.progressConfig).toMatchObject({
+      total: 1,
+      currentCount: 0,
+    });
+    expect(normalized.progressRecords?.map((r) => r.id)).toEqual(['pr-valid']);
+    expect(normalized.taskOccurrences?.map((r) => r.id)).toEqual(['occ-valid']);
+    expect(normalized.courses[0]?.linkedTaskIds).toEqual(['task-dirty-1']);
+    expect(normalized.dietRecords[0]?.calories).toBe(650);
+  });
 });

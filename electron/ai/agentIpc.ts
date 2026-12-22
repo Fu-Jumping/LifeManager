@@ -133,7 +133,18 @@ export interface AIAgentService {
   listPending: (sessionId?: string) => AgentPendingRunSummary[];
   undo: (input: AgentUndoInput) => Promise<AgentUndoResult>;
   getToolBus: () => AgentToolBus;
+  hasActiveRun: () => boolean;
 }
+
+const HIGH_STEP_BUDGET_SKILLS = new Set<string>([
+  'periodic-reflection',
+  'diary-deep-analysis',
+  'health-and-rhythm-detective',
+  'brain-dump-triage',
+  'quick-capture-organizer',
+]);
+const HIGH_STEP_BUDGET_MIN_STEPS = 12;
+const MAX_EPHEMERAL_PENDING_RUNS = 200;
 
 interface SqliteReposBundle {
   sqliteDb: Database.Database | null;
@@ -183,6 +194,19 @@ export const createAIAgentService = (
   const skillStatesByRun = new Map<string, RunSkillState>();
   const incognitoRunIds = new Set<string>();
   const ephemeralPendingRuns = new Map<string, AgentPendingRun>();
+  const pruneEphemeralPendingRuns = (): void => {
+    if (ephemeralPendingRuns.size <= MAX_EPHEMERAL_PENDING_RUNS) {
+      return;
+    }
+    for (const [id, item] of Array.from(ephemeralPendingRuns.entries())) {
+      if (ephemeralPendingRuns.size <= MAX_EPHEMERAL_PENDING_RUNS) {
+        break;
+      }
+      if (item.status !== 'awaiting_approval') {
+        ephemeralPendingRuns.delete(id);
+      }
+    }
+  };
   const ephemeralPendingRunRepo: AgentPendingRunRepository = {
     savePendingRun: (record) => {
       const createdAt = record.createdAt ?? now();
@@ -204,6 +228,7 @@ export const createAIAgentService = (
         updatedAt,
       };
       ephemeralPendingRuns.set(saved.runId, saved);
+      pruneEphemeralPendingRuns();
       return saved;
     },
     getPendingRun: (id: string) => {
@@ -232,10 +257,11 @@ export const createAIAgentService = (
         status: nextStatus,
         updatedAt,
       };
-      if (nextStatus === 'rejected' || nextStatus === 'expired') {
+      if (nextStatus === 'rejected') {
         ephemeralPendingRuns.delete(runId);
       } else {
         ephemeralPendingRuns.set(runId, next);
+        pruneEphemeralPendingRuns();
       }
       return { ok: true, transitioned: true, run: { ...next } };
     },
@@ -243,10 +269,16 @@ export const createAIAgentService = (
       let expired = 0;
       for (const [id, item] of Array.from(ephemeralPendingRuns.entries())) {
         if (item.status === 'awaiting_approval' && item.expiresAt <= nowIso) {
-          ephemeralPendingRuns.delete(id);
+          ephemeralPendingRuns.set(id, {
+            ...item,
+            status: 'expired',
+            updatedAt: nowIso,
+          });
+          incognitoRunIds.delete(id);
           expired += 1;
         }
       }
+      pruneEphemeralPendingRuns();
       return expired;
     },
     hasIdempotencyKey: (idempotencyKey: string) => {
@@ -259,7 +291,22 @@ export const createAIAgentService = (
     },
   };
   const activeRunBySessionId = new Map<string, string>();
+  const activeRunIds = new Set<string>();
   const inFlightResumeRunIds = new Set<string>();
+
+  const resolveDynamicMinMaxSteps = (activeRunId: string): number | undefined => {
+    const state = skillStatesByRun.get(activeRunId);
+    if (!state) {
+      return undefined;
+    }
+    if (
+      (state.activePrimary && HIGH_STEP_BUDGET_SKILLS.has(state.activePrimary))
+      || state.loadedHistory.some((name) => HIGH_STEP_BUDGET_SKILLS.has(name))
+    ) {
+      return HIGH_STEP_BUDGET_MIN_STEPS;
+    }
+    return undefined;
+  };
 
   const getOrCreateRunSkillState = (runId: string): RunSkillState => {
     let state = skillStatesByRun.get(runId);
@@ -314,6 +361,7 @@ export const createAIAgentService = (
       focusRuntime: deps.focusRuntime,
       focusFloatingManager: deps.focusFloatingManager,
       getFocusFloatingManager: deps.getFocusFloatingManager,
+      getSnapshot,
     });
 
     const signatureTools = createSignatureTools({
@@ -498,6 +546,7 @@ export const createAIAgentService = (
       };
     }
 
+    activeRunIds.add(runId);
     if (sessionKey) {
       activeRunBySessionId.set(sessionKey, runId);
     }
@@ -513,12 +562,15 @@ export const createAIAgentService = (
     }
 
     const scheduleSettings = getSnapshot().settings?.schedule;
+    const effectiveDayStartHour = input.dayStartHour ?? scheduleSettings?.dayStartHour;
+    const effectiveStartOfWeek: 0 | 1 = input.startOfWeek ?? (scheduleSettings?.startOfWeek === 0 ? 0 : 1);
     const perception = analyzeTier0Perception(input.input, {
       activeViewContext: input.activeViewContext,
       nowIso: resolvedNowIso,
       hasHistory: Array.isArray(input.history) && input.history.length > 0,
-      dayStartHour: scheduleSettings?.dayStartHour,
-      startOfWeek: scheduleSettings?.startOfWeek === 0 ? 0 : 1,
+      dayStartHour: effectiveDayStartHour,
+      startOfWeek: effectiveStartOfWeek,
+      replyLength: input.replyLength,
     });
     const skillState = createRunSkillState(perception.emotionLevel);
     skillStatesByRun.set(runId, skillState);
@@ -611,6 +663,8 @@ export const createAIAgentService = (
       {
         ...input,
         webSearchEnabled: effectiveWebSearchEnabled,
+        dayStartHour: effectiveDayStartHour,
+        startOfWeek: effectiveStartOfWeek,
         runId,
         nowIso: resolvedNowIso,
       },
@@ -631,6 +685,7 @@ export const createAIAgentService = (
           const state = skillStatesByRun.get(activeRunId);
           return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
         },
+        getDynamicMinMaxSteps: resolveDynamicMinMaxSteps,
         ...(memoryTailContext ? { memoryTailContext } : {}),
         onStreamDelta: emitDelta,
         systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
@@ -640,8 +695,13 @@ export const createAIAgentService = (
       },
     );
 
+    const hasMemoryForgetInTurn =
+      Boolean(result.pendingActions?.some((action) => action.toolName === 'memory.forget'))
+      || result.toolTrace.some((item) => item.toolName === 'memory.forget');
+
     if (
       !isIncognito
+      && !hasMemoryForgetInTurn
       && bundle.memoryRepo
       && perception.emotionLevel !== 'crisis'
       && (result.status === 'completed'
@@ -664,8 +724,11 @@ export const createAIAgentService = (
 
     return result;
     } finally {
+      activeRunIds.delete(runId);
       skillStatesByRun.delete(runId);
-      incognitoRunIds.delete(runId);
+      if (ephemeralPendingRuns.get(runId)?.status !== 'awaiting_approval') {
+        incognitoRunIds.delete(runId);
+      }
       if (sessionKey && activeRunBySessionId.get(sessionKey) === runId) {
         activeRunBySessionId.delete(sessionKey);
       }
@@ -777,6 +840,7 @@ export const createAIAgentService = (
             const state = skillStatesByRun.get(activeRunId);
             return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
           },
+          getDynamicMinMaxSteps: resolveDynamicMinMaxSteps,
           getSerializableSkillState: (activeRunId) => {
             const state = skillStatesByRun.get(activeRunId);
             return state ? serializeRunSkillState(state) : undefined;
@@ -797,6 +861,9 @@ export const createAIAgentService = (
     } finally {
       inFlightResumeRunIds.delete(input.runId);
       skillStatesByRun.delete(input.runId);
+      if (ephemeralPendingRuns.get(input.runId)?.status !== 'awaiting_approval') {
+        incognitoRunIds.delete(input.runId);
+      }
       if (pendingSessionKey && activeRunBySessionId.get(pendingSessionKey) === input.runId) {
         activeRunBySessionId.delete(pendingSessionKey);
       }
@@ -830,28 +897,47 @@ export const createAIAgentService = (
 
   const listPending = (sessionId?: string): AgentPendingRunSummary[] => {
     const bundle = ensureReposBundle();
-    if (!bundle.pendingRunRepo) {
-      return [];
+    const nowIso = now();
+    ephemeralPendingRunRepo.expireStaleRuns(nowIso);
+    const mergedById = new Map<string, AgentPendingRun>();
+    if (bundle.pendingRunRepo) {
+      bundle.pendingRunRepo.expireStaleRuns(nowIso);
+      for (const row of bundle.pendingRunRepo.listAwaitingRuns(sessionId)) {
+        mergedById.set(row.runId, row);
+      }
     }
-    bundle.pendingRunRepo.expireStaleRuns(now());
-    return bundle.pendingRunRepo.listAwaitingRuns(sessionId).map((row) => ({
-      runId: row.runId,
-      sessionId: row.sessionId,
-      assistantMessageId: row.assistantMessageId,
-      status: row.status,
-      pendingActions: parsePendingActionsFromStateJson(row.stateJson),
-      expiresAt: row.expiresAt,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
+    for (const row of ephemeralPendingRunRepo.listAwaitingRuns(sessionId)) {
+      mergedById.set(row.runId, row);
+    }
+    return [...mergedById.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((row) => ({
+        runId: row.runId,
+        sessionId: row.sessionId,
+        assistantMessageId: row.assistantMessageId,
+        status: row.status,
+        pendingActions: parsePendingActionsFromStateJson(row.stateJson),
+        expiresAt: row.expiresAt,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
   };
 
-  const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> =>
-    executeAgentUndoToken(input, {
+  const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> => {
+    const bundle = ensureReposBundle();
+    return executeAgentUndoToken(input, {
       mutateDB,
       syncJournalMirror: deps.syncJournalMirror ?? deps.onJournalMutated,
+      memoryRepo: bundle.memoryRepo,
+      getNotesRoot: resolveNotesRoot,
+      ftsRepo: bundle.ftsRepo,
+      onNotesMutated: deps.onNotesMutated,
       now,
     });
+  };
+
+  const hasActiveRun = (): boolean =>
+    activeRunIds.size > 0 || activeRunBySessionId.size > 0 || inFlightResumeRunIds.size > 0;
 
   return {
     run,
@@ -860,6 +946,7 @@ export const createAIAgentService = (
     listPending,
     undo,
     getToolBus: () => ensureReposBundle().toolBus,
+    hasActiveRun,
   };
 };
 

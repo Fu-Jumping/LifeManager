@@ -695,6 +695,33 @@ const getDurationValue = (
   }
 };
 
+const normalizeReadableProgressConfig = (
+  progressConfig: NonNullable<Task['progressConfig']>,
+): {
+  type: 'time' | 'count';
+  total: number;
+  unit: string;
+  currentCount: number;
+} => {
+  const rawCurrent = progressConfig.currentCount;
+  const currentCount = typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) && rawCurrent >= 0
+    ? rawCurrent
+    : 0;
+  const rawTotal = progressConfig.total;
+  const legacyTarget = (progressConfig as unknown as { targetCount?: unknown }).targetCount;
+  const total = typeof rawTotal === 'number' && Number.isFinite(rawTotal) && rawTotal > 0
+    ? rawTotal
+    : typeof legacyTarget === 'number' && Number.isFinite(legacyTarget) && legacyTarget > 0
+      ? legacyTarget
+      : Math.max(1, currentCount);
+  return {
+    type: progressConfig.type,
+    total,
+    unit: progressConfig.unit,
+    currentCount,
+  };
+};
+
 const compactCollectionItem = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
@@ -712,12 +739,7 @@ const compactCollectionItem = (
       ...(includeDeleted ? { deletedAt: deletedAt ?? null } : {}),
       ...(progressConfig
         ? {
-            progressSummary: {
-              type: progressConfig.type,
-              total: progressConfig.total,
-              unit: progressConfig.unit,
-              currentCount: progressConfig.currentCount ?? 0,
-            },
+            progressSummary: normalizeReadableProgressConfig(progressConfig),
           }
         : {}),
     };
@@ -725,9 +747,13 @@ const compactCollectionItem = (
 
   if (collection === 'dietRecords') {
     const record = item as unknown as DietRecord;
-    const { deletedAt, image, ...rest } = record;
+    const { deletedAt, image, calories, ...rest } = record;
+    const normalizedCalories = typeof calories === 'number' && Number.isFinite(calories) && calories >= 0
+      ? Math.round(calories)
+      : undefined;
     return {
       ...rest,
+      ...(normalizedCalories !== undefined ? { calories: normalizedCalories } : {}),
       ...(includeDeleted ? { deletedAt: deletedAt ?? null } : {}),
       ...(image ? { hasImage: true } : {}),
     };
@@ -1707,12 +1733,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               ...(task.projectMeta ? { projectMeta: task.projectMeta } : {}),
               ...(task.progressConfig
                 ? {
-                    progressConfig: {
-                      type: task.progressConfig.type,
-                      total: task.progressConfig.total,
-                      unit: task.progressConfig.unit,
-                      currentCount: task.progressConfig.currentCount ?? 0,
-                    },
+                    progressConfig: normalizeReadableProgressConfig(task.progressConfig),
                   }
                 : {}),
             })),
@@ -1739,6 +1760,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               feeling: rec.feeling ?? null,
               healthScore: rec.healthScore ?? null,
               cost: rec.cost ?? null,
+              ...(typeof rec.calories === 'number' && Number.isFinite(rec.calories) && rec.calories >= 0
+                ? { calories: Math.round(rec.calories) }
+                : {}),
               tags: rec.tags,
             })),
           },

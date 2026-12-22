@@ -258,6 +258,7 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
     tags: Array.isArray(record.tags) ? record.tags : [],
     feeling: record.feeling,
     cost: record.cost,
+    calories: record.calories,
     healthScore: record.healthScore,
     createdAt,
     updatedAt: record.updatedAt ?? createdAt,

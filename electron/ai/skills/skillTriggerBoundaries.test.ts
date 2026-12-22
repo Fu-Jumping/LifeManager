@@ -424,20 +424,34 @@ describe('15-skill trigger boundaries and guardrails', () => {
     expect(emotional.summary.allowedTools).not.toContain('task.create');
     expect(emotional.summary.allowedTools).not.toContain('tasks.batch_reschedule');
     expect(emotional.summary.allowedTools).not.toContain('notes.create_note');
+    expect(emotional.summary.allowedTools).not.toContain('web.search');
+    expect(emotional.summary.allowedTools).toContain('patterns.correlate');
+    expect(emotional.summary.allowedTools).toContain('planning.get_energy_budget');
+    expect(emotional.summary.allowedTools).toContain('chat.search_history');
 
-    const memorySteward = catalog.byName.get('memory-and-profile-steward')!.body;
-    expect(memorySteward).toContain('user_locked');
-    expect(memorySteward).toContain('user_edited');
+    const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
+    expect(memorySteward.summary.allowedTools).toBeUndefined();
+    expect(memorySteward.body).toContain('user_locked');
+    expect(memorySteward.body).toContain('user_edited');
+    expect(memorySteward.body).toContain('profile.propose_update');
+    expect(memorySteward.body).toContain('memory.save_fact');
 
-    const notesCurator = catalog.byName.get('notes-knowledge-curator')!.body;
-    expect(notesCurator).toContain('Tier B');
-    expect(notesCurator).toContain('notes.read');
+    const notesCurator = catalog.byName.get('notes-knowledge-curator')!;
+    expect(notesCurator.summary.allowedTools).toBeUndefined();
+    expect(notesCurator.body).toContain('Tier B');
+    expect(notesCurator.body).toContain('notes.read');
 
     const localRecall = catalog.byName.get('local-recall')!;
     expect(localRecall.body).toContain('严格只读');
     expect(localRecall.summary.allowedTools).not.toContain('web.search');
     expect(localRecall.summary.allowedTools).not.toContain('task.create');
     expect(localRecall.summary.allowedTools).not.toContain('notes.create_note');
+
+    // Only emotional-support and local-recall enforce runtime allowed-tools guardrails; all other 13 skills are pure process guidance
+    const restrictedSkillNames = catalog.skills
+      .filter((skill) => skill.summary.allowedTools && skill.summary.allowedTools.length > 0)
+      .map((skill) => skill.summary.name);
+    expect(restrictedSkillNames).toEqual(['emotional-support', 'local-recall']);
   });
 
   it('achieves 100% precision and recall across >=5 positives and >=5 near-miss negatives for all 15 skills', () => {
@@ -492,11 +506,14 @@ describe('15-skill trigger boundaries and guardrails', () => {
       code: 'emotion_blocked',
     });
 
-    // Normal stressed user doing a genuine brain dump can still triage without formatting conflict.
+    // Normal stressed user doing a genuine brain dump stays unrestricted until emotional-support guardrail is explicitly overlaid.
     const stateStressedTriage = createRunSkillState('stressed');
     expect(activateSkillInRun(stateStressedTriage, brainDump).ok).toBe(true);
+    expect(stateStressedTriage.effectiveAllowedTools).toBeNull();
     expect(activateSkillInRun(stateStressedTriage, emotional).ok).toBe(true);
     expect(stateStressedTriage.effectiveAllowedTools?.has('task.create')).toBe(false);
     expect(stateStressedTriage.effectiveAllowedTools?.has('context.get_daily_snapshot')).toBe(true);
+    expect(stateStressedTriage.effectiveAllowedTools?.has('patterns.correlate')).toBe(true);
+    expect(stateStressedTriage.effectiveAllowedTools?.has('chat.search_history')).toBe(true);
   });
 });

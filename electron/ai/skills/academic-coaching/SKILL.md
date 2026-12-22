@@ -2,40 +2,6 @@
 name: academic-coaching
 category: planning
 composability: primary
-allowed-tools:
-  - context.get_daily_snapshot
-  - records.query
-  - records.search_fulltext
-  - chat.search_history
-  - planning.get_energy_budget
-  - focus.get_live_snapshot
-  - focus.start
-  - focus.stop
-  - notes.list_tree
-  - notes.search
-  - notes.read
-  - notes.meta_get
-  - notes.meta_set
-  - notes.create_dir
-  - notes.create_note
-  - notes.append_to_note
-  - notes.update_note
-  - task.create
-  - task.updateFields
-  - task.markStatus
-  - course.upsert
-  - course.setException
-  - semester.upsert
-  - countdown.upsert
-  - focusLog.create
-  - focusLog.replace
-  - progress.log
-  - taskProgress.set_status
-  - memory.search
-  - profile.get
-  - web.search
-  - skills.load
-  - skills.read_reference
 description: "结合课表与考试倒计时做答疑、论文与复习拆解。[不触发] 非学习日程或纯吐槽。"
 ---
 
