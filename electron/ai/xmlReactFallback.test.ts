@@ -477,4 +477,218 @@ describe('xmlReactFallback', () => {
       },
     ]);
   });
+
+  it('stream-filters paired <think>...</think> across arbitrary char splits and drops unclosed <think> on flush (RC-3)', () => {
+    const samples = [
+      {
+        raw: '<think>内部推理：用户可能记错了日期</think>今天有两门课。',
+        expected: '今天有两门课。',
+      },
+      {
+        raw: '<think mode="deep">\n先核对计划\n再组织回复\n</think>\n\n你好，这是正文。',
+        expected: '你好，这是正文。',
+      },
+      {
+        raw: '前文<think>中途思考</think> 后文',
+        expected: '前文后文',
+      },
+      {
+        raw: '前文\n<think>中途思考</think>\n后文',
+        expected: '前文\n\n后文',
+      },
+      {
+        raw: '可见前缀<think>未闭合的内部推理截断',
+        expected: '可见前缀',
+      },
+    ];
+
+    for (const { raw, expected } of samples) {
+      for (const step of [1, 2, 3]) {
+        const emitted: string[] = [];
+        let orphanCount = 0;
+        const filter = createXmlToolTagStreamFilter(
+          (chunk) => emitted.push(chunk),
+          { onOrphanThinkClose: () => { orphanCount += 1; } },
+        );
+        for (let i = 0; i < raw.length; i += step) {
+          filter.push(raw.slice(i, i + step));
+        }
+        filter.flush();
+        const joined = emitted.join('');
+        expect(joined, `step=${step} raw=${raw}`).toBe(expected);
+        expect(joined).not.toContain('<think');
+        expect(joined).not.toContain('</think');
+        expect(orphanCount).toBe(0);
+      }
+    }
+  });
+
+  it('handles orphan </think> outside code fences by dropping tag + leading whitespace and invoking onOrphanThinkClose (RC-3)', () => {
+    // 1) 逐字分片到达：触发 onOrphanThinkClose 后重置外部累积，最终正文完全不含 </think> 及前导空白
+    const raw = '先查一下用户的记录再回答。</think>  \n| 项目 | 值 |\n| --- | --- |';
+    for (const step of [1, 2, 5]) {
+      let visible = '';
+      let orphanCalls = 0;
+      const filter = createXmlToolTagStreamFilter(
+        (chunk) => { visible += chunk; },
+        {
+          onOrphanThinkClose: () => {
+            orphanCalls += 1;
+            visible = '';
+          },
+        },
+      );
+      for (let i = 0; i < raw.length; i += step) {
+        filter.push(raw.slice(i, i + step));
+      }
+      filter.flush();
+
+      expect(orphanCalls, `step=${step}`).toBe(1);
+      expect(visible, `step=${step}`).toBe('| 项目 | 值 |\n| --- | --- |');
+      expect(visible).not.toContain('</think>');
+    }
+
+    // 2) 单块到达时，即使调用方不重置缓冲区，同块内 </think> 前的独白也不会泄露
+    const singleEmitted: string[] = [];
+    let singleOrphanCalls = 0;
+    const singleFilter = createXmlToolTagStreamFilter(
+      (chunk) => singleEmitted.push(chunk),
+      { onOrphanThinkClose: () => { singleOrphanCalls += 1; } },
+    );
+    singleFilter.push('内部独白</think>  真正回答。');
+    singleFilter.flush();
+    expect(singleOrphanCalls).toBe(1);
+    expect(singleEmitted.join('')).toBe('真正回答。');
+  });
+
+  it('swallows outer markdown fences wrapping DSML or <tool_call> blocks without leaving empty fence shells (RC-3)', () => {
+    const fencedCases = [
+      {
+        name: 'backtick xml DSML',
+        raw: [
+          '先帮你查一下。',
+          '```xml',
+          '<｜DSML｜function_calls>',
+          '<｜DSML｜invoke name="records.query">{"collection":"tasks"}</｜DSML｜invoke>',
+          '</｜DSML｜function_calls>',
+          '```',
+          '查好啦。',
+        ].join('\n'),
+        expected: '先帮你查一下。\n\n查好啦。',
+      },
+      {
+        name: 'backtick json tool_call',
+        raw: [
+          '我先查待办。',
+          '```json',
+          '<tool_call>{"name":"records.query","arguments":{"collection":"tasks"}}</tool_call>',
+          '```',
+          '稍后回复。',
+        ].join('\n'),
+        expected: '我先查待办。\n\n稍后回复。',
+      },
+      {
+        name: 'tilde xml DSML at EOF',
+        raw: [
+          '稍等。',
+          '~~~xml',
+          '<|｜DSML｜| function_calls>',
+          '<|｜DSML｜| invoke name="context.get_daily_snapshot">',
+          '<|｜DSML｜| parameter name="date" string="true">2026-12-11</|｜DSML｜| parameter>',
+          '</|｜DSML｜| invoke>',
+          '</|｜DSML｜| function_calls>',
+          '~~~',
+        ].join('\n'),
+        expected: '稍等。',
+      },
+    ];
+
+    for (const tc of fencedCases) {
+      for (const step of [1, 2, 4]) {
+        const emitted: string[] = [];
+        const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+        for (let i = 0; i < tc.raw.length; i += step) {
+          filter.push(tc.raw.slice(i, i + step));
+        }
+        filter.flush();
+        const joined = emitted.join('');
+        expect(joined.trim(), `${tc.name} step=${step}`).toBe(tc.expected);
+        expect(joined, `${tc.name} no empty fence`).not.toContain('```');
+        expect(joined, `${tc.name} no empty tilde`).not.toContain('~~~');
+        expect(joined, `${tc.name} no DSML`).not.toContain('DSML');
+        expect(joined, `${tc.name} no tool_call`).not.toContain('<tool_call');
+      }
+    }
+  });
+
+  it('preserves ordinary xml/json/~~~ fenced code blocks including <think> examples in both streaming and batch stripping (RC-3)', () => {
+    const safeCodeBlocks = [
+      '示例代码如下：\n```xml\n<note><to>User</to></note>\n```',
+      '思考标签示例：\n```xml\n<think>示例思考</think>\n</think>\n```',
+      '波浪线代码块：\n~~~xml\n<think>保留示例</think>\n</think>\n~~~',
+      '嵌套围栏：\n~~~~md\n```xml\n<think>内层示例</think>\n```\n~~~~',
+      '普通 JSON：\n```json\n{"name": "demo", "value": 42}\n```',
+    ];
+
+    for (const sample of safeCodeBlocks) {
+      expect(stripInternalToolMarkup(sample), `batch: ${sample}`).toBe(sample);
+      for (const step of [1, 3]) {
+        const emitted: string[] = [];
+        let orphanCalls = 0;
+        const filter = createXmlToolTagStreamFilter(
+          (chunk) => emitted.push(chunk),
+          { onOrphanThinkClose: () => { orphanCalls += 1; } },
+        );
+        for (let i = 0; i < sample.length; i += step) {
+          filter.push(sample.slice(i, i + step));
+        }
+        filter.flush();
+        expect(emitted.join(''), `stream step=${step}`).toBe(sample);
+        expect(orphanCalls).toBe(0);
+      }
+    }
+
+    // 围栏外泄漏的 <think> 仍被剥离，同时保留后面的 ~~~ 代码块示例
+    const mixed = '<think>隐藏推理</think>\n示例代码：\n~~~xml\n<think>可见示例</think>\n~~~';
+    expect(stripInternalToolMarkup(mixed)).toBe('示例代码：\n~~~xml\n<think>可见示例</think>\n~~~');
+
+    const mixedEmitted: string[] = [];
+    const mixedFilter = createXmlToolTagStreamFilter((c) => mixedEmitted.push(c));
+    for (let i = 0; i < mixed.length; i += 2) {
+      mixedFilter.push(mixed.slice(i, i + 2));
+    }
+    mixedFilter.flush();
+    expect(mixedEmitted.join('')).toBe('示例代码：\n~~~xml\n<think>可见示例</think>\n~~~');
+  });
+
+  it('does not prematurely truncate DSML invoke blocks when parameter values contain </DSML invoke> text (RC-3)', () => {
+    const nestedDsml = '<｜｜DSML｜｜function_calls><｜｜DSML｜｜invoke name="notes.create_note"><｜｜DSML｜｜parameter name="content" string="true">示例 </｜｜DSML｜｜invoke> 结束</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜function_calls>';
+    const parsed = parseXmlToolCalls(nestedDsml);
+    expect(parsed.toolCalls).toHaveLength(1);
+    expect(parsed.toolCalls[0]).toEqual({
+      id: 'dsml_call_1',
+      name: 'notes.create_note',
+      argumentsRaw: '{"content":"示例 </｜｜DSML｜｜invoke> 结束"}',
+      argumentsParsed: { content: '示例 </｜｜DSML｜｜invoke> 结束' },
+    });
+    expect(parsed.visibleText).toBe('');
+    expect(containsInternalToolOrThinkingMarkup(parsed.visibleText)).toBe(false);
+
+    // 独立 invoke（无外层 calls 包裹）在批处理与流式下同样不被参数内闭合标签截断
+    const standalone = '前文<｜｜DSML｜｜invoke name="notes.create_note"><｜｜DSML｜｜parameter name="content" string="true">示例 </｜｜DSML｜｜invoke> 结束</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke>后文';
+    const parsedStandalone = parseXmlToolCalls(standalone);
+    expect(parsedStandalone.toolCalls).toHaveLength(1);
+    expect(parsedStandalone.toolCalls[0]?.argumentsParsed).toEqual({
+      content: '示例 </｜｜DSML｜｜invoke> 结束',
+    });
+    expect(parsedStandalone.visibleText).toBe('前文后文');
+
+    const streamed: string[] = [];
+    const filter = createXmlToolTagStreamFilter((c) => streamed.push(c));
+    for (let i = 0; i < standalone.length; i += 2) {
+      filter.push(standalone.slice(i, i + 2));
+    }
+    filter.flush();
+    expect(streamed.join('')).toBe('前文后文');
+  });
 });

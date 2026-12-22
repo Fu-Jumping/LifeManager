@@ -14,6 +14,7 @@ export type AIStreamDeltaKind =
   | 'reasoning-delta'
   | 'status'
   | 'reset'
+  | 'replace-final-reply'
   | 'done'
   | 'error'
   | 'tool-call-start'
@@ -30,11 +31,14 @@ export interface AIStreamDeltaPayload {
   /** 增量片段或状态文案；done/error/reset 时为空串或错误信息。 */
   payload: string;
   at: string;
+  /** 可选：产生该流事件的多步循环步序（便于前后端对账与排障）。 */
+  stepIndex?: number;
 }
 
 export interface AIStreamBridgeSendInput {
   kind: AIStreamDeltaKind;
   payload: string;
+  stepIndex?: number;
 }
 
 /** 渲染窗口的最小形状（避免测试里引入完整 BrowserWindow 依赖）。 */
@@ -83,7 +87,11 @@ export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBri
         settledRunIds.delete(normalizedRunId);
       } else if (
         settledRunIds.has(normalizedRunId)
-        && (input.kind === 'text-delta' || input.kind === 'reasoning-delta')
+        && (
+          input.kind === 'text-delta'
+          || input.kind === 'reasoning-delta'
+          || input.kind === 'replace-final-reply'
+        )
       ) {
         return;
       }
@@ -115,6 +123,9 @@ export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBri
           kind: input.kind,
           payload: input.payload,
           at: now(),
+          ...(typeof input.stepIndex === 'number' && Number.isFinite(input.stepIndex)
+            ? { stepIndex: input.stepIndex }
+            : {}),
         });
       } catch {
         // 推送失败静默丢弃：整段返回兜底保证正确性。

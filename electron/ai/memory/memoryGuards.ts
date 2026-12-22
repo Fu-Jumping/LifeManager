@@ -24,20 +24,20 @@ const STRONG_CONCRETE_ANCHOR_PATTERNS: readonly RegExp[] = [
   /(?:^|[^\d])\d{1,2}[:：]\d{2}(?:[^\d]|$)/,
   /(?:早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜间|夜里|凌晨|半夜)\s*\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分))?/u,
   /(?:^|[^\d])(?:[01]?\d|2[0-3])\s*点(?:\s*(?:半|\d{1,2}\s*分))?(?:前|后|左右|整|准时|准点|睡|起|喝|吃|开|去|开始|结束)/u,
-  /\d+(?:\.\d+)?\s*(?:小时|分钟|min|hrs?|hours?|minutes?|公里|km|米|ml|毫升|升|克|kg|斤|公斤|kcal|千卡|大卡|页|道题|题|章|篇|次|组|杯)/iu,
+  /\d+(?:\.\d+)?\s*(?:小时|分钟|min|hrs?|hours?|minutes?|公里|km|米|ml|毫升|升|克|kg|斤|公斤|kcal|千卡|大卡|字|篇|行|页|道题|题|章|套|次|组|杯)/iu,
   /\b(?:19|20)\d{2}[-/年]\d{1,2}/,
   /\d{1,2}月\d{1,2}[日号]/,
   /(?:每?周[一二三四五六日天]|工作日|周末)(?:早上|早晨|上午|中午|下午|傍晚|晚上|晚)?(?:去|在|做|写|跑|练|复盘|开|学|看|整理|固定)/u,
   /(?:叫我|称呼我|喊我|昵称|\bcall\s+me\b)/iu,
-  /(?:简短|简洁|精炼|直接给结论|先给结论|分点|列清单|列表|表格|Markdown|少用感叹号|不要表情|不用emoji|用中文|用英文|\bconcise\b|\bbullet\b)/iu,
+  /(?:简短|简洁|精炼|直接给结论|先给结论|分点|列清单|列表|表格|Markdown|少用感叹号|不要表情|不用emoji|用中文|用英文|专注时[^，。！？\n]{0,8}(?:被打断|勿扰|安静)|不喜欢[^，。！？\n]{0,8}被打断|\bconcise\b|\bbullet\b)/iu,
   /(?:咖啡|美式|拿铁|摩卡|卡布|咖啡因|绿茶|红茶|乌龙茶|奶茶|戒糖|控糖|少油|少盐|不吃辣|香菜|花生|海鲜|牛奶|乳糖|麸质|过敏|不耐受|素食|生酮|轻食|夜宵|\bcoffee\b|\bcaffeine\b|\blatte\b|\bamericano\b|\ballergy\b|\blactose\b)/iu,
   /(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|法考|CPA|教资|期末|期中|高数|线代|概率论|微积分|数据结构|毕业论文|开题报告|毕设|答辩|面试|周报|LeetCode|TypeScript|React|Python|LifeManager|图书馆|自习室|实验室|操场|健身房|跑步|慢跑|游泳|骑行|力量训练|拉伸|瑜伽|冥想|番茄钟|弹钢琴|练琴)/iu,
 ];
 
 const BARNUM_OR_VAGUE_PATTERNS: readonly RegExp[] = [
-  /(?:有时|有时候|偶尔).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性|早睡|晚睡).{0,14}(?:有时|有时候|但|却|又).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性|早睡|晚睡)/u,
+  /(?:有时|有时候|偶尔).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性).{0,14}(?:有时|有时候|但|却|又).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性)/u,
   /(?:外向|内向|理性|感性|开朗|敏感|果断|犹豫|坚强|脆弱|自信|自卑).{0,8}(?:与|和|又|但|却|兼备|并存|之间)/u,
-  /(?:追求|渴望|向往)(?:进步|成长|自由|完美|卓越|成功).{0,10}(?:又|但|却|同时).{0,10}(?:渴望|害怕|需要|追求)?(?:安稳|安定|舒适|稳定|确定|平静|松弛)/u,
+  /(?:追求|渴望|向往)(?:进步|成长|自由|完美|卓越|成功|极致效率).{0,10}(?:又|但|却|同时).{0,10}(?:渴望|害怕|需要|追求|容易)?(?:安稳|安定|舒适|稳定|确定|平静|松弛|三分钟热度)/u,
   /(?:既|一方面).{1,16}(?:又|也|另一方面|同时).{1,16}(?:渴望|追求|向往|害怕|焦虑|妥协|突破)/u,
   /(?:容易被|容易受).{0,12}(?:外界|他人|环境|情绪)?(?:干扰|影响|左右).{0,12}(?:又想|但想|也想|渴望)(?:突破|改变|坚持|专注|成长)/u,
   /(?:表面|外表|看起来).{1,16}(?:其实|内心|实际|骨子里).{1,16}/u,
@@ -46,7 +46,7 @@ const BARNUM_OR_VAGUE_PATTERNS: readonly RegExp[] = [
   /(?:顺应(?:内心|自然|生命)?(?:的)?节律|跟随内心(?:的声音)?|忠于自己|与自己和解|寻找内心的平静|保持内心的?松弛|精神世界丰富|有自己(?:的)?小宇宙|成为更好的自己|对未知充满好奇|富有同理心|共情能力强|重情重义|直觉敏锐|天生的思考者)/u,
   /(?:渴望自由与松弛感|多一点松弛感|追求自我成长|注重生活品质|生活态度积极|热爱生活但偶尔迷茫|对未来充满期待|偶尔会感到迷茫|渴望被理解)/u,
   /(?:星座|水逆|塔罗|运势|星盘|上升星座|太阳星座|命中注定|宇宙能量|磁场|\bMBTI\b|\b(?:INFP|INFJ|INTJ|INTP|ENFP|ENFJ|ENTP|ENTJ|ISFP|ISFJ|ISTP|ISTJ|ESFP|ESFJ|ESTP|ESTJ)\b)/iu,
-  /(?:性格|人格|脾气|气质|心态)(?:比较|偏|很|十分|非常)?(?:温和|善良|细腻|敏感|开朗|内向|外向|复杂|矛盾|佛系|多愁善感|慢热)/u,
+  /(?:性格|人格|脾气|气质|心态|这个人)(?:比较|偏|很|十分|非常)?(?:温和|善良|细腻|敏感|开朗|内向|外向|复杂|矛盾|佛系|多愁善感|慢热)|凡事随缘/u,
   /^(?:暂无|待定|不知道|一般般|还好|还行|随便|都可以|\bTBD\b|\bN\/A\b|\bnone\b)$/iu,
   /\b(?:sometimes\s+extrovert(?:ed)?\s+(?:and|sometimes)\s+introvert(?:ed)?|extrovert(?:ed)?\s+and\s+introvert(?:ed)?|seeks?\s+(?:growth|progress)\s+(?:yet|while|and)\s+crav(?:e|es|ing)\s+stability|sensitive\s+(?:on\s+the\s+inside|soul)|follow(?:s|ing)?\s+inner\s+rhythm|easily\s+(?:distracted|affected)\s+by\s+(?:others|outside|external)\s+(?:yet|but)\s+wants?\s+(?:a\s+)?breakthrough|unused\s+capacity|horoscope|zodiac|astrolog)/i,
 ];
@@ -66,20 +66,145 @@ const INDENTED_OR_LIST_LINE_REGEX = /^(?:\s{2,}|\t|\s*(?:[-*•]|\d+[.)、])\s+)
 const DYNAMIC_CONTEXT_HEADER_REGEX = /^\s*\[动态运行上下文\]\s*$/u;
 const DYNAMIC_CONTEXT_BULLET_REGEX = /^\s*-\s*(?:当前时间|昼夜时段|情绪状态|当前视图路由|选中日期|选中任务ID|选中笔记路径|选中日期范围|视图附加状态)\s*[:：]/u;
 
-const SENSITIVE_CREDENTIAL_EXPLICIT_VALUE_REGEX =
-  /(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|卡密|密保|密码|口令|password|passwd|passcode|pin\s*码?)\s*(?:是|为|[:：=])\s*[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
-
-const SENSITIVE_CREDENTIAL_ADJACENT_SECRET_REGEX =
-  /(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|卡密|密保|密码|口令|password|passwd|passcode|pin\s*码?)\s*(?:（|\()?\s*(?=[A-Za-z0-9!@#$%^&*_+\-=?.]*[\d!@#$%^&*_+\-=?.])[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
-
 const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
-  /(?:\b(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{16,}|pk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{20,})\b|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
+  /(?:(?<![A-Za-z0-9_-])(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{12,}|sk_(?:live|test)_[A-Za-z0-9_-]{12,}|pk-[A-Za-z0-9_-]{12,}|pk_(?:live|test)_[A-Za-z0-9_-]{12,}|ds-[A-Za-z0-9_-]{12,}|tvly-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[po]_[A-Za-z0-9]{20,}|xoxb-[A-Za-z0-9-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._~+/-]{16,}={0,2}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
 
-const SENSITIVE_BANK_CARD_REGEX =
-  /(?:(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[^\d]{0,10}(?:\d[\s-]?){15,19}\d|\b(?:62\d{14,17}|(?:4|5)\d{15,18})\b)/u;
+const SENSITIVE_SPACED_SK_CANDIDATE_REGEX =
+  /(?<![A-Za-z0-9_-])(?:s\s+k\s*-|s\s*k\s+-|s\s*k\s*-\s+)[A-Za-z0-9_\-\s]{12,}/g;
+const SENSITIVE_COMPACT_SK_REGEX = /^sk-[A-Za-z0-9_-]{12,}$/;
+
+const SENSITIVE_PASSWORD_EXPLICIT_VALUE_REGEX =
+  /(?:(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|微信密码|邮箱密码|解锁密码|卡密|密保|密码|口令|pin\s*码)|(?<![A-Za-z0-9_-])(?:password|passwd|passcode|pin)(?![A-Za-z0-9_-]))\s*(?:(?:大概是|应该是|好像是|似乎是|原来是|现在是|改为|改成|改成了|修改为|修改成|设为|设为了|设置为|设置成|定为|换成|换成了|是|为)\s*(?:[:：=]\s*)?|[:：=]\s*)["'「『“‘]?(?<val>(?:(?:\d{1,3}\s+){1,5}\d{1,3}|[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}))/giu;
+
+const SENSITIVE_SECRET_KEY_EXPLICIT_VALUE_REGEX =
+  /(?<kw>(?:(?:API\s*)?(?:秘钥|密钥))|(?<![A-Za-z0-9_-])(?:apikey|api_key|api-key|api\s+key|secret_key|secret-key|secret|access_token|auth_token|token)(?![A-Za-z0-9_-]))\s*(?:(?:大概是|应该是|好像是|似乎是|原来是|现在是|改为|改成|改成了|修改为|修改成|设为|设为了|设置为|设置成|定为|换成|换成了|是|为)\s*(?:[:：=]\s*)?|[:：=]\s*)["'「『“‘]?(?<val>[A-Za-z0-9!@#$%^&*_+\-=?.~/]{6,})/giu;
+
+const SENSITIVE_PASSWORD_ADJACENT_REGEX =
+  /(?<kw>(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|微信密码|邮箱密码|解锁密码|卡密|密保|密码|口令|pin\s*码)|(?<![A-Za-z0-9_-])(?:password|passwd|passcode|pin)(?![A-Za-z0-9_-]))(?<sep>\s*[（(]\s*|\s+|)(?<val>(?:(?:\d{1,3}\s+){1,5}\d{1,3}|[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}))/giu;
+
+const SPECIFIC_PASSWORD_PREFIX_REGEX =
+  /(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|微信密码|邮箱密码|解锁密码|卡密)/u;
+
+const BENIGN_CREDENTIAL_PLACEHOLDER_REGEX = /^(?:true|false|null|none|undefined|empty|default)$/i;
+
+const BENIGN_CREDENTIAL_TRAILING_CONTEXT_REGEX =
+  /^\s*(?:题|道题?|页|章|节|年|考研|学习|笔记|备忘|标签|考点|真题|课程|接口|设计|模板|示例)/u;
+
+const SENSITIVE_EXPLICIT_BANK_CARD_REGEX =
+  /(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[^\d]{0,10}(?:\d[\s-]?){15,19}\d/u;
+
+const SENSITIVE_STANDALONE_BANK_CARD_REGEX =
+  /(?<!\d)(?:62\d{2}(?:[\s-]?\d{4}){3}(?:[\s-]?\d{1,3})?|(?:4|5)\d{3}(?:[\s-]?\d{4}){3}(?:[\s-]?\d{1,3})?|35\d{2}(?:[\s-]?\d{4}){3})(?!\d)/g;
+
+const NON_CARD_IDENTIFIER_PRECEDING_CONTEXT_REGEX =
+  /(?:快递单号|物流单号|运单号|订单号|单号|交易号|流水号|发票号|回执号|追踪号|编号|学号|工号|序列号|tracking|order|invoice)\s*(?:是|为|[:：=#])?\s*$/iu;
+
+const hasSpacedSecretKey = (text: string): boolean => {
+  for (const match of text.matchAll(SENSITIVE_SPACED_SK_CANDIDATE_REGEX)) {
+    const compact = match[0].replace(/\s+/g, '');
+    if (SENSITIVE_COMPACT_SK_REGEX.test(compact)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const hasExplicitPasswordOrSecretValue = (text: string): boolean => {
+  for (const match of text.matchAll(SENSITIVE_PASSWORD_EXPLICIT_VALUE_REGEX)) {
+    const val = (match.groups?.val ?? '').trim();
+    if (!val || BENIGN_CREDENTIAL_PLACEHOLDER_REGEX.test(val)) {
+      continue;
+    }
+    if (/\s/.test(val)) {
+      const digitsOnly = val.replace(/\s+/g, '');
+      if (/^\d{4,12}$/.test(digitsOnly)) {
+        return true;
+      }
+      continue;
+    }
+    return true;
+  }
+
+  for (const match of text.matchAll(SENSITIVE_SECRET_KEY_EXPLICIT_VALUE_REGEX)) {
+    const kw = (match.groups?.kw ?? '').trim().toLowerCase();
+    const val = (match.groups?.val ?? '').trim();
+    if (!val || BENIGN_CREDENTIAL_PLACEHOLDER_REGEX.test(val)) {
+      continue;
+    }
+    if (kw === 'token' && (val.length < 8 || /^\d{1,11}$/.test(val))) {
+      continue;
+    }
+    return true;
+  }
+
+  return false;
+};
+
+const hasAdjacentPasswordValue = (text: string): boolean => {
+  for (const match of text.matchAll(SENSITIVE_PASSWORD_ADJACENT_REGEX)) {
+    const kw = (match.groups?.kw ?? '').trim();
+    const sep = match.groups?.sep ?? '';
+    const val = (match.groups?.val ?? '').trim();
+    if (!val || BENIGN_CREDENTIAL_PLACEHOLDER_REGEX.test(val)) {
+      continue;
+    }
+
+    const endIndex = (match.index ?? 0) + match[0].length;
+    const after = text.slice(endIndex);
+    if (BENIGN_CREDENTIAL_TRAILING_CONTEXT_REGEX.test(after)) {
+      continue;
+    }
+
+    if (/\s/.test(val)) {
+      if (sep.length === 0) {
+        continue;
+      }
+      const digitsOnly = val.replace(/\s+/g, '');
+      if (/^\d{4,12}$/.test(digitsOnly)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (!/[\d!@#$%^&*_+\-=?.]/.test(val)) {
+      continue;
+    }
+
+    if (sep.length === 0) {
+      if (/^[-_]/.test(val)) {
+        continue;
+      }
+      if (/^(?:19|20)\d{2}$/.test(val) && !SPECIFIC_PASSWORD_PREFIX_REGEX.test(kw)) {
+        continue;
+      }
+      if (val.length < 6 && !/[!@#$%^&*_+=?.]/.test(val)) {
+        continue;
+      }
+    }
+
+    return true;
+  }
+
+  return false;
+};
+
+const hasSensitiveBankCardNumber = (text: string): boolean => {
+  if (SENSITIVE_EXPLICIT_BANK_CARD_REGEX.test(text)) {
+    return true;
+  }
+  for (const match of text.matchAll(SENSITIVE_STANDALONE_BANK_CARD_REGEX)) {
+    const matchIndex = match.index ?? 0;
+    const preceding = text.slice(Math.max(0, matchIndex - 20), matchIndex);
+    if (NON_CARD_IDENTIFIER_PRECEDING_CONTEXT_REGEX.test(preceding)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
 
 /**
- * 检测文本中是否疑似夹带明文密码、API 密钥、私钥或银行卡号等高敏凭证（避免误杀不含具体值的普通提醒）。
+ * 检测文本中是否疑似夹带明文密码、API 密钥、私钥或银行卡号等高敏凭证（避免误杀不含具体值的普通提醒与正常学习/单号文本）。
  */
 export const containsSensitiveCredential = (
   text: string,
@@ -89,16 +214,16 @@ export const containsSensitiveCredential = (
   }
   const normalized = text.trim();
 
-  if (SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX.test(normalized)) {
+  if (SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX.test(normalized) || hasSpacedSecretKey(normalized)) {
     return { matched: true, reason: '检测到疑似明文密码标记或 API/私钥凭证特征' };
   }
   if (
-    SENSITIVE_CREDENTIAL_EXPLICIT_VALUE_REGEX.test(normalized)
-    || SENSITIVE_CREDENTIAL_ADJACENT_SECRET_REGEX.test(normalized)
+    hasExplicitPasswordOrSecretValue(normalized)
+    || hasAdjacentPasswordValue(normalized)
   ) {
     return { matched: true, reason: '检测到疑似明文密码或口令值' };
   }
-  if (SENSITIVE_BANK_CARD_REGEX.test(normalized)) {
+  if (hasSensitiveBankCardNumber(normalized)) {
     return { matched: true, reason: '检测到疑似银行卡/信用卡卡号' };
   }
 

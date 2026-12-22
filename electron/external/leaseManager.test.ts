@@ -23,6 +23,7 @@ const createLeaseHarness = async (options?: {
   focusStatus?: 'idle' | 'running' | 'paused';
   focusDeferralPolicy?: 'auto' | 'prompt';
   reconcileJournalMirror?: typeof reconcileJournalLibraryMirror;
+  hasActiveInternalAgentRun?: () => boolean;
 }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-lease-mgr-'));
   tempDirs.push(root);
@@ -232,6 +233,7 @@ const createLeaseHarness = async (options?: {
     reconcileJournalMirror: options?.reconcileJournalMirror ?? reconcileJournalLibraryMirror,
     ftsRepo,
     getFocusSnapshot: () => ({ status: currentFocusStatus }),
+    hasActiveInternalAgentRun: options?.hasActiveInternalAgentRun,
     focusDeferralPolicy: options?.focusDeferralPolicy ?? 'auto',
     heartbeatTtlMs: options?.heartbeatTtlMs ?? 30_000,
     idleTtlMs: options?.idleTtlMs ?? 120_000,
@@ -1005,6 +1007,115 @@ describe('external leaseManager', () => {
       expect(entries.some((e) => e.outcome === 'failed' && e.errorCode === 'DRY_RUN_FAILED')).toBe(true);
     } finally {
       lm.dispose();
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
+
+  it('blocks beginBatch, single-step R1/R2 executeTool, and undoBatch while internal AI agent is active, then resumes when idle (WC-05)', async () => {
+    let internalAgentBusy = false;
+    const h = await createLeaseHarness({
+      hasActiveInternalAgentRun: () => internalAgentBusy,
+    });
+
+    try {
+      // 1. 先在空闲期提交一个历史批次，用于后续验证 undoBatch 在内置 AI 忙碌时同样被拦截
+      const seedBatch = await h.leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '空闲期初始批次',
+      });
+      expect(seedBatch.ok).toBe(true);
+      const seedExec = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '双向锁基线任务' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: seedBatch.batchId },
+      });
+      expect(seedExec.ok).toBe(true);
+      const seedCommit = await h.leaseManager.commitBatch(seedBatch.batchId);
+      expect(seedCommit.ok).toBe(true);
+
+      // 2. 切换内置 AI 助手为在途忙碌态：beginBatch、单步 R1/R2 executeTool 与 undoBatch 均必须立即被 LEASE_BUSY 拦截
+      internalAgentBusy = true;
+      h.executeToolCall.mockClear();
+
+      const busyBegin = await h.leaseManager.beginBatch({
+        clientId: 'claude',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '内置忙碌期尝试开启批写',
+      });
+      expect(busyBegin).toMatchObject({
+        ok: false,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+      });
+      expect(h.leaseManager.getLeaseState().mode).toBe('idle');
+
+      const busySingleR1 = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '忙碌期单步 R1 写入' },
+        context: { clientId: 'claude', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(busySingleR1).toMatchObject({
+        ok: false,
+        toolName: 'task.create',
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        undoAvailable: false,
+      });
+
+      const busySingleR2 = await h.leaseManager.executeTool({
+        toolName: 'journal.replaceDay',
+        args: { lifeLog: '忙碌期单步 R2 覆写' },
+        context: { clientId: 'claude', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(busySingleR2).toMatchObject({
+        ok: false,
+        toolName: 'journal.replaceDay',
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        undoAvailable: false,
+      });
+
+      const busyUndo = await h.leaseManager.undoBatch(seedBatch.batchId);
+      expect(busyUndo).toEqual({
+        ok: false,
+        batchId: seedBatch.batchId,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+      });
+      expect(h.executeToolCall).not.toHaveBeenCalled();
+
+      // R0 只读查询不受内置 AI 忙碌阻塞
+      const busyRead = await h.leaseManager.executeTool({
+        toolName: 'tasks.list',
+        args: {},
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      expect(busyRead.ok).toBe(true);
+
+      // 3. 内置 AI 空闲后全部恢复正常放行
+      internalAgentBusy = false;
+
+      const resumedBegin = await h.leaseManager.beginBatch({
+        clientId: 'claude',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '空闲恢复后批写',
+      });
+      expect(resumedBegin.ok).toBe(true);
+      const resumedCommit = await h.leaseManager.commitBatch(resumedBegin.batchId);
+      expect(resumedCommit.ok).toBe(true);
+
+      const resumedSingleWrite = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '空闲恢复后单步写入' },
+        context: { clientId: 'claude', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(resumedSingleWrite.ok).toBe(true);
+
+      const resumedUndo = await h.leaseManager.undoBatch(seedBatch.batchId);
+      expect(resumedUndo.ok).toBe(true);
+    } finally {
       h.leaseManager.dispose();
       h.store.close();
     }

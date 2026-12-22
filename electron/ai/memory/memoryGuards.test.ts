@@ -544,4 +544,72 @@ describe('memoryGuards', () => {
       expect(containsSensitiveCredential(sample).matched, `不应误杀正常文本: ${sample}`).toBe(false);
     }
   });
+
+  it('增强明文凭证守卫：拦截双分隔符、口语赋值、别名/扩展前缀、空格拆分密钥与卡号，零误杀学习/设计/快递文本', () => {
+    const blockedSamples = [
+      '我的银行卡密码是：123456',
+      '密码为：Abc123',
+      '微信密码大概是 88481234',
+      '我把电脑开机密码改成 Abc#2026',
+      '取款密码设为 654321',
+      '银行卡密码 12 34 56',
+      '我的 API 秘钥：my_secret_value_9988',
+      '密钥：super_secret_key_99',
+      'apikey=1234567890abcdef',
+      'api_key: my_api_secret_2026',
+      'token: xoxb-1234567890-abcdef123456',
+      'secret=my_app_secret_99',
+      'Tavily 搜索密钥 tvly-dev-abcdef1234567890',
+      'Google API Key: AIzaSyDaGmWKa4JsXZ-38294823049',
+      'sk_live_1234567890abcdef1234',
+      'sk_test_1234567890abcdef1234',
+      'pk_live_1234567890abcdef1234',
+      'pk_test_1234567890abcdef1234',
+      '我的 API key 是 ds-1234567890abcdef1234',
+      'ghp_1234567890abcdefghij',
+      'gho_1234567890abcdefghij',
+      'AKIAIOSFODNN7EXAMPLE',
+      'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+      'token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+      '密钥是 s k - live1234567890abcdef1234',
+      '我的卡 6222 0202 0011 2233 456',
+      '6222 0212 3456 7890 123',
+      '6222-0212-3456-7890',
+      '3568123456789012',
+    ];
+    for (const sample of blockedSamples) {
+      expect(containsSensitiveCredential(sample).matched, `应拦截凭证: ${sample}`).toBe(true);
+    }
+
+    const benignSamples = [
+      '密码2026考研学习笔记',
+      '整理 password_reset 接口设计笔记',
+      'pin-2026 备忘标签',
+      '密码1234题',
+      '密码1234题高频考点总结',
+      '快递单号 4202612220001234 已签收',
+      '订单号 5123456789012345 已发货',
+      '本次对话消耗 token: 4096',
+    ];
+    for (const sample of benignSamples) {
+      expect(containsSensitiveCredential(sample).matched, `不应误杀正常学习/单号文本: ${sample}`).toBe(false);
+    }
+  });
+
+  it('反巴纳姆守卫收窄：放行真实作息波动与含字/篇/行/页/题/套的具体产出锚点', () => {
+    const concreteAndRealisticCases = [
+      '我最近有时候早睡有时候晚睡',
+      '有时候早睡有时候晚睡',
+      '外表看起来很轻松其实每天要写3000字',
+      '每周输出 2 篇技术总结',
+      '每天阅读 300 行源码',
+      '每周完成 3 套真题模拟',
+    ];
+    for (const statement of concreteAndRealisticCases) {
+      expect(isBarnumOrVagueStatement(statement), `不应误判为巴纳姆话术: ${statement}`).toBe(false);
+    }
+
+    expect(isBarnumOrVagueStatement('有时外向有时内向')).toBe(true);
+    expect(isBarnumOrVagueStatement('有时候开朗有时候沉默')).toBe(true);
+  });
 });

@@ -1155,4 +1155,93 @@ describe('provider runAgentStep', () => {
       },
     ]);
   });
+
+  it('filters streamed <think> blocks, forwards onOrphanThinkClose, and eliminates fenced DSML empty shells (RC-3)', async () => {
+    const thinkSse = [
+      'data: {"choices":[{"delta":{"content":"<thi"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"nk>先核对日期</th"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"ink>\\n今天有两门课。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const orphanSse = [
+      'data: {"choices":[{"delta":{"content":"先查记录再回答。"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"</thi"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"nk>  真正回答。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const fencedDsmlSse = [
+      'data: {"choices":[{"delta":{"content":"先查一下。\\n```xml\\n<｜DSML｜function_calls>\\n<｜DSML｜invoke name=\\"list_tasks\\">{\\"date\\":\\"2026-12-22\\"}</｜DSML｜invoke>\\n</｜DSML｜function_calls>\\n```\\n稍候。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let callIdx = 0;
+    const fetchMock = vi.fn(async () => {
+      callIdx += 1;
+      const body = callIdx === 1 ? thinkSse : callIdx === 2 ? orphanSse : fencedDsmlSse;
+      return new Response(body.join(''), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    // 1. 成对 <think> 流式静默过滤
+    const thinkDeltas: string[] = [];
+    const thinkStep = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '今天有课吗' }],
+      onDelta: { onTextDelta: (c) => thinkDeltas.push(c) },
+    });
+    expect(thinkDeltas.join('')).toBe('今天有两门课。');
+    expect(thinkStep.text).toBe('今天有两门课。');
+
+    // 2. 孤立 </think> 触发 onOrphanThinkClose 回调且不吐出 </think>
+    let orphanVisible = '';
+    const onOrphanThinkClose = vi.fn(() => {
+      orphanVisible = '';
+    });
+    const orphanStep = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '极简回答' }],
+      onDelta: {
+        onTextDelta: (c) => { orphanVisible += c; },
+        onOrphanThinkClose,
+      },
+    });
+    expect(onOrphanThinkClose).toHaveBeenCalledTimes(1);
+    expect(orphanVisible).toBe('真正回答。');
+    expect(orphanStep.text).toBe('真正回答。');
+
+    // 3. 围栏包裹 DSML 流式不留 ```xml 空壳并正常打捞工具调用
+    const fencedDeltas: string[] = [];
+    const fencedStep = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+      onDelta: { onTextDelta: (c) => fencedDeltas.push(c) },
+    });
+    expect(fencedDeltas.join('')).toBe('先查一下。\n\n稍候。');
+    expect(fencedDeltas.join('')).not.toContain('```');
+    expect(fencedStep.toolCalls[0]?.name).toBe('list_tasks');
+  });
 });

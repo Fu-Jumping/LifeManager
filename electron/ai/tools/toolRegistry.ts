@@ -1,5 +1,6 @@
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { formatToolDisplayName, toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
 import { classifyWriteRisk } from './hitlGate';
 import type {
   AgentRegisteredTool,
@@ -10,6 +11,65 @@ import type {
 } from './toolContract';
 
 const INTERNAL_ALLOWED_ARG_KEYS = new Set<string>(['expectedVersions']);
+
+const CREDENTIAL_GUARD_EXEMPT_ARG_KEYS = new Set<string>([
+  'expectedVersions',
+  'expectedContentHash',
+  'oldText',
+  'taskId',
+  'recordId',
+  'habitId',
+  'courseId',
+  'semesterId',
+  'countdownId',
+  'letterId',
+  'memoryId',
+  'trashId',
+  'intakeId',
+  'id',
+  'fieldKey',
+]);
+
+const SENSITIVE_CREDENTIAL_BLOCK_MESSAGE =
+  '出于隐私安全考虑，系统已拦截疑似密码、密钥或银行卡号等敏感凭证，不会保存到本地记录。';
+
+export const findSensitiveCredentialInArgs = (
+  value: unknown,
+  seen: Set<object> = new Set(),
+): { matched: boolean; reason?: string } => {
+  if (typeof value === 'string') {
+    return containsSensitiveCredential(value);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      return { matched: false };
+    }
+    seen.add(value);
+    for (const item of value) {
+      const hit = findSensitiveCredentialInArgs(item, seen);
+      if (hit.matched) {
+        return hit;
+      }
+    }
+    return { matched: false };
+  }
+  if (typeof value === 'object' && value !== null) {
+    if (seen.has(value)) {
+      return { matched: false };
+    }
+    seen.add(value);
+    for (const [key, entryValue] of Object.entries(value)) {
+      if (CREDENTIAL_GUARD_EXEMPT_ARG_KEYS.has(key)) {
+        continue;
+      }
+      const hit = findSensitiveCredentialInArgs(entryValue, seen);
+      if (hit.matched) {
+        return hit;
+      }
+    }
+  }
+  return { matched: false };
+};
 
 const findUnknownTopLevelArgKeys = (
   definition: AgentToolDefinition,
@@ -209,6 +269,18 @@ export const createAgentToolRegistry = (
         ...normalizedArgs,
         expectedVersions: rawArgs.expectedVersions,
       };
+    }
+
+    if (!tool.readOnly) {
+      const credentialCheck = findSensitiveCredentialInArgs(normalizedArgs);
+      if (credentialCheck.matched) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: SENSITIVE_CREDENTIAL_BLOCK_MESSAGE,
+          recoverable: false,
+        };
+      }
     }
 
     const toolCtx: AgentToolContext = {

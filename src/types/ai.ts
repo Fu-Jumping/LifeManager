@@ -1073,6 +1073,10 @@ export type AIReplyLength = 'concise' | 'balanced' | 'detailed';
 export interface AIModelRuntimeSettings {
   mode: AIModelRuntimeMode;
   model: string;
+  /** 模型来源：global 表示跟随全局设置，session-override 表示用户在会话内显式下拉切换。 */
+  modelSource?: 'global' | 'session-override';
+  /** 记录该会话模型所属服务商预设，用于跨服务商切换时自动解除旧模型粘滞。 */
+  providerPreset?: AIProviderPreset;
   temperature?: number;
   topP?: number;
   maxTokens?: number;

@@ -100,6 +100,7 @@ describe('AI stream bridge', () => {
       'reasoning-delta',
       'status',
       'reset',
+      'replace-final-reply',
       'done',
       'error',
       'tool-call-start',
@@ -127,5 +128,46 @@ describe('AI stream bridge', () => {
         },
       ]);
     });
+  });
+
+  it('passes optional stepIndex and blocks late replace-final-reply after done/error until reset (RC-3)', () => {
+    const windowMock = createWindowMock();
+    const bridge = createAIStreamBridge({
+      getWindow: () => windowMock,
+      now: () => '2026-12-22T00:00:00.000Z',
+    });
+
+    bridge.send('run-replace', {
+      kind: 'replace-final-reply',
+      payload: '纠偏后的最终正文',
+      stepIndex: 2,
+    });
+    expect(windowMock.send).toHaveBeenLastCalledWith(AI_STREAM_DELTA_CHANNEL, {
+      runId: 'run-replace',
+      kind: 'replace-final-reply',
+      payload: '纠偏后的最终正文',
+      at: '2026-12-22T00:00:00.000Z',
+      stepIndex: 2,
+    });
+
+    bridge.send('run-replace', { kind: 'done', payload: '' });
+    const countAfterDone = windowMock.send.mock.calls.length;
+    bridge.send('run-replace', { kind: 'replace-final-reply', payload: '迟到覆盖' });
+    expect(windowMock.send).toHaveBeenCalledTimes(countAfterDone);
+
+    bridge.send('run-replace', { kind: 'reset', payload: '' });
+    bridge.send('run-replace', { kind: 'replace-final-reply', payload: '重置后覆盖', stepIndex: 3 });
+    expect(windowMock.send).toHaveBeenLastCalledWith(AI_STREAM_DELTA_CHANNEL, {
+      runId: 'run-replace',
+      kind: 'replace-final-reply',
+      payload: '重置后覆盖',
+      at: '2026-12-22T00:00:00.000Z',
+      stepIndex: 3,
+    });
+
+    bridge.send('run-replace', { kind: 'error', payload: '失败' });
+    const countAfterError = windowMock.send.mock.calls.length;
+    bridge.send('run-replace', { kind: 'replace-final-reply', payload: '错误后迟到覆盖' });
+    expect(windowMock.send).toHaveBeenCalledTimes(countAfterError);
   });
 });

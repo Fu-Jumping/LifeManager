@@ -79,6 +79,7 @@ export interface LeaseManagerDeps {
   getFtsRepo?: () => FtsIndexRepository | null;
   ftsRepo?: FtsIndexRepository | null;
   getFocusSnapshot?: () => { status: string };
+  hasActiveInternalAgentRun?: () => boolean;
   focusDeferralPolicy?: FocusDeferralPolicy;
   getFocusDeferralPolicy?: () => FocusDeferralPolicy;
   cleanSlateSettleMs?: number;
@@ -581,6 +582,15 @@ export const createExternalAgentLeaseManager = (
   ): Promise<BridgeBatchOperationResult> => {
     await expireDeferredIfStale();
 
+    if (deps.hasActiveInternalAgentRun?.()) {
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+      };
+    }
+
     if (
       leaseState.mode === 'active_write_lease'
       || leaseState.mode === 'rolling_back'
@@ -773,6 +783,14 @@ export const createExternalAgentLeaseManager = (
   const undoBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
     serializeTransition(async () => {
       await expireDeferredIfStale();
+      if (deps.hasActiveInternalAgentRun?.()) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'LEASE_BUSY',
+          errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        };
+      }
       if (leaseState.mode === 'active_write_lease' && leaseState.batchId === batchId) {
         const abortRes = await rollbackActiveLeaseInternal('用户撤销当前未提交写批次');
         const record = (await deps.batchUndoManager.getBatch(batchId)) ?? undefined;

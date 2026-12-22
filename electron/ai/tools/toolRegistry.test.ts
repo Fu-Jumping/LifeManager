@@ -480,10 +480,155 @@ describe('toolRegistry', () => {
         makeContext({ bypassHitlWithSnapshot: true }),
       );
       expect(aliasRes.kind).toBe('ok');
+
+      // RC-4: 此前缺少单工具校验的写工具（如 diet.create / sleep.upsert / focusLog.create）同样由注册表统一拦截敏感凭证
+      const dietSecretRes = await bus.executeToolCall(
+        {
+          id: 'e2e-cred-diet',
+          name: 'diet.create',
+          args: { name: '午饭 sk-proj-TestLeak1234567890abcdef', date: '2026-12-22', time: '12:00', mealType: 'lunch' },
+        },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(dietSecretRes).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+        recoverable: false,
+      });
+
+      const sleepSecretRes = await bus.executeToolCall(
+        {
+          id: 'e2e-cred-sleep',
+          name: 'sleep.upsert',
+          args: { date: '2026-12-22', bedTime: '23:00', wakeTime: '07:00', memo: '银行卡密码是：123456' },
+        },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(sleepSecretRes).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+        recoverable: false,
+      });
+
+      const focusSecretRes = await bus.executeToolCall(
+        {
+          id: 'e2e-cred-focus',
+          name: 'focusLog.create',
+          args: { date: '2026-12-22', startTime: '09:00', endTime: '09:25', tag: 'tvly-dev-abcdef1234567890' },
+        },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(focusSecretRes).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+        recoverable: false,
+      });
     } finally {
       focusRuntime.dispose();
       sqlite.close();
       await fs.rm(notesRoot, { recursive: true, force: true });
     }
+  });
+
+  it('blocks sensitive credentials recursively across all non-readOnly tools while allowing readOnly tools and exempt keys like oldText', async () => {
+    const writeSpy = vi.fn(async (args: Record<string, unknown>) => ({
+      kind: 'ok' as const,
+      data: args,
+      summary: 'written',
+    }));
+    const readSpy = vi.fn(async (args: Record<string, unknown>) => ({
+      kind: 'ok' as const,
+      data: args,
+      summary: 'read',
+    }));
+
+    const registry = createAgentToolRegistry([
+      makeTool('custom.write', {
+        definition: {
+          name: 'custom.write',
+          description: 'Custom write tool',
+          parameters: {
+            type: 'object',
+            additionalProperties: true,
+          },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: writeSpy,
+      }),
+      makeTool('custom.read', {
+        definition: {
+          name: 'custom.read',
+          description: 'Custom read tool',
+          parameters: {
+            type: 'object',
+            additionalProperties: true,
+          },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        execute: readSpy,
+      }),
+    ]);
+
+    const blockedPayloads: Array<{ label: string; args: Record<string, unknown> }> = [
+      { label: 'sk key', args: { content: 'sk-1234567890abcdef123456' } },
+      { label: 'tvly key', args: { memo: '搜索密钥 tvly-dev-abcdef1234567890' } },
+      { label: 'double delimiter cn password', args: { title: '银行卡密码是：123456' } },
+      {
+        label: 'nested array item',
+        args: { items: [{ title: '普通项' }, { note: 'sk_live_1234567890abcdef1234' }] },
+      },
+      {
+        label: 'nested object field',
+        args: { payload: { meta: { remark: '微信密码大概是 88481234' } } },
+      },
+      {
+        label: 'newText with credential even when oldText is exempt',
+        args: { oldText: '银行卡密码是：123456', newText: '新密码为：654321' },
+      },
+    ];
+
+    for (const payload of blockedPayloads) {
+      const outcome = await registry.executeToolCall(
+        { id: `blk-${payload.label}`, name: 'custom.write', args: payload.args },
+        makeContext(),
+      );
+      expect(outcome, `应拦截非只读工具敏感参数: ${payload.label}`).toEqual({
+        kind: 'blocked',
+        code: 'permission_denied',
+        message: '出于隐私安全考虑，系统已拦截疑似密码、密钥或银行卡号等敏感凭证，不会保存到本地记录。',
+        recoverable: false,
+      });
+    }
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    // 只读工具不拦截敏感凭证查询（便于检索定位待清理内容）
+    const readOutcome = await registry.executeToolCall(
+      { id: 'read-secret', name: 'custom.read', args: { query: '银行卡密码是：123456 sk-1234567890abcdef' } },
+      makeContext(),
+    );
+    expect(readOutcome.kind).toBe('ok');
+    expect(readSpy).toHaveBeenCalledTimes(1);
+
+    // 豁免键（如 oldText 用于从笔记删除旧密码，以及内部 ID / expectedVersions / expectedContentHash）不被误拦
+    const cleanOldSecretOutcome = await registry.executeToolCall(
+      {
+        id: 'write-exempt',
+        name: 'custom.write',
+        args: {
+          oldText: '银行卡密码是：123456，API Key: sk-1234567890abcdef1234',
+          newText: '（已清理历史敏感记录）',
+          expectedContentHash: '6222021001123456789',
+          expectedVersions: [{ collection: 'notes', entityId: '6222021001123456789' }],
+          taskId: '6222021001123456789',
+          memoryId: 'sk-1234567890abcdef1234',
+          fieldKey: 'password_reset',
+        },
+      },
+      makeContext(),
+    );
+    expect(cleanOldSecretOutcome.kind).toBe('ok');
+    expect(writeSpy).toHaveBeenCalledTimes(1);
   });
 });

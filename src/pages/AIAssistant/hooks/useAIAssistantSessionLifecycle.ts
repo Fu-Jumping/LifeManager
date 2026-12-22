@@ -19,6 +19,7 @@ import {
   getQuickTaskModeByLabel,
   type AIQuickTaskModeDefinition,
 } from '../../../shared/ai/quickTaskModes';
+import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import type {
   AIAssistantDefaultToolState,
   AIAssistantParseResult,
@@ -36,6 +37,7 @@ import {
   EMPTY_CANDIDATE_UI_META,
   normalizeChatRuntimeSettings,
   normalizeChatToolState,
+  resolveSessionEffectiveModel,
   selectActiveChatSession,
   type CandidateUiMeta,
 } from '../utils/aiAssistantPageHelpers';
@@ -49,6 +51,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
   entryRequestId?: string | null;
   incognito?: boolean;
   hasExplicitEntryIntent?: boolean;
+  providerPreset?: AIProviderPreset;
   normalizedModel: string;
   defaultReplyLength?: AIReplyLength;
   effectiveActiveDate: string;
@@ -89,6 +92,7 @@ export function useAIAssistantSessionLifecycle({
   entryRequestId = null,
   incognito = false,
   hasExplicitEntryIntent = false,
+  providerPreset,
   normalizedModel,
   defaultReplyLength = 'detailed',
   effectiveActiveDate,
@@ -122,9 +126,16 @@ export function useAIAssistantSessionLifecycle({
   const userSelectedModelRef = useRef(false);
   const hasExplicitSessionReplyLengthRef = useRef(false);
   const userSelectedReplyLengthRef = useRef(false);
+  const prevGlobalModelRef = useRef(normalizedModel);
+  const prevProviderPresetRef = useRef(providerPreset);
+  const prevSettingsLoadedRef = useRef(settingsLoaded);
+  const settingsLoadedRef = useRef(settingsLoaded);
+  const normalizedModelRef = useRef(normalizedModel);
+  const providerPresetRef = useRef(providerPreset);
   const chatBusyRef = useRef(chatController.chatBusy);
   const incognitoRef = useRef(incognito);
   const activeSessionRef = useRef(chatController.activeSession);
+  const chatSessionRef = useRef(chatSession);
   const messagesRef = useRef(chatController.messages);
   const surfaceModeRef = useRef(surfaceMode);
   const isSurfaceActiveRef = useRef(isSurfaceActive);
@@ -142,9 +153,13 @@ export function useAIAssistantSessionLifecycle({
   const hydrateChatRef = useRef(chatController.hydrate);
 
   useEffect(() => {
+    settingsLoadedRef.current = settingsLoaded;
+    normalizedModelRef.current = normalizedModel;
+    providerPresetRef.current = providerPreset;
     chatBusyRef.current = chatController.chatBusy;
     incognitoRef.current = incognito;
     activeSessionRef.current = chatController.activeSession;
+    chatSessionRef.current = chatSession;
     messagesRef.current = chatController.messages;
     surfaceModeRef.current = surfaceMode;
     isSurfaceActiveRef.current = isSurfaceActive;
@@ -169,22 +184,76 @@ export function useAIAssistantSessionLifecycle({
   }, [defaultReplyLength, setChatReplyLength, settingsLoaded]);
 
   useEffect(() => {
-    if (!normalizedModel || hasExplicitSessionModelRef.current || userSelectedModelRef.current) {
+    const prevGlobalModel = prevGlobalModelRef.current;
+    const prevProviderPreset = prevProviderPresetRef.current;
+    const prevSettingsLoaded = prevSettingsLoadedRef.current;
+    prevGlobalModelRef.current = normalizedModel;
+    prevProviderPresetRef.current = providerPreset;
+    prevSettingsLoadedRef.current = settingsLoaded;
+
+    if (!normalizedModel) {
       return;
     }
+
+    const globalModelChanged = Boolean(prevGlobalModel && prevGlobalModel !== normalizedModel);
+    const globalProviderChanged = Boolean(
+      prevProviderPreset
+      && providerPreset
+      && prevProviderPreset !== providerPreset,
+    );
+    const settingsJustLoaded = settingsLoaded && !prevSettingsLoaded;
+
+    const currentSession = activeSessionRef.current ?? chatSessionRef.current;
+    const currentMessages = messagesRef.current;
+
+    let shouldSyncGlobalModel = !hasExplicitSessionModelRef.current && !userSelectedModelRef.current;
+    if (!shouldSyncGlobalModel && (globalModelChanged || globalProviderChanged || settingsJustLoaded)) {
+      const assistantMessages = currentMessages.filter((message) => message.role === 'assistant');
+      const lastAssistantMessage = assistantMessages[assistantMessages.length - 1];
+      const isFailedSession = lastAssistantMessage?.status === 'failed';
+      const isCrossProvider = Boolean(
+        globalProviderChanged
+        || (
+          settingsLoaded
+          && providerPreset
+          && currentSession?.runtimeSettings?.providerPreset
+          && currentSession.runtimeSettings.providerPreset !== providerPreset
+        ),
+      );
+      if (isCrossProvider || isFailedSession) {
+        shouldSyncGlobalModel = true;
+      } else if (!userSelectedModelRef.current) {
+        const resolved = resolveSessionEffectiveModel({
+          session: currentSession,
+          messages: currentMessages,
+          globalModel: normalizedModel,
+          globalProviderPreset: settingsLoaded ? providerPreset : undefined,
+        });
+        shouldSyncGlobalModel = !resolved.isExplicitOverride;
+      }
+    }
+
+    if (!shouldSyncGlobalModel) {
+      return;
+    }
+
+    hasExplicitSessionModelRef.current = false;
+    userSelectedModelRef.current = false;
     setChatModel(normalizedModel);
     setActiveChatSession((current) => (
       current
         ? {
             ...current,
             runtimeSettings: {
-              ...normalizeChatRuntimeSettings(current.runtimeSettings, chatRuntimeSettings),
+              ...normalizeChatRuntimeSettings(current.runtimeSettings, chatRuntimeSettingsRef.current),
               model: normalizedModel,
+              modelSource: 'global',
+              ...(providerPreset ? { providerPreset } : {}),
             },
           }
         : current
     ));
-  }, [chatRuntimeSettings, normalizedModel, setActiveChatSession, setChatModel]);
+  }, [normalizedModel, providerPreset, setActiveChatSession, setChatModel, settingsLoaded]);
 
   useEffect(() => {
     let cancelled = false;
@@ -236,22 +305,47 @@ export function useAIAssistantSessionLifecycle({
           return;
         }
 
-        setActiveChatSession(selectedSession);
-        applyChatClarifications(selectedSession.clarifications ?? []);
         const nextRuntimeSettings = normalizeChatRuntimeSettings(
           selectedSession.runtimeSettings,
-          chatRuntimeSettings,
+          chatRuntimeSettingsRef.current,
         );
         const nextToolState = normalizeChatToolState(selectedSession.toolState);
-        const persistedModel = persistedSession?.runtimeSettings?.model?.trim() ?? '';
-        if (persistedSession && persistedModel) {
+        const latestSettingsLoaded = settingsLoadedRef.current;
+        const latestGlobalModel = latestSettingsLoaded ? normalizedModelRef.current : '';
+        const latestProviderPreset = latestSettingsLoaded ? providerPresetRef.current : undefined;
+        const modelResolution = resolveSessionEffectiveModel({
+          session: persistedSession,
+          messages,
+          globalModel: latestGlobalModel,
+          globalProviderPreset: latestProviderPreset,
+        });
+        const resolvedSession: AIChatSession = (
+          !modelResolution.isExplicitOverride
+          && latestSettingsLoaded
+          && modelResolution.model
+          && modelResolution.model !== selectedSession.runtimeSettings?.model
+        )
+          ? {
+              ...selectedSession,
+              runtimeSettings: {
+                ...nextRuntimeSettings,
+                model: modelResolution.model,
+                modelSource: 'global',
+                ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
+              },
+            }
+          : selectedSession;
+
+        setActiveChatSession(resolvedSession);
+        applyChatClarifications(resolvedSession.clarifications ?? []);
+        if (persistedSession && modelResolution.isExplicitOverride && modelResolution.model) {
           hasExplicitSessionModelRef.current = true;
-          setChatModel(nextRuntimeSettings.model);
-        } else if (settingsLoaded && normalizedModel) {
+          setChatModel(modelResolution.model);
+        } else if (latestSettingsLoaded && (modelResolution.model || latestGlobalModel)) {
           hasExplicitSessionModelRef.current = false;
-          setChatModel(normalizedModel);
+          setChatModel(modelResolution.model || latestGlobalModel);
         } else {
-          // 设置尚未读完且无持久化会话：勿把回退默认值 gpt-4.1-mini 锁死到 chatModel。
+          // 设置尚未读完且未锁定会话模型：勿把回退默认值 gpt-4.1-mini 锁死到 chatModel。
           hasExplicitSessionModelRef.current = false;
           if (!userSelectedModelRef.current) {
             setChatModel('');
@@ -262,7 +356,7 @@ export function useAIAssistantSessionLifecycle({
         if (persistedSession && persistedReplyLength) {
           hasExplicitSessionReplyLengthRef.current = true;
           setChatReplyLength?.(persistedReplyLength);
-        } else if (settingsLoaded) {
+        } else if (latestSettingsLoaded) {
           hasExplicitSessionReplyLengthRef.current = false;
           setChatReplyLength?.(defaultReplyLength);
         } else {
@@ -274,7 +368,7 @@ export function useAIAssistantSessionLifecycle({
           writeLastWorkbenchAIChatSessionId(persistedSession.id);
         }
         chatController.hydrate({
-          session: selectedSession,
+          session: resolvedSession,
           messages,
           proposals,
           executions,
@@ -468,23 +562,49 @@ export function useAIAssistantSessionLifecycle({
         return;
       }
 
-      setActiveChatSession(session);
-      onResetSessionTransientStateRef.current?.();
-      applyChatClarifications(session.clarifications ?? []);
       const nextRuntimeSettings = normalizeChatRuntimeSettings(
         session.runtimeSettings,
-        chatRuntimeSettings,
+        chatRuntimeSettingsRef.current,
       );
-      hasExplicitSessionModelRef.current = Boolean(session.runtimeSettings?.model?.trim());
+      const latestSettingsLoaded = settingsLoadedRef.current;
+      const latestGlobalModel = latestSettingsLoaded ? normalizedModelRef.current : normalizedModel;
+      const latestProviderPreset = latestSettingsLoaded ? providerPresetRef.current : undefined;
+      const modelResolution = resolveSessionEffectiveModel({
+        session,
+        messages,
+        globalModel: latestGlobalModel,
+        globalProviderPreset: latestProviderPreset,
+      });
+      const effectiveModel = modelResolution.model || nextRuntimeSettings.model;
+      const resolvedSession: AIChatSession = (
+        !modelResolution.isExplicitOverride
+        && effectiveModel
+        && effectiveModel !== session.runtimeSettings?.model
+      )
+        ? {
+            ...session,
+            runtimeSettings: {
+              ...nextRuntimeSettings,
+              model: effectiveModel,
+              modelSource: 'global',
+              ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
+            },
+          }
+        : session;
+
+      setActiveChatSession(resolvedSession);
+      onResetSessionTransientStateRef.current?.();
+      applyChatClarifications(resolvedSession.clarifications ?? []);
+      hasExplicitSessionModelRef.current = modelResolution.isExplicitOverride;
       userSelectedModelRef.current = false;
-      setChatModel(nextRuntimeSettings.model);
+      setChatModel(effectiveModel);
       setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
       const persistedReplyLength = session.runtimeSettings?.replyLength;
       hasExplicitSessionReplyLengthRef.current = Boolean(persistedReplyLength);
       setChatReplyLength?.(persistedReplyLength ?? defaultReplyLength);
       setChatToolState(normalizeChatToolState(session.toolState));
       chatController.hydrate({
-        session,
+        session: resolvedSession,
         messages,
         proposals,
         executions,
@@ -514,7 +634,12 @@ export function useAIAssistantSessionLifecycle({
       id: createEphemeralAIChatSessionId(chatTopicKey),
       topicKey: chatTopicKey,
       activeDate: effectiveActiveDate,
-      runtimeSettings: chatRuntimeSettings,
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        ...(normalizedModel ? { model: normalizedModel } : {}),
+        modelSource: 'global',
+        ...(providerPreset ? { providerPreset } : {}),
+      },
       toolState: chatToolState,
     });
     hasExplicitSessionModelRef.current = false;
@@ -555,12 +680,37 @@ export function useAIAssistantSessionLifecycle({
     setInput(value);
   }, [chatController.setComposerText, setInput]);
 
-  const handleChatModelChange = useCallback((model: string) => {
-    userSelectedModelRef.current = true;
-    const nextRuntime: AIModelRuntimeSettings = {
+  const buildPersistedRuntimeSettings = useCallback((
+    patch?: Partial<AIModelRuntimeSettings>,
+  ): AIModelRuntimeSettings => {
+    const existingRuntime = activeSessionRef.current?.runtimeSettings;
+    const effectiveModelSource: AIModelRuntimeSettings['modelSource'] =
+      patch?.modelSource
+      ?? (
+        hasExplicitSessionModelRef.current || userSelectedModelRef.current
+          ? 'session-override'
+          : existingRuntime?.modelSource ?? 'global'
+      );
+    const effectiveProviderPreset =
+      patch?.providerPreset
+      ?? providerPresetRef.current
+      ?? existingRuntime?.providerPreset;
+    return {
       ...chatRuntimeSettingsRef.current,
-      model,
+      ...patch,
+      modelSource: effectiveModelSource,
+      ...(effectiveProviderPreset ? { providerPreset: effectiveProviderPreset } : {}),
     };
+  }, []);
+
+  const handleChatModelChange = useCallback((model: string) => {
+    hasExplicitSessionModelRef.current = true;
+    userSelectedModelRef.current = true;
+    const nextRuntime = buildPersistedRuntimeSettings({
+      model,
+      modelSource: 'session-override',
+      ...(providerPresetRef.current ? { providerPreset: providerPresetRef.current } : {}),
+    });
     chatRuntimeSettingsRef.current = nextRuntime;
     setChatModel(model);
     void persistChatSessionPatch({
@@ -569,13 +719,12 @@ export function useAIAssistantSessionLifecycle({
     }).catch((error) => {
       console.error('Failed to persist chat model patch:', error);
     });
-  }, [persistChatSessionPatch, setChatModel]);
+  }, [buildPersistedRuntimeSettings, persistChatSessionPatch, setChatModel]);
 
   const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
-    const nextRuntime: AIModelRuntimeSettings = {
-      ...chatRuntimeSettingsRef.current,
+    const nextRuntime = buildPersistedRuntimeSettings({
       reasoningEffort: effort,
-    };
+    });
     chatRuntimeSettingsRef.current = nextRuntime;
     setChatReasoningEffort(effort);
     void persistChatSessionPatch({
@@ -584,14 +733,13 @@ export function useAIAssistantSessionLifecycle({
     }).catch((error) => {
       console.error('Failed to persist chat reasoningEffort patch:', error);
     });
-  }, [persistChatSessionPatch, setChatReasoningEffort]);
+  }, [buildPersistedRuntimeSettings, persistChatSessionPatch, setChatReasoningEffort]);
 
   const handleChatReplyLengthChange = useCallback((replyLength: AIReplyLength) => {
     userSelectedReplyLengthRef.current = true;
-    const nextRuntime: AIModelRuntimeSettings = {
-      ...chatRuntimeSettingsRef.current,
+    const nextRuntime = buildPersistedRuntimeSettings({
       replyLength,
-    };
+    });
     chatRuntimeSettingsRef.current = nextRuntime;
     setChatReplyLength?.(replyLength);
     void persistChatSessionPatch({
@@ -600,18 +748,20 @@ export function useAIAssistantSessionLifecycle({
     }).catch((error) => {
       console.error('Failed to persist chat replyLength patch:', error);
     });
-  }, [persistChatSessionPatch, setChatReplyLength]);
+  }, [buildPersistedRuntimeSettings, persistChatSessionPatch, setChatReplyLength]);
 
   const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
     chatToolStateRef.current = toolState;
     setChatToolState(toolState);
+    const nextRuntime = buildPersistedRuntimeSettings();
+    chatRuntimeSettingsRef.current = nextRuntime;
     void persistChatSessionPatch({
-      runtimeSettings: chatRuntimeSettingsRef.current,
+      runtimeSettings: nextRuntime,
       toolState,
     }).catch((error) => {
       console.error('Failed to persist chat toolState patch:', error);
     });
-  }, [persistChatSessionPatch, setChatToolState]);
+  }, [buildPersistedRuntimeSettings, persistChatSessionPatch, setChatToolState]);
 
   const handleSelectQuickMode = useCallback((mode: AIQuickTaskModeDefinition) => {
     setActiveQuickMode?.(mode);

@@ -55,6 +55,12 @@ const GREETING_OR_CHITCHAT_REGEX =
 const HYPOTHETICAL_OR_QUERY_PREFIX_REGEX =
   /^(?:如果|假如|要是|假设|万一|你觉得|你认为|你说|猜猜|帮我查|帮我看看|查一下|查询|检索|列出|看看|请问|为什么|怎么|如何|是不是|能不能|可不可以|what\s+if|how\s+do|why\s+does|can\s+you)/iu;
 
+const FORGET_OR_DELETE_MEMORY_DIRECTIVE_REGEX =
+  /(?:忘掉|忘记|遗忘|删除|删掉|清除|抹掉|移除|别记|不要记|别再记|不要再记|不用记|取消[^，,。！？!?\n]{0,24}记忆|\bforget\b|\bdon'?t\s+remember\b)/iu;
+
+const QUOTED_REFERENCE_ONLY_REGEX =
+  /^[「『“"'‘（(][^」』”"'’）)]+[」』”"'’）)]$/u;
+
 const EXPLICIT_DIRECTIVE_REGEX = /(?:请?叫我|以后叫我|称呼我|请?记住|帮我记住|记一下)/u;
 const NON_NAME_CAPTURE_REGEX =
   /^(?:起床|起来|吃饭|睡觉|休息|工作|学习|打卡|喝水|出门|回来|一下|一声|提醒|帮|做|去|来|看|写|查|怎么|什么|谁|哪里|什么时候)/u;
@@ -847,17 +853,51 @@ export const extractAndPersistInlineMemories = async (
   }
 
   const sentences = splitSentencesWithPunctuation(sanitized);
+  if (
+    sentences.length === 1
+    && FORGET_OR_DELETE_MEMORY_DIRECTIVE_REGEX.test(sentences[0]!.text)
+  ) {
+    return {
+      extractedCount: 0,
+      invalidatedIds: [],
+      proposedFieldKeys: [],
+      skippedReason: 'forget_directive',
+    };
+  }
+
   const candidateBySlot = new Map<string, ExtractedMemoryCandidate>();
   let sawBarnumOnlySentence = false;
   let sawChitchatSentence = false;
   let sawOtherSentence = false;
+  let sawForgetDirectiveSentence = false;
+  let sawNonForgetContentSentence = false;
+  let prevSentenceWasForgetDirective = false;
+  let prevForgetEndedWithColon = false;
 
   for (const { text, endsWithQuestion } of sentences) {
     if (GREETING_OR_CHITCHAT_REGEX.test(text)) {
       sawChitchatSentence = true;
+      prevSentenceWasForgetDirective = false;
+      prevForgetEndedWithColon = false;
       continue;
     }
     sawOtherSentence = true;
+    if (FORGET_OR_DELETE_MEMORY_DIRECTIVE_REGEX.test(text)) {
+      sawForgetDirectiveSentence = true;
+      prevSentenceWasForgetDirective = true;
+      prevForgetEndedWithColon = /[:：]\s*$/u.test(text);
+      continue;
+    }
+    if (
+      prevSentenceWasForgetDirective
+      && (QUOTED_REFERENCE_ONLY_REGEX.test(text.trim()) || prevForgetEndedWithColon)
+    ) {
+      prevForgetEndedWithColon = false;
+      continue;
+    }
+    prevSentenceWasForgetDirective = false;
+    prevForgetEndedWithColon = false;
+    sawNonForgetContentSentence = true;
     if (endsWithQuestion && !EXPLICIT_DIRECTIVE_REGEX.test(text)) {
       continue;
     }
@@ -918,11 +958,13 @@ export const extractAndPersistInlineMemories = async (
 
   const candidates = [...candidateBySlot.values()];
   if (candidates.length === 0) {
-    const skippedReason = sawBarnumOnlySentence
-      ? 'barnum_or_vague'
-      : sawChitchatSentence && !sawOtherSentence
-        ? 'chitchat'
-        : 'no_extractable_facts';
+    const skippedReason = sawForgetDirectiveSentence && !sawNonForgetContentSentence
+      ? 'forget_directive'
+      : sawBarnumOnlySentence
+        ? 'barnum_or_vague'
+        : sawChitchatSentence && !sawOtherSentence
+          ? 'chitchat'
+          : 'no_extractable_facts';
     return {
       extractedCount: 0,
       invalidatedIds: [],

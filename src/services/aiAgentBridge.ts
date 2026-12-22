@@ -259,7 +259,9 @@ const mapToolTraceToChatTrace = (
       ...(finishedAt ? { finishedAt } : {}),
       ...(item.argumentSummary ? { argumentSummary: item.argumentSummary } : {}),
       ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
-      ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
+      ...(item.errorMessage
+        ? { errorMessage: toUserFriendlyErrorMessage(item.errorMessage, '操作未能完成') }
+        : {}),
       ...(item.toolName === 'web.search' ? { externalDataUsed: true } : {}),
     };
   });
@@ -464,6 +466,7 @@ export const runAgentTurnThroughBridge = async (
           || event.kind === 'reasoning-delta'
           || event.kind === 'status'
           || event.kind === 'reset'
+          || event.kind === 'replace-final-reply'
         ) {
           params.streamHandle?.onDelta?.(event);
           return;

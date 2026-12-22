@@ -463,8 +463,17 @@ export const useAIChatController = (
         pendingStreamRef.statusText = event.payload;
       } else if (event.kind === 'reset') {
         // 主进程重试前清空渲染端累积（保留 statusText），立即 flush 让气泡回到空态。
+        clearFlushTimer();
         pendingStreamRef.text = '';
         pendingStreamRef.thinking = '';
+        pendingStreamRef.dirty = true;
+        flushStreamingMessage();
+        return;
+      } else if (event.kind === 'replace-final-reply') {
+        // 主进程终态对账/纠偏覆盖：清理未决节流，仅覆盖正文（保留思考块与 statusText）并立即上屏。
+        clearFlushTimer();
+        pendingStreamRef.text = event.payload;
+        leadingFlushDone = event.payload.length > 0;
         pendingStreamRef.dirty = true;
         flushStreamingMessage();
         return;

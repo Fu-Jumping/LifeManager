@@ -422,6 +422,8 @@ interface SseAccumulateOptions {
 export interface ProviderStreamDeltaCallbacks {
   onTextDelta?: (text: string) => void;
   onReasoningDelta?: (text: string) => void;
+  /** 流式正文过滤到代码块外的孤立 `</think>` 时回调，便于上层回溯清理前置独白。 */
+  onOrphanThinkClose?: () => void;
 }
 
 /**

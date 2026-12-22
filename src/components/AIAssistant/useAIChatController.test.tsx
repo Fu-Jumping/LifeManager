@@ -1648,5 +1648,116 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       expect(result.current.executions.find((item) => item.id === 'exec-1')?.undoneAt).toBe(NOW);
       expect(result.current.executions.find((item) => item.id === 'exec-2')?.resultSummary).toBe('已创建 2');
     });
+
+    it('replace-final-reply immediately replaces streamed text, cancels pending throttle timer, and preserves thinking + statusText (RC-3)', async () => {
+      let capturedStream: {
+        runId: string;
+        assistantMessageId: string;
+        onDelta?: (event: { runId: string; kind: string; payload: string; at: string; stepIndex?: number }) => void;
+      } | undefined;
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream) => {
+          capturedStream = stream as typeof capturedStream;
+          await gate;
+          return {
+            userMessage: {
+              id: 'u-replace',
+              sessionId: session.id,
+              role: 'user' as const,
+              createdAt: NOW,
+              status: 'complete' as const,
+              text: '查一下今日安排',
+              blocks: [{ kind: 'text' as const, text: '查一下今日安排' }],
+            },
+            assistantMessage: {
+              id: stream!.assistantMessageId,
+              sessionId: session.id,
+              role: 'assistant' as const,
+              createdAt: NOW,
+              status: 'complete' as const,
+              text: '纠偏后的最终回复。',
+              blocks: [
+                { kind: 'thinking' as const, text: '先检查日程再总结' },
+                { kind: 'text' as const, text: '纠偏后的最终回复。' },
+              ],
+            },
+          };
+        }),
+      }));
+
+      let sendPromise!: Promise<void>;
+      act(() => {
+        sendPromise = result.current.sendMessage('查一下今日安排');
+      });
+
+      await waitFor(() => {
+        expect(capturedStream?.onDelta).toBeDefined();
+      });
+
+      const runId = capturedStream!.runId;
+      // 1) 首帧上屏思考与状态，随后追加两段文本（第二段挂起在 100ms flushTimer 中）
+      act(() => {
+        capturedStream?.onDelta?.({ runId, kind: 'status', payload: '正在整理最终回复…', at: NOW });
+        capturedStream?.onDelta?.({ runId, kind: 'reasoning-delta', payload: '先检查日程再总结', at: NOW });
+        capturedStream?.onDelta?.({ runId, kind: 'text-delta', payload: '过渡文案：我先查一下', at: NOW });
+        capturedStream?.onDelta?.({ runId, kind: 'text-delta', payload: '（未刷新尾巴）', at: NOW });
+      });
+
+      // 2) 立即发出 replace-final-reply：无需等待 100ms，马上替换正文并保留 thinking 与 streamStatus
+      act(() => {
+        capturedStream?.onDelta?.({
+          runId,
+          kind: 'replace-final-reply',
+          payload: '纠偏后的最终回复。',
+          at: NOW,
+          stepIndex: 2,
+        });
+      });
+
+      const streamingMsg = result.current.messages.find((item) => item.status === 'streaming');
+      expect(streamingMsg?.text).toBe('纠偏后的最终回复。');
+      expect(streamingMsg?.streamStatus).toBe('正在整理最终回复…');
+      expect(streamingMsg?.blocks).toEqual([
+        { kind: 'thinking', text: '先检查日程再总结' },
+        { kind: 'text', text: '纠偏后的最终回复。' },
+      ]);
+
+      // 3) 等待超过 100ms 节流期，确认被清理的旧定时器不会回写旧文本
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 140));
+      });
+      const afterWaitMsg = result.current.messages.find((item) => item.status === 'streaming');
+      expect(afterWaitMsg?.text).toBe('纠偏后的最终回复。');
+      expect(afterWaitMsg?.blocks).toEqual([
+        { kind: 'thinking', text: '先检查日程再总结' },
+        { kind: 'text', text: '纠偏后的最终回复。' },
+      ]);
+
+      // 4) 空串 replace-final-reply（如孤立 </think> 清空前置独白）后再推新 text-delta 应立即首帧上屏
+      act(() => {
+        capturedStream?.onDelta?.({ runId, kind: 'replace-final-reply', payload: '', at: NOW });
+        capturedStream?.onDelta?.({ runId, kind: 'text-delta', payload: '清理后的新正文', at: NOW });
+      });
+      const afterClearMsg = result.current.messages.find((item) => item.status === 'streaming');
+      expect(afterClearMsg?.text).toBe('清理后的新正文');
+      expect(afterClearMsg?.blocks).toEqual([
+        { kind: 'thinking', text: '先检查日程再总结' },
+        { kind: 'text', text: '清理后的新正文' },
+      ]);
+
+      releaseTurn?.();
+      await act(async () => {
+        await sendPromise;
+      });
+    });
   });
 });

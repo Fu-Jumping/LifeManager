@@ -423,6 +423,13 @@ describe('aiAgentBridge', () => {
         });
         listener?.({
           runId: 'run-stream-1',
+          kind: 'replace-final-reply',
+          payload: '终态对账后的正文',
+          at: NOW,
+          stepIndex: 2,
+        });
+        listener?.({
+          runId: 'run-stream-1',
           kind: 'ui-state-snapshot',
           payload: JSON.stringify({
             artifact: {
@@ -535,7 +542,15 @@ describe('aiAgentBridge', () => {
         'text-delta',
         'status',
         'reset',
+        'replace-final-reply',
       ]);
+      expect(onDelta.mock.calls[6]?.[0]).toEqual({
+        runId: 'run-stream-1',
+        kind: 'replace-final-reply',
+        payload: '终态对账后的正文',
+        at: NOW,
+        stepIndex: 2,
+      });
       expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「日程与精力规划」…');
       expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('task-and-energy-planning');
       expect(onDelta.mock.calls[1]?.[0]?.payload).toBe('正在查看你的待办任务…');

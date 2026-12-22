@@ -3,16 +3,25 @@ import type { AgentToolCall, AgentToolDefinition } from './agentToolTypes';
 const TOOL_CALL_OPEN_TAG = '<tool_call';
 const TOOL_CALL_OPEN_REGEX = /<tool_call(?:\s[^>]*)?>/i;
 const TOOL_CALL_CLOSE_TAG = '</tool_call>';
-const TOOL_CALL_BLOCK_REGEX = /```(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*```|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
-const DSML_CALLS_BLOCK_REGEX = /```(?:xml|dsml)?\s*<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>\s*```|<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
-const DSML_INVOKE_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b([^>]*)>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/gi;
+const THINK_OPEN_TAG = '<think';
+const THINK_OPEN_TAG_REGEX = /<think(?:\s[^>]*)?>/i;
+const THINK_CLOSE_TAG = '</think>';
+const THINK_CLOSE_TAG_REGEX = /<\/think\s*>/i;
+const TOOL_CALL_BLOCK_REGEX = /(?:```|~~~)(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*(?:```|~~~)|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
+const DSML_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|dsml)?\s*<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>\s*(?:```|~~~)|<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
+const DSML_INVOKE_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b([^>]*)>/gi;
+const DSML_INVOKE_CLOSE_GLOBAL_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/gi;
+const DSML_PARAMETER_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b[^>]*>/gi;
+const DSML_PARAMETER_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/gi;
+const DSML_PARAMETER_OPEN_SINGLE_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b[^>]*>/i;
+const DSML_PARAMETER_CLOSE_SINGLE_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/i;
 const DSML_PARAMETER_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b([^>]*)>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/gi;
 const DSML_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:(?:function|tool)_)?calls?|invoke)\b/i;
 const DSML_CALLS_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/i;
 const DSML_INVOKE_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/i;
 const DSML_STRAY_TAG_REGEX = /<\/?[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/gi;
 const DSML_STRAY_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/i;
-const KIMI_CALLS_BLOCK_REGEX = /```(?:xml|json|kimi)?\s*<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>\s*```|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/gi;
+const KIMI_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|json|kimi)?\s*<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>\s*(?:```|~~~)|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/gi;
 const KIMI_SINGLE_CALL_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>([^<\n]+?)<[｜|]{1,4}tool_call_argument_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_call_end[｜|]{1,4}>/gi;
 const KIMI_SECTION_OPEN_REGEX = /<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>/i;
 const KIMI_SECTION_CLOSE_REGEX = /<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/i;
@@ -246,18 +255,146 @@ const DSML_PLACEHOLDER_INVOKE_NAMES = new Set([
   'call',
 ]);
 
+interface DsmlInvokeBlockMatch {
+  start: number;
+  end: number;
+  attrs: string;
+  body: string;
+}
+
+const findNextRegexMatch = (
+  regex: RegExp,
+  text: string,
+  fromIndex: number,
+): RegExpExecArray | null => {
+  regex.lastIndex = fromIndex;
+  return regex.exec(text);
+};
+
+/**
+ * 结构化提取 DSML `<invoke ...>...</invoke>` 块：
+ * 跳过 `<parameter ...>...</parameter>` 内部及原始 JSON 字符串字面量中的 `</DSML invoke>`，
+ * 避免非贪婪正则因参数值包含闭合标签文本而提前截断。
+ */
+const extractDsmlInvokeBlocks = (text: string): DsmlInvokeBlockMatch[] => {
+  const blocks: DsmlInvokeBlockMatch[] = [];
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const openMatch = findNextRegexMatch(DSML_INVOKE_OPEN_TAG_REGEX, text, cursor);
+    if (!openMatch) {
+      break;
+    }
+
+    const attrs = openMatch[1] ?? '';
+    const bodyStart = openMatch.index + openMatch[0].length;
+    let scanPos = bodyStart;
+    let closeMatch: RegExpExecArray | null = null;
+
+    const leadingBody = text.slice(bodyStart).trimStart();
+    if (leadingBody.startsWith('{')) {
+      const firstBrace = text.indexOf('{', bodyStart);
+      if (firstBrace >= bodyStart) {
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let jsonEnd = -1;
+        for (let idx = firstBrace; idx < text.length; idx += 1) {
+          const ch = text[idx];
+          if (inString) {
+            if (escaped) {
+              escaped = false;
+            } else if (ch === '\\') {
+              escaped = true;
+            } else if (ch === '"') {
+              inString = false;
+            }
+            continue;
+          }
+          if (ch === '"') {
+            inString = true;
+          } else if (ch === '{') {
+            depth += 1;
+          } else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) {
+              jsonEnd = idx + 1;
+              break;
+            }
+          }
+        }
+        if (jsonEnd > firstBrace) {
+          scanPos = jsonEnd;
+        }
+      }
+      closeMatch = findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos)
+        ?? findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, bodyStart);
+    } else {
+      while (scanPos < text.length) {
+        const nextParamOpen = findNextRegexMatch(DSML_PARAMETER_OPEN_TAG_REGEX, text, scanPos);
+        const nextInvokeClose = findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos);
+        if (!nextInvokeClose) {
+          break;
+        }
+        if (nextParamOpen && nextParamOpen.index < nextInvokeClose.index) {
+          const paramBodyStart = nextParamOpen.index + nextParamOpen[0].length;
+          const nextParamClose = findNextRegexMatch(DSML_PARAMETER_CLOSE_TAG_REGEX, text, paramBodyStart);
+          if (nextParamClose) {
+            scanPos = nextParamClose.index + nextParamClose[0].length;
+            continue;
+          }
+          closeMatch = nextInvokeClose;
+          break;
+        }
+        closeMatch = nextInvokeClose;
+        break;
+      }
+    }
+
+    if (!closeMatch) {
+      break;
+    }
+
+    blocks.push({
+      start: openMatch.index,
+      end: closeMatch.index + closeMatch[0].length,
+      attrs,
+      body: text.slice(bodyStart, closeMatch.index),
+    });
+    cursor = closeMatch.index + closeMatch[0].length;
+  }
+
+  return blocks;
+};
+
+const stripDsmlInvokeBlocks = (text: string): string => {
+  const blocks = extractDsmlInvokeBlocks(text);
+  if (blocks.length === 0) {
+    return text;
+  }
+  let out = '';
+  let lastEnd = 0;
+  for (const block of blocks) {
+    out += text.slice(lastEnd, block.start);
+    lastEnd = block.end;
+  }
+  out += text.slice(lastEnd);
+  return out;
+};
+
 const parseDsmlInvokesFromContent = (
   innerContent: string,
   toolCalls: AgentToolCall[],
 ): boolean => {
-  let matchedAny = false;
-  DSML_INVOKE_REGEX.lastIndex = 0;
-  let invokeMatch: RegExpExecArray | null = DSML_INVOKE_REGEX.exec(innerContent);
-  while (invokeMatch !== null) {
-    matchedAny = true;
-    const invokeAttrs = invokeMatch[1] ?? '';
+  const blocks = extractDsmlInvokeBlocks(innerContent);
+  if (blocks.length === 0) {
+    return false;
+  }
+
+  for (const block of blocks) {
+    const invokeAttrs = block.attrs;
     let resolvedName = readTagAttribute(invokeAttrs, 'name');
-    const body = invokeMatch[2] ?? '';
+    const body = block.body;
     const args: Record<string, unknown> = {};
     let hasParamTag = false;
 
@@ -288,7 +425,6 @@ const parseDsmlInvokesFromContent = (
       const trimmedBody = body.trim();
       const isPlaceholderName = DSML_PLACEHOLDER_INVOKE_NAMES.has(resolvedName.toLowerCase());
       if (!trimmedBody && isPlaceholderName) {
-        invokeMatch = DSML_INVOKE_REGEX.exec(innerContent);
         continue;
       }
       if (trimmedBody) {
@@ -357,9 +493,8 @@ const parseDsmlInvokesFromContent = (
         argumentsParsed: normalizedArgs,
       });
     }
-    invokeMatch = DSML_INVOKE_REGEX.exec(innerContent);
   }
-  return matchedAny;
+  return true;
 };
 
 const parseKimiInvokesFromContent = (
@@ -415,25 +550,133 @@ const parseKimiInvokesFromContent = (
   return matchedAny;
 };
 
-const countCodeFencesBefore = (text: string, index: number): number =>
-  (text.slice(0, Math.max(0, index)).match(/```/g) ?? []).length;
+interface CodeFenceRange {
+  start: number;
+  end: number;
+}
+
+const OPENING_FENCE_LINE_REGEX = /^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)$/;
+
+const isClosingFenceLine = (
+  lineWithoutNewline: string,
+  fenceChar: '`' | '~',
+  minLen: number,
+): boolean => {
+  let idx = 0;
+  while (idx < lineWithoutNewline.length && idx < 3 && lineWithoutNewline[idx] === ' ') {
+    idx += 1;
+  }
+  let count = 0;
+  while (idx < lineWithoutNewline.length && lineWithoutNewline[idx] === fenceChar) {
+    count += 1;
+    idx += 1;
+  }
+  if (count < minLen) {
+    return false;
+  }
+  while (idx < lineWithoutNewline.length) {
+    const ch = lineWithoutNewline[idx];
+    if (ch !== ' ' && ch !== '\t') {
+      return false;
+    }
+    idx += 1;
+  }
+  return true;
+};
+
+const couldBeClosingFencePrefix = (
+  prefix: string,
+  fenceChar: '`' | '~',
+  minLen: number,
+): boolean => {
+  let idx = 0;
+  while (idx < prefix.length && idx < 3 && prefix[idx] === ' ') {
+    idx += 1;
+  }
+  if (idx === prefix.length) {
+    return true;
+  }
+  let count = 0;
+  while (idx < prefix.length && prefix[idx] === fenceChar) {
+    count += 1;
+    idx += 1;
+  }
+  if (count === 0) {
+    return false;
+  }
+  if (idx === prefix.length) {
+    return true;
+  }
+  if (count < minLen) {
+    return false;
+  }
+  return /^[ \t]*\r?$/.test(prefix.slice(idx));
+};
+
+const computeFencedCodeRanges = (text: string): CodeFenceRange[] => {
+  const ranges: CodeFenceRange[] = [];
+  let openFence: { char: '`' | '~'; len: number; start: number } | null = null;
+  let lineStart = 0;
+
+  while (lineStart <= text.length) {
+    const nlIdx = text.indexOf('\n', lineStart);
+    const lineEnd = nlIdx >= 0 ? nlIdx : text.length;
+    const lineText = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+
+    if (!openFence) {
+      const match = OPENING_FENCE_LINE_REGEX.exec(lineText);
+      if (match) {
+        const marker = match[1] ?? '';
+        const info = match[2] ?? '';
+        const fenceChar = marker[0] as '`' | '~';
+        if (fenceChar === '~' || !info.includes('`')) {
+          openFence = { char: fenceChar, len: marker.length, start: lineStart };
+        }
+      }
+    } else if (isClosingFenceLine(lineText, openFence.char, openFence.len)) {
+      ranges.push({
+        start: openFence.start,
+        end: nlIdx >= 0 ? nlIdx + 1 : text.length,
+      });
+      openFence = null;
+    }
+
+    if (nlIdx < 0) {
+      break;
+    }
+    lineStart = nlIdx + 1;
+  }
+
+  if (openFence) {
+    ranges.push({ start: openFence.start, end: text.length });
+  }
+
+  return ranges;
+};
+
+const isIndexInsideCodeFence = (
+  ranges: readonly CodeFenceRange[],
+  index: number,
+): boolean => ranges.some((range) => index >= range.start && index < range.end);
 
 /**
  * 剥离模型正文中意外泄漏的思考过程标记（成对 `<think>...</think>` 及无开标签的孤立 `</think>`）。
- * 仅在围栏代码块（```）外生效，避免误删代码示例中的标签。
+ * 仅在围栏代码块（``` 与 ~~~）外生效，避免误删代码示例中的标签。
  */
 const stripLeakedThinkingMarkup = (text: string): string => {
   if (!text) {
     return '';
   }
 
+  const initialRanges = computeFencedCodeRanges(text);
+
   // 1) 剥离代码块外成对出现的 `<think>...</think>`
-  const pairedThinkRegex = /<think\b[^>]*>[\s\S]*?<\/think>[ \t]*/gi;
+  const pairedThinkRegex = /<think(?:\s[^>]*)?>[\s\S]*?<\/think\s*>[ \t]*/gi;
   let cleaned = '';
   let lastIndex = 0;
   let pairedMatch: RegExpExecArray | null = pairedThinkRegex.exec(text);
   while (pairedMatch !== null) {
-    if (countCodeFencesBefore(text, pairedMatch.index) % 2 === 0) {
+    if (!isIndexInsideCodeFence(initialRanges, pairedMatch.index)) {
       cleaned += text.slice(lastIndex, pairedMatch.index);
       lastIndex = pairedMatch.index + pairedMatch[0].length;
     }
@@ -443,11 +686,12 @@ const stripLeakedThinkingMarkup = (text: string): string => {
 
   // 2) 若仍残留代码块外无开标签的孤立 `</think>`（模型跳过开标签直接在正文里思考并输出闭合标签），
   //    裁掉最后一个代码块外 `</think>` 及之前全部思考独白与同行前缀空格，保留后面的 Markdown 表格/正文。
-  const orphanCloseRegex = /<\/think>/gi;
+  const cleanedRanges = computeFencedCodeRanges(cleaned);
+  const orphanCloseRegex = /<\/think\s*>/gi;
   let lastOutsideCloseEnd = -1;
   let closeMatch: RegExpExecArray | null = orphanCloseRegex.exec(cleaned);
   while (closeMatch !== null) {
-    if (countCodeFencesBefore(cleaned, closeMatch.index) % 2 === 0) {
+    if (!isIndexInsideCodeFence(cleanedRanges, closeMatch.index)) {
       lastOutsideCloseEnd = closeMatch.index + closeMatch[0].length;
     }
     closeMatch = orphanCloseRegex.exec(cleaned);
@@ -482,7 +726,7 @@ export const stripInternalToolMarkup = (text: string): string => {
   let cleaned = stripLeakedThinkingMarkup(text);
   cleaned = cleaned.replace(TOOL_CALL_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_CALLS_BLOCK_REGEX, '');
-  cleaned = cleaned.replace(DSML_INVOKE_REGEX, '');
+  cleaned = stripDsmlInvokeBlocks(cleaned);
   cleaned = cleaned.replace(KIMI_CALLS_BLOCK_REGEX, '');
   cleaned = cleaned.replace(KIMI_SINGLE_CALL_REGEX, '');
   cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');
@@ -561,15 +805,57 @@ export interface XmlToolTagStreamFilter {
   flush: () => void;
 }
 
+export interface XmlToolTagStreamFilterOptions {
+  /** 在代码块外遇到无开标签的孤立 `</think>` 时回调，便于上层同步清理已上屏的前置独白。 */
+  onOrphanThinkClose?: () => void;
+}
+
+const TOOL_FENCE_WRAPPER_LANGS = new Set(['', 'xml', 'json', 'dsml', 'kimi']);
+const MAX_PENDING_FENCE_LOOKAHEAD = 128;
+
 /**
- * 创建流式内部工具标签过滤器：即使 <tool_call> 或 <｜DSML｜...> 被从任意位置切断跨 chunk 到达，
- * 也不会把标签及其内部指令提前透传给 onVisibleDelta。
+ * 创建流式内部工具与思考标签过滤器：
+ * - 维护 Markdown 围栏代码块态（``` 与 ~~~），代码块内原样透传（不误伤 `<think>` 示例）；
+ * - 代码块外跨任意 chunk 切分过滤 `<tool_call>`、DSML、Kimi 及成对 `<think>...</think>`；
+ * - 代码块外遇到孤立 `</think>` 时立即丢弃该标签及紧随前导空白，并回调 `onOrphanThinkClose`；
+ * - 短缓冲包裹内部工具调用的外层代码围栏，命中工具标签时连同闭合围栏一并吞并，彻底消除空壳围栏。
  */
 export const createXmlToolTagStreamFilter = (
   onVisibleDelta: (chunk: string) => void,
+  options?: XmlToolTagStreamFilterOptions,
 ): XmlToolTagStreamFilter => {
+  type ActiveMarkupKind =
+    | 'xml'
+    | 'dsml-calls'
+    | 'dsml-invoke'
+    | 'kimi-section'
+    | 'kimi-single'
+    | 'think';
+  type ToolMarkupKind = Exclude<ActiveMarkupKind, 'think'>;
+
   let buffer = '';
-  let activeMarkupKind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single' | null = null;
+  let atLineStart = true;
+  let hasEmittedVisibleText = false;
+  let trimLeadingWhitespaceMode: 'none' | 'horizontal' | 'all' = 'none';
+  let activeMarkupKind: ActiveMarkupKind | null = null;
+  let insideDsmlParameter = false;
+  let inCodeFence: {
+    char: '`' | '~';
+    len: number;
+    lineBuf: string;
+    lineState: 'start' | 'body';
+  } | null = null;
+  let pendingFence: {
+    headerRaw: string;
+    char: '`' | '~';
+    len: number;
+    bodyBuffer: string;
+  } | null = null;
+  let pendingClosingFenceForTool: {
+    char: '`' | '~';
+    len: number;
+    swallowBuffer: string;
+  } | null = null;
 
   const KIMI_OPEN_NAMES = [
     'tool_calls_section_begin',
@@ -585,6 +871,15 @@ export const createXmlToolTagStreamFilter = (
   const KIMI_CALL_CLOSE_NAMES = [
     'tool_call_end',
   ];
+
+  const emitVisible = (chunk: string): void => {
+    if (!chunk) {
+      return;
+    }
+    hasEmittedVisibleText = true;
+    atLineStart = chunk.endsWith('\n');
+    onVisibleDelta(chunk);
+  };
 
   const matchesPartialPipedToken = (
     tailLower: string,
@@ -604,6 +899,49 @@ export const createXmlToolTagStreamFilter = (
     ));
   };
 
+  const isPartialToolOpenPrefix = (text: string): boolean => {
+    if (!text.startsWith('<')) {
+      return false;
+    }
+    const lower = text.toLowerCase();
+    if (lower.length <= TOOL_CALL_OPEN_TAG.length && TOOL_CALL_OPEN_TAG.startsWith(lower)) {
+      return true;
+    }
+    if (/^<tool_call(?:\s[^>]*)?$/i.test(lower)) {
+      return true;
+    }
+    if (/^<[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{1,4}(?:\s*[a-z_]*)?)?)?)?)?)?$/i.test(lower)) {
+      return true;
+    }
+    return matchesPartialPipedToken(lower, KIMI_OPEN_NAMES);
+  };
+
+  const matchToolOpenAtStart = (
+    text: string,
+  ): { kind: ToolMarkupKind; length: number } | null => {
+    const xmlMatch = /^<tool_call(?:\s[^>]*)?>/i.exec(text);
+    if (xmlMatch) {
+      return { kind: 'xml', length: xmlMatch[0].length };
+    }
+    const dsmlMatch = /^<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:(?:function|tool)_)?calls?|invoke)\b/i.exec(text);
+    if (dsmlMatch) {
+      const isInvokeOnly = /invoke$/i.test(dsmlMatch[0]);
+      return {
+        kind: isInvokeOnly ? 'dsml-invoke' : 'dsml-calls',
+        length: dsmlMatch[0].length,
+      };
+    }
+    const kimiSectionMatch = /^<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>/i.exec(text);
+    if (kimiSectionMatch) {
+      return { kind: 'kimi-section', length: kimiSectionMatch[0].length };
+    }
+    const kimiCallMatch = /^<[｜|]{1,4}tool_call_begin[｜|]{1,4}>/i.exec(text);
+    if (kimiCallMatch) {
+      return { kind: 'kimi-single', length: kimiCallMatch[0].length };
+    }
+    return null;
+  };
+
   const findPartialOpenTailStart = (candidateBuffer: string): number => {
     const lastLtIndex = candidateBuffer.lastIndexOf('<');
     if (lastLtIndex < 0) {
@@ -615,6 +953,18 @@ export const createXmlToolTagStreamFilter = (
       return lastLtIndex;
     }
     if (/^<tool_call(?:\s[^>]*)?$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
+    if (tailLower.length <= THINK_OPEN_TAG.length && THINK_OPEN_TAG.startsWith(tailLower)) {
+      return lastLtIndex;
+    }
+    if (/^<think\s[^>]*$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
+    if (
+      (tailLower.length < THINK_CLOSE_TAG.length && THINK_CLOSE_TAG.startsWith(tailLower))
+      || /^<\/think\s*$/i.test(tailLower)
+    ) {
       return lastLtIndex;
     }
     // 兼容单/多全角或半角竖线的 DSML 开标签与孤立闭合标签跨 chunk 切分
@@ -631,9 +981,78 @@ export const createXmlToolTagStreamFilter = (
     return -1;
   };
 
+  const findEarliestCompleteFenceLine = (
+    candidateBuffer: string,
+    startsAtLineStart: boolean,
+  ): {
+    index: number;
+    length: number;
+    fenceChar: '`' | '~';
+    fenceLen: number;
+    info: string;
+  } | null => {
+    let lineStart = startsAtLineStart ? 0 : candidateBuffer.indexOf('\n') + 1;
+    if (!startsAtLineStart && lineStart === 0) {
+      return null;
+    }
+
+    while (lineStart < candidateBuffer.length) {
+      const nlIdx = candidateBuffer.indexOf('\n', lineStart);
+      if (nlIdx < 0) {
+        break;
+      }
+      const lineText = candidateBuffer.slice(lineStart, nlIdx).replace(/\r$/, '');
+      const match = OPENING_FENCE_LINE_REGEX.exec(lineText);
+      if (match) {
+        const marker = match[1] ?? '';
+        const info = match[2] ?? '';
+        const fenceChar = marker[0] as '`' | '~';
+        if (fenceChar === '~' || !info.includes('`')) {
+          return {
+            index: lineStart,
+            length: nlIdx + 1 - lineStart,
+            fenceChar,
+            fenceLen: marker.length,
+            info,
+          };
+        }
+      }
+      lineStart = nlIdx + 1;
+    }
+    return null;
+  };
+
+  const findPartialFenceLineTailStart = (
+    candidateBuffer: string,
+    startsAtLineStart: boolean,
+  ): number => {
+    const lastNl = candidateBuffer.lastIndexOf('\n');
+    let lineStart: number;
+    if (lastNl >= 0) {
+      lineStart = lastNl + 1;
+    } else if (startsAtLineStart) {
+      lineStart = 0;
+    } else {
+      return -1;
+    }
+    const tailLine = candidateBuffer.slice(lineStart);
+    if (!tailLine) {
+      return -1;
+    }
+    if (
+      /^[ ]{1,3}$/.test(tailLine)
+      || /^[ ]{0,3}(?:`{1,2}|~{1,2})$/.test(tailLine)
+      || /^[ ]{0,3}`{3,}[^`\r\n]*\r?$/.test(tailLine)
+      || /^[ ]{0,3}~{3,}[^\r\n]*\r?$/.test(tailLine)
+    ) {
+      return lineStart;
+    }
+    return -1;
+  };
+
   const findPartialCloseTailStart = (
     candidateBuffer: string,
-    kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'kimi-section' | 'kimi-single',
+    kind: ActiveMarkupKind,
   ): number => {
     if (kind === 'kimi-section' || kind === 'kimi-single') {
       const lastLtIndex = candidateBuffer.lastIndexOf('<');
@@ -645,11 +1064,32 @@ export const createXmlToolTagStreamFilter = (
       return matchesPartialPipedToken(tailLower, targets) ? lastLtIndex : -1;
     }
 
+    if (kind === 'dsml-invoke') {
+      const lastLtIndex = candidateBuffer.lastIndexOf('<');
+      if (lastLtIndex >= 0) {
+        const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
+        if (
+          /^<\/(?:[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{0,4}[^>]*)?)?)?)?)?)?$/i.test(tailLower)
+          || /^<[｜|]{0,4}(?:d(?:s(?:m(?:l(?:[｜|]{0,4}[^>]*)?)?)?)?)?$/i.test(tailLower)
+        ) {
+          return lastLtIndex;
+        }
+      }
+      return -1;
+    }
+
     const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
     if (lastClosePrefixIndex >= 0) {
       const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
       if (kind === 'xml') {
         if (tailLower.length < TOOL_CALL_CLOSE_TAG.length && TOOL_CALL_CLOSE_TAG.startsWith(tailLower)) {
+          return lastClosePrefixIndex;
+        }
+      } else if (kind === 'think') {
+        if (
+          (tailLower.length < THINK_CLOSE_TAG.length && THINK_CLOSE_TAG.startsWith(tailLower))
+          || /^<\/think\s*$/i.test(tailLower)
+        ) {
           return lastClosePrefixIndex;
         }
       } else if (/^<\/(?:[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{0,4}[^>]*)?)?)?)?)?)?$/i.test(tailLower)) {
@@ -662,125 +1102,475 @@ export const createXmlToolTagStreamFilter = (
 
   const drain = (isFlush: boolean): void => {
     for (;;) {
-      if (activeMarkupKind === null) {
-        const candidates: Array<{
-          kind: 'xml' | 'dsml-calls' | 'dsml-invoke' | 'dsml-stray-close' | 'kimi-section' | 'kimi-single';
-          index: number;
-          length: number;
-        }> = [];
-
-        const xmlOpenMatch = TOOL_CALL_OPEN_REGEX.exec(buffer);
-        if (xmlOpenMatch) {
-          candidates.push({ kind: 'xml', index: xmlOpenMatch.index, length: xmlOpenMatch[0].length });
-        }
-        const dsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(buffer);
-        if (dsmlOpenMatch) {
-          const isInvokeOnly = /invoke$/i.test(dsmlOpenMatch[0]);
-          candidates.push({
-            kind: isInvokeOnly ? 'dsml-invoke' : 'dsml-calls',
-            index: dsmlOpenMatch.index,
-            length: dsmlOpenMatch[0].length,
-          });
-        }
-        const dsmlStrayCloseMatch = DSML_STRAY_CLOSE_TAG_REGEX.exec(buffer);
-        if (dsmlStrayCloseMatch) {
-          candidates.push({
-            kind: 'dsml-stray-close',
-            index: dsmlStrayCloseMatch.index,
-            length: dsmlStrayCloseMatch[0].length,
-          });
-        }
-        const kimiSectionMatch = KIMI_SECTION_OPEN_REGEX.exec(buffer);
-        if (kimiSectionMatch) {
-          candidates.push({ kind: 'kimi-section', index: kimiSectionMatch.index, length: kimiSectionMatch[0].length });
-        }
-        const kimiSingleMatch = KIMI_CALL_OPEN_REGEX.exec(buffer);
-        if (kimiSingleMatch) {
-          candidates.push({ kind: 'kimi-single', index: kimiSingleMatch.index, length: kimiSingleMatch[0].length });
-        }
-
-        candidates.sort((a, b) => a.index - b.index);
-        const earliest = candidates[0];
-
-        if (earliest) {
-          const visibleBefore = buffer.slice(0, earliest.index);
-          if (visibleBefore) {
-            onVisibleDelta(visibleBefore);
-          }
-          buffer = buffer.slice(earliest.index + earliest.length);
-          if (earliest.kind !== 'dsml-stray-close') {
-            activeMarkupKind = earliest.kind;
-          }
-          continue;
-        }
-
-        if (isFlush) {
-          if (buffer) {
-            onVisibleDelta(buffer);
-            buffer = '';
+      // 1) 普通 Markdown 围栏代码块内：原样透传（不剥离 `<think>` 等代码示例），直到匹配闭合围栏。
+      if (inCodeFence !== null) {
+        if (!buffer) {
+          if (isFlush && inCodeFence.lineBuf) {
+            const tail = inCodeFence.lineBuf;
+            const closesFence = isClosingFenceLine(
+              tail.replace(/\r$/, ''),
+              inCodeFence.char,
+              inCodeFence.len,
+            );
+            inCodeFence.lineBuf = '';
+            if (closesFence) {
+              inCodeFence = null;
+            }
+            emitVisible(tail);
           }
           return;
         }
 
-        const partialStart = findPartialOpenTailStart(buffer);
-        if (partialStart >= 0) {
-          const safePrefix = buffer.slice(0, partialStart);
-          if (safePrefix) {
-            onVisibleDelta(safePrefix);
+        if (inCodeFence.lineState === 'body') {
+          const nlIdx = buffer.indexOf('\n');
+          if (nlIdx >= 0) {
+            const linePart = buffer.slice(0, nlIdx + 1);
+            buffer = buffer.slice(nlIdx + 1);
+            inCodeFence.lineState = 'start';
+            emitVisible(linePart);
+            continue;
           }
-          buffer = buffer.slice(partialStart);
-        } else if (buffer) {
-          onVisibleDelta(buffer);
+          const rest = buffer;
+          buffer = '';
+          emitVisible(rest);
+          return;
+        }
+
+        let consumed = 0;
+        let transitioned = false;
+        while (consumed < buffer.length) {
+          const ch = buffer[consumed]!;
+          consumed += 1;
+          inCodeFence.lineBuf += ch;
+          if (ch === '\n') {
+            const fullLine = inCodeFence.lineBuf;
+            const trimmedLine = fullLine.slice(0, -1).replace(/\r$/, '');
+            const closesFence = isClosingFenceLine(trimmedLine, inCodeFence.char, inCodeFence.len);
+            inCodeFence.lineBuf = '';
+            buffer = buffer.slice(consumed);
+            if (closesFence) {
+              inCodeFence = null;
+            }
+            emitVisible(fullLine);
+            transitioned = true;
+            break;
+          }
+          if (!couldBeClosingFencePrefix(inCodeFence.lineBuf, inCodeFence.char, inCodeFence.len)) {
+            const fl = inCodeFence.lineBuf;
+            inCodeFence.lineBuf = '';
+            inCodeFence.lineState = 'body';
+            buffer = buffer.slice(consumed);
+            emitVisible(fl);
+            transitioned = true;
+            break;
+          }
+        }
+        if (transitioned) {
+          continue;
+        }
+        buffer = '';
+        if (isFlush && inCodeFence.lineBuf) {
+          const tail = inCodeFence.lineBuf;
+          const closesFence = isClosingFenceLine(
+            tail.replace(/\r$/, ''),
+            inCodeFence.char,
+            inCodeFence.len,
+          );
+          inCodeFence.lineBuf = '';
+          if (closesFence) {
+            inCodeFence = null;
+          }
+          emitVisible(tail);
+        }
+        return;
+      }
+
+      // 2) 短缓冲疑似包裹内部工具调用的围栏头（如 ```xml\n / ```json\n）
+      if (pendingFence !== null) {
+        if (buffer) {
+          pendingFence.bodyBuffer += buffer;
+          buffer = '';
+        }
+        const wsMatch = /^[ \t\r\n]*/.exec(pendingFence.bodyBuffer);
+        const wsLen = wsMatch?.[0].length ?? 0;
+        const rest = pendingFence.bodyBuffer.slice(wsLen);
+
+        if (rest.length === 0) {
+          if (isFlush || pendingFence.bodyBuffer.length > 64) {
+            const { headerRaw, char, len, bodyBuffer } = pendingFence;
+            pendingFence = null;
+            emitVisible(headerRaw);
+            inCodeFence = { char, len, lineBuf: '', lineState: 'start' };
+            buffer = bodyBuffer;
+            continue;
+          }
+          return;
+        }
+
+        const matchedTool = matchToolOpenAtStart(rest);
+        if (matchedTool) {
+          const { char, len } = pendingFence;
+          pendingFence = null;
+          activeMarkupKind = matchedTool.kind;
+          insideDsmlParameter = false;
+          pendingClosingFenceForTool = { char, len, swallowBuffer: '' };
+          buffer = rest.slice(matchedTool.length);
+          continue;
+        }
+
+        if (
+          !isFlush
+          && pendingFence.bodyBuffer.length <= MAX_PENDING_FENCE_LOOKAHEAD
+          && isPartialToolOpenPrefix(rest)
+        ) {
+          return;
+        }
+
+        // 确认是普通代码块：立即透传围栏头并切入代码块模式
+        const { headerRaw, char, len, bodyBuffer } = pendingFence;
+        pendingFence = null;
+        emitVisible(headerRaw);
+        inCodeFence = { char, len, lineBuf: '', lineState: 'start' };
+        buffer = bodyBuffer;
+        continue;
+      }
+
+      // 3) 内部工具块或成对 `<think>...</think>` 内部：丢弃直到匹配闭合标签
+      if (activeMarkupKind !== null) {
+        if (activeMarkupKind === 'xml') {
+          const closeIndex = buffer.toLowerCase().indexOf(TOOL_CALL_CLOSE_TAG);
+          if (closeIndex >= 0) {
+            buffer = buffer.slice(closeIndex + TOOL_CALL_CLOSE_TAG.length);
+            activeMarkupKind = null;
+            continue;
+          }
+        } else if (activeMarkupKind === 'think') {
+          const closeMatch = THINK_CLOSE_TAG_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            trimLeadingWhitespaceMode = hasEmittedVisibleText ? 'horizontal' : 'all';
+            continue;
+          }
+        } else if (activeMarkupKind === 'dsml-calls') {
+          const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            continue;
+          }
+        } else if (activeMarkupKind === 'dsml-invoke') {
+          if (insideDsmlParameter) {
+            const paramCloseMatch = DSML_PARAMETER_CLOSE_SINGLE_REGEX.exec(buffer);
+            if (paramCloseMatch) {
+              buffer = buffer.slice(paramCloseMatch.index + paramCloseMatch[0].length);
+              insideDsmlParameter = false;
+              continue;
+            }
+          } else {
+            const paramOpenMatch = DSML_PARAMETER_OPEN_SINGLE_REGEX.exec(buffer);
+            const invokeCloseMatch = DSML_INVOKE_CLOSE_TAG_REGEX.exec(buffer);
+            if (paramOpenMatch && (!invokeCloseMatch || paramOpenMatch.index < invokeCloseMatch.index)) {
+              buffer = buffer.slice(paramOpenMatch.index + paramOpenMatch[0].length);
+              insideDsmlParameter = true;
+              continue;
+            }
+            if (invokeCloseMatch) {
+              buffer = buffer.slice(invokeCloseMatch.index + invokeCloseMatch[0].length);
+              activeMarkupKind = null;
+              continue;
+            }
+          }
+        } else if (activeMarkupKind === 'kimi-section') {
+          const closeMatch = KIMI_SECTION_CLOSE_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            continue;
+          }
+        } else {
+          const closeMatch = KIMI_CALL_CLOSE_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            continue;
+          }
+        }
+
+        if (isFlush) {
+          // 未闭合的内部调用/思考标签在流结束时丢弃残留缓冲区，避免把内部指令残片吐给用户界面。
+          buffer = '';
+          pendingClosingFenceForTool = null;
+          return;
+        }
+
+        const partialCloseStart = findPartialCloseTailStart(buffer, activeMarkupKind);
+        buffer = partialCloseStart >= 0 ? buffer.slice(partialCloseStart) : '';
+        return;
+      }
+
+      // 4) 工具块闭合后吞并配对的外层闭合围栏（如 ```），避免残留空壳代码块
+      if (pendingClosingFenceForTool !== null) {
+        if (buffer) {
+          pendingClosingFenceForTool.swallowBuffer += buffer;
+          buffer = '';
+        }
+        const sb = pendingClosingFenceForTool.swallowBuffer;
+        const wsMatch = /^[ \t\r\n]*/.exec(sb);
+        const wsLen = wsMatch?.[0].length ?? 0;
+        const rest = sb.slice(wsLen);
+
+        if (rest.length === 0) {
+          if (isFlush) {
+            pendingClosingFenceForTool = null;
+            return;
+          }
+          if (sb.length > 64) {
+            pendingClosingFenceForTool = null;
+            buffer = sb;
+            continue;
+          }
+          return;
+        }
+
+        // 同一围栏内紧跟第二个工具调用块时继续吞并
+        const chainedTool = matchToolOpenAtStart(rest);
+        if (chainedTool) {
+          pendingClosingFenceForTool.swallowBuffer = '';
+          activeMarkupKind = chainedTool.kind;
+          insideDsmlParameter = false;
+          buffer = rest.slice(chainedTool.length);
+          continue;
+        }
+        if (
+          !isFlush
+          && sb.length <= MAX_PENDING_FENCE_LOOKAHEAD
+          && isPartialToolOpenPrefix(rest)
+        ) {
+          return;
+        }
+
+        const nlIdx = rest.indexOf('\n');
+        if (nlIdx >= 0) {
+          const candidateLine = rest.slice(0, nlIdx).replace(/\r$/, '');
+          if (
+            isClosingFenceLine(
+              candidateLine,
+              pendingClosingFenceForTool.char,
+              pendingClosingFenceForTool.len,
+            )
+          ) {
+            buffer = hasEmittedVisibleText ? rest.slice(nlIdx) : rest.slice(nlIdx + 1);
+            pendingClosingFenceForTool = null;
+            atLineStart = true;
+            continue;
+          }
+        } else if (isFlush) {
+          if (
+            isClosingFenceLine(
+              rest.replace(/\r$/, ''),
+              pendingClosingFenceForTool.char,
+              pendingClosingFenceForTool.len,
+            )
+          ) {
+            pendingClosingFenceForTool = null;
+            atLineStart = true;
+            return;
+          }
+        } else if (
+          couldBeClosingFencePrefix(
+            rest,
+            pendingClosingFenceForTool.char,
+            pendingClosingFenceForTool.len,
+          )
+        ) {
+          return;
+        }
+
+        // 未命中闭合围栏（模型省略闭合或直接续写正文）：恢复原样进入正常扫描
+        pendingClosingFenceForTool = null;
+        buffer = sb;
+        continue;
+      }
+
+      // 5) 清理刚剥离 `<think>...</think>` 或孤立 `</think>` 后紧随的前导空白
+      if (trimLeadingWhitespaceMode !== 'none') {
+        if (!buffer) {
+          if (isFlush) {
+            trimLeadingWhitespaceMode = 'none';
+          }
+          return;
+        }
+        const stripped = trimLeadingWhitespaceMode === 'all'
+          ? buffer.replace(/^[ \t\r\n]+/, '')
+          : buffer.replace(/^[ \t]+/, '');
+        buffer = stripped;
+        if (!buffer) {
+          if (isFlush) {
+            trimLeadingWhitespaceMode = 'none';
+          }
+          return;
+        }
+        trimLeadingWhitespaceMode = 'none';
+      }
+
+      // 6) 正常非代码块流式扫描
+      const candidates: Array<
+        | {
+            kind:
+              | 'xml'
+              | 'dsml-calls'
+              | 'dsml-invoke'
+              | 'dsml-stray-close'
+              | 'kimi-section'
+              | 'kimi-single'
+              | 'think'
+              | 'orphan-think-close';
+            index: number;
+            length: number;
+          }
+        | {
+            kind: 'code-fence';
+            index: number;
+            length: number;
+            fenceChar: '`' | '~';
+            fenceLen: number;
+            info: string;
+          }
+      > = [];
+
+      const xmlOpenMatch = TOOL_CALL_OPEN_REGEX.exec(buffer);
+      if (xmlOpenMatch) {
+        candidates.push({ kind: 'xml', index: xmlOpenMatch.index, length: xmlOpenMatch[0].length });
+      }
+      const dsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(buffer);
+      if (dsmlOpenMatch) {
+        const isInvokeOnly = /invoke$/i.test(dsmlOpenMatch[0]);
+        candidates.push({
+          kind: isInvokeOnly ? 'dsml-invoke' : 'dsml-calls',
+          index: dsmlOpenMatch.index,
+          length: dsmlOpenMatch[0].length,
+        });
+      }
+      const dsmlStrayCloseMatch = DSML_STRAY_CLOSE_TAG_REGEX.exec(buffer);
+      if (dsmlStrayCloseMatch) {
+        candidates.push({
+          kind: 'dsml-stray-close',
+          index: dsmlStrayCloseMatch.index,
+          length: dsmlStrayCloseMatch[0].length,
+        });
+      }
+      const kimiSectionMatch = KIMI_SECTION_OPEN_REGEX.exec(buffer);
+      if (kimiSectionMatch) {
+        candidates.push({ kind: 'kimi-section', index: kimiSectionMatch.index, length: kimiSectionMatch[0].length });
+      }
+      const kimiSingleMatch = KIMI_CALL_OPEN_REGEX.exec(buffer);
+      if (kimiSingleMatch) {
+        candidates.push({ kind: 'kimi-single', index: kimiSingleMatch.index, length: kimiSingleMatch[0].length });
+      }
+      const thinkOpenMatch = THINK_OPEN_TAG_REGEX.exec(buffer);
+      if (thinkOpenMatch) {
+        candidates.push({ kind: 'think', index: thinkOpenMatch.index, length: thinkOpenMatch[0].length });
+      }
+      const orphanThinkCloseMatch = THINK_CLOSE_TAG_REGEX.exec(buffer);
+      if (orphanThinkCloseMatch) {
+        candidates.push({
+          kind: 'orphan-think-close',
+          index: orphanThinkCloseMatch.index,
+          length: orphanThinkCloseMatch[0].length,
+        });
+      }
+      const fenceLineMatch = findEarliestCompleteFenceLine(buffer, atLineStart);
+      if (fenceLineMatch) {
+        candidates.push({
+          kind: 'code-fence',
+          index: fenceLineMatch.index,
+          length: fenceLineMatch.length,
+          fenceChar: fenceLineMatch.fenceChar,
+          fenceLen: fenceLineMatch.fenceLen,
+          info: fenceLineMatch.info,
+        });
+      }
+
+      candidates.sort((a, b) => a.index - b.index);
+      const earliest = candidates[0];
+
+      if (earliest) {
+        if (earliest.kind === 'orphan-think-close') {
+          // 孤立闭合 `</think>`：丢弃当前缓冲区内前置独白与闭合标签及紧随前导空白，并通知上层回溯清理
+          buffer = buffer.slice(earliest.index + earliest.length);
+          hasEmittedVisibleText = false;
+          atLineStart = true;
+          trimLeadingWhitespaceMode = 'all';
+          options?.onOrphanThinkClose?.();
+          continue;
+        }
+
+        const visibleBefore = buffer.slice(0, earliest.index);
+        if (visibleBefore) {
+          emitVisible(visibleBefore);
+        }
+
+        if (earliest.kind === 'code-fence') {
+          const headerRaw = buffer.slice(earliest.index, earliest.index + earliest.length);
+          buffer = buffer.slice(earliest.index + earliest.length);
+          const lang = earliest.info.trim().toLowerCase();
+          if (TOOL_FENCE_WRAPPER_LANGS.has(lang)) {
+            pendingFence = {
+              headerRaw,
+              char: earliest.fenceChar,
+              len: earliest.fenceLen,
+              bodyBuffer: '',
+            };
+          } else {
+            emitVisible(headerRaw);
+            inCodeFence = {
+              char: earliest.fenceChar,
+              len: earliest.fenceLen,
+              lineBuf: '',
+              lineState: 'start',
+            };
+          }
+          continue;
+        }
+
+        buffer = buffer.slice(earliest.index + earliest.length);
+        if (earliest.kind !== 'dsml-stray-close') {
+          activeMarkupKind = earliest.kind;
+          insideDsmlParameter = false;
+        }
+        continue;
+      }
+
+      if (isFlush) {
+        if (buffer) {
+          emitVisible(buffer);
           buffer = '';
         }
         return;
       }
 
-      if (activeMarkupKind === 'xml') {
-        const closeIndex = buffer.toLowerCase().indexOf(TOOL_CALL_CLOSE_TAG);
-        if (closeIndex >= 0) {
-          buffer = buffer.slice(closeIndex + TOOL_CALL_CLOSE_TAG.length);
-          activeMarkupKind = null;
-          continue;
-        }
-      } else if (activeMarkupKind === 'dsml-calls') {
-        const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
-        if (closeMatch) {
-          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-          activeMarkupKind = null;
-          continue;
-        }
-      } else if (activeMarkupKind === 'dsml-invoke') {
-        const closeMatch = DSML_INVOKE_CLOSE_TAG_REGEX.exec(buffer);
-        if (closeMatch) {
-          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-          activeMarkupKind = null;
-          continue;
-        }
-      } else if (activeMarkupKind === 'kimi-section') {
-        const closeMatch = KIMI_SECTION_CLOSE_REGEX.exec(buffer);
-        if (closeMatch) {
-          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-          activeMarkupKind = null;
-          continue;
-        }
-      } else {
-        const closeMatch = KIMI_CALL_CLOSE_REGEX.exec(buffer);
-        if (closeMatch) {
-          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-          activeMarkupKind = null;
-          continue;
-        }
+      const partialTagStart = findPartialOpenTailStart(buffer);
+      const partialFenceStart = findPartialFenceLineTailStart(buffer, atLineStart);
+      let holdStart = -1;
+      if (partialTagStart >= 0 && partialFenceStart >= 0) {
+        holdStart = Math.min(partialTagStart, partialFenceStart);
+      } else if (partialTagStart >= 0) {
+        holdStart = partialTagStart;
+      } else if (partialFenceStart >= 0) {
+        holdStart = partialFenceStart;
       }
 
-      if (isFlush) {
-        // 未闭合的内部调用标签在流结束时丢弃残留缓冲区，避免把内部指令残片吐给用户界面。
+      if (holdStart >= 0) {
+        const safePrefix = buffer.slice(0, holdStart);
+        if (safePrefix) {
+          emitVisible(safePrefix);
+        }
+        buffer = buffer.slice(holdStart);
+      } else if (buffer) {
+        emitVisible(buffer);
         buffer = '';
-        return;
       }
-
-      const partialCloseStart = findPartialCloseTailStart(buffer, activeMarkupKind);
-      buffer = partialCloseStart >= 0 ? buffer.slice(partialCloseStart) : '';
       return;
     }
   };

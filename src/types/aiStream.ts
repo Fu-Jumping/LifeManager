@@ -34,6 +34,7 @@ export type AIChatStreamEventKind =
   | 'reasoning-delta'
   | 'status'
   | 'reset'
+  | 'replace-final-reply'
   | 'done'
   | 'error'
   | 'tool-call-start'
@@ -50,6 +51,8 @@ export interface AIChatStreamEvent {
   /** 正文/思考增量片段，或 status 事件的过程文案；done/error 时为空串或错误说明。 */
   payload: string;
   at: string;
+  /** 可选：产生该流事件的多步循环步序。 */
+  stepIndex?: number;
 }
 
 /** 联网搜索配置（设备本地项：electron-store，不进 settings JSON；key 走 secretStore）。 */

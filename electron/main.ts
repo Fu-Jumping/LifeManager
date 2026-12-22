@@ -1423,6 +1423,7 @@ const setupExternalAgentRuntime = () => {
     getFocusSnapshot: () => ({
       status: focusSessionRuntime?.getSnapshot()?.status ?? 'idle',
     }),
+    hasActiveInternalAgentRun: () => agentService?.hasActiveRun() ?? false,
     focusDeferralPolicy: 'auto',
     cleanSlateSettleMs: 1_000,
     getBridgeRuntimeInfo: () => ({
@@ -1470,7 +1471,8 @@ const setupExternalAgentRuntime = () => {
       const focusBusy = focusStatus === 'running' || focusStatus === 'paused';
       const leaseBusy = leaseManager?.isWriteLeaseActive() ?? false;
       const readBusy = (leaseManager?.getLeaseState().readCountActive ?? 0) > 0;
-      return focusBusy || leaseBusy || readBusy;
+      const internalAgentBusy = agentService?.hasActiveRun() ?? false;
+      return focusBusy || leaseBusy || readBusy || internalAgentBusy;
     },
     onPromoteToGui: () => {
       externalBridgeServer?.setMode('gui');

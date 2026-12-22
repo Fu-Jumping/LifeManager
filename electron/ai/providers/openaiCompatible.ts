@@ -1154,11 +1154,16 @@ export const readAgentStepStreamingBody = async (
   externalSignal?: AbortSignal,
 ): Promise<AgentStepParsedResult> => {
   try {
-    // 无论原生工具调用还是 XML 备选通道，流式正文均经过标签过滤器，防止 DSML / <tool_call> 漏出。
-    const xmlFilter = onDelta?.onTextDelta
-      ? createXmlToolTagStreamFilter((visibleChunk) => {
-        onDelta.onTextDelta?.(visibleChunk);
-      })
+    // 无论原生工具调用还是 XML 备选通道，流式正文均经过标签过滤器，防止 DSML / <tool_call> / <think> 漏出。
+    const xmlFilter = (onDelta?.onTextDelta || onDelta?.onOrphanThinkClose)
+      ? createXmlToolTagStreamFilter(
+        (visibleChunk) => {
+          onDelta.onTextDelta?.(visibleChunk);
+        },
+        onDelta.onOrphanThinkClose
+          ? { onOrphanThinkClose: onDelta.onOrphanThinkClose }
+          : undefined,
+      )
       : null;
 
     const effectiveCallbacks: AgentStepStreamCallbacks | undefined = onDelta

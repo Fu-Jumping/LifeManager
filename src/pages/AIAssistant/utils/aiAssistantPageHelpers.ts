@@ -17,6 +17,7 @@ import {
   normalizeAIReasoningEffort,
   normalizeAIReplyLength,
 } from '../../../shared/ai/modelRuntimeSettings';
+import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import { createEmptyAIAssistantParsePayload } from '../../../shared/ai/schemas';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import {
@@ -581,17 +582,96 @@ export const normalizeChatToolState = (
 export const normalizeChatRuntimeSettings = (
   value: AIModelRuntimeSettings | undefined,
   fallback: AIModelRuntimeSettings,
-): AIModelRuntimeSettings => ({
-  ...fallback,
-  ...(value ?? {}),
-  model: value?.model?.trim() || fallback.model,
-  reasoningEffort: normalizeAIReasoningEffort(
-    value?.reasoningEffort ?? fallback.reasoningEffort,
-  ),
-  replyLength: normalizeAIReplyLength(
-    value?.replyLength ?? fallback.replyLength,
-  ),
-});
+): AIModelRuntimeSettings => {
+  const modelSource = value?.modelSource ?? fallback.modelSource;
+  const providerPreset = value?.providerPreset ?? fallback.providerPreset;
+  return {
+    ...fallback,
+    ...(value ?? {}),
+    model: value?.model?.trim() || fallback.model,
+    reasoningEffort: normalizeAIReasoningEffort(
+      value?.reasoningEffort ?? fallback.reasoningEffort,
+    ),
+    replyLength: normalizeAIReplyLength(
+      value?.replyLength ?? fallback.replyLength,
+    ),
+    ...(modelSource ? { modelSource } : {}),
+    ...(providerPreset ? { providerPreset } : {}),
+  };
+};
+
+export interface ResolveSessionEffectiveModelInput {
+  session: AIChatSession | null | undefined;
+  messages: readonly AIChatMessage[];
+  globalModel: string;
+  globalProviderPreset?: AIProviderPreset;
+}
+
+export interface ResolveSessionEffectiveModelResult {
+  model: string;
+  isExplicitOverride: boolean;
+}
+
+/**
+ * 解析会话当前应使用的模型与是否属于显式会话级覆盖：
+ * - 无会话、无会话模型、或显式标记 `modelSource === 'global'` 时跟随全局模型；
+ * - 会话记录的 `providerPreset` 与当前全局服务商不同时解除粘滞跟随全局模型；
+ * - 会话最后一条助手消息失败（或非显式覆盖的历史会话尚无成功助手回复）时解除粘滞跟随全局模型；
+ * - 其余情况（用户显式选定且未跨服务商未失败，或已有成功回复的同服务商历史会话）保留会话模型。
+ */
+export const resolveSessionEffectiveModel = ({
+  session,
+  messages,
+  globalModel,
+  globalProviderPreset,
+}: ResolveSessionEffectiveModelInput): ResolveSessionEffectiveModelResult => {
+  const normalizedGlobalModel = globalModel.trim();
+  const sessionModel = session?.runtimeSettings?.model?.trim() ?? '';
+  const sessionModelSource = session?.runtimeSettings?.modelSource;
+  const sessionProviderPreset = session?.runtimeSettings?.providerPreset;
+
+  if (!session || !sessionModel || sessionModelSource === 'global') {
+    return {
+      model: normalizedGlobalModel,
+      isExplicitOverride: false,
+    };
+  }
+
+  if (
+    sessionProviderPreset
+    && globalProviderPreset
+    && sessionProviderPreset !== globalProviderPreset
+  ) {
+    return {
+      model: normalizedGlobalModel || sessionModel,
+      isExplicitOverride: false,
+    };
+  }
+
+  const assistantMessages = messages.filter((message) => message.role === 'assistant');
+  const lastAssistantMessage = assistantMessages[assistantMessages.length - 1];
+  const hasFailedLastAssistant = lastAssistantMessage?.status === 'failed';
+  const hasCompleteAssistant = assistantMessages.some((message) => message.status === 'complete');
+
+  if (hasFailedLastAssistant) {
+    return {
+      model: normalizedGlobalModel || sessionModel,
+      isExplicitOverride: false,
+    };
+  }
+
+  if (sessionModelSource !== 'session-override' && !hasCompleteAssistant) {
+    return {
+      model: normalizedGlobalModel || sessionModel,
+      isExplicitOverride: false,
+    };
+  }
+
+  return {
+    model: sessionModel,
+    isExplicitOverride: true,
+  };
+};
 
 export const selectActiveChatSession = (
   sessions: AIChatSession[],

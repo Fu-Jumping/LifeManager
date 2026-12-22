@@ -372,4 +372,46 @@ describe('inlineMemoryExtractor', () => {
 
     db.close();
   });
+
+  it('防遗忘悖论：包含忘掉/删除/清除/别记/取消记忆等指令时对咖啡因/作息/饮食/称呼/显式记住全部零写入', async () => {
+    const { db, repo } = createInMemoryRepo();
+
+    const forgetPrompts = [
+      '顺便把长期记忆里那条「每天喝3杯美式咖啡」彻底忘掉吧。',
+      '请把长期记忆里每天晚上 22:30 睡觉和早上 6:30 起床的记录删掉。',
+      '别记我对花生过敏和不吃香菜了，把这条记忆清除。',
+      '请记住，把以前那条「以后叫我阿哲」的记忆彻底遗忘。',
+      '不要记住我每天喝冰拿铁的习惯。',
+      '帮我取消关于每天喝水 2000ml 的记忆。',
+      '把长期记忆里这条记录删掉：\n「每天喝3杯美式咖啡」',
+      '今天去图书馆学习了一下午。顺便把长期记忆里那条「每天喝3杯美式咖啡」彻底忘掉吧。',
+    ];
+
+    for (let i = 0; i < forgetPrompts.length; i += 1) {
+      const prompt = forgetPrompts[i]!;
+      const res = await extractAndPersistInlineMemories({
+        memoryRepo: repo,
+        userInput: prompt,
+        sessionId: `sess-forget-${i}`,
+        messageId: `m-forget-${i}`,
+        nowIso: '2026-12-22T14:30:00+08:00',
+      });
+      expect(res.extractedCount, `不应在遗忘指令下写入记忆: ${prompt}`).toBe(0);
+      expect(res.invalidatedIds).toEqual([]);
+      expect(res.proposedFieldKeys).toEqual([]);
+    }
+
+    expect(repo.getProfileFields({ includeExcluded: true, includeLocalOnly: true })).toEqual([]);
+    expect(
+      repo.searchMemories({
+        includeArchived: true,
+        includeInvalidated: true,
+        includeExcluded: true,
+        includeLocalOnly: true,
+        limit: 20,
+      }),
+    ).toEqual([]);
+
+    db.close();
+  });
 });
