@@ -33,6 +33,11 @@ export interface SkillToolsDeps {
     runId: string,
     ctx: AgentToolContext,
   ) => AgentEmotionLevel | undefined;
+  /** 当非危机情绪轮次中包含用户明确的写入/改期/删除请求时，避免加载只读情绪护栏锁死用户明确诉求。 */
+  hasExplicitWriteRequest?: (
+    runId: string,
+    ctx: AgentToolContext,
+  ) => boolean;
 }
 
 const blocked = (
@@ -121,6 +126,17 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
       }
 
       const emotionLevel = deps.getEmotionLevel?.(ctx.runId, ctx) ?? state.emotionLevel;
+      if (
+        name === 'emotional-support'
+        && emotionLevel !== 'crisis'
+        && deps.hasExplicitWriteRequest?.(ctx.runId, ctx) === true
+      ) {
+        return blocked(
+          'tool_not_allowed',
+          '用户本轮提出了明确的记事、改期或修改请求，暂不启用只读情绪护栏，请先温和回应情绪并直接调用对应写入工具完成操作。',
+          true,
+        );
+      }
       const activation = activateSkillInRun(
         state,
         skillRecord,

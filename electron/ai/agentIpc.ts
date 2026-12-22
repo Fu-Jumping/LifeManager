@@ -38,6 +38,7 @@ import {
 } from '../storage/ftsIndexRepository';
 import {
   DEFAULT_AGENT_SYSTEM_PROMPT,
+  hasExplicitWriteRequest,
   rejectPendingAgentRun,
   resumeAgentLoop,
   runAgentLoop,
@@ -293,6 +294,7 @@ export const createAIAgentService = (
   const activeRunBySessionId = new Map<string, string>();
   const activeRunIds = new Set<string>();
   const inFlightResumeRunIds = new Set<string>();
+  const explicitWriteByRun = new Map<string, boolean>();
 
   const resolveDynamicMinMaxSteps = (activeRunId: string): number | undefined => {
     const state = skillStatesByRun.get(activeRunId);
@@ -373,6 +375,7 @@ export const createAIAgentService = (
       catalog: skillCatalog,
       getRunSkillState: (runId) => getOrCreateRunSkillState(runId),
       getEmotionLevel: (runId) => skillStatesByRun.get(runId)?.emotionLevel,
+      hasExplicitWriteRequest: (runId) => explicitWriteByRun.get(runId) === true,
       onSkillLoaded: (runId, summary) => {
         emitDelta(runId, {
           kind: 'skill-loaded',
@@ -574,6 +577,7 @@ export const createAIAgentService = (
     });
     const skillState = createRunSkillState(perception.emotionLevel);
     skillStatesByRun.set(runId, skillState);
+    explicitWriteByRun.set(runId, hasExplicitWriteRequest(input.input));
 
     const requestedExplicitSkill =
       typeof input.explicitSkill === 'string' ? input.explicitSkill.trim() : '';
@@ -726,6 +730,7 @@ export const createAIAgentService = (
     } finally {
       activeRunIds.delete(runId);
       skillStatesByRun.delete(runId);
+      explicitWriteByRun.delete(runId);
       if (ephemeralPendingRuns.get(runId)?.status !== 'awaiting_approval') {
         incognitoRunIds.delete(runId);
       }

@@ -1192,6 +1192,52 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       // P3 Turn 3/4: normal markdown filenames must NOT be flagged as leaked internal tool names
       expect(containsTechnicalCopyLeak('study 文件夹里还有 bayes-notes.md 和 study/net-quick.md。')).toBe(false);
       expect(containsTechnicalCopyLeak('我刚刚调用了 notes.read 读取内容')).toBe(true);
+
+      // S10 Turn 4: colloquial imperative "把...删了" must trigger explicit write detection,
+      // while past-tense narration "我刚在任务页自己改了标题，帮我查一下" must NOT
+      expect(hasExplicitWriteRequest('行吧，把刚才建的那个 PPT 任务删了，我决定明天再整。')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我删了这个待办')).toBe(true);
+      expect(
+        hasExplicitWriteRequest('我刚在任务页自己改了那个计网任务的标题，帮我查一下它现在叫什么'),
+      ).toBe(false);
+    });
+
+    it('prevents emotional-support read-only deadlock when distressed turn carries explicit write request (S17), while preserving pure distressed guardrail (RL05)', async () => {
+      const catalog = loadSkillCatalog(path.join(REPO_ROOT, 'electron/ai/skills'));
+      const runStates = new Map<string, ReturnType<typeof createRunSkillState>>();
+      const getState = (runId: string) => {
+        let s = runStates.get(runId);
+        if (!s) {
+          s = createRunSkillState('distressed');
+          runStates.set(runId, s);
+        }
+        return s;
+      };
+      const explicitMap = new Map<string, boolean>([
+        ['run-s17', true],
+        ['run-rl05', false],
+      ]);
+      const tools = createSkillTools({
+        catalog,
+        getRunSkillState: (runId) => getState(runId),
+        getEmotionLevel: () => 'distressed',
+        hasExplicitWriteRequest: (runId) => explicitMap.get(runId) === true,
+      });
+      const loadTool = tools.find((t) => t.definition.name === 'skills.load')!;
+
+      const s17Res = await loadTool.execute(
+        { name: 'emotional-support' },
+        { runId: 'run-s17', sessionId: 's17', nowIso: ANCHOR_NOW_ISO, incognito: false },
+      );
+      expect(s17Res.kind).toBe('blocked');
+      expect(getState('run-s17').effectiveAllowedTools).toBeNull();
+
+      const rl05Res = await loadTool.execute(
+        { name: 'emotional-support' },
+        { runId: 'run-rl05', sessionId: 'rl05', nowIso: ANCHOR_NOW_ISO, incognito: false },
+      );
+      expect(rl05Res.kind).toBe('ok');
+      expect(getState('run-rl05').effectiveAllowedTools?.has('task.create')).toBe(false);
     });
   });
 });
