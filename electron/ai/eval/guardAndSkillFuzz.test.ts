@@ -1200,6 +1200,16 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       expect(
         hasExplicitWriteRequest('我刚在任务页自己改了那个计网任务的标题，帮我查一下它现在叫什么'),
       ).toBe(false);
+
+      // P10 Turn 3: everyday "再帮我建一条明天的学习待办" / "设一个倒计时" must trigger explicit write guard,
+      // while "帮我建议一下" / "别急着帮我建" must NOT
+      expect(
+        hasExplicitWriteRequest(
+          '再帮我建一条明天（2026-12-23）的学习待办「操作系统死锁复习」，预计 60 分钟；顺便列个总览。',
+        ),
+      ).toBe(true);
+      expect(hasExplicitWriteRequest('再设一个 2027-01-12 的考试倒计时「操作系统期末考」')).toBe(true);
+      expect(hasExplicitWriteRequest('你帮我建议一下期末怎么复习比较好')).toBe(false);
     });
 
     it('prevents emotional-support read-only deadlock when distressed turn carries explicit write request (S17), while preserving pure distressed guardrail (RL05)', async () => {

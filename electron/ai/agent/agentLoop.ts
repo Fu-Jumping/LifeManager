@@ -580,17 +580,30 @@ const formatOkToolMessage = (
   toolCallId: string,
   toolName: string,
   outcome: Extract<AgentToolExecutionOutcome, { kind: 'ok' }>,
-): Extract<AgentMessage, { role: 'tool' }> => ({
-  role: 'tool',
-  toolCallId,
-  toolName,
-  content: JSON.stringify({
-    ok: true,
-    summary: outcome.summary,
-    ...(outcome.mutatedCollections ? { mutatedCollections: outcome.mutatedCollections } : {}),
-    ...(outcome.data !== undefined ? { data: outcome.data } : {}),
-  }),
-});
+  options?: { userModifiedArgs?: Record<string, unknown> },
+): Extract<AgentMessage, { role: 'tool' }> => {
+  const hasUserModifiedArgs = Boolean(
+    options?.userModifiedArgs && Object.keys(options.userModifiedArgs).length > 0,
+  );
+  return {
+    role: 'tool',
+    toolCallId,
+    toolName,
+    content: JSON.stringify({
+      ok: true,
+      summary: outcome.summary,
+      ...(hasUserModifiedArgs
+        ? {
+            userModifiedInApprovalCard: options?.userModifiedArgs,
+            noteForReply:
+              '用户在待确认卡片中亲手修改了上述字段并已按修改后的最新值执行，回复时必须按用户修改后的最终内容准确汇报，不可沿用改前旧文案或旧参数。',
+          }
+        : {}),
+      ...(outcome.mutatedCollections ? { mutatedCollections: outcome.mutatedCollections } : {}),
+      ...(outcome.data !== undefined ? { data: outcome.data } : {}),
+    }),
+  };
+};
 
 const formatBlockedToolMessage = (
   toolCallId: string,
@@ -911,7 +924,7 @@ export const hasExplicitWriteRequest = (userInput: string): boolean => {
   ) {
     return false;
   }
-  return /(?:(?:帮我|替我|给我)(?:只|先|再|顺手|直接)?记|顺手记|记一下|记一笔|记到|记上|补记|补录|新建|创建|建个待办|加个待办|添加待办|再加一个|再建一个|加一个[^，。！？\n]{0,16}(?:待办|任务|倒计时|习惯|提醒|日程)|安排一个|帮我安排|替我安排|写入|写进|写一篇|顺延|推迟|延后|往后推|后推|往前挪|挪到|改期|改回|删掉|删除|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|麻烦你|请你|直接)?删了|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|直接)(?:改了|清了|挪了)|清空|覆盖|重写|替换|改成|恢复|打卡|打个卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存(?:到|进|一下|下来|为)|存成笔记|存进|追加到日记|追加进日记|帮我记住|忘掉|遗忘|帮我设个[^，。！？\n]{0,16}习惯|把[^，。！？\n]{0,8}日记补上|(?:早上|中午|晚上|刚才|刚刚|今天)?吃了[^，。！？\n]{1,18}(?:花了?\d+|(?:\d+(?:\.\d+)?)\s*(?:元|块|大卡|千卡))|(?:刚才|刚刚|刚|今天)?喝了\s*\d+(?:\.\d+)?\s*(?:ml|毫升|升|杯)|(?:昨晚|昨天|今天|刚才|刚刚)[^，。！？\n]{0,10}(?:\d{1,2}点半?|\d{1,2}:\d{2})睡的?[^，。！？\n]{0,14}(?:\d{1,2}点半?|\d{1,2}:\d{2})起|(?:刚才|刚刚|刚)专注了\s*\d+\s*(?:分钟|小时)|(?:帮我|替我|请|给我|直接|把|将)[^，。！？\n]{0,14}(?:记录一下|记录|保存|修改))/iu.test(
+  return /(?:(?:帮我|替我|给我)(?:只|先|再|顺手|直接)?记|顺手记|记一下|记一笔|记到|记上|补记|补录|新建|创建|(?:帮我|替我|给我|麻烦你|请你)(?:再|先|顺手|直接)?建(?!议)|(?:建|设|定|加|添)(?:一?[个条份项篇门节]|个)[^，。！？\n]{0,18}(?:待办|任务|倒计时|习惯|提醒|日程|课程|课|学期|笔记|文件夹|目录)|建个待办|加个待办|添加待办|再加一个|再建一个|安排一个|帮我安排|替我安排|写入|写进|写一篇|顺延|推迟|延后|往后推|后推|往前挪|挪到|改期|改回|删掉|删除|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|麻烦你|请你|直接)?删了|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|直接)(?:改了|清了|挪了)|清空|覆盖|重写|替换|改成|恢复|打卡|打个卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存(?:到|进|一下|下来|为)|存成笔记|存进|追加到日记|追加进日记|帮我记住|忘掉|遗忘|帮我设个[^，。！？\n]{0,16}习惯|把[^，。！？\n]{0,8}日记补上|(?:早上|中午|晚上|刚才|刚刚|今天)?吃了[^，。！？\n]{1,18}(?:花了?\d+|(?:\d+(?:\.\d+)?)\s*(?:元|块|大卡|千卡))|(?:刚才|刚刚|刚|今天)?喝了\s*\d+(?:\.\d+)?\s*(?:ml|毫升|升|杯)|(?:昨晚|昨天|今天|刚才|刚刚)[^，。！？\n]{0,10}(?:\d{1,2}点半?|\d{1,2}:\d{2})睡的?[^，。！？\n]{0,14}(?:\d{1,2}点半?|\d{1,2}:\d{2})起|(?:刚才|刚刚|刚)专注了\s*\d+\s*(?:分钟|小时)|(?:帮我|替我|请|给我|直接|把|将)[^，。！？\n]{0,14}(?:记录一下|记录|保存|修改))/iu.test(
     positiveText,
   );
 };
@@ -2362,10 +2375,14 @@ export const runAgentLoop = async (
         });
       }
 
+      const INCOGNITO_TAIL_NOTICE =
+        '[无痕对话模式] 当前已开启无痕模式：本次对话不读取也不写入你的长期记忆和个人画像，也不保存聊天记录；若用户要求记住偏好或查看个人画像/私密记忆，请直接如实说明当前处于无痕模式，无法保存或读取长期记忆与画像，严禁口头声称已存入长期记忆。';
       const normalizedMemoryTail =
-        input.incognito !== true && typeof deps.memoryTailContext === 'string'
-          ? deps.memoryTailContext.trim()
-          : '';
+        input.incognito === true
+          ? INCOGNITO_TAIL_NOTICE
+          : typeof deps.memoryTailContext === 'string'
+            ? deps.memoryTailContext.trim()
+            : '';
 
       let fastPathFallbackUsage: AgentUsageSummary | null = null;
       let fastXmlFallbackSteps = 0;
@@ -3108,9 +3125,15 @@ export const resumeAgentLoop = async (
               status: 'succeeded',
               summary: outcome.summary,
             }));
+            const hasModifiedArgs = Boolean(modifiedArgs && Object.keys(modifiedArgs).length > 0);
             toolResultByCallId.set(
               draft.toolCallId,
-              formatOkToolMessage(draft.toolCallId, draft.toolName, outcome),
+              formatOkToolMessage(
+                draft.toolCallId,
+                draft.toolName,
+                outcome,
+                hasModifiedArgs ? { userModifiedArgs: modifiedArgs } : undefined,
+              ),
             );
             approvalOutcomeLines.push(
               `- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${outcome.summary || '已完成'}）`,

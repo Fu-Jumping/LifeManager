@@ -2826,5 +2826,132 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('surfaces userModifiedInApprovalCard inside the resumed tool result message so same-turn reply reflects user edits', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const fixedResumeNow = () => '2026-12-11T09:35:00+08:00';
+      const seenMessagesOnResume: Array<Array<{ role: string; content?: string }>> = [];
+      let callCount = 0;
+
+      const noteCreateTool: AgentRegisteredTool = {
+        definition: {
+          name: 'notes.create_note',
+          description: '创建笔记',
+          parameters: {
+            type: 'object',
+            required: ['relativePath', 'content'],
+            properties: {
+              relativePath: { type: 'string' },
+              content: { type: 'string' },
+            },
+          },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        validateArgs: (args) => ({ ok: true, normalized: args }),
+        execute: async (args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'call-note-edit';
+          if (!ctx.approvedToolCallIds?.has(callId)) {
+            return {
+              kind: 'needs_approval',
+              draft: {
+                toolCallId: ctx.currentToolCallId ?? 'call-note-edit',
+                toolName: 'notes.create_note',
+                riskTier: 'tier_b',
+                label: '创建笔记',
+                summary: `新建「${String(args.relativePath)}」`,
+                args,
+                expectedVersions: [],
+              },
+            };
+          }
+          return {
+            kind: 'ok',
+            summary: `已新建「${String(args.relativePath)}」（${String(args.content).length} 字）`,
+          };
+        },
+      };
+
+      const registry = createTestRegistry(async (req) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            ok: true,
+            text: '',
+            toolCalls: [
+              {
+                id: 'call-note-edit',
+                name: 'notes.create_note',
+                argumentsRaw: JSON.stringify({ relativePath: 'study/plan.md', content: '原始内容' }),
+                arguments: { relativePath: 'study/plan.md', content: '原始内容' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        seenMessagesOnResume.push(
+          req.messages.map((m) => ({
+            role: m.role,
+            content: 'content' in m ? m.content : undefined,
+          })),
+        );
+        return {
+          ok: true,
+          text: '笔记已按你卡片里亲手补充后的内容保存完成。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const paused = await runAgentLoop(
+        {
+          runId: 'run-card-edit-awareness',
+          sessionId: 'sess-card-edit-awareness',
+          assistantMessageId: 'msg-card-edit-awareness',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          input: '新建一篇笔记 study/plan.md，写原始内容',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([noteCreateTool]),
+          pendingRunRepo,
+          registry,
+          now: fixedResumeNow,
+        },
+      );
+      expect(paused.status).toBe('awaiting_approval');
+
+      const resumed = await resumeAgentLoop(
+        {
+          runId: 'run-card-edit-awareness',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          approvedToolCallIds: ['call-note-edit'],
+          modifiedArgsByToolCallId: {
+            'call-note-edit': { content: '原始内容\n卡片亲手补充：必考贝叶斯公式' },
+          },
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([noteCreateTool]),
+          pendingRunRepo,
+          registry,
+          now: fixedResumeNow,
+        },
+      );
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(seenMessagesOnResume.length).toBeGreaterThanOrEqual(1);
+      const toolMsg = seenMessagesOnResume[0].find((m) => m.role === 'tool');
+      expect(toolMsg?.content).toContain('userModifiedInApprovalCard');
+      expect(toolMsg?.content).toContain('必考贝叶斯公式');
+      expect(toolMsg?.content).toContain('noteForReply');
+
+      db.close();
+    });
   });
 });
