@@ -808,7 +808,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
   const searchNotesTool: AgentRegisteredTool = {
     definition: {
       name: 'notes.search',
-      description: '搜索 Markdown 笔记标题与正文（优先使用 FTS5 索引，未索引时自动回退磁盘搜索）。',
+      description: '搜索 Markdown 笔记标题与正文（优先使用全文检索，未建立索引时自动回退磁盘搜索）。',
       parameters: {
         type: 'object',
         required: ['query'],
@@ -1664,7 +1664,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
   const metaGetTool: AgentRegisteredTool = {
     definition: {
       name: 'notes.meta_get',
-      description: '读取笔记库元数据（标签 tags 与星标 starred）；传入 relativePath 查单篇，不传则返回全部笔记元数据。',
+      description: '读取笔记库元数据（标签与星标）；传入路径查单篇，不传则返回全部笔记元数据。',
       parameters: {
         type: 'object',
         properties: {
@@ -2424,7 +2424,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
   const restoreNoteTool: AgentRegisteredTool = {
     definition: {
       name: 'notes.restore',
-      description: '从受控回收目录恢复已软删除的笔记文件或目录（按 trashId 或原 relativePath 定位，自动恢复原标签/星标并重建全文索引）。',
+      description: '从受控回收目录恢复已软删除的笔记文件或目录（按回收编号或原路径定位，自动恢复原标签/星标并同步检索）。',
       parameters: {
         type: 'object',
         properties: {

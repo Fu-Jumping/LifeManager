@@ -1495,7 +1495,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
   const taskCreateTool = buildWriteTool({
     name: 'task.create',
     description:
-      '创建单个任务（支持 single 单日、range 时间段、recurring 周期重复、以及 progress 进度型任务；创建进度型任务时设置 dateMode="progress" 并提供 progressConfig）',
+      '创建单个任务（支持单日、时间段、周期重复以及进度型任务；创建进度型任务时请按参数表设置进度模式与进度配置）',
     label: '新建任务',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['title'], {
@@ -1843,7 +1843,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
   const taskUpdateFieldsTool = buildWriteTool({
     name: 'task.updateFields',
     description:
-      '修改单个任务字段（支持原地将普通任务升级为进度型任务：在 changes 中传 dateMode="progress" 与 progressConfig，或修改已有进度配置）',
+      '修改单个任务字段（支持原地将普通任务升级为进度型任务，或按参数表修改已有进度配置）',
     label: '修改任务字段',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['taskId', 'changes'], {
@@ -5960,7 +5960,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const progressLogTool = buildWriteTool({
     name: 'progress.log',
-    description: '记录任务/项目进度并同步更新任务的 progressConfig.currentCount 与 logs（支持 taskId、progressRecord ID 或唯一任务名解析）',
+    description: '记录任务/项目进度并同步更新任务累计进度与历史记录（支持按任务编号、进度记录编号或唯一任务名定位）',
     label: '记录进度',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['value'], {

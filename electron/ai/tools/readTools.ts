@@ -1285,7 +1285,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const recordsSearchFulltextTool: AgentRegisteredTool = {
     definition: {
       name: 'records.search_fulltext',
-      description: '对日记、任务、周复盘和一周回顾信进行全文检索（优先 FTS5 索引，不可用时自动降级为安全关键词匹配）。',
+      description: '对日记、任务、周复盘和一周回顾信进行全文检索（优先全文索引，不可用时自动切换关键词匹配）。',
       parameters: {
         type: 'object',
         required: ['query'],
@@ -1416,7 +1416,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const journalReadRangeTool: AgentRegisteredTool = {
     definition: {
       name: 'journal.read_range',
-      description: '读取指定日期范围内的日记；summary_list 返回精简摘要，full_entries 返回不截断的完整日记正文。',
+      description: '读取指定日期范围内的日记；支持精简摘要列表模式与完整正文模式。',
       parameters: {
         type: 'object',
         properties: {
@@ -1833,7 +1833,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const memorySearchTool: AgentRegisteredTool = {
     definition: {
       name: 'memory.search',
-      description: '检索长期记忆仓库（自动排除设为 excluded_from_ai 与 local_only 的记忆项）。',
+      description: '检索长期记忆仓库（自动排除用户设为不对助手公开与仅本机保留的记忆项）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1946,7 +1946,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const profileGetTool: AgentRegisteredTool = {
     definition: {
       name: 'profile.get',
-      description: '读取用户结构化画像字段（自动排除设为 excluded_from_ai 与 local_only 的字段）。',
+      description: '读取用户结构化画像字段（自动排除用户设为不对助手公开与仅本机保留的字段）。',
       parameters: {
         type: 'object',
         properties: {
@@ -2098,7 +2098,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const reflectionLettersListTool: AgentRegisteredTool = {
     definition: {
       name: 'reflectionLetters.list',
-      description: '列出每周回顾信（reflectionLetters），自动过滤已软删除记录。',
+      description: '列出每周回顾信，自动过滤已软删除记录。',
       parameters: {
         type: 'object',
         properties: {
@@ -2164,7 +2164,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const dietFavoritesListTool: AgentRegisteredTool = {
     definition: {
       name: 'dietFavorites.list',
-      description: '列出饮食常吃收藏项（dietFavorites），支持关键词筛选，自动过滤已软删除项。',
+      description: '列出饮食常吃收藏项，支持关键词筛选，自动过滤已软删除项。',
       parameters: {
         type: 'object',
         properties: {
@@ -2284,7 +2284,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const taskOccurrencesListTool: AgentRegisteredTool = {
     definition: {
       name: 'taskOccurrences.list',
-      description: '查询周期任务的单日实例覆盖记录（taskOccurrences），支持按任务 ID、日期范围与状态过滤。',
+      description: '查询周期任务的单日实例覆盖记录，支持按任务 ID、日期范围与状态过滤。',
       parameters: {
         type: 'object',
         properties: {

@@ -651,7 +651,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     definition: freezeDefinition({
       name: 'memory.forget',
       description:
-        '遗忘（软删除移出有效记忆，支持在聊天中一键撤销恢复）指定的长期记忆或软承诺条目；属于 Tier B 高敏感操作，必须先经用户明确确认。',
+        '遗忘（软删除移出有效记忆，支持在聊天中一键撤销恢复）指定的长期记忆或软承诺条目；属于高敏感操作，必须先经用户明确确认。',
       parameters: {
         type: 'object',
         required: ['memoryId'],
@@ -803,7 +803,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     definition: freezeDefinition({
       name: 'profile.propose_update',
       description:
-        '为用户画像字段提交修订提案（绝不直接覆盖 user_locked 或 user_edited 字段，并遵守被拒冷却期）。',
+        '为用户画像字段提交修订提案（绝不直接覆盖用户已锁定或手动编辑过的字段，并遵守被拒冷却期）。',
       parameters: {
         type: 'object',
         required: ['fieldKey', 'proposedValue', 'rationale'],

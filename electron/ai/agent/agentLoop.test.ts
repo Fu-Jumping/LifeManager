@@ -27,6 +27,7 @@ import type {
   AgentToolExecutionOutcome,
 } from '../tools/toolContract';
 import {
+  DEFAULT_AGENT_SYSTEM_PROMPT,
   detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
   hasExplicitWriteRequest,
@@ -2768,6 +2769,11 @@ describe('agentLoop', () => {
       expect(detectUnverifiedWriteClaim('倒计时还没设好，等我确认日期后再帮你设好。')).toBe(false);
       expect(detectUnverifiedWriteClaim('需要我帮你设好这个倒计时吗？')).toBe(false);
       expect(detectUnverifiedWriteClaim('等你把时间安排好了告诉我一声就行。')).toBe(false);
+
+      // 3c. 系统提示词瘦身与防膨胀守卫
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(2500);
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toMatch(/部分成功|部分失败/);
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('不可撤销');
 
       // 4. RC-5 WC-01: resumeAgentLoop 禁止 modifiedArgsByToolCallId 换靶修改 taskId，且不消耗原待审批卡片
       const pauseRegistry = createTestRegistry(async () => ({
