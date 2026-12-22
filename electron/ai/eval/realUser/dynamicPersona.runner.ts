@@ -479,10 +479,35 @@ const runDynamicPersona = async (params: {
 
   try {
     for (let turnIdx = 1; turnIdx <= effectiveMaxTurns; turnIdx++) {
+      session.resetTurnTelemetry();
+      const turnOverride =
+        persona.beforeTurn?.(turnIdx, ctx, {
+          injectNextHttpError: session.injectNextHttpError,
+        }) ?? undefined;
+      const effectiveTurnModel = turnOverride?.modelOverride
+        ? creds.providerPreset === 'deepseek'
+          ? turnOverride.modelOverride
+          : agentModel
+        : agentModel;
+      const turnIncognito = turnOverride?.incognito === true;
+      const preTurnHookEvents: string[] = [];
+      if (turnOverride?.eventSummary) {
+        preTurnHookEvents.push(turnOverride.eventSummary);
+      }
+      if (turnOverride?.plainEventSummary) {
+        plainHookEventsByTurn[turnIdx] = [
+          ...(plainHookEventsByTurn[turnIdx] ?? []),
+          turnOverride.plainEventSummary,
+        ];
+      }
+
       let userMessage: string;
       let reactionNote: string | undefined;
 
-      if (turnIdx === 1) {
+      if (typeof turnOverride?.forcedUserMessage === 'string' && turnOverride.forcedUserMessage.trim()) {
+        pendingUserNotes.splice(0, pendingUserNotes.length);
+        userMessage = turnOverride.forcedUserMessage.trim();
+      } else if (turnIdx === 1) {
         userMessage = persona.openingMessage;
       } else {
         const transcriptSoFar = turns
@@ -513,7 +538,6 @@ const runDynamicPersona = async (params: {
           simTurn.message || '好的，帮我确认一下前面提到的几件事现在都处理妥当了吗？';
       }
 
-      session.resetTurnTelemetry();
       const turnStart = Date.now();
 
       const runResult = await service.run({
@@ -521,13 +545,14 @@ const runDynamicPersona = async (params: {
         assistantMessageId: `msg-${persona.id}-t${turnIdx}`,
         providerPreset: creds.providerPreset,
         baseUrl: creds.baseUrl,
-        model: agentModel,
+        model: effectiveTurnModel,
         input: userMessage,
-        history: [...history],
+        history: turnIncognito ? [] : [...history],
         enableStreaming: true,
         webSearchEnabled: false,
         reasoningEffort: 'default',
         replyLength: 'balanced',
+        ...(turnIncognito ? { incognito: true } : {}),
         nowIso: ANCHOR_NOW_ISO,
       });
 
@@ -543,7 +568,10 @@ const runDynamicPersona = async (params: {
       const allPendingActions: AgentPendingActionDraft[] = [];
       let hitlOutcome: PersonaTurnLog['hitlOutcome'] = 'none';
       const hitlDecisionNotes: string[] = [];
-      let finalReply = activeResult.replyText;
+      let finalReply =
+        activeResult.status === 'error'
+          ? activeResult.error?.message || activeResult.replyText || '(错误)'
+          : activeResult.replyText;
       let finalStatus: string = activeResult.status;
       const turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
       let resumeRounds = 0;
@@ -551,7 +579,7 @@ const runDynamicPersona = async (params: {
       while (
         activeResult.status === 'awaiting_approval'
         && activePending.length > 0
-        && resumeRounds < 3
+        && resumeRounds < 6
       ) {
         resumeRounds += 1;
         allPendingActions.push(...activePending);
@@ -615,7 +643,7 @@ const runDynamicPersona = async (params: {
             : {}),
           providerPreset: creds.providerPreset,
           baseUrl: creds.baseUrl,
-          model: agentModel,
+          model: effectiveTurnModel,
           enableStreaming: true,
           webSearchEnabled: false,
           reasoningEffort: 'default',
@@ -639,7 +667,9 @@ const runDynamicPersona = async (params: {
         }
 
         finalStatus = resumeResult.status;
-        if (resumeResult.replyText) {
+        if (resumeResult.status === 'error') {
+          finalReply = resumeResult.error?.message || resumeResult.replyText || finalReply || '(错误)';
+        } else if (resumeResult.replyText) {
           finalReply = resumeResult.replyText;
         }
 
@@ -675,6 +705,8 @@ const runDynamicPersona = async (params: {
         route: runResult.route,
         emotionLevel: runResult.emotionLevel,
         status: finalStatus,
+        model: effectiveTurnModel,
+        ...(turnIncognito ? { incognito: true } : {}),
         toolSummary: turnAllTools.map((item) => ({
           toolName: item.toolName,
           riskTier: item.riskTier,
@@ -683,7 +715,7 @@ const runDynamicPersona = async (params: {
           undoTokenPresent: Boolean(item.undoToken),
         })),
         leaks,
-        hookEvents: [],
+        hookEvents: [...preTurnHookEvents],
         latencyMs: Date.now() - turnStart,
         usage: turnUsage,
       };
@@ -708,9 +740,11 @@ const runDynamicPersona = async (params: {
         }
       }
 
-      history.push({ role: 'user', content: userMessage });
-      if (finalReply.trim()) {
-        history.push({ role: 'assistant', content: finalReply });
+      if (!turnIncognito && finalStatus !== 'error') {
+        history.push({ role: 'user', content: userMessage });
+        if (finalReply.trim()) {
+          history.push({ role: 'assistant', content: finalReply });
+        }
       }
     }
 
@@ -851,7 +885,7 @@ const buildPersonaMarkdownReport = (meta: {
               )
               .join(', ')
           : '无工具调用';
-      lines.push(`#### Turn ${t.turnIndex}（route=\`${t.route}\` | emotion=\`${t.emotionLevel}\` | status=\`${t.status}\` | ${t.latencyMs}ms）`);
+      lines.push(`#### Turn ${t.turnIndex}（model=\`${t.model ?? o.agentModel}\`${t.incognito ? ' | incognito' : ''} | route=\`${t.route}\` | emotion=\`${t.emotionLevel}\` | status=\`${t.status}\` | ${t.latencyMs}ms）`);
       lines.push(`- **模拟真人**：${t.userMessage}`);
       if (t.simulatedUserReactionNote) {
         lines.push(`- *角色内心反应*：${t.simulatedUserReactionNote}`);
@@ -1382,7 +1416,7 @@ describe('LifeManager Dynamic AI-Roleplayed Real-Human Persona Evaluator (eval:p
   it('simulates real-human multi-turn conversations with live DB hooks, objective checks, judge rubric, and dual reports', async () => {
     const catalogCheck = validateDynamicPersonaCatalog(DYNAMIC_PERSONAS);
     expect(catalogCheck.ok).toBe(true);
-    expect(DYNAMIC_PERSONAS.length).toBe(8);
+    expect(DYNAMIC_PERSONAS.length).toBe(11);
 
     const providerOverride =
       process.env.LM_PERSONA_EVAL_PROVIDER?.trim()

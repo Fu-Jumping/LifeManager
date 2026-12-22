@@ -327,7 +327,7 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
-  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (8 dynamic personas)', () => {
+  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (11 dynamic personas)', () => {
     const realDry = spawnSync(
       process.execPath,
       [path.join(repoRoot, 'scripts/eval/run-eval-real.mjs'), '--dry-run'],
@@ -348,6 +348,9 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(personaDry.stdout).toContain('P6_DEEP_THINKER_LONG_TERM');
     expect(personaDry.stdout).toContain('P7_HABIT_FOCUS_AND_UNDO_CHAOS');
     expect(personaDry.stdout).toContain('P8_PARTIAL_APPROVAL_AND_MODIFY_CARD');
+    expect(personaDry.stdout).toContain('P9_NOTES_CURATOR_AND_MODIFIED_CARD_AWARENESS');
+    expect(personaDry.stdout).toContain('P10_SEMESTER_COURSE_AND_COUNTDOWN_PLANNER');
+    expect(personaDry.stdout).toContain('P11_RESILIENCE_MODEL_SWITCH_AND_INCOGNITO');
   });
 });
 

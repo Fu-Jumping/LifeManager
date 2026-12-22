@@ -375,6 +375,7 @@ export interface LiveAgentSessionHandle {
   service: AIAgentService;
   creds: LiveEvalCredentials;
   secretValues: string[];
+  injectNextHttpError: (statusCode: number, bodyText?: string, count?: number) => void;
   resetTurnTelemetry: () => void;
   getTurnTelemetry: () => {
     wireCalls: WireStepTelemetry[];
@@ -394,6 +395,11 @@ export const createLiveAgentSession = async (options: {
 
   let activeWireBucket: WireStepTelemetry[] = [];
   let activeStreamEvents: Array<{ kind: string; payload: string }> = [];
+  let pendingInjectedError: {
+    statusCode: number;
+    bodyText: string;
+    remaining: number;
+  } | null = null;
 
   const tappedFetch: typeof fetch = async (input, init) => {
     const url =
@@ -422,6 +428,38 @@ export const createLiveAgentSession = async (options: {
     const approxChars = JSON.stringify(messages).length;
 
     const reqStart = Date.now();
+    if (pendingInjectedError && pendingInjectedError.remaining > 0) {
+      const { statusCode, bodyText } = pendingInjectedError;
+      pendingInjectedError.remaining -= 1;
+      if (pendingInjectedError.remaining <= 0) {
+        pendingInjectedError = null;
+      }
+      const simulatedResponse = new Response(bodyText, {
+        status: statusCode,
+        headers: { 'Content-Type': 'application/json' },
+      });
+      activeWireBucket.push({
+        url,
+        model: String(bodyObj.model ?? ''),
+        stream: Boolean(bodyObj.stream),
+        ...(bodyObj.reasoning_effort !== undefined
+          ? { reasoningEffortSent: bodyObj.reasoning_effort }
+          : {}),
+        ...(bodyObj.thinking !== undefined ? { thinkingSent: bodyObj.thinking } : {}),
+        messagesCount: messages.length,
+        estimatedWireTokens: Math.round(approxChars / 2.2),
+        compactionDigestDetected,
+        assistantToolCallMessagesCount: assistantToolMsgs.length,
+        assistantWithReasoningContentCount: assistantWithReasoning.length,
+        toolCallPairingValid: pairing.valid,
+        ...(pairing.error ? { toolCallPairingError: pairing.error } : {}),
+        httpStatus: statusCode,
+        latencyMs: Date.now() - reqStart,
+        errorSnippet: redactSecrets(bodyText.slice(0, 500), secretValues),
+      });
+      return simulatedResponse;
+    }
+
     try {
       const response = await globalThis.fetch(input, init);
       const latencyMs = Date.now() - reqStart;
@@ -504,9 +542,24 @@ export const createLiveAgentSession = async (options: {
     service,
     creds,
     secretValues,
+    injectNextHttpError: (statusCode: number, bodyText?: string, count = 1) => {
+      const normalizedCount = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 1;
+      if (normalizedCount <= 0) {
+        pendingInjectedError = null;
+        return;
+      }
+      pendingInjectedError = {
+        statusCode,
+        bodyText:
+          bodyText
+          ?? JSON.stringify({ error: { message: 'Simulated transient upstream 500 error' } }),
+        remaining: normalizedCount,
+      };
+    },
     resetTurnTelemetry: () => {
       activeWireBucket = [];
       activeStreamEvents = [];
+      pendingInjectedError = null;
     },
     getTurnTelemetry: () => ({
       wireCalls: [...activeWireBucket],
