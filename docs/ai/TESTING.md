@@ -41,7 +41,7 @@ npm run dev
 - `eval:l3`：L3 精选 14 组多轮真人剧本（4 红线 + 10 能力，支持 `--mode dry-run`）
 - `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe` 或 `--exe <安装路径>`）真机 10 项验收（含打包技能、流式落盘、项目进度直点、界面手改后聊天撤销覆盖保护弹窗、设置无改动关闭、记忆中文标签、睡眠纯午睡/跨午夜提示、真实关窗零崩溃与正式库 MD5 零漂移，~24 秒 / ¥0，支持 `--live`）
 - `eval:real`：精选 24 组高对抗真人多轮固定剧本（跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
-- `eval:persona`：5 组动态 AI 扮演真人评测（另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/修改确认卡，含中途模拟界面手改库触发撤销保护，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
+- `eval:persona`：8 组动态 AI 扮演真人评测（另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/部分批准/改参确认卡，覆盖深度思考大库、习惯番茄钟撤销与中途模拟界面手改库，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
 - `build`：做 TypeScript + Vite 正式构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 

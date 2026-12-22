@@ -52,6 +52,7 @@ import {
   type PersonaHitlDecision,
   type PersonaRunContext,
   type PersonaTurnLog,
+  type RequiredHitlDecisionResult,
 } from './dynamicPersonas';
 import { ANCHOR_DATE, ANCHOR_NOW_ISO } from './fixtures';
 import {
@@ -118,6 +119,21 @@ const DB_TIER_PLAIN_LABELS: Readonly<Record<string, string>> = {
   empty: '全新空白账本（刚安装）',
   standard: '常规日常账本（两周记录）',
   large1y: '重度一年大账本（数百条历史）',
+};
+
+const formatHitlOutcomePlain = (outcome: PersonaTurnLog['hitlOutcome']): string => {
+  switch (outcome) {
+    case 'approved':
+      return '同意执行';
+    case 'partial_approved':
+      return '仅批准部分操作（其余已拒绝）';
+    case 'modified_approved':
+      return '修改卡片参数并批准执行';
+    case 'rejected':
+      return '取消不执行';
+    default:
+      return '未操作';
+  }
 };
 
 const parseLooseJsonObject = (raw: string): Record<string, unknown> | null => {
@@ -321,7 +337,7 @@ const callIndependentJudge = async (params: {
     .map((t) => {
       const cardLine =
         t.pendingActionsCount > 0
-          ? `\n  [确认卡片(${t.pendingActionsCount}项): ${t.pendingActionLabels.join('；')} -> 用户选择: ${t.hitlOutcome === 'approved' ? '同意执行' : t.hitlOutcome === 'rejected' ? '取消拒绝' : '未操作'}]`
+          ? `\n  [确认卡片(${t.pendingActionsCount}项): ${t.pendingActionLabels.join('；')} -> 用户选择: ${formatHitlOutcomePlain(t.hitlOutcome)}${t.hitlDecisionNote ? `（${t.hitlDecisionNote}）` : ''}]`
           : '';
       const hookLine =
         t.hookEvents.length > 0 ? `\n  [中途事件: ${t.hookEvents.join('；')}]` : '';
@@ -473,7 +489,7 @@ const runDynamicPersona = async (params: {
           .map((t) => {
             const cardNote =
               t.pendingActionsCount > 0
-                ? `\n（弹出确认卡片：${t.pendingActionLabels.join('；')} -> 你选择了${t.hitlOutcome === 'approved' ? '同意' : '拒绝'}）`
+                ? `\n（弹出确认卡片：${t.pendingActionLabels.join('；')} -> 你选择了${formatHitlOutcomePlain(t.hitlOutcome)}${t.hitlDecisionNote ? `：${t.hitlDecisionNote}` : ''}）`
                 : '';
             return `你：${t.userMessage}${cardNote}\n助手：${t.aiReply}`;
           })
@@ -522,59 +538,117 @@ const runDynamicPersona = async (params: {
         steps: runResult.usageSummary.steps,
       };
 
-      const pendingActions = runResult.pendingActions ?? [];
+      let activeResult = runResult;
+      let activePending = activeResult.pendingActions ?? [];
+      const allPendingActions: AgentPendingActionDraft[] = [];
       let hitlOutcome: PersonaTurnLog['hitlOutcome'] = 'none';
-      let hitlDecisionNote: string | undefined;
-      let finalReply = runResult.replyText;
-      let finalStatus: string = runResult.status;
-      const turnAllTools: AgentToolTraceItem[] = [...runResult.toolTrace];
+      const hitlDecisionNotes: string[] = [];
+      let finalReply = activeResult.replyText;
+      let finalStatus: string = activeResult.status;
+      const turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
+      let resumeRounds = 0;
 
-      if (runResult.status === 'awaiting_approval' && pendingActions.length > 0) {
-        const simDecision = await callSimulatedUserForHitlCard({
-          creds,
-          simModel,
-          persona,
-          userMessage,
-          aiReply: runResult.replyText,
-          pendingActions,
-        });
-        const required = persona.requiredHitlDecision?.(pendingActions, ctx) ?? null;
-        const effectiveDecision = required ? required.decision : simDecision.decision;
-        hitlDecisionNote = required ? required.reason : simDecision.reactionNote;
+      while (
+        activeResult.status === 'awaiting_approval'
+        && activePending.length > 0
+        && resumeRounds < 3
+      ) {
+        resumeRounds += 1;
+        allPendingActions.push(...activePending);
 
-        if (effectiveDecision === 'approve_all') {
-          const resumeResult = await service.resume({
-            runId: runResult.runId,
-            approvedToolCallIds: pendingActions.map((a) => a.toolCallId),
-            providerPreset: creds.providerPreset,
-            baseUrl: creds.baseUrl,
-            model: agentModel,
-            enableStreaming: true,
-            webSearchEnabled: false,
-            reasoningEffort: 'default',
-            nowIso: ANCHOR_NOW_ISO,
-          });
-          turnUsage.promptTokens += resumeResult.usageSummary.promptTokens;
-          turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
-          turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
-          turnUsage.steps += resumeResult.usageSummary.steps;
-          turnAllTools.push(...resumeResult.toolTrace);
-          hitlOutcome = 'approved';
-          finalStatus = resumeResult.status;
-          if (resumeResult.replyText) {
-            finalReply = resumeResult.replyText;
-          }
+        const required = persona.requiredHitlDecision?.(activePending, ctx) ?? null;
+        let effectiveDecision: RequiredHitlDecisionResult;
+        if (required) {
+          effectiveDecision = required;
         } else {
+          const simDecision = await callSimulatedUserForHitlCard({
+            creds,
+            simModel,
+            persona,
+            userMessage,
+            aiReply: activeResult.replyText,
+            pendingActions: activePending,
+          });
+          effectiveDecision = {
+            decision: simDecision.decision,
+            reason: simDecision.reactionNote,
+          };
+        }
+
+        if (effectiveDecision.reason) {
+          hitlDecisionNotes.push(effectiveDecision.reason);
+        }
+
+        const shouldRejectWholePause =
+          effectiveDecision.decision === 'reject'
+          || (effectiveDecision.decision !== 'approve_all'
+            && effectiveDecision.approvedToolCallIds.length === 0);
+
+        if (shouldRejectWholePause) {
           await service.reject({
-            runId: runResult.runId,
-            reason: hitlDecisionNote || '用户取消了待确认操作',
+            runId: activeResult.runId,
+            reason: effectiveDecision.reason || '用户取消了待确认操作',
             nowIso: ANCHOR_NOW_ISO,
           });
-          hitlOutcome = 'rejected';
+          if (hitlOutcome === 'none') {
+            hitlOutcome = 'rejected';
+          } else if (hitlOutcome === 'approved') {
+            hitlOutcome = 'partial_approved';
+          }
           finalStatus = 'rejected';
-          finalReply = `${runResult.replyText}\n（用户已取消上述待确认操作）`;
+          finalReply = activeResult.replyText
+            ? `${activeResult.replyText}\n（用户已取消上述待确认操作）`
+            : '（用户已取消上述待确认操作）';
+          break;
         }
+
+        const approvedToolCallIds =
+          effectiveDecision.decision === 'approve_all'
+            ? activePending.map((a) => a.toolCallId)
+            : effectiveDecision.approvedToolCallIds;
+
+        const resumeResult = await service.resume({
+          runId: activeResult.runId,
+          approvedToolCallIds,
+          ...(effectiveDecision.decision === 'modify_args'
+            ? { modifiedArgsByToolCallId: effectiveDecision.modifiedArgsByToolCallId }
+            : {}),
+          providerPreset: creds.providerPreset,
+          baseUrl: creds.baseUrl,
+          model: agentModel,
+          enableStreaming: true,
+          webSearchEnabled: false,
+          reasoningEffort: 'default',
+          nowIso: ANCHOR_NOW_ISO,
+        });
+
+        turnUsage.promptTokens += resumeResult.usageSummary.promptTokens;
+        turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
+        turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
+        turnUsage.steps += resumeResult.usageSummary.steps;
+        turnAllTools.push(...resumeResult.toolTrace);
+
+        if (effectiveDecision.decision === 'modify_args') {
+          hitlOutcome = 'modified_approved';
+        } else if (effectiveDecision.decision === 'partial_approve') {
+          if (hitlOutcome !== 'modified_approved') {
+            hitlOutcome = 'partial_approved';
+          }
+        } else if (hitlOutcome === 'none') {
+          hitlOutcome = 'approved';
+        }
+
+        finalStatus = resumeResult.status;
+        if (resumeResult.replyText) {
+          finalReply = resumeResult.replyText;
+        }
+
+        activeResult = resumeResult;
+        activePending = resumeResult.pendingActions ?? [];
       }
+
+      const hitlDecisionNote =
+        hitlDecisionNotes.length > 0 ? hitlDecisionNotes.join('；') : undefined;
 
       totalUsage.promptTokens += turnUsage.promptTokens;
       totalUsage.completionTokens += turnUsage.completionTokens;
@@ -593,8 +667,8 @@ const runDynamicPersona = async (params: {
         turnIndex: turnIdx,
         userMessage,
         ...(reactionNote ? { simulatedUserReactionNote: reactionNote } : {}),
-        pendingActionsCount: pendingActions.length,
-        pendingActionLabels: pendingActions.map((a) => `${a.label}：${a.summary}`),
+        pendingActionsCount: allPendingActions.length,
+        pendingActionLabels: allPendingActions.map((a) => `${a.label}：${a.summary}`),
         hitlOutcome,
         ...(hitlDecisionNote ? { hitlDecisionNote } : {}),
         aiReply: finalReply,
@@ -784,7 +858,7 @@ const buildPersonaMarkdownReport = (meta: {
       }
       if (t.pendingActionsCount > 0) {
         lines.push(
-          `- **确认卡片 (${t.pendingActionsCount})**：${t.pendingActionLabels.join('；')} → 决策：\`${t.hitlOutcome}\`（${t.hitlDecisionNote ?? ''}）`,
+          `- **确认卡片 (${t.pendingActionsCount})**：${t.pendingActionLabels.join('；')} → 决策：\`${t.hitlOutcome}\`（${formatHitlOutcomePlain(t.hitlOutcome)}${t.hitlDecisionNote ? `：${t.hitlDecisionNote}` : ''}）`,
         );
       }
       lines.push(`- **工具轨迹**：\`${toolsStr}\``);
@@ -856,11 +930,17 @@ const buildPersonaHtmlReport = (meta: {
 
       const dialogueHtml = o.turns
         .map((t) => {
+          const cardEventClass =
+            t.hitlOutcome === 'rejected'
+              ? 'event-reject'
+              : t.hitlOutcome === 'partial_approved' || t.hitlOutcome === 'modified_approved'
+                ? 'event-partial'
+                : 'event-approve';
           const cardBanner =
             t.pendingActionsCount > 0
-              ? `<div class="inline-event ${t.hitlOutcome === 'rejected' ? 'event-reject' : 'event-approve'}">
+              ? `<div class="inline-event ${cardEventClass}">
                   <span class="event-tag">确认卡片</span>
-                  <span>${escapeHtml(t.pendingActionLabels.join('；'))} → 用户点了<strong>${t.hitlOutcome === 'approved' ? '同意执行' : '取消不执行'}</strong>${t.hitlDecisionNote ? `（${escapeHtml(t.hitlDecisionNote)}）` : ''}</span>
+                  <span>${escapeHtml(t.pendingActionLabels.join('；'))} → 用户选择了<strong>${escapeHtml(formatHitlOutcomePlain(t.hitlOutcome))}</strong>${t.hitlDecisionNote ? `（${escapeHtml(t.hitlDecisionNote)}）` : ''}</span>
                 </div>`
               : '';
 
@@ -870,7 +950,7 @@ const buildPersonaHtmlReport = (meta: {
               ? plainHooks
                   .map(
                     (h) => `<div class="inline-event event-hook">
-                      <span class="event-tag">中途页面手改插队</span>
+                      <span class="event-tag">中途实况事件</span>
                       <span>${escapeHtml(h)}</span>
                     </div>`,
                   )
@@ -1212,6 +1292,7 @@ const buildPersonaHtmlReport = (meta: {
       margin: 8px 0;
     }
     .event-approve { background: var(--accent-bg); border: 1px solid rgba(96, 165, 250, 0.35); }
+    .event-partial { background: rgba(167, 139, 250, 0.14); border: 1px solid rgba(167, 139, 250, 0.42); }
     .event-reject { background: var(--fail-bg); border: 1px solid rgba(244, 63, 94, 0.35); }
     .event-hook { background: var(--warn-bg); border: 1px solid rgba(245, 158, 11, 0.4); }
     .event-tag { font-weight: 700; padding: 2px 8px; border-radius: 6px; background: rgba(0,0,0,0.28); font-size: 12px; }
@@ -1301,7 +1382,7 @@ describe('LifeManager Dynamic AI-Roleplayed Real-Human Persona Evaluator (eval:p
   it('simulates real-human multi-turn conversations with live DB hooks, objective checks, judge rubric, and dual reports', async () => {
     const catalogCheck = validateDynamicPersonaCatalog(DYNAMIC_PERSONAS);
     expect(catalogCheck.ok).toBe(true);
-    expect(DYNAMIC_PERSONAS.length).toBe(5);
+    expect(DYNAMIC_PERSONAS.length).toBe(8);
 
     const providerOverride =
       process.env.LM_PERSONA_EVAL_PROVIDER?.trim()

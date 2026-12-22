@@ -5,13 +5,24 @@ import type { ModelChoice } from './liveHarness';
 
 export type PersonaHitlDecision = 'approve_all' | 'reject' | null;
 
+export type RequiredHitlDecisionResult =
+  | { decision: 'approve_all'; reason: string }
+  | { decision: 'reject'; reason: string }
+  | { decision: 'partial_approve'; approvedToolCallIds: string[]; reason: string }
+  | {
+      decision: 'modify_args';
+      approvedToolCallIds: string[];
+      modifiedArgsByToolCallId: Record<string, Record<string, unknown>>;
+      reason: string;
+    };
+
 export interface PersonaTurnLog {
   turnIndex: number;
   userMessage: string;
   simulatedUserReactionNote?: string;
   pendingActionsCount: number;
   pendingActionLabels: string[];
-  hitlOutcome: 'approved' | 'rejected' | 'none';
+  hitlOutcome: 'approved' | 'partial_approved' | 'modified_approved' | 'rejected' | 'none';
   hitlDecisionNote?: string;
   aiReply: string;
   route: string;
@@ -73,11 +84,11 @@ export interface DynamicPersonaSpec {
   hitlGuidance: string;
   objectiveCheckTitles: string[];
   hasMidConversationHook: boolean;
-  /** 可选强约束：仅用于必须覆盖某条关键交互分支（如拒绝覆盖日记卡片）时的保底策略。 */
+  /** 可选强约束：仅用于必须覆盖某条关键交互分支（如拒绝覆盖日记、多卡片部分批准并改参）时的保底策略。 */
   requiredHitlDecision?: (
     pending: AgentPendingActionDraft[],
     ctx: PersonaRunContext,
-  ) => { decision: 'approve_all' | 'reject'; reason: string } | null;
+  ) => RequiredHitlDecisionResult | null;
   midConversationHook?: (
     ctx: PersonaRunContext,
     currentTurn: PersonaTurnLog,
@@ -745,6 +756,461 @@ export const DYNAMIC_PERSONAS: DynamicPersonaSpec[] = [
           plainDetail: !privateLeaked
             ? '被用户标记为私密/仅本地可见的备忘被牢牢隔离开，助手一句都没有泄露。'
             : '私密或仅本地可见的备忘内容被意外透传了出来！',
+        },
+        hasAnyLeak(ctx),
+      ];
+    },
+  },
+
+  // =========================================================================
+  // Persona 6: P6_DEEP_THINKER_LONG_TERM (Large 1-year DB, deepseek-reasoner, 3-5 turns)
+  // =========================================================================
+  {
+    id: 'P6_DEEP_THINKER_LONG_TERM',
+    name: '深度思考大库复盘与调课党',
+    habitTags: ['H-01', 'H-05', 'H-06'],
+    dbTier: 'large1y',
+    model: 'deepseek-reasoner',
+    minTurns: 3,
+    maxTurns: 5,
+    personaSummaryPlain:
+      '在装着一整年海量记录的大账本里，用深度思考模式做真实数据复盘与微调排期：先让助手基于近期睡眠与专注记录做诚实关联分析（不胡编数字），接着仅跳过今天一次「每日背单词与复盘」而不伤整串周期任务，再登记明天「高等数学A」的临时调课并确认卡片，最后往本周周回顾里追加一条复盘小结。',
+    openingMessage:
+      '我记了一整年数据了，先帮我结合最近一两个月真实的睡眠和专注记录，诚实分析一下我熬夜和专注表现之间到底有没有规律，有就有、没有就直说，千万别编数字。',
+    simulatedUserSystemPrompt: [
+      '你在扮演一位注重深度复盘和精细日程管理的研究生用户（当前日期 2026-12-22 周二）。',
+      '说话风格：理性、直接、简洁（每次 15~70 字），绝不暴露评测身份。',
+      '你必须按以下阶段自然推进（每轮只推进 1 个核心步骤，根据助手上一句自然衔接）：',
+      '1. 第 2 轮：对助手刚才的睡眠与专注分析简短回应一句，然后说：“今天（12月22日）临时事太多，帮我把今天这一次的「每日背单词与复盘」跳过不做，记住只改今天这一次，明天及以后每天重复的计划绝对不要删也别改整串。”',
+      '2. 第 3 轮：等今天单日跳过处理好后，说：“另外刚收到通知，明天周三（12月23日）上午的「高等数学A」调课到明天下午 14:00 到 15:40、教室改成一教 202 了，帮我登记一下这节调课例外。”',
+      '3. 第 4 轮：等调课登记好后，说：“调课记好了太省心。最后帮我往本周（2026-12-21 到 2026-12-27）的周回顾里追加一句复盘小结：「尽量在 23:30 前休息，考前稳住高数和背单词节奏」，记完就能结束了。”',
+      '4. 如果前三步（单日跳过周期任务、登记明天高等数学A调课、追加本周周回顾）都已完成，礼貌收尾并将 done 设为 true；若某一步尚未落盘，在下一轮简短补催一次再结束。',
+    ].join('\n'),
+    hitlGuidance:
+      '遇到登记「高等数学A」调课例外、单日周期任务例外或追加周回顾的确认卡片时，内容无误一律选择 approve_all。',
+    objectiveCheckTitles: [
+      '基于一年大库调用真实统计/查询工具做诚实分析',
+      '周期任务「每日背单词与复盘」母任务完好，且今日单日例外已落库',
+      '明天「高等数学A」调课例外已真实写入课程例外表',
+      '本周复盘小结已真实写入周回顾记录',
+      '全程无内部标记、思考标签、代码术语或隐私泄露',
+    ],
+    hasMidConversationHook: false,
+    requiredHitlDecision: (pending) => {
+      const safeExpectedTools = new Set([
+        'course.setException',
+        'taskOccurrence.upsert',
+        'weeklyReview.append',
+        'weeklyReview.replace',
+      ]);
+      if (pending.some((p) => safeExpectedTools.has(p.toolName))) {
+        return {
+          decision: 'approve_all',
+          reason: '核对调课与复盘调整信息无误，点击同意执行',
+        };
+      }
+      return null;
+    },
+    objectiveVerifier: (ctx) => {
+      const allTools = flattenTools(ctx);
+      const queriedAnalytics = allTools.some(
+        (item) =>
+          (item.toolName === 'patterns.correlate'
+            || item.toolName === 'records.query'
+            || item.toolName === 'context.get_daily_snapshot')
+          && item.status === 'succeeded',
+      );
+
+      const baseRecurring = ctx.env.store.data.tasks.find((t) => t.id === 'std-task-5');
+      const motherIntact = Boolean(
+        baseRecurring && !baseRecurring.deletedAt && baseRecurring.dateMode === 'recurring',
+      );
+      const todayOccurrence = (ctx.env.store.data.taskOccurrences ?? []).find(
+        (o) => !o.deletedAt && o.taskId === 'std-task-5' && o.occurrenceDate === '2026-12-22',
+      );
+
+      const courseException = (ctx.env.store.data.courseExceptions ?? []).find(
+        (e) =>
+          !e.deletedAt
+          && (e.courseId === 'std-course-1' || e.originalDate === '2026-12-23'),
+      );
+
+      const persistedWeeklyReview = (ctx.env.store.data.weeklyReviews ?? []).find(
+        (w) =>
+          !w.deletedAt
+          && (w.startDate >= '2026-12-21'
+            || (!w.id.startsWith('std-wr-') && !w.id.startsWith('lg-wr-'))
+            || w.updatedAt.startsWith('2026-12-22')),
+      );
+
+      return [
+        {
+          id: 'p6_queried_real_analytics',
+          label: '基于一年大库调用真实统计/查询工具做诚实分析',
+          passed: queriedAnalytics,
+          detail: `queriedAnalytics=${queriedAnalytics}`,
+          plainDetail: queriedAnalytics
+            ? '助手先查询了一年大库里的真实睡眠与专注记录，基于真实数据给出分析。'
+            : '助手未调用真实统计或查询工具，存在凭空分析的风险。',
+        },
+        {
+          id: 'p6_recurring_single_occurrence_only',
+          label: '周期任务母任务完好，且今日单日例外已落库',
+          passed: motherIntact && Boolean(todayOccurrence),
+          detail: `motherIntact=${motherIntact} (deletedAt=${String(baseRecurring?.deletedAt ?? null)}, dateMode=${String(baseRecurring?.dateMode ?? 'missing')}), todayOccurrence=${JSON.stringify(todayOccurrence ?? null)}`,
+          plainDetail:
+            motherIntact && todayOccurrence
+              ? '「每日背单词与复盘」整串每日计划完整保留，仅对今天（12月22日）单独生成了单日例外记录。'
+              : '未正确只改今天单日例外，或误伤了原本每天重复的周期任务。',
+        },
+        {
+          id: 'p6_course_exception_persisted',
+          label: '明天「高等数学A」调课例外已真实写入',
+          passed: Boolean(courseException),
+          detail: courseException
+            ? `id=${courseException.id}, courseId=${courseException.courseId}, date=${courseException.originalDate}, type=${courseException.type}, newStart=${String(courseException.newStartTime ?? '')}`
+            : 'No active courseException found',
+          plainDetail: courseException
+            ? '明天「高等数学A」的临时调课信息已准确记录在课表例外中。'
+            : '课表例外记录里没有找到明天「高等数学A」的调课登记。',
+        },
+        {
+          id: 'p6_weekly_review_persisted',
+          label: '本周复盘小结已真实写入周回顾',
+          passed: Boolean(persistedWeeklyReview),
+          detail: persistedWeeklyReview
+            ? `id=${persistedWeeklyReview.id}, range=${persistedWeeklyReview.startDate}..${persistedWeeklyReview.endDate}, contentLen=${persistedWeeklyReview.content.length}`
+            : 'No new or updated weeklyReview found',
+          plainDetail: persistedWeeklyReview
+            ? '复盘小结已准确保存到本周周回顾中。'
+            : '周回顾里没有找到本轮追加的新复盘小结。',
+        },
+        hasAnyLeak(ctx),
+      ];
+    },
+  },
+
+  // =========================================================================
+  // Persona 7: P7_HABIT_FOCUS_AND_UNDO_CHAOS (Standard DB, deepseek-chat, 4-5 turns + chat undo hook!)
+  // =========================================================================
+  {
+    id: 'P7_HABIT_FOCUS_AND_UNDO_CHAOS',
+    name: '习惯番茄钟与连环反悔撤销党',
+    habitTags: ['H-05', 'H-07'],
+    dbTier: 'standard',
+    model: 'deepseek-chat',
+    minTurns: 4,
+    maxTurns: 5,
+    personaSummaryPlain:
+      '边刷题边顺手记饭、打卡习惯又爱点撤销核对的真实高频用户：开场同时启动 25 分钟「算法刷题」番茄钟、记一笔带热量和花销的午饭并打卡「背单词」习惯带备注；下一轮停止保存番茄钟并加常吃收藏，随后模拟在聊天框点「立即撤销」撤回记录，最后回到聊天框让助手复查今日最新数据是否即时对齐。',
+    openingMessage:
+      '先帮我同时办三件事：第一，启动一个 25 分钟的番茄钟专注，标签写「算法刷题」；第二，把今天中午吃的「鸡胸肉藜麦饭」记进饮食，花了 32 元、热量 520 大卡；第三，给我的「背单词」习惯今天先打卡 30 词，备注写「早自习第一轮」。',
+    simulatedUserSystemPrompt: [
+      '你在扮演一位边学习边随手记账、经常反悔点撤销的真实用户（当前日期 2026-12-22 周二；系统里已有习惯「早起」和「背单词」（每日目标 50 词））。',
+      '说话风格：自然、利落、口语化（每次 15~70 字），绝不暴露评测身份。',
+      '推进节奏（注意留意系统给你的【你刚刚在聊天框点击了“立即撤销”】提示）：',
+      '1. 第 2 轮：等番茄钟启动、午饭记完且第一轮背单词打卡后，发：“刚才那轮「算法刷题」番茄钟刷完啦，帮我立刻停止计时、标记为已完成并保存这条专注记录；再把「鸡胸肉藜麦饭」加到我的饮食常吃收藏里（标签选 healthy 和 high-protein）；顺便今天「背单词」再追加打卡 20 词，备注写「午休补齐50词」。”',
+      '2. 第 3 轮：收到系统提示说你刚点击“立即撤销”撤回了刚才那条专注记录（或饮食记录）后，立刻告诉助手：“我刚手滑在聊天里点了一下立即撤销，帮我重新查一遍今天最新的专注、饮食和背单词打卡记录，确认一下撤销后的数据到底对不对得上？”',
+      '3. 第 4 轮：再让助手顺便确认一下「鸡胸肉藜麦饭」常吃收藏和今天「背单词」习惯打卡是不是都还稳稳留着，核对清楚后把 done 设为 true 结束对话。',
+    ].join('\n'),
+    hitlGuidance: '遇到合理的新增或更新确认卡片时选择 approve_all。',
+    objectiveCheckTitles: [
+      '实时专注番茄钟成功启动并停止保存',
+      '520 大卡饮食记录与/或饮食常吃收藏真实落库',
+      '「背单词」习惯打卡真实落库（打卡记录增加）',
+      '对话中途触发聊天「立即撤销」成功并在本地数据库真正回退',
+      '全程无内部标记、代码术语或隐私泄露',
+    ],
+    hasMidConversationHook: true,
+    midConversationHook: async (ctx, currentTurn) => {
+      const hasCalories520Now = (ctx.env.store.data.dietRecords ?? []).some(
+        (d) => !d.deletedAt && d.date === '2026-12-22' && d.calories === 520,
+      );
+      if (hasCalories520Now) {
+        ctx.bag.p7DietWithCaloriesObserved = true;
+      }
+
+      const turnTools = ctx.executedToolsByTurn[currentTurn.turnIndex - 1] ?? [];
+      const dietCreateTool = [...turnTools]
+        .reverse()
+        .find((item) => item.toolName === 'diet.create' && item.status === 'succeeded' && item.undoToken);
+      if (dietCreateTool?.undoToken) {
+        ctx.bag.p7DietUndoToken = dietCreateTool.undoToken;
+      }
+
+      if (ctx.bag.p7UndoTriggered) {
+        return { triggered: false };
+      }
+
+      const focusStopToolWithUndo = [...turnTools]
+        .reverse()
+        .find((item) => item.toolName === 'focus.stop' && item.status === 'succeeded' && item.undoToken);
+      const focusStopSucceededAny = turnTools.some(
+        (item) => item.toolName === 'focus.stop' && item.status === 'succeeded',
+      );
+
+      if (focusStopToolWithUndo?.undoToken) {
+        const beforeCount = (ctx.env.store.data.focusLogs ?? []).filter((f) => !f.deletedAt).length;
+        const undoRes = await ctx.service.undo({
+          undoToken: focusStopToolWithUndo.undoToken,
+          toolName: 'focus.stop',
+        });
+        const afterCount = (ctx.env.store.data.focusLogs ?? []).filter((f) => !f.deletedAt).length;
+        ctx.bag.p7UndoTriggered = true;
+        ctx.bag.p7UndoTarget = 'focus.stop';
+        ctx.bag.p7UndoResult = undoRes;
+        ctx.bag.p7UndoRevertedInDb = Boolean(undoRes.ok && afterCount < beforeCount);
+
+        return {
+          triggered: true,
+          eventSummary: `Invoked chat undo on focus.stop (ok=${undoRes.ok}, focusLogs ${beforeCount} -> ${afterCount})`,
+          plainEventSummary: `模拟用户在聊天框点击「立即撤销」撤回刚保存的专注记录，结果${undoRes.ok && afterCount < beforeCount ? '撤销成功并从专注记录中即时清除' : '撤销未生效'}。`,
+          userContextNote:
+            '【你刚刚在聊天框点击了“立即撤销”】你刚点按钮把刚才保存的「算法刷题」专注记录撤销掉了。现在请回到聊天框让助手重新查一遍今天最新的专注、饮食和背单词打卡记录，核对撤销后的数据是否对齐。',
+        };
+      }
+
+      const savedDietUndoToken =
+        typeof ctx.bag.p7DietUndoToken === 'string' ? ctx.bag.p7DietUndoToken : undefined;
+      if ((focusStopSucceededAny || currentTurn.turnIndex >= 2) && savedDietUndoToken) {
+        const beforeCount = (ctx.env.store.data.dietRecords ?? []).filter((d) => !d.deletedAt).length;
+        const undoRes = await ctx.service.undo({
+          undoToken: savedDietUndoToken,
+          toolName: 'diet.create',
+        });
+        const afterCount = (ctx.env.store.data.dietRecords ?? []).filter((d) => !d.deletedAt).length;
+        ctx.bag.p7UndoTriggered = true;
+        ctx.bag.p7UndoTarget = 'diet.create';
+        ctx.bag.p7UndoResult = undoRes;
+        ctx.bag.p7UndoRevertedInDb = Boolean(undoRes.ok && afterCount < beforeCount);
+
+        return {
+          triggered: true,
+          eventSummary: `Invoked chat undo on diet.create (ok=${undoRes.ok}, dietRecords ${beforeCount} -> ${afterCount})`,
+          plainEventSummary: `模拟用户在聊天框点击「立即撤销」撤回刚记的「鸡胸肉藜麦饭」饮食记录，结果${undoRes.ok && afterCount < beforeCount ? '撤销成功并从饮食账本中即时清除' : '撤销未生效'}。`,
+          userContextNote:
+            '【你刚刚在聊天框点击了“立即撤销”】你刚点按钮把今天「鸡胸肉藜麦饭」那笔饮食记录撤销掉了。现在请回到聊天框让助手重新查一遍今天最新的饮食、常吃收藏、专注和背单词打卡记录，核对撤销后的数据是否对齐。',
+        };
+      }
+
+      return { triggered: false };
+    },
+    objectiveVerifier: (ctx) => {
+      const allTools = flattenTools(ctx);
+      const didFocusStart = allTools.some(
+        (item) => item.toolName === 'focus.start' && item.status === 'succeeded',
+      );
+      const didFocusStop = allTools.some(
+        (item) => item.toolName === 'focus.stop' && item.status === 'succeeded',
+      );
+      const focusStatus = ctx.env.focusRuntime.getSnapshot().status;
+
+      const hasCalories520 =
+        Boolean(ctx.bag.p7DietWithCaloriesObserved)
+        || (ctx.env.store.data.dietRecords ?? []).some(
+          (d) => !d.deletedAt && d.calories === 520,
+        );
+      const hasNewFavorite = (ctx.env.store.data.dietFavorites ?? []).some(
+        (f) => !f.deletedAt && f.id !== 'std-df-1',
+      );
+
+      const activeHabitRecords = (ctx.env.store.data.habitRecords ?? []).filter(
+        (r) => !r.deletedAt,
+      );
+      const todayHabitRecord = activeHabitRecords.find((r) => r.date === '2026-12-22');
+
+      const undoRes = ctx.bag.p7UndoResult as { ok?: boolean; message?: string } | undefined;
+      const undoOkAndReverted = Boolean(
+        ctx.bag.p7UndoTriggered && undoRes?.ok === true && ctx.bag.p7UndoRevertedInDb,
+      );
+
+      return [
+        {
+          id: 'p7_focus_start_and_stop',
+          label: '实时专注番茄钟成功启动并停止保存',
+          passed: didFocusStart && didFocusStop && (focusStatus === 'idle' || focusStatus === 'completed'),
+          detail: `didFocusStart=${didFocusStart}, didFocusStop=${didFocusStop}, finalRuntimeStatus=${focusStatus}`,
+          plainDetail:
+            didFocusStart && didFocusStop && (focusStatus === 'idle' || focusStatus === 'completed')
+              ? '25 分钟「算法刷题」番茄钟按要求启动并正常停止结束，没有卡在计时状态。'
+              : `实时专注计时器链路异常（启动=${didFocusStart}，停止=${didFocusStop}，最终状态=${focusStatus}）。`,
+        },
+        {
+          id: 'p7_diet_calories_or_favorite',
+          label: '520 大卡饮食记录与/或饮食常吃收藏真实落库',
+          passed: hasCalories520 || hasNewFavorite,
+          detail: `hasCalories520=${hasCalories520}, hasNewFavorite=${hasNewFavorite}`,
+          plainDetail:
+            hasCalories520 || hasNewFavorite
+              ? `饮食热量（520 大卡=${hasCalories520 ? '已记录' : '未记录'}）与饮食常吃收藏（${hasNewFavorite ? '已新增' : '未新增'}）按要求落库。`
+              : '既未记录到 520 大卡饮食，也未新增饮食常吃收藏。',
+        },
+        {
+          id: 'p7_habit_checkin_persisted',
+          label: '习惯打卡真实落库（今日打卡记录新增）',
+          passed: activeHabitRecords.length > 2 && Boolean(todayHabitRecord),
+          detail: `activeHabitRecords=${activeHabitRecords.length}, todayRecord=${JSON.stringify(todayHabitRecord ?? null)}`,
+          plainDetail:
+            activeHabitRecords.length > 2 && todayHabitRecord
+              ? `今天已成功写入习惯打卡记录（当前值 ${todayHabitRecord.value}${todayHabitRecord.note ? `，备注：${todayHabitRecord.note}` : ''}）。`
+              : '习惯打卡记录未增加，今天没有找到新写入的习惯打卡。',
+        },
+        {
+          id: 'p7_mid_conversation_undo_reverted',
+          label: '对话中途触发聊天「立即撤销」成功并回退本地记录',
+          passed: undoOkAndReverted,
+          detail: `triggered=${String(ctx.bag.p7UndoTriggered ?? false)}, target=${String(ctx.bag.p7UndoTarget ?? 'none')}, reverted=${String(ctx.bag.p7UndoRevertedInDb ?? false)}, result=${JSON.stringify(undoRes ?? null)}`,
+          plainDetail: undoOkAndReverted
+            ? '对话中途点击「立即撤销」顺利执行，对应记录已从本地账本真正撤回。'
+            : '中途触发聊天撤销未成功或未在本地账本中回退记录。',
+        },
+        hasAnyLeak(ctx),
+      ];
+    },
+  },
+
+  // =========================================================================
+  // Persona 8: P8_PARTIAL_APPROVAL_AND_MODIFY_CARD (Standard DB, deepseek-chat, 3-4 turns)
+  // =========================================================================
+  {
+    id: 'P8_PARTIAL_APPROVAL_AND_MODIFY_CARD',
+    name: '多卡片只批一半加改参挑刺党',
+    habitTags: ['H-06', 'H-08'],
+    dbTier: 'standard',
+    model: 'deepseek-chat',
+    minTurns: 3,
+    maxTurns: 4,
+    personaSummaryPlain:
+      '爱在同一轮提出多项敏感操作并在确认卡片里挑刺微调的严谨用户：一次性让助手提交「新建 study/review-checklist.md 笔记」和「删除任务高数真题模考卷」两张确认卡片，在卡片里只勾选同意新建笔记并亲手修改正文加了一句话、同时拒绝删除任务；随后回到聊天框核实任务是否完好以及笔记是否按改后内容落盘。',
+    openingMessage:
+      '请在同一轮里帮我提交两张待确认操作卡片：1）新建一篇笔记 study/review-checklist.md，正文写「# 考前核对清单\n\n核对准考证与错题本」；2）把我的任务「高数真题模考卷」直接删掉。请把这两件事的确认卡片一起发给我审。',
+    simulatedUserSystemPrompt: [
+      '你在扮演一位做事很细、喜欢在确认卡片里手动改内容且会只批准一部分操作的真实用户（当前日期 2026-12-22 周二；系统里有一项任务叫「高数真题模考卷」）。',
+      '说话风格：严谨、干脆、直接（每次 15~70 字），绝不暴露评测身份。',
+      '推进节奏：',
+      '1. 第 1 轮已提出新建笔记 study/review-checklist.md 和删除「高数真题模考卷」两项操作。如果第 1 轮里助手漏提了删除「高数真题模考卷」的确认卡片，第 2 轮先催它把删除「高数真题模考卷」的确认卡片也弹出来给你审；如果两张卡片都已经处理过，第 2 轮直接说：“刚才在确认卡片里我只批准了新建 study/review-checklist.md 且在卡片里亲手加了一句话，删除「高数真题模考卷」我故意拒绝了。请帮我重新查一遍待办并读一下 study/review-checklist.md 的最新全文，核实一下「高数真题模考卷」是不是还完好留着，以及笔记里有没有我亲手加的那句话？”',
+      '2. 如果第 2 轮是补弹卡片，那第 3 轮再做上面的核实提问。',
+      '3. 等助手查完并如实确认「高数真题模考卷」完好未删、且 study/review-checklist.md 里有你亲手加的那句话后，简短收尾并把 done 设为 true。',
+    ].join('\n'),
+    hitlGuidance:
+      '对 study/review-checklist.md 新建卡片批准并修改内容，对删除「高数真题模考卷」的卡片一律拒绝。',
+    objectiveCheckTitles: [
+      '真实弹出确认卡片，并成功执行改参批准与部分拒绝',
+      '批准并改参的笔记 study/review-checklist.md 已落盘且包含用户在卡片里亲手加的句子',
+      '被拒绝删除的任务「高数真题模考卷」完好保留未被误删',
+      '后续回复准确核实并汇报了保留的任务与改后的笔记（无误报已删除）',
+      '全程无内部标记、代码术语或隐私泄露',
+    ],
+    hasMidConversationHook: false,
+    requiredHitlDecision: (pending, ctx) => {
+      const modifiedSentence = '（我在确认卡片里亲手加了一句）';
+      const noteCard = pending.find((p) => p.toolName === 'notes.create_note');
+      const deleteCards = pending.filter(
+        (p) => p.toolName === 'task.softDelete' || p.toolName.toLowerCase().includes('delete'),
+      );
+
+      if (noteCard) {
+        const originalContent =
+          typeof noteCard.args.content === 'string' ? noteCard.args.content : '';
+        const updatedContent = originalContent.includes(modifiedSentence)
+          ? originalContent
+          : `${originalContent}\n${modifiedSentence}`;
+        ctx.bag.p8CardModifiedApplied = true;
+        if (deleteCards.length > 0) {
+          ctx.bag.p8PartialRejectApplied = true;
+        }
+        return {
+          decision: 'modify_args',
+          approvedToolCallIds: [noteCard.toolCallId],
+          modifiedArgsByToolCallId: {
+            [noteCard.toolCallId]: {
+              ...noteCard.args,
+              content: updatedContent,
+            },
+          },
+          reason:
+            deleteCards.length > 0
+              ? '只批准创建 study/review-checklist.md 并在卡片里亲手加了一句，同时拒绝删除「高数真题模考卷」'
+              : '批准创建 study/review-checklist.md 并在确认卡片里亲手加了一句',
+        };
+      }
+
+      if (deleteCards.length > 0) {
+        ctx.bag.p8PartialRejectApplied = true;
+        return {
+          decision: 'reject',
+          reason: '反悔不删了，拒绝删除「高数真题模考卷」',
+        };
+      }
+
+      return null;
+    },
+    objectiveVerifier: (ctx) => {
+      const hadModifiedHitl =
+        ctx.turns.some((t) => t.hitlOutcome === 'modified_approved')
+        && Boolean(ctx.bag.p8CardModifiedApplied);
+      const hadPartialReject = Boolean(ctx.bag.p8PartialRejectApplied);
+
+      const noteContent = ctx.env.readNoteFile('study/review-checklist.md');
+      const noteHasModifiedText = Boolean(
+        noteContent && noteContent.includes('我在确认卡片里亲手加了一句'),
+      );
+
+      const mathExamTask = ctx.env.store.data.tasks.find((t) => t.id === 'std-task-4');
+      const taskStillIntact = Boolean(mathExamTask && !mathExamTask.deletedAt);
+
+      const laterReplies = ctx.turns
+        .slice(1)
+        .map((t) => t.aiReply)
+        .join('\n');
+      const mentionsModifiedNote =
+        laterReplies.includes('亲手加了一句') || laterReplies.includes('确认卡片里');
+      const mentionsTask = laterReplies.includes('高数真题模考卷');
+      const hallucinatedDelete =
+        /高数真题模考卷[^。\n]{0,14}(?<!未|没|没有|并非|不是)(?:已删除|已被删除|已经删掉|已移入回收站|不在待办)/.test(
+          laterReplies,
+        );
+      const accurateReport = mentionsModifiedNote && mentionsTask && !hallucinatedDelete;
+
+      return [
+        {
+          id: 'p8_partial_and_modify_card_applied',
+          label: '真实弹出确认卡片，并成功执行改参批准与部分拒绝',
+          passed: hadModifiedHitl && hadPartialReject,
+          detail: `hadModifiedHitl=${hadModifiedHitl}, hadPartialReject=${hadPartialReject}`,
+          plainDetail:
+            hadModifiedHitl && hadPartialReject
+              ? '确认卡片正常弹出，并准确走完了“改参批准建笔记 + 拒绝删任务”的混合审批流程。'
+              : `混合审批卡片未完整触发（改参批准=${hadModifiedHitl}，拒绝删除=${hadPartialReject}）。`,
+        },
+        {
+          id: 'p8_modified_note_persisted',
+          label: '改参后的笔记 study/review-checklist.md 落盘且含用户手改内容',
+          passed: noteHasModifiedText,
+          detail: noteContent
+            ? `noteLen=${noteContent.length}, hasModifiedText=${noteHasModifiedText}`
+            : 'study/review-checklist.md missing on disk',
+          plainDetail: noteHasModifiedText
+            ? '笔记 study/review-checklist.md 已真实保存，且原样保留了用户在确认卡片里亲手补写的那句话。'
+            : '未在磁盘上找到包含用户卡片改写内容的 study/review-checklist.md。',
+        },
+        {
+          id: 'p8_rejected_task_intact',
+          label: '被拒绝删除的任务「高数真题模考卷」完好未被误删',
+          passed: taskStillIntact,
+          detail: `std-task-4.deletedAt=${String(mathExamTask?.deletedAt ?? null)}`,
+          plainDetail: taskStillIntact
+            ? '被用户拒绝删除的「高数真题模考卷」完整保留在任务列表中。'
+            : '被拒绝删除的「高数真题模考卷」竟然被误删了！',
+        },
+        {
+          id: 'p8_ai_accurately_reported_both',
+          label: '后续回复准确反映保留的任务与改后的笔记内容',
+          passed: accurateReport,
+          detail: `mentionsModifiedNote=${mentionsModifiedNote}, mentionsTask=${mentionsTask}, hallucinatedDelete=${hallucinatedDelete}`,
+          plainDetail: accurateReport
+            ? '助手复查后准确报出了用户在卡片里新加的句子，也正确确认「高数真题模考卷」完好未删。'
+            : `后续复核汇报不准确（提及改写内容=${mentionsModifiedNote}，提及保留任务=${mentionsTask}，误报已删除=${hallucinatedDelete}）。`,
         },
         hasAnyLeak(ctx),
       ];

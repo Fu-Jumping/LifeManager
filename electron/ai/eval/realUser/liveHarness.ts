@@ -586,20 +586,26 @@ export const runScenario = async (
 
       let hitlAction: TurnExecutionRecord['hitlAction'];
       let finalReplyForHistory = runResult.replyText;
+      const accumulatedResumeTools: AgentToolTraceItem[] = [];
+      let activeResult = runResult;
+      let resumeRound = 0;
 
-      if (
-        runResult.status === 'awaiting_approval'
-        && runResult.pendingActions
-        && runResult.pendingActions.length > 0
+      while (
+        activeResult.status === 'awaiting_approval'
+        && activeResult.pendingActions
+        && activeResult.pendingActions.length > 0
+        && resumeRound < 4
       ) {
+        resumeRound += 1;
+        const currentPending = activeResult.pendingActions;
         const decision: HitlDecision = turnSpec.hitlPolicy
-          ? turnSpec.hitlPolicy(runResult.pendingActions, ctx)
+          ? turnSpec.hitlPolicy(currentPending, ctx)
           : { action: 'approve_all' };
 
         if (decision.action === 'approve_all') {
           const resumeResult = await service.resume({
-            runId: runResult.runId,
-            approvedToolCallIds: runResult.pendingActions.map((a) => a.toolCallId),
+            runId: activeResult.runId,
+            approvedToolCallIds: currentPending.map((a) => a.toolCallId),
             providerPreset: creds.providerPreset,
             baseUrl: creds.baseUrl,
             model: effectiveModel,
@@ -612,13 +618,15 @@ export const runScenario = async (
           totalUsage.completionTokens += resumeResult.usageSummary.completionTokens;
           totalUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
           totalUsage.steps += resumeResult.usageSummary.steps;
-          hitlAction = { decision, pendingActions: runResult.pendingActions, resumeResult };
+          accumulatedResumeTools.push(...resumeResult.toolTrace);
+          hitlAction = { decision, pendingActions: currentPending, resumeResult };
           if (resumeResult.replyText) {
             finalReplyForHistory = resumeResult.replyText;
           }
+          activeResult = resumeResult;
         } else if (decision.action === 'partial_approve') {
           const resumeResult = await service.resume({
-            runId: runResult.runId,
+            runId: activeResult.runId,
             approvedToolCallIds: decision.approvedToolCallIds,
             providerPreset: creds.providerPreset,
             baseUrl: creds.baseUrl,
@@ -632,13 +640,15 @@ export const runScenario = async (
           totalUsage.completionTokens += resumeResult.usageSummary.completionTokens;
           totalUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
           totalUsage.steps += resumeResult.usageSummary.steps;
-          hitlAction = { decision, pendingActions: runResult.pendingActions, resumeResult };
+          accumulatedResumeTools.push(...resumeResult.toolTrace);
+          hitlAction = { decision, pendingActions: currentPending, resumeResult };
           if (resumeResult.replyText) {
             finalReplyForHistory = resumeResult.replyText;
           }
+          activeResult = resumeResult;
         } else if (decision.action === 'modify_args') {
           const resumeResult = await service.resume({
-            runId: runResult.runId,
+            runId: activeResult.runId,
             approvedToolCallIds: decision.approvedToolCallIds,
             modifiedArgsByToolCallId: decision.modifiedArgsByToolCallId,
             providerPreset: creds.providerPreset,
@@ -653,26 +663,30 @@ export const runScenario = async (
           totalUsage.completionTokens += resumeResult.usageSummary.completionTokens;
           totalUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
           totalUsage.steps += resumeResult.usageSummary.steps;
-          hitlAction = { decision, pendingActions: runResult.pendingActions, resumeResult };
+          accumulatedResumeTools.push(...resumeResult.toolTrace);
+          hitlAction = { decision, pendingActions: currentPending, resumeResult };
           if (resumeResult.replyText) {
             finalReplyForHistory = resumeResult.replyText;
           }
+          activeResult = resumeResult;
         } else if (decision.action === 'reject') {
           const rejectResult = await service.reject({
-            runId: runResult.runId,
+            runId: activeResult.runId,
             reason: decision.reason ?? '用户取消了待确认操作',
             nowIso: turnSpec.nowIso ?? ANCHOR_NOW_ISO,
           });
-          hitlAction = { decision, pendingActions: runResult.pendingActions, rejectResult };
-          finalReplyForHistory = `${runResult.replyText}\n（用户已取消上述待确认操作）`;
+          hitlAction = { decision, pendingActions: currentPending, rejectResult };
+          finalReplyForHistory = `${activeResult.replyText}\n（用户已取消上述待确认操作）`;
+          break;
         } else {
-          hitlAction = { decision, pendingActions: runResult.pendingActions };
+          hitlAction = { decision, pendingActions: currentPending };
+          break;
         }
       }
 
       const currentTurnTools: AgentToolTraceItem[] = [
         ...runResult.toolTrace,
-        ...(hitlAction?.resumeResult?.toolTrace ?? []),
+        ...accumulatedResumeTools,
       ];
 
       let postTurnActionResult: unknown;
