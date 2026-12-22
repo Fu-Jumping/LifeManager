@@ -112,4 +112,32 @@ describe('SleepHealthSection refresh behavior', () => {
     });
     expect(getDBMock).toHaveBeenCalledTimes(2);
   });
+
+  it('transitions cleanly from empty state to nap-only summary on DB_UPDATED_EVENT', async () => {
+    getDBMock.mockResolvedValue({ sleepRecords: [] });
+
+    renderSection();
+    expect(await screen.findByTestId('sleep-empty')).toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'sleepRecords',
+          value: [
+            createSleepRecord({
+              id: 'sleep-nap-live',
+              bedTime: '',
+              wakeTime: '',
+              duration: 0,
+              naps: [{ id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30, note: '午睡' }],
+            }),
+          ],
+        },
+      }));
+    });
+
+    expect(await screen.findByTestId('sleep-nap-only-summary')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-nap-total-duration')).toHaveTextContent('0h 30m');
+    expect(screen.getByTestId('sleep-nap-list')).toHaveTextContent('13:00 → 13:30');
+  });
 });

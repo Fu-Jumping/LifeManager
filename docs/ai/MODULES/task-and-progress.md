@@ -2,7 +2,7 @@
 
 适用范围：修改任务管理、项目型任务、进度记录、甘特/日历/看板交互、DailySummary 任务可见性
 
-最后更新时间：2026-12-21
+最后更新时间：2026-12-22
 
 ## 1. 模块角色
 
@@ -149,3 +149,9 @@
 - `electron/ai/tools/writeTools.ts` 中的 `task.create`、`task.updateFields`、`tasks.batch_update` 统一支持 `dateMode: 'progress'`、`progressConfig`（`count` / `time`、目标总量、单位、初始进度）与 `projectKind`（`stage` / `continuous`），并复用 `syncProjectTask` 归一化 `projectMeta` 与完成状态。
 - `task.create` 严禁在缺少合法 `progressConfig` 或误传 `taskType` 别名时静默退化创建普通任务；`task.updateFields` / `tasks.batch_update` 修改 `progressConfig` 或 `projectKind` 归入 Tier B 确认卡，支持原地升级、修改目标时保留既有 `currentCount` 与 `logs`、切回普通模式时同步清理项目字段、以及通过 `agentUndo` 完整撤销恢复。
 - `electron/ai/tools/readTools.ts` 在按日期区间查询与判断逾期时，将阶段型 `progress` 任务的 `endDate` 纳入跨度计算，且不对无截止日期的持续型进度任务误判逾期。
+
+## 9. 项目陪跑进度步进交互升级（2026-12-22，H-05 / RC-7）
+
+- `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx` 详情栏移除易与当前进度混淆的 `- [1] +` 步长选择器（`.pc-stepper`），改为直接推进按钮（计数型 `+1 / +5`，时长型 `+15 分钟 / +30 分钟`，全部采用 `DSButton`）与独立自定义增量输入。
+- 推进备注改为选填，空备注直接允许一键推进落库，避免用户每次记进度都被迫填写说明。
+- `electron/db.ts` 与 `electron/ai/tools/readTools.ts` 同步规范化 `progressConfig.total: NaN` 与孤儿 `progressRecords`，防止脏库记录污染进度统计与展示。

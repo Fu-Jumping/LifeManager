@@ -169,6 +169,7 @@ export default defineConfig({
     exclude: [
       ...configDefaults.exclude,
       'electron/**/*.test.ts',
+      'artifacts/**',
       '.claude/**',
       '.trae/**',
       '.codex/**',

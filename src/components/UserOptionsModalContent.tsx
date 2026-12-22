@@ -79,6 +79,33 @@ const USER_OPTIONS_SECTION_KEYS = [
 type UserOptionsSectionKey = typeof USER_OPTIONS_SECTION_KEYS[number];
 
 const AI_API_KEY_AUTOSAVE_DELAY_MS = 500;
+const IMMEDIATE_SETTINGS_FORM_KEYS = new Set<string>([
+    'theme',
+    'colorModePref',
+    'themeAccent',
+    'themeTimeAuto',
+    'uiZoomFactor',
+    'aiLastValidatedAt',
+]);
+
+const normalizeComparableFormValue = (fieldKey: string, value: unknown): unknown => {
+    if (fieldKey === 'notifyDailySummaryTime') {
+        if (dayjs.isDayjs(value)) {
+            return value.isValid() ? value.format('HH:mm') : '';
+        }
+        return typeof value === 'string' ? value : '';
+    }
+    if (fieldKey === 'exportPath') {
+        return normalizeExportDir(typeof value === 'string' ? value : undefined) ?? '';
+    }
+    if (value === null || value === undefined) {
+        return '';
+    }
+    if (typeof value === 'number') {
+        return Number.isNaN(value) ? '' : value;
+    }
+    return value;
+};
 const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
     providerPreset: 'openai',
     baseUrl: 'https://api.openai.com/v1',
@@ -227,6 +254,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
+    const [aiSecretHydrated, setAiSecretHydrated] = useState(false);
     // 联网搜索配置面：enabled/provider/endpoint 走设备本地配置槽，key 走 secretStore 独立槽。
     const [aiWebSearchKeyStatus, setAiWebSearchKeyStatus] = useState<boolean | null>(null);
     const [aiWebSearchKeyDraft, setAiWebSearchKeyDraft] = useState('');
@@ -251,11 +279,53 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const pendingAiKeyValueRef = useRef<string | null>(null);
     const hasPendingAiKeyWriteRef = useRef(false);
     const avatarDirtyRef = useRef(false);
+    const hydratedBaselineRef = useRef<Record<string, unknown>>({});
     const visibleRef = useRef(visible);
     visibleRef.current = visible;
     const watchedAiProviderPreset = Form.useWatch('aiProviderPreset', form);
     const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
     const watchedAiModel = Form.useWatch('aiModel', form);
+
+    const syncHydratedBaselineFields = useCallback((patch: Record<string, unknown>) => {
+        hydratedBaselineRef.current = {
+            ...hydratedBaselineRef.current,
+            ...patch,
+        };
+    }, []);
+
+    const isFieldDirtyComparedToBaseline = (
+        fieldKey: string,
+        allFormValues?: Record<string, unknown>,
+    ): boolean => {
+        const baseline = hydratedBaselineRef.current;
+        const currentValues = allFormValues ?? (form.getFieldsValue(true) as Record<string, unknown>);
+        const hasBaselineKey = Object.prototype.hasOwnProperty.call(baseline, fieldKey);
+        const hasCurrentKey = Object.prototype.hasOwnProperty.call(currentValues, fieldKey);
+        if (!hasBaselineKey && !hasCurrentKey) {
+            return false;
+        }
+        const baselineNormalized = normalizeComparableFormValue(fieldKey, baseline[fieldKey]);
+        const currentNormalized = normalizeComparableFormValue(fieldKey, currentValues[fieldKey]);
+        return !Object.is(baselineNormalized, currentNormalized);
+    };
+
+    const hasUnsavedFormChanges = (): boolean => {
+        const baseline = hydratedBaselineRef.current;
+        const currentValues = form.getFieldsValue(true) as Record<string, unknown>;
+        const candidateKeys = new Set<string>([
+            ...Object.keys(baseline),
+            ...Object.keys(currentValues),
+        ]);
+        for (const fieldKey of candidateKeys) {
+            if (IMMEDIATE_SETTINGS_FORM_KEYS.has(fieldKey)) {
+                continue;
+            }
+            if (isFieldDirtyComparedToBaseline(fieldKey, currentValues)) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     const fetchAIWebSearchConfig = async () => {
         const seq = ++webSearchLoadSeqRef.current;
@@ -270,11 +340,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         try {
             const config = await electronAPI.aiWebSearchReadConfig();
             if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
-            form.setFieldsValue({
+            const webSearchValues = {
                 aiWebSearchEnabled: config?.enabled ?? false,
                 aiWebSearchProvider: config?.provider ?? 'tavily',
                 aiWebSearchEndpoint: config?.endpoint ?? '',
-            });
+            };
+            syncHydratedBaselineFields(webSearchValues);
+            form.setFieldsValue(webSearchValues);
             const keySnapshot = await electronAPI.aiSearchSecretRead();
             if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
             setAiWebSearchKeyStatus(Boolean(keySnapshot?.apiKey));
@@ -336,6 +408,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setActiveTab(normalizedInitialTab);
             avatarDirtyRef.current = false;
             aiKeyTouchedRef.current = false;
+            hydratedBaselineRef.current = {};
+            setAiSecretHydrated(false);
             void fetchSettings();
             void fetchAISecretStatus();
             void fetchAIWebSearchConfig();
@@ -353,7 +427,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 if (detail?.key !== 'settings' || !detail.value) {
                     return;
                 }
-                const isDirty = form.isFieldsTouched() || avatarDirtyRef.current;
+                const isDirty = hasUnsavedFormChanges() || avatarDirtyRef.current;
                 applySettingsSnapshot(detail.value, { onlyUntouched: isDirty });
             };
             window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
@@ -362,6 +436,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             };
         } else {
             form.resetFields();
+            hydratedBaselineRef.current = {};
             savingRef.current = false;
             setSaving(false);
             if (!reloadingAfterMutationRef.current) {
@@ -376,6 +451,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setSettings(null);
             setAiSecretStatus(null);
             setAiSecretLoading(false);
+            setAiSecretHydrated(false);
             aiSecretLoadingRef.current = false;
             aiKeyTouchedRef.current = false;
             hasPendingAiKeyWriteRef.current = false;
@@ -416,14 +492,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     }, []);
 
     useEffect(() => {
-        if (!visible || !settings || !aiValidationResult) {
+        if (!visible || !settings || !aiValidationResult || aiSecretLoading || !aiSecretHydrated) {
             return;
         }
 
+        const currentProviderPreset = (
+            (watchedAiProviderPreset as AIProviderPreset | undefined)
+            ?? (form.getFieldValue('aiProviderPreset') as AIProviderPreset | undefined)
+        );
+        const currentBaseUrl = watchedAiBaseUrl !== undefined
+            ? watchedAiBaseUrl
+            : form.getFieldValue('aiBaseUrl');
+        const currentModel = watchedAiModel !== undefined
+            ? watchedAiModel
+            : form.getFieldValue('aiModel');
+
         if (doesAIValidationMatchConfig({
-            providerPreset: watchedAiProviderPreset,
-            baseUrl: watchedAiBaseUrl,
-            model: watchedAiModel,
+            providerPreset: currentProviderPreset,
+            baseUrl: currentBaseUrl,
+            model: currentModel,
             secretVersion: aiSecretStatus?.secretVersion,
         }, aiValidationResult)) {
             return;
@@ -432,6 +519,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         setAiValidationResult(null);
         form.setFieldValue('aiLastValidatedAt', null);
     }, [
+        aiSecretHydrated,
+        aiSecretLoading,
         aiValidationResult,
         form,
         settings,
@@ -519,16 +608,21 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAiValidationResult(currentAiSettings.lastValidation ?? null);
             setAvatarUrl(currentSettings.general.avatar);
             avatarDirtyRef.current = false;
+            syncHydratedBaselineFields(nextFormValues);
             form.setFieldsValue(nextFormValues);
             return;
         }
 
+        const currentFormValues = form.getFieldsValue(true) as Record<string, unknown>;
         const untouchedPatch: Record<string, unknown> = {};
+        const nextBaseline: Record<string, unknown> = { ...hydratedBaselineRef.current };
         for (const [fieldKey, fieldValue] of Object.entries(nextFormValues)) {
-            if (!form.isFieldTouched(fieldKey)) {
+            if (!isFieldDirtyComparedToBaseline(fieldKey, currentFormValues)) {
                 untouchedPatch[fieldKey] = fieldValue;
             }
+            nextBaseline[fieldKey] = fieldValue;
         }
+        hydratedBaselineRef.current = nextBaseline;
         if (Object.keys(untouchedPatch).length > 0) {
             form.setFieldsValue(untouchedPatch);
         }
@@ -563,6 +657,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             setAiCommittedKeyValue(null);
             aiKeyDraftRef.current = '';
             setAiKeyDraft('');
+            setAiSecretHydrated(true);
             return;
         }
 
@@ -592,6 +687,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             if (!aiKeyPersistInFlightRef.current) {
                 aiSecretLoadingRef.current = false;
                 setAiSecretLoading(false);
+            }
+            if (visibleRef.current) {
+                setAiSecretHydrated(true);
             }
         }
     };
@@ -1288,13 +1386,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             const result = await saveSettings(newSettings);
             setSettings(result.settings);
             avatarDirtyRef.current = false;
-            form.setFieldValue('exportPath', normalizeExportDir(result.settings.general.exportPath));
+            const normalizedExportPath = normalizeExportDir(result.settings.general.exportPath);
+            const savedReplyLength = result.settings.ai.replyLength ?? 'detailed';
+            form.setFieldValue('exportPath', normalizedExportPath);
             form.setFieldValue('aiProviderPreset', result.settings.ai.providerPreset);
             form.setFieldValue('aiBaseUrl', result.settings.ai.baseUrl);
             form.setFieldValue('aiModel', result.settings.ai.model);
             form.setFieldValue('aiEnableStreaming', result.settings.ai.enableStreaming);
             form.setFieldValue('aiAllowWellnessWrites', result.settings.ai.allowWellnessWrites);
-            form.setFieldValue('aiReplyLength', result.settings.ai.replyLength ?? 'detailed');
+            form.setFieldValue('aiReplyLength', savedReplyLength);
+            syncHydratedBaselineFields({
+                ...(values as Record<string, unknown>),
+                exportPath: normalizedExportPath,
+                aiProviderPreset: result.settings.ai.providerPreset,
+                aiBaseUrl: result.settings.ai.baseUrl,
+                aiModel: result.settings.ai.model,
+                aiEnableStreaming: result.settings.ai.enableStreaming,
+                aiAllowWellnessWrites: result.settings.ai.allowWellnessWrites,
+                aiReplyLength: savedReplyLength,
+            });
             setAiValidationResult(result.settings.ai.lastValidation ?? null);
             message.success('设置已保存');
             onClose();
@@ -1318,7 +1428,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return false;
         }
         const hasPendingWebSearchKeyDraft = aiWebSearchKeyDraft.trim().length > 0;
-        if (!form.isFieldsTouched() && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
+        if (!hasUnsavedFormChanges() && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
             return true;
         }
 
@@ -1935,6 +2045,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     form={form}
                     sectionTitleStyle={sectionTitleStyle}
                     enableDailySummaryDrag={visible}
+                    onSyncBaselineFields={syncHydratedBaselineFields}
                 />
             ),
         },

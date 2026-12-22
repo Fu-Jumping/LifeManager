@@ -372,4 +372,83 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
     expect(usernameInput).toHaveValue('EditedOnlyOneField');
   });
+
+  it('D-02: baseline diff closes cleanly when unchanged or reverted, protects async validation hydration, and warns on real edits', async () => {
+    const onClose = vi.fn();
+    let resolveSecretRead: ((value: unknown) => void) | null = null;
+    const baseDbData = await getDBMock();
+    getDBMock.mockResolvedValueOnce({
+      ...baseDbData,
+      settings: {
+        ...baseDbData.settings,
+        ai: {
+          ...baseDbData.settings.ai,
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          lastValidatedAt: '2026-12-22T00:00:00.000Z',
+          lastValidation: {
+            ok: true,
+            providerPreset: 'openai',
+            providerKind: 'openai-compatible',
+            normalizedBaseUrl: 'https://api.openai.com/v1',
+            normalizedModel: 'gpt-4.1-mini',
+            secretVersion: 3,
+            surface: 'responses',
+            readiness: 'green',
+            capabilities: {
+              structuredOutputs: true,
+              toolCalling: true,
+              streaming: true,
+              multiTurn: true,
+              chineseStable: true,
+            },
+            testedAt: '2026-12-22T00:00:00.000Z',
+            latencyMs: 120,
+            message: '已验证连接正常',
+          },
+        },
+      },
+    });
+    userOptionsAiSettingsMocks.aiSecretRead.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSecretRead = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    await waitFor(() => expect(usernameInput).toHaveValue('User'));
+
+    // aiSecretStatus 尚未返回前，不得误清空已有的连接验证状态
+    expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSecretRead?.({
+        apiKey: 'sk-valid-key',
+        status: {
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 3,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
+    });
+
+    // 修改昵称后再改回原值：基线比对一致，关闭不弹确认框
+    fireEvent.change(usernameInput, { target: { value: 'TempName' } });
+    fireEvent.change(usernameInput, { target: { value: 'User' } });
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+  });
 });

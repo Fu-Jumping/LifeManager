@@ -117,12 +117,14 @@ interface UserOptionsDisplayTabProps {
   form: FormInstance;
   sectionTitleStyle: React.CSSProperties;
   enableDailySummaryDrag?: boolean;
+  onSyncBaselineFields?: (patch: Record<string, unknown>) => void;
 }
 
 const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   form,
   sectionTitleStyle,
   enableDailySummaryDrag = true,
+  onSyncBaselineFields,
 }) => {
   const {
     colorModePref,
@@ -147,6 +149,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         if (!mounted || typeof factor !== 'number') return;
         const normalized = normalizeUiZoomFactor(factor);
         setLiveZoomFactor(normalized);
+        onSyncBaselineFields?.({ uiZoomFactor: normalized });
         form.setFieldsValue({ uiZoomFactor: normalized });
       }).catch(() => undefined);
     }
@@ -154,6 +157,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     const dispose = api?.onZoomChanged?.(({ factor }) => {
       const normalized = normalizeUiZoomFactor(factor);
       setLiveZoomFactor(normalized);
+      onSyncBaselineFields?.({ uiZoomFactor: normalized });
       form.setFieldsValue({ uiZoomFactor: normalized });
     });
 
@@ -163,11 +167,12 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
         dispose();
       }
     };
-  }, [form]);
+  }, [form, onSyncBaselineFields]);
 
   const applyZoomFactor = (nextFactor: number) => {
     const normalized = normalizeUiZoomFactor(nextFactor);
     setLiveZoomFactor(normalized);
+    onSyncBaselineFields?.({ uiZoomFactor: normalized });
     form.setFieldsValue({ uiZoomFactor: normalized });
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     void api?.setZoomFactor?.(normalized, { silent: true });
@@ -416,6 +421,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                             data-color-mode-option={mode.id}
                             aria-pressed={selected}
                             onClick={() => {
+                              onSyncBaselineFields?.({ colorModePref: mode.id });
                               form.setFieldsValue({ colorModePref: mode.id });
                               void setAppearanceMode(mode.id);
                             }}
@@ -454,6 +460,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                         data-testid="theme-time-auto-switch"
                         checked={activeThemeTimeAuto}
                         onChange={(checked) => {
+                          onSyncBaselineFields?.({ themeTimeAuto: checked });
                           form.setFieldsValue({ themeTimeAuto: checked });
                           void setThemeTimeAuto(checked);
                         }}
@@ -479,6 +486,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                             aria-pressed={selected}
                             title={item.slot}
                             onClick={() => {
+                              onSyncBaselineFields?.({
+                                themeAccent: item.id,
+                                themeTimeAuto: false,
+                              });
                               form.setFieldsValue({
                                 themeAccent: item.id,
                                 themeTimeAuto: false,

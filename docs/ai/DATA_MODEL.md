@@ -205,13 +205,18 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 
 - `DietRecord`
   - 当前仍保持 `一餐一条总记录`
-  - `name` 是主信息，`icons` 是当前这顿饭的可视化食物集合
+  - `name` 是主信息，`icons` 是当前这顿饭的可视化食物集合，支持可选非负整数 `calories`（卡路里，千卡，2026-12-22 补齐以对齐 `diet.create` 与归一化链路）
   - 历史 `icon` 仍兼容读取，避免旧记录失效
 - `DietFavorite`
   - 代表全局长期 `常吃列表`
   - 至少包含 `id / name / icons / tags / feeling / createdAt / updatedAt / deletedAt`
   - 当前还包含 `lastUsedAt`，用于按最近使用优先排序
   - 只服务快速填表，不进入饮食统计口径
+
+### 2.6 Agent Memory 软遗忘字段（2026-12-22）
+
+- SQLite `memory_items` 表保持 `SCHEMA_VERSION = 2`，通过幂等 `PRAGMA table_info` 增量追加可空列 `deleted_at TEXT`（兼容既有 2.3.0 二进制与完整 `.zip` 备份恢复）。
+- AI 对话内 `memory.forget` 默认执行软遗忘（写 `deleted_at` 与 `invalid_at`、`status = 'invalidated'`）并返回可撤销凭证，聊天内「立即撤销」可原样恢复记忆条目；用户在「记忆与画像」中心手动删除仍为显式硬删。
 
 ## 3. Source of truth 规则
 

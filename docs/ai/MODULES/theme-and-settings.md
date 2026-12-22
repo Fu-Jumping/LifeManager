@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-22
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
@@ -133,6 +133,11 @@ AI 设置通过 `UserOptionsAiTab`：
 - `electron/zoom.ts` 与 `src/shared/settings.ts` 分别定义 `DEFAULT_ZOOM_FACTOR = 1.1` / `DEFAULT_UI_ZOOM_FACTOR = 1.1`（范围 `0.5–2.0`）；`Ctrl+0` 重置回 `110%`（`1.1`）。
 - `AppSettings['interface'].uiZoomFactor` 保留为设备本地字段（不加入 `USER_SETTINGS_PATHS`），由 `electron/main.ts` 在启动、`did-finish-load`、`did-navigate`、`did-navigate-in-page` 自动应用，并在快捷键（`Ctrl++/-/0`）及 IPC（`app:get-zoom-factor` / `app:set-zoom-factor`）变更时调用 `updateMainDBUiZoomFactor` 写回数据库且广播 `lifemanager:zoom-changed`。
 - `src/components/settings/UserOptionsDisplayTab.tsx` 在「主题与外观」卡片下提供「界面缩放」预设档位（`90%`、`100%`、`110%（默认）`、`120%`），与快捷键双向同步；快捷键调出非预设比例时展示当前百分比及一键「恢复 110%」按钮。
+
+### 3.7 设置弹窗未保存修改检查基线化（2026-12-22，RC-7）
+
+- `src/components/UserOptionsModalContent.tsx` 不再使用 AntD 表单 `form.isFieldsTouched()` 判断是否有未保存修改（初始化异步回填即会触发 touched 导致无改动关窗误弹提醒），改为基于 `hydratedBaselineRef` 比较保存型表单字段语义差值。
+- 即时生效显示项（主题强调色、深浅模式、随时间流转、界面缩放、`aiLastValidatedAt`）在变更并立即生效后同步推进基线，不触发保存确认；AI 验证异步回填在 `aiSecretHydrated` 就绪前锁定，避免竞态标脏。
 
 ## 4. 高频修改场景
 

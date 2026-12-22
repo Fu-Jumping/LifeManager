@@ -958,14 +958,30 @@
   flex-wrap: wrap;
 }
 
-.pc-shell .pc-note-bar .pc-stepper,
+.pc-shell .pc-note-bar__quick-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.pc-shell .pc-note-bar__quick-btn {
+  padding-inline: 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .pc-shell .pc-note-bar .lm-ds-btn {
   block-size: 32px;
   min-block-size: 32px;
 }
 
 .pc-shell .pc-note-bar__field {
-  flex: 1 1 220px;
+  flex: 1 1 240px;
   min-inline-size: 0;
   height: 32px;
   border-color: var(--p-line-strong);

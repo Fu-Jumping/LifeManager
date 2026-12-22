@@ -3,7 +3,7 @@ import { App } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { saveSleepRecord } from '../../../commands/wellness';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { summarizeSleepTrend } from '../../../services/wellnessTrends';
 import { QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS, SLEEP_TAGS } from '../../../components/Sleep/constants';
@@ -13,7 +13,12 @@ import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import {
   computeSleepKpis,
   fmtDur,
+  fmtSpan,
+  hasMainNightSleep,
+  isNapOnlySleepRecord,
   minToHm,
+  resolveNapMinutes,
+  resolveSingleNapMinutes,
   resolveSleepWindow,
   sleepChartPct,
   weekdayLabel,
@@ -276,7 +281,19 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     () => records.find((item) => item.date === dayjs(selectedDateText).subtract(1, 'day').format('YYYY-MM-DD')) ?? null,
     [records, selectedDateText],
   );
-  const previousNet = previousRecord ? resolveSleepWindow(previousRecord).net : null;
+  const previousOvernightRecord = useMemo(() => {
+    if (!previousRecord || !previousRecord.bedTime || !previousRecord.wakeTime) {
+      return null;
+    }
+    const prevWin = resolveSleepWindow(previousRecord);
+    return prevWin.inBed > 0 && prevWin.wake >= 1440 ? previousRecord : null;
+  }, [previousRecord]);
+  const previousOvernightMmDd = previousOvernightRecord
+    ? previousOvernightRecord.date.slice(5).replace('-', '/')
+    : null;
+  const previousNet = previousRecord && hasMainNightSleep(previousRecord)
+    ? resolveSleepWindow(previousRecord).net
+    : null;
 
   /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
   const commitMemo = useCallback((value: string, targetRecord?: SleepRecord) => {
@@ -370,6 +387,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
   // 节律图 tooltip 定位用列中心百分比 + CSS translate(-50%,-118%)，随容器缩放保持对齐。
   const record = selectedRecord;
+  const recordIsNapOnly = record ? isNapOnlySleepRecord(record) : false;
+  const recordNapMinutes = record ? resolveNapMinutes(record) : 0;
+  const hasRecordQuality = Boolean(
+    record
+    && typeof record.quality === 'number'
+    && Number.isFinite(record.quality)
+    && record.quality >= 1
+    && record.quality <= 5,
+  );
+  const safeRecordQuality = hasRecordQuality && record
+    ? Math.max(1, Math.min(5, Math.round(record.quality)))
+    : 0;
 
   return (
     <>
@@ -416,7 +445,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <header className="section-head">
               <div className="section-head__title">
                 <img className="board-glyph" src={boardSleepAsset} alt="" />
-                <h3>当晚睡眠</h3>
+                <h3>{recordIsNapOnly ? '当日午睡' : '当晚睡眠'}</h3>
               </div>
               <div className="section-head__meta sleep-head-tools">
                 <button
@@ -436,12 +465,81 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </div>
             </header>
 
-            <SleepQuickAdjust
-              key={record.id}
-              record={record}
-              previousNet={previousNet}
-              onCommit={handleQuickAdjustCommit}
-            />
+            {recordIsNapOnly ? (
+              <div data-testid="sleep-nap-only-summary">
+                <div className="sleep-hero">
+                  <div>
+                    <span className="sleep-hero__label">午睡总时长</span>
+                    <strong className="sleep-hero__value" data-testid="sleep-nap-total-duration">
+                      {fmtDur(recordNapMinutes)}
+                    </strong>
+                  </div>
+                  <div className="sleep-hero__side">
+                    <span>午睡次数 <strong>{(record.naps ?? []).length} 次</strong></span>
+                    <span>夜间主睡眠 <strong>未记录</strong></span>
+                  </div>
+                </div>
+                <div
+                  data-testid="sleep-nap-list"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginBlockStart: 12,
+                  }}
+                >
+                  {(record.naps ?? []).map((nap, index) => {
+                    const napMinutes = resolveSingleNapMinutes(nap);
+                    return (
+                      <div
+                        key={nap.id || `nap-${index}`}
+                        data-testid="sleep-nap-item"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '8px 12px',
+                          borderRadius: 8,
+                          border: '1px solid var(--lm-paper-line)',
+                          background: 'var(--lm-paper-surface)',
+                          color: 'var(--lm-paper-text)',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                          {nap.startTime || '--:--'} → {nap.endTime || '--:--'}
+                        </span>
+                        <span style={{ color: 'var(--lm-paper-text-secondary)', flex: '1 1 auto', minWidth: 0 }}>
+                          {nap.note || ''}
+                        </span>
+                        <strong style={{ color: 'var(--lm-paper-accent-strong)', fontVariantNumeric: 'tabular-nums' }}>
+                          {fmtSpan(napMinutes)}
+                        </strong>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div style={{ marginBlockStart: 14 }}>
+                  <DSButton
+                    size="sm"
+                    mode="outlined"
+                    intent="themed"
+                    icon="edit"
+                    onClick={() => setEditorVisible(true)}
+                  >
+                    补充夜间睡眠
+                  </DSButton>
+                </div>
+              </div>
+            ) : (
+              <SleepQuickAdjust
+                key={record.id}
+                record={record}
+                previousNet={previousNet}
+                onCommit={handleQuickAdjustCommit}
+              />
+            )}
           </section>
 
           <section className="sleep-pane-right" aria-label="主观感受与影响归因">
@@ -456,19 +554,19 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <div className="seg-field">
               <div className="sleep-quality-head">
                 <span className="seg-field__label">睡眠质量</span>
-                <span className={`sleep-quality-mood${record.quality <= 2 ? ' is-muted' : ''}`}>
+                <span className={`sleep-quality-mood${hasRecordQuality && safeRecordQuality <= 2 ? ' is-muted' : ''}`}>
                   <img src={boardMoodAsset} alt="" />
-                  <span>{QUALITY_OPTIONS[Math.max(0, Math.min(4, record.quality - 1))]?.label}</span>
+                  <span>{hasRecordQuality ? QUALITY_OPTIONS[safeRecordQuality - 1]?.label : '未评分'}</span>
                 </span>
               </div>
-              <div className="seg" data-seg="quality" style={{ '--i': Math.max(0, record.quality - 1) } as React.CSSProperties} role="group" aria-label="睡眠质量">
-                <span className="seg__thumb" aria-hidden="true" />
+              <div className="seg" data-seg="quality" style={{ '--i': hasRecordQuality ? safeRecordQuality - 1 : 0 } as React.CSSProperties} role="group" aria-label="睡眠质量">
+                {hasRecordQuality ? <span className="seg__thumb" aria-hidden="true" /> : null}
                 {QUALITY_OPTIONS.map((option) => (
                   <button
                     key={option.value}
                     type="button"
-                    className={`seg__item${record.quality === option.value ? ' is-on' : ''}`}
-                    aria-pressed={record.quality === option.value}
+                    className={`seg__item${safeRecordQuality === option.value ? ' is-on' : ''}`}
+                    aria-pressed={safeRecordQuality === option.value}
                     data-testid={`sleep-quality-seg-${option.value}`}
                     onClick={() => {
                       if (record.quality !== option.value) commitSleepPatch({ quality: option.value });
@@ -593,6 +691,11 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         <section className="sleep-empty" data-testid="sleep-empty">
           <FigmaIcon name="moon" size={36} className="sleep-empty__icon" />
           <h3>{selectedDateText.slice(5).replace('-', '/')} 还没有睡眠记录</h3>
+          {previousOvernightRecord && previousOvernightMmDd ? (
+            <p data-testid="sleep-empty-overnight-hint">
+              昨晚跨午夜入睡的睡眠记录已归档在前一天（{previousOvernightMmDd}）
+            </p>
+          ) : null}
           <p>
             {kpis.count
               ? kpis.avgBedMin !== null
@@ -601,6 +704,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               : '还没有历史睡眠数据。点击下方按钮先按常见作息（23:00 入睡 · 07:00 起床）补记一晚，之后拖动滑块即可调整，或导入手表 / 手环数据。'}
           </p>
           <div className="sleep-empty__actions">
+            {previousOvernightRecord && previousOvernightMmDd ? (
+              <DSButton
+                size="md"
+                mode="outlined"
+                intent="themed"
+                icon="arrow-left"
+                data-testid="sleep-empty-view-previous"
+                onClick={() => onSelectDate?.(dayjs(previousOvernightRecord.date))}
+              >
+                查看 {previousOvernightMmDd} 记录
+              </DSButton>
+            ) : null}
             <button
               type="button"
               className="health-btn health-btn--primary"
@@ -677,18 +792,22 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <div className="chart-cols">
               {chartDays.map((day) => {
                 const win = day.record ? resolveSleepWindow(day.record) : null;
-                const normalizedBed = win ? (win.bed < 720 ? win.bed + 1440 : win.bed) : 0;
-                const normalizedWake = win ? normalizedBed + win.inBed : 0;
-                const top = win ? sleepChartPct(normalizedBed) : 0;
-                const bottom = win ? sleepChartPct(normalizedWake) : 0;
+                const hasNightBar = Boolean(win && !win.isNapOnly && win.inBed > 0);
+                const normalizedBed = hasNightBar && win ? (win.bed < 720 ? win.bed + 1440 : win.bed) : 0;
+                const normalizedWake = hasNightBar && win ? normalizedBed + win.inBed : 0;
+                const top = hasNightBar ? sleepChartPct(normalizedBed) : 0;
+                const bottom = hasNightBar ? sleepChartPct(normalizedWake) : 0;
                 const dayLabel = day.date.slice(5).replace('-', '/');
                 const weekday = day.date === resolvedTodayText ? '今天' : weekdayLabel(day.date);
+                const colSummaryLabel = win
+                  ? (win.isNapOnly ? `，午睡 ${fmtDur(win.net)}` : `，净睡眠 ${fmtDur(win.net)}`)
+                  : '，暂无记录';
                 return (
                   <div
                     key={day.date}
                     role="button"
                     tabIndex={0}
-                    aria-label={`${dayLabel} ${weekday}${win ? `，净睡眠 ${fmtDur(win.net)}` : '，暂无记录'}`}
+                    aria-label={`${dayLabel} ${weekday}${colSummaryLabel}`}
                     className={`chart-col${day.date === selectedDateText ? ' is-selected' : ''}`}
                     data-date={day.date}
                     data-testid="sleep-chart-col"
@@ -709,7 +828,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     }}
                   >
                     <div className="chart-slot">
-                      {win ? (
+                      {hasNightBar ? (
                         <div
                           className="chart-bar"
                           style={{ insetBlockStart: `${top}%`, blockSize: `${Math.max(3, bottom - top)}%` }}
@@ -732,7 +851,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               const tipWin = resolveSleepWindow(tipRecord);
               const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
               const colCount = chartDays.length || 1;
-              const tipTop = sleepChartPct(tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed);
+              const tipTop = tipWin.isNapOnly
+                ? 50
+                : sleepChartPct(tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed);
+              const tipQualityText = typeof tipRecord.quality === 'number' && Number.isFinite(tipRecord.quality)
+                ? tipRecord.quality
+                : '-';
               const rawLeftPct = ((colIndex + 0.5) / colCount) * 100;
               let insetInlineStart = `${rawLeftPct}%`;
               let tipTranslateX = '-50%';
@@ -759,9 +883,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 >
                   <b>{chartTip.date.slice(5).replace('-', '/')} {weekdayLabel(chartTip.date)}</b>
                   <br />
-                  {tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipWin.net)}</b>
+                  {tipWin.isNapOnly ? (
+                    <>午睡 {(tipRecord.naps ?? []).length} 次 · <b>{fmtDur(tipWin.net)}</b></>
+                  ) : (
+                    <>{tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipWin.net)}</b></>
+                  )}
                   <br />
-                  <em>质量 {tipRecord.quality}/5 · 精力 {tipRecord.wakeEnergy ?? '-'}/5</em>
+                  <em>质量 {tipQualityText}/5 · 精力 {tipRecord.wakeEnergy ?? '-'}/5</em>
                 </div>
               );
             })() : null}

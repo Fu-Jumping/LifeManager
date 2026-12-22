@@ -173,4 +173,74 @@ describe('UserOptionsModal closeAction setting', () => {
     fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
+
+  it('D-02: closes cleanly without unsaved confirmation after full async hydration (including DisplayTab zoom)', async () => {
+    const onClose = vi.fn();
+    const getZoomFactor = vi.fn(async () => 1.1);
+    const setZoomFactor = vi.fn(async (factor: number) => factor);
+    const onZoomChanged = vi.fn(() => () => {});
+    const aiWebSearchReadConfig = vi.fn(async () => ({
+      enabled: false,
+      provider: 'tavily' as const,
+      endpoint: '',
+    }));
+    const aiSearchSecretRead = vi.fn(async () => ({ apiKey: null }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        ...(window as { electronAPI?: Record<string, unknown> }).electronAPI,
+        getZoomFactor,
+        setZoomFactor,
+        onZoomChanged,
+        aiWebSearchReadConfig,
+        aiSearchSecretRead,
+      },
+    });
+
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const saveBtn = await screen.findByRole('button', { name: '保存设置' });
+    await waitFor(() => {
+      expect(saveBtn).not.toBeDisabled();
+      expect(getZoomFactor).toHaveBeenCalledTimes(1);
+      expect(aiWebSearchReadConfig).toHaveBeenCalledTimes(1);
+      expect(aiSearchSecretRead).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByLabelText('昵称')).toHaveValue('User');
+
+    // 未修改任何项直接点底部「关闭」按钮：绝不弹未保存确认框，直接关闭
+    fireEvent.click(screen.getByRole('button', {
+      name: (accessibleName) => accessibleName.replace(/\s/g, '') === '关闭',
+    }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+
+    // 重新打开后测试右上角「关闭弹窗」按钮与实时缩放修改均不误弹未保存确认框
+    onClose.mockClear();
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={onClose} initialTab="display" />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="display" />
+      </AntdApp>,
+    );
+
+    const reopenedSaveBtn = await screen.findByRole('button', { name: '保存设置' });
+    await waitFor(() => expect(reopenedSaveBtn).not.toBeDisabled());
+
+    // 切换实时生效的界面缩放选项（100%）不应被视作未保存表单脏态
+    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    expect(setZoomFactor).toHaveBeenCalledWith(1, { silent: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+  }, SLOW_USER_OPTIONS_TEST_TIMEOUT_MS);
 });

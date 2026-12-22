@@ -51,6 +51,7 @@ const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord =>
   sleepLatencyMinutes: overrides.sleepLatencyMinutes ?? 15,
   nightAwakenings: overrides.nightAwakenings ?? 1,
   wakeEnergy: overrides.wakeEnergy ?? 4,
+  naps: overrides.naps,
 });
 
 const renderSection = (
@@ -451,5 +452,96 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       expect(screen.getByTestId('sleep-save-state')).toHaveTextContent('保存失败');
     });
     expect(screen.getByTestId('sleep-save-state')).toHaveClass('is-error');
+  });
+
+  it('D-05: shows previous-day overnight hint and navigation button in empty state when previous night crossed midnight', async () => {
+    const onSelectDate = vi.fn();
+    const anchorDate = dayjs('2026-12-22');
+    const previousDateText = '2026-12-21';
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({
+          id: 'sleep-prev-overnight',
+          date: previousDateText,
+          bedTime: '23:30',
+          wakeTime: '07:30',
+          duration: 480,
+        }),
+      ],
+    });
+
+    renderSection({ selectedDate: anchorDate, onSelectDate });
+
+    const empty = await screen.findByTestId('sleep-empty');
+    expect(empty.textContent).toContain('12/22 还没有睡眠记录');
+    expect(screen.getByTestId('sleep-empty-overnight-hint')).toHaveTextContent(
+      '昨晚跨午夜入睡的睡眠记录已归档在前一天（12/21）',
+    );
+    const viewPrevBtn = screen.getByTestId('sleep-empty-view-previous');
+    expect(viewPrevBtn).toHaveTextContent('查看 12/21 记录');
+    expect(viewPrevBtn.querySelector('[data-figma-icon="arrow-left"]')).not.toBeNull();
+
+    fireEvent.click(viewPrevBtn);
+    expect(onSelectDate).toHaveBeenCalledTimes(1);
+    expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe(previousDateText);
+  });
+
+  it('D-05: omits overnight hint when previous day sleep did not cross midnight', async () => {
+    const anchorDate = dayjs('2026-12-22');
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({
+          id: 'sleep-prev-same-day',
+          date: '2026-12-21',
+          bedTime: '00:30',
+          wakeTime: '07:30',
+          duration: 420,
+        }),
+      ],
+    });
+
+    renderSection({ selectedDate: anchorDate });
+
+    await screen.findByTestId('sleep-empty');
+    expect(screen.queryByTestId('sleep-empty-overnight-hint')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sleep-empty-view-previous')).not.toBeInTheDocument();
+  });
+
+  it('RC-6: safely renders nap-only sleep records with nap total, nap items, and NaN-free chart tooltip', async () => {
+    const napOnlyRecord = createSleepRecord({
+      id: 'sleep-nap-only',
+      date: today.format('YYYY-MM-DD'),
+      bedTime: '',
+      wakeTime: '',
+      duration: 0,
+      quality: 3,
+      wakeEnergy: undefined,
+      naps: [
+        { id: 'nap-1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午间小憩' },
+      ],
+    });
+    getDBMock.mockResolvedValue({
+      sleepRecords: [napOnlyRecord],
+    });
+
+    renderSection();
+
+    const napSummary = await screen.findByTestId('sleep-nap-only-summary');
+    expect(screen.getByTestId('sleep-nap-total-duration')).toHaveTextContent('0h 35m');
+    expect(napSummary.textContent).toContain('午睡次数 1 次');
+    expect(screen.getByTestId('sleep-nap-list').textContent).toContain('13:10 → 13:45');
+    expect(screen.getByTestId('sleep-nap-list').textContent).toContain('午间小憩');
+    expect(screen.getByTestId('sleep-nap-list').textContent).toContain('35m');
+    expect(napSummary.textContent).not.toContain('NaN');
+
+    // 节律图不应为纯午睡画出虚假的 00:00 柱条，悬停应安全显示午睡 tooltip
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    const todayCol = cols[cols.length - 1];
+    expect(todayCol.querySelector('.chart-bar')).toBeNull();
+    fireEvent.pointerEnter(todayCol);
+    const tip = await screen.findByTestId('sleep-chart-tip');
+    expect(tip.textContent).toContain('午睡 1 次');
+    expect(tip.textContent).toContain('0h 35m');
+    expect(tip.textContent).not.toContain('NaN');
   });
 });

@@ -3,7 +3,13 @@ import type { DailyWater, SleepRecord } from '../../../types';
 import {
   computeDietWeekStats,
   computeSleepKpis,
+  fmtDur,
+  fmtSpan,
+  hasMainNightSleep,
   hmToMin,
+  isNapOnlySleepRecord,
+  minToHm,
+  resolveNapMinutes,
   resolveSleepWindow,
   sleepChartPct,
   sleepRegularity,
@@ -99,5 +105,46 @@ describe('healthMetrics computeDietWeekStats (HLTH-12)', () => {
     expect(day09?.waterDone).toBe(true);
     expect(day10?.waterDone).toBe(false);
     expect(stats.waterDoneDays).toBe(1);
+  });
+});
+
+describe('healthMetrics nap-only sleep records (RC-6)', () => {
+  it('computes safe finite durations for nap-only records without NaN', () => {
+    const napOnly = makeSleep({
+      id: 'nap-only-1',
+      date: '2026-12-22',
+      bedTime: '',
+      wakeTime: '',
+      duration: 0,
+      naps: [
+        { id: 'n1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午间小憩' },
+        { id: 'n2', startTime: '16:00', endTime: '16:20', duration: Number.NaN },
+      ],
+    });
+
+    expect(hasMainNightSleep(napOnly)).toBe(false);
+    expect(isNapOnlySleepRecord(napOnly)).toBe(true);
+    expect(resolveNapMinutes(napOnly)).toBe(55);
+    expect(resolveSleepWindow(napOnly)).toMatchObject({
+      bed: 0,
+      wake: 0,
+      inBed: 55,
+      net: 55,
+      napMinutes: 55,
+      isNapOnly: true,
+    });
+
+    const kpis = computeSleepKpis([napOnly], '2026-12-22');
+    expect(kpis.count).toBe(1);
+    expect(kpis.avgNet).toBe(55);
+    expect(kpis.avgInBed).toBe(55);
+    expect(kpis.avgBedMin).toBeNull();
+    expect(kpis.avgWakeMin).toBeNull();
+    expect(kpis.goal).toBe(0);
+    expect(Number.isNaN(kpis.avgQuality)).toBe(false);
+
+    expect(fmtDur(Number.NaN)).toBe('0h 00m');
+    expect(fmtSpan(Number.NaN)).toBe('0m');
+    expect(minToHm(Number.NaN)).toBe('00:00');
   });
 });

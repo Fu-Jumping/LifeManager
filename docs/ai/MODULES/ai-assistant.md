@@ -1427,3 +1427,14 @@ UI 实现注意：
 - 显式技能预激活：`AgentRunInput` 增量扩展 `explicitSkill` 与 `explicitSkillMeta`；`agentLoop.ts` 在非 `crisis` 情绪下将带 `explicitSkill` 的短提问提升为 `agent_loop`；`agentIpc.ts` 预激活对应技能并立即发射 `skill-loaded`，将模式尾部说明与技能正文拼入用户轮次尾部（不改写静态 `DEFAULT_AGENT_SYSTEM_PROMPT`）。
 - 输入框模式交互与用户补充：点击任意模式仅挂可点 `×`（或空输入退格）取消的标签并切换动态 placeholder，不自动发送、不覆盖已有文字；仅 `allowEmptySend: true` 的 4 个模式（`本周复盘` / `本地回看` / `精力排期` / `晨起·睡前日结`）支持空输入点亮发送并带默认文案执行；补充输入后原样保留用户话语，尾部注入「补充内容优先原则」。
 - 单轮生效与本周复盘统一：发送后立即卸下模式标签，已发用户消息上方保留轻巧标记（`AIChatMessage.quickMode`，重试与引用一并带回）；「本周复盘」统一走新版 Agent 运行时（`periodic-reflection`），移除 AI 助手页中的 `ReflectionConsentModal` 及相关拦截分支；日历页 `WeeklyReflectionLauncherModal` 跳转后自动挂上「本周复盘」标签并聚焦输入框；「存入笔记」调用显式忽略输入栏当前模式以免被只读模式拦截。
+
+### 系统性根因治理升级（2026-12-22，RC-1 至 RC-7）
+
+依据系统性大排查与用户 `1111` 拍板，实施计划见 `docs/plans/2026-12-22-ai-systemic-remediation-plan.md`：
+
+- **技能定位分层（RC-2）**：9 套普通业务技能移除 `allowed-tools` 前置物理拦截，转为纯工作流引导；仅保留 `local-recall`（严格本地只读、禁用 `web.search`）与 `emotional-support`（高危只读安全护栏，扩展至 22 项只读工具）执行运行期工具白名单；`skillHintRouter` 提升「存入笔记」前缀与显式写操作优先级，防止情绪标签软叠加错杀写操作。
+- **回复润色与防幻觉守卫重构（RC-1）**：删除 `replyStylePolish.ts` 中会颠倒句意的「不是……而是…… / 不在于……而在于……」正则改写器，保护年份跨度与书名/引文破折号；`agentLoop.ts` 与 `tier0Perception.ts` 收紧假写入/假读取/危机与情绪识别正则，多轮对话保留上下文（`hasHistory` 不再误判无目标澄清），并以 `toolTrace` 真实调用结果作为判断依据；`replace-final-reply` 流式事件保证失败/保底改写与界面已流出文本 100% 一致。
+- **流式过滤与会话模型解粘（RC-3）**：`xmlReactFallback.ts` 与 `openaiCompatible.ts` 升级围栏感知（```` ``` ```` / `~~~`）的 `<think>` 及孤立 `</think>` 流式过滤（配合 `onOrphanThinkClose` 清理残片）；`AIChatSession.runtimeSettings` 新增 `modelSource` 与 `providerPreset`，`resolveSessionEffectiveModel` 避免失败模型或跨服务商切换锁死老会话。
+- **安全隐私统一网关与跨进程写租约互斥（RC-4）**：`toolRegistry.ts` 对所有非只读工具参数做递归敏感凭证拦截；`inlineMemoryExtractor.ts` 在遗忘指令轮次跳过内联复活；`leaseManager.ts` 接入 `hasActiveInternalAgentRun`，与内置 AI 运行态互斥返回 `LEASE_BUSY`。
+- **撤销覆盖保护与全工具可逆性（RC-5）**：全部 50 项 `writeTools` 在写事务归一化完成后附加 `postWriteCheck` 指纹，聊天「立即撤销」检出用户后续手动编辑时弹出 `PaperModal`（`ai-undo-conflict-modal`）确认后再决定是否强制覆盖；`resumeAgentLoop` 拦截 `modifiedArgsByToolCallId` 跨实体换靶；`memory.forget` 升级为 `deleted_at` 软遗忘并支持聊天一键恢复；8/9 项 `notesTools` 与 `focus.stop({ save: true })` 全部接入一键撤销。
+- **工具契约、错误文案与健康数据兼容（RC-6）**：`userFacingCopy.ts` 新增工具错误白名单翻译并补齐 `study_preference` 等画像中文字段名；`DietRecord` 补齐 `calories`；`sleep.upsert` 支持「到/至」时间段、纯午睡记录与 20–100 百分制评分映射，睡眠页同步支持纯午睡安全渲染与跨午夜前一日跳转提示。

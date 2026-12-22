@@ -103,6 +103,18 @@ const quickAdvancePresetsFor = (task: Task): number[] => {
   return filtered.length > 0 ? filtered : [1];
 };
 
+/** 详情区直点快捷推进档位：计数/天数默认 +1/+5，分钟默认 +15/+30；按总量裁剪并合并自定义步长去重。 */
+const detailQuickAdvanceAmountsFor = (task: Task, customStep?: number): number[] => {
+  const isMinute = task.progressConfig?.unit === '分钟';
+  const base = isMinute ? [15, 30] : [1, 5];
+  const total = Math.max(1, Math.round(task.progressConfig?.total || 1));
+  const candidates = customStep !== undefined ? [...base, customStep] : base;
+  const deduped = Array.from(
+    new Set(candidates.map((value) => Math.min(total, Math.max(1, Math.round(value))))),
+  ).sort((left, right) => left - right);
+  return deduped.length > 0 ? deduped : [1];
+};
+
 const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> = ({
   tasks,
   progressRecords,
@@ -121,9 +133,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const showPcToast = useProjectCompanionToast();
   const [filter, setFilter] = useState<ProgressFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // 行内默认快捷步长与详情面板备注步长为组件态（不落库；快捷编辑弹窗保存时通过 lastSavedStep 同步）。
+  // 行内默认快捷步长为组件态（不落库；快捷编辑弹窗保存时通过 lastSavedStep 同步）。
   const [stepValues, setStepValues] = useState<Record<string, number>>({});
-  const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
   const [customPopoverTaskId, setCustomPopoverTaskId] = useState<string | null>(null);
   const [customAmountDraft, setCustomAmountDraft] = useState<string>('1');
   const [noteValue, setNoteValue] = useState('');
@@ -188,19 +199,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     setNoteValue('');
   }, [selectedId]);
 
-  // 快编新建或编辑保存后，同步刷新会话态 stepValues 覆写旧值，并清空对应草稿。
+  // 快编新建或编辑保存后，同步刷新会话态 stepValues 覆写旧值。
   useEffect(() => {
     if (!lastSavedStep) return;
     setStepValues((previous) => ({ ...previous, [lastSavedStep.taskId]: lastSavedStep.step }));
-    setStepDrafts((previous) => {
-      const listKey = `list:${lastSavedStep.taskId}`;
-      const detailKey = `detail:${lastSavedStep.taskId}`;
-      if (!(listKey in previous) && !(detailKey in previous)) return previous;
-      const next = { ...previous };
-      delete next[listKey];
-      delete next[detailKey];
-      return next;
-    });
   }, [lastSavedStep]);
 
   const clampStepFor = (task: Task, raw: number) => {
@@ -211,37 +213,6 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const getStep = (task: Task) => {
     const current = stepValues[task.id] ?? stepOverrides?.[task.id] ?? defaultStepFor(task);
     return clampStepFor(task, current);
-  };
-
-  const setStep = (task: Task, next: number, draftKey?: string) => {
-    const clamped = clampStepFor(task, next);
-    setStepValues((previous) => ({ ...previous, [task.id]: clamped }));
-    if (draftKey) {
-      setStepDrafts((previous) => {
-        if (!(draftKey in previous)) return previous;
-        const copy = { ...previous };
-        delete copy[draftKey];
-        return copy;
-      });
-    }
-    return clamped;
-  };
-
-  const commitStepDraft = (task: Task, draftKey: string): number => {
-    const raw = stepDrafts[draftKey];
-    if (raw === undefined) {
-      return getStep(task);
-    }
-    const parsed = Number.parseInt(raw, 10);
-    const committed = Number.isNaN(parsed) ? 1 : clampStepFor(task, parsed);
-    return setStep(task, committed, draftKey);
-  };
-
-  const stepByDelta = (task: Task, draftKey: string, delta: number) => {
-    const raw = stepDrafts[draftKey];
-    const parsed = raw !== undefined ? Number.parseInt(raw, 10) : Number.NaN;
-    const base = Number.isNaN(parsed) ? getStep(task) : parsed;
-    setStep(task, base + delta, draftKey);
   };
 
   const getDayBlockMessage = (task: Task): string | null => {
@@ -369,18 +340,17 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
 
   const handleNoteSubmit = async (task: Task) => {
     const status = getProjectStatus(task, today, dayStartHour);
-    const note = noteValue.trim();
-    // 原型：无备注或已完成则忽略（原型行 33613-33614）。
-    if (!note || status === 'completed') return;
+    if (status === 'completed') return;
     const dayBlockMessage = getDayBlockMessage(task);
     if (dayBlockMessage) {
       showPcToast(dayBlockMessage);
       return;
     }
     if (!beginTaskAction(task.id)) return;
+    const note = noteValue.trim();
     const previousManualStatus = task.projectMeta?.manualStatus ?? null;
     try {
-      const step = commitStepDraft(task, `detail:${task.id}`);
+      const step = getStep(task);
       if (status === 'paused' || status === 'not_started') {
         await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
       }
@@ -390,7 +360,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         mode: 'delta',
         value: step,
         source: progressSource,
-        deltaNote: note,
+        deltaNote: note || '快捷推进',
       });
       if (!result.changed) {
         if (task.progressConfig?.unit === '天') showPcToast(getDayBlockMessage(task) ?? '今日天数已记录');
@@ -477,7 +447,6 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const selectedMetrics = selectedTask ? resolveTaskProgressMetrics(selectedTask, today, dayStartHour) : null;
   const selectedDone = selectedTask ? getProjectStatus(selectedTask, today, dayStartHour) === 'completed' : false;
   const selectedDayBlockMessage = selectedTask ? getDayBlockMessage(selectedTask) : null;
-  const selectedDetailDraftKey = selectedTask ? `detail:${selectedTask.id}` : '';
   // 无截止日期时不显示「截止」段（原型格式「截止 X · 已完成 a / b 单位」）。
   const selectedDuePrefix = selectedTask?.endDate ? `截止 ${formatDate(selectedTask.endDate)} · ` : '';
 
@@ -814,12 +783,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
           {selectedTask ? (() => {
             const selectedActing = actingIds.has(selectedTask.id);
             const selectedControlsDisabled = selectedDone || Boolean(selectedDayBlockMessage) || selectedActing;
+            const selectedUnit = selectedMetrics?.unit || '次';
+            const selectedQuickAmounts = detailQuickAdvanceAmountsFor(selectedTask, getStep(selectedTask));
             return (
             <section className="pc-detail-panel" aria-label="当前项目推进与记录" data-testid="project-companion-progress-detail">
               <div className="pc-detail-panel__head">
                 <div className="pc-detail-panel__title-group">
                   <h3>{selectedTask.title}</h3>
-                  <span>{selectedDuePrefix}已完成 {selectedMetrics?.currentDisplay ?? 0} / {selectedMetrics?.totalDisplay ?? 0} {selectedMetrics?.unit || '次'}</span>
+                  <span>{selectedDuePrefix}已完成 {selectedMetrics?.currentDisplay ?? 0} / {selectedMetrics?.totalDisplay ?? 0} {selectedUnit}</span>
                 </div>
                 {/* 打开项目详情弹窗（含补录 / 完整编辑 / 删除头操作）；原型编辑弹窗由行内编辑钮承担。 */}
                 <DSButton
@@ -842,46 +813,26 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 }}
               >
                 <div
-                  className={`pc-stepper${selectedControlsDisabled ? ' is-disabled' : ''}`}
-                  title={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? undefined)}
+                  className="pc-note-bar__quick-group"
+                  role="group"
+                  aria-label="快捷推进进度"
+                  data-testid="project-companion-detail-quick-advance-group"
                 >
-                  <button
-                    type="button"
-                    className="pc-stepper__btn"
-                    aria-label="减少步长"
-                    disabled={selectedControlsDisabled}
-                    onClick={() => stepByDelta(selectedTask, selectedDetailDraftKey, -stepDeltaFor(selectedTask))}
-                  >
-                    <FigmaIcon name="minus" size={12} aria-hidden />
-                  </button>
-                  <input
-                    type="number"
-                    className="pc-stepper__input"
-                    min={1}
-                    max={Math.max(1, selectedTask.progressConfig?.total || 1)}
-                    value={stepDrafts[selectedDetailDraftKey] ?? String(getStep(selectedTask))}
-                    disabled={selectedControlsDisabled}
-                    aria-label="备注推进数量"
-                    onChange={(event) => setStepDrafts((previous) => ({ ...previous, [selectedDetailDraftKey]: event.target.value }))}
-                    onBlur={() => commitStepDraft(selectedTask, selectedDetailDraftKey)}
-                    onKeyDown={(event) => {
-                      if (isImeComposingEvent(event)) return;
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        commitStepDraft(selectedTask, selectedDetailDraftKey);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="pc-stepper__btn"
-                    aria-label="增加步长"
-                    disabled={selectedControlsDisabled}
-                    onClick={() => stepByDelta(selectedTask, selectedDetailDraftKey, stepDeltaFor(selectedTask))}
-                  >
-                    <FigmaIcon name="plus" size={12} aria-hidden />
-                  </button>
-                  <span className="pc-stepper__unit">{selectedMetrics?.unit || '次'}</span>
+                  {selectedQuickAmounts.map((amount) => (
+                    <DSButton
+                      key={amount}
+                      size="sm"
+                      mode="outlined"
+                      intent="themed"
+                      className="pc-note-bar__quick-btn"
+                      disabled={selectedControlsDisabled}
+                      title={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? `点击立即推进 +${amount} ${selectedUnit}`)}
+                      data-testid={`project-companion-detail-quick-advance-${amount}`}
+                      onClick={() => void handleAdvance(selectedTask, amount)}
+                    >
+                      +{amount} {selectedUnit}
+                    </DSButton>
+                  ))}
                 </div>
                 <DSInput
                   wrapperClassName="pc-note-bar__field"
@@ -889,8 +840,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   type="text"
                   value={noteValue}
                   disabled={selectedControlsDisabled}
-                  required
-                  placeholder={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? '写一句本次推进备注，例如：完成第 7 套完形与阅读')}
+                  aria-label="推进备注（选填）"
+                  placeholder={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? '备注（选填），例如：完成第 7 套完形与阅读')}
                   onChange={(event) => setNoteValue(event.target.value)}
                 />
                 <DSButton

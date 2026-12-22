@@ -29,16 +29,19 @@ export const hmToMin = (value: string): number => {
 };
 
 export const minToHm = (minutes: number): string => {
+  if (!Number.isFinite(minutes)) return '00:00';
   const value = ((Math.round(minutes) % 1440) + 1440) % 1440;
   return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
 };
 
 export const fmtDur = (minutes: number): string => {
+  if (!Number.isFinite(minutes)) return '0h 00m';
   const safe = Math.max(0, Math.round(minutes));
   return `${Math.floor(safe / 60)}h ${String(safe % 60).padStart(2, '0')}m`;
 };
 
 export const fmtSpan = (minutes: number): string => {
+  if (!Number.isFinite(minutes)) return '0m';
   const safe = Math.max(0, Math.round(minutes));
   return safe < 60 ? `${safe}m` : `${Math.floor(safe / 60)}h ${String(safe % 60).padStart(2, '0')}m`;
 };
@@ -46,23 +49,66 @@ export const fmtSpan = (minutes: number): string => {
 export const weekdayLabel = (dateText: string): string =>
   HEALTH_WEEK_LABELS[dayjs(dateText).day()];
 
-/** 跨午夜窗口：仅在起床早于入睡时按 +1440 折算；非法或起止同刻返回 0。 */
+/** 单次午睡时长（分钟）：优先用正有限 duration，缺失时回落起止时刻差，永不返回 NaN。 */
+export const resolveSingleNapMinutes = (
+  nap: NonNullable<SleepRecord['naps']>[number] | null | undefined,
+): number => {
+  if (!nap) return 0;
+  if (typeof nap.duration === 'number' && Number.isFinite(nap.duration) && nap.duration > 0) {
+    return Math.round(nap.duration);
+  }
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
+  if (start && end && start.totalMinutes !== end.totalMinutes) {
+    let diff = end.totalMinutes - start.totalMinutes;
+    if (diff < 0) diff += 1440;
+    return diff;
+  }
+  return 0;
+};
+
+/** 当日全部午睡总时长（分钟）。 */
+export const resolveNapMinutes = (record: SleepRecord): number => {
+  if (!Array.isArray(record.naps) || record.naps.length === 0) {
+    return 0;
+  }
+  return record.naps.reduce((sum, nap) => sum + resolveSingleNapMinutes(nap), 0);
+};
+
+/** 判断记录是否包含有效的夜间主睡眠起止时刻。 */
+export const hasMainNightSleep = (record: SleepRecord): boolean => {
+  const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
+  const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
+  return Boolean(parsedBed && parsedWake && parsedBed.totalMinutes !== parsedWake.totalMinutes);
+};
+
+/** 判断记录是否为纯午睡记录（无有效夜间主睡眠且存在午睡明细）。 */
+export const isNapOnlySleepRecord = (record: SleepRecord): boolean =>
+  !hasMainNightSleep(record) && Array.isArray(record.naps) && record.naps.length > 0;
+
+/** 跨午夜窗口：仅在起床早于入睡时按 +1440 折算；非法或起止同刻返回 0；纯午睡安全返回午睡总时长。 */
 export interface SleepWindowInfo {
   bed: number;
   wake: number;
   inBed: number;
   net: number;
+  napMinutes?: number;
+  isNapOnly?: boolean;
 }
 
 export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
+  const napMinutes = resolveNapMinutes(record);
   const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
   const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
   if (!parsedBed || !parsedWake || parsedBed.totalMinutes === parsedWake.totalMinutes) {
+    const isNapOnly = !parsedBed && !parsedWake && Array.isArray(record.naps) && record.naps.length > 0;
     return {
       bed: parsedBed?.totalMinutes ?? 0,
       wake: parsedWake?.totalMinutes ?? 0,
-      inBed: 0,
-      net: 0,
+      inBed: isNapOnly ? napMinutes : 0,
+      net: isNapOnly ? napMinutes : 0,
+      napMinutes,
+      isNapOnly,
     };
   }
   const bed = parsedBed.totalMinutes;
@@ -72,7 +118,7 @@ export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
   const rawLatency = Number(record.sleepLatencyMinutes ?? 0);
   const latency = Number.isFinite(rawLatency) && rawLatency > 0 ? Math.round(rawLatency) : 0;
   const net = Math.max(0, inBed - latency);
-  return { bed, wake, inBed, net };
+  return { bed, wake, inBed, net, napMinutes, isNapOnly: false };
 };
 
 export const normalizeBedMinutes = (bedTime: string): number => {
@@ -144,7 +190,7 @@ export const computeSleepKpis = (records: SleepRecord[], todayText: string): Sle
   const avgWakeMin = circularWakeMean === null ? null : Math.round(circularWakeMean) % 1440;
   const validQualities = list
     .map((record) => Number(record.quality))
-    .filter((value) => Number.isFinite(value));
+    .filter((value) => Number.isFinite(value) && value > 0);
   const avgQuality = validQualities.length
     ? validQualities.reduce((sum, value) => sum + value, 0) / validQualities.length
     : 0;
