@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 import { runWithReflectionLock } from '../reflectionLock';
-import { computeFocusMutationDraft } from '../../../src/commands/focus';
+import { computeFocusMutationDraft, materializeFocusLogs } from '../../../src/commands/focus';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import { sumTaskProgress } from '../../../src/services/progressRecords';
 import {
@@ -12,10 +12,14 @@ import {
 } from '../../../src/commands/waterModel';
 import {
   applyManualProjectStatus,
+  getProjectStatus,
   isProjectTask,
   syncProjectTask,
 } from '../../../src/services/projectRules';
-import { buildTaskOccurrenceRecordId } from '../../../src/services/recurringTasks';
+import {
+  buildTaskOccurrenceRecordId,
+  resolveRecurringOccurrenceTask,
+} from '../../../src/services/recurringTasks';
 import { mergeSettingsPatch } from '../../../src/shared/settings';
 import {
   getDefaultTaskColorFromSettings,
@@ -82,7 +86,7 @@ import {
   normalizeDayStartHour,
 } from '../../../src/utils/logicalDate';
 import { projectPublicSettings, resolveLogicalTodayDate } from './readTools';
-import { toMinutes } from '../../../src/utils/progressTime';
+import { fromMinutes, toMinutes } from '../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
 import {
   captureExpectedVersions,
@@ -168,6 +172,180 @@ const VALID_HABIT_TIMES = ['morning', 'afternoon', 'evening', 'any'] as const;
 const VALID_HABIT_FREQUENCIES = ['daily', 'weekly', 'monthly', 'custom'] as const;
 const VALID_COURSE_WEEK_TYPES = ['all', 'odd', 'even'] as const;
 const VALID_COURSE_EXCEPTION_TYPES = ['cancel', 'modify', 'note'] as const;
+const OCCURRENCE_SERIES_ONLY_FIELDS = new Set<string>([
+  'dateMode',
+  'recurringRule',
+  'progressConfig',
+  'projectKind',
+  'startDate',
+  'endDate',
+  'isDailyPlan',
+]);
+
+const parseTaskOccurrenceId = (
+  rawId: string,
+): { baseTaskId: string; occurrenceDate: string } | null => {
+  const sep = rawId.lastIndexOf(':');
+  if (sep <= 0) {
+    return null;
+  }
+  const baseTaskId = rawId.slice(0, sep).trim();
+  const occurrenceDate = rawId.slice(sep + 1).trim();
+  if (!baseTaskId || !isValidIsoDate(occurrenceDate)) {
+    return null;
+  }
+  return { baseTaskId, occurrenceDate };
+};
+
+const resolveRecurringOccurrenceTarget = (
+  snapshot: DBData,
+  rawId: string,
+): {
+  baseTask: Task;
+  occurrenceDate: string;
+  occurrenceId: string;
+  occurrenceTask: Task;
+  existingRecord?: TaskOccurrenceRecord;
+} | null => {
+  const parsed = parseTaskOccurrenceId(rawId);
+  if (!parsed) {
+    return null;
+  }
+  const baseTask = (snapshot.tasks ?? []).find(
+    (t) => t.id === parsed.baseTaskId && !t.deletedAt && t.dateMode === 'recurring',
+  );
+  if (!baseTask) {
+    return null;
+  }
+  const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+  const occurrenceTask = resolveRecurringOccurrenceTask(
+    snapshot,
+    baseTask.id,
+    parsed.occurrenceDate,
+    { startOfWeek },
+  );
+  if (!occurrenceTask) {
+    return null;
+  }
+  const occurrenceId = buildTaskOccurrenceRecordId(baseTask.id, parsed.occurrenceDate);
+  const existingRecord = (snapshot.taskOccurrences ?? []).find((o) => o.id === occurrenceId);
+  return {
+    baseTask,
+    occurrenceDate: parsed.occurrenceDate,
+    occurrenceId,
+    occurrenceTask,
+    existingRecord,
+  };
+};
+
+const buildOccurrenceRecordFromChanges = (
+  baseTask: Task,
+  occurrenceDate: string,
+  existingRecord: TaskOccurrenceRecord | undefined,
+  changes: Record<string, unknown>,
+  nowIso: string,
+): TaskOccurrenceRecord => {
+  const occurrenceId = buildTaskOccurrenceRecordId(baseTask.id, occurrenceDate);
+  const next: TaskOccurrenceRecord = {
+    ...(existingRecord ?? {}),
+    id: occurrenceId,
+    taskId: baseTask.id,
+    occurrenceDate,
+    createdAt: existingRecord?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    deletedAt: null,
+  };
+  if (typeof changes.planDate === 'string') {
+    if (changes.planDate !== occurrenceDate) {
+      next.effectiveDate = changes.planDate;
+    } else {
+      delete next.effectiveDate;
+    }
+  }
+  if (typeof changes.status === 'string') {
+    next.statusOverride = changes.status as TaskOccurrenceStatusOverride;
+  }
+  if (typeof changes.title === 'string') {
+    next.titleOverride = changes.title;
+  }
+  if (typeof changes.description === 'string') {
+    next.descriptionOverride = changes.description;
+  }
+  if (typeof changes.startTime === 'string') {
+    next.startTimeOverride = changes.startTime;
+  }
+  if (typeof changes.endTime === 'string') {
+    next.endTimeOverride = changes.endTime;
+  }
+  if (typeof changes.estimatedTime === 'number') {
+    next.estimatedTimeOverride = changes.estimatedTime;
+  }
+  if (typeof changes.scene === 'string') {
+    next.sceneOverride = changes.scene as TaskScene;
+  }
+  if (typeof changes.quadrant === 'string') {
+    next.quadrantOverride = changes.quadrant as TaskQuadrant;
+  }
+  if (typeof changes.color === 'string') {
+    next.colorOverride = changes.color;
+  }
+  return next;
+};
+
+const upsertTaskOccurrenceInDraft = (
+  draft: DBData,
+  record: TaskOccurrenceRecord,
+): TaskOccurrenceRecord | undefined => {
+  const list = draft.taskOccurrences ?? [];
+  const idx = list.findIndex((o) => o.id === record.id);
+  const prev = idx >= 0 ? structuredClone(list[idx]) : undefined;
+  draft.taskOccurrences = idx >= 0
+    ? list.map((item, i) => (i === idx ? record : item))
+    : [...list, record];
+  return prev;
+};
+
+const syncInitialProgressRecordIfNeeded = (
+  draft: DBData,
+  task: Task,
+  date: string,
+  nowIso: string,
+  makeId: () => string,
+  note: string,
+): ProgressRecord | null => {
+  if (!isProjectTask(task) || !task.progressConfig) {
+    return null;
+  }
+  const cfg = task.progressConfig;
+  const isTime = cfg.type === 'time';
+  const isDay = cfg.unit === '天';
+  const unitType: ProgressRecord['unitType'] = isDay ? 'day' : isTime ? 'minute' : 'count';
+  const targetTotal = isTime && !isDay ? Math.round(task.timeSpent || 0) : Math.max(0, cfg.currentCount || 0);
+  const existingRecordSum = sumTaskProgress(task.id, draft.progressRecords ?? [], unitType);
+  const focusMinutes = isTime && !isDay
+    ? (draft.focusLogs ?? [])
+      .filter((l) => !l.deletedAt && l.taskId === task.id)
+      .reduce((sum, l) => sum + (Number.isFinite(Number(l.duration)) ? Number(l.duration) : 0), 0)
+    : 0;
+  const delta = targetTotal - (existingRecordSum + focusMinutes);
+  if (delta === 0) {
+    return null;
+  }
+  const record: ProgressRecord = {
+    id: makeId(),
+    taskId: task.id,
+    date,
+    unitType,
+    delta,
+    note,
+    source: 'manual',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  draft.progressRecords = [...(draft.progressRecords ?? []), record];
+  return record;
+};
+
 const TASK_PATCH_ALLOWED_KEYS = new Set<string>([
   'title',
   'description',
@@ -1507,6 +1685,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               ...({ deletedAt: null } as unknown as Pick<Task, 'deletedAt'>),
             };
 
+            let createdProgressRecordId: string | undefined;
             if (args.dateMode === 'progress' && args.progressConfig) {
               const rawCfg = args.progressConfig as NormalizedProgressConfigInput;
               const isNonDayTime = rawCfg.type === 'time' && rawCfg.unit !== '天';
@@ -1537,11 +1716,27 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 ...syncProjectTask(task, logicalToday, dayStartHour).task,
                 updatedAt: writeNowIso,
               };
+              if (rawCfg.currentCount !== undefined && rawCfg.currentCount > 0) {
+                const baselineRec = syncInitialProgressRecordIfNeeded(
+                  draft,
+                  task,
+                  resolvedStartDate ?? logicalToday,
+                  writeNowIso,
+                  makeId,
+                  '初始进度',
+                );
+                if (baselineRec) {
+                  createdProgressRecordId = baselineRec.id;
+                }
+              }
             }
 
             draft.tasks = [...(draft.tasks ?? []), task];
+            const changedKeys: Array<keyof DBData> = createdProgressRecordId
+              ? ['tasks', 'progressRecords']
+              : ['tasks'];
             return {
-              changedKeys: ['tasks'],
+              changedKeys,
               data: { task },
               summary:
                 task.dateMode === 'progress' && task.progressConfig
@@ -1551,8 +1746,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 kind: 'create-rollback',
                 domain: 'tasks',
                 entityId: task.id,
+                ...(createdProgressRecordId ? { createdProgressRecordId } : {}),
               }),
-              mutatedCollections: ['tasks'],
+              mutatedCollections: createdProgressRecordId ? ['tasks', 'progressRecords'] : ['tasks'],
             };
           },
         },
@@ -1602,6 +1798,58 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ),
         };
       }
+      const occTarget = resolveRecurringOccurrenceTarget(snapshot, taskId);
+      if (occTarget) {
+        const seriesOnlyKeys = Object.keys(changes).filter((k) => OCCURRENCE_SERIES_ONLY_FIELDS.has(k));
+        if (seriesOnlyKeys.length > 0) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `周期任务单日实例（${taskId}）仅支持修改单日字段，不支持修改系列结构字段（${seriesOnlyKeys.join('、')}）；如需修改整个周期系列，请改传母任务 ID：${occTarget.baseTask.id}`,
+              true,
+            ),
+          };
+        }
+        const changedLabels = Object.keys(changes).map((key) => TASK_FIELD_LABELS[key] ?? '相关内容');
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [
+              { collection: 'tasks', entityId: occTarget.baseTask.id },
+              ...(occTarget.existingRecord
+                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
+                : []),
+            ],
+            targetCount: 1,
+            label: '修改周期任务单日实例',
+            summary: `修改周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 的${Array.from(new Set(changedLabels)).join('、')}`,
+            mutate: (draft, nowIso) => {
+              const existingInDraft = (draft.taskOccurrences ?? []).find((o) => o.id === occTarget.occurrenceId);
+              const nextRec = buildOccurrenceRecordFromChanges(
+                occTarget.baseTask,
+                occTarget.occurrenceDate,
+                existingInDraft,
+                changes,
+                nowIso,
+              );
+              const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
+              return {
+                changedKeys: ['taskOccurrences'],
+                data: { occurrence: nextRec, taskId: occTarget.baseTask.id, occurrenceDate: occTarget.occurrenceDate },
+                summary: `已更新周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 的单日安排`,
+                undoToken: JSON.stringify(
+                  prevRec
+                    ? { kind: 'snapshot-restore', domain: 'taskOccurrences', previousRecord: prevRec }
+                    : { kind: 'create-rollback', domain: 'taskOccurrences', entityId: nextRec.id },
+                ),
+                mutatedCollections: ['taskOccurrences'],
+              };
+            },
+          },
+        };
+      }
+
       const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
       if (!target) {
         return {
@@ -1627,7 +1875,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           targetCount: 1,
           label: '修改待办',
           summary: `修改任务「${target.title}」的${Array.from(new Set(changedLabels)).join('、')}`,
-          mutate: (draft, nowIso) => {
+          mutate: (draft, nowIso, makeId) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
             if (idx < 0) {
               return {
@@ -1652,16 +1900,40 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
             draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
 
+            const createdProgressIds: string[] = [];
+            const incomingProg = changes.progressConfig as NormalizedProgressConfigInput | undefined;
+            if (
+              incomingProg?.currentCount !== undefined
+              && updatedTask.dateMode === 'progress'
+              && updatedTask.progressConfig
+            ) {
+              const baselineRec = syncInitialProgressRecordIfNeeded(
+                draft,
+                updatedTask,
+                updatedTask.startDate ?? logicalToday,
+                nowIso,
+                makeId,
+                '进度基线调整',
+              );
+              if (baselineRec) {
+                createdProgressIds.push(baselineRec.id);
+              }
+            }
+
+            const changedKeys: Array<keyof DBData> = createdProgressIds.length > 0
+              ? ['tasks', 'progressRecords']
+              : ['tasks'];
             return {
-              changedKeys: ['tasks'],
+              changedKeys,
               data: { task: updatedTask },
               summary: `已更新任务「${updatedTask.title}」`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'tasks',
                 previousTask,
+                ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
               }),
-              mutatedCollections: ['tasks'],
+              mutatedCollections: createdProgressIds.length > 0 ? ['tasks', 'progressRecords'] : ['tasks'],
             };
           },
         },
@@ -1696,9 +1968,51 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         },
       };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx, nowIso) => {
       const taskId = args.taskId as string;
       const status = args.status as TaskStatus;
+      const statusLabel = TASK_STATUS_LABELS[status] ?? '最新状态';
+
+      const occTarget = resolveRecurringOccurrenceTarget(snapshot, taskId);
+      if (occTarget) {
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [
+              { collection: 'tasks', entityId: occTarget.baseTask.id },
+              ...(occTarget.existingRecord
+                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
+                : []),
+            ],
+            targetCount: 1,
+            label: '更新周期任务单日状态',
+            summary: `将周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 标记为「${statusLabel}」`,
+            mutate: (draft, writeNowIso) => {
+              const existingInDraft = (draft.taskOccurrences ?? []).find((o) => o.id === occTarget.occurrenceId);
+              const nextRec = buildOccurrenceRecordFromChanges(
+                occTarget.baseTask,
+                occTarget.occurrenceDate,
+                existingInDraft,
+                { status },
+                writeNowIso,
+              );
+              const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
+              return {
+                changedKeys: ['taskOccurrences'],
+                data: { occurrence: nextRec, taskId: occTarget.baseTask.id, occurrenceDate: occTarget.occurrenceDate },
+                summary: `已将周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 的状态更新为「${statusLabel}」`,
+                undoToken: JSON.stringify(
+                  prevRec
+                    ? { kind: 'snapshot-restore', domain: 'taskOccurrences', previousRecord: prevRec }
+                    : { kind: 'create-rollback', domain: 'taskOccurrences', entityId: nextRec.id },
+                ),
+                mutatedCollections: ['taskOccurrences'],
+              };
+            },
+          },
+        };
+      }
+
       const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
       if (!target) {
         return {
@@ -1707,7 +2021,26 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
-      const statusLabel = TASK_STATUS_LABELS[status] ?? '最新状态';
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
+      if (isProjectTask(target) && status !== 'completed') {
+        const probeTask = applyManualProjectStatus(target, 'in_progress', logicalToday);
+        const probeStatus = getProjectStatus(
+          { ...probeTask, updatedAt: target.updatedAt },
+          logicalToday,
+          dayStartHour,
+        );
+        if (probeStatus === 'completed') {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              '当前项目进度已达到目标值，无法直接改回未完成；如需重新开启，请先调高目标值或撤销多余进度记录。',
+              true,
+            ),
+          };
+        }
+      }
 
       return {
         ok: true,
@@ -1716,7 +2049,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           targetCount: 1,
           label: '更新待办状态',
           summary: `将任务「${target.title}」标记为「${statusLabel}」`,
-          mutate: (draft, nowIso) => {
+          mutate: (draft, writeNowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
             if (idx < 0) {
               return {
@@ -1727,10 +2060,34 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               };
             }
             const current = draft.tasks[idx];
+            if (isProjectTask(current)) {
+              const previousTask = structuredClone(current);
+              const nextProjStatus = status === 'completed' ? 'completed' : 'in_progress';
+              const manuallyUpdated = applyManualProjectStatus(current, nextProjStatus, logicalToday);
+              const synced = syncProjectTask(manuallyUpdated, logicalToday, dayStartHour).task;
+              const updatedTask: Task = {
+                ...synced,
+                ...(status !== 'completed' && status !== 'todo' ? { status } : {}),
+                updatedAt: writeNowIso,
+              };
+              draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
+              return {
+                changedKeys: ['tasks'],
+                data: { task: updatedTask },
+                summary: `已将项目任务「${updatedTask.title}」状态更新为「${statusLabel}」`,
+                undoToken: JSON.stringify({
+                  kind: 'snapshot-restore',
+                  domain: 'tasks',
+                  previousTask,
+                }),
+                mutatedCollections: ['tasks'],
+              };
+            }
+
             const updatedTask: Task = {
               ...current,
               status,
-              updatedAt: nowIso,
+              updatedAt: writeNowIso,
             };
             draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
 
@@ -1769,6 +2126,46 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     prepare: (args, snapshot) => {
       const taskId = args.taskId as string;
+      const occTarget = resolveRecurringOccurrenceTarget(snapshot, taskId);
+      if (occTarget) {
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [
+              { collection: 'tasks', entityId: occTarget.baseTask.id },
+              ...(occTarget.existingRecord
+                ? [{ collection: 'taskOccurrences' as const, entityId: occTarget.occurrenceId }]
+                : []),
+            ],
+            targetCount: 1,
+            label: '跳过周期任务单日实例',
+            summary: `跳过周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 的单日安排`,
+            mutate: (draft, nowIso) => {
+              const existingInDraft = (draft.taskOccurrences ?? []).find((o) => o.id === occTarget.occurrenceId);
+              const nextRec = buildOccurrenceRecordFromChanges(
+                occTarget.baseTask,
+                occTarget.occurrenceDate,
+                existingInDraft,
+                { status: 'skipped' },
+                nowIso,
+              );
+              const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
+              return {
+                changedKeys: ['taskOccurrences'],
+                data: { occurrence: nextRec, skipped: true },
+                summary: `已跳过周期任务「${occTarget.baseTask.title}」在 ${occTarget.occurrenceDate} 的单日安排`,
+                undoToken: JSON.stringify(
+                  prevRec
+                    ? { kind: 'snapshot-restore', domain: 'taskOccurrences', previousRecord: prevRec }
+                    : { kind: 'create-rollback', domain: 'taskOccurrences', entityId: nextRec.id },
+                ),
+                mutatedCollections: ['taskOccurrences'],
+              };
+            },
+          },
+        };
+      }
+
       const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
       if (!target) {
         return {
@@ -1885,8 +2282,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         endTime?: string;
       }>;
       const tasks = snapshot.tasks ?? [];
-      const targets: Task[] = [];
+      const summaryTitles: string[] = [];
+      const versionRefs: ExpectedVersionRef[] = [];
+      const resolvedOccMap = new Map<string, NonNullable<ReturnType<typeof resolveRecurringOccurrenceTarget>>>();
+
       for (const item of items) {
+        const occTarget = resolveRecurringOccurrenceTarget(snapshot, item.taskId);
+        if (occTarget) {
+          resolvedOccMap.set(item.taskId, occTarget);
+          summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
+          versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
+          if (occTarget.existingRecord) {
+            versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
+          }
+          continue;
+        }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
         if (!found) {
           return {
@@ -1894,18 +2304,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
           };
         }
-        targets.push(found);
+        summaryTitles.push(found.title);
+        versionRefs.push({ collection: 'tasks', entityId: item.taskId });
       }
 
       return {
         ok: true,
         plan: {
-          versionRefs: items.map((item) => ({ collection: 'tasks', entityId: item.taskId })),
+          versionRefs,
           targetCount: items.length,
           label: '批量改期任务',
-          summary: `批量改期 ${items.length} 个任务：${targets.map((t) => t.title).join('、')}`,
+          summary: `批量改期 ${items.length} 个任务：${summaryTitles.join('、')}`,
           mutate: (draft, nowIso) => {
-            const byId = new Map(items.map((item) => [item.taskId, item]));
+            const regularById = new Map<string, (typeof items)[number]>();
+            const occItems: Array<(typeof items)[number]> = [];
+            for (const item of items) {
+              if (resolvedOccMap.has(item.taskId)) {
+                occItems.push(item);
+              } else {
+                regularById.set(item.taskId, item);
+              }
+            }
+
             const previousItems: Array<{
               taskId: string;
               planDate?: string;
@@ -1916,44 +2336,83 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             }> = [];
             const updatedTasks: Task[] = [];
 
-            draft.tasks = (draft.tasks ?? []).map((task) => {
-              const patch = byId.get(task.id);
-              if (!patch || task.deletedAt) {
-                return task;
-              }
+            if (regularById.size > 0) {
+              draft.tasks = (draft.tasks ?? []).map((task) => {
+                const patch = regularById.get(task.id);
+                if (!patch || task.deletedAt) {
+                  return task;
+                }
 
-              previousItems.push({
-                taskId: task.id,
-                planDate: task.planDate,
-                startDate: task.startDate,
-                startTime: task.startTime,
-                endTime: task.endTime,
-                updatedAt: task.updatedAt,
+                previousItems.push({
+                  taskId: task.id,
+                  planDate: task.planDate,
+                  startDate: task.startDate,
+                  startTime: task.startTime,
+                  endTime: task.endTime,
+                  updatedAt: task.updatedAt,
+                });
+
+                const syncStart = task.dateMode === undefined || task.dateMode === 'single';
+                const nextTask: Task = {
+                  ...task,
+                  planDate: patch.planDate,
+                  ...(syncStart ? { startDate: patch.planDate } : {}),
+                  ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
+                  ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
+                  updatedAt: nowIso,
+                };
+                updatedTasks.push(nextTask);
+                return nextTask;
               });
+            }
 
-              const syncStart = task.dateMode === undefined || task.dateMode === 'single';
-              const nextTask: Task = {
-                ...task,
-                planDate: patch.planDate,
-                ...(syncStart ? { startDate: patch.planDate } : {}),
-                ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
-                ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
-                updatedAt: nowIso,
-              };
-              updatedTasks.push(nextTask);
-              return nextTask;
-            });
+            const updatedOccurrences: TaskOccurrenceRecord[] = [];
+            const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
+            const createdTaskOccurrenceIds: string[] = [];
+            for (const item of occItems) {
+              const occTarget = resolvedOccMap.get(item.taskId)!;
+              const existingInDraft = (draft.taskOccurrences ?? []).find((o) => o.id === occTarget.occurrenceId);
+              const nextRec = buildOccurrenceRecordFromChanges(
+                occTarget.baseTask,
+                occTarget.occurrenceDate,
+                existingInDraft,
+                {
+                  planDate: item.planDate,
+                  ...(item.startTime !== undefined ? { startTime: item.startTime } : {}),
+                  ...(item.endTime !== undefined ? { endTime: item.endTime } : {}),
+                },
+                nowIso,
+              );
+              const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
+              if (prevRec) {
+                previousTaskOccurrences.push(prevRec);
+              } else {
+                createdTaskOccurrenceIds.push(nextRec.id);
+              }
+              updatedOccurrences.push(nextRec);
+            }
+
+            const changedKeys: Array<keyof DBData> = [];
+            if (updatedTasks.length > 0) changedKeys.push('tasks');
+            if (updatedOccurrences.length > 0) changedKeys.push('taskOccurrences');
+            const totalUpdated = updatedTasks.length + updatedOccurrences.length;
 
             return {
-              changedKeys: ['tasks'],
-              data: { tasks: updatedTasks, count: updatedTasks.length },
-              summary: `已批量改期 ${updatedTasks.length} 个任务`,
+              changedKeys,
+              data: {
+                tasks: updatedTasks,
+                ...(updatedOccurrences.length > 0 ? { taskOccurrences: updatedOccurrences } : {}),
+                count: totalUpdated,
+              },
+              summary: `已批量改期 ${totalUpdated} 个任务`,
               undoToken: JSON.stringify({
                 kind: 'batch-restore-fields',
                 domain: 'tasks',
                 items: previousItems,
+                ...(previousTaskOccurrences.length > 0 ? { previousTaskOccurrences } : {}),
+                ...(createdTaskOccurrenceIds.length > 0 ? { createdTaskOccurrenceIds } : {}),
               }),
-              mutatedCollections: ['tasks'],
+              mutatedCollections: [...changedKeys],
             };
           },
         },
@@ -2006,8 +2465,32 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     prepare: (args, snapshot, ctx) => {
       const items = args.items as Array<{ taskId: string; changes: Record<string, unknown> }>;
       const tasks = snapshot.tasks ?? [];
-      const targets: Task[] = [];
+      const summaryTitles: string[] = [];
+      const versionRefs: ExpectedVersionRef[] = [];
+      const resolvedOccMap = new Map<string, NonNullable<ReturnType<typeof resolveRecurringOccurrenceTarget>>>();
+
       for (const item of items) {
+        const occTarget = resolveRecurringOccurrenceTarget(snapshot, item.taskId);
+        if (occTarget) {
+          const seriesOnlyKeys = Object.keys(item.changes).filter((k) => OCCURRENCE_SERIES_ONLY_FIELDS.has(k));
+          if (seriesOnlyKeys.length > 0) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `周期任务单日实例（${item.taskId}）不支持修改系列结构字段（${seriesOnlyKeys.join('、')}），请改传母任务 ID：${occTarget.baseTask.id}`,
+                true,
+              ),
+            };
+          }
+          resolvedOccMap.set(item.taskId, occTarget);
+          summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
+          versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
+          if (occTarget.existingRecord) {
+            versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
+          }
+          continue;
+        }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
         if (!found) {
           return {
@@ -2022,51 +2505,117 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             outcome: blockedOutcome('invalid_args', `任务 ${found.title}：${mergedCheck.error}`, true),
           };
         }
-        targets.push(found);
+        summaryTitles.push(found.title);
+        versionRefs.push({ collection: 'tasks', entityId: item.taskId });
       }
 
       return {
         ok: true,
         plan: {
-          versionRefs: items.map((item) => ({ collection: 'tasks', entityId: item.taskId })),
+          versionRefs,
           targetCount: items.length,
           label: '批量更新任务',
-          summary: `批量更新 ${items.length} 个任务：${targets.map((t) => t.title).join('、')}`,
-          mutate: (draft, nowIso) => {
-            const byId = new Map(items.map((item) => [item.taskId, item.changes]));
+          summary: `批量更新 ${items.length} 个任务：${summaryTitles.join('、')}`,
+          mutate: (draft, nowIso, makeId) => {
+            const regularById = new Map<string, Record<string, unknown>>();
+            const occItems: Array<(typeof items)[number]> = [];
+            for (const item of items) {
+              if (resolvedOccMap.has(item.taskId)) {
+                occItems.push(item);
+              } else {
+                regularById.set(item.taskId, item.changes);
+              }
+            }
+
             const previousItems: Task[] = [];
             const updatedTasks: Task[] = [];
+            const createdProgressIds: string[] = [];
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
             const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
-            draft.tasks = (draft.tasks ?? []).map((task) => {
-              const changes = byId.get(task.id);
-              if (!changes || task.deletedAt) {
-                return task;
-              }
-              previousItems.push(structuredClone(task));
+            if (regularById.size > 0) {
+              draft.tasks = (draft.tasks ?? []).map((task) => {
+                const changes = regularById.get(task.id);
+                if (!changes || task.deletedAt) {
+                  return task;
+                }
+                previousItems.push(structuredClone(task));
 
-              const nextTask = applyTaskChangesToRecord(
-                task,
-                changes,
+                const nextTask = applyTaskChangesToRecord(
+                  task,
+                  changes,
+                  nowIso,
+                  dayStartHour,
+                  logicalToday,
+                );
+                const incomingProg = changes.progressConfig as NormalizedProgressConfigInput | undefined;
+                if (
+                  incomingProg?.currentCount !== undefined
+                  && nextTask.dateMode === 'progress'
+                  && nextTask.progressConfig
+                ) {
+                  const baselineRec = syncInitialProgressRecordIfNeeded(
+                    draft,
+                    nextTask,
+                    nextTask.startDate ?? logicalToday,
+                    nowIso,
+                    makeId,
+                    '进度基线调整',
+                  );
+                  if (baselineRec) {
+                    createdProgressIds.push(baselineRec.id);
+                  }
+                }
+                updatedTasks.push(nextTask);
+                return nextTask;
+              });
+            }
+
+            const updatedOccurrences: TaskOccurrenceRecord[] = [];
+            const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
+            const createdTaskOccurrenceIds: string[] = [];
+            for (const item of occItems) {
+              const occTarget = resolvedOccMap.get(item.taskId)!;
+              const existingInDraft = (draft.taskOccurrences ?? []).find((o) => o.id === occTarget.occurrenceId);
+              const nextRec = buildOccurrenceRecordFromChanges(
+                occTarget.baseTask,
+                occTarget.occurrenceDate,
+                existingInDraft,
+                item.changes,
                 nowIso,
-                dayStartHour,
-                logicalToday,
               );
-              updatedTasks.push(nextTask);
-              return nextTask;
-            });
+              const prevRec = upsertTaskOccurrenceInDraft(draft, nextRec);
+              if (prevRec) {
+                previousTaskOccurrences.push(prevRec);
+              } else {
+                createdTaskOccurrenceIds.push(nextRec.id);
+              }
+              updatedOccurrences.push(nextRec);
+            }
+
+            const changedKeys: Array<keyof DBData> = [];
+            if (updatedTasks.length > 0) changedKeys.push('tasks');
+            if (updatedOccurrences.length > 0) changedKeys.push('taskOccurrences');
+            if (createdProgressIds.length > 0) changedKeys.push('progressRecords');
+            const totalUpdated = updatedTasks.length + updatedOccurrences.length;
 
             return {
-              changedKeys: ['tasks'],
-              data: { tasks: updatedTasks, count: updatedTasks.length },
-              summary: `已批量更新 ${updatedTasks.length} 个任务`,
+              changedKeys,
+              data: {
+                tasks: updatedTasks,
+                ...(updatedOccurrences.length > 0 ? { taskOccurrences: updatedOccurrences } : {}),
+                count: totalUpdated,
+              },
+              summary: `已批量更新 ${totalUpdated} 个任务`,
               undoToken: JSON.stringify({
                 kind: 'batch-snapshot-restore',
                 domain: 'tasks',
                 previousTasks: previousItems,
+                ...(previousTaskOccurrences.length > 0 ? { previousTaskOccurrences } : {}),
+                ...(createdTaskOccurrenceIds.length > 0 ? { createdTaskOccurrenceIds } : {}),
+                ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
               }),
-              mutatedCollections: ['tasks'],
+              mutatedCollections: [...changedKeys],
             };
           },
         },
@@ -2078,10 +2627,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const sleepUpsertTool = buildWriteTool({
     name: 'sleep.upsert',
-    description: '记录或更新睡眠（必须由用户明确告知具体入睡/起床时刻，严禁在用户只说“睡了几个钟”时自行编造时刻；若目标日期已有记录则自动升为确认）',
+    description: '记录或更新睡眠（新建睡眠必须由用户明确告知具体入睡/起床时刻，严禁在用户只说“睡了几个钟”时自行编造时刻；更新已有日期睡眠时支持仅改评分、备注、标签或午睡且自动保留未传字段）',
     label: '记录/更新睡眠',
     defaultRiskTier: 'tier_a',
-    parameters: buildObjectSchema(['bedtime', 'wakeTime'], {
+    parameters: buildObjectSchema([], {
       date: { type: 'string' },
       bedtime: { type: 'string' },
       bedTime: { type: 'string' },
@@ -2097,16 +2646,30 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     }),
     validateArgs: (args) => {
       const rawBedTime = args.bedTime ?? args.bedtime;
-      const bedTime = normalizeClockTime(rawBedTime);
-      const wakeTime = normalizeClockTime(args.wakeTime);
-      if (!bedTime) {
+      const hasBedTime = rawBedTime !== undefined;
+      const hasWakeTime = args.wakeTime !== undefined;
+      const bedTime = hasBedTime ? normalizeClockTime(rawBedTime) : undefined;
+      const wakeTime = hasWakeTime ? normalizeClockTime(args.wakeTime) : undefined;
+      if (hasBedTime && !bedTime) {
         return { ok: false, error: 'sleep.upsert 缺少有效的 bedtime/bedTime (HH:MM)' };
       }
-      if (!wakeTime) {
+      if (hasWakeTime && !wakeTime) {
         return { ok: false, error: 'sleep.upsert 缺少有效的 wakeTime (HH:MM)' };
       }
-      if (bedTime === wakeTime) {
+      if (bedTime && wakeTime && bedTime === wakeTime) {
         return { ok: false, error: 'sleep.upsert 的 bedTime 与 wakeTime 不能相同' };
+      }
+      const hasMetaField =
+        args.quality !== undefined
+        || args.tags !== undefined
+        || args.memo !== undefined
+        || args.note !== undefined
+        || args.sleepLatencyMinutes !== undefined
+        || args.nightAwakenings !== undefined
+        || args.wakeEnergy !== undefined
+        || args.naps !== undefined;
+      if (!bedTime && !wakeTime && !hasMetaField) {
+        return { ok: false, error: 'sleep.upsert 缺少有效的 bedtime/wakeTime 或要更新的睡眠字段' };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'sleep.upsert date 必须为 YYYY-MM-DD' };
@@ -2179,9 +2742,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
 
-      const quality = (
-        args.quality !== undefined ? clampIntRange(args.quality, 1, 5) : 3
-      ) as SleepQuality;
+      const quality = args.quality !== undefined
+        ? (clampIntRange(args.quality, 1, 5) as SleepQuality)
+        : undefined;
       const wakeEnergy = args.wakeEnergy !== undefined
         ? (clampIntRange(args.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5)
         : undefined;
@@ -2190,9 +2753,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         ok: true,
         normalized: {
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
-          bedTime,
-          wakeTime,
-          quality,
+          ...(bedTime !== undefined ? { bedTime } : {}),
+          ...(wakeTime !== undefined ? { wakeTime } : {}),
+          ...(quality !== undefined ? { quality } : {}),
           ...(Array.isArray(args.tags)
             ? { tags: args.tags.map((t) => t.trim()).filter(Boolean) }
             : {}),
@@ -2209,50 +2772,73 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
-      const userText = (ctx.userInput ?? '').trim();
-      const isApprovedResume = Boolean(ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? ''));
-      const mentionsFuzzySleepDuration =
-        /(?:睡了|睡觉|昨晚睡|睡).{0,10}(?:[一二三四五六七八九十两半\d]+(?:\.\d+)?)\s*(?:个?多?小?时|个?多?钟头?)/u.test(userText);
-      const hasExplicitSleepClock =
-        /(?:[01]?\d|2[0-3])[:：][0-5]\d/u.test(userText)
-        || /(?:[零一二三四五六七八九十两\d]+)\s*点(?:\s*(?:半|\d{1,2}\s*分?))?/u.test(userText);
-      if (!isApprovedResume && userText && mentionsFuzzySleepDuration && !hasExplicitSleepClock) {
-        return {
-          ok: false,
-          outcome: blockedOutcome(
-            'invalid_args',
-            '用户只说了大致睡眠时长，未提供具体的入睡或起床时间点。严禁自行推算或编造时刻，请先温柔追问具体大概几点睡、几点起后再记录。',
-            false,
-          ),
-        };
-      }
-      const mentionsPartialSleepState =
-        hasExplicitSleepClock
-        || /(?:晚睡|睡着|入睡|躺下|起得[很太]?晚|醒得|失眠|熬夜)/u.test(userText);
-      const clockPattern = '(?:(?:[01]?\\d|2[0-3])[:：][0-5]\\d|(?:[零一二三四五六七八九十两\\d]+)\\s*点(?:\\s*(?:半|一刻|三刻|\\d{1,2}\\s*分?))?)';
-      const hasExplicitWakeClock =
-        new RegExp(`(?:睡到|睡至|[-~～])\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText)
-        || new RegExp(`${clockPattern}.{0,6}(?:醒|起|起床)`, 'u').test(userText)
-        || new RegExp(`(?:醒|起|起床).{0,6}${clockPattern}`, 'u').test(userText)
-        || new RegExp(`(?:今早|早上|清晨|上午)\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText);
-      if (!isApprovedResume && userText && mentionsPartialSleepState && !hasExplicitWakeClock) {
-        return {
-          ok: false,
-          outcome: blockedOutcome(
-            'invalid_args',
-            '用户未提供具体的起床时间点（可能只是在吐槽晚睡）。严禁套用个人画像中的目标起床时间或自行编造时刻，请先自然回应或温柔确认具体入睡与起床时间后再记录。',
-            false,
-          ),
-        };
-      }
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
-      const bedTime = args.bedTime as string;
-      const wakeTime = args.wakeTime as string;
-      const duration = computeClockDurationMinutes(bedTime, wakeTime);
       const existing = (snapshot.sleepRecords ?? []).find(
         (record) => record.date === date && !record.deletedAt,
       );
+      const isMetadataOnlyUpdate =
+        Boolean(existing) && args.bedTime === undefined && args.wakeTime === undefined;
+
+      if (!existing && (!args.bedTime || !args.wakeTime)) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `新建 ${date} 的睡眠记录必须同时提供具体的 bedtime 与 wakeTime (HH:MM)。`,
+            true,
+          ),
+        };
+      }
+
+      const userText = (ctx.userInput ?? '').trim();
+      const isApprovedResume = Boolean(ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? ''));
+      if (!isMetadataOnlyUpdate) {
+        const mentionsFuzzySleepDuration =
+          /(?:睡了|睡觉|昨晚睡|睡).{0,10}(?:[一二三四五六七八九十两半\d]+(?:\.\d+)?)\s*(?:个?多?小?时|个?多?钟头?)/u.test(userText);
+        const hasExplicitSleepClock =
+          /(?:[01]?\d|2[0-3])[:：][0-5]\d/u.test(userText)
+          || /(?:[零一二三四五六七八九十两\d]+)\s*点(?:\s*(?:半|\d{1,2}\s*分?))?/u.test(userText);
+        if (!isApprovedResume && userText && mentionsFuzzySleepDuration && !hasExplicitSleepClock) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              '用户只说了大致睡眠时长，未提供具体的入睡或起床时间点。严禁自行推算或编造时刻，请先温柔追问具体大概几点睡、几点起后再记录。',
+              false,
+            ),
+          };
+        }
+        const mentionsPartialSleepState =
+          hasExplicitSleepClock
+          || /(?:晚睡|睡着|入睡|躺下|起得[很太]?晚|醒得|失眠|熬夜)/u.test(userText);
+        const clockPattern = '(?:(?:[01]?\\d|2[0-3])[:：][0-5]\\d|(?:[零一二三四五六七八九十两\\d]+)\\s*点(?:\\s*(?:半|一刻|三刻|\\d{1,2}\\s*分?))?)';
+        const hasExplicitWakeClock =
+          new RegExp(`(?:睡到|睡至|[-~～])\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText)
+          || new RegExp(`${clockPattern}.{0,6}(?:醒|起|起床)`, 'u').test(userText)
+          || new RegExp(`(?:醒|起|起床).{0,6}${clockPattern}`, 'u').test(userText)
+          || new RegExp(`(?:今早|早上|清晨|上午)\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText);
+        if (!isApprovedResume && userText && mentionsPartialSleepState && !hasExplicitWakeClock) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              '用户未提供具体的起床时间点（可能只是在吐槽晚睡）。严禁套用个人画像中的目标起床时间或自行编造时刻，请先自然回应或温柔确认具体入睡与起床时间后再记录。',
+              false,
+            ),
+          };
+        }
+      }
+
+      const bedTime = (args.bedTime as string | undefined) ?? existing!.bedTime;
+      const wakeTime = (args.wakeTime as string | undefined) ?? existing!.wakeTime;
+      if (bedTime === wakeTime) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', 'sleep.upsert 的 bedTime 与 wakeTime 不能相同', true),
+        };
+      }
+      const duration = computeClockDurationMinutes(bedTime, wakeTime);
 
       return {
         ok: true,
@@ -2285,7 +2871,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               bedTime,
               wakeTime,
               duration,
-              quality: args.quality as SleepQuality,
+              quality: (args.quality as SleepQuality | undefined) ?? prev?.quality ?? 3,
               tags: (args.tags as string[] | undefined) ?? prev?.tags ?? [],
               ...(args.memo !== undefined ? { memo: args.memo as string } : prev?.memo ? { memo: prev.memo } : {}),
               ...(args.sleepLatencyMinutes !== undefined
@@ -2304,7 +2890,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                   ? { wakeEnergy: prev.wakeEnergy }
                   : {}),
               naps,
-              source: 'manual',
+              source: prev?.source ?? 'manual',
               sourceUpdatedAt: writeNowIso,
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
@@ -3329,37 +3915,38 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           label: '补记专注',
           summary: `补记 ${date} ${startTime}-${endTime}（${duration} 分钟，${tag}）`,
           mutate: (draft, writeNowIso, makeId) => {
-            const log: FocusLog = {
-              id: makeId(),
-              sessionId: makeId(),
-              date,
-              startTime,
-              endTime,
-              duration,
-              tag,
-              ...(args.content !== undefined ? { content: args.content as string } : {}),
-              ...(args.taskId !== undefined ? { taskId: args.taskId as string } : {}),
-              ...(args.habitId !== undefined ? { habitId: args.habitId as string } : {}),
-              ...(args.isConcurrent !== undefined
-                ? { isConcurrent: args.isConcurrent as boolean }
-                : {}),
-              createdAt: writeNowIso,
-              updatedAt: writeNowIso,
-              deletedAt: null,
-            };
+            const sessionId = makeId();
+            const createdLogs = materializeFocusLogs(
+              {
+                ...draftLog,
+                sessionId,
+              },
+              writeNowIso,
+              makeId,
+              {
+                dayStartHour,
+                dateKind: 'logical',
+              },
+            );
 
             const previousLogs = draft.focusLogs ?? [];
-            const nextLogs = [...previousLogs, log];
+            const nextLogs = [...previousLogs, ...createdLogs];
             const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, previousLogs, writeNowIso);
+            const primaryLog = createdLogs[0];
 
             return {
               changedKeys: applied.changedKeys,
-              data: { focusLog: log },
+              data: {
+                focusLog: primaryLog,
+                focusLogs: createdLogs,
+                slicesCount: createdLogs.length,
+              },
               summary: `已补记 ${date} ${startTime}-${endTime} 的专注（${duration} 分钟）`,
               undoToken: JSON.stringify({
                 kind: 'create-rollback',
                 domain: 'focusLogs',
-                entityId: log.id,
+                entityId: primaryLog.id,
+                createdIds: createdLogs.map((l) => l.id),
                 ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
                 ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
                 ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
@@ -5117,10 +5704,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
             draft.tasks = draft.tasks.map((item, i) => (i === taskIdx ? nextTask : item));
 
+            const displayCurrent = isTime && !isDayProgress
+              ? fromMinutes(nextCount, config.unit)
+              : nextCount;
+
             return {
               changedKeys: ['progressRecords', 'tasks'],
               data: { record, task: nextTask },
-              summary: `已记录「${nextTask.title}」进度（当前 ${nextCount}/${config.total}${config.unit}）`,
+              summary: `已记录「${nextTask.title}」进度（当前 ${displayCurrent}/${config.total}${config.unit}）`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'progressRecords',
@@ -5459,7 +6050,36 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       }
       const effectiveDate = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const nextManualStatus = args.status as 'not_started' | 'in_progress' | 'paused' | 'completed';
+      if (nextManualStatus !== 'completed') {
+        const manuallyUpdatedProbe = applyManualProjectStatus(target, nextManualStatus, effectiveDate);
+        const effectiveStatus = getProjectStatus(
+          { ...manuallyUpdatedProbe, updatedAt: target.updatedAt },
+          effectiveDate,
+          dayStartHour,
+        );
+        if (effectiveStatus === 'completed') {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              '当前项目进度已达到目标值，无法直接改回未完成或进行中；如需重新开启，请先调高目标值或撤销多余进度记录。',
+              true,
+            ),
+          };
+        }
+        if (nextManualStatus === 'in_progress' && effectiveStatus !== 'in_progress') {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              '当前日期早于项目开始日期，暂时无法调整为进行中。',
+              true,
+            ),
+          };
+        }
+      }
       const projectStatusLabels: Record<'not_started' | 'in_progress' | 'paused' | 'completed', string> = {
         not_started: '未开始',
         in_progress: '进行中',
@@ -5719,9 +6339,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
+      const relatedActive = target.sessionId
+        ? (snapshot.focusLogs ?? []).filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
+        : [target];
+
       if (!draftLog.isConcurrent) {
         const conflicts = findFocusLogConflicts(draftLog, snapshot.focusLogs ?? [], {
-          excludeIds: [target.id],
+          excludeIds: relatedActive.map((l) => l.id),
           dayStartHour,
           draftDateKind: 'logical',
         });
@@ -5740,43 +6364,104 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'focusLogs', entityId: target.id }],
-          targetCount: 1,
+          versionRefs: relatedActive.map((l) => ({ collection: 'focusLogs' as const, entityId: l.id })),
+          targetCount: relatedActive.length,
           overwritesExisting: true,
           label: '修改专注记录',
           summary: `更新 ${args.date ?? target.date} ${args.startTime}-${args.endTime} 专注记录`,
-          mutate: (draft, writeNowIso) => {
+          mutate: (draft, writeNowIso, makeId) => {
             const list = draft.focusLogs ?? [];
-            const idx = list.findIndex((l) => l.id === target.id);
-            const prev = list[idx];
-            const prevTasksSnapshot: Task[] = [];
+            const activeGroup = target.sessionId
+              ? list.filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
+              : list.filter((l) => !l.deletedAt && l.id === target.id);
+            const prevPrimary = activeGroup.find((l) => l.id === target.id) ?? activeGroup[0];
+            if (!prevPrimary) {
+              return {
+                changedKeys: [],
+                data: { missing: true, recordId: target.id },
+                summary: `专注记录已不存在：${target.id}`,
+                undoToken: '',
+                mutatedCollections: [],
+              };
+            }
+            const previousLogs = activeGroup.map((l) => structuredClone(l));
+            const resolvedSessionId = prevPrimary.sessionId ?? makeId();
+            const replacements = materializeFocusLogs(
+              {
+                ...draftLog,
+                sessionId: resolvedSessionId,
+              },
+              writeNowIso,
+              makeId,
+              {
+                preserveFirstId: prevPrimary.id,
+                preserveCreatedAt: prevPrimary.createdAt,
+                dayStartHour,
+                dateKind: 'logical',
+              },
+            );
 
-            const nextLog: FocusLog = {
-              ...prev,
-              date: (args.date as string | undefined) ?? prev.date,
-              startTime: args.startTime as string,
-              endTime: args.endTime as string,
-              duration,
-              ...(isNonEmptyString(args.tag) ? { tag: args.tag.trim() } : {}),
-              ...(isNonEmptyString(args.content) ? { content: args.content.trim() } : {}),
-              ...(isNonEmptyString(args.taskId) ? { taskId: args.taskId.trim() } : {}),
-              ...(isNonEmptyString(args.habitId) ? { habitId: args.habitId.trim() } : {}),
-              ...(typeof args.isConcurrent === 'boolean' ? { isConcurrent: args.isConcurrent } : {}),
-              updatedAt: writeNowIso,
-              deletedAt: null,
-            };
+            const replacementById = new Map<string, FocusLog>(replacements.map((item) => [item.id, item]));
+            const extraSlicesByDate = new Map<string, FocusLog[]>();
+            for (const item of replacements) {
+              if (item.id === prevPrimary.id) continue;
+              const queue = extraSlicesByDate.get(item.date) ?? [];
+              queue.push(item);
+              extraSlicesByDate.set(item.date, queue);
+            }
+            const activeGroupIds = new Set(activeGroup.map((l) => l.id));
+            const updatedGroupLogs: FocusLog[] = [];
 
-            const nextLogs = list.map((l, i) => (i === idx ? nextLog : l));
+            const mappedLogs = list.map((item) => {
+              if (!activeGroupIds.has(item.id)) {
+                return item;
+              }
+              if (item.id === prevPrimary.id) {
+                const replacement = replacementById.get(item.id);
+                if (replacement) {
+                  replacementById.delete(item.id);
+                  updatedGroupLogs.push(replacement);
+                  return replacement;
+                }
+              }
+              const queue = extraSlicesByDate.get(item.date);
+              const matched = queue?.shift();
+              if (matched) {
+                replacementById.delete(matched.id);
+                const reused: FocusLog = {
+                  ...matched,
+                  id: item.id,
+                  createdAt: item.createdAt || matched.createdAt,
+                };
+                updatedGroupLogs.push(reused);
+                return reused;
+              }
+              // 软删除已被缩短或不再需要的多余旧切片，杜绝孤儿切片重复计时
+              return {
+                ...item,
+                updatedAt: writeNowIso,
+                deletedAt: writeNowIso,
+              };
+            });
+
+            const newlyAddedSlices = [...replacementById.values()];
+            for (const extra of newlyAddedSlices) {
+              updatedGroupLogs.push(extra);
+            }
+            const nextLogs = [...mappedLogs, ...newlyAddedSlices];
             const applied = applyFocusDraftAndCollectUndo(draft, nextLogs, list, writeNowIso);
+            const nextPrimary = updatedGroupLogs[0] ?? replacements[0];
 
             return {
               changedKeys: applied.changedKeys,
-              data: { log: nextLog },
-              summary: `已更新专注记录（${nextLog.date} ${nextLog.startTime}-${nextLog.endTime}）`,
+              data: { log: nextPrimary, logs: updatedGroupLogs, slicesCount: updatedGroupLogs.length },
+              summary: `已更新专注记录（${nextDate} ${startTime}-${endTime}）`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'focusLogs',
-                previousRecord: prev,
+                previousRecord: prevPrimary,
+                previousLogs,
+                ...(newlyAddedSlices.length > 0 ? { createdIds: newlyAddedSlices.map((l) => l.id) } : {}),
                 ...(applied.previousTasks.length > 0 ? { previousTasks: applied.previousTasks } : {}),
                 ...(applied.previousProgressRecords.length > 0 ? { previousProgressRecords: applied.previousProgressRecords } : {}),
                 ...(applied.createdProgressIds.length > 0 ? { createdProgressIds: applied.createdProgressIds } : {}),
@@ -5862,7 +6547,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const habitUpdateTool = buildWriteTool({
     name: 'habit.update',
-    description: '修改习惯的名称、类型、目标值、单位、频率、颜色或归档状态',
+    description: '修改习惯的名称、类型、目标值、单位、频率、时段、图标、颜色或归档/取消归档状态',
     label: '更新习惯设置',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['habitId'], {
@@ -5881,9 +6566,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           interval: { type: 'number' },
         },
       },
+      timeOfDay: { type: 'string', enum: [...VALID_HABIT_TIMES] },
+      icon: { type: 'string' },
       color: { type: 'string' },
       archived: { type: 'boolean' },
-      reminderTime: { type: 'string' },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.habitId)) {
@@ -5896,17 +6582,42 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         || goalValue !== undefined
         || args.unit !== undefined
         || args.frequency !== undefined
+        || args.timeOfDay !== undefined
+        || args.icon !== undefined
         || args.color !== undefined
-        || args.archived !== undefined
-        || args.reminderTime !== undefined;
+        || args.archived !== undefined;
       if (!hasPatch) {
         return { ok: false, error: 'habit.update 至少需要提供一个修改字段' };
       }
       if (args.title !== undefined && !isNonEmptyString(args.title)) {
         return { ok: false, error: 'title 必须是非空字符串' };
       }
+      if (
+        args.type !== undefined
+        && (typeof args.type !== 'string' || !(VALID_HABIT_TYPES as readonly string[]).includes(args.type))
+      ) {
+        return { ok: false, error: 'habit.update type 仅支持 boolean / count / time' };
+      }
       if (goalValue !== undefined && (!isFiniteNumber(goalValue) || goalValue <= 0)) {
         return { ok: false, error: 'goal 必须是正数' };
+      }
+      if (args.unit !== undefined && typeof args.unit !== 'string') {
+        return { ok: false, error: 'unit 必须是字符串' };
+      }
+      if (
+        args.timeOfDay !== undefined
+        && (typeof args.timeOfDay !== 'string' || !(VALID_HABIT_TIMES as readonly string[]).includes(args.timeOfDay))
+      ) {
+        return { ok: false, error: 'timeOfDay 仅支持 morning / afternoon / evening / any' };
+      }
+      if (args.icon !== undefined && typeof args.icon !== 'string') {
+        return { ok: false, error: 'icon 必须是字符串' };
+      }
+      if (args.color !== undefined && typeof args.color !== 'string') {
+        return { ok: false, error: 'color 必须是字符串' };
+      }
+      if (args.archived !== undefined && typeof args.archived !== 'boolean') {
+        return { ok: false, error: 'archived 必须是布尔值' };
       }
       let normalizedFrequency: Habit['frequency'] | undefined;
       if (args.frequency !== undefined) {
@@ -5953,17 +6664,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
         ...(args.type !== undefined ? { type: args.type } : {}),
         ...(goalValue !== undefined ? { goal: goalValue } : {}),
-        ...(typeof args.unit === 'string' ? { unit: args.unit } : {}),
+        ...(typeof args.unit === 'string' ? { unit: args.unit.trim() } : {}),
         ...(normalizedFrequency ? { frequency: normalizedFrequency } : {}),
-        ...(typeof args.color === 'string' ? { color: args.color } : {}),
+        ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay } : {}),
+        ...(typeof args.icon === 'string' ? { icon: args.icon.trim() } : {}),
+        ...(typeof args.color === 'string' ? { color: args.color.trim() } : {}),
         ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
-        ...(typeof args.reminderTime === 'string' ? { reminderTime: args.reminderTime } : {}),
       };
       return { ok: true, normalized: normalizedArgs };
     },
     prepare: (args, snapshot) => {
       const habitId = args.habitId as string;
-      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt && !h.archived);
+      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt);
       if (!target) {
         return {
           ok: false,
@@ -5996,9 +6708,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               ...(typeof args.goal === 'number' ? { goal: Math.max(1, args.goal) } : {}),
               ...(typeof args.unit === 'string' ? { unit: args.unit.trim() } : {}),
               ...(args.frequency !== undefined ? { frequency: args.frequency as Habit['frequency'] } : {}),
+              ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay as Habit['timeOfDay'] } : {}),
+              ...(typeof args.icon === 'string' ? { icon: args.icon.trim() } : {}),
               ...(typeof args.color === 'string' ? { color: args.color.trim() } : {}),
               ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
-              ...(typeof args.reminderTime === 'string' ? { reminderTime: args.reminderTime.trim() } : {}),
               updatedAt: writeNowIso,
             };
             draft.habits = list.map((h, i) => (i === idx ? updated : h));
@@ -6433,6 +7146,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             quality: { type: 'number' },
             tags: { type: 'array', items: { type: 'string' } },
             memo: { type: 'string' },
+            sleepLatencyMinutes: { type: 'number' },
+            nightAwakenings: { type: 'number' },
+            wakeEnergy: { type: 'number' },
           },
         },
       },
@@ -6445,9 +7161,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         date: string;
         bedTime: string;
         wakeTime: string;
-        quality: SleepQuality;
-        tags: string[];
+        quality?: SleepQuality;
+        tags?: string[];
         memo?: string;
+        sleepLatencyMinutes?: number;
+        nightAwakenings?: number;
+        wakeEnergy?: 1 | 2 | 3 | 4 | 5;
       }> = [];
       const seenDates = new Set<string>();
       for (const item of args.records) {
@@ -6464,7 +7183,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         if (bedTime === wakeTime) {
           return { ok: false, error: '每条睡眠记录的 bedTime 与 wakeTime 不能相同' };
         }
-        let quality: SleepQuality = 3;
+        let quality: SleepQuality | undefined;
         if (item.quality !== undefined && item.quality !== null) {
           const parsedQuality = Number(item.quality);
           if (!Number.isFinite(parsedQuality)) {
@@ -6474,18 +7193,39 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         const tags = Array.isArray(item.tags)
           ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
-          : [];
+          : undefined;
         const memo = isNonEmptyString(item.memo) ? item.memo.trim() : undefined;
         if (memo && containsSensitiveCredential(memo).matched) {
           return { ok: false, error: '睡眠备注包含敏感凭证，已拒绝写入' };
+        }
+        if (
+          item.sleepLatencyMinutes !== undefined
+          && (typeof item.sleepLatencyMinutes !== 'number' || !Number.isFinite(item.sleepLatencyMinutes) || item.sleepLatencyMinutes < 0)
+        ) {
+          return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字' };
+        }
+        if (
+          item.nightAwakenings !== undefined
+          && (typeof item.nightAwakenings !== 'number' || !Number.isFinite(item.nightAwakenings) || item.nightAwakenings < 0)
+        ) {
+          return { ok: false, error: 'nightAwakenings 必须为非负数字' };
+        }
+        if (
+          item.wakeEnergy !== undefined
+          && (typeof item.wakeEnergy !== 'number' || !Number.isFinite(item.wakeEnergy))
+        ) {
+          return { ok: false, error: 'wakeEnergy 必须为有效数字' };
         }
         normalizedRecords.push({
           date: item.date.trim(),
           bedTime,
           wakeTime,
-          quality,
-          tags,
-          ...(memo ? { memo } : {}),
+          ...(quality !== undefined ? { quality } : {}),
+          ...(tags !== undefined ? { tags } : {}),
+          ...(memo !== undefined ? { memo } : {}),
+          ...(item.sleepLatencyMinutes !== undefined ? { sleepLatencyMinutes: Math.round(item.sleepLatencyMinutes) } : {}),
+          ...(item.nightAwakenings !== undefined ? { nightAwakenings: Math.round(item.nightAwakenings) } : {}),
+          ...(item.wakeEnergy !== undefined ? { wakeEnergy: clampIntRange(item.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5 } : {}),
         });
       }
       return { ok: true, normalized: { records: normalizedRecords } };
@@ -6495,9 +7235,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         date: string;
         bedTime: string;
         wakeTime: string;
-        quality: SleepQuality;
-        tags: string[];
+        quality?: SleepQuality;
+        tags?: string[];
         memo?: string;
+        sleepLatencyMinutes?: number;
+        nightAwakenings?: number;
+        wakeEnergy?: 1 | 2 | 3 | 4 | 5;
       }>;
       const existingByDate = new Map<string, SleepRecord>();
       for (const rec of snapshot.sleepRecords ?? []) {
@@ -6534,10 +7277,27 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 bedTime: item.bedTime,
                 wakeTime: item.wakeTime,
                 duration: computeClockDurationMinutes(item.bedTime, item.wakeTime),
-                quality: item.quality,
-                tags: item.tags,
-                ...(item.memo !== undefined ? { memo: item.memo } : {}),
+                quality: item.quality ?? prev?.quality ?? 3,
+                tags: item.tags ?? prev?.tags ?? [],
+                ...(item.memo !== undefined ? { memo: item.memo } : prev?.memo !== undefined ? { memo: prev.memo } : {}),
+                ...(item.sleepLatencyMinutes !== undefined
+                  ? { sleepLatencyMinutes: item.sleepLatencyMinutes }
+                  : prev?.sleepLatencyMinutes !== undefined
+                    ? { sleepLatencyMinutes: prev.sleepLatencyMinutes }
+                    : {}),
+                ...(item.nightAwakenings !== undefined
+                  ? { nightAwakenings: item.nightAwakenings }
+                  : prev?.nightAwakenings !== undefined
+                    ? { nightAwakenings: prev.nightAwakenings }
+                    : {}),
+                ...(item.wakeEnergy !== undefined
+                  ? { wakeEnergy: item.wakeEnergy }
+                  : prev?.wakeEnergy !== undefined
+                    ? { wakeEnergy: prev.wakeEnergy }
+                    : {}),
                 ...(prev?.naps ? { naps: prev.naps } : {}),
+                source: prev?.source ?? 'manual',
+                sourceUpdatedAt: writeNowIso,
                 createdAt: prev?.createdAt ?? writeNowIso,
                 updatedAt: writeNowIso,
                 deletedAt: null,
@@ -7283,11 +8043,72 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         if (Object.keys(g).length > 0) safePatch.general = g;
       }
       if (isPlainRecord(rawPatch.companion)) {
+        const allowedCompanionKeys = new Set([
+          'useCustomName',
+          'customName',
+          'tone',
+          'nameUsage',
+          'lateNightCare',
+          'focusCare',
+        ]);
+        const unknownCompanionKeys = Object.keys(rawPatch.companion).filter(
+          (k) => rawPatch.companion![k] !== undefined && !allowedCompanionKeys.has(k),
+        );
+        if (unknownCompanionKeys.length > 0) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `companion 包含不支持的字段（${unknownCompanionKeys.join('、')}），受支持字段为：useCustomName、customName、tone、nameUsage、lateNightCare、focusCare。`,
+              true,
+            ),
+          };
+        }
         const safeCompanion: Record<string, unknown> = {};
-        if (typeof rawPatch.companion.enabled === 'boolean') safeCompanion.enabled = rawPatch.companion.enabled;
-        if (typeof rawPatch.companion.name === 'string') safeCompanion.name = rawPatch.companion.name.slice(0, 64);
-        if (typeof rawPatch.companion.tone === 'string') safeCompanion.tone = rawPatch.companion.tone.slice(0, 64);
-        if (typeof rawPatch.companion.persona === 'string') safeCompanion.persona = rawPatch.companion.persona.slice(0, 64);
+        if (rawPatch.companion.useCustomName !== undefined) {
+          if (typeof rawPatch.companion.useCustomName !== 'boolean') {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.useCustomName 必须为布尔值。', true) };
+          }
+          safeCompanion.useCustomName = rawPatch.companion.useCustomName;
+        }
+        if (rawPatch.companion.customName !== undefined) {
+          if (typeof rawPatch.companion.customName !== 'string') {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.customName 必须为字符串。', true) };
+          }
+          safeCompanion.customName = rawPatch.companion.customName.trim().slice(0, 64);
+        }
+        if (rawPatch.companion.tone !== undefined) {
+          if (
+            rawPatch.companion.tone !== 'gentle'
+            && rawPatch.companion.tone !== 'calm'
+            && rawPatch.companion.tone !== 'light'
+          ) {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.tone 仅支持 gentle / calm / light。', true) };
+          }
+          safeCompanion.tone = rawPatch.companion.tone;
+        }
+        if (rawPatch.companion.nameUsage !== undefined) {
+          if (
+            rawPatch.companion.nameUsage !== 'balanced'
+            && rawPatch.companion.nameUsage !== 'always'
+            && rawPatch.companion.nameUsage !== 'minimal'
+          ) {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.nameUsage 仅支持 balanced / always / minimal。', true) };
+          }
+          safeCompanion.nameUsage = rawPatch.companion.nameUsage;
+        }
+        if (rawPatch.companion.lateNightCare !== undefined) {
+          if (typeof rawPatch.companion.lateNightCare !== 'boolean') {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.lateNightCare 必须为布尔值。', true) };
+          }
+          safeCompanion.lateNightCare = rawPatch.companion.lateNightCare;
+        }
+        if (rawPatch.companion.focusCare !== undefined) {
+          if (typeof rawPatch.companion.focusCare !== 'boolean') {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'companion.focusCare 必须为布尔值。', true) };
+          }
+          safeCompanion.focusCare = rawPatch.companion.focusCare;
+        }
         if (Object.keys(safeCompanion).length > 0) safePatch.companion = safeCompanion;
       }
       if (isPlainRecord(rawPatch.schedule)) {
@@ -7309,6 +8130,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         if (rawPatch.schedule.timeFormat === '12h' || rawPatch.schedule.timeFormat === '24h') {
           safeSchedule.timeFormat = rawPatch.schedule.timeFormat;
+        }
+        if (
+          rawPatch.schedule.dateFormat === 'YYYY-MM-DD'
+          || rawPatch.schedule.dateFormat === 'YYYY年MM月DD日'
+          || rawPatch.schedule.dateFormat === 'MM/DD/YYYY'
+          || rawPatch.schedule.dateFormat === 'DD.MM.YYYY'
+        ) {
+          safeSchedule.dateFormat = rawPatch.schedule.dateFormat;
+        }
+        if (
+          rawPatch.schedule.dateSeparator === '-'
+          || rawPatch.schedule.dateSeparator === '/'
+          || rawPatch.schedule.dateSeparator === '.'
+        ) {
+          safeSchedule.dateSeparator = rawPatch.schedule.dateSeparator;
         }
         if (rawPatch.schedule.dayStartHour !== undefined) {
           const rawHour =
@@ -7396,12 +8232,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (isPlainRecord(rawPatch.interface)) {
         const safeInterface: Record<string, unknown> = {};
         const rawIf = rawPatch.interface;
-        if (rawIf.colorModePref === 'system' || rawIf.colorModePref === 'light' || rawIf.colorModePref === 'dark') {
+        if (
+          rawIf.colorModePref === 'system'
+          || rawIf.colorModePref === 'light'
+          || rawIf.colorModePref === 'dark'
+          || rawIf.colorModePref === 'schedule'
+        ) {
           safeInterface.colorModePref = rawIf.colorModePref;
         }
         if (typeof rawIf.themeAccent === 'string') safeInterface.themeAccent = rawIf.themeAccent;
         if (typeof rawIf.themeTimeAuto === 'boolean') safeInterface.themeTimeAuto = rawIf.themeTimeAuto;
         if (typeof rawIf.showSplashScreen === 'boolean') safeInterface.showSplashScreen = rawIf.showSplashScreen;
+        if (typeof rawIf.buttonSfxEnabled === 'boolean') safeInterface.buttonSfxEnabled = rawIf.buttonSfxEnabled;
+        if (rawIf.closeAction === 'ask' || rawIf.closeAction === 'quit' || rawIf.closeAction === 'tray') {
+          safeInterface.closeAction = rawIf.closeAction;
+        }
         if (typeof rawIf.uiZoomFactor === 'number' && Number.isFinite(rawIf.uiZoomFactor)) {
           safeInterface.uiZoomFactor = Math.min(2, Math.max(0.5, rawIf.uiZoomFactor));
         }

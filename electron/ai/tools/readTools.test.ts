@@ -1491,4 +1491,205 @@ describe('readTools', () => {
       expect(taskData.overdue.map((item) => item.id)).not.toContain('prog-cont-1');
     }
   });
+
+  it('Wave 2 (P0-01/P0-06/P0-09): keeps continuous progress projects visible, exposes occurrenceMeta/dateMode in daily snapshot, and supports records.query includeDeleted for recycle bin restores', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks = [
+      ...snapshot.tasks,
+      {
+        id: 'prog-cont-active',
+        title: '持续背单词',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q2',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        planDate: '2026-12-01',
+        startDate: '2026-12-01',
+        progressConfig: { type: 'count', total: 500, unit: '词', currentCount: 80 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'rec-daily-1',
+        title: '每日晨读',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q2',
+        isDailyPlan: true,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        planDate: '2026-12-01',
+        startDate: '2026-12-01',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: 'task-in-trash',
+        title: '误删的实验报告',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        planDate: '2026-12-11',
+        startDate: '2026-12-11',
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-11T09:00:00.000Z',
+        deletedAt: '2026-12-11T09:00:00.000Z',
+      },
+    ];
+    snapshot.focusLogs = [
+      ...snapshot.focusLogs,
+      {
+        id: 'fl-in-trash',
+        date: '2026-12-11',
+        startTime: '14:00',
+        endTime: '14:30',
+        duration: 30,
+        tag: '误删专注',
+        createdAt: '2026-12-11T06:00:00.000Z',
+        updatedAt: '2026-12-11T07:00:00.000Z',
+        deletedAt: '2026-12-11T07:00:00.000Z',
+      },
+    ];
+    snapshot.waterRecords = [
+      {
+        id: 'water:2026-12-11',
+        date: '2026-12-11',
+        amount: 250,
+        goal: 2000,
+        goalUpdatedAt: '2026-12-11T00:00:00.000Z',
+        intakes: [
+          {
+            intakeId: 'int-active',
+            time: '09:00',
+            amount: 250,
+            createdAt: '2026-12-11T01:00:00.000Z',
+            updatedAt: '2026-12-11T01:00:00.000Z',
+            deletedAt: null,
+          },
+          {
+            intakeId: 'int-deleted',
+            time: '11:00',
+            amount: 300,
+            createdAt: '2026-12-11T03:00:00.000Z',
+            updatedAt: '2026-12-11T03:30:00.000Z',
+            deletedAt: '2026-12-11T03:30:00.000Z',
+          },
+        ],
+        createdAt: '2026-12-11T00:00:00.000Z',
+        updatedAt: '2026-12-11T03:30:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => snapshot, ftsRepo: null }));
+
+    // 1. P0-09 + P0-01: Daily snapshot includes continuous progress task AND preserves dateMode/occurrenceMeta/progressConfig
+    const snap = await bus.executeToolCall(
+      { id: 'w2-snap', name: 'context.get_daily_snapshot', args: { date: '2026-12-20' } },
+      makeContext(),
+    );
+    expect(snap.kind).toBe('ok');
+    if (snap.kind === 'ok') {
+      const planned = (snap.data as {
+        tasks: {
+          planned: Array<{
+            id: string;
+            dateMode?: string;
+            occurrenceMeta?: { taskId: string; occurrenceDate: string };
+            progressConfig?: { currentCount: number; total: number; unit: string };
+          }>;
+        };
+      }).tasks.planned;
+
+      const contItem = planned.find((item) => item.id === 'prog-cont-active');
+      expect(contItem).toBeDefined();
+      expect(contItem?.dateMode).toBe('progress');
+      expect(contItem?.progressConfig).toMatchObject({ currentCount: 80, total: 500, unit: '词' });
+
+      const recItem = planned.find((item) => item.id === 'rec-daily-1:2026-12-20');
+      expect(recItem).toBeDefined();
+      expect(recItem?.occurrenceMeta).toMatchObject({
+        taskId: 'rec-daily-1',
+        occurrenceDate: '2026-12-20',
+      });
+    }
+
+    // 2. P0-09: records.query with dateRange also returns active continuous progress task after startDate
+    const queryRange = await bus.executeToolCall(
+      {
+        id: 'w2-cont-range',
+        name: 'records.query',
+        args: { collection: 'tasks', dateRange: { start: '2026-12-18', end: '2026-12-22' } },
+      },
+      makeContext(),
+    );
+    expect(queryRange.kind).toBe('ok');
+    if (queryRange.kind === 'ok') {
+      const ids = (queryRange.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      expect(ids).toContain('prog-cont-active');
+    }
+
+    // 3. P0-06: includeDeleted defaults to false (hiding deleted), while includeDeleted: true exposes deleted tasks, focusLogs, and water intakes
+    const defaultTasks = await bus.executeToolCall(
+      { id: 'w2-del-default', name: 'records.query', args: { collection: 'tasks' } },
+      makeContext(),
+    );
+    expect(defaultTasks.kind).toBe('ok');
+    if (defaultTasks.kind === 'ok') {
+      expect((defaultTasks.data as { items: Array<{ id: string }> }).items.map((x) => x.id)).not.toContain('task-in-trash');
+    }
+
+    const trashTasks = await bus.executeToolCall(
+      {
+        id: 'w2-del-tasks',
+        name: 'records.query',
+        args: { collection: 'tasks', includeDeleted: true, status: 'deleted' },
+      },
+      makeContext(),
+    );
+    expect(trashTasks.kind).toBe('ok');
+    if (trashTasks.kind === 'ok') {
+      const items = (trashTasks.data as { items: Array<{ id: string; deletedAt?: string | null }> }).items;
+      expect(items.map((x) => x.id)).toContain('task-in-trash');
+      expect(items.find((x) => x.id === 'task-in-trash')?.deletedAt).toBe('2026-12-11T09:00:00.000Z');
+    }
+
+    const trashFocus = await bus.executeToolCall(
+      {
+        id: 'w2-del-focus',
+        name: 'records.query',
+        args: { collection: 'focusLogs', includeDeleted: true, status: 'deleted' },
+      },
+      makeContext(),
+    );
+    expect(trashFocus.kind).toBe('ok');
+    if (trashFocus.kind === 'ok') {
+      expect((trashFocus.data as { items: Array<{ id: string }> }).items.map((x) => x.id)).toContain('fl-in-trash');
+    }
+
+    const trashWater = await bus.executeToolCall(
+      {
+        id: 'w2-del-water',
+        name: 'records.query',
+        args: { collection: 'waterRecords', includeDeleted: true },
+      },
+      makeContext(),
+    );
+    expect(trashWater.kind).toBe('ok');
+    if (trashWater.kind === 'ok') {
+      const waterItems = (trashWater.data as {
+        items: Array<{ intakes: Array<{ intakeId: string; deletedAt?: string | null }> }>;
+      }).items;
+      const deletedIntake = waterItems[0]?.intakes.find((i) => i.intakeId === 'int-deleted');
+      expect(deletedIntake).toBeDefined();
+      expect(deletedIntake?.deletedAt).toBe('2026-12-11T03:30:00.000Z');
+    }
+  });
 });

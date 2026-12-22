@@ -102,6 +102,7 @@ const SNAPSHOT_FIELD_BY_DOMAIN: Partial<Record<ArrayEntityKey, string>> = {
   habits: 'previousHabit',
   weeklyReviews: 'previousReview',
   courses: 'previousCourse',
+  courseExceptions: 'previousCourseException',
   semesters: 'previousSemester',
   countdowns: 'previousCountdown',
 };
@@ -192,6 +193,51 @@ const undoWaterRecords = (
   return { ok: false, changedKeys: [], message: '这项饮水操作暂不支持自动撤销' };
 };
 
+const applyTaskExtraRestores = (
+  draft: DBData,
+  token: ParsedUndoToken,
+  changedKeys: Array<keyof DBData>,
+): number => {
+  let touched = 0;
+  const createdProgressIds = new Set<string>();
+  if (typeof token.createdProgressRecordId === 'string' && token.createdProgressRecordId) {
+    createdProgressIds.add(token.createdProgressRecordId);
+  }
+  if (Array.isArray(token.createdProgressIds)) {
+    for (const id of token.createdProgressIds) {
+      if (typeof id === 'string' && id) createdProgressIds.add(id);
+    }
+  }
+  if (createdProgressIds.size > 0) {
+    draft.progressRecords = (draft.progressRecords ?? []).filter((r) => !createdProgressIds.has(r.id));
+    if (!changedKeys.includes('progressRecords')) changedKeys.push('progressRecords');
+    touched += createdProgressIds.size;
+  }
+
+  const createdOccIds = new Set<string>();
+  if (Array.isArray(token.createdTaskOccurrenceIds)) {
+    for (const id of token.createdTaskOccurrenceIds) {
+      if (typeof id === 'string' && id) createdOccIds.add(id);
+    }
+  }
+  const prevOccs = Array.isArray(token.previousTaskOccurrences)
+    ? (token.previousTaskOccurrences as TaskOccurrenceRecord[])
+    : [];
+  if (createdOccIds.size > 0 || prevOccs.length > 0) {
+    let nextOccs = (draft.taskOccurrences ?? []).filter((o) => !createdOccIds.has(o.id));
+    for (const prevOcc of prevOccs) {
+      if (prevOcc?.id) {
+        nextOccs = upsertEntityById(nextOccs, prevOcc);
+      }
+    }
+    draft.taskOccurrences = nextOccs;
+    if (!changedKeys.includes('taskOccurrences')) changedKeys.push('taskOccurrences');
+    touched += createdOccIds.size + prevOccs.length;
+  }
+
+  return touched;
+};
+
 const undoTasks = (
   draft: DBData,
   token: ParsedUndoToken,
@@ -231,17 +277,26 @@ const undoTasks = (
 
   if (token.kind === 'batch-snapshot-restore') {
     const previousTasks = Array.isArray(token.previousTasks) ? (token.previousTasks as Task[]) : [];
-    if (previousTasks.length === 0) {
+    const changedKeys: Array<keyof DBData> = [];
+    if (previousTasks.length > 0) {
+      let nextTasks = currentTasks;
+      for (const prev of previousTasks) {
+        if (prev?.id) {
+          nextTasks = upsertEntityById(nextTasks, prev);
+        }
+      }
+      draft.tasks = nextTasks;
+      changedKeys.push('tasks');
+    }
+    const extraTouched = applyTaskExtraRestores(draft, token, changedKeys);
+    if (previousTasks.length === 0 && extraTouched === 0) {
       return { ok: false, changedKeys: [], message: '批量任务快照信息为空' };
     }
-    let nextTasks = currentTasks;
-    for (const prev of previousTasks) {
-      if (prev?.id) {
-        nextTasks = upsertEntityById(nextTasks, prev);
-      }
-    }
-    draft.tasks = nextTasks;
-    return { ok: true, changedKeys: ['tasks'], message: `已撤销对 ${previousTasks.length} 项任务的批量修改` };
+    return {
+      ok: true,
+      changedKeys,
+      message: `已撤销对 ${previousTasks.length + extraTouched} 项任务的批量修改`,
+    };
   }
 
   if (token.kind === 'snapshot-restore') {
@@ -250,7 +305,9 @@ const undoTasks = (
       return { ok: false, changedKeys: [], message: '任务快照信息不完整，暂时无法恢复' };
     }
     draft.tasks = upsertEntityById(currentTasks, previousTask);
-    return { ok: true, changedKeys: ['tasks'], message: `已恢复任务「${previousTask.title}」原有状态` };
+    const changedKeys: Array<keyof DBData> = ['tasks'];
+    applyTaskExtraRestores(draft, token, changedKeys);
+    return { ok: true, changedKeys, message: `已恢复任务「${previousTask.title}」原有状态` };
   }
 
   if (token.kind === 'restore-soft-delete') {
@@ -285,34 +342,43 @@ const undoTasks = (
         byId.set(item.taskId, item);
       }
     }
-    if (byId.size === 0) {
-      return { ok: false, changedKeys: [], message: '批量任务撤销信息为空' };
-    }
+    const changedKeys: Array<keyof DBData> = [];
     let restoredCount = 0;
-    draft.tasks = currentTasks.map((task) => {
-      const snap = byId.get(task.id);
-      if (!snap) return task;
-      restoredCount += 1;
-      const updatedAt = typeof snap.updatedAt === 'string' ? snap.updatedAt : nowIso;
-      if (isPlainRecord(snap.previousFields)) {
+    if (byId.size > 0) {
+      draft.tasks = currentTasks.map((task) => {
+        const snap = byId.get(task.id);
+        if (!snap) return task;
+        restoredCount += 1;
+        const updatedAt = typeof snap.updatedAt === 'string' ? snap.updatedAt : nowIso;
+        if (isPlainRecord(snap.previousFields)) {
+          return {
+            ...task,
+            ...(snap.previousFields as Partial<Task>),
+            updatedAt,
+          };
+        }
         return {
           ...task,
-          ...(snap.previousFields as Partial<Task>),
+          planDate: snap.planDate as string | undefined,
+          startDate: snap.startDate as string | undefined,
+          startTime: snap.startTime as string | undefined,
+          endTime: snap.endTime as string | undefined,
           updatedAt,
         };
+      });
+      if (restoredCount > 0) {
+        changedKeys.push('tasks');
       }
-      return {
-        ...task,
-        planDate: snap.planDate as string | undefined,
-        startDate: snap.startDate as string | undefined,
-        startTime: snap.startTime as string | undefined,
-        endTime: snap.endTime as string | undefined,
-        updatedAt,
-      };
-    });
-    return restoredCount > 0
-      ? { ok: true, changedKeys: ['tasks'], message: `已撤销对 ${restoredCount} 项任务的批量修改` }
-      : { ok: false, changedKeys: [], message: '未匹配到待恢复的任务记录' };
+    }
+    const extraTouched = applyTaskExtraRestores(draft, token, changedKeys);
+    if (restoredCount === 0 && extraTouched === 0) {
+      return { ok: false, changedKeys: [], message: '未匹配到待恢复的任务记录' };
+    }
+    return {
+      ok: true,
+      changedKeys,
+      message: `已撤销对 ${restoredCount + extraTouched} 项任务的批量修改`,
+    };
   }
 
   return { ok: false, changedKeys: [], message: '这项任务操作暂不支持自动撤销' };
@@ -502,18 +568,28 @@ export const applyAgentUndoTokenToDraft = (
 
     if (kind === 'create-rollback') {
       const entityId = typeof parsed.entityId === 'string' ? parsed.entityId : '';
-      if (!entityId) {
+      const createdIdsList = Array.isArray(parsed.createdIds)
+        ? parsed.createdIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+      const idsToRemove = new Set<string>(createdIdsList);
+      if (entityId) {
+        idsToRemove.add(entityId);
+      }
+      if (idsToRemove.size === 0) {
         return { ok: false, changedKeys: [], message: '记录撤销信息不完整，暂时无法撤回新增' };
       }
       const currentList = (draft[collectionKey] ?? []) as Array<{ id: string }>;
-      const targetItem = currentList.find((item) => item.id === entityId);
-      let nextList = currentList.filter((item) => item.id !== entityId);
+      const targetItem = currentList.find((item) => idsToRemove.has(item.id));
+      let nextList = currentList.filter((item) => !idsToRemove.has(item.id));
       if (collectionKey === 'semesters' && Array.isArray(parsed.previousSemesters)) {
         for (const prevSem of parsed.previousSemesters as Semester[]) {
           if (prevSem?.id) nextList = upsertEntityById(nextList, prevSem);
         }
       }
       (draft[collectionKey] as Array<{ id: string }>) = nextList;
+      if (collectionKey === 'tasks') {
+        applyTaskExtraRestores(draft, parsed, changedKeys);
+      }
       if (collectionKey === 'focusLogs') {
         const logItem = targetItem as unknown as FocusLog | undefined;
         draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
@@ -582,6 +658,12 @@ export const applyAgentUndoTokenToDraft = (
         return { ok: false, changedKeys: [], message: '专注记录恢复信息为空，暂时无法恢复' };
       }
       let nextLogs = draft.focusLogs ?? [];
+      if (Array.isArray(parsed.createdIds) && parsed.createdIds.length > 0) {
+        const removeCreated = new Set(
+          parsed.createdIds.filter((id): id is string => typeof id === 'string' && id.length > 0),
+        );
+        nextLogs = nextLogs.filter((l) => !removeCreated.has(l.id));
+      }
       for (const prev of logsToRestore) {
         nextLogs = upsertEntityById(nextLogs, prev);
       }
@@ -667,7 +749,7 @@ export const applyAgentUndoTokenToDraft = (
 
     if (kind === 'snapshot-restore' || kind === 'restore-soft-delete') {
       const propName = SNAPSHOT_FIELD_BY_DOMAIN[collectionKey] ?? 'previousRecord';
-      const snapshot = parsed[propName] as
+      const snapshot = (parsed[propName] ?? parsed.previousRecord) as
         | SleepRecord
         | DietRecord
         | DietFavorite

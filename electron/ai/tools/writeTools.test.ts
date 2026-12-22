@@ -473,12 +473,10 @@ describe('writeTools', () => {
         createCtx({ currentToolCallId: 'c-focus' }),
       );
       expect(focusRes.kind).toBe('ok');
-      const createdFocus = getDb().focusLogs.find((f) => f.tag === '论文精读');
-      expect(createdFocus).toMatchObject({
-        duration: 75,
-        taskId: 'task-1',
-        deletedAt: null,
-      });
+      const createdFocusSlices = getDb().focusLogs.filter((f) => f.tag === '论文精读' && !f.deletedAt);
+      expect(createdFocusSlices).toHaveLength(2);
+      expect(createdFocusSlices.reduce((sum, item) => sum + item.duration, 0)).toBe(75);
+      expect(createdFocusSlices.every((item) => item.taskId === 'task-1' && item.deletedAt === null)).toBe(true);
       expect(getDb().tasks.find((t) => t.id === 'task-1')?.timeSpent).toBe(75);
     });
 
@@ -2381,6 +2379,400 @@ describe('writeTools', () => {
         expect(actRes.summary).toContain('已确认');
         expect(actRes.summary).not.toMatch(/\b(confirm|confirmed)\b/);
       }
+    });
+
+    it('Wave 2 (P0-01): routes recurring taskId:date across markStatus, updateFields, softDelete, batch_reschedule, and batch_update', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seeded = structuredClone(getDb());
+      seeded.tasks.push({
+        id: 'task-rec-w2',
+        title: '每日晨读英语',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q2',
+        planDate: '2026-12-01',
+        startDate: '2026-12-01',
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        isDailyPlan: true,
+        timeSpent: 0,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+      setDb(seeded);
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // 1. task.markStatus on recurring occurrence
+      const markRes = await getTool('task.markStatus').execute(
+        { taskId: 'task-rec-w2:2026-12-11', status: 'completed' },
+        createCtx({ currentToolCallId: 'w2-rec-mark' }),
+      );
+      expect(markRes.kind).toBe('ok');
+      expect(
+        getDb().taskOccurrences?.find((o) => o.id === 'task-rec-w2:2026-12-11')?.statusOverride,
+      ).toBe('completed');
+      expect(getDb().tasks.find((t) => t.id === 'task-rec-w2')?.status).toBe('todo');
+
+      // 2. task.updateFields on recurring occurrence updates *Override fields & rejects series-only fields
+      const badSeriesField = await getTool('task.updateFields').execute(
+        { taskId: 'task-rec-w2:2026-12-12', changes: { dateMode: 'single' } },
+        bypass,
+      );
+      expect(badSeriesField).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const updRes = await getTool('task.updateFields').execute(
+        {
+          taskId: 'task-rec-w2:2026-12-12',
+          changes: { title: '周六英语精读', planDate: '2026-12-13', startTime: '09:30' },
+        },
+        bypass,
+      );
+      expect(updRes.kind).toBe('ok');
+      expect(getDb().taskOccurrences?.find((o) => o.id === 'task-rec-w2:2026-12-12')).toMatchObject({
+        titleOverride: '周六英语精读',
+        effectiveDate: '2026-12-13',
+        startTimeOverride: '09:30',
+      });
+
+      // 3. task.softDelete on recurring occurrence marks statusOverride: 'skipped' without deleting parent task
+      const skipRes = await getTool('task.softDelete').execute(
+        { taskId: 'task-rec-w2:2026-12-14' },
+        bypass,
+      );
+      expect(skipRes.kind).toBe('ok');
+      expect(
+        getDb().taskOccurrences?.find((o) => o.id === 'task-rec-w2:2026-12-14')?.statusOverride,
+      ).toBe('skipped');
+      expect(getDb().tasks.find((t) => t.id === 'task-rec-w2')?.deletedAt).toBeFalsy();
+
+      // 4. tasks.batch_reschedule supports mixed normal task + recurring occurrence
+      const batchResched = await getTool('tasks.batch_reschedule').execute(
+        {
+          items: [
+            { taskId: 'task-1', planDate: '2026-12-16' },
+            { taskId: 'task-rec-w2:2026-12-15', planDate: '2026-12-17', startTime: '10:00' },
+          ],
+        },
+        bypass,
+      );
+      expect(batchResched.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-1')?.planDate).toBe('2026-12-16');
+      expect(getDb().taskOccurrences?.find((o) => o.id === 'task-rec-w2:2026-12-15')).toMatchObject({
+        effectiveDate: '2026-12-17',
+        startTimeOverride: '10:00',
+      });
+
+      // 5. tasks.batch_update supports mixed normal task + recurring occurrence
+      const batchUpd = await getTool('tasks.batch_update').execute(
+        {
+          items: [
+            { taskId: 'task-2', changes: { quadrant: 'q1' } },
+            { taskId: 'task-rec-w2:2026-12-16', changes: { quadrant: 'q1', description: '周中加练' } },
+          ],
+        },
+        bypass,
+      );
+      expect(batchUpd.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-2')?.quadrant).toBe('q1');
+      expect(getDb().taskOccurrences?.find((o) => o.id === 'task-rec-w2:2026-12-16')).toMatchObject({
+        quadrantOverride: 'q1',
+        descriptionOverride: '周中加练',
+      });
+    });
+
+    it('Wave 2 (P0-03/P0-04): aligns settings.update_public with real AppSettings fields and allows habit.update unarchive + timeOfDay/icon', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seeded = structuredClone(getDb());
+      seeded.habits.push({
+        id: 'habit-archived-1',
+        title: '睡前拉伸',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        timeOfDay: 'evening',
+        archived: true,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z',
+        deletedAt: null,
+      });
+      setDb(seeded);
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // P0-03: settings.update_public real companion / schedule / interface fields
+      const realSettingsRes = await getTool('settings.update_public').execute(
+        {
+          patch: {
+            companion: {
+              useCustomName: true,
+              customName: '阿满',
+              tone: 'calm',
+              nameUsage: 'minimal',
+              lateNightCare: false,
+              focusCare: true,
+            },
+            schedule: {
+              dateFormat: 'YYYY年MM月DD日',
+              dateSeparator: '/',
+            },
+            interface: {
+              colorModePref: 'schedule',
+              buttonSfxEnabled: false,
+              closeAction: 'tray',
+            },
+          },
+        },
+        bypass,
+      );
+      expect(realSettingsRes.kind).toBe('ok');
+      expect(getDb().settings?.companion).toMatchObject({
+        useCustomName: true,
+        customName: '阿满',
+        tone: 'calm',
+        nameUsage: 'minimal',
+        lateNightCare: false,
+        focusCare: true,
+      });
+      expect(getDb().settings?.schedule).toMatchObject({
+        dateFormat: 'YYYY年MM月DD日',
+        dateSeparator: '/',
+      });
+      expect(getDb().settings?.interface).toMatchObject({
+        colorModePref: 'schedule',
+        buttonSfxEnabled: false,
+        closeAction: 'tray',
+      });
+
+      // Fake legacy companion keys (enabled/name/persona) are rejected rather than written
+      const fakeCompanionRes = await getTool('settings.update_public').execute(
+        { patch: { companion: { enabled: true, persona: 'strict' } } },
+        bypass,
+      );
+      expect(fakeCompanionRes).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // P0-04: habit.update can unarchive an archived habit and update timeOfDay & icon
+      const unarchiveRes = await getTool('habit.update').execute(
+        { habitId: 'habit-archived-1', archived: false, timeOfDay: 'morning', icon: '🧘' },
+        createCtx({ currentToolCallId: 'w2-habit-unarchive' }),
+      );
+      expect(unarchiveRes.kind).toBe('ok');
+      expect(getDb().habits.find((h) => h.id === 'habit-archived-1')).toMatchObject({
+        archived: false,
+        timeOfDay: 'morning',
+        icon: '🧘',
+      });
+
+      // Invalid habit type/timeOfDay rejected
+      const badHabitType = await getTool('habit.update').execute(
+        { habitId: 'habit-archived-1', type: 'invalid_type' },
+        createCtx({ currentToolCallId: 'w2-habit-badtype' }),
+      );
+      expect(badHabitType).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+    });
+
+    it('Wave 2 (P0-08): preserves existing fields on sleep.upsert & sleep.batch_upsert and allows metadata-only updates on recorded dates', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seeded = structuredClone(getDb());
+      seeded.sleepRecords = [
+        {
+          id: 'sleep-rich-1',
+          date: '2026-12-11',
+          bedTime: '23:15',
+          wakeTime: '07:15',
+          duration: 480,
+          quality: 5,
+          tags: ['深睡'],
+          memo: '原备注',
+          sleepLatencyMinutes: 12,
+          nightAwakenings: 1,
+          wakeEnergy: 4,
+          naps: [],
+          source: 'manual',
+          createdAt: '2026-12-11T07:20:00.000Z',
+          updatedAt: '2026-12-11T07:20:00.000Z',
+          deletedAt: null,
+        },
+      ];
+      setDb(seeded);
+      const bypass = createCtx({
+        bypassHitlWithSnapshot: true,
+        userInput: '把昨晚睡眠备注改一下，加一条醒来很精神',
+      });
+
+      // 1. Metadata-only update without bedtime/wakeTime succeeds without tripping vague-clock guard and keeps quality/times/metrics intact
+      const metaOnlyRes = await getTool('sleep.upsert').execute(
+        { date: '2026-12-11', memo: '醒来很精神' },
+        bypass,
+      );
+      expect(metaOnlyRes.kind).toBe('ok');
+      expect(getDb().sleepRecords.find((r) => r.date === '2026-12-11')).toMatchObject({
+        bedTime: '23:15',
+        wakeTime: '07:15',
+        quality: 5,
+        memo: '醒来很精神',
+        tags: ['深睡'],
+        sleepLatencyMinutes: 12,
+        nightAwakenings: 1,
+        wakeEnergy: 4,
+      });
+
+      // 2. Creating a brand-new sleep date still requires both bedtime and wakeTime
+      const missingTimesNew = await getTool('sleep.upsert').execute(
+        { date: '2026-12-12', quality: 4 },
+        bypass,
+      );
+      expect(missingTimesNew).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // 3. sleep.batch_upsert preserves existing quality/tags/memo/latency/awakenings/wakeEnergy when omitted
+      const batchSleepRes = await getTool('sleep.batch_upsert').execute(
+        {
+          records: [
+            { date: '2026-12-11', bedTime: '23:00', wakeTime: '07:00' },
+          ],
+        },
+        bypass,
+      );
+      expect(batchSleepRes.kind).toBe('ok');
+      expect(getDb().sleepRecords.find((r) => r.date === '2026-12-11')).toMatchObject({
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        quality: 5,
+        memo: '醒来很精神',
+        tags: ['深睡'],
+        sleepLatencyMinutes: 12,
+        nightAwakenings: 1,
+        wakeEnergy: 4,
+      });
+    });
+
+    it('Wave 2 (P0-10): keeps progress status, hour summary, and initial baseline ProgressRecord consistent', async () => {
+      const { getTool, getDb } = setupHarness();
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // 1. task.create with initial currentCount > 0 writes baseline ProgressRecord so deleting a later log never wipes initial progress
+      const createdProj = await getTool('task.create').execute(
+        {
+          title: '算法 100 题',
+          dateMode: 'progress',
+          startDate: '2026-12-11',
+          progressConfig: { type: 'count', total: 100, unit: '题', currentCount: 20 },
+        },
+        createCtx({ currentToolCallId: 'w2-prog-init' }),
+      );
+      expect(createdProj.kind).toBe('ok');
+      const createdId = createdProj.kind === 'ok'
+        ? (createdProj.data as { task: { id: string } }).task.id
+        : '';
+      expect(getDb().progressRecords.some((r) => r.taskId === createdId && r.delta === 20)).toBe(true);
+
+      const logMore = await getTool('progress.log').execute(
+        { taskId: createdId, value: 5, date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'w2-prog-add' }),
+      );
+      expect(logMore.kind).toBe('ok');
+      const addedRecId = logMore.kind === 'ok'
+        ? (logMore.data as { record: { id: string } }).record.id
+        : '';
+      expect(getDb().tasks.find((t) => t.id === createdId)?.progressConfig?.currentCount).toBe(25);
+
+      const delAdded = await getTool('taskProgress.soft_delete').execute(
+        { recordId: addedRecId },
+        bypass,
+      );
+      expect(delAdded.kind).toBe('ok');
+      // Deleting the +5 log must recompute back to baseline 20, NOT 0!
+      expect(getDb().tasks.find((t) => t.id === createdId)?.progressConfig?.currentCount).toBe(20);
+
+      // 2. progress.log on hour-unit project displays hours (2/10小时), not minutes (120/10小时)
+      const createdHours = await getTool('task.create').execute(
+        {
+          title: '英语听力精练',
+          dateMode: 'progress',
+          startDate: '2026-12-11',
+          progressConfig: { type: 'time', total: 10, unit: '小时' },
+        },
+        createCtx({ currentToolCallId: 'w2-prog-hours' }),
+      );
+      expect(createdHours.kind).toBe('ok');
+      const hoursId = createdHours.kind === 'ok'
+        ? (createdHours.data as { task: { id: string } }).task.id
+        : '';
+      const logHours = await getTool('progress.log').execute(
+        { taskId: hoursId, value: 2, date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'w2-prog-hours-log' }),
+      );
+      expect(logHours.kind).toBe('ok');
+      if (logHours.kind === 'ok') {
+        expect(logHours.summary).toContain('2/10小时');
+        expect(logHours.summary).not.toContain('120/10小时');
+      }
+
+      // 3. task.markStatus on a progress task syncs projectMeta (status & completionSource)
+      const markDone = await getTool('task.markStatus').execute(
+        { taskId: createdId, status: 'completed' },
+        createCtx({ currentToolCallId: 'w2-prog-mark-done' }),
+      );
+      expect(markDone.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === createdId)?.projectMeta?.status).toBe('completed');
+
+      // 4. taskProgress.set_status blocks reopening a project whose progress already reached target
+      const reachTarget = await getTool('progress.log').execute(
+        { taskId: createdId, value: 100, mode: 'absolute', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'w2-prog-reach' }),
+      );
+      expect(reachTarget.kind).toBe('ok');
+      const illegalReopen = await getTool('taskProgress.set_status').execute(
+        { taskId: createdId, status: 'in_progress', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'w2-prog-reopen-block' }),
+      );
+      expect(illegalReopen).toMatchObject({ kind: 'blocked', code: 'conflict' });
+    });
+
+    it('Wave 2 (P0-11): splits cross-midnight focus logs via materializeFocusLogs and removes orphan slices on focusLog.replace', async () => {
+      const { getTool, getDb } = setupHarness();
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // 1. focusLog.create across midnight creates 2 slices sharing sessionId
+      const crossCreate = await getTool('focusLog.create').execute(
+        {
+          date: '2026-12-10',
+          startTime: '23:30',
+          endTime: '00:30',
+          tag: '深夜刷题',
+          allowCrossMidnight: true,
+        },
+        createCtx({ currentToolCallId: 'w2-focus-cross' }),
+      );
+      expect(crossCreate.kind).toBe('ok');
+      const createdSlices = getDb().focusLogs.filter((l) => !l.deletedAt && l.tag === '深夜刷题');
+      expect(createdSlices).toHaveLength(2);
+      expect(createdSlices[0].sessionId).toBeTruthy();
+      expect(createdSlices[0].sessionId).toBe(createdSlices[1].sessionId);
+      expect(createdSlices.reduce((s, l) => s + l.duration, 0)).toBe(60);
+
+      // 2. Replacing that 2-slice cross-midnight session with a single daytime slice must soft-delete the 2nd slice (no orphan!)
+      const replaceToSingle = await getTool('focusLog.replace').execute(
+        {
+          recordId: createdSlices[0].id,
+          date: '2026-12-10',
+          startTime: '21:00',
+          endTime: '22:00',
+          tag: '晚间刷题',
+        },
+        bypass,
+      );
+      expect(replaceToSingle.kind).toBe('ok');
+      const activeAfterReplace = getDb().focusLogs.filter(
+        (l) => !l.deletedAt && l.sessionId === createdSlices[0].sessionId,
+      );
+      expect(activeAfterReplace).toHaveLength(1);
+      expect(activeAfterReplace[0]).toMatchObject({
+        date: '2026-12-10',
+        startTime: '21:00',
+        endTime: '22:00',
+        duration: 60,
+        tag: '晚间刷题',
+      });
     });
   });
 });

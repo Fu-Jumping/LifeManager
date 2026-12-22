@@ -42,6 +42,10 @@ import {
   resolveTasksForDate,
   resolveTasksForDateRange,
 } from '../../../src/services/recurringTasks';
+import {
+  isProjectTask,
+  shouldShowProjectInDailySummary,
+} from '../../../src/services/projectRules';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
@@ -324,7 +328,21 @@ const matchesDateRange = (
 
   switch (collection) {
     case 'tasks': {
-      const span = getTaskAnchorSpan(item as unknown as Task);
+      const task = item as unknown as Task;
+      if (isProjectTask(task) && !task.endDate) {
+        const projStart = task.startDate || task.planDate;
+        if (!projStart || task.archived) {
+          return false;
+        }
+        if (task.status === 'completed' || task.projectMeta?.status === 'completed') {
+          const projEnd = task.projectMeta?.completedAt && task.projectMeta.completedAt >= projStart
+            ? task.projectMeta.completedAt
+            : projStart;
+          return inSpan(projStart, projEnd);
+        }
+        return !end || projStart <= end;
+      }
+      const span = getTaskAnchorSpan(task);
       return span ? inSpan(span.start, span.end) : false;
     }
     case 'habitRecords':
@@ -510,6 +528,9 @@ const matchesStatusFilter = (
   if (!status) {
     return true;
   }
+  if (status === 'deleted') {
+    return !isNotDeleted(item);
+  }
   switch (collection) {
     case 'tasks':
       return item.status === status;
@@ -650,16 +671,18 @@ const getDurationValue = (
 const compactCollectionItem = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
+  includeDeleted = false,
 ): Record<string, unknown> => {
   if (collection === 'tasks') {
     const task = item as unknown as Task;
     const {
-      deletedAt: _deletedAt,
+      deletedAt,
       progressConfig,
       ...rest
     } = task;
     return {
       ...rest,
+      ...(includeDeleted ? { deletedAt: deletedAt ?? null } : {}),
       ...(progressConfig
         ? {
             progressSummary: {
@@ -675,33 +698,40 @@ const compactCollectionItem = (
 
   if (collection === 'dietRecords') {
     const record = item as unknown as DietRecord;
-    const { deletedAt: _deletedAt, image, ...rest } = record;
+    const { deletedAt, image, ...rest } = record;
     return {
       ...rest,
+      ...(includeDeleted ? { deletedAt: deletedAt ?? null } : {}),
       ...(image ? { hasImage: true } : {}),
     };
   }
 
   if (collection === 'waterRecords') {
     const water = item as unknown as DailyWater;
-    const activeIntakes = (water.intakes ?? []).filter((intake) => isNotDeleted(intake));
+    const visibleIntakes = includeDeleted
+      ? (water.intakes ?? [])
+      : (water.intakes ?? []).filter((intake) => isNotDeleted(intake));
     return {
       id: water.id,
       date: water.date,
       amount: water.amount,
       goal: water.goal,
-      intakeCount: activeIntakes.length,
-      intakes: activeIntakes.map((intake) => ({
+      intakeCount: visibleIntakes.length,
+      intakes: visibleIntakes.map((intake) => ({
         intakeId: intake.intakeId,
         amount: intake.amount,
         time: intake.time,
+        ...(includeDeleted ? { deletedAt: intake.deletedAt ?? null } : {}),
       })),
+      ...(includeDeleted ? { deletedAt: water.deletedAt ?? null } : {}),
       updatedAt: water.updatedAt,
     };
   }
 
   const cloned = { ...item };
-  delete cloned.deletedAt;
+  if (!includeDeleted) {
+    delete cloned.deletedAt;
+  }
   return cloned;
 };
 
@@ -951,9 +981,12 @@ const fallbackSearchSnapshotRecords = (
   return scored.slice(0, options.limit);
 };
 
-const isTaskPlannedOnDate = (task: Task, date: string): boolean => {
+const isTaskPlannedOnDate = (task: Task, date: string, dayStartHour = 0): boolean => {
   if (!isNotDeleted(task) || task.dateMode === 'recurring') {
     return false;
+  }
+  if (isProjectTask(task) && !task.endDate) {
+    return shouldShowProjectInDailySummary(task, date, dayStartHour);
   }
   const span = getTaskAnchorSpan(task);
   if (!span) {
@@ -986,7 +1019,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const recordsQueryTool: AgentRegisteredTool = {
     definition: {
       name: 'records.query',
-      description: '按集合、日期范围、状态、关键词、排序和聚合方式查询 LifeManager 本地记录（自动排除软删除记录）。',
+      description: '按集合、日期范围、状态、关键词、排序和聚合方式查询 LifeManager 本地记录（默认排除软删除记录，传 includeDeleted=true 可查回收站待恢复记录）。',
       parameters: {
         type: 'object',
         required: ['collection'],
@@ -1006,11 +1039,15 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           },
           status: {
             type: 'string',
-            description: '可选状态过滤（如 todo/completed/archived/cancel/modify/current）',
+            description: '可选状态过滤（如 todo/completed/archived/cancel/modify/current/deleted）',
           },
           keyword: {
             type: 'string',
             description: '可选关键词过滤（不区分大小写）',
+          },
+          includeDeleted: {
+            type: 'boolean',
+            description: '是否包含回收站中已软删除的记录（默认 false；设为 true 可查出已删任务/专注/饮水明细 ID 供恢复）',
           },
           sortBy: {
             type: 'string',
@@ -1054,6 +1091,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       if (args.keyword !== undefined && typeof args.keyword !== 'string') {
         return { ok: false, error: 'keyword 必须是字符串' };
       }
+      if (args.includeDeleted !== undefined && typeof args.includeDeleted !== 'boolean') {
+        return { ok: false, error: 'includeDeleted 必须是布尔值' };
+      }
       if (args.sortBy !== undefined && (typeof args.sortBy !== 'string' || !SORT_BY_VALUES.has(args.sortBy))) {
         return { ok: false, error: 'sortBy 必须是 date | updatedAt | createdAt | duration' };
       }
@@ -1079,6 +1119,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           ...(dateRangeRes.value ? { dateRange: dateRangeRes.value } : {}),
           ...(typeof args.status === 'string' && args.status.trim() ? { status: args.status.trim() } : {}),
           ...(typeof args.keyword === 'string' && args.keyword.trim() ? { keyword: args.keyword.trim() } : {}),
+          ...(args.includeDeleted === true ? { includeDeleted: true } : {}),
           sortBy: args.sortBy ?? 'date',
           sortOrder: args.sortOrder ?? 'desc',
           limit,
@@ -1098,6 +1139,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const limit = args.limit as number;
       const offset = args.offset as number;
       const aggregate = (args.aggregate as string) ?? 'none';
+      const includeDeleted = args.includeDeleted === true;
 
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
@@ -1106,8 +1148,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         collection === 'tasks' && dateRange?.start && dateRange?.end
           ? [
               ...rawList
-                .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
-                .filter((item) => (item as unknown as Task).dateMode !== 'recurring')
+                .filter((entry): entry is Record<string, unknown> => (
+                  Boolean(entry) && typeof entry === 'object' && (includeDeleted || isNotDeleted(entry))
+                ))
+                .filter((item) => (
+                  (item as unknown as Task).dateMode !== 'recurring' || !isNotDeleted(item)
+                ))
                 .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour)),
               ...(resolveTasksForDateRange(snapshot, {
                 startDate: dateRange.start,
@@ -1116,7 +1162,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               }) as unknown as Record<string, unknown>[]),
             ]
           : rawList
-              .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
+              .filter((entry): entry is Record<string, unknown> => (
+                Boolean(entry) && typeof entry === 'object' && (includeDeleted || isNotDeleted(entry))
+              ))
               .filter((item) => (
                 collection === 'courses'
                   ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
@@ -1153,7 +1201,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       });
 
       const paged = sorted.slice(offset, offset + limit);
-      const compactItems = paged.map((item) => compactCollectionItem(collection, item));
+      const compactItems = paged.map((item) => compactCollectionItem(collection, item, includeDeleted));
       const aggregateResult = computeCollectionAggregate(collection, filtered, aggregate);
 
       return {
@@ -1470,9 +1518,10 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
 
       const allTasks = (snapshot.tasks ?? []).filter((task) => isNotDeleted(task));
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
       const plannedTasks = [
-        ...allTasks.filter((task) => isTaskPlannedOnDate(task, date)),
+        ...allTasks.filter((task) => isTaskPlannedOnDate(task, date, dayStartHour)),
         ...resolveTasksForDate(snapshot, date, { startOfWeek }),
       ];
       const completedTasks = plannedTasks.filter(
@@ -1587,12 +1636,25 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               id: task.id,
               title: task.title,
               status: task.status,
+              dateMode: task.dateMode ?? 'single',
               scene: task.scene ?? null,
               quadrant: task.quadrant ?? null,
               estimatedTime: task.estimatedTime ?? null,
               timeSpent: task.timeSpent,
               startTime: task.startTime ?? null,
               endTime: task.endTime ?? null,
+              ...(task.occurrenceMeta ? { occurrenceMeta: task.occurrenceMeta } : {}),
+              ...(task.projectMeta ? { projectMeta: task.projectMeta } : {}),
+              ...(task.progressConfig
+                ? {
+                    progressConfig: {
+                      type: task.progressConfig.type,
+                      total: task.progressConfig.total,
+                      unit: task.progressConfig.unit,
+                      currentCount: task.progressConfig.currentCount ?? 0,
+                    },
+                  }
+                : {}),
             })),
             overdue: overdueTasks.map((task) => ({
               id: task.id,
