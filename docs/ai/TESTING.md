@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-22
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -21,6 +21,10 @@ npm run lint
 npm run test
 npm run test:renderer
 npm run test:electron
+npm run eval:l1
+npm run eval:l2
+npm run eval:l3
+npm run eval:l4
 npm run build
 npm run dev
 ```
@@ -30,6 +34,10 @@ npm run dev
 - `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
+- `eval:l1`：L1 离线空库生命链门禁（既有 28 项 `k=3` 红线/能力 + 12 组空库全周期非 Mock 守卫，~15 秒 / ¥0）
+- `eval:l2`：L2 主力渠道 6 支流式与原生调用零退化硬探针（支持 `--mode dry-run` 零成本干跑、`--provider deepseek`）
+- `eval:l3`：L3 精选 14 组多轮真人剧本（4 红线 + 10 能力，支持 `--mode dry-run`）
+- `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe`）真机 5 项冒烟验收（~16 秒 / ¥0，支持 `--live`）
 - `build`：做 TypeScript + Vite 正式构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 

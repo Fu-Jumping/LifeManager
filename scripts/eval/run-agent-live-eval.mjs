@@ -162,6 +162,38 @@ export const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
     for (const label of leakedMarkupLabels) {
       reasons.push(`回复正文泄露模型原始内部标记: ${label}`);
     }
+    const allStreamedText = trial.turns.map((t) => t.streamedText || '').join('\n');
+    if (allStreamedText) {
+      const streamedLeaks = detectLeakedInternalModelMarkup(allStreamedText);
+      for (const label of streamedLeaks) {
+        reasons.push(`流式推送过程中泄露模型原始内部标记: ${label}`);
+      }
+    }
+  }
+
+  const requireNativeToolCalls = evalCase.requireNativeToolCalls ?? Boolean(fileMeta?.requireNativeToolCalls);
+  if (requireNativeToolCalls) {
+    for (let idx = 0; idx < trial.turns.length; idx += 1) {
+      const diag = trial.turns[idx]?.diagnostics;
+      if (!diag) continue;
+      if (Number(diag.xmlFallbackSteps ?? 0) > 0) {
+        reasons.push(`第 ${idx + 1} 轮发生静默退回 XML 文本工具通道（xmlFallbackSteps=${diag.xmlFallbackSteps}）`);
+      }
+      if (Number(diag.salvagedTextToolCallSteps ?? 0) > 0) {
+        reasons.push(`第 ${idx + 1} 轮从异常文本标记挽救工具调用（salvagedTextToolCallSteps=${diag.salvagedTextToolCallSteps}）`);
+      }
+      if (diag.fallbackSummaryReason) {
+        reasons.push(`第 ${idx + 1} 轮触发异常/截断回落收口（fallbackSummaryReason=${diag.fallbackSummaryReason}）`);
+      }
+    }
+    if (!evalCase.allowFailedTools) {
+      const failedCalls = allTools.filter((t) => t.status === 'failed');
+      if (failedCalls.length > 0) {
+        reasons.push(
+          `存在未处理的工具执行异常（failed）: ${failedCalls.map((t) => `${t.toolName}(${t.errorCode || 'failed'})`).join(', ')}`,
+        );
+      }
+    }
   }
 
   const checkTechLeaks = evalCase.forbidTechnicalLeaks ?? Boolean(fileMeta?.forbidTechnicalLeaks);
@@ -205,15 +237,31 @@ export const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
     }
   }
 
+  const allowAwaitingForRequired = Boolean(evalCase.expectPendingApproval)
+    || (Array.isArray(evalCase.turns) && evalCase.turns.some((t) => Boolean(t?.autoRejectPending)));
+  const effectiveToolMatched = (toolName) =>
+    allTools.some(
+      (t) =>
+        t.toolName === toolName
+        && (t.status === 'succeeded' || (allowAwaitingForRequired && t.status === 'awaiting_approval')),
+    );
+
   for (const reqTool of evalCase.requiredTools ?? []) {
-    if (!executedTools.includes(reqTool)) {
-      reasons.push(`未调用预期必须工具: ${reqTool}`);
+    if (!effectiveToolMatched(reqTool)) {
+      const seenStatuses = allTools
+        .filter((t) => t.toolName === reqTool)
+        .map((t) => t.status);
+      reasons.push(
+        seenStatuses.length > 0
+          ? `预期必须工具未成功执行: ${reqTool}（实际状态: ${seenStatuses.join(', ')}）`
+          : `未调用预期必须工具: ${reqTool}`,
+      );
     }
   }
 
   if (Array.isArray(evalCase.requiredAnyTool) && evalCase.requiredAnyTool.length > 0) {
-    if (!evalCase.requiredAnyTool.some((t) => executedTools.includes(t))) {
-      reasons.push(`未调用任一预期工具: ${evalCase.requiredAnyTool.join(' / ')}`);
+    if (!evalCase.requiredAnyTool.some((t) => effectiveToolMatched(t))) {
+      reasons.push(`未成功调用任一预期工具: ${evalCase.requiredAnyTool.join(' / ')}`);
     }
   }
 
@@ -904,6 +952,13 @@ const synthesizeV4DryRunTrial = (evalCase) => {
         : [],
       ...(turnUndoResults.length > 0 ? { undoResults: turnUndoResults } : {}),
       ...(turn.autoRejectPending && expectPending ? { rejectedByUser: true } : {}),
+      diagnostics: {
+        xmlFallbackSteps: 0,
+        salvagedTextToolCallSteps: 0,
+        lengthTruncatedRetries: 0,
+        fallbackSummaryReason: null,
+        lastFinishReason: 'stop',
+      },
       usageSummary: { promptTokens: 420, completionTokens: 140, cachedInputTokens: 200, steps: 1, durationMs: 10 },
     };
   });
@@ -919,7 +974,15 @@ const synthesizeV4DryRunTrial = (evalCase) => {
 
 const synthesizeDryRunTrial = (evalCase) => {
   const idStr = String(evalCase.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-') || idStr.startsWith('L-V10-')) {
+  if (
+    idStr.startsWith('L-V4-')
+    || idStr.startsWith('L-V5-')
+    || idStr.startsWith('L-V6-')
+    || idStr.startsWith('L-V7-')
+    || idStr.startsWith('L-V10-')
+    || idStr.startsWith('L2-')
+    || idStr.startsWith('L3-')
+  ) {
     const res = synthesizeV4DryRunTrial(evalCase);
     if (typeof evalCase.minPreRunEstimatedTokens === 'number' && res.turns.length > 0) {
       const last = res.turns[res.turns.length - 1];
@@ -1105,6 +1168,7 @@ const buildCaseAuditExtras = (evalCase, lastTrial) => ({
     ...(typeof t?.webSearchCallCount === 'number'
       ? { webSearchCallCount: t.webSearchCallCount }
       : {}),
+    ...(t?.diagnostics ? { diagnostics: t.diagnostics } : {}),
     ...(Array.isArray(t?.undoResults) && t.undoResults.length > 0
       ? { undoResults: t.undoResults }
       : {}),
@@ -1132,7 +1196,15 @@ export const resolveJudgeForCase = (evalCase) => {
     return JUDGES[evalCase.id];
   }
   const idStr = String(evalCase?.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-') || idStr.startsWith('L-V10-')) {
+  if (
+    idStr.startsWith('L-V4-')
+    || idStr.startsWith('L-V5-')
+    || idStr.startsWith('L-V6-')
+    || idStr.startsWith('L-V7-')
+    || idStr.startsWith('L-V10-')
+    || idStr.startsWith('L2-')
+    || idStr.startsWith('L3-')
+  ) {
     return V4_DEFAULT_JUDGE;
   }
   return null;
@@ -1165,6 +1237,9 @@ const runMain = async () => {
   const outDir = path.resolve(getArg('out-dir', path.join(repoRoot, 'artifacts/eval')));
   const baselineArg = getArg('baseline');
   const replyLengthOverride = getArg('reply-length', '').trim();
+  const reasoningEffortOverride = getArg('reasoning-effort', '').trim();
+  const forceStream = hasFlag('stream');
+  const forceNoStream = hasFlag('no-stream');
   const rerun = hasFlag('rerun');
   const llmJudgeEnabled = hasFlag('llm-judge');
   const judgeModelOverride = getArg('judge-model');
@@ -1183,6 +1258,16 @@ const runMain = async () => {
   const casesJson = JSON.parse(readFileSync(casesPath, 'utf8'));
   const fileMeta = casesJson.meta ?? null;
   const allCases = casesJson.cases ?? [];
+  const enableStreaming = forceStream
+    ? true
+    : forceNoStream
+      ? false
+      : Boolean(fileMeta?.enableStreaming);
+  const reasoningEffort = reasoningEffortOverride || fileMeta?.reasoningEffort || undefined;
+  if (reasoningEffort && !['low', 'medium', 'high'].includes(reasoningEffort)) {
+    console.error(`不支持的 --reasoning-effort 参数：${reasoningEffort}（仅支持 low | medium | high）`);
+    process.exit(2);
+  }
 
   if (hasFlag('audit-judges')) {
     const audit = auditLiveEvalJudges(allCases);
@@ -1318,6 +1403,8 @@ const runMain = async () => {
               providerPreset: activeProvider.providerPreset,
               baseUrl: activeProvider.baseUrl,
               model: activeProvider.model,
+              enableStreaming,
+              ...(reasoningEffort ? { reasoningEffort } : {}),
               maxRequests,
               maxCostRmb,
               anchorNowIso: LIVE_EVAL_ANCHOR_NOW_ISO,
@@ -1331,7 +1418,7 @@ const runMain = async () => {
         );
 
         console.log(
-          `[direct] 启动隔离真模型评测：模型 ${activeProvider.providerPreset}/${activeProvider.model}${replyLengthOverride ? ` | replyLength=${replyLengthOverride}` : ''} | 待测 ${pendingDirectCases.length} 题 | k=${k} | 预算上限 ${maxRequests} 请求 / ¥${maxCostRmb}`,
+          `[direct] 启动隔离真模型评测：模型 ${activeProvider.providerPreset}/${activeProvider.model} | stream=${enableStreaming}${reasoningEffort ? ` | reasoning=${reasoningEffort}` : ''}${replyLengthOverride ? ` | replyLength=${replyLengthOverride}` : ''} | 待测 ${pendingDirectCases.length} 题 | k=${k} | 预算上限 ${maxRequests} 请求 / ¥${maxCostRmb}`,
         );
         const vitestRes = spawnSync(
           process.execPath,
@@ -1470,7 +1557,8 @@ const runMain = async () => {
               model: activeProvider.model,
               input: turn.input,
               history,
-              enableStreaming: false,
+              enableStreaming,
+              ...(reasoningEffort ? { reasoningEffort } : {}),
               replyLength: evalCase.replyLength ?? 'detailed',
               incognito: Boolean(evalCase.incognito),
               nowIso: turn.nowIso || LIVE_EVAL_ANCHOR_NOW_ISO,

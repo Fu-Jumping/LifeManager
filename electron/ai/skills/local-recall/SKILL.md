@@ -15,6 +15,7 @@ allowed-tools:
   - memory.list_commitments
   - memory.audit_list
   - profile.get
+  - planning.get_energy_budget
   - patterns.correlate
   - reflectionLetters.list
   - taskOccurrences.list

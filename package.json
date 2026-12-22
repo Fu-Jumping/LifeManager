@@ -18,7 +18,11 @@
     "preview": "vite preview",
     "test": "npm run test:renderer && npm run test:electron",
     "test:renderer": "vitest run --maxWorkers=8",
-    "test:electron": "vitest run --config vitest.electron.config.ts"
+    "test:electron": "vitest run --config vitest.electron.config.ts",
+    "eval:l1": "node scripts/eval/run-eval-l1.mjs",
+    "eval:l2": "node scripts/eval/run-eval-l2.mjs",
+    "eval:l3": "node scripts/eval/run-eval-l3.mjs",
+    "eval:l4": "node scripts/eval/run-eval-l4.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.0",

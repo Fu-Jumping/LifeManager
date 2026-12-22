@@ -913,4 +913,112 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     const metaFiles = await fs.readdir(path.join(rootDir, '.lifemanager'));
     expect(metaFiles.filter((f) => f.includes('.tmp'))).toEqual([]);
   });
+
+  it('Wave 3: enriches notes.list_tree & fs notes.search with tags/starred and restores soft-deleted notes via notes.restore', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        isNotesFtsInitialized: () => false, // force fs fallback on search
+        now: () => '2026-12-22T09:00:00.000Z',
+      }),
+    );
+    const bypassCtx = makeContext({ bypassHitlWithSnapshot: true });
+
+    await bus.executeToolCall(
+      {
+        id: 'w3-create',
+        name: 'notes.create_note',
+        args: { relativePath: 'reading/summary.md', content: '# 读书笔记\n核心结论：持续积累' },
+      },
+      bypassCtx,
+    );
+    await bus.executeToolCall(
+      {
+        id: 'w3-meta',
+        name: 'notes.meta_set',
+        args: { relativePath: 'reading/summary.md', tags: ['阅读', '复盘'], starred: true },
+      },
+      bypassCtx,
+    );
+
+    const treeRes = await bus.executeToolCall(
+      { id: 'w3-tree', name: 'notes.list_tree', args: {} },
+      makeContext(),
+    );
+    expect(treeRes.kind).toBe('ok');
+    if (treeRes.kind === 'ok') {
+      const entries = (treeRes.data as { entries: Array<{ name: string; children?: Array<{ relativePath: string; tags?: string[]; starred?: boolean }> }> }).entries;
+      const readingDir = entries.find((e) => e.name === 'reading');
+      expect(readingDir?.children?.[0]).toMatchObject({
+        relativePath: 'reading/summary.md',
+        tags: ['阅读', '复盘'],
+        starred: true,
+      });
+    }
+
+    const searchFsRes = await bus.executeToolCall(
+      { id: 'w3-search-fs', name: 'notes.search', args: { query: '持续积累' } },
+      makeContext(),
+    );
+    expect(searchFsRes).toMatchObject({
+      kind: 'ok',
+      data: {
+        source: 'fs',
+        results: [
+          expect.objectContaining({
+            relativePath: 'reading/summary.md',
+            tags: ['阅读', '复盘'],
+            starred: true,
+          }),
+        ],
+      },
+    });
+
+    const delRes = await bus.executeToolCall(
+      { id: 'w3-del', name: 'notes.soft_delete', args: { relativePath: 'reading/summary.md' } },
+      bypassCtx,
+    );
+    expect(delRes.kind).toBe('ok');
+    const trashId = delRes.kind === 'ok' ? (delRes.data as { trashId?: string }).trashId : undefined;
+    expect(trashId).toBeTruthy();
+
+    const trashTree = await bus.executeToolCall(
+      { id: 'w3-tree-trash', name: 'notes.list_tree', args: { includeTrash: true } },
+      makeContext(),
+    );
+    expect(trashTree).toMatchObject({
+      kind: 'ok',
+      data: {
+        trashItems: [expect.objectContaining({ trashId, relativePath: 'reading/summary.md' })],
+      },
+    });
+
+    // notes.restore pauses for approval first (Tier B), then restores file + meta + FTS
+    const restoreDraft = await bus.executeToolCall(
+      { id: 'w3-restore', name: 'notes.restore', args: { relativePath: 'reading/summary.md' } },
+      makeContext(),
+    );
+    expect(restoreDraft.kind).toBe('needs_approval');
+
+    const restoreOk = await bus.executeToolCall(
+      { id: 'w3-restore', name: 'notes.restore', args: { trashId } },
+      bypassCtx,
+    );
+    expect(restoreOk.kind).toBe('ok');
+    const restoredContent = await fs.readFile(path.join(rootDir, 'reading', 'summary.md'), 'utf8');
+    expect(restoredContent).toContain('核心结论：持续积累');
+
+    const metaAfter = await bus.executeToolCall(
+      { id: 'w3-meta-after', name: 'notes.meta_get', args: { relativePath: 'reading/summary.md' } },
+      makeContext(),
+    );
+    expect(metaAfter).toMatchObject({
+      kind: 'ok',
+      data: { tags: ['阅读', '复盘'], starred: true },
+    });
+    expect(ftsRepo.searchNotes({ query: '持续积累' })).toHaveLength(1);
+  });
 });

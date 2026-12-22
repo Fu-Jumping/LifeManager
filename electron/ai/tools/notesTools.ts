@@ -41,8 +41,80 @@ export interface NotesTreeNode {
   name: string;
   type: 'file' | 'directory';
   mtimeMs?: number;
+  tags?: string[];
+  starred?: boolean;
   children?: NotesTreeNode[];
 }
+
+interface NotesTrashManifest {
+  version: 1;
+  trashId: string;
+  relativePath: string;
+  targetType: 'file' | 'directory';
+  deletedAt: string;
+  deletedNotePaths: string[];
+  previousMetaDocs: Record<string, NoteMetaEntry>;
+}
+
+const NOTES_TRASH_MANIFEST_FILE = 'trash-manifest.json';
+
+const readTrashManifests = async (
+  rootPath: string,
+): Promise<Array<{ manifest: NotesTrashManifest; bucketDir: string; payloadPath: string }>> => {
+  const trashRoot = path.join(rootPath, NOTES_META_DIR, 'trash');
+  if (!(await pathExists(trashRoot))) {
+    return [];
+  }
+  let buckets;
+  try {
+    buckets = await fs.readdir(trashRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const items: Array<{ manifest: NotesTrashManifest; bucketDir: string; payloadPath: string }> = [];
+  for (const entry of buckets) {
+    if (!entry.isDirectory()) continue;
+    const bucketDir = path.join(trashRoot, entry.name);
+    const manifestPath = path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE);
+    try {
+      const raw = await fs.readFile(manifestPath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<NotesTrashManifest>;
+      if (
+        typeof parsed.trashId !== 'string'
+        || typeof parsed.relativePath !== 'string'
+        || !parsed.relativePath.trim()
+        || (parsed.targetType !== 'file' && parsed.targetType !== 'directory')
+      ) {
+        continue;
+      }
+      const normalizedRel = toPosixRelativePath(parsed.relativePath);
+      const payloadPath = path.join(bucketDir, ...normalizedRel.split('/'));
+      if (!(await pathExists(payloadPath))) {
+        continue;
+      }
+      items.push({
+        manifest: {
+          version: 1,
+          trashId: parsed.trashId,
+          relativePath: normalizedRel,
+          targetType: parsed.targetType,
+          deletedAt: typeof parsed.deletedAt === 'string' ? parsed.deletedAt : '',
+          deletedNotePaths: Array.isArray(parsed.deletedNotePaths)
+            ? parsed.deletedNotePaths.filter((p): p is string => typeof p === 'string')
+            : [],
+          previousMetaDocs: isPlainObject(parsed.previousMetaDocs)
+            ? (parsed.previousMetaDocs as Record<string, NoteMetaEntry>)
+            : {},
+        },
+        bucketDir,
+        payloadPath,
+      });
+    } catch {
+      // ignore corrupted trash manifest
+    }
+  }
+  return items.sort((a, b) => b.manifest.deletedAt.localeCompare(a.manifest.deletedAt));
+};
 
 interface MarkdownHeadingMatch {
   startLineIndex: number;
@@ -246,6 +318,7 @@ const readNotesTreeRecursive = async (
   realRoot: string,
   depth: number,
   maxDepth: number,
+  metaDocs?: Record<string, NoteMetaEntry>,
 ): Promise<NotesTreeNode[]> => {
   if (depth > maxDepth) {
     return [];
@@ -290,7 +363,7 @@ const readNotesTreeRecursive = async (
     const relPath = toPosixRelativePath(path.relative(rootPath, fullPath));
     if (stat.isDirectory()) {
       const children = depth < maxDepth
-        ? await readNotesTreeRecursive(fullPath, rootPath, realRoot, depth + 1, maxDepth)
+        ? await readNotesTreeRecursive(fullPath, rootPath, realRoot, depth + 1, maxDepth, metaDocs)
         : [];
       nodes.push({
         relativePath: relPath,
@@ -300,11 +373,14 @@ const readNotesTreeRecursive = async (
         children,
       });
     } else if (stat.isFile() && isMarkdownFileName(entry.name)) {
+      const metaEntry = metaDocs?.[relPath];
       nodes.push({
         relativePath: relPath,
         name: entry.name,
         type: 'file',
         mtimeMs: stat.mtimeMs,
+        ...(metaEntry?.tags && metaEntry.tags.length > 0 ? { tags: [...metaEntry.tags] } : {}),
+        ...(metaEntry?.starred === true ? { starred: true } : {}),
       });
     }
   }
@@ -498,6 +574,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             type: 'number',
             description: '最大递归深度（默认 6，范围 1..20）',
           },
+          includeTrash: {
+            type: 'boolean',
+            description: '是否同时列出受控回收目录中可恢复的已删除笔记（默认 false）',
+          },
         },
       },
     },
@@ -511,6 +591,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       if (maxDepth === null) {
         return { ok: false, error: 'maxDepth 必须是有效数字' };
       }
+      if (args.includeTrash !== undefined && typeof args.includeTrash !== 'boolean') {
+        return { ok: false, error: 'includeTrash 必须是布尔值' };
+      }
       return {
         ok: true,
         normalized: {
@@ -518,12 +601,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             ? { subDir: args.subDir.trim() }
             : {}),
           maxDepth,
+          ...(args.includeTrash === true ? { includeTrash: true } : {}),
         },
       };
     },
     execute: async (args) => {
       const subDir = (args.subDir as string | undefined) ?? '';
       const maxDepth = args.maxDepth as number;
+      const includeTrash = args.includeTrash === true;
 
       const resolved = await resolveSafeNotesTarget(deps, subDir, {
         requireMarkdown: false,
@@ -570,13 +655,28 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
 
       const realRoot = await fs.realpath(resolved.rootPath);
+      const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
+      const posixMetaDocs: Record<string, NoteMetaEntry> = {};
+      for (const [key, entry] of Object.entries(currentMeta.docs)) {
+        posixMetaDocs[toPosixRelativePath(key)] = entry;
+      }
       const entries = await readNotesTreeRecursive(
         resolved.resolvedPath,
         resolved.rootPath,
         realRoot,
         1,
         maxDepth,
+        posixMetaDocs,
       );
+      const trashItems = includeTrash
+        ? (await readTrashManifests(resolved.rootPath)).map(({ manifest }) => ({
+            trashId: manifest.trashId,
+            relativePath: manifest.relativePath,
+            targetType: manifest.targetType,
+            deletedAt: manifest.deletedAt,
+            deletedNotePaths: manifest.deletedNotePaths,
+          }))
+        : undefined;
 
       return {
         kind: 'ok',
@@ -584,8 +684,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           rootExists: true,
           subDir: resolved.relativePath,
           entries,
+          ...(includeTrash ? { trashItems: trashItems ?? [] } : {}),
         },
-        summary: `已列出笔记目录${resolved.relativePath ? `「${resolved.relativePath}」` : ''}，顶层共 ${entries.length} 项。`,
+        summary: `已列出笔记目录${resolved.relativePath ? `「${resolved.relativePath}」` : ''}，顶层共 ${entries.length} 项${includeTrash ? `（回收目录 ${trashItems?.length ?? 0} 项）` : ''}。`,
       };
     },
   };
@@ -672,13 +773,24 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
 
       const rawHits = await searchNotes(root, query, { limit });
+      const fsMeta = await readNotesMetaFromRoot(root);
+      const fsMetaByPosix: Record<string, NoteMetaEntry> = {};
+      for (const [key, entry] of Object.entries(fsMeta.docs)) {
+        fsMetaByPosix[toPosixRelativePath(key)] = entry;
+      }
       const results = rawHits
-        .map((hit) => ({
-          relativePath: toPosixRelativePath(hit.relativePath),
-          title: hit.title,
-          matchType: hit.matchType,
-          excerpt: hit.excerpt,
-        }))
+        .map((hit) => {
+          const relativePath = toPosixRelativePath(hit.relativePath);
+          const metaEntry = fsMetaByPosix[relativePath];
+          return {
+            relativePath,
+            title: hit.title,
+            matchType: hit.matchType,
+            excerpt: hit.excerpt,
+            tags: metaEntry?.tags ? [...metaEntry.tags] : [],
+            ...(metaEntry?.starred === true ? { starred: true } : {}),
+          };
+        })
         .filter((hit) => isSafeRelativeNotePath(hit.relativePath));
 
       return {
@@ -2148,14 +2260,31 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
       let trashMethod: 'system_trash' | 'controlled_trash' = 'controlled_trash';
       let trashPath = '';
+      let trashId = '';
+      const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
+      const deletedAt = deps.now ? deps.now() : ctx.nowIso;
       if (deps.trashItem) {
         await deps.trashItem(resolved.resolvedPath);
         trashMethod = 'system_trash';
       } else {
-        const trashBucket = `${(deps.now ? deps.now() : ctx.nowIso).replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
-        trashPath = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashBucket, ...resolved.relativePath.split('/'));
+        trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
+        const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
+        trashPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
         await fs.mkdir(path.dirname(trashPath), { recursive: true });
         await fs.rename(resolved.resolvedPath, trashPath);
+        const manifest: NotesTrashManifest = {
+          version: 1,
+          trashId,
+          relativePath: resolved.relativePath,
+          targetType: targetStat.isDirectory() ? 'directory' : 'file',
+          deletedAt,
+          deletedNotePaths,
+          previousMetaDocs,
+        };
+        await atomicWriteFileSafe(
+          path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE),
+          `${JSON.stringify(manifest, null, 2)}\n`,
+        );
       }
 
       await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
@@ -2165,7 +2294,6 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         docs: toPosixMetaDocs(remainingMeta),
       });
 
-      const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
       for (const notePath of deletedNotePaths) {
         deps.ftsRepo?.removeNoteIndex(notePath);
       }
@@ -2177,11 +2305,178 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           relativePath: resolved.relativePath,
           targetType: targetStat.isDirectory() ? 'directory' : 'file',
           trashMethod,
+          ...(trashId ? { trashId } : {}),
           trashPath,
           deletedNotePaths,
           previousMetaDocs,
         },
         summary: `已将「${resolved.relativePath}」移入${trashMethod === 'system_trash' ? '系统回收站' : '受控回收目录'}，可按元数据恢复。`,
+        mutatedCollections: ['notes'],
+      };
+    },
+  };
+
+  const restoreNoteTool: AgentRegisteredTool = {
+    definition: {
+      name: 'notes.restore',
+      description: '从受控回收目录恢复已软删除的笔记文件或目录（按 trashId 或原 relativePath 定位，自动恢复原标签/星标并重建全文索引）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          trashId: { type: 'string', description: '受控回收记录 ID（可由 notes.list_tree({ includeTrash: true }) 获取）' },
+          relativePath: { type: 'string', description: '被软删除笔记或目录的原相对路径（若存在多份同名删除记录则取最新一份）' },
+          targetPath: { type: 'string', description: '可选恢复到的新相对路径（默认恢复到原路径）' },
+        },
+      },
+    },
+    riskTier: 'tier_b',
+    readOnly: false,
+    validateArgs: (args): AgentToolValidationResult => {
+      const hasTrashId = typeof args.trashId === 'string' && args.trashId.trim().length > 0;
+      const hasRelPath = typeof args.relativePath === 'string' && args.relativePath.trim().length > 0;
+      if (!hasTrashId && !hasRelPath) {
+        return { ok: false, error: 'notes.restore 必须提供 trashId 或 relativePath' };
+      }
+      if (args.trashId !== undefined && typeof args.trashId !== 'string') {
+        return { ok: false, error: 'trashId 必须是字符串' };
+      }
+      if (args.relativePath !== undefined && typeof args.relativePath !== 'string') {
+        return { ok: false, error: 'relativePath 必须是字符串' };
+      }
+      if (args.targetPath !== undefined && typeof args.targetPath !== 'string') {
+        return { ok: false, error: 'targetPath 必须是字符串' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasTrashId ? { trashId: (args.trashId as string).trim() } : {}),
+          ...(hasRelPath ? { relativePath: toPosixRelativePath((args.relativePath as string).trim()) } : {}),
+          ...(typeof args.targetPath === 'string' && args.targetPath.trim()
+            ? { targetPath: toPosixRelativePath(args.targetPath.trim()) }
+            : {}),
+        },
+      };
+    },
+    execute: async (args, ctx) => {
+      const rootPath = path.resolve(await deps.getNotesRoot());
+      const manifests = await readTrashManifests(rootPath);
+      const trashId = args.trashId as string | undefined;
+      const requestedRel = args.relativePath as string | undefined;
+      const matched = trashId
+        ? manifests.find((item) => item.manifest.trashId === trashId)
+        : manifests.find((item) => item.manifest.relativePath === requestedRel);
+
+      if (!matched) {
+        return {
+          kind: 'blocked',
+          code: 'not_found',
+          message: `未在笔记受控回收目录中找到可恢复项：${trashId ?? requestedRel ?? ''}（请先调用 notes.list_tree({ includeTrash: true }) 查看可恢复列表）`,
+          recoverable: true,
+        };
+      }
+
+      const restoreRelInput = (args.targetPath as string | undefined) ?? matched.manifest.relativePath;
+      const targetResolved = await resolveSafeNotesTarget(deps, restoreRelInput, {
+        requireMarkdown: matched.manifest.targetType === 'file',
+      });
+      if (!targetResolved.ok) {
+        return targetResolved.outcome;
+      }
+      const segmentCheck = normalizeTargetSegmentValidation(restoreRelInput, targetResolved.rootPath);
+      if (!segmentCheck.ok) {
+        return segmentCheck.outcome;
+      }
+      if (await pathExists(targetResolved.resolvedPath)) {
+        return {
+          kind: 'blocked',
+          code: 'version_conflict',
+          message: `恢复目标路径「${targetResolved.relativePath}」已存在，请先移动或指定新的 targetPath。`,
+          recoverable: true,
+        };
+      }
+
+      const toolCallId = ctx.currentToolCallId ?? '';
+      const idempotencyKey = buildIdempotencyKey(
+        ctx.runId,
+        'notes.restore',
+        toolCallId,
+        `${matched.manifest.trashId}->${targetResolved.relativePath}`,
+      );
+      if (!isToolCallApproved(ctx, idempotencyKey)) {
+        return {
+          kind: 'needs_approval',
+          draft: {
+            toolCallId,
+            toolName: 'notes.restore',
+            riskTier: 'tier_b',
+            label: `恢复笔记 ${targetResolved.relativePath}`,
+            summary: `从回收目录恢复「${matched.manifest.relativePath}」至「${targetResolved.relativePath}」并还原标签与索引`,
+            args: {
+              trashId: matched.manifest.trashId,
+              relativePath: matched.manifest.relativePath,
+              targetPath: targetResolved.relativePath,
+            },
+            expectedVersions: [],
+            idempotencyKey,
+          },
+        };
+      }
+
+      await fs.mkdir(path.dirname(targetResolved.resolvedPath), { recursive: true });
+      await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
+
+      const currentMeta = await readNotesMetaFromRoot(targetResolved.rootPath);
+      const nextDocs = toPosixMetaDocs(currentMeta);
+      const origPrefix = matched.manifest.relativePath;
+      for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
+        const posixOld = toPosixRelativePath(oldKey);
+        const mappedKey = posixOld === origPrefix
+          ? targetResolved.relativePath
+          : posixOld.startsWith(`${origPrefix}/`)
+            ? `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`
+            : posixOld;
+        nextDocs[mappedKey] = {
+          tags: [...(metaEntry.tags ?? [])],
+          ...(metaEntry.starred ? { starred: true } : {}),
+        };
+      }
+      await writeNotesMetaToRoot(targetResolved.rootPath, {
+        version: 1,
+        docs: nextDocs,
+      });
+
+      const realRoot = await fs.realpath(targetResolved.rootPath);
+      const restoredFiles = await collectMarkdownFilesRecursive(
+        targetResolved.resolvedPath,
+        targetResolved.rootPath,
+        realRoot,
+      );
+      for (const file of restoredFiles) {
+        const metaEntry = nextDocs[file.relativePath];
+        deps.ftsRepo?.upsertNoteIndex({
+          notePath: file.relativePath,
+          title: deriveNoteTitle(file.relativePath),
+          content: file.content,
+          tags: metaEntry?.tags ?? [],
+        });
+      }
+
+      try {
+        await fs.rm(matched.bucketDir, { recursive: true, force: true });
+      } catch {
+        // best-effort cleanup of empty trash bucket
+      }
+      deps.onNotesMutated?.();
+
+      return {
+        kind: 'ok',
+        data: {
+          trashId: matched.manifest.trashId,
+          relativePath: targetResolved.relativePath,
+          targetType: matched.manifest.targetType,
+          restoredNotePaths: restoredFiles.map((f) => f.relativePath),
+        },
+        summary: `已从回收目录恢复「${targetResolved.relativePath}」并同步还原标签与全文索引。`,
         mutatedCollections: ['notes'],
       };
     },
@@ -2200,5 +2495,6 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     renameTool,
     moveTool,
     softDeleteTool,
+    restoreNoteTool,
   ];
 };

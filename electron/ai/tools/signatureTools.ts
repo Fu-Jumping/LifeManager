@@ -14,6 +14,9 @@ import type {
 import { resolveLogicalTodayDate } from './readTools';
 import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
+import { resolveTasksForDate } from '../../../src/services/recurringTasks';
+import { isProjectTask, shouldShowProjectInDailySummary } from '../../../src/services/projectRules';
+import { normalizeDayStartHour } from '../../../src/utils/logicalDate';
 import {
   CORRELATION_DIRECTION_LABELS,
   CORRELATION_STRENGTH_LABELS,
@@ -247,7 +250,11 @@ const deriveSleepEnergyContext = (
 
   const durationByDate = new Map<string, number>();
   for (const rec of relevant) {
-    durationByDate.set(rec.date, (durationByDate.get(rec.date) ?? 0) + rec.duration);
+    const napMinutes = (rec.naps ?? []).reduce(
+      (sum, nap) => sum + (Number.isFinite(nap.duration) && nap.duration > 0 ? nap.duration : 0),
+      0,
+    );
+    durationByDate.set(rec.date, (durationByDate.get(rec.date) ?? 0) + rec.duration + napMinutes);
   }
   const sampleDays = durationByDate.size;
   const avgSleepMinutes = Math.round(
@@ -507,17 +514,23 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       }
 
       const activeTasks = (snapshot.tasks ?? []).filter((task) => {
-        if (!isNotDeleted(task)) return false;
+        if (!isNotDeleted(task) || task.dateMode === 'recurring') return false;
         const status = task.status as string;
         return status !== 'completed' && status !== 'done' && status !== 'cancelled';
       });
 
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const sleepContext = deriveSleepEnergyContext(snapshot.sleepRecords ?? [], startDate);
       const { peakHours, peakHourDetails } = extractPeakFocusHours(snapshot.focusLogs ?? []);
       const recommendedFocusCapMinutes = sleepContext.recommendedFocusCapMinutes;
 
       const dates = enumerateDateRange(startDate, endDate);
       const days = dates.map((date) => {
+        const daySleepCtx = date === startDate
+          ? sleepContext
+          : deriveSleepEnergyContext(snapshot.sleepRecords ?? [], date);
+        const effectiveDaySleep = daySleepCtx.sampleDays > 0 ? daySleepCtx : sleepContext;
+        const dayFocusCapMinutes = effectiveDaySleep.recommendedFocusCapMinutes;
         const isoWeekday = getIsoWeekday(date);
         const weekNumber = activeSemester
           ? resolveSemesterWeekNumber(activeSemester.startDate, date, startOfWeek)
@@ -598,15 +611,25 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
         let plannedTaskCount = 0;
         let tasksWithoutEstimateCount = 0;
 
-        for (const task of activeTasks) {
-          const isPlannedOnDate = task.planDate === date
+        const recurringOnDate = resolveTasksForDate(snapshot, date, { startOfWeek }).filter((occ) => {
+          const status = occ.status as string;
+          return status !== 'completed' && status !== 'done' && status !== 'cancelled' && status !== 'skipped';
+        });
+
+        const dayPlannedNonRecurring = activeTasks.filter((task) => {
+          if (isProjectTask(task)) {
+            return shouldShowProjectInDailySummary(task, date, dayStartHour);
+          }
+          if (task.dateMode === 'range' && task.startDate && task.endDate) {
+            return task.startDate <= date && task.endDate >= date;
+          }
+          return task.planDate === date
             || (!task.planDate
               && task.startDate === date
               && (!task.endDate || task.endDate === date));
-          if (!isPlannedOnDate) {
-            continue;
-          }
+        });
 
+        for (const task of [...dayPlannedNonRecurring, ...recurringOnDate]) {
           plannedTaskCount += 1;
           if (typeof task.estimatedTime === 'number' && Number.isFinite(task.estimatedTime) && task.estimatedTime > 0) {
             plannedTaskMinutes += task.estimatedTime;
@@ -617,8 +640,8 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
         }
 
         const totalCommittedMinutes = courseMinutes + plannedTaskMinutes;
-        const remainingFreeMinutes = Math.max(0, recommendedFocusCapMinutes - totalCommittedMinutes);
-        const overloaded = totalCommittedMinutes > recommendedFocusCapMinutes;
+        const remainingFreeMinutes = Math.max(0, dayFocusCapMinutes - totalCommittedMinutes);
+        const overloaded = totalCommittedMinutes > dayFocusCapMinutes;
 
         return {
           date,
@@ -631,8 +654,8 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           plannedTaskMinutes,
           plannedTaskCount,
           tasksWithoutEstimateCount,
-          energyLevel: sleepContext.energyLevel,
-          recommendedFocusCapMinutes,
+          energyLevel: effectiveDaySleep.energyLevel,
+          recommendedFocusCapMinutes: dayFocusCapMinutes,
           remainingFreeMinutes,
           overloaded,
         };

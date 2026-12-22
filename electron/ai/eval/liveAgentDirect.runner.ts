@@ -56,6 +56,7 @@ import type { AgentActiveViewContext, AgentRunResult } from '../../../src/types/
 import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { SqliteStore } from '../../storage/sqliteStore';
+import { createFocusSessionRuntime, type FocusSessionRuntime } from '../../focusSessionRuntime';
 import { estimateConversationTokens } from '../agent/contextHygiene';
 import { createAIAgentService } from '../agentIpc';
 import { createProviderRegistry } from '../providerRegistry';
@@ -156,6 +157,8 @@ interface LiveEvalCaseSpec {
   emptyDb?: boolean;
   anchorNowIso?: string;
   replyLength?: 'concise' | 'balanced' | 'detailed';
+  enableStreaming?: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   activeViewContext?: AgentActiveViewContext;
   incognito?: boolean;
   webSearchMock?: WebSearchMockSpec;
@@ -173,6 +176,8 @@ interface LiveEvalJobPayload {
   providerPreset: AIProviderPreset;
   baseUrl: string;
   model: string;
+  enableStreaming?: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   maxRequests: number;
   maxCostRmb: number;
   anchorNowIso: string;
@@ -189,6 +194,7 @@ interface DirectUndoResultItem {
 
 interface DirectTurnOutput extends AgentRunResult {
   loadedSkills: string[];
+  streamedText?: string;
   rejectedByUser?: boolean;
   undoResults?: DirectUndoResultItem[];
   preRunEstimatedTokens?: number;
@@ -235,6 +241,22 @@ const extractLoadedSkills = (streamLoaded: string[], runResult: AgentRunResult):
 };
 
 const jobFilePath = process.env.LM_LIVE_EVAL_JOB_FILE?.trim() || '';
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRateLimitedRunResult = (result: AgentRunResult): boolean => {
+  if (result.ok !== false && result.status !== 'error') {
+    return false;
+  }
+  const code = String(result.error?.code ?? '').toLowerCase();
+  const msg = String(result.error?.message ?? '');
+  return (
+    code.includes('rate')
+    || code.includes('429')
+    || /频率限制|429|rate\s*limit/iu.test(msg)
+  );
+};
 
 const readNotesMarkdownMap = (rootDir: string): Record<string, string> => {
   const result: Record<string, string> = {};
@@ -310,6 +332,7 @@ describe('liveAgentDirect runner', () => {
         const dbPath = path.join(workDir, 'lifemanager.db');
         const notesRoot = path.join(workDir, 'notes');
         let store: SqliteStore | null = null;
+        let focusRuntime: FocusSessionRuntime | null = null;
 
         try {
           if (evalCase.emptyDb) {
@@ -513,6 +536,7 @@ describe('liveAgentDirect runner', () => {
 
           let currentNowIso = evalCase.anchorNowIso || job.anchorNowIso;
           const loadedSkillsByRun = new Map<string, string[]>();
+          const streamedTextByRun = new Map<string, string>();
 
           const mutateDB = async <T>(
             mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
@@ -615,6 +639,24 @@ describe('liveAgentDirect runner', () => {
             });
           }
 
+          focusRuntime = createFocusSessionRuntime({
+            addFocusSession: async (log) => {
+              await mutateDB((draft) => {
+                const nextLogs = [...(draft.focusLogs ?? [])];
+                nextLogs.push({
+                  ...log,
+                  id: `focus-rt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                });
+                draft.focusLogs = nextLogs;
+                return { changedKeys: ['focusLogs'], result: undefined };
+              });
+            },
+            now: () => {
+              const parsed = Date.parse(currentNowIso);
+              return Number.isFinite(parsed) ? parsed : Date.now();
+            },
+          });
+
           const service = createAIAgentService({
             getSnapshot: () => {
               if (!store) throw new Error('SqliteStore not open');
@@ -624,13 +666,16 @@ describe('liveAgentDirect runner', () => {
             getSqliteDatabase: () => store?.getDatabase() ?? null,
             getNotesRoot: () => notesRoot,
             getApiKey: () => apiKey,
+            focusRuntime,
             ...(mockWebSearchService ? { webSearch: mockWebSearchService } : {}),
             registry,
             skillsRoot,
             budgetMs: 75_000,
             now: () => currentNowIso,
             onStreamDelta: (runId, event) => {
-              if (event.kind === 'skill-loaded') {
+              if (event.kind === 'text-delta' && typeof event.payload === 'string') {
+                streamedTextByRun.set(runId, `${streamedTextByRun.get(runId) ?? ''}${event.payload}`);
+              } else if (event.kind === 'skill-loaded') {
                 try {
                   const parsed = JSON.parse(event.payload) as { name?: unknown };
                   if (typeof parsed.name === 'string' && parsed.name.trim()) {
@@ -670,7 +715,9 @@ describe('liveAgentDirect runner', () => {
               preRunEstimatedTokens > 11_520 && history.length + 1 > 4;
 
             const turnViewContext = turn.activeViewContext ?? evalCase.activeViewContext;
-            let finalRunResult = await service.run({
+            const effectiveStreaming = evalCase.enableStreaming ?? job.enableStreaming ?? false;
+            const effectiveReasoningEffort = evalCase.reasoningEffort ?? job.reasoningEffort;
+            const runInputPayload = {
               runId,
               sessionId,
               assistantMessageId: `msg-${runId}`,
@@ -679,12 +726,29 @@ describe('liveAgentDirect runner', () => {
               model: job.model,
               input: turn.input,
               history: [...history],
-              enableStreaming: false,
+              enableStreaming: effectiveStreaming,
+              ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               replyLength: evalCase.replyLength ?? 'detailed',
               ...(turnViewContext ? { activeViewContext: turnViewContext } : {}),
               incognito: Boolean(evalCase.incognito),
               nowIso: currentNowIso,
-            });
+            };
+            let finalRunResult = await service.run(runInputPayload);
+            let rateLimitRetry = 0;
+            while (
+              rateLimitRetry < 2
+              && isRateLimitedRunResult(finalRunResult)
+              && (finalRunResult.toolTrace?.length ?? 0) === 0
+            ) {
+              rateLimitRetry += 1;
+              streamedTextByRun.delete(runId);
+              loadedSkillsByRun.delete(runId);
+              await sleepMs(rateLimitRetry === 1 ? 25_000 : 40_000);
+              finalRunResult = await service.run({
+                ...runInputPayload,
+                runId: `${runId}-rl${rateLimitRetry}`,
+              });
+            }
 
             const apiSteps = Math.max(1, finalRunResult.usageSummary?.steps ?? 1);
             requestsUsed += apiSteps;
@@ -701,13 +765,15 @@ describe('liveAgentDirect runner', () => {
             ) {
               resumeRound += 1;
               const prevToolTrace = finalRunResult.toolTrace ?? [];
+              const prevDiagnostics = finalRunResult.diagnostics;
               const resumed = await service.resume({
                 runId,
                 approvedToolCallIds: finalRunResult.pendingActions.map((a) => a.toolCallId),
                 providerPreset: job.providerPreset,
                 baseUrl: job.baseUrl,
                 model: job.model,
-                enableStreaming: false,
+                enableStreaming: effectiveStreaming,
+                ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               });
               const resumeSteps = Math.max(1, resumed.usageSummary?.steps ?? 1);
               requestsUsed += resumeSteps;
@@ -724,6 +790,24 @@ describe('liveAgentDirect runner', () => {
               finalRunResult = {
                 ...resumed,
                 toolTrace: Array.from(mergedTraceMap.values()),
+                ...(prevDiagnostics || resumed.diagnostics
+                  ? {
+                      diagnostics: {
+                        xmlFallbackSteps:
+                          (prevDiagnostics?.xmlFallbackSteps ?? 0) + (resumed.diagnostics?.xmlFallbackSteps ?? 0),
+                        salvagedTextToolCallSteps:
+                          (prevDiagnostics?.salvagedTextToolCallSteps ?? 0)
+                          + (resumed.diagnostics?.salvagedTextToolCallSteps ?? 0),
+                        lengthTruncatedRetries:
+                          (prevDiagnostics?.lengthTruncatedRetries ?? 0)
+                          + (resumed.diagnostics?.lengthTruncatedRetries ?? 0),
+                        fallbackSummaryReason:
+                          resumed.diagnostics?.fallbackSummaryReason ?? prevDiagnostics?.fallbackSummaryReason ?? null,
+                        lastFinishReason:
+                          resumed.diagnostics?.lastFinishReason ?? prevDiagnostics?.lastFinishReason ?? null,
+                      },
+                    }
+                  : {}),
               };
             }
 
@@ -784,9 +868,11 @@ describe('liveAgentDirect runner', () => {
             const webSearchCallCount = (finalRunResult.toolTrace ?? []).filter(
               (item) => item.toolName === 'web.search',
             ).length;
+            const streamedText = streamedTextByRun.get(runId);
             turns.push({
               ...finalRunResult,
               loadedSkills,
+              ...(typeof streamedText === 'string' && streamedText.length > 0 ? { streamedText } : {}),
               preRunEstimatedTokens,
               historyMessageCount,
               compactionLikelyTriggered,
@@ -840,6 +926,7 @@ describe('liveAgentDirect runner', () => {
             }),
           });
         } finally {
+          focusRuntime?.dispose();
           store?.close();
           resetAIRunCancellationForTests();
           try {
@@ -857,6 +944,9 @@ describe('liveAgentDirect runner', () => {
       console.log(
         `[direct-eval] ${evalCase.id} 完成 ${caseTrials.length}/${job.k} 次 | 累计请求 ${requestsUsed}/${job.maxRequests} | 估算 ¥${estimatedCostRmb.toFixed(4)}`,
       );
+      if (job.cases.length > 1) {
+        await sleepMs(3_000);
+      }
     }
 
     flushRaw();

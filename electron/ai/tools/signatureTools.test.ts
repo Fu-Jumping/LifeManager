@@ -750,4 +750,101 @@ describe('signatureTools', () => {
       }
     });
   });
+
+  describe('Wave 3: planning.get_energy_budget multi-mode tasks & naps', () => {
+    it('counts recurring, range, and active progress tasks plus nap minutes in rolling sleep context', async () => {
+      const snapshot: DBData = {
+        ...makeEmptySnapshot(),
+        sleepRecords: [
+          {
+            id: 's-nap',
+            date: '2026-10-17',
+            bedTime: '00:30',
+            wakeTime: '07:00',
+            duration: 390,
+            quality: 4,
+            tags: [],
+            naps: [{ id: 'nap-1', startTime: '13:00', endTime: '14:10', duration: 70 }],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+        tasks: [
+          {
+            id: 't-range',
+            title: '区间项目冲刺',
+            status: 'todo',
+            dateMode: 'range',
+            startDate: '2026-10-18',
+            endDate: '2026-10-20',
+            isDailyPlan: true,
+            estimatedTime: 60,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 't-rec',
+            title: '每日背单词',
+            status: 'todo',
+            dateMode: 'recurring',
+            startDate: '2026-10-01',
+            planDate: '2026-10-01',
+            recurringRule: { frequency: 'daily', interval: 1 },
+            isDailyPlan: true,
+            estimatedTime: 45,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 't-proj',
+            title: '持续刷题项目',
+            status: 'todo',
+            dateMode: 'progress',
+            startDate: '2026-10-10',
+            isDailyPlan: true,
+            estimatedTime: 50,
+            timeSpent: 0,
+            progressConfig: { type: 'count', total: 100, unit: '题', currentCount: 20, logs: [] },
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+      };
+
+      const bus = createAgentToolRegistry(createSignatureTools({ getSnapshot: () => snapshot }));
+      const res = await bus.executeToolCall(
+        {
+          id: 'eb-w3',
+          name: 'planning.get_energy_budget',
+          args: { startDate: '2026-10-18', endDate: '2026-10-19' },
+        },
+        makeContext(),
+      );
+      expect(res.kind).toBe('ok');
+      if (res.kind === 'ok') {
+        const data = res.data as {
+          energyLevel: string;
+          recommendedFocusCapMinutes: number;
+          days: Array<{ date: string; plannedTaskCount: number; plannedTaskMinutes: number }>;
+        };
+        // 390 + 70 nap = 460 >= 450 & quality 4 >= 3.5 -> high (360 min)
+        expect(data.energyLevel).toBe('high');
+        expect(data.recommendedFocusCapMinutes).toBe(360);
+        // 60 (range) + 45 (recurring) + 50 (progress) = 155 min, 3 tasks
+        expect(data.days[0]).toMatchObject({
+          date: '2026-10-18',
+          plannedTaskCount: 3,
+          plannedTaskMinutes: 155,
+        });
+        expect(data.days[1]).toMatchObject({
+          date: '2026-10-19',
+          plannedTaskCount: 3,
+          plannedTaskMinutes: 155,
+        });
+      }
+    });
+  });
 });

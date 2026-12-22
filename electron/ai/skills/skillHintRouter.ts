@@ -59,20 +59,20 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'periodic-reflection',
     matches: (text) =>
-      /(?:本周复盘|每周复盘|周复盘|月度复盘|回顾信|周总结|下周.*行动建议)/u.test(text)
+      /(?:本周复盘|每周复盘|周复盘|月度复盘|回顾信|每周信|周总结|下周.*行动建议)/u.test(text)
       && !/(?:历史日记|原话事实|提到.*真实记录)/u.test(text),
   },
   {
     name: 'notes-knowledge-curator',
     matches: (text) =>
-      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|本地笔记|存入笔记|存为笔记|写入.*笔记|追加.*笔记|存成一篇本地笔记|\.md|开题提纲.*找出来)/iu.test(
+      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|本地笔记|存入笔记|存为笔记|写入.*笔记|追加.*笔记|存成一篇本地笔记|恢复.*笔记|笔记回收|\.md|开题提纲.*找出来)/iu.test(
         text,
       ),
   },
   {
     name: 'health-and-rhythm-detective',
     matches: (text) =>
-      /(?:关联规律|相关性|睡眠.*情绪|喝水.*情绪|饮水.*情绪|样本天数|够不够下结论|规律.*样本)/u.test(text),
+      /(?:关联规律|相关性|睡眠.*情绪|喝水.*情绪|饮水.*情绪|样本天数|够不够下结论|规律.*样本|常吃.*收藏|饮食收藏)/u.test(text),
   },
   {
     name: 'project-and-milestone-coaching',
@@ -82,12 +82,12 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'task-and-energy-planning',
     matches: (text) =>
-      /(?:精力预算|精力余量|课表空档|课表占用|排期|调期减负|塞.*精读|重新排个时间表)/u.test(text),
+      /(?:精力预算|精力余量|课表空档|课表占用|排期|调期减负|塞.*精读|重新排个时间表|回收站.*恢复|恢复.*删除.*任务)/u.test(text),
   },
   {
     name: 'focus-session-coach',
     matches: (text) =>
-      /(?:番茄钟|最小启动切口|启动切口|拖延坐不住|一轮专注|专注微复盘)/u.test(text),
+      /(?:番茄钟|最小启动切口|启动切口|拖延坐不住|一轮专注|专注微复盘|开始.*专注|暂停.*专注|继续.*专注|结束.*专注|停止.*专注|悬浮窗)/u.test(text),
   },
   {
     name: 'academic-coaching',
@@ -97,7 +97,7 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'memory-and-profile-steward',
     matches: (text) =>
-      /(?:个人画像|画像字段|长期记忆|目标起床时间画像|记住了.*哪些.*画像|可见的个人画像)/u.test(text),
+      /(?:个人画像|画像字段|长期记忆|目标起床时间画像|记住了.*哪些.*画像|可见的个人画像|改.*陪伴.*(?:风格|称呼|语气)|应用设置|换日时刻|深色模式|浅色模式)/u.test(text),
   },
   {
     name: 'local-recall',

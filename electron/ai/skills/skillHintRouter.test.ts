@@ -228,4 +228,22 @@ describe('skillHintRouter', () => {
     expect(supplementReadOnlyTail).toContain('权限约束');
     expect(supplementReadOnlyTail).toContain('只读回看规则');
   });
+
+  it('Wave 3: routes live focus control, public settings, diet favorites, and trash restore intents accurately', () => {
+    expect(
+      suggestSkillsForTurn({ input: '帮我开始专注 25 分钟并打开悬浮窗', emotionLevel: 'neutral', catalog }),
+    ).toEqual(['focus-session-coach']);
+    expect(
+      suggestSkillsForTurn({ input: '帮我把陪伴风格改成温柔语气，顺便把应用设置里的深色模式打开', emotionLevel: 'neutral', catalog }),
+    ).toEqual(['memory-and-profile-steward']);
+    expect(
+      suggestSkillsForTurn({ input: '帮我把常吃牛肉面加入饮食收藏', emotionLevel: 'neutral', catalog }),
+    ).toEqual(['health-and-rhythm-detective']);
+    expect(
+      suggestSkillsForTurn({ input: '从回收站恢复我刚刚删除的任务', emotionLevel: 'neutral', catalog }),
+    ).toEqual(['task-and-energy-planning']);
+    expect(
+      suggestSkillsForTurn({ input: '帮我恢复刚刚删除的笔记', emotionLevel: 'neutral', catalog }),
+    ).toEqual(['notes-knowledge-curator']);
+  });
 });

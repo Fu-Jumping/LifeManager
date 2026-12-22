@@ -216,6 +216,11 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     progress: '正在记录饮食内容…',
     done: '记录了饮食内容',
   },
+  'diet.update': {
+    label: '修改饮食记录',
+    progress: '正在修改饮食记录…',
+    done: '更新了饮食记录',
+  },
   'diet.softDelete': {
     label: '准备删除饮食记录',
     progress: '正在准备删除饮食记录…',
@@ -399,6 +404,12 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     progress: '正在准备删除笔记或文件夹…',
     done: '已将笔记移入回收目录',
     pending: '准备好了删除笔记确认卡片',
+  },
+  'notes.restore': {
+    label: '恢复已删除笔记',
+    progress: '正在准备从回收目录恢复笔记…',
+    done: '恢复了已删除笔记',
+    pending: '准备好了恢复笔记确认卡片',
   },
   'focus.start': {
     label: '启动专注计时',

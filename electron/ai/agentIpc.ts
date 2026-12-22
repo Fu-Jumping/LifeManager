@@ -63,9 +63,11 @@ import {
   activateSkillInRun,
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
+  deserializeRunSkillState,
   getEffectiveAllowedTools,
   loadSkillBody,
   loadSkillCatalog,
+  serializeRunSkillState,
 } from './skills/skillLoader';
 import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
@@ -620,7 +622,10 @@ export const createAIAgentService = (
         saveEphemeralPendingRun: isIncognito
           ? (record) => ephemeralPendingRunRepo.savePendingRun(record)
           : undefined,
-        getSerializableSkillState: (activeRunId) => skillStatesByRun.get(activeRunId),
+        getSerializableSkillState: (activeRunId) => {
+          const state = skillStatesByRun.get(activeRunId);
+          return state ? serializeRunSkillState(state) : undefined;
+        },
         verifyExpectedVersions: verifyVersionsForResume,
         getDynamicAllowedTools: (activeRunId) => {
           const state = skillStatesByRun.get(activeRunId);
@@ -772,10 +777,14 @@ export const createAIAgentService = (
             const state = skillStatesByRun.get(activeRunId);
             return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
           },
-          getSerializableSkillState: (activeRunId) => skillStatesByRun.get(activeRunId),
+          getSerializableSkillState: (activeRunId) => {
+            const state = skillStatesByRun.get(activeRunId);
+            return state ? serializeRunSkillState(state) : undefined;
+          },
           restoreRunSkillState: (activeRunId, rawState) => {
-            if (rawState && typeof rawState === 'object') {
-              skillStatesByRun.set(activeRunId, rawState as RunSkillState);
+            const restored = deserializeRunSkillState(rawState, skillCatalog);
+            if (restored) {
+              skillStatesByRun.set(activeRunId, restored);
             }
           },
           verifyExpectedVersions: verifyVersionsForResume,

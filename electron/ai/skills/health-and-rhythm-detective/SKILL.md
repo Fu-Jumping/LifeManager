@@ -15,6 +15,7 @@ allowed-tools:
   - memory.save_commitment
   - profile.get
   - diet.create
+  - diet.update
   - diet.softDelete
   - dietFavorite.upsert
   - dietFavorite.soft_delete

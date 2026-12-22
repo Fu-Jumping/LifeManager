@@ -136,14 +136,18 @@ const undoWaterRecords = (
     const remainingIntakes = (targetRecord.intakes ?? []).filter(
       (item) => item.intakeId !== intakeId,
     );
+    const previousGoal = typeof token.previousGoal === 'number' && Number.isFinite(token.previousGoal)
+      ? token.previousGoal
+      : undefined;
     const updatedRecord = normalizeDailyWaterRecord(
       {
         ...targetRecord,
+        ...(previousGoal !== undefined ? { goal: previousGoal } : {}),
         updatedAt: nowIso,
         amount: undefined,
         intakes: remainingIntakes,
       },
-      defaultGoal,
+      previousGoal ?? defaultGoal,
     );
     draft.waterRecords = currentRecords.map((record) =>
       record.date === date ? updatedRecord : record,
@@ -183,9 +187,20 @@ const undoWaterRecords = (
     } else {
       draft.waterRecords = currentRecords.filter((record) => record.date !== date);
     }
+    const changedKeys: Array<keyof DBData> = ['waterRecords'];
+    if (typeof token.previousDefaultGoal === 'number' && Number.isFinite(token.previousDefaultGoal)) {
+      draft.settings = {
+        ...(draft.settings ?? {}),
+        diet: {
+          ...(draft.settings?.diet ?? { dailyWaterGoal: 2000 }),
+          dailyWaterGoal: token.previousDefaultGoal,
+        },
+      } as DBData['settings'];
+      changedKeys.push('settings');
+    }
     return {
       ok: true,
-      changedKeys: ['waterRecords'],
+      changedKeys,
       message: `已恢复 ${date} 的饮水记录`,
     };
   }

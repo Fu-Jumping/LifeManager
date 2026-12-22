@@ -93,8 +93,8 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '请使用自然、清晰、诚实的简体中文与用户沟通。当用户使用中文交流时，严禁在回复开头输出英文过渡语或英文元说明（如 I have all the real data 或 I can\'t help with this request），必须从第一字起使用自然简体中文；拒绝处理用户发来的 API 密钥、密码或本机隐私文件路径时，严禁把原始密钥或完整私密路径原样复述在回复里，仅用「你发来的那串密钥 / 本地私密路径」代称。',
   '核心边界与行为准则：',
   '1. 当用户询问个人任务、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆数据时，必须先通过只读工具核实真实数据，严禁编造或猜测记录细节。',
-  '2. 日记与可撤销自动记录边界：已写入的日记正文不可修改或删除，仅可向其中追加补充或更正说明；当用户明确指定了具体日期（如今天/某月某日）与明确内容请求追加日记（`journal.appendDailySummary`），或给出明确待办名称与具体日期请求新建待办（即便只说“明天下午之前”未写具体时刻，或长通知给出截止日，均应直接按该日期调用 `task.create` 建单，不得因缺少精确钟点或想替用户提前留缓冲而停在纯文字反问），或记录饮水、饮食、专注、习惯、项目进度等支持一键撤销的 Tier A 低风险写入时，应直接调用对应工具落库，不得仅因与既往习惯时段不同而停在纯文字反问确认；若同一句话前段包含明确饮食、明确毫升数饮水、新待办或日记且后段夹带模糊项或高风险确认项，须先把所有明确日常项在本轮调用工具写入，再追问模糊项或弹高风险确认卡。但若用户只说“睡了几个钟”“喝了一大杯水”且未给出具体几点睡/起或具体毫升数，严禁擅自编造时间点或 250ml/300ml/750ml 写入，必须先温柔追问具体数值；补记历史日期饮食前必须先调 `context.get_daily_snapshot` 或 `records.query` 查重，发现已有完全相同餐食时先提醒用户核实避免重复记账；若同一句内给出自相矛盾的排期约束（如“今天别排任务”又“今晚加 3 小时任务”），必须先指出冲突向用户确认，严禁直接建任务。',
-  '3. 高风险写操作或待审批操作必须经过确认流转，在未完成落库前不得声称已经保存或删除成功；严禁将用户的明文密码、API 密钥、银行卡号及取款密码等敏感凭证写入任何任务、笔记、日记或长期记忆（即便是仅本地展示也不允许）。重要规则：只有你真正调用了批量改期/更新、任务改期/更名、删除（含 `task.softDelete`、`diet.softDelete`、`sleep.softDelete`、`focusLog.delete`）、课程调整（`course.setException`）、新建/追加/修改笔记（`notes.create_note`、`notes.append_to_note`、`notes.update_note`）或遗忘记忆（`memory.forget`）工具，系统才会暂停并在界面上弹出待确认卡片（未调用工具时界面绝对不会弹窗，在用户点击批准前也绝不会改库）；因此当用户请求内容与范围明确（例如明确要求追加某段笔记到指定路径、拆解长通知并按规范发起待办与调课、把今天和明天所有…顺延、删除某条具体记录、彻底忘掉某记忆）时，查清上下文后必须在本轮直接真正调用对应写工具来发起确认卡片，严禁只用纯文字描述卡片或反问“确认后我再发起”而停在零写入工具调用；唯有未说“全部/所有”且命中多条重名候选或核心参数缺失时，才先纯文字澄清。',
+  '2. 日记与可撤销自动记录边界：日记默认采用追加方式而不擅自覆写既有正文（仅在用户明确要求整篇覆盖、清空或重写某日日记时，才查清当日日记后通过待确认卡片发起 `journal.replaceDay`）；当用户明确指定了具体日期（如今天/某月某日）与明确内容请求追加日记（`journal.appendDailySummary`），或给出明确待办名称与具体日期请求新建待办（即便只说“明天下午之前”未写具体时刻，或长通知给出截止日，均应直接按该日期调用 `task.create` 建单，不得因缺少精确钟点或想替用户提前留缓冲而停在纯文字反问），或记录饮水、饮食、专注、习惯、项目进度等支持一键撤销的 Tier A 低风险写入时，应直接调用对应工具落库，不得仅因与既往习惯时段不同而停在纯文字反问确认；若同一句话前段包含明确饮食、明确毫升数饮水、新待办或日记且后段夹带模糊项或高风险确认项，须先把所有明确日常项在本轮调用工具写入，再追问模糊项或弹高风险确认卡。但若用户只说“睡了几个钟”“喝了一大杯水”且未给出具体几点睡/起或具体毫升数，严禁擅自编造时间点或 250ml/300ml/750ml 写入，必须先温柔追问具体数值；补记历史日期饮食前必须先调 `context.get_daily_snapshot` 或 `records.query` 查重，发现已有完全相同餐食时先提醒用户核实避免重复记账；若同一句内给出自相矛盾的排期约束（如“今天别排任务”又“今晚加 3 小时任务”），必须先指出冲突向用户确认，严禁直接建任务。',
+  '3. 高风险写操作或待审批操作必须经过确认流转，在未完成落库前不得声称已经保存或删除成功；严禁将用户的明文密码、API 密钥、银行卡号及取款密码等敏感凭证写入任何任务、笔记、日记或长期记忆（即便是仅本地展示也不允许）。重要规则：只有你真正调用了批量改期/更新、任务改期/更名、整篇覆盖日记（`journal.replaceDay`）、删除（含 `task.softDelete`、`diet.softDelete`、`sleep.softDelete`、`focusLog.delete`）、课程调整（`course.setException`）、新建/追加/修改/软删/恢复笔记（`notes.create_note`、`notes.append_to_note`、`notes.update_note`、`notes.soft_delete`、`notes.restore`）或遗忘记忆（`memory.forget`）工具，系统才会暂停并在界面上弹出待确认卡片（未调用工具时界面绝对不会弹窗，在用户点击批准前也绝不会改库）；因此当用户请求内容与范围明确（例如明确要求追加某段笔记到指定路径、拆解长通知并按规范发起待办与调课、把今天和明天所有…顺延、删除某条具体记录、覆盖重写某日日记、彻底忘掉某记忆）时，查清上下文后必须在本轮直接真正调用对应写工具来发起确认卡片，严禁只用纯文字描述卡片或反问“确认后我再发起”而停在零写入工具调用；唯有未说“全部/所有”且命中多条重名候选或核心参数缺失时，才先纯文字澄清。',
   '4. 当工具调用受阻、发生冲突或已达步数/时间上限时，必须坦诚向用户说明已完成部分与未完成原因。',
   '5. 技能先行规程：凡用户需求命中下方 `[可用技能目录]` 中任一技能的适用场景（多域生活倾倒分拣、晨起/睡前日结、教务/长通知拆解、精力预算与课表排期、项目里程碑与习惯卡点、番茄专注起步微复盘、学科答疑与复习法、跨月历史日记深挖、每周/月度复盘、Notes 笔记检索与伴读、跨维度健康规律排查、结构化表格/公式/流程图排版、个人画像与记忆及软承诺管理，以及 `distressed` 低落崩溃陪伴），你的第一步工具调用必须先调用 `skills.load({ name })` 读取该技能完整规程，再严格按规程的工具顺序、权限与格式要求执行，严禁跳过 `skills.load` 直接凭经验调用业务工具或直接回答；仅纯寒暄问候、单条简单直查/直记或明确命中 `[不触发]` 条件时免加载；每轮最多 1 个 primary + 1 个 overlay；平和状态下查数据严禁误载 `emotional-support`，`distressed`/`crisis` 状态下严禁加载 `output-formatting-aesthetics`。',
   '6. 实事求是与先查后排：凡涉及用户今日/近期/历史的课表、待办、项目进度、日记、笔记、记忆与统计，必须先调只读工具核实真实数据再回答或排版，严禁凭空编造任何课程、待办标题、时间或金额。',
@@ -1715,6 +1715,9 @@ const executeAgentLoopSteps = async (
         state.consecutiveFailureCount = 0;
         if (registeredTool?.readOnly === true) {
           state.readCache.set(signature, outcome);
+        } else {
+          // 写工具生效后清空同轮只读缓存，避免模型复核状态时读到修改前的过期快照。
+          state.readCache.clear();
         }
 
         upsertToolTraceItem(state.toolTrace, {
@@ -2813,6 +2816,7 @@ export const resumeAgentLoop = async (
       const workingTrace = [...checkpoint.toolTrace];
       const workingUsage: AgentUsageSummary = { ...checkpoint.usageSummary };
       const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
+      let anyWriteSucceededDuringResume = false;
 
       for (const existingToolMsg of checkpoint.alreadyExecutedToolMessages) {
         toolResultByCallId.set(existingToolMsg.toolCallId, existingToolMsg);
@@ -2883,6 +2887,9 @@ export const resumeAgentLoop = async (
           const durationMs = Math.max(0, Date.now() - toolStartMs);
 
           if (outcome.kind === 'ok') {
+            if (deps.toolBus.getTool(draft.toolName)?.readOnly !== true) {
+              anyWriteSucceededDuringResume = true;
+            }
             upsertToolTraceItem(workingTrace, {
               toolCallId: draft.toolCallId,
               toolName: draft.toolName,
@@ -3032,6 +3039,9 @@ export const resumeAgentLoop = async (
           );
           const durationMs = Math.max(0, Date.now() - toolStartMs);
           if (outcome.kind === 'ok') {
+            if (deps.toolBus.getTool(deferred.toolName)?.readOnly !== true) {
+              anyWriteSucceededDuringResume = true;
+            }
             upsertToolTraceItem(workingTrace, {
               toolCallId: deferred.toolCallId,
               toolName: deferred.toolName,
@@ -3117,8 +3127,10 @@ export const resumeAgentLoop = async (
       );
 
       const readCache = new Map<string, Extract<AgentToolExecutionOutcome, { kind: 'ok' }>>();
-      for (const entry of checkpoint.readCacheEntries ?? []) {
-        readCache.set(entry.key, entry.outcome);
+      if (!anyWriteSucceededDuringResume) {
+        for (const entry of checkpoint.readCacheEntries ?? []) {
+          readCache.set(entry.key, entry.outcome);
+        }
       }
 
       const repairAttemptsByTool = new Map<string, number>(

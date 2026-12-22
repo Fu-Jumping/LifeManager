@@ -374,12 +374,15 @@ const matchesDateRange = (
       const semEnd = addDays(sem.startDate, totalWeeks * 7 - 1);
       return inSpan(sem.startDate, semEnd);
     }
-    case 'habits':
-      return inSingleDate(
-        typeof item.createdAt === 'string'
-          ? formatLocalDateFromIso(item.createdAt, dayStartHour)
-          : '',
-      );
+    case 'habits': {
+      const createdDate = typeof item.createdAt === 'string'
+        ? formatLocalDateFromIso(item.createdAt, dayStartHour)
+        : '';
+      if (!createdDate) return true;
+      // 习惯是长期持续的实体：只要在查询区间结束前（含当日）已创建即可命中，无需强制创建日落在区间内
+      if (end && createdDate > end) return false;
+      return true;
+    }
     case 'courses': {
       // 课程实际匹配由 records.query 中的课程排课展开完成；此处保留全量放行兜底。
       return true;
@@ -396,7 +399,10 @@ interface ResolvedDailyCourseItem {
   location: string | null;
   modified: boolean;
   cancelled: boolean;
+  exceptionId: string | null;
   exceptionNote: string | null;
+  courseNote: string | null;
+  linkedTaskIds: string[];
 }
 
 const selectActiveSemesterForRead = (semesters: readonly Semester[]): Semester | null => {
@@ -422,8 +428,11 @@ const getIsoWeekdayForRead = (isoDate: string): number => {
 const resolveScheduledCoursesForDate = (
   snapshot: DBData,
   isoDate: string,
+  options?: { semesterOverride?: Semester | null },
 ): ResolvedDailyCourseItem[] => {
-  const activeSemester = selectActiveSemesterForRead(snapshot.semesters ?? []);
+  const activeSemester = options?.semesterOverride !== undefined
+    ? options.semesterOverride
+    : selectActiveSemesterForRead(snapshot.semesters ?? []);
   const isoWeekday = getIsoWeekdayForRead(isoDate);
   const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
   const weekNumber = activeSemester
@@ -475,6 +484,7 @@ const resolveScheduledCoursesForDate = (
         continue;
       }
 
+      const cancelEx = [...courseExs].reverse().find((ex) => ex.type === 'cancel');
       items.push({
         courseId: course.id,
         name: course.name,
@@ -484,7 +494,10 @@ const resolveScheduledCoursesForDate = (
         location: modifyEx?.newLocation ?? slot.location ?? course.defaultLocation ?? null,
         modified: Boolean(modifyEx),
         cancelled: isCancelled,
-        exceptionNote: modifyEx?.note ?? noteEx?.note ?? null,
+        exceptionId: cancelEx?.id ?? modifyEx?.id ?? noteEx?.id ?? null,
+        exceptionNote: modifyEx?.note ?? noteEx?.note ?? cancelEx?.reason ?? null,
+        courseNote: course.note ?? null,
+        linkedTaskIds: Array.isArray(course.linkedTaskIds) ? [...course.linkedTaskIds] : [],
       });
     }
   }
@@ -509,11 +522,15 @@ const courseMatchesDateSpan = (
       : '';
     return Boolean(createdDate && createdDate >= start && createdDate <= end);
   }
+  const courseSemester = (snapshot.semesters ?? []).find(
+    (sem) => isNotDeleted(sem) && sem.id === course.semesterId && isValidIsoDate(sem.startDate),
+  );
+  const semesterOverride = courseSemester ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
   const spanDays = Math.min(62, Math.max(0, diffDays(start, end)) + 1);
   for (let offset = 0; offset < spanDays; offset += 1) {
     const checkDate = addDays(start, offset);
-    const scheduled = resolveScheduledCoursesForDate(snapshot, checkDate);
-    if (scheduled.some((item) => item.courseId === course.id && !item.cancelled)) {
+    const scheduled = resolveScheduledCoursesForDate(snapshot, checkDate, { semesterOverride });
+    if (scheduled.some((item) => item.courseId === course.id)) {
       return true;
     }
   }
@@ -565,6 +582,7 @@ const TASK_SCENE_ZH_ALIASES: Record<string, string> = {
 const collectSearchableText = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
+  taskById?: ReadonlyMap<string, Task>,
 ): string => {
   const pick = (...fields: unknown[]): string =>
     fields
@@ -598,8 +616,17 @@ const collectSearchableText = (
       return pick(item.name);
     case 'courseExceptions':
       return pick(item.reason, item.note, item.type);
-    case 'progressRecords':
-      return pick(item.title, item.note, item.unit, item.taskId);
+    case 'progressRecords': {
+      const ownerTask = typeof item.taskId === 'string' ? taskById?.get(item.taskId) : undefined;
+      return pick(
+        item.title,
+        item.note,
+        item.unit,
+        item.taskId,
+        ownerTask?.title,
+        ownerTask?.progressConfig?.unit,
+      );
+    }
     case 'weeklyReviews':
       return pick(item.content, item.nextWeekPlan);
   }
@@ -1144,8 +1171,18 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
       const rawList = (snapshot[collection] ?? []) as unknown[];
+      const taskById = collection === 'progressRecords'
+        ? new Map<string, Task>((snapshot.tasks ?? []).map((t) => [t.id, t]))
+        : undefined;
+      const recurringWindow = collection === 'tasks' && dateRange && (dateRange.start || dateRange.end)
+        ? {
+            start: dateRange.start ?? addDays(dateRange.end!, -30),
+            end: dateRange.end ?? addDays(dateRange.start!, 30),
+          }
+        : null;
+
       const baseItems: Record<string, unknown>[] =
-        collection === 'tasks' && dateRange?.start && dateRange?.end
+        collection === 'tasks' && recurringWindow
           ? [
               ...rawList
                 .filter((entry): entry is Record<string, unknown> => (
@@ -1156,8 +1193,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                 ))
                 .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour)),
               ...(resolveTasksForDateRange(snapshot, {
-                startDate: dateRange.start,
-                endDate: dateRange.end,
+                startDate: recurringWindow.start,
+                endDate: recurringWindow.end,
                 startOfWeek,
               }) as unknown as Record<string, unknown>[]),
             ]
@@ -1174,7 +1211,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         .filter((item) => matchesStatusFilter(collection, item, status))
         .filter((item) => {
           if (!keyword) return true;
-          return collectSearchableText(collection, item).toLowerCase().includes(keyword);
+          return collectSearchableText(collection, item, taskById).toLowerCase().includes(keyword);
         });
 
       const sorted = [...filtered].sort((left, right) => {
@@ -1550,6 +1587,16 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               quality: rec.quality,
               tags: rec.tags,
               memo: rec.memo ?? null,
+              sleepLatencyMinutes: rec.sleepLatencyMinutes ?? null,
+              nightAwakenings: rec.nightAwakenings ?? null,
+              wakeEnergy: rec.wakeEnergy ?? null,
+              naps: (rec.naps ?? []).map((nap) => ({
+                id: nap.id,
+                startTime: nap.startTime,
+                endTime: nap.endTime,
+                duration: nap.duration,
+                note: nap.note ?? null,
+              })),
             })),
           }
         : null;
@@ -1577,6 +1624,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             goal: waterRecord.goal,
             metGoal: waterRecord.goal > 0 ? waterAmount >= waterRecord.goal : false,
             intakeCount: activeIntakes.length,
+            intakes: activeIntakes.map((intake) => ({
+              intakeId: intake.intakeId,
+              amount: intake.amount,
+              time: intake.time,
+            })),
           }
         : null;
 
@@ -1595,6 +1647,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const focusTotalMinutes = focusLogs.reduce(
         (sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0),
         0,
+      );
+
+      const dayProgressRecords = (snapshot.progressRecords ?? []).filter(
+        (rec) => isNotDeleted(rec) && rec.date === date,
+      );
+      const taskTitleById = new Map<string, string>(allTasks.map((t) => [t.id, t.title]));
+      const habitRecordByHabitId = new Map<string, HabitRecord>(
+        dayHabitRecords.map((rec) => [rec.habitId, rec]),
       );
 
       const journal = snapshot.journals?.[date];
@@ -1686,6 +1746,20 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           habits: {
             totalActiveHabits: activeHabits.length,
             completedCount: completedHabitsCount,
+            items: activeHabits.map((habit) => {
+              const rec = habitRecordByHabitId.get(habit.id);
+              return {
+                habitId: habit.id,
+                title: habit.title,
+                type: habit.type,
+                goal: habit.goal,
+                unit: habit.unit,
+                timeOfDay: habit.timeOfDay ?? 'any',
+                completedToday: Boolean(rec?.completed),
+                todayValue: rec?.value ?? 0,
+                recordId: rec?.id ?? null,
+              };
+            }),
             records: dayHabitRecords.map((rec: HabitRecord) => ({
               id: rec.id,
               habitId: rec.habitId,
@@ -1708,10 +1782,20 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               content: log.content ?? null,
             })),
           },
+          progressRecords: dayProgressRecords.map((rec) => ({
+            id: rec.id,
+            taskId: rec.taskId,
+            taskTitle: taskTitleById.get(rec.taskId) ?? null,
+            delta: rec.delta,
+            unitType: rec.unitType,
+            note: rec.note ?? null,
+            source: rec.source ?? 'manual',
+          })),
           journal: {
             exists: journalExists,
             mood: journal?.mood ?? null,
             starred: Boolean(journal?.starred),
+            showInLibrary: Boolean(journal?.showInLibrary),
             length: journalText.length,
             snippet: journalText ? extractSnippet(journalText, 160) : '',
           },
@@ -2329,7 +2413,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         properties: {
           targetTable: {
             type: 'string',
-            enum: ['memory_items', 'user_profile'],
+            enum: ['memory_items', 'user_profile', 'profile_revision_proposals'],
             description: '可选目标表过滤',
           },
           targetId: { type: 'string', description: '可选目标记录 ID 或画像键名' },
@@ -2342,9 +2426,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     validateArgs: (args): AgentToolValidationResult => {
       if (
         args.targetTable !== undefined &&
-        !['memory_items', 'user_profile'].includes(String(args.targetTable))
+        !['memory_items', 'user_profile', 'profile_revision_proposals'].includes(String(args.targetTable))
       ) {
-        return { ok: false, error: 'targetTable 必须是 memory_items 或 user_profile' };
+        return { ok: false, error: 'targetTable 必须是 memory_items、user_profile 或 profile_revision_proposals' };
       }
       if (args.targetId !== undefined && typeof args.targetId !== 'string') {
         return { ok: false, error: 'targetId 必须是字符串' };

@@ -253,6 +253,79 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
       expect(reasons).toEqual([]);
     }
   });
+
+  it('Wave 3: audits & dry-runs L2 (6 probes) and L3 (14 journeys) and enforces streaming & native-diagnostics zero-degradation gates', async () => {
+    const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-l23-eval-test-'));
+    try {
+      const l2File = path.join(repoRoot, 'docs/testing/eval-l2-channel-probes.json');
+      const l3File = path.join(repoRoot, 'docs/testing/eval-l3-user-journeys.json');
+
+      for (const [casesFile, expectedCount, tag] of [
+        [l2File, 6, 'l2-unit-dry'],
+        [l3File, 14, 'l3-unit-dry'],
+      ] as const) {
+        const audit = spawnSync(
+          process.execPath,
+          [liveEvalScript, '--cases', casesFile, '--audit-judges'],
+          { cwd: repoRoot, encoding: 'utf8' },
+        );
+        expect(audit.status).toBe(0);
+        expect(audit.stdout).toContain(`用例总数 ${expectedCount}，已注册 ${expectedCount}，缺失 0`);
+
+        const dryRun = spawnSync(
+          process.execPath,
+          [
+            liveEvalScript,
+            '--mode',
+            'dry-run',
+            '--cases',
+            casesFile,
+            '--tag',
+            tag,
+            '--report-mode',
+            'full',
+            '--out-dir',
+            outRoot,
+          ],
+          { cwd: repoRoot, encoding: 'utf8' },
+        );
+        expect(dryRun.status).toBe(0);
+        const outJson = JSON.parse(readFileSync(path.join(outRoot, `live-${tag}.json`), 'utf8'));
+        expect(outJson.cases).toHaveLength(expectedCount);
+        expect(outJson.cases.every((c: { passed: boolean }) => c.passed)).toBe(true);
+      }
+
+      const { evaluateCommonCaseRules } = await import('../../../scripts/eval/run-agent-live-eval.mjs');
+      const xmlFallbackReasons = evaluateCommonCaseRules(
+        { id: 'L2-DIAG', title: 'native guard', requireNativeToolCalls: true },
+        {
+          turns: [
+            {
+              ok: true,
+              status: 'completed',
+              replyText: '已查到记录',
+              streamedText: '先查一下<｜｜DSML｜｜ calls>',
+              toolTrace: [],
+              diagnostics: {
+                xmlFallbackSteps: 1,
+                salvagedTextToolCallSteps: 1,
+                lengthTruncatedRetries: 0,
+                fallbackSummaryReason: 'max_steps',
+                lastFinishReason: 'length',
+              },
+            },
+          ],
+        },
+        null,
+      );
+      expect(xmlFallbackReasons.some((r: string) => r.includes('流式推送过程中泄露'))).toBe(true);
+      expect(xmlFallbackReasons.some((r: string) => r.includes('静默退回 XML'))).toBe(true);
+      expect(xmlFallbackReasons.some((r: string) => r.includes('异常文本标记挽救'))).toBe(true);
+      expect(xmlFallbackReasons.some((r: string) => r.includes('异常/截断回落收口'))).toBe(true);
+    } finally {
+      rmSync(outRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 function workRootOrOutRoot(p: string) {

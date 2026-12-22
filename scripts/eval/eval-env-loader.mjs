@@ -70,19 +70,25 @@ export const resolveLiveEvalConfig = ({
     || env.LM_EVAL_PROVIDER
     || DEFAULT_LIVE_PROVIDER;
 
+  const isOfficialDeepSeek = providerPreset === 'deepseek';
+
   const baseUrl =
     (typeof baseUrlOverride === 'string' && baseUrlOverride.trim())
+    || (isOfficialDeepSeek ? env.LM_EVAL_DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1' : null)
     || env.LM_EVAL_BASE_URL
     || DEFAULT_LIVE_BASE_URL;
 
   const model =
     (typeof modelOverride === 'string' && modelOverride.trim())
+    || (isOfficialDeepSeek ? env.LM_EVAL_DEEPSEEK_MODEL || 'deepseek-chat' : null)
     || env.LM_EVAL_MODEL
     || DEFAULT_LIVE_MODEL;
 
   const apiKey =
-    env.LM_EVAL_API_KEY
+    (isOfficialDeepSeek ? env.LM_EVAL_DEEPSEEK_API_KEY : null)
+    || env.LM_EVAL_API_KEY
     || env.LM_EVAL_SILICONFLOW_API_KEY
+    || env.LM_EVAL_DEEPSEEK_API_KEY
     || '';
 
   return {

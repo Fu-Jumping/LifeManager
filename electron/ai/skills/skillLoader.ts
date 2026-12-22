@@ -859,6 +859,93 @@ export const getEffectiveAllowedTools = (
   state: RunSkillState,
 ): ReadonlySet<string> | null => state.effectiveAllowedTools;
 
+export interface SerializedRunSkillState {
+  activePrimary: string | null;
+  activeOverlays: string[];
+  loadedHistory: string[];
+  effectiveAllowedTools: string[] | null;
+  emotionLevel?: AgentEmotionLevel;
+}
+
+/**
+ * 将运行态技能状态转为可 JSON 持久化的纯对象（把 ReadonlySet 转为 string[]，避免 HITL 暂停序列化丢失）。
+ */
+export const serializeRunSkillState = (state: RunSkillState): SerializedRunSkillState => ({
+  activePrimary: state.activePrimary,
+  activeOverlays: [...state.activeOverlays],
+  loadedHistory: [...state.loadedHistory],
+  effectiveAllowedTools: state.effectiveAllowedTools
+    ? [...state.effectiveAllowedTools]
+    : null,
+  ...(state.emotionLevel !== undefined ? { emotionLevel: state.emotionLevel } : {}),
+});
+
+/**
+ * 从 HITL 检查点反序列化恢复运行态技能状态，兼容 string[]、Set 以及早期被 JSON 序列化成 `{}` 的旧检查点。
+ */
+export const deserializeRunSkillState = (
+  raw: unknown,
+  catalog?: SkillCatalog,
+): RunSkillState | null => {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const activePrimary = typeof obj.activePrimary === 'string' && obj.activePrimary.trim()
+    ? obj.activePrimary.trim()
+    : null;
+  const activeOverlays = Array.isArray(obj.activeOverlays)
+    ? obj.activeOverlays.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const loadedHistory = Array.isArray(obj.loadedHistory)
+    ? obj.loadedHistory.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const rawAllowed = obj.effectiveAllowedTools;
+  let effectiveAllowedTools: ReadonlySet<string> | null = null;
+
+  if (rawAllowed instanceof Set) {
+    effectiveAllowedTools = new Set(
+      [...rawAllowed].filter((item): item is string => typeof item === 'string'),
+    );
+  } else if (Array.isArray(rawAllowed)) {
+    effectiveAllowedTools = new Set(
+      rawAllowed.filter((item): item is string => typeof item === 'string'),
+    );
+  } else if (rawAllowed && typeof rawAllowed === 'object' && catalog) {
+    // 兼容早期把 Set 直接 JSON.stringify 成 `{}` 的历史检查点：按已激活技能重新计算权限交集。
+    const activeNames = [
+      ...(activePrimary ? [activePrimary] : []),
+      ...activeOverlays,
+    ];
+    let recomputed: Set<string> | null = null;
+    for (const skillName of activeNames) {
+      const record = catalog.byName.get(skillName);
+      const declared = record?.summary.allowedTools;
+      if (declared && declared.length > 0) {
+        const declaredSet = new Set(declared);
+        if (recomputed === null) {
+          recomputed = declaredSet;
+        } else {
+          recomputed = new Set([...recomputed].filter((tool) => declaredSet.has(tool)));
+        }
+      }
+    }
+    effectiveAllowedTools = recomputed;
+  }
+
+  const emotionLevel = typeof obj.emotionLevel === 'string'
+    ? (obj.emotionLevel as AgentEmotionLevel)
+    : undefined;
+
+  return {
+    activePrimary,
+    activeOverlays,
+    loadedHistory,
+    effectiveAllowedTools,
+    ...(emotionLevel !== undefined ? { emotionLevel } : {}),
+  };
+};
+
 const isEmotionBlockedForSkill = (
   skill: LoadedSkillRecord,
   emotionLevel: AgentEmotionLevel | undefined,

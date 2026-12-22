@@ -15,6 +15,7 @@ allowed-tools:
   - notes.rename
   - notes.move
   - notes.soft_delete
+  - notes.restore
   - records.search_fulltext
   - records.query
   - context.get_daily_snapshot
@@ -24,6 +25,7 @@ allowed-tools:
   - task.markStatus
   - task.softDelete
   - diet.create
+  - diet.update
   - water.setAmount
   - journal.appendDailySummary
   - journal.update_meta

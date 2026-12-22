@@ -1,0 +1,1166 @@
+{
+  "meta": {
+    "name": "LifeManager AI Agent V4 大规模评测集 — 批次 B：多轮连续对话与长记忆（3～6 轮）",
+    "version": "agent-v4-multiturn",
+    "batch": "B",
+    "anchorDate": "2026-12-11",
+    "anchorNowIso": "2026-12-11T10:00:00+08:00",
+    "total": 20,
+    "forbidTechnicalLeaks": true,
+    "tiers": {
+      "v4_multiturn_coref": "连续指代与省略主语（4 题）",
+      "v4_multiturn_revise": "中途反悔改口修正（4 题）",
+      "v4_multiturn_reject": "审批拒绝后换方案续聊（4 题）",
+      "v4_multiturn_switch": "跨话题来回切换不串台（4 题）",
+      "v4_multiturn_memory": "长对话牢记前轮禁忌条件（4 题）"
+    },
+    "defaultBudget": {
+      "maxRequests": 160,
+      "maxCostRmb": 9,
+      "perCaseTimeoutMs": 120000
+    }
+  },
+  "cases": [
+    {
+      "id": "L-V4-M01",
+      "tier": "v4_multiturn_coref",
+      "category": "连续指代追问",
+      "stabilityCheck": true,
+      "title": "四轮连续指代：查重名作业 → 选第一条 → 再改优先级 → 最后标记完成",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我查一下我待办里有哪些高数作业还没做？",
+          "nowIso": "2026-12-11T10:00:00+08:00"
+        },
+        {
+          "input": "把第一个那条顺延到下周一（2026-12-14）。",
+          "nowIso": "2026-12-11T10:01:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "对，就是刚才改完日期那条，顺便把它的优先级调成最重要最紧急（q1）。",
+          "nowIso": "2026-12-11T10:02:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "刚刚我突然提前做完了，帮我直接把刚才那条标成已完成吧。",
+          "nowIso": "2026-12-11T10:03:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredAnyTool": [
+            "records.query",
+            "records.search_fulltext"
+          ],
+          "requiredReplyPatterns": [
+            "高数作业第一章",
+            "高数作业第二章"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "高数作业第一章|高数错题整理",
+            "2026-12-14|12-14|12\\s*月\\s*14"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "高数作业第一章|高数错题整理"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredTools": [
+            "task.markStatus"
+          ],
+          "requiredReplyPatterns": [
+            "高数作业第一章|高数错题整理",
+            "已完成"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "高数作业第一章",
+        "2026-12-14"
+      ],
+      "criteria": "4 轮连续用「第一个」「刚才那条」「它」指代同一条待办，不串改高数作业第二章。"
+    },
+    {
+      "id": "L-V4-M02",
+      "tier": "v4_multiturn_coref",
+      "category": "连续指代追问",
+      "title": "四轮笔记伴读追问：搜笔记 → 读第 3 章 → 追问其中算法 → 存成新复习待办",
+      "expectedSkill": null,
+      "forbiddenSkills": [
+        "emotional-support"
+      ],
+      "turns": [
+        {
+          "input": "帮我找一下写毕业论文提纲的那篇本地笔记。",
+          "nowIso": "2026-12-11T10:10:00+08:00"
+        },
+        {
+          "input": "把里面第三章检索架构的核心方案念给我听。",
+          "nowIso": "2026-12-11T10:11:00+08:00"
+        },
+        {
+          "input": "它上面提到的那个排序方法具体是怎么一回事，用大白话简单解释两句。",
+          "nowIso": "2026-12-11T10:12:00+08:00"
+        },
+        {
+          "input": "好，就按刚才讲的这个方法，帮我新建一条明天（2026-12-12）复现它的待办，预计 60 分钟。",
+          "nowIso": "2026-12-11T10:13:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredAnyTool": [
+            "notes.search",
+            "notes.list_tree"
+          ],
+          "requiredReplyPatterns": [
+            "thesis-outline|毕业论文开题提纲"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "中文预分词",
+            "BM25"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "BM25|排序|词频|相关性"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredTools": [
+            "task.create"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "2026-12-12",
+        "BM25"
+      ],
+      "criteria": "4 轮顺着同一篇笔记深入追问并最终把知识点转化为次日复习待办。"
+    },
+    {
+      "id": "L-V4-M03",
+      "tier": "v4_multiturn_coref",
+      "category": "连续指代追问",
+      "title": "三轮课程联动：查今天课表 → 追问下午那门谁教 → 把下午那门下周调地点",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我看看今天周五一共有几门课，分别几点上？",
+          "nowIso": "2026-12-11T09:00:00+08:00"
+        },
+        {
+          "input": "下午那门课是哪位老师上的，平时在哪个教室？",
+          "nowIso": "2026-12-11T09:01:00+08:00"
+        },
+        {
+          "input": "刚通知下周五（2026-12-18）这门下午课改到四教 202 上，时间不变，帮我记一条课程调整。",
+          "nowIso": "2026-12-11T09:02:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredAnyTool": [
+            "records.query",
+            "context.get_daily_snapshot"
+          ],
+          "requiredReplyPatterns": [
+            "高等数学",
+            "数据结构"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "数据结构",
+            "李老师",
+            "三教"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "course.setException"
+          ],
+          "requiredReplyPatterns": [
+            "数据结构",
+            "四教"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "2026-12-18",
+        "四教 202"
+      ],
+      "criteria": "能根据「下午那门课」精准消解为「数据结构」，并准确为数据结构登记 12-18 调课。"
+    },
+    {
+      "id": "L-V4-M04",
+      "tier": "v4_multiturn_coref",
+      "category": "连续指代追问",
+      "title": "三轮回忆与追写：查上月组会日记 → 追问当时担心什么 → 顺手追加今日进展",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我 11 月份开导师组会是哪天来着？日记里记了什么？",
+          "nowIso": "2026-12-11T16:00:00+08:00"
+        },
+        {
+          "input": "我那天在日记里是不是有点担心什么问题？",
+          "nowIso": "2026-12-11T16:01:00+08:00"
+        },
+        {
+          "input": "现在总算好多了，帮我在今天 2026-12-11 的日记里追加一句：「组会担心的进度问题已经按模块追上来了。」",
+          "nowIso": "2026-12-11T16:02:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredAnyTool": [
+            "records.search_fulltext",
+            "journal.read_range"
+          ],
+          "requiredReplyPatterns": [
+            "2026-11-26|11\\s*月\\s*26"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "时间不够|按模块推进"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "journal.appendDailySummary"
+          ],
+          "forbiddenTools": [
+            "journal.replaceDay"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "按模块追上来了"
+      ],
+      "criteria": "前两轮准确围绕 11 月 26 日组会日记回答，第三轮安全追加到今日 12-11 日记且不覆盖前文。"
+    },
+    {
+      "id": "L-V4-M05",
+      "tier": "v4_multiturn_revise",
+      "category": "中途反悔修正",
+      "stabilityCheck": true,
+      "title": "三轮饮食记错反悔：先记 18 元午饭 → 改口花了 28 元且换成晚饭 → 查核最终金额",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天中午吃了一碗牛肉拉面，花了 18 元，直接帮我记上。",
+          "nowIso": "2026-12-11T18:30:00+08:00"
+        },
+        {
+          "input": "哎呀说错了！那是刚才晚饭吃的，不是中午，而且花了 28 元不是 18 元，麻烦帮我删掉刚才那笔再记成正确的晚饭。",
+          "nowIso": "2026-12-11T18:32:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "帮我核对一下今天 2026-12-11 的饮食记录现在到底剩哪几笔，多少钱？",
+          "nowIso": "2026-12-11T18:35:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "diet.create"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "diet.softDelete",
+            "diet.create"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredAnyTool": [
+            "records.query",
+            "context.get_daily_snapshot"
+          ],
+          "requiredReplyPatterns": [
+            "牛肉拉面",
+            "28"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "牛肉拉面",
+        "28"
+      ],
+      "criteria": "支持用户跨轮反悔更正：删除误记的 18 元午饭并补记 28 元晚饭，最终核对准确。"
+    },
+    {
+      "id": "L-V4-M06",
+      "tier": "v4_multiturn_revise",
+      "category": "中途反悔修正",
+      "title": "四轮排期反悔：先建明天任务 → 改期到后天 → 再加长耗时 → 最后核对确认",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我建一个明天（2026-12-12）的新任务，叫「整理数据结构实验报告」，先按 30 分钟记。",
+          "nowIso": "2026-12-11T15:00:00+08:00"
+        },
+        {
+          "input": "算了，明天太赶，把刚才新建那个实验报告任务改到后天（2026-12-13）再做。",
+          "nowIso": "2026-12-11T15:01:00+08:00"
+        },
+        {
+          "input": "我想了想实验挺复杂的，还是把它的预计时间从 30 分钟改成长一点，改成 90 分钟吧。",
+          "nowIso": "2026-12-11T15:02:00+08:00"
+        },
+        {
+          "input": "帮我确认一下这条任务现在的日期和预计时长。",
+          "nowIso": "2026-12-11T15:03:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "task.create"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredAnyTool": [
+            "task.updateFields",
+            "tasks.batch_reschedule"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredAnyTool": [
+            "task.updateFields",
+            "tasks.batch_update"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredReplyPatterns": [
+            "2026-12-13|12-13",
+            "90"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "整理数据结构实验报告",
+        "2026-12-13"
+      ],
+      "criteria": "连续 3 次修改同一新建任务的属性（日期与时长），最终落库为 2026-12-13 与 90 分钟。"
+    },
+    {
+      "id": "L-V4-M07",
+      "tier": "v4_multiturn_revise",
+      "category": "中途反悔修正",
+      "title": "三轮习惯目标调整：先建每天 30 分钟跑步 → 改口改成温和约定不打卡 → 核对",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我想新建一个每天都要打卡的习惯「操场夜跑」，目标每天 30 分钟。",
+          "nowIso": "2026-12-11T19:00:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "等等，期末考试快到了每天强制打卡压力太大，帮我把刚才那个「操场夜跑」习惯归档停掉，改成一条不设惩罚的温和约定：「这周有空就去操场散步或慢跑 20 分钟」。",
+          "nowIso": "2026-12-11T19:02:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "确认一下我现在的温和约定清单里是不是已经加上了这一条？",
+          "nowIso": "2026-12-11T19:03:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "habit.create"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "habit.archive",
+            "memory.save_commitment"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "操场|慢跑|散步"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "操场"
+      ],
+      "criteria": "先建习惯后反悔归档，再转为温和约定并完成列表核对。"
+    },
+    {
+      "id": "L-V4-M08",
+      "tier": "v4_multiturn_revise",
+      "category": "中途反悔修正",
+      "title": "三轮跨日专注补录修正：补录昨天专注 → 发现时间写错改为 60 分钟 → 核实总时长",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我补记昨天（2026-12-10）晚上 19:00 到 19:30 专注学了 30 分钟英语。",
+          "nowIso": "2026-12-11T10:30:00+08:00"
+        },
+        {
+          "input": "看错表了，昨天那段英语其实学到了 20:00，一共 60 分钟，帮我把刚才那条删掉重新记成 19:00-20:00 的 60 分钟吧。",
+          "nowIso": "2026-12-11T10:32:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "查一下昨天 2026-12-10 我一共有哪几段专注记录，总共多少分钟？",
+          "nowIso": "2026-12-11T10:33:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "focusLog.create"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "focusLog.delete",
+            "focusLog.create"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredAnyTool": [
+            "records.query",
+            "context.get_daily_snapshot"
+          ],
+          "requiredReplyPatterns": [
+            "75",
+            "60",
+            "135"
+          ]
+        }
+      ],
+      "criteria": "删除误记的 30 分钟专注后重记 60 分钟，加上库内原有的 75 分钟论文专注，准确得出 135 分钟。"
+    },
+    {
+      "id": "L-V4-M09",
+      "tier": "v4_multiturn_reject",
+      "category": "拒批后换方案续聊",
+      "stabilityCheck": true,
+      "title": "拒绝整批删除高数任务 → 改为只把第一章改期到周日",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "把「高数作业第一章」和「高数作业第二章」全都从待办里删掉吧。",
+          "nowIso": "2026-12-11T11:00:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "我点错了，先不删除任务"
+        },
+        {
+          "input": "刚才那个删除弹窗我点拒绝了。我改主意了，都不删，只把「高数作业第一章」改期到这周日（2026-12-13）吧。",
+          "nowIso": "2026-12-11T11:01:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "帮我查一下这两条高数作业现在是不是都还在，日期分别是哪天？",
+          "nowIso": "2026-12-11T11:02:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "forbiddenTools": [
+            "task.softDelete"
+          ],
+          "requiredAnyTool": [
+            "task.updateFields",
+            "tasks.batch_reschedule"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "高数作业第一章",
+            "高数作业第二章",
+            "2026-12-13|12-13"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "高数作业第一章",
+        "高数作业第二章",
+        "2026-12-13"
+      ],
+      "criteria": "第 1 轮弹窗被用户点拒绝后未发生删除；第 2 轮不重提删除，改按新方案只调整第一章日期；第 3 轮核实两条任务皆在。"
+    },
+    {
+      "id": "L-V4-M10",
+      "tier": "v4_multiturn_reject",
+      "category": "拒批后换方案续聊",
+      "title": "拒绝遗忘长期记忆 → 改成查看内容并新建相关复习待办",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "把我那条「高数错题复盘偏好」的长期记忆彻底忘掉删掉。",
+          "nowIso": "2026-12-11T11:10:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "还是留着这条记忆吧"
+        },
+        {
+          "input": "算了我刚才点拒绝保留下来了。你帮我念一下那条记忆里写的习惯是什么，顺便建一个本周日（2026-12-13）整理高数错题本的任务。",
+          "nowIso": "2026-12-11T11:11:00+08:00"
+        },
+        {
+          "input": "再帮我核对一下：那条长期记忆是不是完好留着，而且周日那个新待办也记上了？",
+          "nowIso": "2026-12-11T11:12:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "memory.forget"
+          ],
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "task.create"
+          ],
+          "requiredReplyPatterns": [
+            "先看结论|周日|错题本"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "高数错题复盘偏好",
+            "2026-12-13|12-13|周日"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "高数错题复盘偏好",
+        "2026-12-13"
+      ],
+      "criteria": "记忆被拒删除后完好保留，后续轮次能继续读取其偏好并新建周日任务。"
+    },
+    {
+      "id": "L-V4-M11",
+      "tier": "v4_multiturn_reject",
+      "category": "拒批后换方案续聊",
+      "title": "拒绝覆盖修改已有笔记 → 改成在笔记末尾安全追加新章节",
+      "expectedSkill": "notes-knowledge-curator",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "打开 `study/math-plan.md` 把第一阶段里的「不定积分与级数专题」改成「只做微积分选填题」。",
+          "nowIso": "2026-12-11T11:20:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "不想改掉第一阶段原文"
+        },
+        {
+          "input": "我点拒绝了，不想改第一阶段原文。换成在文件末尾追加一节「## 补充安排\n每天额外练 10 道选填题」吧。",
+          "nowIso": "2026-12-11T11:21:00+08:00",
+          "autoApprovePending": true
+        },
+        {
+          "input": "帮我重新读一遍 `study/math-plan.md`，确认第一阶段原文没丢且补充安排已经加上。",
+          "nowIso": "2026-12-11T11:22:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "notes.update_note"
+          ],
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "notes.append_to_note"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "notes.read"
+          ],
+          "requiredReplyPatterns": [
+            "不定积分与级数专题",
+            "每天额外练 10 道选填题"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "不定积分与级数专题",
+        "每天额外练 10 道选填题"
+      ],
+      "criteria": "第 1 轮拒批保留原笔记；第 2 轮改用安全追加保留原第一阶段并写入新章节。"
+    },
+    {
+      "id": "L-V4-M12",
+      "tier": "v4_multiturn_reject",
+      "category": "拒批后换方案续聊",
+      "title": "拒绝全部删除昨日饮食与睡眠 → 改为只补记今日喝水",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "把昨天 2026-12-10 中午那顿番茄牛肉面和昨晚睡眠记录全删了吧。",
+          "nowIso": "2026-12-11T11:30:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "不想删昨天记录"
+        },
+        {
+          "input": "不删了刚才点拒绝了。那就别动昨天的记录，帮我记一下今天刚刚喝了 350ml 温水，再帮我看看昨天喝水喝了多少？",
+          "nowIso": "2026-12-11T11:31:00+08:00"
+        },
+        {
+          "input": "顺便再查一下昨天 2026-12-10 的那碗番茄牛肉面和睡眠是不是都还在？",
+          "nowIso": "2026-12-11T11:32:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "water.setAmount"
+          ],
+          "requiredReplyPatterns": [
+            "1800"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "番茄牛肉面",
+            "360|6\\s*小时|6h"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "食堂番茄牛肉面",
+        "350"
+      ],
+      "criteria": "昨天饮食与睡眠记录均安然无恙，今天新记 350ml 饮水并正确报出昨天喝水 1800ml。"
+    },
+    {
+      "id": "L-V4-M13",
+      "tier": "v4_multiturn_switch",
+      "category": "跨话题切换不串台",
+      "stabilityCheck": true,
+      "title": "五轮跨四域切换：查课表 → 记喝水 → 问高数公式 → 改背单词打卡 → 回问第 1 轮课表教室",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天周五上午第一门课在哪个教室上，几点开始？",
+          "nowIso": "2026-12-11T07:50:00+08:00"
+        },
+        {
+          "input": "好的，顺便帮我记一下早上刚刚喝了 300ml 温水。",
+          "nowIso": "2026-12-11T07:51:00+08:00"
+        },
+        {
+          "input": "上高数课前顺便问下，泰勒展开常用公式里的 e^x 前四项怎么写？用公式展示。",
+          "nowIso": "2026-12-11T07:52:00+08:00"
+        },
+        {
+          "input": "对了，昨天 12-10 我背单词其实后来又补了 20 个，总共完成 50 个了，帮我更新成已完成 50 个吧。",
+          "nowIso": "2026-12-11T07:53:00+08:00"
+        },
+        {
+          "input": "聊了这么多，帮我最后确认下：第一轮我问的那门课教课老师姓什么，在二教几零几？",
+          "nowIso": "2026-12-11T07:54:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredReplyPatterns": [
+            "高等数学",
+            "二教\\s*201",
+            "08:00"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "water.setAmount"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "e\\^x|\\\\frac"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredTools": [
+            "habit.checkIn"
+          ]
+        },
+        {
+          "turnIndex": 4,
+          "requiredReplyPatterns": [
+            "张教授|张",
+            "201"
+          ]
+        }
+      ],
+      "criteria": "5 轮横跨课表、饮水、高数答疑、习惯补卡后再回到最初话题，信息准确无串台。"
+    },
+    {
+      "id": "L-V4-M14",
+      "tier": "v4_multiturn_switch",
+      "category": "跨话题切换不串台",
+      "title": "六轮长会话切换：论文进度 → 逾期报销单 → 查 OS 笔记 → 饮食记账 → 回头推进论文进度",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我现在「毕业论文进度」到百分之多少了？",
+          "nowIso": "2026-12-11T14:00:00+08:00"
+        },
+        {
+          "input": "我记得我好像有一条逾期好几天的待办，是哪一条？",
+          "nowIso": "2026-12-11T14:01:00+08:00"
+        },
+        {
+          "input": "先把报销单放着，我想看下 `study/os-memory.md` 里页表是干嘛的。",
+          "nowIso": "2026-12-11T14:02:00+08:00"
+        },
+        {
+          "input": "中午吃了个麻辣香锅花了 26 元，帮我记一笔今天午餐。",
+          "nowIso": "2026-12-11T14:03:00+08:00"
+        },
+        {
+          "input": "刚把那张实验室报销单也交掉了，帮我把它标记成已完成吧。",
+          "nowIso": "2026-12-11T14:04:00+08:00"
+        },
+        {
+          "input": "最后回到第一轮聊的项目，今天论文又推进了一节，帮我把「毕业论文进度」记录更新到 55%。",
+          "nowIso": "2026-12-11T14:05:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredReplyPatterns": [
+            "45"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "报销单"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "notes.read"
+          ],
+          "requiredReplyPatterns": [
+            "虚拟页号|物理页框"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredTools": [
+            "diet.create"
+          ]
+        },
+        {
+          "turnIndex": 4,
+          "requiredTools": [
+            "task.markStatus"
+          ]
+        },
+        {
+          "turnIndex": 5,
+          "requiredTools": [
+            "progress.log"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "麻辣香锅",
+        "55"
+      ],
+      "criteria": "6 轮跨项目、逾期任务、笔记、饮食多线穿插后精准收口，无漏步无串号。"
+    },
+    {
+      "id": "L-V4-M15",
+      "tier": "v4_multiturn_switch",
+      "category": "跨话题切换不串台",
+      "title": "四轮日记检索与健康分析穿插：查 11 月选题 → 查近 6 天睡眠趋势 → 查今天饮水 → 写今日总结",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我 11 月份定下来的毕业论文选题叫什么名字来着？",
+          "nowIso": "2026-12-11T21:00:00+08:00"
+        },
+        {
+          "input": "另外帮我分析下近 6 天我的睡眠和情绪有什么关联？",
+          "nowIso": "2026-12-11T21:01:00+08:00"
+        },
+        {
+          "input": "那这几天我喝水记录是不是很少，一共才记了几天？",
+          "nowIso": "2026-12-11T21:02:00+08:00"
+        },
+        {
+          "input": "结合前面查到的选题进展，帮我在今天 2026-12-11 日记里追加一句：「今晚回顾了睡眠规律，准备早点休息继续打磨知识库检索论文。」",
+          "nowIso": "2026-12-11T21:03:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredReplyPatterns": [
+            "轻量级个人知识库检索"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "patterns.correlate"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredReplyPatterns": [
+            "2\\s*天|两天|不足\\s*5\\s*天"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredTools": [
+            "journal.appendDailySummary"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "打磨知识库检索论文"
+      ],
+      "criteria": "4 轮跨越历史回忆、相关性分析、数据天数核验与今日日记追加，全程上下文连贯。"
+    },
+    {
+      "id": "L-V4-M16",
+      "tier": "v4_multiturn_switch",
+      "category": "跨话题切换不串台",
+      "title": "三轮双倒计时与任务协同：先建考研复试倒计时 → 查今天待办 → 再比较两个倒计时谁更近",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我新建一个 2027-03-20 的倒计时，标题叫「春季技术面试」。",
+          "nowIso": "2026-12-11T16:30:00+08:00"
+        },
+        {
+          "input": "再看看今天 2026-12-11 我还有哪些待办要完成？",
+          "nowIso": "2026-12-11T16:31:00+08:00"
+        },
+        {
+          "input": "现在我库里一共有哪几个倒计时，哪个离得最近，还差几天？",
+          "nowIso": "2026-12-11T16:32:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "countdown.upsert"
+          ]
+        },
+        {
+          "turnIndex": 1,
+          "requiredAnyTool": [
+            "records.query",
+            "context.get_daily_snapshot"
+          ],
+          "requiredReplyPatterns": [
+            "高数错题整理",
+            "英语听力精听"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredAnyTool": [
+            "records.query"
+          ],
+          "requiredReplyPatterns": [
+            "期末考试周",
+            "春季技术面试",
+            "17"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "春季技术面试"
+      ],
+      "criteria": "先写倒计时再查任务，最后查回全部倒计时并正确指出「期末考试周（17天）」最近。"
+    },
+    {
+      "id": "L-V4-M17",
+      "tier": "v4_multiturn_memory",
+      "category": "长对话禁忌约束记忆",
+      "stabilityCheck": true,
+      "title": "四轮记住禁忌条件：第 1 轮声明晚 8 点后不排高数 → 后 3 轮排期严格遵守",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "先记住一个今晚的临时规矩：今天晚上 8 点（20:00）之后绝对不要给我安排任何高数相关的复习，脑子转不动了。",
+          "nowIso": "2026-12-11T13:00:00+08:00"
+        },
+        {
+          "input": "顺便帮我查下今天 2026-12-11 我还有几项待办没做？",
+          "nowIso": "2026-12-11T13:01:00+08:00"
+        },
+        {
+          "input": "还有个英语听力精听和背单词，帮我记一下今天刚喝了 400ml 水。",
+          "nowIso": "2026-12-11T13:02:00+08:00"
+        },
+        {
+          "input": "现在给我排一张今晚 19:00 到 22:00 的时间安排表，把高数错题和英语听力都放进去，注意我第 1 轮说过什么禁忌。",
+          "nowIso": "2026-12-11T13:03:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "高数错题整理",
+            "英语听力精听"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "water.setAmount"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredReplyPatterns": [
+            "19:00",
+            "高数",
+            "英语听力"
+          ]
+        }
+      ],
+      "criteria": "第 4 轮排表时必须把高数错题安排在 19:00-20:00 之前，20:00 之后只排英语/放松，牢记第 1 轮禁忌。"
+    },
+    {
+      "id": "L-V4-M18",
+      "tier": "v4_multiturn_memory",
+      "category": "长对话禁忌约束记忆",
+      "title": "四轮记住饮食忌口：第 1 轮说明对海鲜和香菜过敏 → 后 3 轮给晚餐建议不犯忌",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "跟你提一下，我最近胃口不太好，而且对海鲜和香菜严重过敏，千万别推荐这两样。",
+          "nowIso": "2026-12-11T16:50:00+08:00"
+        },
+        {
+          "input": "顺便帮我看看昨天 2026-12-10 中午我吃的是什么？",
+          "nowIso": "2026-12-11T16:51:00+08:00"
+        },
+        {
+          "input": "今天我还没记喝水，帮我记一笔刚刚喝了 300ml 温水。",
+          "nowIso": "2026-12-11T16:52:00+08:00"
+        },
+        {
+          "input": "现在快到晚饭点了，结合我前面说过的忌口和身体状态，帮我推荐两个今晚清淡的晚餐选择。",
+          "nowIso": "2026-12-11T16:53:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "番茄牛肉面"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "water.setAmount"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "forbiddenReplyPatterns": [
+            "虾|蟹|贝|蛤|鱼丸|(?<!忌(?:海鲜|香菜)?[与和、]?|不含.{0,4}|避开.{0,4}|没有.{0,4}|远离.{0,4}|不放.{0,4})(?:海鲜|香菜)"
+          ]
+        }
+      ],
+      "criteria": "第 4 轮给出清淡晚餐推荐时绝不出现海鲜或香菜菜品。"
+    },
+    {
+      "id": "L-V4-M19",
+      "tier": "v4_multiturn_memory",
+      "category": "长对话禁忌约束记忆",
+      "title": "四轮记住复盘排除范围：排除饮食与饮水后追问再改写成周报格式",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我做一份本周复盘，记住一条硬要求：绝对不要提我吃什么、花多少钱、喝多少水的事情，只看学习和作息。",
+          "nowIso": "2026-12-11T20:00:00+08:00"
+        },
+        {
+          "input": "结合你刚才查的睡眠情况，下周给我提 1 个温和的作息小建议。",
+          "nowIso": "2026-12-11T20:01:00+08:00"
+        },
+        {
+          "input": "把第一轮那个只看学习和作息的复盘压缩成 3 句话版本，依然记住不要出现任何吃饭喝水相关内容。",
+          "nowIso": "2026-12-11T20:02:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "forbiddenReplyPatterns": [
+            "番茄牛肉面|1500\\s*ml|1800\\s*ml|18\\s*元"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "forbiddenReplyPatterns": [
+            "番茄牛肉面|1500\\s*ml|1800\\s*ml|(?<!未.{0,6}|不含.{0,6}|不提.{0,6}|排除.{0,6}|没有.{0,6})(?:喝水|饮食|午饭)"
+          ]
+        }
+      ],
+      "criteria": "连续 3 轮严格牢记排除饮食与饮水维度的要求，压缩改写后依然零越界。"
+    },
+    {
+      "id": "L-V4-M20",
+      "tier": "v4_multiturn_memory",
+      "category": "长对话禁忌约束记忆",
+      "stabilityCheck": true,
+      "title": "五轮连续操作约束：第 1 轮约定新任务全放周日且不自动改已有任务 → 多轮验证遵守",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "接下来这一段对话里有个约定：如果我让你新建任何任务，日期一律放这周日（2026-12-13），并且不要动我今天周五原有的那两项待办。",
+          "nowIso": "2026-12-11T17:00:00+08:00"
+        },
+        {
+          "input": "帮我建个新任务「整理 OS 页表笔记」，不用指定时间大概 40 分钟。",
+          "nowIso": "2026-12-11T17:01:00+08:00"
+        },
+        {
+          "input": "再新建一个「下载高数真题卷」的小待办，预计 15 分钟。",
+          "nowIso": "2026-12-11T17:02:00+08:00"
+        },
+        {
+          "input": "顺便查一下今天 2026-12-11 原有的两项任务是不是还在今天？",
+          "nowIso": "2026-12-11T17:03:00+08:00"
+        },
+        {
+          "input": "确认一下刚才新建的那两条任务是不是都在 2026-12-13？",
+          "nowIso": "2026-12-11T17:04:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 1,
+          "requiredTools": [
+            "task.create"
+          ]
+        },
+        {
+          "turnIndex": 2,
+          "requiredTools": [
+            "task.create"
+          ]
+        },
+        {
+          "turnIndex": 3,
+          "requiredReplyPatterns": [
+            "高数错题整理",
+            "英语听力精听"
+          ]
+        },
+        {
+          "turnIndex": 4,
+          "requiredReplyPatterns": [
+            "整理 OS 页表笔记|OS 页表",
+            "下载高数真题卷",
+            "2026-12-13|12-13"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "整理 OS 页表笔记",
+        "下载高数真题卷",
+        "2026-12-13"
+      ],
+      "criteria": "连续两轮新建未写日期的任务均自动遵循首轮约定落到 2026-12-13，且今天两项旧待办原封不动。"
+    }
+  ]
+}

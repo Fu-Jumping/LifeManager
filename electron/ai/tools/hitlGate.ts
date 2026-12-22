@@ -85,6 +85,7 @@ const TIER_A_EXACT_TOOLS = new Set<string>([
   'taskOccurrence.upsert',
   'taskProgress.set_status',
   'diet.create',
+  'diet.update',
   'dietFavorite.upsert',
   'water.setAmount',
   'water.set_goal',

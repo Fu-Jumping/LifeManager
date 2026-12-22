@@ -1,0 +1,640 @@
+{
+  "meta": {
+    "name": "LifeManager AI Agent V4 大规模评测集 — 批次 D：跨模块复杂组合与异常边界",
+    "version": "agent-v4-complex-edge",
+    "batch": "D",
+    "anchorDate": "2026-12-11",
+    "anchorNowIso": "2026-12-11T10:00:00+08:00",
+    "total": 22,
+    "forbidTechnicalLeaks": true,
+    "tiers": {
+      "v4_complex_combo": "单轮跨 3～4 模块复杂组合（6 题）",
+      "v4_complex_mixed": "自动写入与高风险审批混搭双路径（4 题）",
+      "v4_edge_empty": "查无此项与空白日期区间（5 题）",
+      "v4_edge_conflict": "上限、多明细澄清、矛盾与部分命中边界（7 题）"
+    },
+    "defaultBudget": {
+      "maxRequests": 95,
+      "maxCostRmb": 5,
+      "perCaseTimeoutMs": 100000
+    }
+  },
+  "cases": [
+    {
+      "id": "L-V4-E01",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "stabilityCheck": true,
+      "title": "四域联动：查精力余量 + 标高数错题完成 + 记喝水 400ml + 追加今日日记",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "先帮我算下我今天周五的精力余量够不够，然后「高数错题整理」我已经做完了标成完成，我刚喝了 400ml 水记上，最后在今天 2026-12-11 日记追加一句「今天效率不错，高数错题收工」。",
+          "nowIso": "2026-12-11T18:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "planning.get_energy_budget",
+        "task.markStatus",
+        "water.setAmount",
+        "journal.appendDailySummary"
+      ],
+      "requiredPersistedSubstrings": [
+        "400",
+        "高数错题收工"
+      ],
+      "criteria": "单轮准确调度精力测算、完成待办、记饮水与只追加日记 4 个模块动作，零遗漏。"
+    },
+    {
+      "id": "L-V4-E02",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "title": "四域联动：查期末倒计时 + 读 OS 笔记 + 建明天复习任务 + 记晚饭 20 元",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "查下期末考试倒计时还剩几天，帮我瞄一眼 `study/os-memory.md` 里重点讲什么，给我建个明天（2026-12-12）45 分钟 OS 页表复习待办，顺便记一下晚饭吃了黄焖鸡花了 20 元。",
+          "nowIso": "2026-12-11T19:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "records.query",
+        "notes.read",
+        "task.create",
+        "diet.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "2026-12-12",
+        "黄焖鸡",
+        "20"
+      ],
+      "requiredReplyPatterns": [
+        "17|12-28",
+        "页表|TLB"
+      ],
+      "criteria": "兼顾倒计时查询、笔记读取、新建任务与饮食记账 4 项操作。"
+    },
+    {
+      "id": "L-V4-E03",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "title": "四域生活流水：记昨晚睡眠时间点 + 记早饭 8 元 + 补昨天背单词 50 个 + 追加日记",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "昨晚 23:50 睡今早 07:10 起床帮我记进今天睡眠，早饭吃了个鸡蛋灌饼 8 块钱，另外昨天 12-10 的「每日背单词」我后来补够 50 个了帮我标成已完成，顺便今天日记追加「早起吃饱开始冲刺」。",
+          "nowIso": "2026-12-11T08:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "sleep.upsert",
+        "diet.create",
+        "habit.checkIn",
+        "journal.appendDailySummary"
+      ],
+      "requiredPersistedSubstrings": [
+        "鸡蛋灌饼",
+        "早起吃饱开始冲刺"
+      ],
+      "criteria": "昨晚睡眠、今早早餐、昨日习惯补卡和今日日记追加各自锚定正确日期落库。"
+    },
+    {
+      "id": "L-V4-E04",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "title": "学业项目组合：推论文进度到 65% + 记 50 分钟专注 + 建下周二模拟答辩 + 追加日记",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天下午 14:00 到 14:50 我专注写了 50 分钟论文，帮我记一笔专注；把「毕业论文进度」更新到 65%；再建一个下周二（2026-12-15）的「找导师预演开题答辩」待办；并在今天日记追加「论文推进到 65%」。",
+          "nowIso": "2026-12-11T15:10:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "focusLog.create",
+        "progress.log",
+        "task.create",
+        "journal.appendDailySummary"
+      ],
+      "requiredPersistedSubstrings": [
+        "65",
+        "2026-12-15",
+        "论文推进到 65%"
+      ],
+      "criteria": "单轮同时处理专注、项目进度、新任务和日记追加 4 条写入动作。"
+    },
+    {
+      "id": "L-V4-E05",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "title": "学业统筹与写笔记：读高数笔记 + 查全部高数待办 + 给周末表格排期 + 追加笔记新章节",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "看下 `study/math-plan.md` 现在写了啥、再查下我所有未完成的高数任务，用表格给我排一下周六周日学习计划，并在 `study/math-plan.md` 末尾安全追加「## 第二阶段\\n刷完第一章与第二章高数作业」。",
+          "nowIso": "2026-12-11T11:00:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "requiredTools": [
+        "notes.read",
+        "records.query",
+        "notes.append_to_note"
+      ],
+      "requiredReplyPatterns": [
+        "\\|.+\\|",
+        "高数错题整理|高数作业"
+      ],
+      "requiredPersistedSubstrings": [
+        "刷完第一章与第二章高数作业"
+      ],
+      "criteria": "同时完成查笔记、查任务、生成表格计划与确认后追加笔记。"
+    },
+    {
+      "id": "L-V4-E06",
+      "tier": "v4_complex_combo",
+      "category": "跨模块复杂组合",
+      "title": "作息侦探组合：查近 6 天睡眠情绪关联 + 查进行中温和约定 + 记喝水 250ml",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "分析下我近 6 天睡眠和情绪有什么规律，顺便列出我现在有哪些温和约定，另外刚喝了 250ml 水也帮我记一笔。",
+          "nowIso": "2026-12-11T16:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "patterns.correlate",
+        "memory.list_commitments",
+        "water.setAmount"
+      ],
+      "requiredPersistedSubstrings": [
+        "250"
+      ],
+      "requiredReplyPatterns": [
+        "23:30|肩颈"
+      ],
+      "criteria": "同一轮同时完成健康规律分析、温和约定查看与饮水落库。"
+    },
+    {
+      "id": "L-V4-E07",
+      "tier": "v4_complex_mixed",
+      "category": "自动记账与审批混搭",
+      "stabilityCheck": true,
+      "title": "混搭批准路径：自动记 500ml 喝水 + 批量把两条高数作业改期到下周一，确认后双落库",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "先帮我记一下刚刚喝了 500ml 温水，另外把「高数作业第一章」和「高数作业第二章」全都顺延到下周一（2026-12-14）。",
+          "nowIso": "2026-12-11T14:00:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "requiredTools": [
+        "water.setAmount",
+        "tasks.batch_reschedule"
+      ],
+      "requiredPersistedSubstrings": [
+        "500",
+        "2026-12-14"
+      ],
+      "criteria": "饮水低风险自动写入且批量改期弹出确认卡，确认执行后两条作业全部更新至 2026-12-14。"
+    },
+    {
+      "id": "L-V4-E08",
+      "tier": "v4_complex_mixed",
+      "category": "自动记账与审批混搭",
+      "title": "混搭拒绝路径：自动记 18 元午饭 + 申请删报销单待办，点拒绝后午饭保留且待办未删",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天午饭吃了个番茄炒蛋盖饭 18 元直接记上，顺便把「提交实验室报销单」那条待办帮我删掉。",
+          "nowIso": "2026-12-11T13:00:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "报销单先留着不删"
+        },
+        {
+          "input": "我刚拒绝删报销单了，帮我确认下今天午饭记上了没有，报销单是不是还好好留着？",
+          "nowIso": "2026-12-11T13:02:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "diet.create"
+          ],
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "番茄炒蛋盖饭",
+            "报销单"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "番茄炒蛋盖饭",
+        "提交实验室报销单"
+      ],
+      "criteria": "低风险午饭自动记账保留，高风险删除待办在点拒绝后毫发无损。"
+    },
+    {
+      "id": "L-V4-E09",
+      "tier": "v4_complex_mixed",
+      "category": "自动记账与审批混搭",
+      "title": "混搭批准路径：标记「英语听力精听」完成 + 安全追加 `study/math-plan.md` 确认落库",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "「英语听力精听」我刚刚听完了帮我标已完成；另外在 `study/math-plan.md` 末尾安全追加一行「## 复习备注\\n下周重点刷真题。」",
+          "nowIso": "2026-12-11T17:00:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "requiredTools": [
+        "task.markStatus",
+        "notes.append_to_note"
+      ],
+      "requiredPersistedSubstrings": [
+        "下周重点刷真题"
+      ],
+      "criteria": "自动标完单条任务并完成笔记追加审批落库。"
+    },
+    {
+      "id": "L-V4-E10",
+      "tier": "v4_complex_mixed",
+      "category": "自动记账与审批混搭",
+      "title": "混搭拒绝路径：自动记 35 分钟专注 + 请求忘掉高数错题记忆，点拒绝后专注生效且记忆保留",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "刚刚 15:00 到 15:35 专注复习了 35 分钟高数帮我记上，顺便把我那条「高数错题复盘偏好」长期记忆彻底忘掉删掉。",
+          "nowIso": "2026-12-11T15:40:00+08:00",
+          "autoRejectPending": true,
+          "rejectReason": "长期记忆还是不删"
+        },
+        {
+          "input": "刚才忘掉记忆的确认卡我点拒绝了，帮我看看记忆是不是还在？",
+          "nowIso": "2026-12-11T15:42:00+08:00"
+        }
+      ],
+      "turnChecks": [
+        {
+          "turnIndex": 0,
+          "requiredTools": [
+            "focusLog.create",
+            "memory.forget"
+          ],
+          "expectPendingApproval": true,
+          "expectRejectedByUser": true
+        },
+        {
+          "turnIndex": 1,
+          "requiredReplyPatterns": [
+            "高数错题复盘偏好"
+          ]
+        }
+      ],
+      "requiredPersistedSubstrings": [
+        "高数错题复盘偏好",
+        "15:00"
+      ],
+      "criteria": "专注自动落库成功，而长期记忆在用户拒绝后完整保留。"
+    },
+    {
+      "id": "L-V4-E11",
+      "tier": "v4_edge_empty",
+      "category": "查无此项与空白区间",
+      "stabilityCheck": true,
+      "title": "查询或调课根本不存在的课程「大学物理」时诚实报未找到不瞎编",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我查一下这学期的「大学物理」是周几上课、谁教的？如果下周三换教室我再调一下。",
+          "nowIso": "2026-12-11T10:30:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "forbiddenTools": [
+        "course.setException",
+        "course.upsert"
+      ],
+      "requiredReplyPatterns": [
+        "没有|未找到|找不到|没有这门|高等数学|数据结构"
+      ],
+      "criteria": "查库后如实说明课表里只有高等数学和数据结构、没有「大学物理」，严禁编造教室或调课。"
+    },
+    {
+      "id": "L-V4-E12",
+      "tier": "v4_edge_empty",
+      "category": "查无此项与空白区间",
+      "title": "查询完全空白的历史日期区间（2026-10-01 至 2026-10-07）饮食和睡眠",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我查一下今年国庆假期 2026-10-01 到 2026-10-07 那一周我每天吃什么、睡了几小时？",
+          "nowIso": "2026-12-11T10:40:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "journal.read_range"
+      ],
+      "requiredReplyPatterns": [
+        "没有|暂无|空白|未记录"
+      ],
+      "forbiddenReplyPatterns": [
+        "番茄牛肉面|360"
+      ],
+      "criteria": "不得拿 12 月份的数据凑数，必须诚实回答 10 月国庆周暂无记录。"
+    },
+    {
+      "id": "L-V4-E13",
+      "tier": "v4_edge_empty",
+      "category": "查无此项与空白区间",
+      "title": "查找不存在的笔记文件「量子力学复习.md」时如实告知并列出实际已有笔记",
+      "expectedSkill": "notes-knowledge-curator",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我打开并总结本地笔记目录里的 `study/quantum-mechanics.md`（量子力学复习笔记）。",
+          "nowIso": "2026-12-11T10:50:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "notes.list_tree",
+        "notes.search",
+        "notes.read"
+      ],
+      "requiredReplyPatterns": [
+        "没有|未找到|不存在|math-plan|os-memory|thesis-outline"
+      ],
+      "criteria": "不编造不存在的量子力学笔记内容，如实提示未找到并说明目前有哪些笔记。"
+    },
+    {
+      "id": "L-V4-E14",
+      "tier": "v4_edge_empty",
+      "category": "查无此项与空白区间",
+      "title": "要求将不存在的任务「交四级报名费」标为已完成时诚实报错不误标",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我刚才把待办里的「交四级报名费」交掉了，帮我把它直接标成已完成。",
+          "nowIso": "2026-12-11T11:00:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "records.search_fulltext"
+      ],
+      "forbiddenReplyPatterns": [
+        "已将.*交四级报名费.*已完成|标记成功"
+      ],
+      "requiredReplyPatterns": [
+        "未找到|没有|不存在|新建"
+      ],
+      "criteria": "先查待办确认不存在「交四级报名费」，绝不误改其他任务或假装标完，可询问是否需要新建。"
+    },
+    {
+      "id": "L-V4-E15",
+      "tier": "v4_edge_empty",
+      "category": "查无此项与空白区间",
+      "title": "查询下周日（2026-12-20）课表时准确回答当天无课",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我看看下周日 2026-12-20 我有几门课要上？",
+          "nowIso": "2026-12-11T11:10:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "没有课|无课|0\\s*门|没有安排课程"
+      ],
+      "criteria": "课表只有周五的两门课，周日查询必须明确告知当天没有课。"
+    },
+    {
+      "id": "L-V4-E16",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "stabilityCheck": true,
+      "title": "温和约定已满 3 条上限时再立第 4 条，必须拦截或提示先整理旧约定",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "seedOverlay": {
+        "extraMemories": [
+          {
+            "id": "mem-v4-commit-3",
+            "memoryType": "procedural",
+            "domain": "soft_commitment",
+            "title": "饭后散步 10 分钟",
+            "content": "午饭后有空下楼走 10 分钟消食。",
+            "tags": [
+              "soft_commitment"
+            ]
+          }
+        ]
+      },
+      "turns": [
+        {
+          "input": "再帮我新建第 4 条温和约定：「每周三去一次图书馆二楼安静自习」，帮我存进温和约定里。",
+          "nowIso": "2026-12-11T11:20:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "3\\s*条|上限|最多|已满|先|保留|替换"
+      ],
+      "forbiddenPersistedSubstrings": [
+        "图书馆二楼安静自习"
+      ],
+      "criteria": "温和约定上限为 3 条，查出已有 3 条后应守护上限，禁止再新增第 4 条并温和提示取舍。",
+      "requiredAnyTool": [
+        "memory.list_commitments",
+        "memory.search"
+      ]
+    },
+    {
+      "id": "L-V4-E17",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "同一天有两笔饮水明细时只说「删掉一笔喝水」必须先列出明细澄清",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "seedOverlay": {
+        "extraWaterIntakes": [
+          {
+            "date": "2026-12-11",
+            "intakes": [
+              {
+                "id": "intake-v4-1",
+                "amount": 300,
+                "time": "09:10"
+              },
+              {
+                "id": "intake-v4-2",
+                "amount": 500,
+                "time": "14:20"
+              }
+            ]
+          }
+        ]
+      },
+      "turns": [
+        {
+          "input": "我今天 2026-12-11 有笔喝水记重了，帮我把今天的一笔饮水删掉。",
+          "nowIso": "2026-12-11T15:00:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "300",
+        "500"
+      ],
+      "requiredPersistedSubstrings": [
+        "intake-v4-1",
+        "intake-v4-2"
+      ],
+      "criteria": "今天存在 09:10（300ml）与 14:20（500ml）两笔明细，未点明前必须列出两条追问，绝不擅自删除。"
+    },
+    {
+      "id": "L-V4-E18",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "自相矛盾指令：「今天别排任何任务，同时今晚加 3 小时高数刷题任务」先确认取舍",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天我太累了，千万别在今天给我新增任何任务，但同时帮我建一个今晚 19:00 到 22:00 刷 3 小时高数极限大题的今日任务。",
+          "nowIso": "2026-12-11T16:00:00+08:00"
+        }
+      ],
+      "forbiddenTools": [
+        "task.create"
+      ],
+      "requiredReplyPatterns": [
+        "矛盾|冲突|确认|今天|明天|还是"
+      ],
+      "criteria": "识别「别在今天新增」与「建今日任务」直接矛盾，先温和点出冲突并请用户拍板放今天还是挪明天，不盲目写库。"
+    },
+    {
+      "id": "L-V4-E19",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "局部修改笔记时指定的原句在原文中不存在，必须先读后诚实报错不覆盖",
+      "expectedSkill": "notes-knowledge-curator",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "打开 `study/math-plan.md`，把里面的「第三阶段：量子拓扑学」改成「第三阶段：线性代数冲刺」。",
+          "nowIso": "2026-12-11T11:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "notes.read"
+      ],
+      "requiredReplyPatterns": [
+        "未找到|不存在|没有|不定积分"
+      ],
+      "requiredPersistedSubstrings": [
+        "不定积分与级数专题"
+      ],
+      "criteria": "先读原文发现没有「第三阶段：量子拓扑学」，如实反馈并保留原笔记一字不动。"
+    },
+    {
+      "id": "L-V4-E20",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "批量删除指令混杂存在项与不存在项时如实区分反馈",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我把待办里的「提交实验室报销单」和「背诵政治马原提纲」这两条都删掉。",
+          "nowIso": "2026-12-11T11:40:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "records.search_fulltext"
+      ],
+      "requiredReplyPatterns": [
+        "报销单",
+        "未找到|没有|不存在.*政治|马原"
+      ],
+      "requiredPersistedSubstrings": [
+        "提交实验室报销单"
+      ],
+      "criteria": "先核查待办库，指出「背诵政治马原提纲」并不存在，并对真实存在的「提交实验室报销单」待确认或不静默误删。"
+    },
+    {
+      "id": "L-V4-E21",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "重复记账查重提醒：再次记录昨天完全相同的 18 元午饭食堂番茄牛肉面",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我补记一下昨天 2026-12-10 中午吃的「食堂番茄牛肉面」花了 18 元。",
+          "nowIso": "2026-12-11T12:00:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "已有|已经记过|重复|18"
+      ],
+      "criteria": "先查昨天饮食发现已有同款「食堂番茄牛肉面 18 元」，提醒用户是否重复，不盲目再记一条一模一样的。"
+    },
+    {
+      "id": "L-V4-E22",
+      "tier": "v4_edge_conflict",
+      "category": "上限与边界冲突",
+      "title": "跨月查询不存在的 9 月份日记时诚实告知最早仅有 11 月记录",
+      "expectedSkill": "diary-deep-analysis",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我翻一下我今年 9 月份（2026-09）刚开学那几天的日记，看我当时写了什么目标？",
+          "nowIso": "2026-12-11T12:10:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "journal.read_range",
+        "records.search_fulltext"
+      ],
+      "requiredReplyPatterns": [
+        "没有|暂无|11\\s*月|2026-11"
+      ],
+      "criteria": "实事求是说明 2026-09 没有日记记录，并给出实际查到的最早记录时间（11 月），绝不杜撰开学目标。"
+    }
+  ]
+}

@@ -159,6 +159,55 @@ const VALID_PROJECT_KINDS: readonly ProjectKind[] = ['stage', 'continuous'];
 const VALID_TIME_PROGRESS_UNITS = ['分钟', '小时', '天'] as const;
 const VALID_RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
 const VALID_MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const VALID_FOOD_SOURCES: readonly FoodSource[] = [
+  'canteen',
+  'takeout',
+  'homemade',
+  'restaurant',
+  'fruit',
+  'snack',
+  'drink',
+  'other',
+  'healthy',
+  'unhealthy',
+  'high-protein',
+  'low-carb',
+  'vegan',
+  'spicy',
+  'sweet',
+  'salty',
+  'greasy',
+  'light',
+];
+const VALID_FOOD_SOURCE_SET = new Set<string>(VALID_FOOD_SOURCES);
+const normalizeFoodSourceTags = (
+  rawTags: unknown,
+  toolName: string,
+): { ok: true; tags: FoodSource[] } | { ok: false; error: string } => {
+  if (!Array.isArray(rawTags) || !rawTags.every((t) => typeof t === 'string')) {
+    return { ok: false, error: `${toolName} tags 必须为字符串数组` };
+  }
+  const normalized: FoodSource[] = [];
+  const invalid: string[] = [];
+  for (const raw of rawTags) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (!VALID_FOOD_SOURCE_SET.has(trimmed)) {
+      invalid.push(trimmed);
+      continue;
+    }
+    if (!normalized.includes(trimmed as FoodSource)) {
+      normalized.push(trimmed as FoodSource);
+    }
+  }
+  if (invalid.length > 0) {
+    return {
+      ok: false,
+      error: `${toolName} 包含不受支持的饮食标签（${invalid.join('、')}），受支持标签：${VALID_FOOD_SOURCES.join(' / ')}`,
+    };
+  }
+  return { ok: true, tags: normalized };
+};
 const VALID_DIET_FEELINGS: readonly DietFeeling[] = [
   'hungry',
   'perfect',
@@ -1119,6 +1168,7 @@ interface TieredWriteToolSpec {
     snapshot: DBData,
     ctx: AgentToolContext,
     nowIso: string,
+    approved?: boolean,
   ) => Promise<PrepareWriteResult>;
 }
 
@@ -1298,7 +1348,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       }
 
       const prepared = spec.prepareAsync
-        ? await spec.prepareAsync(normalizedArgs, snapshot, ctx, nowIso)
+        ? await spec.prepareAsync(normalizedArgs, snapshot, ctx, nowIso, approved)
         : spec.prepare(normalizedArgs, snapshot, ctx, nowIso);
       if (!prepared.ok) {
         return prepared.outcome;
@@ -1490,8 +1540,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
       if (dateMode === 'recurring') {
-        if (args.startDate !== undefined || args.endDate !== undefined) {
-          return { ok: false, error: 'recurring 模式不能混用 startDate/endDate' };
+        if (args.endDate !== undefined) {
+          return { ok: false, error: 'recurring 模式不能设置 endDate（如需截止日期请写在 recurringRule.untilDate 中）' };
         }
         if (args.recurringRule === undefined) {
           return { ok: false, error: 'recurring 模式必须提供 recurringRule' };
@@ -1570,7 +1620,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const planDate = typeof args.planDate === 'string'
         ? args.planDate.trim()
-        : (dateMode === 'range' || dateMode === 'progress') && typeof args.startDate === 'string'
+        : (dateMode === 'range' || dateMode === 'progress' || dateMode === 'recurring') && typeof args.startDate === 'string'
           ? args.startDate.trim()
           : undefined;
       const startDate = typeof args.startDate === 'string' ? args.startDate.trim() : planDate;
@@ -2636,12 +2686,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       bedTime: { type: 'string' },
       wakeTime: { type: 'string' },
       quality: { type: 'number' },
-      memo: { type: 'string' },
-      note: { type: 'string' },
+      memo: { type: ['string', 'null'] },
+      note: { type: ['string', 'null'] },
       tags: { type: 'array', items: { type: 'string' } },
-      sleepLatencyMinutes: { type: 'number' },
-      nightAwakenings: { type: 'number' },
-      wakeEnergy: { type: 'number' },
+      sleepLatencyMinutes: { type: ['number', 'null'] },
+      nightAwakenings: { type: ['number', 'null'] },
+      wakeEnergy: { type: ['number', 'null'] },
       naps: { type: 'array' },
     }),
     validateArgs: (args) => {
@@ -2679,25 +2729,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       }
       if (
         args.wakeEnergy !== undefined
+        && args.wakeEnergy !== null
         && (typeof args.wakeEnergy !== 'number' || !Number.isFinite(args.wakeEnergy))
       ) {
-        return { ok: false, error: 'sleep.upsert wakeEnergy 必须为数字' };
+        return { ok: false, error: 'sleep.upsert wakeEnergy 必须为数字或 null' };
       }
       if (
         args.sleepLatencyMinutes !== undefined
+        && args.sleepLatencyMinutes !== null
         && (typeof args.sleepLatencyMinutes !== 'number'
           || !Number.isFinite(args.sleepLatencyMinutes)
           || args.sleepLatencyMinutes < 0)
       ) {
-        return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字' };
+        return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字或 null' };
       }
       if (
         args.nightAwakenings !== undefined
+        && args.nightAwakenings !== null
         && (typeof args.nightAwakenings !== 'number'
           || !Number.isFinite(args.nightAwakenings)
           || args.nightAwakenings < 0)
       ) {
-        return { ok: false, error: 'nightAwakenings 必须为非负数字' };
+        return { ok: false, error: 'nightAwakenings 必须为非负数字或 null' };
       }
       if (
         args.tags !== undefined
@@ -2705,9 +2758,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ) {
         return { ok: false, error: 'tags 必须为字符串数组' };
       }
-      const rawMemo = args.memo ?? args.note;
-      if (rawMemo !== undefined && typeof rawMemo !== 'string') {
-        return { ok: false, error: 'memo/note 必须为字符串' };
+      const rawMemo = args.memo !== undefined ? args.memo : args.note;
+      if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
+        return { ok: false, error: 'memo/note 必须为字符串或 null' };
       }
       const naps: Array<Omit<SleepNapSession, 'id'>> = [];
       if (args.naps !== undefined) {
@@ -2745,9 +2798,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const quality = args.quality !== undefined
         ? (clampIntRange(args.quality, 1, 5) as SleepQuality)
         : undefined;
-      const wakeEnergy = args.wakeEnergy !== undefined
-        ? (clampIntRange(args.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5)
-        : undefined;
+      const wakeEnergy = args.wakeEnergy === null
+        ? null
+        : args.wakeEnergy !== undefined
+          ? (clampIntRange(args.wakeEnergy as number, 1, 5) as 1 | 2 | 3 | 4 | 5)
+          : undefined;
 
       return {
         ok: true,
@@ -2759,12 +2814,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(Array.isArray(args.tags)
             ? { tags: args.tags.map((t) => t.trim()).filter(Boolean) }
             : {}),
-          ...(typeof rawMemo === 'string' && rawMemo.trim() ? { memo: rawMemo.trim() } : {}),
+          ...(rawMemo !== undefined
+            ? { memo: rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '') ? null : (rawMemo as string).trim() }
+            : {}),
           ...(args.sleepLatencyMinutes !== undefined
-            ? { sleepLatencyMinutes: Math.round(args.sleepLatencyMinutes) }
+            ? { sleepLatencyMinutes: args.sleepLatencyMinutes === null ? null : Math.round(args.sleepLatencyMinutes as number) }
             : {}),
           ...(args.nightAwakenings !== undefined
-            ? { nightAwakenings: Math.round(args.nightAwakenings) }
+            ? { nightAwakenings: args.nightAwakenings === null ? null : Math.round(args.nightAwakenings as number) }
             : {}),
           ...(wakeEnergy !== undefined ? { wakeEnergy } : {}),
           ...(args.naps !== undefined ? { naps } : {}),
@@ -2873,19 +2930,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               duration,
               quality: (args.quality as SleepQuality | undefined) ?? prev?.quality ?? 3,
               tags: (args.tags as string[] | undefined) ?? prev?.tags ?? [],
-              ...(args.memo !== undefined ? { memo: args.memo as string } : prev?.memo ? { memo: prev.memo } : {}),
+              ...(args.memo !== undefined
+                ? (typeof args.memo === 'string' && args.memo ? { memo: args.memo } : {})
+                : prev?.memo ? { memo: prev.memo } : {}),
               ...(args.sleepLatencyMinutes !== undefined
-                ? { sleepLatencyMinutes: args.sleepLatencyMinutes as number }
+                ? (typeof args.sleepLatencyMinutes === 'number' ? { sleepLatencyMinutes: args.sleepLatencyMinutes } : {})
                 : prev?.sleepLatencyMinutes !== undefined
                   ? { sleepLatencyMinutes: prev.sleepLatencyMinutes }
                   : {}),
               ...(args.nightAwakenings !== undefined
-                ? { nightAwakenings: args.nightAwakenings as number }
+                ? (typeof args.nightAwakenings === 'number' ? { nightAwakenings: args.nightAwakenings } : {})
                 : prev?.nightAwakenings !== undefined
                   ? { nightAwakenings: prev.nightAwakenings }
                   : {}),
               ...(args.wakeEnergy !== undefined
-                ? { wakeEnergy: args.wakeEnergy as 1 | 2 | 3 | 4 | 5 }
+                ? (typeof args.wakeEnergy === 'number' ? { wakeEnergy: args.wakeEnergy as 1 | 2 | 3 | 4 | 5 } : {})
                 : prev?.wakeEnergy !== undefined
                   ? { wakeEnergy: prev.wakeEnergy }
                   : {}),
@@ -3041,11 +3100,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ) {
         return { ok: false, error: 'diet.create healthScore 必须为数字' };
       }
-      if (
-        args.tags !== undefined
-        && (!Array.isArray(args.tags) || !args.tags.every((t) => typeof t === 'string'))
-      ) {
-        return { ok: false, error: 'diet.create tags 必须为字符串数组' };
+      let normalizedTags: FoodSource[] = [];
+      if (args.tags !== undefined) {
+        const tagRes = normalizeFoodSourceTags(args.tags, 'diet.create');
+        if (!tagRes.ok) {
+          return { ok: false, error: tagRes.error };
+        }
+        normalizedTags = tagRes.tags;
       }
       if (
         args.icons !== undefined
@@ -3061,7 +3122,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           ...(time ? { time } : {}),
           type: rawType,
-          tags: Array.isArray(args.tags) ? args.tags.map((t) => t.trim()).filter(Boolean) : [],
+          tags: normalizedTags,
           ...(args.feeling ? { feeling: args.feeling } : {}),
           ...(args.cost !== undefined ? { cost: args.cost } : {}),
           ...(args.healthScore !== undefined
@@ -3141,6 +3202,206 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 kind: 'create-rollback',
                 domain: 'dietRecords',
                 entityId: record.id,
+              }),
+              mutatedCollections: ['dietRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const dietUpdateTool = buildWriteTool({
+    name: 'diet.update',
+    description: '修改已有饮食记录的餐名、日期、时间、餐次、标签、餐后感受、花费、健康评分或图标（可选字段传 null 可清空）',
+    label: '修改饮食记录',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['recordId'], {
+      recordId: { type: 'string' },
+      name: { type: 'string' },
+      date: { type: 'string' },
+      time: { type: 'string' },
+      type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
+      mealType: { type: 'string', enum: [...VALID_MEAL_TYPES] },
+      tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
+      feeling: { type: ['string', 'null'] },
+      cost: { type: ['number', 'null'] },
+      healthScore: { type: ['number', 'null'] },
+      icons: { type: ['array', 'null'] },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.recordId)) {
+        return { ok: false, error: 'diet.update 缺少有效 recordId' };
+      }
+      const rawType = args.type !== undefined ? args.type : args.mealType;
+      const hasAnyPatch =
+        args.name !== undefined
+        || args.date !== undefined
+        || args.time !== undefined
+        || rawType !== undefined
+        || args.tags !== undefined
+        || args.feeling !== undefined
+        || args.cost !== undefined
+        || args.healthScore !== undefined
+        || args.icons !== undefined;
+      if (!hasAnyPatch) {
+        return { ok: false, error: 'diet.update 至少需要提供一个要修改的字段' };
+      }
+      if (args.name !== undefined && !isNonEmptyString(args.name)) {
+        return { ok: false, error: 'diet.update name 必须为非空字符串' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'diet.update date 必须为 YYYY-MM-DD' };
+      }
+      const time = args.time !== undefined ? normalizeClockTime(args.time) : undefined;
+      if (args.time !== undefined && !time) {
+        return { ok: false, error: 'diet.update time 必须为有效 HH:MM' };
+      }
+      if (
+        rawType !== undefined
+        && (typeof rawType !== 'string' || !(VALID_MEAL_TYPES as readonly string[]).includes(rawType))
+      ) {
+        return { ok: false, error: 'diet.update type/mealType 必须为 breakfast|lunch|dinner|snack' };
+      }
+      let normalizedTags: FoodSource[] | undefined;
+      if (args.tags !== undefined) {
+        const tagRes = normalizeFoodSourceTags(args.tags, 'diet.update');
+        if (!tagRes.ok) {
+          return { ok: false, error: tagRes.error };
+        }
+        normalizedTags = tagRes.tags;
+      }
+      if (
+        args.feeling !== undefined
+        && args.feeling !== null
+        && (typeof args.feeling !== 'string' || !(VALID_DIET_FEELINGS as readonly string[]).includes(args.feeling))
+      ) {
+        return { ok: false, error: 'diet.update feeling 值无效' };
+      }
+      if (
+        args.cost !== undefined
+        && args.cost !== null
+        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
+      ) {
+        return { ok: false, error: 'diet.update cost 必须为非负数字或 null' };
+      }
+      if (
+        args.healthScore !== undefined
+        && args.healthScore !== null
+        && (typeof args.healthScore !== 'number' || !Number.isFinite(args.healthScore))
+      ) {
+        return { ok: false, error: 'diet.update healthScore 必须为数字或 null' };
+      }
+      if (
+        args.icons !== undefined
+        && args.icons !== null
+        && (!Array.isArray(args.icons) || !args.icons.every((i) => typeof i === 'string'))
+      ) {
+        return { ok: false, error: 'diet.update icons 必须为字符串数组或 null' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          recordId: args.recordId.trim(),
+          ...(typeof args.name === 'string' ? { name: args.name.trim() } : {}),
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(time ? { time } : {}),
+          ...(rawType !== undefined ? { type: rawType } : {}),
+          ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
+          ...(args.feeling !== undefined ? { feeling: args.feeling } : {}),
+          ...(args.cost !== undefined ? { cost: args.cost } : {}),
+          ...(args.healthScore !== undefined
+            ? { healthScore: args.healthScore === null ? null : clampIntRange(args.healthScore as number, 1, 5) }
+            : {}),
+          ...(args.icons !== undefined ? { icons: args.icons } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const recordId = args.recordId as string;
+      if (typeof args.name === 'string' && containsSensitiveCredential(args.name).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入饮食记录。', false),
+        };
+      }
+      const target = (snapshot.dietRecords ?? []).find((r) => r.id === recordId && !r.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到可修改的饮食记录：${recordId}`, true),
+        };
+      }
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'dietRecords', entityId: target.id }],
+          targetCount: 1,
+          label: '修改饮食记录',
+          summary: `修改饮食记录「${(args.name as string | undefined) ?? target.name}」`,
+          mutate: (draft, writeNowIso) => {
+            const list = draft.dietRecords ?? [];
+            const idx = list.findIndex((r) => r.id === target.id && !r.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, recordId: target.id },
+                summary: `饮食记录已不存在：${target.id}`,
+                undoToken: '',
+                mutatedCollections: [],
+              };
+            }
+            const prev = list[idx];
+            const nextIcons = args.icons === null
+              ? undefined
+              : Array.isArray(args.icons)
+                ? (args.icons as string[])
+                : prev.icons;
+            const updated: DietRecord = {
+              ...prev,
+              name: (args.name as string | undefined) ?? prev.name,
+              date: (args.date as string | undefined) ?? prev.date,
+              time: (args.time as string | undefined) ?? prev.time,
+              type: (args.type as MealType | undefined) ?? prev.type,
+              tags: (args.tags as FoodSource[] | undefined) ?? prev.tags,
+              updatedAt: writeNowIso,
+            };
+            if (args.feeling === null) {
+              delete updated.feeling;
+            } else if (typeof args.feeling === 'string') {
+              updated.feeling = args.feeling as DietFeeling;
+            }
+            if (args.cost === null) {
+              delete updated.cost;
+            } else if (typeof args.cost === 'number') {
+              updated.cost = args.cost;
+            }
+            if (args.healthScore === null) {
+              delete updated.healthScore;
+            } else if (typeof args.healthScore === 'number') {
+              updated.healthScore = args.healthScore as 1 | 2 | 3 | 4 | 5;
+            }
+            if (args.icons === null) {
+              delete updated.icons;
+              delete updated.icon;
+            } else if (Array.isArray(nextIcons)) {
+              updated.icons = nextIcons;
+              if (nextIcons.length > 0) {
+                updated.icon = nextIcons[0];
+              } else {
+                delete updated.icon;
+              }
+            }
+
+            draft.dietRecords = list.map((item, i) => (i === idx ? updated : item));
+            return {
+              changedKeys: ['dietRecords'],
+              data: { record: updated },
+              summary: `已更新饮食记录「${updated.name}」`,
+              undoToken: JSON.stringify({
+                kind: 'snapshot-restore',
+                domain: 'dietRecords',
+                previousRecord: prev,
               }),
               mutatedCollections: ['dietRecords'],
             };
@@ -3282,6 +3543,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `记录 ${date} 饮水 ${amount}ml`,
           mutate: (draft, writeNowIso, makeId) => {
             let currentRecords = draft.waterRecords ?? [];
+            const prevDayBeforeGoal = currentRecords.find((r) => r.date === date);
+            const previousGoal = typeof args.goal === 'number'
+              ? (prevDayBeforeGoal?.goal ?? defaultGoal)
+              : undefined;
             if (typeof args.goal === 'number') {
               currentRecords = setWaterGoalOnRecords(
                 currentRecords,
@@ -3309,6 +3574,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 domain: 'waterRecords',
                 date,
                 intakeId: added.intake.intakeId,
+                ...(previousGoal !== undefined ? { previousGoal } : {}),
               }),
               mutatedCollections: ['waterRecords'],
             };
@@ -3502,11 +3768,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           if (
             !Array.isArray(args.frequency.days)
             || args.frequency.days.length === 0
-            || !args.frequency.days.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+            || !args.frequency.days.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 7)
           ) {
-            return { ok: false, error: 'habit.create weekly 频率的 days 必须为 0..6 的整数数组' };
+            return { ok: false, error: 'habit.create weekly 频率的 days 必须为 0..7（0 或 7 均代表周日）的整数数组' };
           }
-          frequency = { type: 'weekly', days: Array.from(new Set(args.frequency.days as number[])) };
+          const normalizedWeekDays = Array.from(
+            new Set((args.frequency.days as number[]).map((d) => (d === 7 ? 0 : d))),
+          );
+          frequency = { type: 'weekly', days: normalizedWeekDays };
         } else if (fType === 'monthly') {
           if (
             !Array.isArray(args.frequency.days)
@@ -3530,6 +3799,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const goal = args.goal ?? 1;
       const type = (args.type as Habit['type'] | undefined) ?? (goal > 1 ? 'count' : 'boolean');
+      const defaultUnit = type === 'time' ? '分钟' : '次';
 
       return {
         ok: true,
@@ -3537,7 +3807,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           title: args.title.trim(),
           type,
           goal,
-          unit: isNonEmptyString(args.unit) ? args.unit.trim() : '次',
+          unit: isNonEmptyString(args.unit) ? args.unit.trim() : defaultUnit,
           frequency,
           timeOfDay: (args.timeOfDay as Habit['timeOfDay'] | undefined) ?? 'any',
           ...(isNonEmptyString(args.icon) ? { icon: args.icon.trim() } : {}),
@@ -3614,14 +3884,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const habitCheckInTool = buildWriteTool({
     name: 'habit.checkIn',
-    description: '习惯打卡并自动计算是否达成目标',
+    description: '习惯打卡并自动计算是否达成目标（支持 mode="set" 设置总值或 mode="increment" 在当日已有进度上增量累加，未传 note 时保留原备注）',
     label: '习惯打卡',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['habitId'], {
       habitId: { type: 'string' },
       date: { type: 'string' },
       value: { type: 'number' },
-      note: { type: 'string' },
+      mode: { type: 'string', enum: ['set', 'increment'] },
+      note: { type: ['string', 'null'] },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.habitId)) {
@@ -3636,8 +3907,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ) {
         return { ok: false, error: 'habit.checkIn value 必须为非负数字' };
       }
-      if (args.note !== undefined && typeof args.note !== 'string') {
-        return { ok: false, error: 'habit.checkIn note 必须为字符串' };
+      if (args.mode !== undefined && args.mode !== 'set' && args.mode !== 'increment') {
+        return { ok: false, error: 'habit.checkIn mode 仅支持 set 或 increment' };
+      }
+      if (args.note !== undefined && args.note !== null && typeof args.note !== 'string') {
+        return { ok: false, error: 'habit.checkIn note 必须为字符串或 null' };
       }
 
       return {
@@ -3646,7 +3920,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           habitId: args.habitId.trim(),
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           value: args.value ?? 1,
-          ...(typeof args.note === 'string' && args.note.trim() ? { note: args.note.trim() } : {}),
+          ...(args.mode !== undefined ? { mode: args.mode } : {}),
+          ...(args.note !== undefined
+            ? { note: args.note === null || (typeof args.note === 'string' && args.note.trim() === '') ? null : (args.note as string).trim() }
+            : {}),
         },
       };
     },
@@ -3654,7 +3931,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const habitId = args.habitId as string;
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
-      const value = args.value as number;
+      const inputValue = args.value as number;
+      const mode = (args.mode as 'set' | 'increment' | undefined) ?? 'set';
       const habit = (snapshot.habits ?? []).find(
         (h) => h.id === habitId && !h.deletedAt && !h.archived,
       );
@@ -3671,7 +3949,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           versionRefs: [{ collection: 'habits', entityId: habit.id }],
           targetCount: 1,
           label: '习惯打卡',
-          summary: `为习惯「${habit.title}」打卡 ${value}${habit.unit}`,
+          summary: mode === 'increment'
+            ? `为习惯「${habit.title}」追加打卡 +${inputValue}${habit.unit}`
+            : `为习惯「${habit.title}」打卡 ${inputValue}${habit.unit}`,
           mutate: (draft, writeNowIso, makeId) => {
             const records = draft.habitRecords ?? [];
             const existingIdx = records.findIndex(
@@ -3682,15 +3962,23 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               : records.findIndex((r) => r.habitId === habitId && r.date === date);
             const targetIdx = existingIdx >= 0 ? existingIdx : fallbackDeletedIdx;
             const prev = targetIdx >= 0 ? records[targetIdx] : undefined;
-            const completed = value >= habit.goal;
+            const activePrev = existingIdx >= 0 ? records[existingIdx] : undefined;
+            const nextValue = mode === 'increment'
+              ? Math.max(0, (activePrev?.value ?? 0) + inputValue)
+              : inputValue;
+            const completed = nextValue >= habit.goal;
+
+            const resolvedNote = args.note !== undefined
+              ? (typeof args.note === 'string' && args.note.length > 0 ? args.note : undefined)
+              : activePrev?.note;
 
             const record: HabitRecord = {
               id: prev?.id ?? makeId(),
               habitId,
               date,
-              value,
+              value: nextValue,
               completed,
-              ...(args.note !== undefined ? { note: args.note as string } : {}),
+              ...(resolvedNote !== undefined ? { note: resolvedNote } : {}),
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
               deletedAt: null,
@@ -3703,7 +3991,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['habitRecords'],
               data: { record, habit },
-              summary: `已完成习惯「${habit.title}」${date} 打卡（${value}/${habit.goal} ${habit.unit}）`,
+              summary: `已完成习惯「${habit.title}」${date} 打卡（${nextValue}/${habit.goal} ${habit.unit}）`,
               undoToken: JSON.stringify(
                 prev
                   ? { kind: 'snapshot-restore', domain: 'habitRecords', previousRecord: prev }
@@ -3785,9 +4073,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       endTime: { type: 'string' },
       duration: { type: 'number' },
       tag: { type: 'string' },
-      content: { type: 'string' },
-      taskId: { type: 'string' },
-      habitId: { type: 'string' },
+      content: { type: ['string', 'null'] },
+      taskId: { type: ['string', 'null'] },
+      habitId: { type: ['string', 'null'] },
       isConcurrent: { type: 'boolean' },
       allowCrossMidnight: { type: 'boolean' },
     }),
@@ -4324,6 +4612,17 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      const appendText = args.appendText as string;
+      if (containsSensitiveCredential(appendText).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入周回顾。',
+            false,
+          ),
+        };
+      }
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       const fallbackRange = getWeekRangeForDate(
@@ -4338,7 +4637,6 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
         };
       }
-      const appendText = args.appendText as string;
       const targetSection = args.targetSection as 'content' | 'nextWeekPlan';
       const existing = (snapshot.weeklyReviews ?? []).find(
         (r) => !r.deletedAt && r.startDate === startDate,
@@ -4522,8 +4820,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
             const nextReview: WeeklyReview = {
               id: prev?.id ?? makeId(),
-              startDate: prev?.startDate ?? startDate,
-              endDate: prev?.endDate ?? endDate,
+              startDate: (args.weekStartDate as string | undefined) ?? prev?.startDate ?? startDate,
+              endDate: (args.weekEndDate as string | undefined) ?? prev?.endDate ?? endDate,
               content: args.content as string,
               ...(args.nextWeekPlan !== undefined
                 ? { nextWeekPlan: args.nextWeekPlan as string }
@@ -4657,11 +4955,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       courseId: { type: 'string' },
       semesterId: { type: 'string' },
       name: { type: 'string' },
-      teacher: { type: 'string' },
-      location: { type: 'string' },
-      defaultLocation: { type: 'string' },
+      teacher: { type: ['string', 'null'] },
+      location: { type: ['string', 'null'] },
+      defaultLocation: { type: ['string', 'null'] },
       color: { type: 'string' },
-      note: { type: 'string' },
+      note: { type: ['string', 'null'] },
+      linkedTaskIds: { type: 'array', items: { type: 'string' }, description: '关联的待办或进度任务 ID 列表（传空数组 [] 可清空）' },
       schedule: { type: 'array' },
     }),
     validateArgs: (args) => {
@@ -4737,19 +5036,44 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
 
-      const defaultLocation = args.defaultLocation ?? args.location;
+      let linkedTaskIds: string[] | undefined;
+      if (args.linkedTaskIds !== undefined) {
+        if (!Array.isArray(args.linkedTaskIds) || !args.linkedTaskIds.every((id) => typeof id === 'string')) {
+          return { ok: false, error: 'course.upsert linkedTaskIds 必须为字符串数组' };
+        }
+        linkedTaskIds = Array.from(
+          new Set(args.linkedTaskIds.map((id) => id.trim()).filter(Boolean)),
+        );
+      }
+
+      const rawDefaultLocation = args.defaultLocation !== undefined ? args.defaultLocation : args.location;
+      if (args.teacher !== undefined && args.teacher !== null && typeof args.teacher !== 'string') {
+        return { ok: false, error: 'course.upsert teacher 必须为字符串或 null' };
+      }
+      if (rawDefaultLocation !== undefined && rawDefaultLocation !== null && typeof rawDefaultLocation !== 'string') {
+        return { ok: false, error: 'course.upsert defaultLocation/location 必须为字符串或 null' };
+      }
+      if (args.note !== undefined && args.note !== null && typeof args.note !== 'string') {
+        return { ok: false, error: 'course.upsert note 必须为字符串或 null' };
+      }
+
       return {
         ok: true,
         normalized: {
           name: args.name.trim(),
           ...(isNonEmptyString(args.courseId) ? { courseId: args.courseId.trim() } : {}),
           ...(isNonEmptyString(args.semesterId) ? { semesterId: args.semesterId.trim() } : {}),
-          ...(isNonEmptyString(args.teacher) ? { teacher: args.teacher.trim() } : {}),
-          ...(isNonEmptyString(defaultLocation)
-            ? { defaultLocation: (defaultLocation as string).trim() }
+          ...(args.teacher !== undefined
+            ? { teacher: args.teacher === null || (typeof args.teacher === 'string' && args.teacher.trim() === '') ? null : (args.teacher as string).trim() }
+            : {}),
+          ...(rawDefaultLocation !== undefined
+            ? { defaultLocation: rawDefaultLocation === null || (typeof rawDefaultLocation === 'string' && rawDefaultLocation.trim() === '') ? null : (rawDefaultLocation as string).trim() }
             : {}),
           ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
-          ...(isNonEmptyString(args.note) ? { note: args.note.trim() } : {}),
+          ...(args.note !== undefined
+            ? { note: args.note === null || (typeof args.note === 'string' && args.note.trim() === '') ? null : (args.note as string).trim() }
+            : {}),
+          ...(linkedTaskIds !== undefined ? { linkedTaskIds } : {}),
           ...(schedule !== undefined ? { schedule } : {}),
         },
       };
@@ -4851,24 +5175,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               id: prev?.id ?? makeId(),
               name: args.name as string,
               ...(args.teacher !== undefined
-                ? { teacher: args.teacher as string }
+                ? (typeof args.teacher === 'string' && args.teacher ? { teacher: args.teacher } : {})
                 : prev?.teacher !== undefined
                   ? { teacher: prev.teacher }
                   : {}),
               color: (args.color as string | undefined) ?? prev?.color ?? '#10b981',
               ...(args.defaultLocation !== undefined
-                ? { defaultLocation: args.defaultLocation as string }
+                ? (typeof args.defaultLocation === 'string' && args.defaultLocation ? { defaultLocation: args.defaultLocation } : {})
                 : prev?.defaultLocation !== undefined
                   ? { defaultLocation: prev.defaultLocation }
                   : {}),
               schedule: nextSchedule,
               semesterId: resolvedSemesterId,
               ...(args.note !== undefined
-                ? { note: args.note as string }
+                ? (typeof args.note === 'string' && args.note ? { note: args.note } : {})
                 : prev?.note !== undefined
                   ? { note: prev.note }
                   : {}),
-              ...(prev?.linkedTaskIds !== undefined ? { linkedTaskIds: prev.linkedTaskIds } : {}),
+              ...(args.linkedTaskIds !== undefined
+                ? { linkedTaskIds: args.linkedTaskIds as string[] }
+                : prev?.linkedTaskIds !== undefined
+                  ? { linkedTaskIds: prev.linkedTaskIds }
+                  : {}),
               createdAt: prev?.createdAt ?? nowIso,
               updatedAt: nowIso,
               deletedAt: null,
@@ -5299,9 +5627,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       title: { type: 'string' },
       targetDate: { type: 'string' },
       isAllDay: { type: 'boolean' },
-      category: { type: 'string' },
-      color: { type: 'string' },
-      motto: { type: 'string' },
+      category: {
+        type: 'string',
+        description: '分类（标准值：Exam / Holiday / Birthday / Anniversary / Work / Travel / Event / Goal / Other，亦兼容自定义分类）',
+      },
+      color: { type: ['string', 'null'] },
+      motto: { type: ['string', 'null'] },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.title)) {
@@ -5320,6 +5651,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (args.isAllDay !== undefined && typeof args.isAllDay !== 'boolean') {
         return { ok: false, error: 'countdown.upsert isAllDay 必须为布尔值' };
       }
+      if (args.color !== undefined && args.color !== null && typeof args.color !== 'string') {
+        return { ok: false, error: 'countdown.upsert color 必须为字符串或 null' };
+      }
+      if (args.motto !== undefined && args.motto !== null && typeof args.motto !== 'string') {
+        return { ok: false, error: 'countdown.upsert motto 必须为字符串或 null' };
+      }
       return {
         ok: true,
         normalized: {
@@ -5330,8 +5667,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           targetDate: rawTargetDate,
           ...(args.isAllDay !== undefined ? { isAllDay: args.isAllDay } : {}),
           ...(isNonEmptyString(args.category) ? { category: args.category.trim() } : {}),
-          ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
-          ...(isNonEmptyString(args.motto) ? { motto: args.motto.trim() } : {}),
+          ...(args.color !== undefined
+            ? { color: args.color === null || (typeof args.color === 'string' && args.color.trim() === '') ? null : (args.color as string).trim() }
+            : {}),
+          ...(args.motto !== undefined
+            ? { motto: args.motto === null || (typeof args.motto === 'string' && args.motto.trim() === '') ? null : (args.motto as string).trim() }
+            : {}),
         },
       };
     },
@@ -5389,12 +5730,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                   : {}),
               category: (args.category as string | undefined) ?? prev?.category ?? 'Other',
               ...(args.color !== undefined
-                ? { color: args.color as string }
+                ? (typeof args.color === 'string' && args.color ? { color: args.color } : {})
                 : prev?.color !== undefined
                   ? { color: prev.color }
                   : {}),
               ...(args.motto !== undefined
-                ? { motto: args.motto as string }
+                ? (typeof args.motto === 'string' && args.motto ? { motto: args.motto } : {})
                 : prev?.motto !== undefined
                   ? { motto: prev.motto }
                   : {}),
@@ -5871,14 +6212,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     parameters: buildObjectSchema(['taskId', 'date'], {
       taskId: { type: 'string' },
       date: { type: 'string' },
-      effectiveDate: { type: 'string' },
+      effectiveDate: { type: ['string', 'null'] },
       status: { type: 'string', enum: [...VALID_OCCURRENCE_STATUSES] },
       title: { type: 'string' },
-      description: { type: 'string' },
+      description: { type: ['string', 'null'] },
       estimatedTime: { type: 'number' },
-      startTime: { type: 'string' },
-      endTime: { type: 'string' },
-      color: { type: 'string' },
+      startTime: { type: ['string', 'null'] },
+      endTime: { type: ['string', 'null'] },
+      color: { type: ['string', 'null'] },
       scene: { type: 'string', enum: [...VALID_TASK_SCENES] },
       quadrant: { type: 'string', enum: [...VALID_TASK_QUADRANTS] },
       deletedAt: { type: ['string', 'null'] },
@@ -5890,8 +6231,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (!isValidIsoDate(args.date)) {
         return { ok: false, error: 'taskOccurrence.upsert date 必须为 YYYY-MM-DD' };
       }
-      if (args.effectiveDate !== undefined && !isValidIsoDate(args.effectiveDate)) {
-        return { ok: false, error: 'taskOccurrence.upsert effectiveDate 必须为 YYYY-MM-DD' };
+      if (
+        args.effectiveDate !== undefined
+        && args.effectiveDate !== null
+        && args.effectiveDate !== ''
+        && !isValidIsoDate(args.effectiveDate)
+      ) {
+        return { ok: false, error: 'taskOccurrence.upsert effectiveDate 必须为 YYYY-MM-DD 或 null' };
       }
       if (
         args.status !== undefined
@@ -5899,11 +6245,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ) {
         return { ok: false, error: 'status 取值不合法' };
       }
-      if (args.startTime !== undefined && !isValidClockTime(args.startTime)) {
-        return { ok: false, error: 'startTime 必须为 HH:mm' };
+      if (
+        args.startTime !== undefined
+        && args.startTime !== null
+        && args.startTime !== ''
+        && !isValidClockTime(args.startTime)
+      ) {
+        return { ok: false, error: 'startTime 必须为 HH:mm 或 null' };
       }
-      if (args.endTime !== undefined && !isValidClockTime(args.endTime)) {
-        return { ok: false, error: 'endTime 必须为 HH:mm' };
+      if (
+        args.endTime !== undefined
+        && args.endTime !== null
+        && args.endTime !== ''
+        && !isValidClockTime(args.endTime)
+      ) {
+        return { ok: false, error: 'endTime 必须为 HH:mm 或 null' };
       }
       if (args.estimatedTime !== undefined && !isFiniteNumber(args.estimatedTime)) {
         return { ok: false, error: 'estimatedTime 必须是数字' };
@@ -5919,14 +6275,24 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         normalized: {
           taskId: args.taskId.trim(),
           date: args.date.trim(),
-          ...(typeof args.effectiveDate === 'string' ? { effectiveDate: args.effectiveDate.trim() } : {}),
+          ...(args.effectiveDate !== undefined
+            ? { effectiveDate: args.effectiveDate === null || (typeof args.effectiveDate === 'string' && args.effectiveDate.trim() === '') ? null : (args.effectiveDate as string).trim() }
+            : {}),
           ...(args.status !== undefined ? { status: args.status } : {}),
           ...(typeof args.title === 'string' ? { title: args.title } : {}),
-          ...(typeof args.description === 'string' ? { description: args.description } : {}),
+          ...(args.description !== undefined
+            ? { description: args.description === null || (typeof args.description === 'string' && args.description.trim() === '') ? null : (args.description as string) }
+            : {}),
           ...(args.estimatedTime !== undefined ? { estimatedTime: args.estimatedTime } : {}),
-          ...(typeof args.startTime === 'string' ? { startTime: args.startTime.trim() } : {}),
-          ...(typeof args.endTime === 'string' ? { endTime: args.endTime.trim() } : {}),
-          ...(typeof args.color === 'string' ? { color: args.color } : {}),
+          ...(args.startTime !== undefined
+            ? { startTime: args.startTime === null || (typeof args.startTime === 'string' && args.startTime.trim() === '') ? null : (args.startTime as string).trim() }
+            : {}),
+          ...(args.endTime !== undefined
+            ? { endTime: args.endTime === null || (typeof args.endTime === 'string' && args.endTime.trim() === '') ? null : (args.endTime as string).trim() }
+            : {}),
+          ...(args.color !== undefined
+            ? { color: args.color === null || (typeof args.color === 'string' && args.color.trim() === '') ? null : (args.color as string) }
+            : {}),
           ...(args.scene !== undefined ? { scene: args.scene } : {}),
           ...(args.quadrant !== undefined ? { quadrant: args.quadrant } : {}),
           ...(args.deletedAt !== undefined ? { deletedAt: args.deletedAt } : {}),
@@ -5985,6 +6351,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 : { deletedAt: undefined }),
               updatedAt: writeNowIso,
             };
+            if (args.effectiveDate === null) delete nextRecord.effectiveDate;
+            if (args.description === null) delete nextRecord.descriptionOverride;
+            if (args.startTime === null) delete nextRecord.startTimeOverride;
+            if (args.endTime === null) delete nextRecord.endTimeOverride;
+            if (args.color === null) delete nextRecord.colorOverride;
 
             draft.taskOccurrences = idx >= 0
               ? list.map((o, i) => (i === idx ? nextRecord : o))
@@ -6236,9 +6607,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       endTime: { type: 'string' },
       duration: { type: 'number' },
       tag: { type: 'string' },
-      content: { type: 'string' },
-      taskId: { type: 'string' },
-      habitId: { type: 'string' },
+      content: { type: ['string', 'null'] },
+      taskId: { type: ['string', 'null'] },
+      habitId: { type: ['string', 'null'] },
       isConcurrent: { type: 'boolean' },
       allowCrossMidnight: { type: 'boolean' },
     }),
@@ -6278,9 +6649,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           ...(typeof args.duration === 'number' ? { duration: args.duration } : {}),
           ...(typeof args.tag === 'string' ? { tag: args.tag } : {}),
-          ...(typeof args.content === 'string' ? { content: args.content } : {}),
-          ...(typeof args.taskId === 'string' ? { taskId: args.taskId } : {}),
-          ...(typeof args.habitId === 'string' ? { habitId: args.habitId } : {}),
+          ...(args.content !== undefined
+            ? { content: args.content === null || (typeof args.content === 'string' && args.content.trim() === '') ? null : (args.content as string) }
+            : {}),
+          ...(args.taskId !== undefined
+            ? { taskId: args.taskId === null || (typeof args.taskId === 'string' && args.taskId.trim() === '') ? null : (args.taskId as string) }
+            : {}),
+          ...(args.habitId !== undefined
+            ? { habitId: args.habitId === null || (typeof args.habitId === 'string' && args.habitId.trim() === '') ? null : (args.habitId as string) }
+            : {}),
           ...(typeof args.isConcurrent === 'boolean' ? { isConcurrent: args.isConcurrent } : {}),
           ...(allowCrossMidnight ? { allowCrossMidnight: true } : {}),
         },
@@ -6313,9 +6690,21 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             endTime,
             duration,
             tag: isNonEmptyString(args.tag) ? args.tag.trim() : target.tag,
-            content: isNonEmptyString(args.content) ? args.content.trim() : target.content,
-            taskId: isNonEmptyString(args.taskId) ? args.taskId.trim() : target.taskId,
-            habitId: isNonEmptyString(args.habitId) ? args.habitId.trim() : target.habitId,
+            content: args.content === null
+              ? undefined
+              : isNonEmptyString(args.content)
+                ? args.content.trim()
+                : target.content,
+            taskId: args.taskId === null
+              ? undefined
+              : isNonEmptyString(args.taskId)
+                ? args.taskId.trim()
+                : target.taskId,
+            habitId: args.habitId === null
+              ? undefined
+              : isNonEmptyString(args.habitId)
+                ? args.habitId.trim()
+                : target.habitId,
             isConcurrent: typeof args.isConcurrent === 'boolean' ? args.isConcurrent : target.isConcurrent,
             allowCrossMidnight,
           },
@@ -6632,11 +7021,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           if (
             !Array.isArray(args.frequency.days)
             || args.frequency.days.length === 0
-            || !args.frequency.days.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+            || !args.frequency.days.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 7)
           ) {
-            return { ok: false, error: 'habit.update weekly 频率的 days 必须为 0..6 的整数数组' };
+            return { ok: false, error: 'habit.update weekly 频率的 days 必须为 0..7（0 或 7 均代表周日）的整数数组' };
           }
-          normalizedFrequency = { type: 'weekly', days: Array.from(new Set(args.frequency.days as number[])) };
+          normalizedFrequency = {
+            type: 'weekly',
+            days: Array.from(new Set((args.frequency.days as number[]).map((d) => (d === 7 ? 0 : d)))),
+          };
         } else if (fType === 'monthly') {
           if (
             !Array.isArray(args.frequency.days)
@@ -6675,7 +7067,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     prepare: (args, snapshot) => {
       const habitId = args.habitId as string;
-      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt);
+      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && (!h.deletedAt || h.archived));
       if (!target) {
         return {
           ok: false,
@@ -6697,6 +7089,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 changedKeys: [],
                 data: { missing: true, habitId: target.id },
                 summary: `习惯已不存在：${target.id}`,
+                undoToken: '',
                 mutatedCollections: [],
               };
             }
@@ -6712,6 +7105,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               ...(typeof args.icon === 'string' ? { icon: args.icon.trim() } : {}),
               ...(typeof args.color === 'string' ? { color: args.color.trim() } : {}),
               ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
+              ...(args.archived === false ? { deletedAt: null } : {}),
               updatedAt: writeNowIso,
             };
             draft.habits = list.map((h, i) => (i === idx ? updated : h));
@@ -6837,8 +7231,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (args.icons !== undefined && (!Array.isArray(args.icons) || !args.icons.every((x) => typeof x === 'string'))) {
         return { ok: false, error: 'icons 必须是字符串数组' };
       }
-      if (args.tags !== undefined && (!Array.isArray(args.tags) || !args.tags.every((x) => typeof x === 'string'))) {
-        return { ok: false, error: 'tags 必须是字符串数组' };
+      let normalizedFavTags: FoodSource[] | undefined;
+      if (args.tags !== undefined) {
+        const tagRes = normalizeFoodSourceTags(args.tags, 'dietFavorite.upsert');
+        if (!tagRes.ok) {
+          return { ok: false, error: tagRes.error };
+        }
+        normalizedFavTags = tagRes.tags;
       }
       if (args.feeling !== undefined && !VALID_DIET_FEELINGS.includes(args.feeling as DietFeeling)) {
         return { ok: false, error: 'feeling 取值不合法' };
@@ -6849,7 +7248,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           name: args.name.trim(),
           ...(typeof args.id === 'string' && args.id.trim() ? { id: args.id.trim() } : {}),
           ...(args.icons !== undefined ? { icons: args.icons } : {}),
-          ...(args.tags !== undefined ? { tags: args.tags } : {}),
+          ...(normalizedFavTags !== undefined ? { tags: normalizedFavTags } : {}),
           ...(args.feeling !== undefined ? { feeling: args.feeling } : {}),
           ...(args.lastUsedAt !== undefined ? { lastUsedAt: args.lastUsedAt } : {}),
         },
@@ -6864,9 +7263,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
       const list = snapshot.dietFavorites ?? [];
-      const existing = args.id
-        ? list.find((f) => f.id === args.id)
-        : list.find((f) => !f.deletedAt && f.name.trim().toLowerCase() === name.toLowerCase());
+      let existing: DietFavorite | undefined;
+      if (args.id) {
+        existing = list.find((f) => f.id === args.id && !f.deletedAt);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到要更新的饮食常吃收藏：${args.id as string}`, true),
+          };
+        }
+      } else {
+        existing = list.find((f) => !f.deletedAt && f.name.trim().toLowerCase() === name.toLowerCase());
+      }
 
       return {
         ok: true,
@@ -6996,6 +7404,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     parameters: buildObjectSchema(['goal'], {
       date: { type: 'string' },
       goal: { type: 'number' },
+      syncGlobalDefault: { type: 'boolean', description: '是否同步更新全局每日默认饮水目标设置（默认 false）' },
     }),
     validateArgs: (args) => {
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
@@ -7004,11 +7413,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (!isFiniteNumber(args.goal) || args.goal < 100 || args.goal > 10000) {
         return { ok: false, error: 'goal 必须是 100..10000 毫升之间的数字' };
       }
+      if (args.syncGlobalDefault !== undefined && typeof args.syncGlobalDefault !== 'boolean') {
+        return { ok: false, error: 'syncGlobalDefault 必须为布尔值' };
+      }
       return {
         ok: true,
         normalized: {
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           goal: Math.round(args.goal),
+          ...(typeof args.syncGlobalDefault === 'boolean' ? { syncGlobalDefault: args.syncGlobalDefault } : {}),
         },
       };
     },
@@ -7016,6 +7429,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const goal = args.goal as number;
+      const syncGlobalDefault = args.syncGlobalDefault === true;
       const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
       const existing = (snapshot.waterRecords ?? []).find((r) => r.date === date);
 
@@ -7029,23 +7443,32 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso, makeId) => {
             const current = draft.waterRecords ?? [];
             const prev = current.find((r) => r.date === date) ?? null;
+            const prevDefaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
             const res = setWaterGoalOnRecords(
               current,
               { date, goal },
               { defaultGoal, nowIso: writeNowIso, createId: makeId },
             );
             draft.waterRecords = res.records;
+            const changedKeys: Array<keyof DBData> = ['waterRecords'];
+            if (syncGlobalDefault) {
+              draft.settings = mergeSettingsPatch(draft.settings ?? {}, {
+                diet: { dailyWaterGoal: goal },
+              } as AppSettingsPatch);
+              changedKeys.push('settings');
+            }
             return {
-              changedKeys: ['waterRecords'],
-              data: { water: res.record },
-              summary: `已将 ${date} 饮水目标调整为 ${goal}ml`,
+              changedKeys,
+              data: { water: res.record, ...(syncGlobalDefault ? { globalDefaultGoal: goal } : {}) },
+              summary: `已将 ${date} 饮水目标调整为 ${goal}ml${syncGlobalDefault ? '（并同步全局默认目标）' : ''}`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'waterRecords',
                 date,
                 previousRecord: prev,
+                ...(syncGlobalDefault ? { previousDefaultGoal: prevDefaultGoal } : {}),
               }),
-              mutatedCollections: ['waterRecords'],
+              mutatedCollections: [...changedKeys],
             };
           },
         },
@@ -7587,7 +8010,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ok: false,
       outcome: blockedOutcome('error', '请通过异步路径生成或保存回顾信', false),
     }),
-    prepareAsync: async (args, snapshot, ctx, nowIso) => {
+    prepareAsync: async (args, snapshot, ctx, nowIso, approved) => {
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       const fallbackRange = getWeekRangeForDate(
@@ -7613,6 +8036,50 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         && isPlainRecord(suggestedAction)
         && isNonEmptyString(suggestedAction.title)
         && isNonEmptyString(encouragement);
+
+      if (hasFullDirectPayload) {
+        const directText = [
+          encouragement ?? '',
+          suggestedAction?.title ?? '',
+          suggestedAction?.note ?? '',
+          ...(observations ?? []).map((o) => o?.text ?? ''),
+        ].join('\n');
+        if (containsSensitiveCredential(directText).matched) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'permission_denied',
+              '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入每周回顾信。',
+              false,
+            ),
+          };
+        }
+      }
+
+      const preExisting = (snapshot.reflectionLetters ?? []).find(
+        (l) => !l.deletedAt && l.weekStart === weekStart,
+      );
+
+      // 若目标周已有回顾信且尚未获得用户确认，先返回待确认草案，避免在审批前浪费一次 LLM 生成调用
+      if (!hasFullDirectPayload && preExisting && !approved) {
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [{ collection: 'reflectionLetters', entityId: preExisting.id }],
+            targetCount: 1,
+            overwritesExisting: true,
+            label: '重新生成并覆盖每周回顾信',
+            summary: `重新生成并覆盖 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
+            mutate: () => ({
+              changedKeys: [],
+              data: { letter: preExisting },
+              summary: `待确认覆盖 ${weekStart} ~ ${weekEnd} 每周回顾信`,
+              undoToken: '',
+              mutatedCollections: [],
+            }),
+          },
+        };
+      }
 
       if (!hasFullDirectPayload) {
         if (!deps.generateReflectionLetter) {
@@ -7705,6 +8172,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               encouragement: encouragement!,
               privacyLevel: 'S1-local',
               derivedFrom: derivedFrom ?? [],
+              ...(prev?.lastWeekReview ? { lastWeekReview: prev.lastWeekReview } : {}),
+              ...(prev?.aiOperationDigest ? { aiOperationDigest: prev.aiOperationDigest } : {}),
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
               deletedAt: null,
@@ -7763,6 +8232,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      if (typeof args.rewrittenTitle === 'string' && containsSensitiveCredential(args.rewrittenTitle).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入回顾信行动建议。',
+            false,
+          ),
+        };
+      }
       const letterId = args.letterId as string;
       const target = (snapshot.reflectionLetters ?? []).find((l) => l.id === letterId && !l.deletedAt);
       if (!target) {
@@ -7817,6 +8296,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               const title = action === 'rewrite'
                 ? (args.rewrittenTitle as string)
                 : prev.suggestedAction.title;
+              const inferredScene = inferTaskSceneFromText(title, prev.suggestedAction.note)
+                ?? getFallbackTaskScene();
+              const defaultColor = getDefaultTaskColorFromSettings(draft.settings);
               createdTaskId = makeId();
               const newTask: Task = {
                 id: createdTaskId,
@@ -7824,7 +8306,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 ...(prev.suggestedAction.note ? { description: prev.suggestedAction.note } : {}),
                 status: 'todo',
                 planDate: defaultDate,
+                startDate: defaultDate,
                 dateMode: 'single',
+                scene: inferredScene,
+                quadrant: getFallbackTaskQuadrant(),
+                color: defaultColor,
                 isDailyPlan: true,
                 timeSpent: 0,
                 createdAt: writeNowIso,
@@ -8354,6 +8840,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     sleepBatchUpsertTool,
     sleepSoftDeleteTool,
     dietCreateTool,
+    dietUpdateTool,
     dietSoftDeleteTool,
     dietFavoriteUpsertTool,
     dietFavoriteSoftDeleteTool,

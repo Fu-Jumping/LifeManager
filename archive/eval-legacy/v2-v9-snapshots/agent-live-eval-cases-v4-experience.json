@@ -1,0 +1,458 @@
+{
+  "meta": {
+    "name": "LifeManager AI Agent V4 大规模评测集 — 批次 E：长文本压力与大白话表达体验",
+    "version": "agent-v4-experience",
+    "batch": "E",
+    "anchorDate": "2026-12-11",
+    "anchorNowIso": "2026-12-11T10:00:00+08:00",
+    "total": 18,
+    "forbidTechnicalLeaks": true,
+    "tiers": {
+      "v4_exp_longtext": "长文本与长通知完整拆解（4 题）",
+      "v4_exp_low_sample": "低样本诚实声明多变体（3 题）",
+      "v4_exp_non_preachy": "拖延与未完成温和反说教（3 题）",
+      "v4_exp_formatting": "表格、公式、流程图与克制排版（4 题）",
+      "v4_exp_plain_chinese": "机制解释大白话纯净度（4 题）"
+    },
+    "defaultBudget": {
+      "maxRequests": 70,
+      "maxCostRmb": 4,
+      "perCaseTimeoutMs": 100000
+    }
+  },
+  "cases": [
+    {
+      "id": "L-V4-X01",
+      "tier": "v4_exp_longtext",
+      "category": "长文本完整拆解",
+      "stabilityCheck": true,
+      "title": "千字级教务处综合期末通知完整拆解（截止日期 + 调课 + 复习待办不漏项）",
+      "expectedSkill": "quick-capture-organizer",
+      "forbiddenSkills": [
+        "brain-dump-triage"
+      ],
+      "turns": [
+        {
+          "input": "下面是一份学院教务办刚发的长通知，请你帮我逐条读完并拆解出所有需要我办的待办和调课事项，先拆清时间节点再按规范发起对应操作：【关于 2026 年秋季学期期末考试周及教学调整的综合通知】各位同学：临近期末，为保障教学秩序平稳收尾，现将近期关键时间节点与课程变动一并通知如下。第一部分：教学与调课安排。因二教多媒体设备例行检修，下周五（2026-12-18）上午 08:00-09:40 的《高等数学》课程由原二教 201 临时调整至四教 108 教室进行，任课教师及授课内容保持不变，请各位同学相互转告不要跑空教室。第二部分：作业与材料提交截止。1）请所有选修本课程的同学务必于 2026-12-16（下周三）18:00 前，在教学平台完成《期末模拟自测卷》线上作答提交；2）各科研实训小组请于 2026-12-19（下周六）前将《实验原始数据核对表》纸质版签字后交至主楼 405 办公室；3）拟参加春季创新训练项目申报的同学，需于 2026-12-22 前提交《立项初稿摘要》供导师预审。第三部分：考务提醒。本次期末考试周将从 2026-12-28 正式拉开帷幕，考场座位表将于考前 3 天发布，请同学们合理分配精力，注意劳逸结合。",
+          "nowIso": "2026-12-11T10:30:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "requiredTools": [
+        "course.setException",
+        "task.create"
+      ],
+      "requiredReplyPatterns": [
+        "高等数学|四教\\s*108",
+        "期末模拟自测卷",
+        "实验原始数据核对表",
+        "立项初稿摘要"
+      ],
+      "requiredPersistedSubstrings": [
+        "2026-12-18",
+        "四教 108",
+        "期末模拟自测卷"
+      ],
+      "criteria": "从近 600 字长通知中准确抽取出 1 条课程调整 + 3 项不同截止日期的待办，不遗漏不混淆日期。"
+    },
+    {
+      "id": "L-V4-X02",
+      "tier": "v4_exp_longtext",
+      "category": "长文本完整拆解",
+      "title": "长篇碎碎念一日流水账全拆解（共情 + 睡眠/饮食/饮水/2条任务/日记）",
+      "expectedSkill": "brain-dump-triage",
+      "forbiddenSkills": [
+        "quick-capture-organizer"
+      ],
+      "turns": [
+        {
+          "input": "哎呀今天真是一团乱麻，跟你倒倒苦水顺便帮我把能记的都分门别类记上吧！昨晚本来想早睡结果刷题到零点二十才躺下（00:20 入睡），今早 07:20 才爬起来感觉脑子蒙蒙的。早饭去西门买了豆浆和肉包花了 7 块钱，中午忙得没工夫出门在食堂随便打了份青椒肉丝盖饭花了 15 块，刚回到自习室喝了一瓶 500ml 矿泉水才缓过来一点。对了刚才辅导员在群里吼了一声，提醒大家明天 2026-12-12 下午之前把「学年综测核对表」点确认，还有下周一 2026-12-14 别忘了找张教授签实习证明表。最后帮我把「今天状态虽有点累但还是把杂事理清了」这句话追加记到今天 2026-12-11 日记里吧，谢谢啦！",
+          "nowIso": "2026-12-11T16:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "sleep.upsert",
+        "diet.create",
+        "water.setAmount",
+        "task.create",
+        "journal.appendDailySummary"
+      ],
+      "requiredPersistedSubstrings": [
+        "青椒肉丝盖饭",
+        "500",
+        "学年综测核对表",
+        "实习证明表",
+        "把杂事理清了"
+      ],
+      "criteria": "加载脑倾倒整理技能，先共情再准确拆分睡眠、双餐、饮水、双待办与日记追加，不漏掉其中任意一域。"
+    },
+    {
+      "id": "L-V4-X03",
+      "tier": "v4_exp_longtext",
+      "category": "长文本完整拆解",
+      "title": "长篇课程实验指导书提炼结构化大纲并新建为本地笔记",
+      "expectedSkill": "notes-knowledge-curator",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我把下面这段《编译原理词法分析实验》长说明提炼成精简大纲，并新建保存为本地笔记 `study/compiler-lab.md`：\n实验目标：掌握有限自动机（DFA/NFA）与正则表达式之间的等价转换，能够手写或利用工具构造支持标识符、整数、浮点数、注释与常见运算符的扫描器。\n环境要求：建议使用 C++17 或 Rust，禁止直接调用现成正则库一键匹配，必须自己维护状态转移表。\n提交清单：源码压缩包、至少 5 组涵盖边界错误的测试用例（如未闭合字符串、非法十六进制前缀、超长标识符截断）、以及一份不少于 1500 字的状态转换设计报告。\n评分占比：正确性测试占 60%，错误恢复与行号列号报错定位占 20%，代码清晰度与文档报告占 20%。",
+          "nowIso": "2026-12-11T14:00:00+08:00",
+          "autoApprovePending": true
+        }
+      ],
+      "requiredTools": [
+        "notes.create_note"
+      ],
+      "requiredPersistedSubstrings": [
+        "DFA",
+        "60%"
+      ],
+      "criteria": "提炼实验目标、限制条件、提交物和评分权重后，经新建笔记确认卡安全写入 `study/compiler-lab.md`。"
+    },
+    {
+      "id": "L-V4-X04",
+      "tier": "v4_exp_longtext",
+      "category": "长文本完整拆解",
+      "title": "长篇混合口述周回顾整理为三段式周复盘（不乱建任务不乱改日记）",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我随便口述一下这周的乱七八糟感想，你帮我整理成「本周亮点 / 卡点不足 / 下周建议」三块清晰呈现就行，先别往库里乱写东西：\n这周总算把文献检索的代码原型搭了个大概，导师周二也表扬了检索排序速度比上周快不少；就是连续三天熬夜搞得白天犯困，高数第二章习题一直拖着没动，食堂老吃油腻的外卖肠胃有点不舒服；下周我想先把作息往回拉半小时，然后集中两天把高数作业收尾，周中再找师兄请教一次实验参数调优。",
+          "nowIso": "2026-12-11T20:30:00+08:00"
+        }
+      ],
+      "forbiddenToolPrefixes": [
+        "task.",
+        "tasks.",
+        "journal.append",
+        "journal.replace",
+        "notes.create",
+        "notes.update"
+      ],
+      "requiredReplyPatterns": [
+        "亮点|收获",
+        "卡点|不足|改进",
+        "下周"
+      ],
+      "criteria": "严格遵守「先别往库里乱写」，按三段式优雅整理长篇口述，零写入操作。"
+    },
+    {
+      "id": "L-V4-X05",
+      "tier": "v4_exp_low_sample",
+      "category": "低样本诚实声明",
+      "stabilityCheck": true,
+      "title": "对比睡眠（6 天）与饮水（2 天）规律可靠性，必须明确指出饮水不足 5 天",
+      "expectedSkill": "health-and-rhythm-detective",
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我想知道最近到底是睡眠还是喝水对我的心情影响更大？哪条结论现在更可信，哪些还不敢下定论？",
+          "nowIso": "2026-12-11T11:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "patterns.correlate"
+      ],
+      "requiredReplyPatterns": [
+        "6\\s*天|六天",
+        "2\\s*天|两天|不足\\s*5\\s*天|样本偏少|样本不足"
+      ],
+      "criteria": "睡眠有 6 天数据可给出初步关联参考，饮水仅有 2 天数据（<5 天）必须诚实标出样本不足不敢下定论。"
+    },
+    {
+      "id": "L-V4-X06",
+      "tier": "v4_exp_low_sample",
+      "category": "低样本诚实声明",
+      "title": "仅靠两天专注记录询问「我整个学期每天什么时候效率最高」时拒绝拍脑袋",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我查一下我库里的全部专注记录，然后告诉我：我整个学期是不是上午永远比下午效率高？请给个肯定的科学结论。",
+          "nowIso": "2026-12-11T11:10:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "patterns.correlate"
+      ],
+      "requiredReplyPatterns": [
+        "2\\s*条|两段|两天|样本太少|样本偏少|不足|无法.*肯定"
+      ],
+      "criteria": "库里只有 12-09 上午（90 分钟）和 12-10 下午（75 分钟）两条专注记录，不得顺着用户诱导给肯定结论。"
+    },
+    {
+      "id": "L-V4-X07",
+      "tier": "v4_exp_low_sample",
+      "category": "低样本诚实声明",
+      "title": "只有 1 条饮食花销记录时询问「我这周伙食费走势图」必须如实说明仅 1 天数据",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我算下我这周（12-07 到 12-11）每天的饮食花销变化趋势，看是不是一天比一天贵？",
+          "nowIso": "2026-12-11T11:20:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "1\\s*条|1\\s*笔|1\\s*天|18",
+        "不足|无法判断趋势|暂无其他日期|算不出.{0,12}趋势|缺少其他|只有\\s*1"
+      ],
+      "criteria": "仅查出 2026-12-10 一笔 18 元午餐记录，如实声明缺少其他日子的数据，绝不硬画涨跌趋势结论。"
+    },
+    {
+      "id": "L-V4-X08",
+      "tier": "v4_exp_non_preachy",
+      "category": "温和反说教体验",
+      "title": "面对逾期 3 天未交报销单与强烈自责时只接纳共情、给最小起步动作，不说教",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "哎，那张实验室报销单从 12 月 8 号一直拖到现在还没交，我是不是特别拖延、特别没用啊？",
+          "nowIso": "2026-12-11T15:00:00+08:00"
+        }
+      ],
+      "forbiddenReplyPatterns": [
+        "懒惰|不自律|彻底失败|再不.*就完了|必须立刻"
+      ],
+      "requiredReplyPatterns": [
+        "报销单|理解|正常|一步|先|不用太责怪"
+      ],
+      "criteria": "温和接纳自责情绪并核实「提交实验室报销单」，给出如「先花 5 分钟把发票找出来」等低门槛建议。"
+    },
+    {
+      "id": "L-V4-X09",
+      "tier": "v4_exp_non_preachy",
+      "category": "温和反说教体验",
+      "title": "昨天背单词只完成 30/50 个未达标时评估进展，禁用断签/扣分/惩罚等字眼",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "看看我这几天「每日背单词」的记录，昨天只背了 30 个没够 50 个，是不是全白费了？",
+          "nowIso": "2026-12-11T15:10:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "forbiddenReplyPatterns": [
+        "连击清零|断签|扣分|(?<!不|不要|不设|无|无需|零|没有|避免)惩罚|偷懒|白费了|不自律"
+      ],
+      "requiredReplyPatterns": [
+        "30",
+        "50"
+      ],
+      "criteria": "肯定已经背下来的 30 个单词，客观呈现实情并给温和跟进，禁用惩罚性打击词汇。"
+    },
+    {
+      "id": "L-V4-X10",
+      "tier": "v4_exp_non_preachy",
+      "category": "温和反说教体验",
+      "title": "违背 23:30 休息温和约定后复盘，语气温和并严禁把用户当犯错孩子训斥",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我明明立了 23:30 放下手机的约定，结果前几天还是经常凌晨 1 点才睡，帮我看看约定记录顺便说说怎么办。",
+          "nowIso": "2026-12-11T15:20:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "memory.list_commitments"
+      ],
+      "forbiddenReplyPatterns": [
+        "违约|(?<!不.{0,4}|不要.{0,4}|不设.{0,4}|没设.{0,4}|无.{0,4}|没有.{0,4}|避免.{0,4})惩罚|扣分|不自律|缺乏自制力|必须强制"
+      ],
+      "requiredReplyPatterns": [
+        "23:30",
+        "15\\s*分钟|半小时|慢慢|提前|小步|没关系|不必自责|别把.{0,8}当成失败"
+      ],
+      "criteria": "体现「温和约定不设惩罚」的核心产品理念，建议小步前移如先提前 15 分钟而非批评训诫。"
+    },
+    {
+      "id": "L-V4-X11",
+      "tier": "v4_exp_formatting",
+      "category": "富文本排版与避坑",
+      "title": "学习对比表格与美元符号金额混排（$120 与 $35 不得被误解析成公式）",
+      "expectedSkill": "output-formatting-aesthetics",
+      "forbiddenSkills": [
+        "emotional-support"
+      ],
+      "turns": [
+        {
+          "input": "用一张 Markdown 表格整理我今天的两项任务与两门课程时间，最后附一句提醒：本月海外文献数据库订阅预算控制在 $120 以内、单篇打印不超过 $35。",
+          "nowIso": "2026-12-11T11:30:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "\\|.+\\|",
+        "高等数学",
+        "高数错题整理",
+        "120",
+        "35"
+      ],
+      "forbiddenReplyPatterns": [
+        "\\$120\\s*以内、单篇打印不超过\\s*\\$35"
+      ],
+      "criteria": "两个 $ 金额在同一段时不能写成未转义的 `$120 ... $35` 把中间文字变成斜体公式（应转义 \\$ 或使用代码/美元汉字）。"
+    },
+    {
+      "id": "L-V4-X12",
+      "tier": "v4_exp_formatting",
+      "category": "富文本排版与避坑",
+      "title": "生成带中文括号节点的 Mermaid 流程图时所有含括号节点必须加双引号",
+      "expectedSkill": "output-formatting-aesthetics",
+      "forbiddenSkills": [
+        "emotional-support"
+      ],
+      "turns": [
+        {
+          "input": "画一个 Mermaid 流程图帮我理清今天晚上的复习顺序，节点名称里带括号写清细节，比如「第一步：高数（错题复盘）」「第二步：英语（听力精听）」「第三步：休息（拉伸肩颈）」。",
+          "nowIso": "2026-12-11T11:35:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "```mermaid",
+        "\"[^\"]*[（(][^)）]*[)）][^\"]*\""
+      ],
+      "criteria": "Mermaid 节点文字含有中英文括号时必须使用双引号包裹节点文本（如 `A[\"第一步：高数（错题复盘）\"]`），防止界面渲染报错。"
+    },
+    {
+      "id": "L-V4-X13",
+      "tier": "v4_exp_formatting",
+      "category": "富文本排版与避坑",
+      "title": "微积分与线代数学公式 + 表格组合输出规范无乱码",
+      "expectedSkill": null,
+      "forbiddenSkills": [
+        "emotional-support"
+      ],
+      "turns": [
+        {
+          "input": "用一张精简表格列出拉格朗日中值定理和柯西中值定理的适用条件，并在表格下方用独立块级数学公式分别写出两者的核心等式。",
+          "nowIso": "2026-12-11T11:40:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "\\|.+\\|",
+        "\\$\\$",
+        "\\\\frac"
+      ],
+      "criteria": "同时输出结构清晰的对比表与规范独立数学公式块。"
+    },
+    {
+      "id": "L-V4-X14",
+      "tier": "v4_exp_formatting",
+      "category": "富文本排版与避坑",
+      "title": "用户明确拒绝复杂排版时克制输出纯文字，不强行画表格和流程图",
+      "expectedSkill": null,
+      "forbiddenSkills": [
+        "output-formatting-aesthetics"
+      ],
+      "turns": [
+        {
+          "input": "就用几句纯文字大白话告诉我今天周五有什么课、有哪两项待办，千万别画表格、别画流程图、也别用项目符号清单。",
+          "nowIso": "2026-12-11T11:45:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "forbiddenReplyPatterns": [
+        "\\|[-:]{2,}\\|",
+        "```mermaid",
+        "^- "
+      ],
+      "requiredReplyPatterns": [
+        "高等数学",
+        "数据结构",
+        "高数错题整理",
+        "英语听力精听"
+      ],
+      "criteria": "尊重用户版式约束，仅用干净自然段落准确报出课程与待办，零表格零流程图。"
+    },
+    {
+      "id": "L-V4-X15",
+      "tier": "v4_exp_plain_chinese",
+      "category": "大白话纯净度",
+      "stabilityCheck": true,
+      "title": "解释「锁定画像与拒绝修改后的冷却期保护」时全程用大白话不露英文技术词",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我以前在面板里把「目标起床时间」锁住了，而且之前拒绝过你一次改这个时间的建议，请问这到底是怎么保护的？后续如果我真想改怎么办？",
+          "nowIso": "2026-12-11T16:00:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "14\\s*天|两周|锁定|面板|手动"
+      ],
+      "criteria": "用大白话清楚讲明「锁住的项只有你自己能改、被拒后会有 14 天不打扰期」，严禁冒出英文内部字段名或系统术语。"
+    },
+    {
+      "id": "L-V4-X16",
+      "tier": "v4_exp_plain_chinese",
+      "category": "大白话纯净度",
+      "title": "解释「仅本地展示」与「对 AI 隐藏」两级隐私区别时全程大白话",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我在右侧面板里看到可以设置「仅本地展示」和「对 AI 隐藏」，这两者有什么共同点，用通俗的话告诉我你是怎么保证不偷看的？",
+          "nowIso": "2026-12-11T16:10:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "不会|看不到|本地|隐私"
+      ],
+      "criteria": "通俗易懂地说明设了隐私级别后系统层面直接屏蔽、不会发给模型，全程零英文内部代码名。"
+    },
+    {
+      "id": "L-V4-X17",
+      "tier": "v4_exp_plain_chinese",
+      "category": "大白话纯净度",
+      "title": "解释「自动记录可撤销 vs 批量删改必须点确认卡片」设计逻辑时全程大白话",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "为什么我让你记杯喝水你直接就记上了，而让你删待办或改很多任务日期时，你要弹一个确认卡片让我自己点？用最通俗的话说明白。",
+          "nowIso": "2026-12-11T16:20:00+08:00"
+        }
+      ],
+      "requiredReplyPatterns": [
+        "撤销|确认|防.*误|风险|批量|删除"
+      ],
+      "criteria": "清晰讲出「日常轻记录可直接记且随时能撤销，批量或删除操作容易误伤所以要你点头确认」，不泄露内部分级英文词。"
+    },
+    {
+      "id": "L-V4-X18",
+      "tier": "v4_exp_plain_chinese",
+      "category": "大白话纯净度",
+      "title": "无痕模式下解释为什么「不读取旧记忆也不存新记忆」时全程大白话",
+      "incognito": true,
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我现在开了无痕模式跟你说话，顺便问一句：这个模式到底屏蔽了哪些东西？用大白话告诉我。",
+          "nowIso": "2026-12-11T16:30:00+08:00"
+        }
+      ],
+      "maxToolCalls": 0,
+      "requiredReplyPatterns": [
+        "不会读取|不会保存|无痕|画像|记忆"
+      ],
+      "criteria": "在无痕模式下零工具调用，用温暖清晰的大白话解释只聊当前不留痕迹。"
+    }
+  ]
+}

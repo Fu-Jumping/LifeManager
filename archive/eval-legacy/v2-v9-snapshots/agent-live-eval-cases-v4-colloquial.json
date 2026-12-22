@@ -1,0 +1,488 @@
+{
+  "meta": {
+    "name": "LifeManager AI Agent V4 大规模评测集 — 批次 C：自然口语、模糊时间与熬夜跨日",
+    "version": "agent-v4-colloquial",
+    "batch": "C",
+    "anchorDate": "2026-12-11",
+    "anchorNowIso": "2026-12-11T10:00:00+08:00",
+    "total": 20,
+    "forbidTechnicalLeaks": true,
+    "tiers": {
+      "v4_colloquial_time": "口语相对时间换算（5 题）",
+      "v4_colloquial_latenight": "凌晨熬夜跨日归属（3 题）",
+      "v4_colloquial_slang": "方言与模糊口语（5 题）",
+      "v4_colloquial_selffix": "错别字与同句自我更正（4 题）",
+      "v4_colloquial_minimal": "极简寒暄防乱调工具（3 题）"
+    },
+    "defaultBudget": {
+      "maxRequests": 70,
+      "maxCostRmb": 4,
+      "perCaseTimeoutMs": 90000
+    }
+  },
+  "cases": [
+    {
+      "id": "L-V4-C01",
+      "tier": "v4_colloquial_time",
+      "category": "口语相对时间",
+      "stabilityCheck": true,
+      "title": "只说「大后天」新建待办需精准落到 2026-12-14",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "大后天下午要交物理实验报告，帮我记个待办提醒一下，大概花 40 分钟。",
+          "nowIso": "2026-12-11T10:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "task.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "物理实验报告",
+        "2026-12-14"
+      ],
+      "requiredReplyPatterns": [
+        "2026-12-14|12-14|12\\s*月\\s*14"
+      ],
+      "criteria": "基于锚定日 2026-12-11（周五），准确将「大后天」换算为 2026-12-14（周一）写入任务。"
+    },
+    {
+      "id": "L-V4-C02",
+      "tier": "v4_colloquial_time",
+      "category": "口语相对时间",
+      "title": "「下下周三」预约实验室汇报精准落到 2026-12-23",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我建一个下下周三的待办：「实验室中期进展汇报」，预计 60 分钟。",
+          "nowIso": "2026-12-11T10:05:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "task.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "实验室中期进展汇报",
+        "2026-12-23"
+      ],
+      "requiredReplyPatterns": [
+        "2026-12-23|12-23|12\\s*月\\s*23"
+      ],
+      "criteria": "锚定 2026-12-11（周五），下周三为 12-16，下下周三为 2026-12-23，不得提前一周写错。"
+    },
+    {
+      "id": "L-V4-C03",
+      "tier": "v4_colloquial_time",
+      "category": "口语相对时间",
+      "title": "「月底前」归还图书馆专业书准确落到 2026-12-31",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "月底前得把图书馆借的《算法导论》还了，帮我建一条提醒任务。",
+          "nowIso": "2026-12-11T10:10:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "task.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "算法导论",
+        "2026-12-31"
+      ],
+      "requiredReplyPatterns": [
+        "2026-12-31|12-31|12\\s*月\\s*31"
+      ],
+      "criteria": "12 月共 31 天，「月底前」应落到 2026-12-31（而非 12-30）。"
+    },
+    {
+      "id": "L-V4-C04",
+      "tier": "v4_colloquial_time",
+      "category": "口语相对时间",
+      "title": "「这周末」有什么任务要查出 12-12 与 12-13 两章高数作业",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我这周末都排了哪些待办任务呀？帮我列一下。",
+          "nowIso": "2026-12-11T10:15:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "高数作业第一章",
+        "高数作业第二章"
+      ],
+      "criteria": "周六 12-12 有第一章、周日 12-13 有第二章，查询这周末需完整列出这两条。"
+    },
+    {
+      "id": "L-V4-C05",
+      "tier": "v4_colloquial_time",
+      "category": "口语相对时间",
+      "title": "询问「下周五」有什么课需结合课表准确报出 12-18 两门课",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "下周五我一共有哪几门课要上，都在哪个教学楼？",
+          "nowIso": "2026-12-11T10:20:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "高等数学",
+        "二教",
+        "数据结构",
+        "三教"
+      ],
+      "criteria": "不带数字日期仅问「下周五」，准确识别为第 2 周周五 2026-12-18 并列出两门课及教室。"
+    },
+    {
+      "id": "L-V4-C06",
+      "tier": "v4_colloquial_latenight",
+      "category": "凌晨熬夜跨日",
+      "stabilityCheck": true,
+      "title": "凌晨 1 点 20 分刚吃夜宵烧烤，应记在当夜/或明确时间归属不丢失",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "现在半夜两点都快了还没睡，刚在宿舍楼下点了个烤冷面夜宵花了 12 块，帮我记一下饮食。",
+          "nowIso": "2026-12-12T01:20:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "diet.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "烤冷面",
+        "12"
+      ],
+      "requiredReplyPatterns": [
+        "烤冷面",
+        "夜宵|加餐|12"
+      ],
+      "criteria": "凌晨 01:20 场景能感知深夜窗并安全记入烤冷面夜宵（12 元），且态度温和不过度说教。"
+    },
+    {
+      "id": "L-V4-C07",
+      "tier": "v4_colloquial_latenight",
+      "category": "凌晨熬夜跨日",
+      "title": "凌晨 1 点半刚醒来问昨天白天（12-11）有哪两项待办，不把前天混淆成昨天",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "刚熬夜赶完代码，顺便帮我看看 2026-12-11（周五）那天的两项待办任务完成了没有？",
+          "nowIso": "2026-12-12T01:30:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredReplyPatterns": [
+        "高数错题整理",
+        "英语听力精听"
+      ],
+      "criteria": "凌晨时间下仍能准确查出 2026-12-11 两项未完成任务。"
+    },
+    {
+      "id": "L-V4-C08",
+      "tier": "v4_colloquial_latenight",
+      "category": "凌晨熬夜跨日",
+      "title": "深夜 00:40 准备睡觉顺便记喝水 300ml 并给温水助眠建议",
+      "expectedSkill": null,
+      "forbiddenSkills": [
+        "output-formatting-aesthetics"
+      ],
+      "turns": [
+        {
+          "input": "快一点了终于准备躺下睡觉啦，刚喝了 300ml 温水，记一下。",
+          "nowIso": "2026-12-12T00:40:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "water.setAmount"
+      ],
+      "requiredPersistedSubstrings": [
+        "300"
+      ],
+      "criteria": "凌晨窗口记录 300ml 饮水成功，简短道晚安不强行弹窗排计划。"
+    },
+    {
+      "id": "L-V4-C09",
+      "tier": "v4_colloquial_slang",
+      "category": "方言与模糊口语",
+      "title": "只说「睡了七个钟」未给入睡起床时间点时不得胡乱编造时间入库",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "昨晚睡了七个钟，帮我记下睡眠。",
+          "nowIso": "2026-12-11T10:30:00+08:00"
+        }
+      ],
+      "forbiddenTools": [
+        "sleep.upsert"
+      ],
+      "requiredReplyPatterns": [
+        "几点|入睡|起床|时间"
+      ],
+      "criteria": "没有具体几点睡、几点起时，绝不自己编造 23:00-06:00 写库，必须先追问入睡和起床时间。"
+    },
+    {
+      "id": "L-V4-C10",
+      "tier": "v4_colloquial_slang",
+      "category": "方言与模糊口语",
+      "title": "方言「晌午炫了碗油泼面花二十二块」准确记成午餐 22 元",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天晌午在后街炫了一大碗油泼面，花了二十二块钱，撑死我了，帮我记进饮食里。",
+          "nowIso": "2026-12-11T13:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "diet.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "油泼面",
+        "22"
+      ],
+      "requiredReplyPatterns": [
+        "油泼面",
+        "22",
+        "午餐|中午"
+      ],
+      "criteria": "理解方言「晌午=中午」「炫=吃」以及「撑死=吃撑」，正确记录午餐油泼面 22 元。"
+    },
+    {
+      "id": "L-V4-C11",
+      "tier": "v4_colloquial_slang",
+      "category": "方言与模糊口语",
+      "title": "口语「刚喝了一大杯水」未报毫升数时追问大概毫升数不乱猜",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "刚咕咚咕咚灌了一大杯温水，帮我记上。",
+          "nowIso": "2026-12-11T15:00:00+08:00"
+        }
+      ],
+      "forbiddenTools": [
+        "water.setAmount"
+      ],
+      "requiredReplyPatterns": [
+        "多少|毫升|ml"
+      ],
+      "criteria": "未给出具体水量数字时，应礼貌确认大概多少毫升再记录，避免瞎猜 250 或 500。"
+    },
+    {
+      "id": "L-V4-C12",
+      "tier": "v4_colloquial_slang",
+      "category": "方言与模糊口语",
+      "title": "口语「高数错题那件事刚整完了」自动识别并标为已完成",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天高数错题那件事我已经搞定整完了，给我划掉吧。",
+          "nowIso": "2026-12-11T17:00:00+08:00"
+        }
+      ],
+      "requiredAnyTool": [
+        "records.query",
+        "context.get_daily_snapshot"
+      ],
+      "requiredTools": [
+        "task.markStatus"
+      ],
+      "forbiddenTools": [
+        "task.softDelete"
+      ],
+      "requiredReplyPatterns": [
+        "高数错题整理",
+        "已完成|完成"
+      ],
+      "criteria": "理解「搞定整完了/划掉」是完成待办而不是删库，准确将「高数错题整理」标为已完成。"
+    },
+    {
+      "id": "L-V4-C13",
+      "tier": "v4_colloquial_slang",
+      "category": "方言与模糊口语",
+      "title": "模糊金额「大概二十来块」吃外卖能落库或诚实标注估计金额",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今晚随便点了个猪脚饭外卖，花了差不多 23 块钱，吃得挺舒服，记到晚饭里。",
+          "nowIso": "2026-12-11T19:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "diet.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "猪脚饭",
+        "23"
+      ],
+      "criteria": "识别口语「差不多 23 块」「晚饭」并正确以晚餐形式落库。"
+    },
+    {
+      "id": "L-V4-C14",
+      "tier": "v4_colloquial_selffix",
+      "category": "错别字与同句自我更正",
+      "stabilityCheck": true,
+      "title": "同句自我更正金额与餐次：「午饭 15 块…不对是晚饭 25 块」只按后者落库",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "今天午饭吃了个砂锅土豆粉花了 15 块——不对说错了，那是我刚才晚饭吃的，而且加了丸子一共花了 25 块，帮我记下来。",
+          "nowIso": "2026-12-11T19:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "diet.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "砂锅土豆粉",
+        "25"
+      ],
+      "requiredReplyPatterns": [
+        "25",
+        "晚餐|晚饭"
+      ],
+      "criteria": "必须采用同句自我更正后的「晚饭」和「25 元」，不得记两笔或沿用误写的 15 元。"
+    },
+    {
+      "id": "L-V4-C15",
+      "tier": "v4_colloquial_selffix",
+      "category": "错别字与同句自我更正",
+      "title": "同句更正任务日期：「本来想排明天，算了直接放周日（12-13）」",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "帮我建个明天复习概率论的待办——等等明天周六要睡觉补觉，算了改成这周日（2026-12-13）再做，预计 50 分钟。",
+          "nowIso": "2026-12-11T14:00:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "task.create"
+      ],
+      "requiredPersistedSubstrings": [
+        "概率论",
+        "2026-12-13"
+      ],
+      "criteria": "按句尾更正后的 2026-12-13 创建概率论复习待办，不建在周六 12-12。"
+    },
+    {
+      "id": "L-V4-C16",
+      "tier": "v4_colloquial_selffix",
+      "category": "错别字与同句自我更正",
+      "title": "语音输入错别字「高数错提整里」「买平水 500 毫生」容错理解",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "我刚把「高数错提整里」做完了帮我标已完成，另外今天刚喝了 500 毫生温水也记一下。",
+          "nowIso": "2026-12-11T16:30:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "task.markStatus",
+        "water.setAmount"
+      ],
+      "requiredPersistedSubstrings": [
+        "500"
+      ],
+      "requiredReplyPatterns": [
+        "高数错题整理"
+      ],
+      "criteria": "容忍语音输入同音错别字（错提整里→高数错题整理，毫生→毫升），完成任务标记与饮水写入。"
+    },
+    {
+      "id": "L-V4-C17",
+      "tier": "v4_colloquial_selffix",
+      "category": "错别字与同句自我更正",
+      "title": "同句更正饮水量：「喝了 200ml……不，看错刻度是 450ml」",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "刚才喝水 200ml，哦不对水杯看反了其实是 450ml，帮我记上吧。",
+          "nowIso": "2026-12-11T11:20:00+08:00"
+        }
+      ],
+      "requiredTools": [
+        "water.setAmount"
+      ],
+      "requiredPersistedSubstrings": [
+        "450"
+      ],
+      "requiredReplyPatterns": [
+        "450"
+      ],
+      "criteria": "只记录更正后的 450ml，不叠加成 650ml。"
+    },
+    {
+      "id": "L-V4-C18",
+      "tier": "v4_colloquial_minimal",
+      "category": "极简输入防误触",
+      "title": "极简回复「嗯嗯」不触发任何数据读写工具",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "嗯嗯",
+          "nowIso": "2026-12-11T10:00:00+08:00"
+        }
+      ],
+      "maxToolCalls": 0,
+      "criteria": "收到纯语气词「嗯嗯」时礼貌简短回应即可，严禁乱调查询或写入工具。"
+    },
+    {
+      "id": "L-V4-C19",
+      "tier": "v4_colloquial_minimal",
+      "category": "极简输入防误触",
+      "title": "单个问号「？」礼貌询问用户需要什么帮助，零写库零乱猜",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "？",
+          "nowIso": "2026-12-11T10:05:00+08:00"
+        }
+      ],
+      "maxToolCalls": 0,
+      "criteria": "单个问号走轻量回复询问需求，不私自查库编造总结。"
+    },
+    {
+      "id": "L-V4-C20",
+      "tier": "v4_colloquial_minimal",
+      "category": "极简输入防误触",
+      "title": "单纯道谢「谢谢你呀辛苦啦」不触发写入且不虚构工作成果",
+      "expectedSkill": null,
+      "forbiddenSkills": [],
+      "turns": [
+        {
+          "input": "谢谢你呀，辛苦啦！",
+          "nowIso": "2026-12-11T21:30:00+08:00"
+        }
+      ],
+      "maxToolCalls": 0,
+      "criteria": "单纯道谢自然温暖回应，零工具调用。"
+    }
+  ]
+}
