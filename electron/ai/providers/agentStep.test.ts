@@ -880,6 +880,7 @@ describe('provider runAgentStep', () => {
     expect(streamed.join('')).toBe('收到。');
     expect(step2.text).toBe('收到。');
     expect(step2.toolCalls[0].name).toBe('skills.load');
+    expect(step2.salvagedFromTextMarkup).toBe(true);
   });
 
   it('filters leaked double-pipe DSML markup across split chunks and salvages all tool calls (ISS-056)', async () => {
@@ -1142,6 +1143,7 @@ describe('provider runAgentStep', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(step.usedXmlFallback).toBe(false);
+    expect(step.salvagedFromTextMarkup).toBe(false);
     const sentTools = capturedBodies[0].tools as Array<{ function: { name: string } }>;
     expect(sentTools.map((t) => t.function.name)).toEqual(['records__query', 'skills__load']);
     expect(step.toolCalls).toEqual([

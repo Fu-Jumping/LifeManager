@@ -2498,5 +2498,114 @@ describe('agentLoop', () => {
       expect(res.replyText).toBe(honestAdvice);
       expect(res.replyText).not.toContain('暂时无法确认你的笔记或记录里是否有这条内容');
     });
+
+    it('emits AgentRunResult.diagnostics for XML fallback, salvaged markup calls, length retries, fallback reasons, and clean runs (Wave 1)', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+
+      // 1. Clean native multi-step run -> zero degradation counters, null fallbackSummaryReason
+      let cleanCall = 0;
+      const cleanRegistry = createTestRegistry(async () => {
+        cleanCall += 1;
+        if (cleanCall === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-diag-1', name: 'list_tasks', argumentsRaw: '{"date":"2026-12-21"}' }],
+            finishReason: 'tool_calls',
+            usedXmlFallback: false,
+            salvagedFromTextMarkup: false,
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '今天有 1 项待办任务。',
+          toolCalls: [],
+          finishReason: 'stop',
+          usedXmlFallback: false,
+          salvagedFromTextMarkup: false,
+        };
+      });
+      const cleanRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-diag-clean', input: '帮我查今天的任务' }),
+        { apiKey: 'sk-ok', toolBus, registry: cleanRegistry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+      expect(cleanRes.diagnostics).toEqual({
+        xmlFallbackSteps: 0,
+        salvagedTextToolCallSteps: 0,
+        lengthTruncatedRetries: 0,
+        fallbackSummaryReason: null,
+        lastFinishReason: 'stop',
+      });
+
+      // 2. Degraded run with 1 XML fallback step + 1 salvaged text markup step + 1 length truncation retry -> fallback summary
+      let degCall = 0;
+      const degradedRegistry = createTestRegistry(async () => {
+        degCall += 1;
+        if (degCall === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-deg-1', name: 'list_tasks', argumentsRaw: '{"date":"2026-12-21"}' }],
+            finishReason: 'tool_calls',
+            usedXmlFallback: true,
+          };
+        }
+        if (degCall === 2) {
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-deg-2', name: 'list_tasks', argumentsRaw: '{"date":"2026-12-22"}' }],
+            finishReason: 'tool_calls',
+            usedXmlFallback: false,
+            salvagedFromTextMarkup: true,
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          text: '',
+          toolCalls: [],
+          finishReason: 'length',
+          usedXmlFallback: false,
+          salvagedFromTextMarkup: false,
+        };
+      });
+      const degRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-diag-degraded', input: '帮我查今天和明天的任务' }),
+        { apiKey: 'sk-ok', toolBus, registry: degradedRegistry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+      expect(degRes.diagnostics).toEqual({
+        xmlFallbackSteps: 1,
+        salvagedTextToolCallSteps: 1,
+        lengthTruncatedRetries: 1,
+        fallbackSummaryReason: 'length_truncated',
+        lastFinishReason: 'length',
+      });
+
+      // 3. Fast path run also reports diagnostics accurately
+      const fastRegistry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'ok',
+        text: '你好呀！',
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+      const fastRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-diag-fast', input: '你好' }),
+        { apiKey: 'sk-ok', toolBus, registry: fastRegistry, systemPrompt: 'STATIC_PREFIX_PROMPT' },
+      );
+      expect(fastRes.route).toBe('fast_path');
+      expect(fastRes.diagnostics).toEqual({
+        xmlFallbackSteps: 0,
+        salvagedTextToolCallSteps: 0,
+        lengthTruncatedRetries: 0,
+        fallbackSummaryReason: null,
+        lastFinishReason: 'stop',
+      });
+    });
   });
 });

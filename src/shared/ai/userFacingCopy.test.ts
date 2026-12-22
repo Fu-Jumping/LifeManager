@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  containsTechnicalCopyLeak,
   formatCollectionDisplayName,
   formatProfileCategoryLabel,
   formatProfileFieldLabel,
@@ -51,5 +52,40 @@ describe('userFacingCopy', () => {
     expect(formatToolCompletedStep('records.query', 'succeeded', '查询 tasks 命中 3 条记录')).toBe('查看了你的本地记录');
     expect(formatToolCompletedStep('water.setAmount', 'succeeded', '已记录饮水 350ml（今日累计 350ml）')).toBe('已记录饮水 350ml（今日累计 350ml）');
     expect(formatToolCompletedStep('records.query', 'failed', 'tasks 必须是合法集合')).toBe('部分操作未能完成');
+  });
+
+  it('uses honest pending confirmation copy when awaiting_approval and covers new leak patterns & Tier C labels (Wave 1)', () => {
+    const tierBTools = [
+      'notes.soft_delete',
+      'notes.rename',
+      'notes.move',
+      'memory.update',
+      'focusLog.replace',
+      'habitRecord.soft_delete',
+      'dietFavorite.soft_delete',
+      'semester.soft_delete',
+      'courseException.soft_delete',
+      'reflectionLetter.soft_delete',
+      'water.softDeleteIntake',
+      'semester.upsert',
+      'task.softDelete',
+      'task.updateFields',
+    ];
+    for (const toolName of tierBTools) {
+      const pendingText = formatToolCompletedStep(toolName, 'awaiting_approval', '已删除记录');
+      expect(pendingText, `${toolName} awaiting_approval 不应显示已完成过去式`).not.toMatch(/已将|删除了|更新了|重命名了|移动了|撤销了/);
+      expect(pendingText, `${toolName} awaiting_approval 应明确表示等待确认`).toMatch(/确认|待你/);
+    }
+
+    expect(formatToolCompletedStep('task.updateFields', 'succeeded', '')).toBe('更新了待办内容');
+    expect(formatToolDisplayName('records.hard_delete')).not.toBe('相关操作');
+    expect(formatToolDisplayName('system.clear_all')).not.toBe('相关操作');
+    expect(formatToolDisplayName('settings.api_key')).not.toBe('相关操作');
+    expect(formatToolDisplayName('settings.privacy')).not.toBe('相关操作');
+
+    expect(containsTechnicalCopyLeak('集合 taskOccurrences 发生冲突')).toBe(true);
+    expect(containsTechnicalCopyLeak('调用了 settings.update_public')).toBe(true);
+    expect(containsTechnicalCopyLeak('调用了 taskProgress.set_status')).toBe(true);
+    expect(containsTechnicalCopyLeak('已更新待办内容')).toBe(false);
   });
 });

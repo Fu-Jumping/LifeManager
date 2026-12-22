@@ -63,7 +63,7 @@ describe('memoryTools', () => {
     expect(bus.getTool('memory.save_fact')?.readOnly).toBe(false);
     expect(bus.getTool('memory.save_commitment')?.riskTier).toBe('tier_a');
     expect(bus.getTool('memory.save_commitment')?.readOnly).toBe(false);
-    expect(bus.getTool('memory.list_commitments')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('memory.list_commitments')?.riskTier).toBe('read');
     expect(bus.getTool('memory.list_commitments')?.readOnly).toBe(true);
     expect(bus.getTool('memory.forget')?.riskTier).toBe('tier_b');
     expect(bus.getTool('memory.forget')?.readOnly).toBe(false);

@@ -927,6 +927,7 @@ interface TieredWriteToolSpec {
   description: string;
   label: string;
   parameters: Record<string, unknown>;
+  acceptedArgAliases?: readonly string[];
   defaultRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'>;
   validateArgs: (args: Record<string, unknown>) => AgentToolValidationResult;
   prepare: (
@@ -1030,6 +1031,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     riskTier: spec.defaultRiskTier,
     readOnly: false,
+    ...(spec.acceptedArgAliases ? { acceptedArgAliases: spec.acceptedArgAliases } : {}),
     validateArgs: spec.validateArgs,
     execute: async (rawArgs, ctx): Promise<AgentToolExecutionOutcome> => {
       const preClassification = classifyWriteRisk({
@@ -1136,19 +1138,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (hitlRisk === 'tier_c') {
         return blockedOutcome(
           'tier_c_forbidden',
-          `请求触发 Tier C 永久阻断边界（${spec.name}），操作已拒绝。`,
+          '出于数据与隐私安全考虑，助手不允许执行这项高风险操作。',
           false,
         );
       }
 
       const resolvedRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'> =
-        spec.defaultRiskTier === 'tier_b'
-        || ctx.isProactiveSuggestion === true
-        || (plan.targetCount != null && plan.targetCount > 1)
-        || plan.overwritesExisting === true
-        || normalizedArgs.overwrite === true
-        || normalizedArgs.mode === 'overwrite'
-        || (spec.name === 'task.updateFields' && hitlRisk === 'tier_b')
+        spec.defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b'
           ? 'tier_b'
           : 'tier_a';
 
@@ -1822,6 +1818,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     description: '批量调整多个任务的计划日期与时间',
     label: '批量改期任务',
     defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['tasks', 'reschedules'],
     parameters: buildObjectSchema(['items'], {
       items: {
         type: 'array',
@@ -1969,6 +1966,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     description: '批量更新多个任务字段（支持批量升级为进度型任务）',
     label: '批量更新任务',
     defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['updates', 'tasks'],
     parameters: buildObjectSchema(['items'], {
       items: {
         type: 'array',
@@ -3205,6 +3203,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       taskId: { type: 'string' },
       habitId: { type: 'string' },
       isConcurrent: { type: 'boolean' },
+      allowCrossMidnight: { type: 'boolean' },
     }),
     validateArgs: (args) => {
       const startTime = normalizeClockTime(args.startTime);
@@ -4242,6 +4241,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         plan: {
           versionRefs: existing ? [{ collection: 'courses', entityId: existing.id }] : [],
           targetCount: 1,
+          overwritesExisting: Boolean(existing),
           label: existing ? '更新课程' : '新建课程',
           summary: `${existing ? '更新' : '创建'}课程「${args.name as string}」`,
           mutate: (draft, nowIso, makeId) => {
@@ -5326,10 +5326,19 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          ...args,
           taskId: args.taskId.trim(),
           date: args.date.trim(),
           ...(typeof args.effectiveDate === 'string' ? { effectiveDate: args.effectiveDate.trim() } : {}),
+          ...(args.status !== undefined ? { status: args.status } : {}),
+          ...(typeof args.title === 'string' ? { title: args.title } : {}),
+          ...(typeof args.description === 'string' ? { description: args.description } : {}),
+          ...(args.estimatedTime !== undefined ? { estimatedTime: args.estimatedTime } : {}),
+          ...(typeof args.startTime === 'string' ? { startTime: args.startTime.trim() } : {}),
+          ...(typeof args.endTime === 'string' ? { endTime: args.endTime.trim() } : {}),
+          ...(typeof args.color === 'string' ? { color: args.color } : {}),
+          ...(args.scene !== undefined ? { scene: args.scene } : {}),
+          ...(args.quadrant !== undefined ? { quadrant: args.quadrant } : {}),
+          ...(args.deletedAt !== undefined ? { deletedAt: args.deletedAt } : {}),
         },
       };
     },
@@ -5451,6 +5460,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const effectiveDate = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const nextManualStatus = args.status as 'not_started' | 'in_progress' | 'paused' | 'completed';
+      const projectStatusLabels: Record<'not_started' | 'in_progress' | 'paused' | 'completed', string> = {
+        not_started: '未开始',
+        in_progress: '进行中',
+        paused: '已搁置',
+        completed: '已完成',
+      };
+      const statusLabel = projectStatusLabels[nextManualStatus];
 
       return {
         ok: true,
@@ -5458,7 +5474,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           versionRefs: [{ collection: 'tasks', entityId: target.id }],
           targetCount: 1,
           label: '调整项目任务状态',
-          summary: `将项目「${target.title}」状态调整为 ${nextManualStatus}`,
+          summary: `将项目「${target.title}」状态调整为${statusLabel}`,
           mutate: (draft, writeNowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === target.id);
             if (idx < 0) {
@@ -5478,7 +5494,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['tasks'],
               data: { task: updated },
-              summary: `已将项目「${updated.title}」状态调整为 ${nextManualStatus}`,
+              summary: `已将项目「${updated.title}」状态调整为${statusLabel}`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'tasks',
@@ -5604,6 +5620,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       taskId: { type: 'string' },
       habitId: { type: 'string' },
       isConcurrent: { type: 'boolean' },
+      allowCrossMidnight: { type: 'boolean' },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.recordId)) {
@@ -5635,11 +5652,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          ...args,
           recordId: args.recordId.trim(),
           startTime,
           endTime,
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(typeof args.duration === 'number' ? { duration: args.duration } : {}),
+          ...(typeof args.tag === 'string' ? { tag: args.tag } : {}),
+          ...(typeof args.content === 'string' ? { content: args.content } : {}),
+          ...(typeof args.taskId === 'string' ? { taskId: args.taskId } : {}),
+          ...(typeof args.habitId === 'string' ? { habitId: args.habitId } : {}),
+          ...(typeof args.isConcurrent === 'boolean' ? { isConcurrent: args.isConcurrent } : {}),
           ...(allowCrossMidnight ? { allowCrossMidnight: true } : {}),
         },
       };
@@ -5927,12 +5949,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
       const normalizedArgs: Record<string, unknown> = {
-        ...args,
         habitId: args.habitId.trim(),
+        ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
+        ...(args.type !== undefined ? { type: args.type } : {}),
         ...(goalValue !== undefined ? { goal: goalValue } : {}),
+        ...(typeof args.unit === 'string' ? { unit: args.unit } : {}),
         ...(normalizedFrequency ? { frequency: normalizedFrequency } : {}),
+        ...(typeof args.color === 'string' ? { color: args.color } : {}),
+        ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
+        ...(typeof args.reminderTime === 'string' ? { reminderTime: args.reminderTime } : {}),
       };
-      delete normalizedArgs.target;
       return { ok: true, normalized: normalizedArgs };
     },
     prepare: (args, snapshot) => {
@@ -6107,8 +6133,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          ...args,
           name: args.name.trim(),
+          ...(typeof args.id === 'string' && args.id.trim() ? { id: args.id.trim() } : {}),
+          ...(args.icons !== undefined ? { icons: args.icons } : {}),
+          ...(args.tags !== undefined ? { tags: args.tags } : {}),
+          ...(args.feeling !== undefined ? { feeling: args.feeling } : {}),
+          ...(args.lastUsedAt !== undefined ? { lastUsedAt: args.lastUsedAt } : {}),
         },
       };
     },
@@ -6779,7 +6809,19 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (args.weekEnd !== undefined && !isValidIsoDate(args.weekEnd)) {
         return { ok: false, error: 'weekEnd 必须为 YYYY-MM-DD' };
       }
-      return { ok: true, normalized: args };
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.id === 'string' && args.id.trim() ? { id: args.id.trim() } : {}),
+          ...(typeof args.weekStart === 'string' ? { weekStart: args.weekStart.trim() } : {}),
+          ...(typeof args.weekEnd === 'string' ? { weekEnd: args.weekEnd.trim() } : {}),
+          ...(args.observations !== undefined ? { observations: args.observations } : {}),
+          ...(args.suggestedAction !== undefined ? { suggestedAction: args.suggestedAction } : {}),
+          ...(typeof args.encouragement === 'string' ? { encouragement: args.encouragement } : {}),
+          ...(args.derivedFrom !== undefined ? { derivedFrom: args.derivedFrom } : {}),
+          ...(typeof args.providerModel === 'string' ? { providerModel: args.providerModel } : {}),
+        },
+      };
     },
     prepare: () => ({
       ok: false,
@@ -6975,6 +7017,17 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         reject: 'rejected',
         rewrite: 'rewritten',
       };
+      const actionLabels: Record<'confirm' | 'reject' | 'rewrite', string> = {
+        confirm: '确认',
+        reject: '婉拒',
+        rewrite: '改写',
+      };
+      const statusLabels: Record<ReflectionLetterActionStatus, string> = {
+        pending: '待决定',
+        confirmed: '已确认',
+        rejected: '已婉拒',
+        rewritten: '已改写',
+      };
       const nextStatus = statusMap[action];
       const defaultDate = resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
 
@@ -6984,7 +7037,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           versionRefs: [{ collection: 'reflectionLetters', entityId: target.id }],
           targetCount: 1,
           label: '响应回顾信行动建议',
-          summary: `对回顾信「${target.suggestedAction.title}」执行 ${action}`,
+          summary: `${actionLabels[action]}回顾信行动建议「${target.suggestedAction.title}」`,
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.reflectionLetters ?? [];
             const idx = list.findIndex((l) => l.id === target.id);
@@ -7037,7 +7090,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys,
               data: { letter: updated, ...(createdTaskId ? { createdTaskId } : {}) },
-              summary: `已更新回顾信行动建议状态为 ${nextStatus}`,
+              summary: `已将回顾信行动建议标记为${statusLabels[nextStatus]}`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'reflectionLetters',
@@ -7155,20 +7208,56 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     return null;
   };
 
+  const PUBLIC_SETTINGS_SECTIONS = [
+    'general',
+    'companion',
+    'schedule',
+    'focus',
+    'notifications',
+    'interface',
+    'diet',
+    'dailySummary',
+    'ai',
+  ] as const;
+
+  const PUBLIC_SETTINGS_SECTION_LABELS: Record<string, string> = {
+    general: '基础资料',
+    companion: '陪伴风格',
+    schedule: '日程与换日',
+    focus: '专注设置',
+    notifications: '提醒设置',
+    interface: '界面外观',
+    diet: '饮食与饮水',
+    dailySummary: '每日总结',
+    ai: '助手偏好',
+  };
+
   const settingsUpdatePublicTool = buildWriteTool({
     name: 'settings.update_public',
     description: '更新非敏感公开应用设置（如昵称、主题、日程起止与换日时刻、专注默认值、饮水目标、AI 偏好风格；严禁修改密钥或本机路径）',
     label: '更新公开应用设置',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: PUBLIC_SETTINGS_SECTIONS,
     parameters: buildObjectSchema(['patch'], {
       patch: { type: 'object', description: '允许修改的非敏感设置字段补丁' },
     }),
     validateArgs: (args) => {
-      const rawPatch = isPlainRecord(args.patch) ? args.patch : args;
-      if (!isPlainRecord(rawPatch) || Object.keys(rawPatch).length === 0) {
+      if (args.patch !== undefined) {
+        if (!isPlainRecord(args.patch) || Object.keys(args.patch).length === 0) {
+          return { ok: false, error: 'settings.update_public 需要非空 patch 对象' };
+        }
+        return { ok: true, normalized: { patch: args.patch } };
+      }
+      const pickedPatch: Record<string, unknown> = {};
+      for (const section of PUBLIC_SETTINGS_SECTIONS) {
+        if (args[section] !== undefined) {
+          pickedPatch[section] = args[section];
+        }
+      }
+      if (Object.keys(pickedPatch).length === 0) {
         return { ok: false, error: 'settings.update_public 需要非空 patch 对象' };
       }
-      return { ok: true, normalized: { patch: rawPatch } };
+      return { ok: true, normalized: { patch: pickedPatch } };
     },
     prepare: (args, snapshot) => {
       const rawPatch = args.patch as Record<string, unknown>;
@@ -7346,13 +7435,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
+      const sectionNames = Object.keys(safePatch).map(
+        (section) => PUBLIC_SETTINGS_SECTION_LABELS[section] ?? '应用设置',
+      );
       return {
         ok: true,
         plan: {
           versionRefs: [],
           targetCount: 1,
           label: '更新公开设置',
-          summary: `更新公开应用设置（${Object.keys(safePatch).join('、')}）`,
+          summary: `更新公开应用设置（${sectionNames.join('、')}）`,
           mutate: (draft) => {
             const currentSettings = (draft.settings ?? {}) as Record<string, unknown>;
             const previousPatch: Record<string, unknown> = {};
@@ -7381,7 +7473,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['settings'],
               data: { updatedSections: Object.keys(safePatch), settings: projectPublicSettings(merged) },
-              summary: '已更新公开应用设置',
+              summary: `已更新公开应用设置（${sectionNames.join('、')}）`,
               undoToken: JSON.stringify({
                 kind: 'patch-restore',
                 domain: 'settings',

@@ -72,6 +72,8 @@ export interface AgentRegisteredTool {
   definition: AgentToolDefinition;
   riskTier: AgentToolRiskTier;
   readOnly: boolean;
+  /** 仅用于向后兼容的合法参数别名（不暴露在精简 Schema 中，但在注册表未知参数校验中放行）。 */
+  acceptedArgAliases?: readonly string[];
   validateArgs?: (args: Record<string, unknown>) => AgentToolValidationResult;
   execute: (
     args: Record<string, unknown>,

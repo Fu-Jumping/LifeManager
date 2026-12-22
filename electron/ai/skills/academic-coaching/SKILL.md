@@ -8,16 +8,27 @@ allowed-tools:
   - records.search_fulltext
   - chat.search_history
   - planning.get_energy_budget
+  - focus.get_live_snapshot
+  - focus.start
+  - focus.stop
   - notes.list_tree
   - notes.search
   - notes.read
+  - notes.meta_get
+  - notes.meta_set
+  - notes.create_dir
   - notes.create_note
   - notes.append_to_note
   - notes.update_note
   - task.create
   - task.updateFields
+  - task.markStatus
+  - course.upsert
+  - course.setException
+  - semester.upsert
   - countdown.upsert
   - focusLog.create
+  - focusLog.replace
   - progress.log
   - taskProgress.set_status
   - memory.search

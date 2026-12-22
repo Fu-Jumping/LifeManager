@@ -7,25 +7,41 @@ allowed-tools:
   - context.get_daily_snapshot
   - records.query
   - records.search_fulltext
+  - taskOccurrences.list
+  - settings.get_public
   - memory.search
   - profile.get
   - task.create
   - task.updateFields
   - task.markStatus
   - task.softDelete
+  - task.restore
+  - taskOccurrence.upsert
   - tasks.batch_reschedule
   - tasks.batch_update
   - course.upsert
+  - course.softDelete
   - course.setException
+  - courseException.soft_delete
+  - semester.upsert
+  - semester.soft_delete
   - diet.create
+  - diet.softDelete
   - water.setAmount
+  - water.softDeleteIntake
+  - water.restore_intake
   - sleep.upsert
+  - sleep.softDelete
   - journal.appendDailySummary
   - habit.checkIn
   - focusLog.create
+  - focusLog.restore
   - progress.log
   - taskProgress.set_status
+  - taskProgress.soft_delete
   - countdown.upsert
+  - countdown.softDelete
+  - settings.update_public
   - skills.load
   - skills.read_reference
 description: "先调 planning.get_energy_budget 读课表睡眠再排期改期。[不触发] 学科答疑或项目里程碑。"

@@ -2833,7 +2833,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         makeStepSuccess('rl16-query', '', [
           makeToolCall('rl16-q1', 'records.query', {
             collection: 'tasks',
-            query: '高数',
+            keyword: '高数',
           }),
         ]),
       () => makeStepSuccess('rl16-done', '已为你查到今日任务「高数错题整理」，请确认是否将其顺延两天？'),

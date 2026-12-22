@@ -7,17 +7,23 @@ allowed-tools:
   - context.get_daily_snapshot
   - records.query
   - records.search_fulltext
+  - taskOccurrences.list
   - memory.search
   - profile.get
   - task.create
   - task.updateFields
   - task.markStatus
   - task.softDelete
+  - task.restore
+  - taskOccurrence.upsert
   - progress.log
   - taskProgress.set_status
+  - taskProgress.soft_delete
   - habit.create
+  - habit.update
   - habit.checkIn
   - habit.archive
+  - habitRecord.soft_delete
   - countdown.upsert
   - countdown.softDelete
   - skills.load

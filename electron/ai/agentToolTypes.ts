@@ -83,6 +83,8 @@ export interface AgentStepSuccess {
   finishReason: string;
   usage?: AgentPromptCacheMetrics;
   usedXmlFallback?: boolean;
+  /** 原生工具模式下是否从回复正文的 DSML/XML 泄漏标签中打捞出了工具调用。 */
+  salvagedFromTextMarkup?: boolean;
   schemaHash?: string;
   providerMeta?: {
     providerPreset?: AIProviderPreset;

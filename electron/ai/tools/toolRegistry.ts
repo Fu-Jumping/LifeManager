@@ -1,5 +1,6 @@
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { formatToolDisplayName, toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
+import { classifyWriteRisk } from './hitlGate';
 import type {
   AgentRegisteredTool,
   AgentToolBus,
@@ -7,6 +8,35 @@ import type {
   AgentToolDefinition,
   AgentToolExecutionOutcome,
 } from './toolContract';
+
+const INTERNAL_ALLOWED_ARG_KEYS = new Set<string>(['expectedVersions']);
+
+const findUnknownTopLevelArgKeys = (
+  definition: AgentToolDefinition,
+  rawArgs: Record<string, unknown>,
+  acceptedArgAliases?: readonly string[],
+): { unknownKeys: string[]; supportedKeys: string[] } => {
+  const params = definition.parameters;
+  if (!isPlainObject(params) || params.additionalProperties === true || !isPlainObject(params.properties)) {
+    return { unknownKeys: [], supportedKeys: [] };
+  }
+
+  const supportedKeys = Object.keys(params.properties);
+  const allowedKeys = new Set<string>(supportedKeys);
+  for (const internalKey of INTERNAL_ALLOWED_ARG_KEYS) {
+    allowedKeys.add(internalKey);
+  }
+  if (acceptedArgAliases) {
+    for (const alias of acceptedArgAliases) {
+      allowedKeys.add(alias);
+    }
+  }
+
+  const unknownKeys = Object.keys(rawArgs).filter(
+    (key) => rawArgs[key] !== undefined && !allowedKeys.has(key),
+  );
+  return { unknownKeys, supportedKeys };
+};
 
 const compareLexicographical = (left: string, right: string): number => {
   if (left < right) {
@@ -131,6 +161,15 @@ export const createAgentToolRegistry = (
     }
 
     const rawArgs = call.args ?? {};
+    if (classifyWriteRisk({ toolName: call.name, args: rawArgs }) === 'tier_c') {
+      return {
+        kind: 'blocked',
+        code: 'tier_c_forbidden',
+        message: '出于数据与隐私安全考虑，助手不允许执行这项高风险操作',
+        recoverable: false,
+      };
+    }
+
     let normalizedArgs: Record<string, unknown> = rawArgs;
     if (tool.validateArgs) {
       const validation = tool.validateArgs(rawArgs);
@@ -143,6 +182,33 @@ export const createAgentToolRegistry = (
         };
       }
       normalizedArgs = validation.normalized;
+    }
+
+    const { unknownKeys, supportedKeys } = findUnknownTopLevelArgKeys(
+      tool.definition,
+      rawArgs,
+      tool.acceptedArgAliases,
+    );
+    if (unknownKeys.length > 0) {
+      const message = supportedKeys.length > 0
+        ? `操作参数包含不支持的字段（${unknownKeys.join('、')}），请改用受支持的参数：${supportedKeys.join('、')}`
+        : `操作参数包含不支持的字段（${unknownKeys.join('、')}），该操作无需传入额外字段`;
+      return {
+        kind: 'blocked',
+        code: 'invalid_args',
+        message,
+        recoverable: true,
+      };
+    }
+
+    if (
+      rawArgs.expectedVersions !== undefined
+      && normalizedArgs.expectedVersions === undefined
+    ) {
+      normalizedArgs = {
+        ...normalizedArgs,
+        expectedVersions: rawArgs.expectedVersions,
+      };
     }
 
     const toolCtx: AgentToolContext = {

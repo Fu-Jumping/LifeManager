@@ -70,21 +70,51 @@ const TIER_B_EXACT_TOOLS = new Set<string>([
   'course.setException',
 ]);
 
+const NOTES_READ_ONLY_TOOLS = new Set<string>([
+  'notes.list_tree',
+  'notes.search',
+  'notes.read',
+  'notes.meta_get',
+]);
+
 const TIER_A_EXACT_TOOLS = new Set<string>([
   'task.create',
   'task.markStatus',
   'task.updateFields',
+  'task.restore',
+  'taskOccurrence.upsert',
+  'taskProgress.set_status',
   'diet.create',
+  'dietFavorite.upsert',
   'water.setAmount',
+  'water.set_goal',
+  'water.restore_intake',
   'focusLog.create',
+  'focusLog.restore',
   'habit.checkIn',
   'habit.create',
+  'habit.update',
   'countdown.upsert',
   'progress.log',
   'journal.appendDailySummary',
+  'journal.update_meta',
   'weeklyReview.append',
+  'reflectionLetter.generate_or_save',
+  'reflectionLetter.act',
   'course.upsert',
   'sleep.upsert',
+  'sleep.batch_upsert',
+  'settings.update_public',
+  'memory.save_fact',
+  'memory.save_commitment',
+  'memory.consolidate',
+  'profile.propose_update',
+  'focus.start',
+  'focus.pause',
+  'focus.resume',
+  'focus.stop',
+  'focus.set_idle_preview',
+  'focus.floating_control',
 ]);
 
 const TASK_HIGH_IMPACT_FIELDS = [
@@ -144,10 +174,11 @@ const hasOverwriteArgs = (args?: Record<string, unknown>): boolean => {
 const isTierBToolName = (toolName: string): boolean =>
   TIER_B_EXACT_TOOLS.has(toolName)
   || toolName.endsWith('.softDelete')
+  || toolName.endsWith('.soft_delete')
   || toolName.endsWith('.softDeleteIntake')
   || toolName.endsWith('.delete')
   || toolName.endsWith('.archive')
-  || toolName.startsWith('notes.');
+  || (toolName.startsWith('notes.') && !NOTES_READ_ONLY_TOOLS.has(toolName));
 
 const hasHighImpactTaskFieldChange = (args?: Record<string, unknown>): boolean => {
   if (!isPlainRecord(args)) {
@@ -158,6 +189,24 @@ const hasHighImpactTaskFieldChange = (args?: Record<string, unknown>): boolean =
   return TASK_HIGH_IMPACT_FIELDS.some(
     (field) => Object.prototype.hasOwnProperty.call(changes, field) && changes[field] !== undefined,
   );
+};
+
+const hasHabitArchiveMutation = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  if (args.archived === true) {
+    return true;
+  }
+  return isPlainRecord(args.changes) && args.changes.archived === true;
+};
+
+const hasWellnessWritesToggleMutation = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  const patch = isPlainRecord(args.patch) ? args.patch : args;
+  return isPlainRecord(patch.ai) && patch.ai.allowWellnessWrites !== undefined;
 };
 
 /**
@@ -174,6 +223,10 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
     || hasTierCArgs(input.args)
   ) {
     return 'tier_c';
+  }
+
+  if (NOTES_READ_ONLY_TOOLS.has(toolName)) {
+    return 'read';
   }
 
   if (input.isProactiveSuggestion === true) {
@@ -193,6 +246,14 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
   }
 
   if (toolName === 'task.updateFields' && hasHighImpactTaskFieldChange(input.args)) {
+    return 'tier_b';
+  }
+
+  if (toolName === 'habit.update' && hasHabitArchiveMutation(input.args)) {
+    return 'tier_b';
+  }
+
+  if (toolName === 'settings.update_public' && hasWellnessWritesToggleMutation(input.args)) {
     return 'tier_b';
   }
 

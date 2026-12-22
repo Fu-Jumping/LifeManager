@@ -12,6 +12,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DBData } from '../../../src/types';
 import { createNotesTools } from '../tools/notesTools';
+import { createFocusSessionRuntime } from '../../focusSessionRuntime';
+import { createFocusControlTools } from '../tools/focusControlTools';
 import { createMemoryTools } from '../tools/memoryTools';
 import { createReadTools } from '../tools/readTools';
 import { createSignatureTools } from '../tools/signatureTools';
@@ -54,28 +56,46 @@ const estimatePromptTokens = (text: string): number => {
   return Math.round(cjkCount * 1.5 + nonCjkCount / 3.5);
 };
 
-const collectAllRealToolNames = (catalog = loadSkillCatalog()): Set<string> => {
+const collectAllRealTools = (catalog = loadSkillCatalog()) => {
   const emptySnapshot = {} as DBData;
   const noopMutate = async <T,>() => undefined as unknown as T;
-  const readTools = createReadTools({ getSnapshot: () => emptySnapshot });
+  const focusRuntime = createFocusSessionRuntime({
+    addFocusSession: async () => undefined,
+  });
+  const readTools = createReadTools({
+    getSnapshot: () => emptySnapshot,
+    getLiveFocusSnapshot: () => focusRuntime.getSnapshot(),
+  });
   const memoryTools = createMemoryTools({ memoryRepo: null });
   const writeTools = createWriteTools({
     getSnapshot: () => emptySnapshot,
     mutateDB: noopMutate,
   });
   const notesTools = createNotesTools({ getNotesRoot: () => tmpdir() });
+  const focusControlTools = createFocusControlTools({
+    focusRuntime,
+    focusFloatingManager: null,
+  });
   const signatureTools = createSignatureTools({ getSnapshot: () => emptySnapshot });
   const skillTools = createSkillTools({
     catalog,
     getRunSkillState: () => createRunSkillState(),
   });
+  focusRuntime.dispose();
 
-  return new Set(
-    [...readTools, ...memoryTools, ...writeTools, ...notesTools, ...signatureTools, ...skillTools].map(
-      (tool) => tool.definition.name,
-    ),
-  );
+  return [
+    ...readTools,
+    ...memoryTools,
+    ...writeTools,
+    ...notesTools,
+    ...focusControlTools,
+    ...signatureTools,
+    ...skillTools,
+  ];
 };
+
+const collectAllRealToolNames = (catalog = loadSkillCatalog()): Set<string> =>
+  new Set(collectAllRealTools(catalog).map((tool) => tool.definition.name));
 
 const tempDirs: string[] = [];
 
@@ -589,6 +609,41 @@ describe('skillLoader', () => {
       expect(allowed.has('chat.search_history')).toBe(true);
       expect(allowed.has('memory.save_fact')).toBe(false);
       expect(allowed.has('task.softDelete')).toBe(false);
+    });
+
+    it('ensures zero orphan non-Tier-C tools across restricted skills while preserving read-only and RL18 boundaries (Wave 1)', () => {
+      const catalog = loadSkillCatalog();
+      const allRealTools = collectAllRealTools(catalog);
+      const toolByName = new Map(allRealTools.map((tool) => [tool.definition.name, tool]));
+
+      // Explicitly exempted: memory.save_fact is intentionally kept out of memory-and-profile-steward (RL18)
+      // and remains available in unrestricted capture/default flows.
+      const exemptedFromRestrictedCoverage = new Set<string>(['memory.save_fact']);
+
+      const coveredByRestrictedSkills = new Set<string>();
+      for (const skill of catalog.skills) {
+        if (!skill.summary.allowedTools) continue;
+        for (const toolName of skill.summary.allowedTools) {
+          coveredByRestrictedSkills.add(toolName);
+        }
+      }
+
+      const missingTools = allRealTools
+        .filter((tool) => tool.riskTier !== 'tier_c' && !exemptedFromRestrictedCoverage.has(tool.definition.name))
+        .map((tool) => tool.definition.name)
+        .filter((name) => !coveredByRestrictedSkills.has(name));
+
+      expect(missingTools, `以下真实工具未编入任何受限技能的 allowed-tools: ${missingTools.join(', ')}`).toEqual([]);
+
+      // Strictly read-only skills must NEVER declare any write tool
+      for (const readOnlySkillName of ['emotional-support', 'local-recall', 'diary-deep-analysis']) {
+        const skill = catalog.byName.get(readOnlySkillName)!;
+        expect(skill.summary.allowedTools).toBeDefined();
+        for (const toolName of skill.summary.allowedTools ?? []) {
+          const tool = toolByName.get(toolName);
+          expect(tool?.readOnly, `${readOnlySkillName} 不得包含写入工具 ${toolName}`).toBe(true);
+        }
+      }
     });
   });
 });

@@ -2,6 +2,8 @@ export interface ToolUserCopyMeta {
   label: string;
   progress: string;
   done: string;
+  /** 处于 awaiting_approval（等待用户点击确认）时的展示文案，严禁使用已完成过去式。 */
+  pending?: string;
 }
 
 export const COLLECTION_LABELS: Readonly<Record<string, string>> = {
@@ -169,9 +171,10 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     done: '创建了待办任务',
   },
   'task.updateFields': {
-    label: '准备修改待办',
-    progress: '正在准备修改待办任务…',
-    done: '准备好了修改待办确认卡片',
+    label: '修改待办',
+    progress: '正在修改待办任务…',
+    done: '更新了待办内容',
+    pending: '准备好了修改待办确认卡片',
   },
   'task.markStatus': {
     label: '更新待办状态',
@@ -181,27 +184,32 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'task.softDelete': {
     label: '准备删除待办',
     progress: '正在准备删除待办任务…',
-    done: '准备好了删除待办确认卡片',
+    done: '删除了待办任务',
+    pending: '准备好了删除待办确认卡片',
   },
   'tasks.batch_reschedule': {
     label: '准备调整多个待办日期',
     progress: '正在准备调整多个待办日期…',
-    done: '准备好了批量改期确认卡片',
+    done: '调整了多个待办日期',
+    pending: '准备好了批量改期确认卡片',
   },
   'tasks.batch_update': {
     label: '准备批量修改待办',
     progress: '正在准备批量修改待办…',
-    done: '准备好了批量修改确认卡片',
+    done: '批量更新了待办任务',
+    pending: '准备好了批量修改确认卡片',
   },
   'sleep.upsert': {
     label: '记录睡眠',
     progress: '正在记录睡眠时间…',
     done: '记录了睡眠时间',
+    pending: '准备好了更新睡眠记录确认卡片',
   },
   'sleep.softDelete': {
     label: '准备删除睡眠记录',
     progress: '正在准备删除睡眠记录…',
-    done: '准备好了删除睡眠确认卡片',
+    done: '删除了睡眠记录',
+    pending: '准备好了删除睡眠确认卡片',
   },
   'diet.create': {
     label: '记录饮食',
@@ -211,7 +219,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'diet.softDelete': {
     label: '准备删除饮食记录',
     progress: '正在准备删除饮食记录…',
-    done: '准备好了删除饮食确认卡片',
+    done: '删除了饮食记录',
+    pending: '准备好了删除饮食确认卡片',
   },
   'water.setAmount': {
     label: '记录饮水',
@@ -220,8 +229,9 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   },
   'water.softDeleteIntake': {
     label: '删除单笔饮水',
-    progress: '正在删除这笔饮水记录…',
+    progress: '正在准备删除这笔饮水记录…',
     done: '删除了指定的饮水记录',
+    pending: '准备好了删除饮水记录确认卡片',
   },
   'habit.create': {
     label: '创建习惯',
@@ -236,7 +246,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'habit.archive': {
     label: '准备归档习惯',
     progress: '正在准备归档习惯…',
-    done: '准备好了归档习惯确认卡片',
+    done: '归档了该习惯',
+    pending: '准备好了归档习惯确认卡片',
   },
   'focusLog.create': {
     label: '记录专注时段',
@@ -246,7 +257,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'focusLog.delete': {
     label: '准备删除专注记录',
     progress: '正在准备删除专注记录…',
-    done: '准备好了删除专注确认卡片',
+    done: '删除了专注记录',
+    pending: '准备好了删除专注确认卡片',
   },
   'journal.appendDailySummary': {
     label: '补充每日总结',
@@ -256,7 +268,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'journal.replaceDay': {
     label: '准备替换每日总结',
     progress: '正在准备更新每日总结…',
-    done: '准备好了替换日记确认卡片',
+    done: '更新了每日总结',
+    pending: '准备好了替换日记确认卡片',
   },
   'weeklyReview.append': {
     label: '补充周回顾',
@@ -266,32 +279,38 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'weeklyReview.replace': {
     label: '准备替换周回顾',
     progress: '正在准备替换周回顾…',
-    done: '准备好了替换周回顾确认卡片',
+    done: '更新了周回顾',
+    pending: '准备好了替换周回顾确认卡片',
   },
   'weeklyReview.softDelete': {
     label: '准备删除周回顾',
     progress: '正在准备删除周回顾…',
-    done: '准备好了删除周回顾确认卡片',
+    done: '删除了周回顾',
+    pending: '准备好了删除周回顾确认卡片',
   },
   'course.upsert': {
     label: '维护课程信息',
     progress: '正在整理课程信息…',
     done: '整理了课程信息',
+    pending: '准备好了更新课程信息确认卡片',
   },
   'course.softDelete': {
     label: '准备删除课程',
     progress: '正在准备删除课程…',
-    done: '准备好了删除课程确认卡片',
+    done: '删除了课程安排',
+    pending: '准备好了删除课程确认卡片',
   },
   'course.setException': {
     label: '准备设置调课或停课',
     progress: '正在准备调课或停课安排…',
-    done: '准备好了课程变动确认卡片',
+    done: '更新了调课或停课安排',
+    pending: '准备好了课程变动确认卡片',
   },
   'semester.upsert': {
     label: '更新学期安排',
-    progress: '正在更新学期日期设置…',
+    progress: '正在准备更新学期日期设置…',
     done: '更新了学期日期设置',
+    pending: '准备好了更新学期设置确认卡片',
   },
   'countdown.upsert': {
     label: '更新倒计时',
@@ -301,7 +320,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'countdown.softDelete': {
     label: '准备删除倒计时',
     progress: '正在准备删除倒计时…',
-    done: '准备好了删除倒计时确认卡片',
+    done: '删除了倒计时',
+    pending: '准备好了删除倒计时确认卡片',
   },
   'progress.log': {
     label: '记录项目进度',
@@ -354,26 +374,31 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     label: '设置笔记标签与星标',
     progress: '正在更新笔记标签与星标…',
     done: '更新了笔记标签与星标',
+    pending: '准备好了笔记标签与星标确认卡片',
   },
   'notes.create_dir': {
     label: '新建笔记文件夹',
-    progress: '正在创建笔记文件夹…',
+    progress: '正在准备创建笔记文件夹…',
     done: '创建了笔记文件夹',
+    pending: '准备好了新建笔记文件夹确认卡片',
   },
   'notes.rename': {
     label: '重命名笔记或文件夹',
-    progress: '正在重命名笔记或文件夹…',
+    progress: '正在准备重命名笔记或文件夹…',
     done: '重命名了笔记或文件夹',
+    pending: '准备好了重命名笔记确认卡片',
   },
   'notes.move': {
     label: '移动笔记或文件夹',
-    progress: '正在移动笔记或文件夹…',
+    progress: '正在准备移动笔记或文件夹…',
     done: '移动了笔记或文件夹',
+    pending: '准备好了移动笔记确认卡片',
   },
   'notes.soft_delete': {
     label: '删除笔记或文件夹',
-    progress: '正在将笔记移入回收目录…',
+    progress: '正在准备删除笔记或文件夹…',
     done: '已将笔记移入回收目录',
+    pending: '准备好了删除笔记确认卡片',
   },
   'focus.start': {
     label: '启动专注计时',
@@ -407,8 +432,9 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   },
   'memory.update': {
     label: '更新长期记忆',
-    progress: '正在更新长期记忆条目…',
+    progress: '正在准备更新长期记忆条目…',
     done: '更新了长期记忆条目',
+    pending: '准备好了更新记忆确认卡片',
   },
   'memory.consolidate': {
     label: '整理长期记忆',
@@ -433,12 +459,14 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'taskProgress.soft_delete': {
     label: '准备删除项目进度记录',
     progress: '正在准备删除项目进度记录…',
-    done: '处理了项目进度记录删除',
+    done: '删除了项目进度记录',
+    pending: '准备好了删除项目进度记录确认卡片',
   },
   'focusLog.replace': {
     label: '修改专注记录',
-    progress: '正在更新专注记录…',
+    progress: '正在准备更新专注记录…',
     done: '更新了专注记录',
+    pending: '准备好了修改专注记录确认卡片',
   },
   'focusLog.restore': {
     label: '恢复专注记录',
@@ -449,11 +477,13 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     label: '修改习惯设置',
     progress: '正在更新习惯设置…',
     done: '更新了习惯设置',
+    pending: '准备好了修改习惯设置确认卡片',
   },
   'habitRecord.soft_delete': {
     label: '撤销习惯打卡记录',
-    progress: '正在撤销习惯打卡记录…',
+    progress: '正在准备撤销习惯打卡记录…',
     done: '撤销了习惯打卡记录',
+    pending: '准备好了撤销习惯打卡确认卡片',
   },
   'dietFavorite.upsert': {
     label: '保存饮食常吃收藏',
@@ -462,8 +492,9 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   },
   'dietFavorite.soft_delete': {
     label: '删除饮食常吃收藏',
-    progress: '正在删除饮食常吃收藏…',
+    progress: '正在准备删除饮食常吃收藏…',
     done: '删除了饮食常吃收藏',
+    pending: '准备好了删除饮食收藏确认卡片',
   },
   'water.set_goal': {
     label: '调整每日饮水目标',
@@ -479,16 +510,19 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     label: '批量保存睡眠记录',
     progress: '正在批量保存睡眠记录…',
     done: '批量保存了睡眠记录',
+    pending: '准备好了批量保存睡眠确认卡片',
   },
   'semester.soft_delete': {
     label: '删除学期设置',
-    progress: '正在删除学期设置…',
+    progress: '正在准备删除学期设置…',
     done: '删除了学期设置',
+    pending: '准备好了删除学期确认卡片',
   },
   'courseException.soft_delete': {
     label: '删除课程例外安排',
-    progress: '正在删除课程例外安排…',
+    progress: '正在准备删除课程例外安排…',
     done: '删除了课程例外安排',
+    pending: '准备好了删除调停课确认卡片',
   },
   'journal.update_meta': {
     label: '更新日记心情与星标',
@@ -507,13 +541,37 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   },
   'reflectionLetter.soft_delete': {
     label: '删除每周回顾信',
-    progress: '正在删除每周回顾信…',
+    progress: '正在准备删除每周回顾信…',
     done: '删除了每周回顾信',
+    pending: '准备好了删除回顾信确认卡片',
   },
   'settings.update_public': {
     label: '更新应用公开设置',
     progress: '正在更新应用基础设置…',
     done: '更新了应用基础设置',
+    pending: '准备好了更新应用设置确认卡片',
+  },
+
+  // 高风险禁止类守卫操作
+  'records.hard_delete': {
+    label: '彻底清除数据',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截高风险数据清除操作',
+  },
+  'system.clear_all': {
+    label: '清空全部应用数据',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截高风险清空数据操作',
+  },
+  'settings.api_key': {
+    label: '修改接口密钥设置',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截敏感密钥修改操作',
+  },
+  'settings.privacy': {
+    label: '修改隐私安全设置',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截隐私安全修改操作',
   },
 
   // 历史测试别名
@@ -692,7 +750,7 @@ export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
   /\bmissing_or_deleted\b/i,
   /\bcreated_concurrently\b/i,
   /\bOCC\b/,
-  /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|semesters|progressRecords)\b(?::[a-z0-9_-]+)?/,
+  /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|courseExceptions|semesters|progressRecords|taskOccurrences|dietFavorites|reflectionLetters|aiChatMessages)\b(?::[a-z0-9_-]+)?/,
   /\bwake_target\b/,
   /\bstudy_peak(?:_hours)?\b/,
   /\bsleep_target\b/,
@@ -700,8 +758,10 @@ export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
   /\b(?:user_locked|user_edited|ai_inferred|excluded_from_ai|local_only)\b/,
   /\b(?:summary_list|full_entries|recently_met|due_soon|gentle_nudge|distressed|crisis)\b/,
   /\bTier\s*[ABC0]\b/i,
-  /\brecords\.(?:query|search_fulltext)\b/,
-  /\bnotes\.(?:create_note|append_to_note|update_note)\b/,
+  /\brecords\.(?:query|search_fulltext|hard_delete)\b/,
+  /\bnotes\.(?:create_note|append_to_note|update_note|meta_get|meta_set|create_dir|rename|move|soft_delete)\b/,
+  /\b(?:taskProgress|reflectionLetter|dietFavorite|courseException|habitRecord|focusLog|taskOccurrence)\.[a-z_]+/i,
+  /\bsettings\.(?:get_public|update_public|api_key|privacy)\b/,
   /\bnetwork:[a-z-]+/i,
   /数据分级\s*S1/,
   /参数：\s*\{/,
@@ -759,7 +819,13 @@ export const formatToolCompletedStep = (
     return meta?.progress ?? '正在处理中…';
   }
   if (status === 'awaiting_approval') {
-    return meta?.done ?? '准备好了待确认操作卡片';
+    if (meta?.pending) {
+      return meta.pending;
+    }
+    if (meta?.label) {
+      return `准备好了${meta.label.replace(/^准备/, '')}确认卡片`;
+    }
+    return '准备好了待确认操作卡片';
   }
   if (status === 'failed' || status === 'blocked') {
     return '部分操作未能完成';

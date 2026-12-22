@@ -170,6 +170,16 @@ describe('toolRegistry', () => {
   it('validates arguments, passes normalized args and currentToolCallId, and catches thrown tool errors', async () => {
     const registry = createAgentToolRegistry([
       makeTool('validated.tool', {
+        definition: {
+          name: 'validated.tool',
+          description: 'Tool validated.tool',
+          parameters: {
+            type: 'object',
+            properties: {
+              count: { type: 'number' },
+            },
+          },
+        },
         validateArgs: (args) => {
           if (typeof args.count !== 'number') {
             return { ok: false, error: 'count 必须是数字' };
@@ -384,6 +394,92 @@ describe('toolRegistry', () => {
         makeContext(),
       );
       expect(floatingRes).toMatchObject({ kind: 'ok', data: { available: false, headless: true } });
+
+      // Wave 1: read-only tools mislabeled as tier_a must have riskTier === 'read'
+      expect(bus.getTool('memory.list_commitments')?.riskTier).toBe('read');
+      expect(bus.getTool('notes.meta_get')?.riskTier).toBe('read');
+
+      // Wave 1: unknown top-level arguments are rejected with recoverable invalid_args & supported field hints
+      const badQuery = await bus.executeToolCall(
+        { id: 'e2e-bad-query', name: 'records.query', args: { collection: 'tasks', date: '2026-12-21' } },
+        makeContext(),
+      );
+      expect(badQuery).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+      if (badQuery.kind === 'blocked') {
+        expect(badQuery.message).toContain('date');
+        expect(badQuery.message).toContain('dateRange');
+      }
+
+      const badTaskCreate = await bus.executeToolCall(
+        {
+          id: 'e2e-bad-task',
+          name: 'task.create',
+          args: { title: '背单词', dueDate: '2026-12-22', priority: 'high' },
+        },
+        makeContext(),
+      );
+      expect(badTaskCreate).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+      if (badTaskCreate.kind === 'blocked') {
+        expect(badTaskCreate.message).toContain('dueDate');
+        expect(badTaskCreate.message).toContain('priority');
+        expect(badTaskCreate.message).toContain('planDate');
+      }
+
+      // Specialized ISS-060 hint for taskType: 'progress' is preserved before generic unknown-key message
+      const taskTypeHint = await bus.executeToolCall(
+        { id: 'e2e-task-type', name: 'task.create', args: { title: '背单词', taskType: 'progress' } },
+        makeContext(),
+      );
+      expect(taskTypeHint).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+      if (taskTypeHint.kind === 'blocked') {
+        expect(taskTypeHint.message).toContain('dateMode: "progress"');
+      }
+
+      const badNoteCreate = await bus.executeToolCall(
+        {
+          id: 'e2e-bad-note',
+          name: 'notes.create_note',
+          args: { relativePath: 'bad.md', content: '# Bad', tags: ['math'] },
+        },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(badNoteCreate).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+      if (badNoteCreate.kind === 'blocked') {
+        expect(badNoteCreate.message).toContain('tags');
+      }
+
+      // Tier C flags must remain tier_c_forbidden (non-recoverable) rather than invalid_args
+      const tierCFlag = await bus.executeToolCall(
+        { id: 'e2e-tierc-flag', name: 'task.softDelete', args: { taskId: 't1', hardDelete: true } },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(tierCFlag).toMatchObject({ kind: 'blocked', code: 'tier_c_forbidden', recoverable: false });
+
+      // Legitimate aliases (e.g. tasks.batch_reschedule({ tasks: [...] })) and memory tools reject unknown keys cleanly
+      const badMemoryFact = await bus.executeToolCall(
+        {
+          id: 'e2e-bad-mem',
+          name: 'memory.save_fact',
+          args: { domain: 'study', title: '测试', content: '每天九点复盘', bogusField: 123 },
+        },
+        makeContext(),
+      );
+      expect(badMemoryFact).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+      if (badMemoryFact.kind === 'blocked') {
+        expect(badMemoryFact.message).toContain('bogusField');
+      }
+
+      const taskIdForAlias = dbState.tasks[0]?.id;
+      expect(taskIdForAlias).toBeTruthy();
+      const aliasRes = await bus.executeToolCall(
+        {
+          id: 'e2e-alias',
+          name: 'tasks.batch_reschedule',
+          args: { tasks: [{ taskId: taskIdForAlias, planDate: '2026-12-22' }] },
+        },
+        makeContext({ bypassHitlWithSnapshot: true }),
+      );
+      expect(aliasRes.kind).toBe('ok');
     } finally {
       focusRuntime.dispose();
       sqlite.close();

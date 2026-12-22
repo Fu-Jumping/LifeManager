@@ -2305,5 +2305,82 @@ describe('writeTools', () => {
         projectMeta: { kind: 'stage', status: 'in_progress' },
       });
     });
+
+    it('enforces Tier B confirmation for overwriting courses, archiving via habit.update, toggling allowWellnessWrites, and eliminates English enum leaks in summaries (Wave 1)', async () => {
+      const { getTool } = setupHarness();
+
+      // 1. course.upsert overwriting an existing course triggers Tier B confirmation
+      const overwriteCourseRes = await getTool('course.upsert').execute(
+        { courseId: 'course-1', name: '高等数学（进阶）' },
+        createCtx({ currentToolCallId: 'c-w1-course-overwrite' }),
+      );
+      expect(overwriteCourseRes.kind).toBe('needs_approval');
+
+      // 2. habit.update with archived: true triggers Tier B confirmation, while normal title edit stays Tier A
+      const archiveViaUpdateRes = await getTool('habit.update').execute(
+        { habitId: 'habit-1', archived: true },
+        createCtx({ currentToolCallId: 'c-w1-habit-archive' }),
+      );
+      expect(archiveViaUpdateRes.kind).toBe('needs_approval');
+
+      const renameHabitRes = await getTool('habit.update').execute(
+        { habitId: 'habit-1', title: '每天喝温水' },
+        createCtx({ currentToolCallId: 'c-w1-habit-rename' }),
+      );
+      expect(renameHabitRes.kind).toBe('ok');
+
+      // 3. settings.update_public modifying ai.allowWellnessWrites triggers Tier B confirmation
+      const wellnessToggleRes = await getTool('settings.update_public').execute(
+        { patch: { ai: { allowWellnessWrites: false } } },
+        createCtx({ currentToolCallId: 'c-w1-wellness-toggle' }),
+      );
+      expect(wellnessToggleRes.kind).toBe('needs_approval');
+
+      // 4. Plain-Chinese summaries without English enum or section-key leaks
+      const statusRes = await getTool('taskProgress.set_status').execute(
+        { taskId: 'task-progress-1', status: 'paused', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-w1-proj-status' }),
+      );
+      expect(statusRes.kind).toBe('ok');
+      if (statusRes.kind === 'ok') {
+        expect(statusRes.summary).toContain('已搁置');
+        expect(statusRes.summary).not.toContain('paused');
+      }
+
+      const settingsRes = await getTool('settings.update_public').execute(
+        { patch: { general: { username: '小满' }, schedule: { dayStartHour: 4 } } },
+        createCtx({ currentToolCallId: 'c-w1-settings-summary' }),
+      );
+      expect(settingsRes.kind).toBe('ok');
+      if (settingsRes.kind === 'ok') {
+        expect(settingsRes.summary).toContain('基础资料');
+        expect(settingsRes.summary).toContain('日程与换日');
+        expect(settingsRes.summary).not.toMatch(/\b(general|schedule)\b/);
+      }
+
+      const saveLetterRes = await getTool('reflectionLetter.generate_or_save').execute(
+        {
+          weekStart: '2026-12-07',
+          weekEnd: '2026-12-13',
+          observations: [{ title: '专注稳步推进', detail: '本周专注 3 小时' }],
+          suggestedAction: { title: '保持午后 25 分钟复习' },
+          encouragement: '节奏很稳！',
+        },
+        createCtx({ currentToolCallId: 'c-w1-letter-save' }),
+      );
+      expect(saveLetterRes.kind).toBe('ok');
+      const letterId = saveLetterRes.kind === 'ok'
+        ? ((saveLetterRes.data as { letter: { id: string } }).letter.id)
+        : '';
+      const actRes = await getTool('reflectionLetter.act').execute(
+        { letterId, action: 'confirm' },
+        createCtx({ currentToolCallId: 'c-w1-letter-act' }),
+      );
+      expect(actRes.kind).toBe('ok');
+      if (actRes.kind === 'ok') {
+        expect(actRes.summary).toContain('已确认');
+        expect(actRes.summary).not.toMatch(/\b(confirm|confirmed)\b/);
+      }
+    });
   });
 });

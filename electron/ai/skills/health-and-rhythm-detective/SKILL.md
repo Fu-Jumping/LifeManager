@@ -9,13 +9,25 @@ allowed-tools:
   - context.get_daily_snapshot
   - journal.read_range
   - records.search_fulltext
+  - dietFavorites.list
   - memory.search
   - memory.list_commitments
   - memory.save_commitment
   - profile.get
   - diet.create
+  - diet.softDelete
+  - dietFavorite.upsert
+  - dietFavorite.soft_delete
   - water.setAmount
+  - water.set_goal
+  - water.softDeleteIntake
+  - water.restore_intake
   - sleep.upsert
+  - sleep.batch_upsert
+  - sleep.softDelete
+  - habit.checkIn
+  - habit.update
+  - habitRecord.soft_delete
   - journal.appendDailySummary
   - skills.load
   - skills.read_reference

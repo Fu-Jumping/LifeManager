@@ -253,10 +253,19 @@ describe('Round 4 Slice C — Calendar & Countdown AI Tools', () => {
     expect(deletedSemRes.kind).toBe('blocked');
 
     const courseUpsert = h.write('course.upsert');
-    const preserveSem = await courseUpsert.execute({
+    const overwriteDraft = await courseUpsert.execute({
       courseId: 'course-active',
       name: '高等数学（进阶）',
     }, makeContext());
+    expect(overwriteDraft.kind).toBe('needs_approval');
+
+    const preserveSem = await courseUpsert.execute({
+      courseId: 'course-active',
+      name: '高等数学（进阶）',
+    }, {
+      ...makeContext(),
+      bypassHitlWithSnapshot: true,
+    });
     expect(preserveSem.kind).toBe('ok');
     expect(h.getDb().courses.find((item) => item.id === 'course-active')?.semesterId).toBe('sem-1');
 

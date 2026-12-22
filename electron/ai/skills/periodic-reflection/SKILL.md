@@ -13,6 +13,13 @@ allowed-tools:
   - memory.list_commitments
   - memory.save_commitment
   - profile.get
+  - reflectionLetters.list
+  - reflectionLetter.generate_or_save
+  - reflectionLetter.act
+  - reflectionLetter.soft_delete
+  - journal.appendDailySummary
+  - journal.replaceDay
+  - journal.update_meta
   - weeklyReview.append
   - weeklyReview.replace
   - weeklyReview.softDelete

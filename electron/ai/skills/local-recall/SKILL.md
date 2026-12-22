@@ -10,11 +10,17 @@ allowed-tools:
   - notes.list_tree
   - notes.search
   - notes.read
+  - notes.meta_get
   - memory.search
+  - memory.list_commitments
+  - memory.audit_list
   - profile.get
   - patterns.correlate
   - reflectionLetters.list
   - taskOccurrences.list
+  - dietFavorites.list
+  - settings.get_public
+  - focus.get_live_snapshot
   - chat.search_history
   - skills.load
   - skills.read_reference

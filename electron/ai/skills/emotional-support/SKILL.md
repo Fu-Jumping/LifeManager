@@ -6,6 +6,8 @@ allowed-tools:
   - context.get_daily_snapshot
   - journal.read_range
   - memory.search
+  - memory.list_commitments
+  - reflectionLetters.list
   - profile.get
   - records.query
   - records.search_fulltext

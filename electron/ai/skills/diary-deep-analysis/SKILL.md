@@ -8,6 +8,9 @@ allowed-tools:
   - records.query
   - context.get_daily_snapshot
   - memory.search
+  - memory.list_commitments
+  - reflectionLetters.list
+  - chat.search_history
   - profile.get
   - skills.load
   - skills.read_reference

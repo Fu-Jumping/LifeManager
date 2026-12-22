@@ -319,6 +319,59 @@ describe('hitlGate', () => {
     it('fails safe to tier_b for unrecognized non-blocked tool names', () => {
       expect(classifyWriteRisk({ toolName: 'experimental.writeSomething' })).toBe('tier_b');
     });
+
+    it('syncs all Tier A tools, exempts read-only notes tools, and elevates high-impact habit/settings/course mutations to tier_b (Wave 1)', () => {
+      const syncedTierATools = [
+        'task.restore',
+        'taskOccurrence.upsert',
+        'taskProgress.set_status',
+        'focusLog.restore',
+        'habit.update',
+        'dietFavorite.upsert',
+        'water.set_goal',
+        'water.restore_intake',
+        'sleep.batch_upsert',
+        'journal.update_meta',
+        'reflectionLetter.generate_or_save',
+        'reflectionLetter.act',
+        'settings.update_public',
+        'memory.save_fact',
+        'memory.save_commitment',
+        'profile.propose_update',
+        'memory.consolidate',
+        'focus.start',
+        'focus.pause',
+        'focus.resume',
+        'focus.stop',
+        'focus.set_idle_preview',
+        'focus.floating_control',
+      ];
+      for (const toolName of syncedTierATools) {
+        expect(classifyWriteRisk({ toolName, targetCount: 1 }), `${toolName} should be tier_a`).toBe('tier_a');
+      }
+
+      for (const readOnlyNotesTool of ['notes.list_tree', 'notes.search', 'notes.read', 'notes.meta_get']) {
+        expect(classifyWriteRisk({ toolName: readOnlyNotesTool }), `${readOnlyNotesTool} should be read`).toBe('read');
+      }
+
+      // Conditional Tier B escalations
+      expect(classifyWriteRisk({ toolName: 'habit.update', args: { habitId: 'h1', archived: true } })).toBe('tier_b');
+      expect(classifyWriteRisk({ toolName: 'habit.update', args: { habitId: 'h1', archived: false } })).toBe('tier_a');
+      expect(
+        classifyWriteRisk({
+          toolName: 'settings.update_public',
+          args: { patch: { ai: { allowWellnessWrites: false } } },
+        }),
+      ).toBe('tier_b');
+      expect(
+        classifyWriteRisk({
+          toolName: 'settings.update_public',
+          args: { patch: { general: { username: '阿满' } } },
+        }),
+      ).toBe('tier_a');
+      expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: true })).toBe('tier_b');
+      expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: false })).toBe('tier_a');
+    });
   });
 
   describe('computeIdempotencyKey', () => {

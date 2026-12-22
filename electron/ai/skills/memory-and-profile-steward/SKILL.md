@@ -6,14 +6,20 @@ allowed-tools:
   - profile.get
   - memory.search
   - memory.list_commitments
+  - memory.audit_list
   - memory.save_commitment
+  - memory.update
+  - memory.consolidate
   - memory.forget
   - profile.propose_update
+  - settings.get_public
+  - settings.update_public
   - records.query
   - records.search_fulltext
   - journal.read_range
   - context.get_daily_snapshot
   - habit.create
+  - habit.update
   - habit.archive
   - habit.checkIn
   - skills.load

@@ -15,6 +15,7 @@ import type {
   AgentRejectResult,
   AgentResumeInput,
   AgentRouteDecision,
+  AgentRunDiagnostics,
   AgentRunError,
   AgentRunInput,
   AgentRunResult,
@@ -178,6 +179,10 @@ interface AgentPendingCheckpointState {
   recentCallSignatures?: string[];
   consecutiveFailureCount?: number;
   repairAttemptsByTool?: Record<string, number>;
+  xmlFallbackSteps?: number;
+  salvagedTextToolCallSteps?: number;
+  lengthTruncatedRetries?: number;
+  lastFinishReason?: string;
   activeSkillState?: unknown;
 }
 
@@ -471,6 +476,7 @@ const buildErrorRunResult = (params: {
   surface?: AIValidationSurface;
   toolTrace?: AgentToolTraceItem[];
   usageSummary?: AgentUsageSummary;
+  diagnostics?: AgentRunDiagnostics;
   status?: 'error' | 'cancelled';
 }): AgentRunResult => ({
   ok: false,
@@ -486,6 +492,7 @@ const buildErrorRunResult = (params: {
   ...(params.reasoning?.trim() ? { reasoning: params.reasoning.trim() } : {}),
   toolTrace: params.toolTrace ?? [],
   usageSummary: params.usageSummary ?? createEmptyUsageSummary(),
+  ...(params.diagnostics ? { diagnostics: params.diagnostics } : {}),
   error: params.error,
 });
 
@@ -1054,12 +1061,29 @@ interface LoopExecutionState {
   fakeWriteRepairCount: number;
   fakeReadRepairCount: number;
   lengthTruncationRepairCount: number;
+  xmlFallbackSteps: number;
+  salvagedTextToolCallSteps: number;
+  lastFinishReason?: string;
   stepMaxTokensOverride?: number;
   disableToolsForRepair?: boolean;
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
 }
+
+const buildRunDiagnostics = (
+  state: Pick<
+    LoopExecutionState,
+    'xmlFallbackSteps' | 'salvagedTextToolCallSteps' | 'lengthTruncationRepairCount' | 'lastFinishReason'
+  >,
+  fallbackSummaryReason: string | null = null,
+): AgentRunDiagnostics => ({
+  xmlFallbackSteps: state.xmlFallbackSteps,
+  salvagedTextToolCallSteps: state.salvagedTextToolCallSteps,
+  lengthTruncatedRetries: state.lengthTruncationRepairCount,
+  fallbackSummaryReason,
+  ...(state.lastFinishReason ? { lastFinishReason: state.lastFinishReason } : {}),
+});
 
 const resolveEffectiveAllowedTools = (
   base?: ReadonlySet<string>,
@@ -1136,6 +1160,7 @@ const executeAgentLoopSteps = async (
         replyText: buildFallbackSummary(state.toolTrace, 'stopped_early'),
         toolTrace: state.toolTrace,
         usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+        diagnostics: buildRunDiagnostics(state, 'stopped_early'),
         error: {
           code: 'budget_exceeded',
           message: budgetMessage,
@@ -1262,6 +1287,15 @@ const executeAgentLoopSteps = async (
 
     accumulateStepUsage(state.usageSummary, stepResult.usage);
     state.lastSurface = stepResult.surface;
+    if (stepResult.usedXmlFallback) {
+      state.xmlFallbackSteps += 1;
+    }
+    if (stepResult.salvagedFromTextMarkup) {
+      state.salvagedTextToolCallSteps += 1;
+    }
+    if (stepResult.finishReason) {
+      state.lastFinishReason = stepResult.finishReason;
+    }
     if (stepResult.reasoning?.trim()) {
       state.lastReasoning = stepResult.reasoning.trim();
     }
@@ -1387,6 +1421,14 @@ const executeAgentLoopSteps = async (
       }
       emitDelta('done', '');
 
+      const effectiveFallbackSummaryReason: string | null = isUnverifiedFakeSave
+        ? 'fake_write_failsafe'
+        : shouldOverwriteWithFakeReadFailsafe
+          ? 'fake_read_failsafe'
+          : sanitizedStepText.trim()
+            ? null
+            : fallbackReason;
+
       return {
         ok: true,
         status: 'completed',
@@ -1401,6 +1443,7 @@ const executeAgentLoopSteps = async (
         ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
         toolTrace: state.toolTrace,
         usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+        diagnostics: buildRunDiagnostics(state, effectiveFallbackSummaryReason),
         error: null,
       };
     }
@@ -1892,6 +1935,10 @@ const executeAgentLoopSteps = async (
           : {}),
         consecutiveFailureCount: state.consecutiveFailureCount,
         ...(Object.keys(repairEntries).length > 0 ? { repairAttemptsByTool: repairEntries } : {}),
+        xmlFallbackSteps: state.xmlFallbackSteps,
+        salvagedTextToolCallSteps: state.salvagedTextToolCallSteps,
+        lengthTruncatedRetries: state.lengthTruncationRepairCount,
+        ...(state.lastFinishReason ? { lastFinishReason: state.lastFinishReason } : {}),
         ...(deps.getSerializableSkillState
           ? { activeSkillState: deps.getSerializableSkillState(state.runId) }
           : {}),
@@ -1955,6 +2002,7 @@ const executeAgentLoopSteps = async (
         toolTrace: state.toolTrace,
         pendingActions,
         usageSummary: checkpointState.usageSummary,
+        diagnostics: buildRunDiagnostics(state, null),
         error: null,
       };
     }
@@ -1980,11 +2028,12 @@ const executeAgentLoopSteps = async (
 
     if (effectiveMaxSteps === 1) {
       const sanitizedOneStepText = stripProviderSafetyTags(stepResult.text);
+      const oneStepReason: FallbackSummaryReason = state.forceFinalAnswer ? 'stopped_early' : 'step_limit';
       const fallbackText = sanitizedOneStepText.trim()
         ? sanitizedOneStepText
         : buildFallbackSummary(
           state.toolTrace,
-          state.forceFinalAnswer ? 'stopped_early' : 'step_limit',
+          oneStepReason,
         );
       emitDelta('done', '');
       return {
@@ -2001,14 +2050,16 @@ const executeAgentLoopSteps = async (
         ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
         toolTrace: state.toolTrace,
         usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+        diagnostics: buildRunDiagnostics(state, sanitizedOneStepText.trim() ? null : oneStepReason),
         error: null,
       };
     }
   }
 
+  const finalReason: FallbackSummaryReason = state.forceFinalAnswer ? 'stopped_early' : 'step_limit';
   const finalFallback = buildFallbackSummary(
     state.toolTrace,
-    state.forceFinalAnswer ? 'stopped_early' : 'step_limit',
+    finalReason,
   );
   emitDelta('done', '');
   return {
@@ -2025,6 +2076,7 @@ const executeAgentLoopSteps = async (
     ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
     toolTrace: state.toolTrace,
     usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+    diagnostics: buildRunDiagnostics(state, finalReason),
     error: null,
   };
 };
@@ -2156,6 +2208,10 @@ export const runAgentLoop = async (
           : '';
 
       let fastPathFallbackUsage: AgentUsageSummary | null = null;
+      let fastXmlFallbackSteps = 0;
+      let fastSalvagedTextToolCallSteps = 0;
+      let fastLengthTruncatedRetries = 0;
+      let fastLastFinishReason: string | undefined;
       if (effectiveRoute === 'fast_path') {
         const tailBlocks = [perception.dynamicTailContext];
         if (normalizedMemoryTail) {
@@ -2246,6 +2302,15 @@ export const runAgentLoop = async (
             }
 
             accumulateStepUsage(usageSummary, stepResult.usage);
+            if (stepResult.usedXmlFallback) {
+              fastXmlFallbackSteps += 1;
+            }
+            if (stepResult.salvagedFromTextMarkup) {
+              fastSalvagedTextToolCallSteps += 1;
+            }
+            if (stepResult.finishReason) {
+              fastLastFinishReason = stepResult.finishReason;
+            }
             const reasoningText = stepResult.reasoning?.trim();
             const rawSanitizedFastText = stripProviderSafetyTags(stepResult.text);
             const sanitizedFastText = perception.emotionLevel === 'crisis'
@@ -2272,6 +2337,7 @@ export const runAgentLoop = async (
               && fastAttempt === 0;
 
             if (shouldRetryFastLengthEmpty) {
+              fastLengthTruncatedRetries += 1;
               if (streamedText || streamedReasoning) {
                 emitDelta('reset', '');
               }
@@ -2286,6 +2352,11 @@ export const runAgentLoop = async (
             const finalReplyText = trimmedText
               ? sanitizedFastText
               : '我刚刚没有整理出完整回复，你可以换种说法再发一次，我马上继续帮你处理。';
+            const fastFallbackReason = trimmedText
+              ? null
+              : isLengthTruncatedFinishReason(stepResult.finishReason)
+                ? 'length_truncated'
+                : 'fast_path_empty_fallback';
             if (!streamedReasoning && reasoningText) {
               emitDelta('reasoning-delta', reasoningText);
             }
@@ -2308,6 +2379,13 @@ export const runAgentLoop = async (
               ...(reasoningText ? { reasoning: reasoningText } : {}),
               toolTrace: [],
               usageSummary: finalizeUsageSummary(usageSummary, startedAtMs),
+              diagnostics: {
+                xmlFallbackSteps: fastXmlFallbackSteps,
+                salvagedTextToolCallSteps: fastSalvagedTextToolCallSteps,
+                lengthTruncatedRetries: fastLengthTruncatedRetries,
+                fallbackSummaryReason: fastFallbackReason,
+                ...(fastLastFinishReason ? { lastFinishReason: fastLastFinishReason } : {}),
+              },
               error: null,
             };
           }
@@ -2411,7 +2489,10 @@ export const runAgentLoop = async (
           repairAttemptsByTool: new Map(),
           fakeWriteRepairCount: 0,
           fakeReadRepairCount: 0,
-          lengthTruncationRepairCount: 0,
+          lengthTruncationRepairCount: fastLengthTruncatedRetries,
+          xmlFallbackSteps: fastXmlFallbackSteps,
+          salvagedTextToolCallSteps: fastSalvagedTextToolCallSteps,
+          ...(fastLastFinishReason ? { lastFinishReason: fastLastFinishReason } : {}),
           forceFinalAnswer: false,
           lastReasoning: '',
         },
@@ -3087,7 +3168,10 @@ export const resumeAgentLoop = async (
           repairAttemptsByTool,
           fakeWriteRepairCount: 0,
           fakeReadRepairCount: 0,
-          lengthTruncationRepairCount: 0,
+          lengthTruncationRepairCount: checkpoint.lengthTruncatedRetries ?? 0,
+          xmlFallbackSteps: checkpoint.xmlFallbackSteps ?? 0,
+          salvagedTextToolCallSteps: checkpoint.salvagedTextToolCallSteps ?? 0,
+          ...(checkpoint.lastFinishReason ? { lastFinishReason: checkpoint.lastFinishReason } : {}),
           forceFinalAnswer: false,
           lastReasoning: '',
         },

@@ -121,6 +121,19 @@ export interface AgentRunInput {
   nowIso?: string;
 }
 
+export interface AgentRunDiagnostics {
+  /** 本轮触发 XML ReAct 备用通道的模型步数。 */
+  xmlFallbackSteps: number;
+  /** 本轮在原生工具模式下从正文泄漏标签中打捞工具调用的模型步数。 */
+  salvagedTextToolCallSteps: number;
+  /** 本轮因输出触及长度上限产生空正文而自动重试的次数。 */
+  lengthTruncatedRetries: number;
+  /** 若最终回复由系统兜底摘要或防伪造提示替代，记录对应原因；正常回复为 null。 */
+  fallbackSummaryReason?: string | null;
+  /** 最后一次模型调用返回的结束原因（如 stop、tool_calls、length）。 */
+  lastFinishReason?: string;
+}
+
 export interface AgentRunResult {
   ok: boolean;
   status: AgentRunStatus;
@@ -137,6 +150,7 @@ export interface AgentRunResult {
   pendingActions?: AgentPendingActionDraft[];
   clarificationPrompt?: AgentClarificationPrompt;
   usageSummary: AgentUsageSummary;
+  diagnostics?: AgentRunDiagnostics;
   error?: AgentRunError | null;
 }
 

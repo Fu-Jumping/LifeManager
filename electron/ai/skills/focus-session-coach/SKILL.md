@@ -8,11 +8,22 @@ allowed-tools:
   - planning.get_energy_budget
   - memory.search
   - profile.get
+  - focus.get_live_snapshot
+  - focus.start
+  - focus.pause
+  - focus.resume
+  - focus.stop
+  - focus.set_idle_preview
+  - focus.floating_control
   - focusLog.create
+  - focusLog.replace
   - focusLog.delete
+  - focusLog.restore
   - task.markStatus
   - task.updateFields
   - progress.log
+  - taskProgress.set_status
+  - taskProgress.soft_delete
   - skills.load
   - skills.read_reference
 description: "专注前后拆小切口并做分心微复盘；用于番茄钟前后。[不触发] 批量改期转 task-and-energy-planning。"

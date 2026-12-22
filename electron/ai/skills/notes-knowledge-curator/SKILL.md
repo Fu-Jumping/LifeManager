@@ -6,18 +6,27 @@ allowed-tools:
   - notes.list_tree
   - notes.search
   - notes.read
+  - notes.meta_get
+  - notes.meta_set
+  - notes.create_dir
   - notes.create_note
   - notes.append_to_note
   - notes.update_note
+  - notes.rename
+  - notes.move
+  - notes.soft_delete
   - records.search_fulltext
   - records.query
   - context.get_daily_snapshot
   - planning.get_energy_budget
   - task.create
+  - task.updateFields
   - task.markStatus
+  - task.softDelete
   - diet.create
   - water.setAmount
   - journal.appendDailySummary
+  - journal.update_meta
   - habit.checkIn
   - countdown.upsert
   - memory.search

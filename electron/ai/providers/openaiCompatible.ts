@@ -1235,6 +1235,7 @@ export const finalizeAgentStepResult = (
       finishReason: toolCalls.length > 0 ? 'tool_calls' : parsed.finishReason,
       ...(parsed.usage ? { usage: parsed.usage } : {}),
       usedXmlFallback: true,
+      salvagedFromTextMarkup: false,
       schemaHash: ctx.frozen.schemaHash,
     };
   }
@@ -1246,6 +1247,7 @@ export const finalizeAgentStepResult = (
   let visibleText = parsed.text;
   let toolCalls = normalizeDecodedToolCalls(parsed.toolCalls);
   let finishReason = parsed.finishReason;
+  let salvagedFromTextMarkup = false;
 
   if (containsInternalToolOrThinkingMarkup(parsed.text)) {
     const salvaged = parseXmlToolCalls(parsed.text);
@@ -1258,6 +1260,7 @@ export const finalizeAgentStepResult = (
     if (shouldPreserveSalvagedCalls) {
       toolCalls = decodedSalvagedCalls;
       finishReason = 'tool_calls';
+      salvagedFromTextMarkup = true;
     } else {
       visibleText = stripInternalToolMarkup(parsed.text);
     }
@@ -1272,6 +1275,7 @@ export const finalizeAgentStepResult = (
     finishReason,
     ...(parsed.usage ? { usage: parsed.usage } : {}),
     usedXmlFallback: false,
+    salvagedFromTextMarkup,
     schemaHash: ctx.frozen.schemaHash,
     ...(parsed.extraContent
       ? {

@@ -1515,7 +1515,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         },
       },
     },
-    riskTier: 'tier_a',
+    riskTier: 'read',
     readOnly: true,
     validateArgs: (args): AgentToolValidationResult => {
       if (args.relativePath !== undefined && typeof args.relativePath !== 'string') {

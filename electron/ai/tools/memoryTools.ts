@@ -74,6 +74,19 @@ const defaultIsBarnumStatement = (text: string): boolean => {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const pickWhitelistedArgs = (
+  args: Record<string, unknown>,
+  allowedKeys: readonly string[],
+): Record<string, unknown> => {
+  const normalized: Record<string, unknown> = {};
+  for (const key of allowedKeys) {
+    if (args[key] !== undefined) {
+      normalized[key] = args[key];
+    }
+  }
+  return normalized;
+};
+
 const blockedOutcome = (
   code: AgentToolBlockedCode | 'permission_denied' | 'validation_error',
   message: string,
@@ -294,7 +307,19 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_a',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, [
+        'domain',
+        'title',
+        'content',
+        'memoryType',
+        'tags',
+        'validFrom',
+        'importance',
+        'privacyLevel',
+      ]),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用记忆写入。', false);
@@ -441,7 +466,16 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_a',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, [
+        'title',
+        'content',
+        'validTo',
+        'tags',
+        'importance',
+      ]),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用软承诺保存。', false);
@@ -549,9 +583,9 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         properties: {},
       },
     }),
-    riskTier: 'tier_a',
+    riskTier: 'read',
     readOnly: true,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: () => ({ ok: true, normalized: {} }),
     execute: async (_args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用软承诺读取。', false);
@@ -618,7 +652,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_b',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, ['memoryId', 'reason']),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用记忆遗忘操作。', false);
@@ -770,7 +807,16 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_a',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, [
+        'fieldKey',
+        'proposedValue',
+        'rationale',
+        'confidence',
+        'evidenceRefs',
+      ]),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用画像修订提案。', false);
@@ -915,7 +961,19 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_b',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, [
+        'memoryId',
+        'pinned',
+        'privacyLevel',
+        'status',
+        'title',
+        'content',
+        'tags',
+        'reason',
+      ]),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用记忆修改操作。', false);
@@ -1110,7 +1168,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     }),
     riskTier: 'tier_a',
     readOnly: false,
-    validateArgs: (args) => ({ ok: true, normalized: args }),
+    validateArgs: (args) => ({
+      ok: true,
+      normalized: pickWhitelistedArgs(args, ['lookbackDays', 'decayAfterDays']),
+    }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
       if (isIncognitoActive(deps, ctx)) {
         return blockedOutcome('permission_denied', '无痕模式下禁用记忆整理任务。', false);
