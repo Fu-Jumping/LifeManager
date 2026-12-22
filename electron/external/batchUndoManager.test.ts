@@ -12,6 +12,7 @@ import { SqliteStore } from '../storage/sqliteStore';
 import { createExternalAuditStore } from './auditStore';
 import { createBatchUndoManager } from './batchUndoManager';
 import { createExternalSnapshotService } from './snapshotService';
+import { attachPostWriteCheckToUndoToken } from '../ai/tools/agentUndo';
 
 const tempDirs: string[] = [];
 
@@ -615,5 +616,69 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
     expect(restoreRes.ok).toBe(false);
     expect(await fs.readFile(path.join(notesRoot, 'keep.md'), 'utf-8')).toBe('# 必须完好保留');
     await expect(fs.access(outsideEscape)).rejects.toThrow();
+  });
+
+  it('RC-5: token-based fallback undoBatch forces reverse rollback even when undoTokens carry postWriteCheck fingerprints', async () => {
+    const { userDataDir } = await createTempWorkspace();
+    let db = buildSeedSnapshot();
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+    const batchUndoManager = createBatchUndoManager({
+      auditStore,
+      mutateDB: async (mutator) => {
+        const { result } = mutator(db);
+        db = normalizeStoredDBSnapshot(db);
+        return result;
+      },
+      getDBData: () => db,
+      now: () => '2026-12-18T12:00:00.000Z',
+    });
+
+    const batchId = 'batch-token-force-1';
+    await batchUndoManager.beginBatch({
+      batchId,
+      clientId: 'codex',
+      scope: 'write_r1',
+      summary: '两次修改同一任务（退回逐条 token 回滚）',
+    });
+
+    // Step 1: update task title A -> attach postWriteCheck
+    const prev0 = structuredClone(db.tasks[0]);
+    db.tasks[0] = { ...db.tasks[0], title: '第一步修改标题', updatedAt: '2026-12-18T10:00:00.000Z' };
+    const token1 = attachPostWriteCheckToUndoToken(
+      db,
+      JSON.stringify({ kind: 'snapshot-restore', domain: 'tasks', previousTask: prev0 }),
+    );
+    await batchUndoManager.recordMutation(batchId, {
+      toolName: 'task.updateFields',
+      riskLevel: 'R1',
+      summary: '第一步修改标题',
+      undoToken: token1,
+      mutatedCollections: ['tasks'],
+    });
+
+    // Step 2: update task title B -> attach postWriteCheck
+    const prev1 = structuredClone(db.tasks[0]);
+    db.tasks[0] = { ...db.tasks[0], title: '第二步修改标题', updatedAt: '2026-12-18T10:05:00.000Z' };
+    const token2 = attachPostWriteCheckToUndoToken(
+      db,
+      JSON.stringify({ kind: 'snapshot-restore', domain: 'tasks', previousTask: prev1 }),
+    );
+    await batchUndoManager.recordMutation(batchId, {
+      toolName: 'task.updateFields',
+      riskLevel: 'R1',
+      summary: '第二步修改标题',
+      undoToken: token2,
+      mutatedCollections: ['tasks'],
+    });
+
+    await batchUndoManager.commitBatch(batchId);
+
+    // Even if a field drifted slightly after step 2, batch rollback uses { force: true } and restores cleanly
+    db.tasks[0].updatedAt = '2026-12-18T10:06:00.000Z';
+
+    const undoRes = await batchUndoManager.undoBatch(batchId);
+    expect(undoRes.ok).toBe(true);
+    expect(db.tasks[0].title).toBe('初始任务：整理周计划');
+    expect(db.tasks[0].updatedAt).toBe('2026-12-18T08:00:00.000Z');
   });
 });

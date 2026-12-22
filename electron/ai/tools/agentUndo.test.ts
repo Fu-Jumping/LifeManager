@@ -1,9 +1,22 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { describe, expect, it, vi } from 'vitest';
 import { mergeSettings } from '../../../src/shared/settings';
 import type { DBData, DailyJournal, SleepRecord, Task } from '../../../src/types';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { ensureSchema } from '../../storage/schema';
+import { createMemoryTools } from './memoryTools';
+import { createNotesTools } from './notesTools';
 import { createWriteTools } from './writeTools';
-import { executeAgentUndoToken } from './agentUndo';
+import {
+  attachPostWriteCheckToUndoToken,
+  executeAgentUndoToken,
+  UNDO_POST_WRITE_CONFLICT_MESSAGE,
+} from './agentUndo';
 
 const createBaseDB = (): DBData => ({
   tasks: [
@@ -502,5 +515,374 @@ describe('executeAgentUndoToken', () => {
     expect(undoProjInit.ok).toBe(true);
     expect(h.getDb().tasks.some((t) => t.id === projId)).toBe(false);
     expect(h.getDb().progressRecords.some((r) => r.taskId === projId)).toBe(false);
+  });
+
+  describe('RC-5 postWriteCheck conflict detection & force override', () => {
+    it('blocks undo with conflict when user edits task after AI write, preserves user edit, and succeeds with force: true', async () => {
+      const h = createHarness();
+      const res = await h.execTool(
+        'task.updateFields',
+        {
+          taskId: 't-1',
+          changes: { title: '高数错题整理（AI 调整）', quadrant: 'q2' },
+        },
+        true,
+      );
+      expect(res.kind).toBe('ok');
+      if (res.kind !== 'ok') throw new Error('expected ok');
+      expect(JSON.parse(res.undoToken!).postWriteCheck).toBeDefined();
+
+      // User manually edits the same task afterwards
+      const task = h.getDb().tasks.find((t) => t.id === 't-1')!;
+      task.title = '高数错题整理（用户手工最新修改）';
+      task.updatedAt = '2026-12-11T14:10:00.000Z';
+
+      // Default undo without force must detect conflict and NOT overwrite user's manual edit
+      const conflictRes = await executeAgentUndoToken(
+        { undoToken: res.undoToken!, toolName: 'task.updateFields' },
+        { mutateDB: h.mutateDB },
+      );
+      expect(conflictRes.ok).toBe(false);
+      expect(conflictRes.conflict).toBe(true);
+      expect(conflictRes.conflictMessage).toBe(UNDO_POST_WRITE_CONFLICT_MESSAGE);
+      expect(conflictRes.message).toBe(UNDO_POST_WRITE_CONFLICT_MESSAGE);
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.title).toBe('高数错题整理（用户手工最新修改）');
+
+      // Retrying with force: true overrides and restores original title
+      const forcedRes = await executeAgentUndoToken(
+        { undoToken: res.undoToken!, toolName: 'task.updateFields', force: true },
+        { mutateDB: h.mutateDB },
+      );
+      expect(forcedRes.ok).toBe(true);
+      expect(forcedRes.conflict).toBeUndefined();
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.title).toBe('高数错题整理');
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.quadrant).toBe('q1');
+    });
+
+    it('detects manual edits on journals (skipping syncJournalMirror on conflict) and diet records, and allows force undo', async () => {
+      const h = createHarness();
+      const syncJournalMirror = vi.fn();
+
+      // 1. Journal edited manually after AI append
+      const jRes = await h.execTool('journal.appendDailySummary', {
+        date: '2026-12-11',
+        appendText: 'AI 补充的一条小结',
+      });
+      expect(jRes.kind).toBe('ok');
+      if (jRes.kind !== 'ok') throw new Error('expected ok');
+
+      h.getDb().journals['2026-12-11'] = {
+        ...h.getDb().journals['2026-12-11'],
+        lifeLog: `${h.getDb().journals['2026-12-11'].lifeLog}\n用户自己又写了晚间感悟`,
+        updatedAt: '2026-12-11T15:00:00.000Z',
+      };
+
+      const jConflict = await executeAgentUndoToken(
+        { undoToken: jRes.undoToken!, toolName: 'journal.appendDailySummary' },
+        { mutateDB: h.mutateDB, syncJournalMirror },
+      );
+      expect(jConflict).toMatchObject({
+        ok: false,
+        conflict: true,
+        conflictMessage: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+      });
+      expect(syncJournalMirror).not.toHaveBeenCalled();
+      expect(h.getDb().journals['2026-12-11']?.lifeLog).toContain('用户自己又写了晚间感悟');
+
+      const jForce = await executeAgentUndoToken(
+        { undoToken: jRes.undoToken!, toolName: 'journal.appendDailySummary', force: true },
+        { mutateDB: h.mutateDB, syncJournalMirror },
+      );
+      expect(jForce.ok).toBe(true);
+      expect(h.getDb().journals['2026-12-11']?.lifeLog).toBe('上午整理微积分');
+      expect(syncJournalMirror).toHaveBeenCalledTimes(1);
+
+      // 2. Diet record edited manually after AI diet.create
+      const dRes = await h.execTool('diet.create', {
+        date: '2026-12-11',
+        time: '12:15',
+        type: 'lunch',
+        name: '鸡胸肉沙拉',
+        cost: 28,
+      });
+      expect(dRes.kind).toBe('ok');
+      if (dRes.kind !== 'ok') throw new Error('expected ok');
+      expect(h.getDb().dietRecords).toHaveLength(1);
+
+      // User manually adjusts diet record name & cost
+      h.getDb().dietRecords[0].name = '鸡胸肉藜麦沙拉（加蛋）';
+      h.getDb().dietRecords[0].cost = 32;
+      h.getDb().dietRecords[0].updatedAt = '2026-12-11T14:20:00.000Z';
+
+      const dConflict = await executeAgentUndoToken(
+        { undoToken: dRes.undoToken!, toolName: 'diet.create' },
+        { mutateDB: h.mutateDB },
+      );
+      expect(dConflict.ok).toBe(false);
+      expect(dConflict.conflict).toBe(true);
+      expect(h.getDb().dietRecords).toHaveLength(1);
+      expect(h.getDb().dietRecords[0].name).toBe('鸡胸肉藜麦沙拉（加蛋）');
+
+      const dForce = await executeAgentUndoToken(
+        { undoToken: dRes.undoToken!, toolName: 'diet.create', force: true },
+        { mutateDB: h.mutateDB },
+      );
+      expect(dForce.ok).toBe(true);
+      expect(h.getDb().dietRecords).toHaveLength(0);
+    });
+
+    it('detects manual edits on waterRecords and settings, keeps legacy tokens without postWriteCheck compatible, and keeps attachPostWriteCheckToUndoToken idempotent', async () => {
+      const h = createHarness();
+
+      // Water conflict
+      const wRes = await h.execTool('water.setAmount', {
+        date: '2026-12-11',
+        amount: 300,
+        time: '14:00',
+      });
+      expect(wRes.kind).toBe('ok');
+      if (wRes.kind !== 'ok') throw new Error('expected ok');
+      const waterDay = h.getDb().waterRecords.find((r) => r.date === '2026-12-11')!;
+      waterDay.amount = 550;
+
+      const wConflict = await executeAgentUndoToken(
+        { undoToken: wRes.undoToken! },
+        { mutateDB: h.mutateDB },
+      );
+      expect(wConflict.ok).toBe(false);
+      expect(wConflict.conflict).toBe(true);
+      expect(h.getDb().waterRecords.find((r) => r.date === '2026-12-11')?.amount).toBe(550);
+
+      // Settings conflict
+      const sRes = await h.execTool('settings.update_public', {
+        patch: { general: { username: '助手昵称' } },
+      });
+      expect(sRes.kind).toBe('ok');
+      if (sRes.kind !== 'ok') throw new Error('expected ok');
+      h.getDb().settings!.general.username = '用户手动改的昵称';
+
+      const sConflict = await executeAgentUndoToken(
+        { undoToken: sRes.undoToken! },
+        { mutateDB: h.mutateDB },
+      );
+      expect(sConflict.ok).toBe(false);
+      expect(sConflict.conflict).toBe(true);
+      expect(h.getDb().settings?.general.username).toBe('用户手动改的昵称');
+
+      const sForce = await executeAgentUndoToken(
+        { undoToken: sRes.undoToken!, force: true },
+        { mutateDB: h.mutateDB },
+      );
+      expect(sForce.ok).toBe(true);
+      expect(h.getDb().settings?.general.username).toBe('用户');
+
+      // Legacy token without postWriteCheck remains 100% backward compatible even if record changed
+      const legacyToken = JSON.stringify({
+        kind: 'restore-fields',
+        domain: 'tasks',
+        entityId: 't-1',
+        previousFields: { title: '历史旧标题' },
+        previousUpdatedAt: '2026-12-10T08:00:00.000Z',
+      });
+      h.getDb().tasks.find((t) => t.id === 't-1')!.title = '手动修改后的标题';
+      const legacyUndo = await executeAgentUndoToken(
+        { undoToken: legacyToken },
+        { mutateDB: h.mutateDB },
+      );
+      expect(legacyUndo.ok).toBe(true);
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.title).toBe('历史旧标题');
+
+      // attachPostWriteCheckToUndoToken idempotency & invalid inputs
+      expect(attachPostWriteCheckToUndoToken(h.getDb(), '')).toBe('');
+      expect(attachPostWriteCheckToUndoToken(h.getDb(), 'not-json')).toBe('not-json');
+      const once = attachPostWriteCheckToUndoToken(h.getDb(), legacyToken);
+      const twice = attachPostWriteCheckToUndoToken(h.getDb(), once);
+      expect(twice).toBe(once);
+      expect(JSON.parse(once).postWriteCheck).toBeDefined();
+    });
+  });
+
+  describe('RC-5 multi-domain undo dispatch (memoryItems & notes)', () => {
+    it('dispatches memoryItems undo tokens without invoking mutateDB, detects manual edits, and supports force override', async () => {
+      const sqliteDb = new Database(':memory:');
+      ensureSchema(sqliteDb);
+      const memoryRepo = createAgentMemoryRepository(sqliteDb);
+      const mutateDBSpy = vi.fn(async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => mutator(createBaseDB()).result);
+
+      try {
+        const memTools = createMemoryTools({ memoryRepo });
+        const byName = new Map(memTools.map((t) => [t.definition.name, t]));
+        const ctx = {
+          runId: 'run-mem-undo',
+          sessionId: 'sess-mem-undo',
+          nowIso: '2026-12-22T10:00:00.000Z',
+          userInput: '测试记忆撤销',
+          bypassHitlWithSnapshot: true,
+        };
+
+        // 1. memory.save_fact -> manual edit -> conflict -> force delete
+        const saveFact = await byName.get('memory.save_fact')!.execute(
+          { domain: 'study', title: '早起背单词', content: '每天 07:30 背 30 个四六级单词' },
+          ctx,
+        );
+        expect(saveFact.kind).toBe('ok');
+        if (saveFact.kind !== 'ok' || !saveFact.undoToken) throw new Error('expected undoToken');
+        const createdId = (saveFact.data as { memoryId: string }).memoryId;
+
+        // Manual edit via Memory Center (does not change lastConfirmedAt, caught by fingerprint hash!)
+        memoryRepo.updateMemoryItem(createdId, {
+          content: '用户改为每天 07:30 背 50 个单词',
+          actor: 'user',
+          nowIso: '2026-12-22T10:05:00.000Z',
+        });
+        const createConflict = await executeAgentUndoToken(
+          { undoToken: saveFact.undoToken },
+          { mutateDB: mutateDBSpy, memoryRepo },
+        );
+        expect(createConflict).toMatchObject({ ok: false, conflict: true });
+        expect(memoryRepo.getMemoryItem(createdId)?.content).toContain('50 个单词');
+
+        const createForce = await executeAgentUndoToken(
+          { undoToken: saveFact.undoToken, force: true },
+          { mutateDB: mutateDBSpy, memoryRepo },
+        );
+        expect(createForce.ok).toBe(true);
+        expect(memoryRepo.getMemoryItem(createdId)).toBeNull();
+
+        // 2. memory.update -> manual edit -> conflict -> force restore
+        const item = memoryRepo.addMemoryItem({
+          id: 'mem-upd-dispatch',
+          memoryType: 'semantic',
+          domain: 'sleep',
+          title: '原入睡习惯',
+          content: '23:00 放下手机',
+          validFrom: '2026-12-20T00:00:00.000Z',
+          lastConfirmedAt: '2026-12-20T00:00:00.000Z',
+        });
+        const updRes = await byName.get('memory.update')!.execute(
+          { memoryId: item.id, title: 'AI 调整后的入睡习惯', pinned: true },
+          ctx,
+        );
+        expect(updRes.kind).toBe('ok');
+        if (updRes.kind !== 'ok' || !updRes.undoToken) throw new Error('expected undoToken');
+
+        memoryRepo.updateMemoryItem(item.id, {
+          title: '用户手动再改的入睡习惯',
+          actor: 'user',
+          nowIso: '2026-12-22T10:06:00.000Z',
+        });
+        const updConflict = await executeAgentUndoToken(
+          { undoToken: updRes.undoToken },
+          { mutateDB: mutateDBSpy, memoryRepo },
+        );
+        expect(updConflict).toMatchObject({ ok: false, conflict: true });
+        expect(memoryRepo.getMemoryItem(item.id)?.title).toBe('用户手动再改的入睡习惯');
+
+        const updForce = await executeAgentUndoToken(
+          { undoToken: updRes.undoToken, force: true },
+          { mutateDB: mutateDBSpy, memoryRepo },
+        );
+        expect(updForce.ok).toBe(true);
+        expect(memoryRepo.getMemoryItem(item.id)?.title).toBe('原入睡习惯');
+        expect(memoryRepo.getMemoryItem(item.id)?.pinned).toBe(false);
+
+        // 3. memory.forget -> restore; and graceful error when memoryRepo is missing
+        const forgetRes = await byName.get('memory.forget')!.execute(
+          { memoryId: item.id, reason: '暂时不需要' },
+          ctx,
+        );
+        expect(forgetRes.kind).toBe('ok');
+        if (forgetRes.kind !== 'ok' || !forgetRes.undoToken) throw new Error('expected undoToken');
+        expect(memoryRepo.getMemoryItem(item.id)).toBeNull();
+
+        const missingRepoRes = await executeAgentUndoToken(
+          { undoToken: forgetRes.undoToken },
+          { mutateDB: mutateDBSpy, memoryRepo: null },
+        );
+        expect(missingRepoRes.ok).toBe(false);
+
+        const restoredRes = await executeAgentUndoToken(
+          { undoToken: forgetRes.undoToken },
+          { mutateDB: mutateDBSpy, memoryRepo },
+        );
+        expect(restoredRes.ok).toBe(true);
+        expect(memoryRepo.getMemoryItem(item.id)?.title).toBe('原入睡习惯');
+
+        // mutateDB must never have been called for memoryItems domain
+        expect(mutateDBSpy).not.toHaveBeenCalled();
+      } finally {
+        sqliteDb.close();
+      }
+    });
+
+    it('dispatches notes undo tokens without invoking mutateDB, handles conflict & force, and degrades when notesRoot is null', async () => {
+      const notesRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-agent-undo-notes-'));
+      const sqliteDb = new Database(':memory:');
+      ensureSchema(sqliteDb);
+      const ftsRepo = createFtsIndexRepository(sqliteDb);
+      const onNotesMutated = vi.fn();
+      const mutateDBSpy = vi.fn(async <T,>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => mutator(createBaseDB()).result);
+
+      try {
+        const noteTools = createNotesTools({
+          getNotesRoot: () => notesRoot,
+          ftsRepo,
+          onNotesMutated,
+        });
+        const byName = new Map(noteTools.map((t) => [t.definition.name, t]));
+        const ctx = {
+          runId: 'run-notes-undo',
+          sessionId: 'sess-notes-undo',
+          nowIso: '2026-12-22T10:00:00.000Z',
+          userInput: '测试笔记撤销',
+          bypassHitlWithSnapshot: true,
+        };
+
+        const createRes = await byName.get('notes.create_note')!.execute(
+          { relativePath: 'dispatch/test.md', content: '# 原始标题\n初始正文' },
+          ctx,
+        );
+        expect(createRes.kind).toBe('ok');
+        const updRes = await byName.get('notes.update_note')!.execute(
+          { relativePath: 'dispatch/test.md', content: '# 原始标题\nAI 改写后的正文' },
+          ctx,
+        );
+        expect(updRes.kind).toBe('ok');
+        if (updRes.kind !== 'ok' || !updRes.undoToken) throw new Error('expected undoToken');
+
+        // Degrades cleanly when getNotesRoot returns null
+        const noRootRes = await executeAgentUndoToken(
+          { undoToken: updRes.undoToken },
+          { mutateDB: mutateDBSpy, getNotesRoot: () => null },
+        );
+        expect(noRootRes.ok).toBe(false);
+
+        // User edits file -> conflict
+        await fs.writeFile(path.join(notesRoot, 'dispatch', 'test.md'), '# 原始标题\n用户手工最新修改', 'utf8');
+        const conflictRes = await executeAgentUndoToken(
+          { undoToken: updRes.undoToken },
+          { mutateDB: mutateDBSpy, getNotesRoot: () => notesRoot, ftsRepo, onNotesMutated },
+        );
+        expect(conflictRes).toMatchObject({ ok: false, conflict: true });
+        expect(await fs.readFile(path.join(notesRoot, 'dispatch', 'test.md'), 'utf8')).toContain('用户手工最新修改');
+
+        // force: true restores prior content + updates FTS
+        const forceRes = await executeAgentUndoToken(
+          { undoToken: updRes.undoToken, force: true },
+          { mutateDB: mutateDBSpy, getNotesRoot: () => notesRoot, ftsRepo, onNotesMutated },
+        );
+        expect(forceRes.ok).toBe(true);
+        expect(await fs.readFile(path.join(notesRoot, 'dispatch', 'test.md'), 'utf8')).toBe('# 原始标题\n初始正文');
+        expect(ftsRepo.searchNotes({ query: '初始正文' }).map((n) => n.notePath)).toContain('dispatch/test.md');
+        expect(mutateDBSpy).not.toHaveBeenCalled();
+      } finally {
+        sqliteDb.close();
+        await fs.rm(notesRoot, { recursive: true, force: true });
+      }
+    });
   });
 });

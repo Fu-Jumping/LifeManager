@@ -261,6 +261,7 @@ const V2_SCHEMA_DDL: readonly string[] = [
   pinned INTEGER NOT NULL DEFAULT 0,
   authority TEXT NOT NULL DEFAULT 'ai_inferred' CHECK (authority IN ('user_explicit', 'user_edited', 'ai_inferred', 'log_derived')),
   privacy_level TEXT NOT NULL DEFAULT 'standard' CHECK (privacy_level IN ('standard', 'local_only', 'excluded_from_ai')),
+  deleted_at TEXT,
   embedding_blob BLOB
 )`,
   `CREATE INDEX IF NOT EXISTS "idx_memory_items_active" ON "memory_items" (status, domain, valid_from DESC) WHERE invalid_at IS NULL`,
@@ -652,6 +653,12 @@ export const ensureSchema = (db: Database.Database): void => {
   const apply = db.transaction(() => {
     for (const ddl of SCHEMA_DDL) {
       db.exec(ddl);
+    }
+    const memoryColumns = db
+      .prepare('PRAGMA table_info("memory_items")')
+      .all() as Array<{ name: string }>;
+    if (!memoryColumns.some((col) => col.name === 'deleted_at')) {
+      db.exec('ALTER TABLE "memory_items" ADD COLUMN deleted_at TEXT');
     }
     if (needsUpgrade) {
       applySchemaUpgrades(db, existingVersion);

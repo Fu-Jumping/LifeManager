@@ -229,11 +229,14 @@ const countV2RowsInDb = (
   }
 
   if (tableExists(db, 'memory_items')) {
-    const row = db
-      .prepare(
-        `SELECT COUNT(*) AS cnt FROM "memory_items" WHERE status = 'active' AND invalid_at IS NULL`,
-      )
-      .get() as { cnt: number } | undefined;
+    const columns = db
+      .prepare('PRAGMA table_info("memory_items")')
+      .all() as Array<{ name: string }>;
+    const hasDeletedAt = columns.some((col) => col.name === 'deleted_at');
+    const sql = hasDeletedAt
+      ? `SELECT COUNT(*) AS cnt FROM "memory_items" WHERE status = 'active' AND invalid_at IS NULL AND deleted_at IS NULL`
+      : `SELECT COUNT(*) AS cnt FROM "memory_items" WHERE status = 'active' AND invalid_at IS NULL`;
+    const row = db.prepare(sql).get() as { cnt: number } | undefined;
     memoryItems = row?.cnt ?? 0;
   }
 

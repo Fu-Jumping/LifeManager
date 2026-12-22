@@ -2774,5 +2774,271 @@ describe('writeTools', () => {
         tag: '晚间刷题',
       });
     });
+
+    it('RC-5: blocks swapped target entity IDs on approved Tier B resume while allowing same-target parameter edits and create-tool tweaks', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+
+      // 1. task.softDelete paused on task-1, tampered to task-2 on resume -> blocked with version_conflict
+      const delTool = getTool('task.softDelete');
+      const delPause = await delTool.execute(
+        { taskId: 'task-1' },
+        createCtx({ currentToolCallId: 'c-swap-del' }),
+      );
+      expect(delPause.kind).toBe('needs_approval');
+
+      const delSwapped = await delTool.execute(
+        { taskId: 'task-2' },
+        createCtx({
+          currentToolCallId: 'c-swap-del',
+          approvedToolCallIds: new Set(['c-swap-del']),
+        }),
+      );
+      expect(delSwapped).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+        recoverable: false,
+      });
+      expect(mutateSpy).not.toHaveBeenCalled();
+      expect(getDb().tasks.find((t) => t.id === 'task-1')?.deletedAt).toBeUndefined();
+      expect(getDb().tasks.find((t) => t.id === 'task-2')?.deletedAt).toBeUndefined();
+
+      // 2. task.updateFields paused on task-1, tampered to task-2 (even with Tier A changes) -> blocked
+      const updTool = getTool('task.updateFields');
+      const updPause = await updTool.execute(
+        { taskId: 'task-1', changes: { title: '新标题', planDate: '2026-12-15' } },
+        createCtx({ currentToolCallId: 'c-swap-upd' }),
+      );
+      expect(updPause.kind).toBe('needs_approval');
+
+      const updSwapped = await updTool.execute(
+        { taskId: 'task-2', changes: { description: '尝试绕过换靶' } },
+        createCtx({
+          currentToolCallId: 'c-swap-upd',
+          approvedToolCallIds: new Set(['c-swap-upd']),
+        }),
+      );
+      expect(updSwapped).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+        recoverable: false,
+      });
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      // 3. Same target (task-1) with modified title/planDate/quadrant -> ALLOWED
+      const updSameTarget = await updTool.execute(
+        {
+          taskId: 'task-1',
+          changes: { title: '用户微调后的标题', planDate: '2026-12-18', quadrant: 'q2' },
+        },
+        createCtx({
+          currentToolCallId: 'c-swap-upd',
+          approvedToolCallIds: new Set(['c-swap-upd']),
+        }),
+      );
+      expect(updSameTarget.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-1')).toMatchObject({
+        title: '用户微调后的标题',
+        planDate: '2026-12-18',
+        quadrant: 'q2',
+      });
+
+      // 4. tasks.batch_reschedule paused on [task-1], tampered to inject task-2 -> blocked
+      const batchTool = getTool('tasks.batch_reschedule');
+      const batchPause = await batchTool.execute(
+        { items: [{ taskId: 'task-1', planDate: '2026-12-19' }] },
+        createCtx({ currentToolCallId: 'c-swap-batch' }),
+      );
+      expect(batchPause.kind).toBe('needs_approval');
+      const batchInjected = await batchTool.execute(
+        {
+          items: [
+            { taskId: 'task-1', planDate: '2026-12-19' },
+            { taskId: 'task-2', planDate: '2026-12-19' },
+          ],
+        },
+        createCtx({
+          currentToolCallId: 'c-swap-batch',
+          approvedToolCallIds: new Set(['c-swap-batch']),
+        }),
+      );
+      expect(batchInjected).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+        recoverable: false,
+      });
+
+      // 5. semester.upsert paused as NEW creation (expectedVersions: []), tampered to target existing sem-1 -> blocked
+      const semTool = getTool('semester.upsert');
+      const semPause = await semTool.execute(
+        { name: '2027 春季学期', startDate: '2027-02-22', totalWeeks: 18 },
+        createCtx({ currentToolCallId: 'c-swap-sem' }),
+      );
+      expect(semPause.kind).toBe('needs_approval');
+      const semSwappedToExisting = await semTool.execute(
+        { semesterId: 'sem-1', name: '篡改已有学期', startDate: '2026-09-07', totalWeeks: 18 },
+        createCtx({
+          currentToolCallId: 'c-swap-sem',
+          approvedToolCallIds: new Set(['c-swap-sem']),
+        }),
+      );
+      expect(semSwappedToExisting).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+        recoverable: false,
+      });
+
+      // Tweaking fields while still creating a new semester -> ALLOWED
+      const semCreateTweaked = await semTool.execute(
+        { name: '2027 春季学期（微调）', startDate: '2027-02-22', totalWeeks: 20 },
+        createCtx({
+          currentToolCallId: 'c-swap-sem',
+          approvedToolCallIds: new Set(['c-swap-sem']),
+        }),
+      );
+      expect(semCreateTweaked.kind).toBe('ok');
+
+      // 6. task.create paused as proactive suggestion -> tweaking title/planDate on resume is ALLOWED
+      const createTool = getTool('task.create');
+      const createPause = await createTool.execute(
+        { title: '建议新建任务', planDate: '2026-12-12' },
+        createCtx({ currentToolCallId: 'c-create-tweak', isProactiveSuggestion: true }),
+      );
+      expect(createPause.kind).toBe('needs_approval');
+      const createApproved = await createTool.execute(
+        { title: '用户修改后的新建任务', planDate: '2026-12-14', quadrant: 'q1' },
+        createCtx({
+          currentToolCallId: 'c-create-tweak',
+          isProactiveSuggestion: true,
+          approvedToolCallIds: new Set(['c-create-tweak']),
+        }),
+      );
+      expect(createApproved.kind).toBe('ok');
+      expect(getDb().tasks.some((t) => t.title === '用户修改后的新建任务')).toBe(true);
+    });
+  });
+
+  describe('RC-6: sleep.upsert range/nap-only/percentage quality and diet calories support', () => {
+    it('accepts clock range connectors (到/至/—/-) and supports nap-only creation with undoToken', async () => {
+      const { getTool, getDb } = setupHarness();
+      const sleepUpsert = getTool('sleep.upsert');
+
+      // 1. 时段连接词「23:30 到 07:00」识别为明确起床时刻
+      const rangeRes = await sleepUpsert.execute(
+        { date: '2026-12-13', bedTime: '23:30', wakeTime: '07:00', quality: 4 },
+        createCtx({
+          currentToolCallId: 'c-sleep-range',
+          userInput: '昨晚 23:30 到 07:00 睡了一觉，帮我记一下。',
+        }),
+      );
+      expect(rangeRes.kind).toBe('ok');
+      expect(getDb().sleepRecords.find((r) => r.date === '2026-12-13')).toMatchObject({
+        bedTime: '23:30',
+        wakeTime: '07:00',
+        duration: 450,
+        quality: 4,
+      });
+
+      // 2. 纯午睡新建（无夜间 bedTime/wakeTime，仅提供合法 naps）
+      const napOnlyRes = await sleepUpsert.execute(
+        {
+          date: '2026-12-14',
+          naps: [{ startTime: '13:10', endTime: '13:45', note: '教室小睡' }],
+        },
+        createCtx({
+          currentToolCallId: 'c-sleep-nap-only',
+          userInput: '今天下午午睡了 13:10 到 13:45，记一下。',
+        }),
+      );
+      expect(napOnlyRes.kind).toBe('ok');
+      if (napOnlyRes.kind === 'ok') {
+        expect(napOnlyRes.undoToken).toBeTruthy();
+        expect(napOnlyRes.summary).toContain('午睡');
+      }
+      const napSaved = getDb().sleepRecords.find((r) => r.date === '2026-12-14');
+      expect(napSaved).toMatchObject({
+        date: '2026-12-14',
+        bedTime: '',
+        wakeTime: '',
+        duration: 0,
+      });
+      expect(napSaved?.naps).toHaveLength(1);
+      expect(napSaved?.naps?.[0]).toMatchObject({
+        startTime: '13:10',
+        endTime: '13:45',
+        duration: 35,
+        note: '教室小睡',
+      });
+    });
+
+    it('converts 20..100 percentage sleep quality to 1..5 stars and annotates memo/summary while preserving <=19 clamp', async () => {
+      const { getTool, getDb } = setupHarness();
+      const sleepUpsert = getTool('sleep.upsert');
+
+      const cases: Array<{ date: string; raw: number; stars: number }> = [
+        { date: '2026-12-15', raw: 92, stars: 5 },
+        { date: '2026-12-16', raw: 82, stars: 4 },
+        { date: '2026-12-17', raw: 65, stars: 3 },
+        { date: '2026-12-18', raw: 45, stars: 2 },
+        { date: '2026-12-19', raw: 25, stars: 1 },
+      ];
+
+      for (const item of cases) {
+        const res = await sleepUpsert.execute(
+          { date: item.date, bedTime: '23:00', wakeTime: '07:00', quality: item.raw },
+          createCtx({ currentToolCallId: `c-sleep-pct-${item.raw}` }),
+        );
+        expect(res.kind).toBe('ok');
+        if (res.kind === 'ok') {
+          expect(res.summary).toContain(`${item.raw}/100`);
+        }
+        const saved = getDb().sleepRecords.find((r) => r.date === item.date);
+        expect(saved?.quality).toBe(item.stars);
+        expect(saved?.memo).toContain(`${item.raw}/100`);
+      }
+
+      // 保持 <=19 既有 clamp 零回归
+      const smallOutOfRange = await sleepUpsert.execute(
+        { date: '2026-12-20', bedTime: '23:00', wakeTime: '07:00', quality: 9 },
+        createCtx({ currentToolCallId: 'c-sleep-clamp-9' }),
+      );
+      expect(smallOutOfRange.kind).toBe('ok');
+      const saved9 = getDb().sleepRecords.find((r) => r.date === '2026-12-20');
+      expect(saved9?.quality).toBe(5);
+      expect(saved9?.memo).toBeUndefined();
+    });
+
+    it('supports optional non-negative integer calories in diet.create and diet.update', async () => {
+      const { getTool, getDb } = setupHarness();
+      const dietCreate = getTool('diet.create');
+      const dietUpdate = getTool('diet.update');
+
+      const badCreate = await dietCreate.execute(
+        { date: '2026-12-11', type: 'lunch', name: '鸡胸肉沙拉', calories: -100 },
+        createCtx({ currentToolCallId: 'c-diet-bad-cal' }),
+      );
+      expect(badCreate).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const okCreate = await dietCreate.execute(
+        { date: '2026-12-11', type: 'lunch', name: '鸡胸肉沙拉', cost: 26, calories: 420 },
+        createCtx({ currentToolCallId: 'c-diet-cal-create' }),
+      );
+      expect(okCreate.kind).toBe('ok');
+      const created = getDb().dietRecords.find((r) => r.name === '鸡胸肉沙拉');
+      expect(created?.calories).toBe(420);
+
+      const okUpdate = await dietUpdate.execute(
+        { recordId: created!.id, calories: 480 },
+        createCtx({ currentToolCallId: 'c-diet-cal-update' }),
+      );
+      expect(okUpdate.kind).toBe('ok');
+      expect(getDb().dietRecords.find((r) => r.id === created!.id)?.calories).toBe(480);
+
+      const clearCal = await dietUpdate.execute(
+        { recordId: created!.id, calories: null },
+        createCtx({ currentToolCallId: 'c-diet-cal-clear' }),
+      );
+      expect(clearCal.kind).toBe('ok');
+      expect(getDb().dietRecords.find((r) => r.id === created!.id)?.calories).toBeUndefined();
+    });
   });
 });

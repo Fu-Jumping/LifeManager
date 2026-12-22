@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mergeSettings } from '../../../src/shared/settings';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import {
   normalizeDailyWaterRecord,
   restoreWaterIntakeToRecords,
 } from '../../../src/commands/waterModel';
+import { canonicalizeJsonValue } from '../toolSchemaFreeze';
 import type {
   AppSettings,
   Countdown,
@@ -27,6 +29,16 @@ import type {
   WeeklyReview,
 } from '../../../src/types';
 import type { AgentUndoInput, AgentUndoResult } from '../../../src/types/aiAgent';
+import type {
+  AgentMemoryRepository,
+  MemoryAuthority,
+  MemoryItem,
+  MemoryStatus,
+  MemoryType,
+  PrivacyLevel,
+} from '../../storage/agentMemoryRepository';
+import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { executeNotesUndoToken } from './notesUndo';
 
 type MutateDBFn = <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
@@ -35,6 +47,10 @@ type MutateDBFn = <T>(
 export interface ExecuteAgentUndoDeps {
   mutateDB: MutateDBFn;
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
+  memoryRepo?: AgentMemoryRepository | null;
+  getNotesRoot?: () => Promise<string | null> | string | null;
+  ftsRepo?: FtsIndexRepository | null;
+  onNotesMutated?: () => Promise<void> | void;
   now?: () => string;
 }
 
@@ -105,6 +121,519 @@ const SNAPSHOT_FIELD_BY_DOMAIN: Partial<Record<ArrayEntityKey, string>> = {
   courseExceptions: 'previousCourseException',
   semesters: 'previousSemester',
   countdowns: 'previousCountdown',
+};
+
+export const UNDO_POST_WRITE_CONFLICT_MESSAGE =
+  '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。';
+
+export interface ApplyAgentUndoOptions {
+  force?: boolean;
+}
+
+type FingerprintCollectionKey = ArrayEntityKey | 'progressRecords';
+
+interface EntityFingerprint {
+  collection: FingerprintCollectionKey;
+  id: string;
+  exists: boolean;
+  updatedAt: string | null;
+  deletedAt: string | null;
+  hash: string | null;
+}
+
+interface JournalFingerprint {
+  date: string;
+  exists: boolean;
+  updatedAt: string | null;
+  hash: string | null;
+}
+
+interface WaterFingerprint {
+  date: string;
+  exists: boolean;
+  hash: string | null;
+  defaultGoal?: number | null;
+}
+
+interface SettingsFingerprint {
+  mode: 'patch' | 'snapshot';
+  paths?: string[][];
+  hash: string;
+}
+
+interface PostWriteCheck {
+  version: 1;
+  entities?: EntityFingerprint[];
+  journal?: JournalFingerprint;
+  water?: WaterFingerprint;
+  settings?: SettingsFingerprint;
+}
+
+const FORBIDDEN_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const sha256Canonical = (value: unknown): string =>
+  createHash('sha256')
+    .update(JSON.stringify(canonicalizeJsonValue(value)), 'utf8')
+    .digest('hex');
+
+export const computeMemoryItemFingerprint = (item: MemoryItem): string =>
+  sha256Canonical({
+    memoryType: item.memoryType,
+    domain: item.domain,
+    title: item.title,
+    content: item.content,
+    tags: item.tags,
+    validFrom: item.validFrom,
+    validTo: item.validTo,
+    invalidAt: item.invalidAt,
+    status: item.status,
+    importance: item.importance,
+    confidence: item.confidence,
+    evidenceCount: item.evidenceCount,
+    lastConfirmedAt: item.lastConfirmedAt,
+    pinned: item.pinned,
+    authority: item.authority,
+    privacyLevel: item.privacyLevel,
+    deletedAt: item.deletedAt,
+  });
+
+const addNonEmptyId = (target: Set<string>, value: unknown): void => {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    target.add(value);
+  }
+};
+
+const addNonEmptyIds = (target: Set<string>, value: unknown): void => {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      addNonEmptyId(target, item);
+    }
+  }
+};
+
+const addRecordId = (target: Set<string>, value: unknown, field = 'id'): void => {
+  if (isPlainRecord(value)) {
+    addNonEmptyId(target, value[field]);
+  }
+};
+
+const addRecordIds = (
+  target: Set<string>,
+  value: unknown,
+  fields: readonly string[] = ['id'],
+): void => {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (isPlainRecord(item)) {
+        for (const field of fields) {
+          addNonEmptyId(target, item[field]);
+        }
+      }
+    }
+  }
+};
+
+const isFingerprintCollectionKey = (value: unknown): value is FingerprintCollectionKey =>
+  typeof value === 'string'
+  && (value === 'progressRecords' || SIMPLE_ARRAY_DOMAINS.has(value as ArrayEntityKey));
+
+const captureEntityFingerprint = (
+  draft: DBData,
+  collection: FingerprintCollectionKey,
+  id: string,
+): EntityFingerprint => {
+  const list = (draft[collection] ?? []) as Array<{
+    id: string;
+    updatedAt?: string;
+    deletedAt?: string | null;
+  }>;
+  const found = list.find((item) => item.id === id);
+  if (!found) {
+    return {
+      collection,
+      id,
+      exists: false,
+      updatedAt: null,
+      deletedAt: null,
+      hash: null,
+    };
+  }
+  return {
+    collection,
+    id,
+    exists: true,
+    updatedAt: typeof found.updatedAt === 'string' ? found.updatedAt : null,
+    deletedAt: typeof found.deletedAt === 'string' ? found.deletedAt : null,
+    hash: sha256Canonical(found),
+  };
+};
+
+const captureJournalFingerprint = (draft: DBData, date: string): JournalFingerprint => {
+  const entry = draft.journals?.[date];
+  if (!entry) {
+    return {
+      date,
+      exists: false,
+      updatedAt: null,
+      hash: null,
+    };
+  }
+  const updatedAt = typeof entry.updatedAt === 'string' ? entry.updatedAt : null;
+  return {
+    date,
+    exists: true,
+    updatedAt,
+    hash: sha256Canonical({
+      lifeLog: entry.lifeLog ?? '',
+      mood: entry.mood ?? null,
+      starred: entry.starred ?? false,
+      showInLibrary: entry.showInLibrary ?? null,
+      updatedAt,
+    }),
+  };
+};
+
+const captureWaterFingerprint = (
+  draft: DBData,
+  date: string,
+  includeDefaultGoal: boolean,
+): WaterFingerprint => {
+  const record = (draft.waterRecords ?? []).find((item) => item.date === date);
+  const fingerprint: WaterFingerprint = !record
+    ? {
+        date,
+        exists: false,
+        hash: null,
+      }
+    : {
+        date,
+        exists: true,
+        hash: sha256Canonical({
+          amount: record.amount,
+          goal: record.goal,
+          intakes: record.intakes ?? [],
+        }),
+      };
+  if (includeDefaultGoal) {
+    fingerprint.defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? null;
+  }
+  return fingerprint;
+};
+
+const collectSettingsPaths = (patch: Record<string, unknown>): string[][] => {
+  const paths: string[][] = [];
+  for (const [section, sectionValues] of Object.entries(patch)) {
+    if (FORBIDDEN_SETTING_KEYS.has(section)) continue;
+    if (isPlainRecord(sectionValues)) {
+      for (const key of Object.keys(sectionValues)) {
+        if (FORBIDDEN_SETTING_KEYS.has(key)) continue;
+        paths.push([section, key]);
+      }
+    } else {
+      paths.push([section]);
+    }
+  }
+  return paths;
+};
+
+const readSettingsByPaths = (
+  settings: AppSettings | undefined,
+  paths: readonly string[][],
+): Record<string, unknown> => {
+  const root = (settings ?? {}) as Record<string, unknown>;
+  const snapshot: Record<string, unknown> = {};
+  for (const segments of paths) {
+    let cursor: unknown = root;
+    for (const seg of segments) {
+      if (FORBIDDEN_SETTING_KEYS.has(seg)) {
+        cursor = undefined;
+        break;
+      }
+      if (isPlainRecord(cursor)) {
+        cursor = cursor[seg];
+      } else {
+        cursor = undefined;
+        break;
+      }
+    }
+    snapshot[segments.join('.')] = cursor === undefined ? null : cursor;
+  }
+  return snapshot;
+};
+
+const buildEntitiesList = (
+  draft: DBData,
+  groups: ReadonlyArray<{ collection: FingerprintCollectionKey; ids: ReadonlySet<string> }>,
+): EntityFingerprint[] => {
+  const seen = new Set<string>();
+  const entities: EntityFingerprint[] = [];
+  for (const { collection, ids } of groups) {
+    for (const id of ids) {
+      const key = `${collection}:${id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entities.push(captureEntityFingerprint(draft, collection, id));
+    }
+  }
+  return entities;
+};
+
+const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCheck | null => {
+  const { domain, kind } = token;
+
+  if (domain === 'tasks') {
+    const taskIds = new Set<string>();
+    addNonEmptyId(taskIds, token.entityId);
+    addNonEmptyId(taskIds, token.createdId);
+    addNonEmptyIds(taskIds, token.createdIds);
+    addRecordId(taskIds, token.previousTask);
+    addRecordIds(taskIds, token.previousTasks, ['id']);
+    addRecordIds(taskIds, token.items, ['taskId', 'id']);
+    addRecordIds(taskIds, token.previousEntries, ['taskId', 'id']);
+
+    const occIds = new Set<string>();
+    addNonEmptyIds(occIds, token.createdTaskOccurrenceIds);
+    addRecordIds(occIds, token.previousTaskOccurrences, ['id']);
+
+    const progressIds = new Set<string>();
+    addNonEmptyId(progressIds, token.createdProgressRecordId);
+    addNonEmptyIds(progressIds, token.createdProgressIds);
+
+    const entities = buildEntitiesList(draft, [
+      { collection: 'tasks', ids: taskIds },
+      { collection: 'taskOccurrences', ids: occIds },
+      { collection: 'progressRecords', ids: progressIds },
+    ]);
+    return entities.length > 0 ? { version: 1, entities } : null;
+  }
+
+  if (domain === 'journals') {
+    const date = typeof token.date === 'string' ? token.date.trim() : '';
+    if (!date) return null;
+    return {
+      version: 1,
+      journal: captureJournalFingerprint(draft, date),
+    };
+  }
+
+  if (domain === 'waterRecords') {
+    const date = typeof token.date === 'string' ? token.date.trim() : '';
+    if (!date) return null;
+    const includeDefaultGoal =
+      typeof token.previousDefaultGoal === 'number' && Number.isFinite(token.previousDefaultGoal);
+    return {
+      version: 1,
+      water: captureWaterFingerprint(draft, date, includeDefaultGoal),
+    };
+  }
+
+  if (domain === 'progressRecords') {
+    const progressIds = new Set<string>();
+    addNonEmptyId(progressIds, token.recordId);
+    addNonEmptyId(progressIds, token.createdId);
+    addNonEmptyId(progressIds, token.entityId);
+    addNonEmptyIds(progressIds, token.createdIds);
+    addRecordId(progressIds, token.previousRecord);
+    addRecordIds(progressIds, token.previousRecords, ['id']);
+
+    const taskIds = new Set<string>();
+    addRecordId(taskIds, token.previousTask);
+
+    const entities = buildEntitiesList(draft, [
+      { collection: 'progressRecords', ids: progressIds },
+      { collection: 'tasks', ids: taskIds },
+    ]);
+    return entities.length > 0 ? { version: 1, entities } : null;
+  }
+
+  if (domain === 'focusLogs') {
+    const focusIds = new Set<string>();
+    addNonEmptyId(focusIds, token.entityId);
+    addNonEmptyId(focusIds, token.createdId);
+    addNonEmptyIds(focusIds, token.createdIds);
+    addRecordId(focusIds, token.previousRecord);
+    addRecordIds(focusIds, token.previousLogs, ['id']);
+
+    const taskIds = new Set<string>();
+    addRecordIds(taskIds, token.previousTasks, ['id']);
+
+    const progressIds = new Set<string>();
+    addNonEmptyIds(progressIds, token.createdProgressIds);
+    addRecordIds(progressIds, token.previousProgressRecords, ['id']);
+
+    const habitRecordIds = new Set<string>();
+    addNonEmptyIds(habitRecordIds, token.createdHabitIds);
+    addRecordIds(habitRecordIds, token.previousHabitRecords, ['id']);
+
+    const entities = buildEntitiesList(draft, [
+      { collection: 'focusLogs', ids: focusIds },
+      { collection: 'tasks', ids: taskIds },
+      { collection: 'progressRecords', ids: progressIds },
+      { collection: 'habitRecords', ids: habitRecordIds },
+    ]);
+    return entities.length > 0 ? { version: 1, entities } : null;
+  }
+
+  if (domain === 'settings') {
+    if (kind === 'patch-restore' && isPlainRecord(token.previousPatch)) {
+      const paths = collectSettingsPaths(token.previousPatch);
+      if (paths.length === 0) return null;
+      return {
+        version: 1,
+        settings: {
+          mode: 'patch',
+          paths,
+          hash: sha256Canonical(readSettingsByPaths(draft.settings, paths)),
+        },
+      };
+    }
+    if (kind === 'snapshot-restore') {
+      return {
+        version: 1,
+        settings: {
+          mode: 'snapshot',
+          hash: sha256Canonical(draft.settings ?? null),
+        },
+      };
+    }
+    return null;
+  }
+
+  if (SIMPLE_ARRAY_DOMAINS.has(domain as ArrayEntityKey)) {
+    const collection = domain as ArrayEntityKey;
+    const ids = new Set<string>();
+    addNonEmptyId(ids, token.entityId);
+    addNonEmptyId(ids, token.createdId);
+    addNonEmptyIds(ids, token.createdIds);
+    addRecordId(ids, token.previousRecord);
+    addRecordId(ids, token.previousHabit);
+    addRecordId(ids, token.previousReview);
+    addRecordId(ids, token.previousCourse);
+    addRecordId(ids, token.previousCourseException);
+    addRecordId(ids, token.previousSemester);
+    addRecordId(ids, token.previousCountdown);
+    addRecordIds(ids, token.previousRecords, ['id']);
+    if (collection === 'semesters') {
+      addRecordIds(ids, token.previousSemesters, ['id']);
+    }
+
+    const groups: Array<{ collection: FingerprintCollectionKey; ids: ReadonlySet<string> }> = [
+      { collection, ids },
+    ];
+    if (collection === 'reflectionLetters') {
+      const createdTaskIds = new Set<string>();
+      addNonEmptyId(createdTaskIds, token.createdTaskId);
+      if (createdTaskIds.size > 0) {
+        groups.push({ collection: 'tasks', ids: createdTaskIds });
+      }
+    }
+
+    const entities = buildEntitiesList(draft, groups);
+    return entities.length > 0 ? { version: 1, entities } : null;
+  }
+
+  return null;
+};
+
+const verifyPostWriteCheck = (draft: DBData, rawCheck: unknown): boolean => {
+  if (!isPlainRecord(rawCheck)) {
+    return true;
+  }
+
+  if (Array.isArray(rawCheck.entities)) {
+    for (const entry of rawCheck.entities) {
+      if (!isPlainRecord(entry) || !isFingerprintCollectionKey(entry.collection) || typeof entry.id !== 'string') {
+        continue;
+      }
+      const current = captureEntityFingerprint(draft, entry.collection, entry.id);
+      const expectedExists = Boolean(entry.exists);
+      const expectedUpdatedAt = typeof entry.updatedAt === 'string' ? entry.updatedAt : null;
+      const expectedDeletedAt = typeof entry.deletedAt === 'string' ? entry.deletedAt : null;
+      const expectedHash = typeof entry.hash === 'string' ? entry.hash : null;
+      if (
+        current.exists !== expectedExists
+        || current.updatedAt !== expectedUpdatedAt
+        || current.deletedAt !== expectedDeletedAt
+        || current.hash !== expectedHash
+      ) {
+        return false;
+      }
+    }
+  }
+
+  if (isPlainRecord(rawCheck.journal) && typeof rawCheck.journal.date === 'string') {
+    const current = captureJournalFingerprint(draft, rawCheck.journal.date);
+    const expectedExists = Boolean(rawCheck.journal.exists);
+    const expectedUpdatedAt = typeof rawCheck.journal.updatedAt === 'string'
+      ? rawCheck.journal.updatedAt
+      : null;
+    const expectedHash = typeof rawCheck.journal.hash === 'string' ? rawCheck.journal.hash : null;
+    if (
+      current.exists !== expectedExists
+      || current.updatedAt !== expectedUpdatedAt
+      || current.hash !== expectedHash
+    ) {
+      return false;
+    }
+  }
+
+  if (isPlainRecord(rawCheck.water) && typeof rawCheck.water.date === 'string') {
+    const includeDefaultGoal = rawCheck.water.defaultGoal !== undefined;
+    const current = captureWaterFingerprint(draft, rawCheck.water.date, includeDefaultGoal);
+    const expectedExists = Boolean(rawCheck.water.exists);
+    const expectedHash = typeof rawCheck.water.hash === 'string' ? rawCheck.water.hash : null;
+    const expectedDefaultGoal =
+      typeof rawCheck.water.defaultGoal === 'number' ? rawCheck.water.defaultGoal : null;
+    if (
+      current.exists !== expectedExists
+      || current.hash !== expectedHash
+      || (includeDefaultGoal && current.defaultGoal !== expectedDefaultGoal)
+    ) {
+      return false;
+    }
+  }
+
+  if (isPlainRecord(rawCheck.settings) && typeof rawCheck.settings.hash === 'string') {
+    if (rawCheck.settings.mode === 'patch' && Array.isArray(rawCheck.settings.paths)) {
+      const paths = rawCheck.settings.paths.filter(
+        (seg): seg is string[] =>
+          Array.isArray(seg) && seg.every((part) => typeof part === 'string'),
+      );
+      const currentHash = sha256Canonical(readSettingsByPaths(draft.settings, paths));
+      if (currentHash !== rawCheck.settings.hash) {
+        return false;
+      }
+    } else if (rawCheck.settings.mode === 'snapshot') {
+      const currentHash = sha256Canonical(draft.settings ?? null);
+      if (currentHash !== rawCheck.settings.hash) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+/**
+ * 在写事务完成后，为结构化 undoToken 附加写后状态指纹（postWriteCheck），
+ * 以便撤销前检测用户在助手修改后是否又手动编辑过同一记录。
+ */
+export const attachPostWriteCheckToUndoToken = (
+  draft: DBData,
+  rawUndoToken: string,
+): string => {
+  const parsed = parseUndoToken(rawUndoToken);
+  if (!parsed || parsed.postWriteCheck !== undefined) {
+    return rawUndoToken;
+  }
+  const postWriteCheck = buildPostWriteCheck(draft, parsed);
+  if (!postWriteCheck) {
+    return rawUndoToken;
+  }
+  return JSON.stringify({
+    ...parsed,
+    postWriteCheck,
+  });
 };
 
 const upsertEntityById = <T extends { id: string }>(list: T[] | undefined, entity: T): T[] => {
@@ -463,8 +992,11 @@ export const applyAgentUndoTokenToDraft = (
   undoToken: string,
   nowIso: string,
   summary?: string,
+  options?: ApplyAgentUndoOptions,
 ): {
   ok: boolean;
+  conflict?: boolean;
+  conflictMessage?: string;
   changedKeys: Array<keyof DBData>;
   message: string;
   journalSync?: { date: string; entry: DailyJournal | undefined };
@@ -472,6 +1004,18 @@ export const applyAgentUndoTokenToDraft = (
   const parsed = parseUndoToken(undoToken);
   if (!parsed) {
     return { ok: false, changedKeys: [], message: '撤销信息无效或已失效，暂时无法撤销' };
+  }
+
+  if (options?.force !== true && parsed.postWriteCheck !== undefined) {
+    if (!verifyPostWriteCheck(draft, parsed.postWriteCheck)) {
+      return {
+        ok: false,
+        conflict: true,
+        conflictMessage: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+        changedKeys: [],
+        message: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+      };
+    }
   }
 
   const { kind, domain } = parsed;
@@ -796,32 +1340,274 @@ export const applyAgentUndoTokenToDraft = (
   return { ok: false, changedKeys: [], message: '这项操作暂不支持自动撤销' };
 };
 
+const VALID_MEMORY_TYPES = new Set<MemoryType>(['episodic', 'semantic', 'procedural']);
+const VALID_MEMORY_STATUSES = new Set<MemoryStatus>(['active', 'archived', 'invalidated']);
+const VALID_MEMORY_AUTHORITIES = new Set<MemoryAuthority>([
+  'user_explicit',
+  'user_edited',
+  'ai_inferred',
+  'log_derived',
+]);
+const VALID_PRIVACY_LEVELS = new Set<PrivacyLevel>([
+  'standard',
+  'local_only',
+  'excluded_from_ai',
+]);
+
+const executeMemoryUndoToken = (
+  token: ParsedUndoToken,
+  options: {
+    memoryRepo?: AgentMemoryRepository | null;
+    force: boolean;
+    nowIso: string;
+  },
+): AgentUndoResult => {
+  const { memoryRepo, force, nowIso } = options;
+  if (!memoryRepo) {
+    return { ok: false, message: '记忆仓库当前未初始化，暂时无法撤销记忆操作。' };
+  }
+
+  const memoryId = typeof token.memoryId === 'string' ? token.memoryId.trim() : '';
+  if (!memoryId) {
+    return { ok: false, message: '记忆撤销信息缺少目标标识，暂时无法撤销。' };
+  }
+
+  if (token.kind === 'memory-restore-soft-forget') {
+    if (typeof memoryRepo.restoreForgottenMemoryItem !== 'function') {
+      return { ok: false, message: '当前记忆仓库暂不支持撤销遗忘操作。' };
+    }
+    const previousStatus =
+      typeof token.previousStatus === 'string'
+      && VALID_MEMORY_STATUSES.has(token.previousStatus as MemoryStatus)
+        ? (token.previousStatus as MemoryStatus)
+        : 'active';
+    const previousInvalidAt =
+      typeof token.previousInvalidAt === 'string'
+        ? token.previousInvalidAt
+        : token.previousInvalidAt === null
+          ? null
+          : null;
+    const expectedDeletedAt =
+      typeof token.expectedPostWriteDeletedAt === 'string'
+        ? token.expectedPostWriteDeletedAt
+        : typeof token.deletedAt === 'string'
+          ? token.deletedAt
+          : undefined;
+
+    const restored = memoryRepo.restoreForgottenMemoryItem(memoryId, {
+      previousStatus,
+      previousInvalidAt,
+      ...(expectedDeletedAt !== undefined ? { expectedDeletedAt } : {}),
+      force,
+      actor: 'user',
+      reason: 'User undid memory.forget',
+      nowIso,
+    });
+    if (!restored.ok) {
+      return {
+        ok: false,
+        ...(restored.conflict
+          ? { conflict: true, conflictMessage: restored.message }
+          : {}),
+        message: restored.message,
+      };
+    }
+    const safeTitle =
+      restored.item.privacyLevel === 'standard' ? restored.item.title : null;
+    return {
+      ok: true,
+      changedKeys: ['memoryItems'],
+      message: safeTitle ? `已恢复被遗忘的记忆「${safeTitle}」` : '已恢复被遗忘的记忆',
+    };
+  }
+
+  if (token.kind === 'memory-create-rollback') {
+    const existing = memoryRepo.getMemoryItem(memoryId);
+    if (!existing) {
+      return { ok: false, message: '未找到要撤销的记忆条目，可能已经被删除了。' };
+    }
+    if (!force) {
+      const expectedLastConfirmedAt =
+        typeof token.expectedPostWriteLastConfirmedAt === 'string'
+          ? token.expectedPostWriteLastConfirmedAt
+          : null;
+      const expectedHash =
+        typeof token.expectedPostWriteHash === 'string'
+          ? token.expectedPostWriteHash
+          : null;
+      if (
+        (expectedLastConfirmedAt !== null && existing.lastConfirmedAt !== expectedLastConfirmedAt)
+        || (expectedHash !== null && computeMemoryItemFingerprint(existing) !== expectedHash)
+      ) {
+        return {
+          ok: false,
+          conflict: true,
+          conflictMessage: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+          message: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+        };
+      }
+    }
+
+    const removed = memoryRepo.forgetMemoryItem(memoryId, {
+      actor: 'user',
+      reason: 'User undid memory creation',
+      nowIso,
+    });
+    if (!removed) {
+      return { ok: false, message: '未找到要撤销的记忆条目，可能已经被删除了。' };
+    }
+    const safeTitle = existing.privacyLevel === 'standard' ? existing.title : null;
+    return {
+      ok: true,
+      changedKeys: ['memoryItems'],
+      message: safeTitle ? `已撤销新建记忆「${safeTitle}」` : '已撤销新建记忆',
+    };
+  }
+
+  if (token.kind === 'memory-snapshot-restore') {
+    if (!isPlainRecord(token.previousSnapshot)) {
+      return { ok: false, message: '缺少修改前的记忆内容快照，暂时无法恢复。' };
+    }
+    const existing = memoryRepo.getMemoryItem(memoryId);
+    if (!existing) {
+      return { ok: false, message: '未找到要恢复的记忆条目，可能已经被删除了。' };
+    }
+    if (!force) {
+      const expectedLastConfirmedAt =
+        typeof token.expectedPostWriteLastConfirmedAt === 'string'
+          ? token.expectedPostWriteLastConfirmedAt
+          : null;
+      const expectedHash =
+        typeof token.expectedPostWriteHash === 'string'
+          ? token.expectedPostWriteHash
+          : null;
+      if (
+        (expectedLastConfirmedAt !== null && existing.lastConfirmedAt !== expectedLastConfirmedAt)
+        || (expectedHash !== null && computeMemoryItemFingerprint(existing) !== expectedHash)
+      ) {
+        return {
+          ok: false,
+          conflict: true,
+          conflictMessage: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+          message: UNDO_POST_WRITE_CONFLICT_MESSAGE,
+        };
+      }
+    }
+
+    const snap = token.previousSnapshot;
+    const restored = memoryRepo.updateMemoryItem(memoryId, {
+      ...(typeof snap.memoryType === 'string' && VALID_MEMORY_TYPES.has(snap.memoryType as MemoryType)
+        ? { memoryType: snap.memoryType as MemoryType }
+        : {}),
+      ...(typeof snap.domain === 'string' ? { domain: snap.domain } : {}),
+      ...(typeof snap.title === 'string' ? { title: snap.title } : {}),
+      ...(typeof snap.content === 'string' ? { content: snap.content } : {}),
+      ...(Array.isArray(snap.tags)
+        ? { tags: snap.tags.filter((tag): tag is string => typeof tag === 'string') }
+        : {}),
+      ...(typeof snap.validFrom === 'string' ? { validFrom: snap.validFrom } : {}),
+      ...(snap.validTo === null || typeof snap.validTo === 'string'
+        ? { validTo: snap.validTo }
+        : {}),
+      ...(typeof snap.status === 'string' && VALID_MEMORY_STATUSES.has(snap.status as MemoryStatus)
+        ? { status: snap.status as MemoryStatus }
+        : {}),
+      ...(typeof snap.importance === 'number' && Number.isFinite(snap.importance)
+        ? { importance: snap.importance }
+        : {}),
+      ...(typeof snap.confidence === 'number' && Number.isFinite(snap.confidence)
+        ? { confidence: snap.confidence }
+        : {}),
+      ...(typeof snap.evidenceCount === 'number' && Number.isFinite(snap.evidenceCount)
+        ? { evidenceCount: snap.evidenceCount }
+        : {}),
+      ...(snap.lastAccessedAt === null || typeof snap.lastAccessedAt === 'string'
+        ? { lastAccessedAt: snap.lastAccessedAt }
+        : {}),
+      ...(typeof snap.lastConfirmedAt === 'string'
+        ? { lastConfirmedAt: snap.lastConfirmedAt }
+        : {}),
+      ...(typeof snap.pinned === 'boolean' ? { pinned: snap.pinned } : {}),
+      ...(typeof snap.authority === 'string'
+        && VALID_MEMORY_AUTHORITIES.has(snap.authority as MemoryAuthority)
+        ? { authority: snap.authority as MemoryAuthority }
+        : {}),
+      ...(typeof snap.privacyLevel === 'string'
+        && VALID_PRIVACY_LEVELS.has(snap.privacyLevel as PrivacyLevel)
+        ? { privacyLevel: snap.privacyLevel as PrivacyLevel }
+        : {}),
+      actor: 'user',
+      reason: 'User undid memory.update',
+      nowIso,
+    });
+    if (!restored) {
+      return { ok: false, message: '未找到要恢复的记忆条目，可能已经被删除了。' };
+    }
+    const safeTitle = restored.privacyLevel === 'standard' ? restored.title : null;
+    return {
+      ok: true,
+      changedKeys: ['memoryItems'],
+      message: safeTitle ? `已恢复记忆「${safeTitle}」原有内容` : '已恢复记忆原有内容',
+    };
+  }
+
+  return { ok: false, message: '这项记忆操作暂不支持自动撤销。' };
+};
+
 /**
- * 在主进程单事务内执行 writeTools 产出的结构化 undoToken 撤销操作。
+ * 在主进程单事务内执行 writeTools / memoryTools / notesTools / focusControlTools 产出的结构化 undoToken 撤销操作。
  */
 export const executeAgentUndoToken = async (
   input: AgentUndoInput,
   deps: ExecuteAgentUndoDeps,
 ): Promise<AgentUndoResult> => {
   const nowIso = deps.now?.() ?? new Date().toISOString();
+  const parsed = parseUndoToken(input.undoToken);
+  if (!parsed) {
+    return { ok: false, message: '撤销信息无效或已失效，暂时无法撤销' };
+  }
+
+  if (parsed.domain === 'memoryItems') {
+    return executeMemoryUndoToken(parsed, {
+      memoryRepo: deps.memoryRepo,
+      force: input.force === true,
+      nowIso,
+    });
+  }
+
+  if (parsed.domain === 'notes') {
+    return executeNotesUndoToken(parsed, {
+      getNotesRoot: deps.getNotesRoot,
+      ftsRepo: deps.ftsRepo,
+      onNotesMutated: deps.onNotesMutated,
+      force: input.force === true,
+      nowIso,
+    });
+  }
+
   let pendingJournalSync: { date: string; entry: DailyJournal | undefined } | null = null;
 
   const undoResult = await deps.mutateDB((draft) => {
-    const res = applyAgentUndoTokenToDraft(draft, input.undoToken, nowIso, input.summary);
-    if (res.journalSync) {
+    const res = applyAgentUndoTokenToDraft(draft, input.undoToken, nowIso, input.summary, {
+      force: input.force === true,
+    });
+    if (res.ok && res.journalSync) {
       pendingJournalSync = res.journalSync;
     }
     return {
       changedKeys: res.changedKeys,
       result: {
         ok: res.ok,
+        ...(res.conflict
+          ? { conflict: true, conflictMessage: res.conflictMessage ?? res.message }
+          : {}),
         ...(res.changedKeys.length > 0 ? { changedKeys: res.changedKeys } : {}),
         message: res.message,
       },
     };
   });
 
-  if (undoResult.ok && pendingJournalSync && deps.syncJournalMirror) {
+  if (undoResult.ok && !undoResult.conflict && pendingJournalSync && deps.syncJournalMirror) {
     const syncPayload = pendingJournalSync as { date: string; entry: DailyJournal | undefined };
     await deps.syncJournalMirror(syncPayload.date, syncPayload.entry);
   }

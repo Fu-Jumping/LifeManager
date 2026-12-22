@@ -22,7 +22,8 @@ import {
   SunIcon,
   WorkbenchIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
-import { FigmaIcon } from '../../components/design-system';
+import { DSButton, FigmaIcon } from '../../components/design-system';
+import { PaperModal } from '../../components/paper/PaperModal';
 import {
   AI_QUICK_TASK_MODES,
   COMPOSER_TOOLS_QUICK_MODES,
@@ -371,16 +372,31 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   }), [createUiId]);
 
   const activeChatModel = chatModel || normalizedModel || 'gpt-4.1-mini';
-  const chatRuntimeSettings = useMemo<AIModelRuntimeSettings>(() => ({
-    mode: 'standard',
-    model: activeChatModel,
-    temperature: 0.7,
-    topP: 1,
-    streaming: streamingEnabled,
-    reasoningEffort: chatReasoningEffort,
-    replyLength: chatReplyLength,
-    autoCollapseThinking: true,
-  }), [activeChatModel, chatReasoningEffort, chatReplyLength, streamingEnabled]);
+  const chatRuntimeSettings = useMemo<AIModelRuntimeSettings>(() => {
+    const isSessionOverride = activeChatSession?.runtimeSettings?.modelSource === 'session-override';
+    return {
+      mode: 'standard',
+      model: activeChatModel,
+      modelSource: isSessionOverride ? 'session-override' : 'global',
+      providerPreset: isSessionOverride
+        ? (activeChatSession?.runtimeSettings?.providerPreset ?? providerPresetId)
+        : providerPresetId,
+      temperature: 0.7,
+      topP: 1,
+      streaming: streamingEnabled,
+      reasoningEffort: chatReasoningEffort,
+      replyLength: chatReplyLength,
+      autoCollapseThinking: true,
+    };
+  }, [
+    activeChatModel,
+    activeChatSession?.runtimeSettings?.modelSource,
+    activeChatSession?.runtimeSettings?.providerPreset,
+    chatReasoningEffort,
+    chatReplyLength,
+    providerPresetId,
+    streamingEnabled,
+  ]);
   const chatTopicKeys = useMemo(
     () => resolveAIChatTopicKeys(activeEntryContext, effectiveActiveDate),
     [activeEntryContext, effectiveActiveDate],
@@ -434,6 +450,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     inFlightProposalIds,
     inFlightExecutionIds,
     agentConflictByRunId,
+    pendingUndoConflict,
+    confirmForceUndo,
+    cancelForceUndo,
     workbenchState,
     handleApproveAgentRun,
     handleRejectAgentRun,
@@ -563,6 +582,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     incognito,
     hasExplicitEntryIntent: Boolean(activeEntryContext?.suggestedInput?.trim()),
     normalizedModel,
+    providerPreset: providerPresetId,
     defaultReplyLength,
     effectiveActiveDate,
     chatTopicKeys,
@@ -1206,6 +1226,49 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         onUpdateMemoryItem={memoryCenter.updateMemoryItem}
         onForgetMemoryItem={memoryCenter.forgetMemoryItem}
       />
+      <PaperModal
+        open={Boolean(pendingUndoConflict)}
+        onClose={cancelForceUndo}
+        closeDisabled={Boolean(pendingUndoConflict?.busy)}
+        title="确认撤销并覆盖最新修改？"
+        kind="form"
+        size="compact"
+        width={480}
+        fixedFooter
+        destroyOnHidden
+        dataTestId="ai-undo-conflict-modal"
+        footer={(
+          <>
+            <DSButton
+              intent="solid"
+              mode="secondary"
+              disabled={Boolean(pendingUndoConflict?.busy)}
+              onClick={cancelForceUndo}
+            >
+              保留我的修改
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              icon="refresh"
+              loading={Boolean(pendingUndoConflict?.busy)}
+              disabled={Boolean(pendingUndoConflict?.busy)}
+              onClick={() => {
+                void confirmForceUndo();
+              }}
+            >
+              仍然撤销并覆盖
+            </DSButton>
+          </>
+        )}
+      >
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '8px 0' }}>
+          <FigmaIcon name="warning" size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--lm-paper-text)' }}>
+            {pendingUndoConflict?.message ?? '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。'}
+          </div>
+        </div>
+      </PaperModal>
     </div>
   );
 };

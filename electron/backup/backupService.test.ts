@@ -1008,4 +1008,115 @@ describe('backupService', () => {
       fs.readdirSync(path.join(destNotes, '.lifemanager')).filter((name) => name.includes('.tmp')),
     ).toEqual([]);
   });
+
+  it('RC-5: excludes soft-forgotten memories from summary.memoryItems and falls back cleanly on legacy v2 DB without deleted_at', async () => {
+    const rootDir = makeTempDir('lm-backup-soft-forget-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    try {
+      store.data = createBaseDBData();
+      await store.write();
+
+      const repo = createAgentMemoryRepository(store.getDatabase());
+      repo.addMemoryItem({
+        id: 'mem-live-1',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '保留记忆',
+        content: '应该计入备份统计',
+      });
+      const softTarget = repo.addMemoryItem({
+        id: 'mem-soft-1',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '已软遗忘记忆',
+        content: '不应计入有效记忆统计',
+      });
+      const softRes = repo.softForgetMemoryItem!(softTarget.id, {
+        reason: '测试软遗忘统计排除',
+        nowIso: '2026-12-22T08:00:00.000Z',
+      });
+      expect(softRes.ok).toBe(true);
+
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => store.getDatabase(),
+        getLegacySnapshot: () => store.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const zipPath = path.join(rootDir, 'soft-forget-backup.zip');
+      const exported = await service.exportBackupPackage({ targetPath: zipPath });
+      expect(exported.summary.memoryItems).toBe(1);
+    } finally {
+      store.close();
+    }
+
+    // Legacy v2 SQLite DB without deleted_at column on memory_items
+    const legacyDir = makeTempDir('lm-backup-legacy-v2-');
+    const legacyDbPath = path.join(legacyDir, 'legacy.db');
+    const legacyDb = new Database(legacyDbPath);
+    try {
+      const { SCHEMA_DDL } = await import('../storage/schema');
+      for (const ddl of SCHEMA_DDL) {
+        if (ddl.includes('CREATE TABLE IF NOT EXISTS "memory_items"')) {
+          legacyDb.exec(ddl.replace(/\s*deleted_at TEXT,\r?\n/, '\n'));
+        } else {
+          legacyDb.exec(ddl);
+        }
+      }
+      legacyDb
+        .prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')`)
+        .run();
+      legacyDb
+        .prepare(`
+          INSERT INTO "memory_items" (
+            id, memory_type, domain, title, content, segmented_text, tags_json,
+            valid_from, valid_to, created_at, invalid_at, superseded_by, status,
+            importance, confidence, evidence_count, last_accessed_at, last_confirmed_at,
+            pinned, authority, privacy_level, embedding_blob
+          ) VALUES (
+            'legacy-mem-1', 'semantic', 'study', '老库有效记忆', '测试老库无 deleted_at 统计',
+            '老库 有效 记忆', '[]', '2026-10-01T00:00:00.000Z', NULL, '2026-10-01T00:00:00.000Z',
+            NULL, NULL, 'active', 5, 0.8, 1, NULL, '2026-10-01T00:00:00.000Z',
+            0, 'ai_inferred', 'standard', NULL
+          )
+        `)
+        .run();
+
+      const legacyService = createBackupService({
+        getUserDataDir: () => legacyDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => legacyDb,
+        getLegacySnapshot: () => createBaseDBData(),
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const legacyZip = path.join(legacyDir, 'legacy-v2.zip');
+      const legacyExported = await legacyService.exportBackupPackage({ targetPath: legacyZip });
+      expect(legacyExported.summary.memoryItems).toBe(1);
+    } finally {
+      legacyDb.close();
+    }
+  });
 });

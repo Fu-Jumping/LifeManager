@@ -820,6 +820,180 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(await screen.findByTestId('ai-inspector-history-undone-agent-exec:call-water-tier-a')).toBeInTheDocument();
   });
 
+  it('opens a PaperModal confirmation when undo detects manual edits and retries with force=true upon confirmation (RC-5)', async () => {
+    const undoToken = JSON.stringify({
+      kind: 'restore-fields',
+      domain: 'tasks',
+      entityId: 'task-1',
+      previousFields: { title: '旧标题' },
+    });
+    const aiAgentUndoMock = vi.fn(async (input: { force?: boolean }) => {
+      if (!input.force) {
+        return {
+          ok: false,
+          conflict: true,
+          conflictMessage: '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+          message: '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+        };
+      }
+      return {
+        ok: true,
+        message: '已强制撤销任务修改',
+        changedKeys: ['tasks'],
+      };
+    });
+
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: {
+        ai: {
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com',
+          model: 'deepseek-chat',
+          streamingEnabled: false,
+          defaultReplyLength: 'detailed',
+        },
+      },
+    };
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          collections: applied.collections,
+        };
+      }),
+      aiSecretReadStatus: vi.fn(async () => ({
+        hasKey: true,
+        secretVersion: 'sv-1',
+        storageMode: 'safe-storage',
+        updatedAt: '2026-12-22T08:00:00.000Z',
+      })),
+      aiListModels: vi.fn(async () => ({ ok: true, models: ['deepseek-chat'] })),
+      aiWebSearchReadConfig: vi.fn(async () => ({ enabled: false, provider: 'native' })),
+      aiStreamSubscribe: vi.fn(() => () => {}),
+      aiAgentListPending: vi.fn(async () => []),
+      aiAgentUndo: aiAgentUndoMock,
+      aiAgentRun: vi.fn(async (input: { runId?: string; sessionId: string; assistantMessageId: string }) => ({
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? 'run-undo-conflict',
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已把任务标题改好了。',
+        toolTrace: [
+          {
+            toolCallId: 'call-task-conflict',
+            toolName: 'task.updateFields',
+            step: 0,
+            riskTier: 'tier_a',
+            status: 'succeeded',
+            resultSummary: '已更新任务标题',
+            undoToken,
+            durationMs: 12,
+          },
+        ],
+        usageSummary: { promptTokens: 20, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 25 },
+        error: null,
+      })),
+      aiMemoryGetSnapshot: vi.fn(async () => ({
+        profileFields: [],
+        pendingProposals: [],
+        memories: [],
+        auditLogs: [],
+        stats: { totalProfileFields: 0, pendingProposalCount: 0, activeMemoryCount: 0 },
+      })),
+      aiMemoryConsolidate: vi.fn(async () => ({
+        promotedCount: 0,
+        archivedCount: 0,
+        decayedCount: 0,
+        proposalCount: 0,
+        ranAt: '2026-12-22T08:00:00.000Z',
+      })),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '把任务标题改一下' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    const immediateUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
+    await act(async () => {
+      fireEvent.click(immediateUndoBtn);
+    });
+
+    // 冲突弹窗出现且顶部「立即撤销」横幅仍保留
+    expect(await screen.findByTestId('ai-undo-conflict-modal')).toBeInTheDocument();
+    expect(screen.getByText(/继续撤销会覆盖你的最新修改/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+
+    // 点「保留我的修改」关闭弹窗，仍不执行强制撤销
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '保留我的修改' }));
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-undo-conflict-modal')).not.toBeInTheDocument();
+    });
+    expect(aiAgentUndoMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+
+    // 再次点击「立即撤销」并确认覆盖
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '立即撤销' }));
+    });
+    expect(await screen.findByTestId('ai-undo-conflict-modal')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '仍然撤销并覆盖' }));
+    });
+
+    await waitFor(() => {
+      expect(aiAgentUndoMock).toHaveBeenCalledWith(expect.objectContaining({
+        undoToken,
+        toolName: 'task.updateFields',
+        force: true,
+      }));
+      expect(screen.queryByTestId('ai-undo-conflict-modal')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+    });
+  });
+
   it('collapses right workbench inspector by default in drawer mode so send button stays accessible (ISS-022)', async () => {
     (window as unknown as { electronAPI: unknown }).electronAPI = {
       dbRead: vi.fn(async () => ({

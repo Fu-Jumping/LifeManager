@@ -1,7 +1,11 @@
 import type {
+  DBData,
   FocusFloatingDisplaySettings,
   FocusFloatingLayoutPreset,
+  HabitRecord,
   PomodoroSettings,
+  ProgressRecord,
+  Task,
 } from '../../../src/types';
 import type {
   FocusSessionMode,
@@ -14,6 +18,7 @@ import type {
   FocusSessionIdlePreviewInput,
   FocusSessionRuntime,
 } from '../../focusSessionRuntime';
+import { attachPostWriteCheckToUndoToken } from './agentUndo';
 import type {
   AgentRegisteredTool,
   AgentToolExecutionOutcome,
@@ -24,6 +29,7 @@ export interface FocusControlToolsDeps {
   focusRuntime?: FocusSessionRuntime | null;
   focusFloatingManager?: FocusFloatingWindowManager | null;
   getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
+  getSnapshot?: () => DBData;
 }
 
 const VALID_MODES = new Set<FocusSessionMode>(['pomodoro', 'custom', 'stopwatch']);
@@ -303,8 +309,94 @@ export const createFocusControlTools = (
       }
       const save = args.save !== false;
       const completed = args.completed === true;
+      const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
       const snapshot = await deps.focusRuntime.stop({ save, completed });
       const actuallySaved = snapshot.lastStopSaved === true;
+
+      let undoToken: string | undefined;
+      let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs'] : undefined;
+
+      if (actuallySaved && beforeSnapshot && deps.getSnapshot) {
+        const afterSnapshot = deps.getSnapshot();
+        const beforeFocusIds = new Set((beforeSnapshot.focusLogs ?? []).map((item) => item.id));
+        const createdIds = (afterSnapshot.focusLogs ?? [])
+          .filter((item) => !beforeFocusIds.has(item.id))
+          .map((item) => item.id);
+
+        if (createdIds.length > 0) {
+          const afterTasksById = new Map((afterSnapshot.tasks ?? []).map((task) => [task.id, task]));
+          const previousTasks: Task[] = [];
+          for (const prevTask of beforeSnapshot.tasks ?? []) {
+            const nextTask = afterTasksById.get(prevTask.id);
+            if (!nextTask || JSON.stringify(prevTask) !== JSON.stringify(nextTask)) {
+              previousTasks.push(prevTask);
+            }
+          }
+
+          const beforeProgressById = new Map(
+            (beforeSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
+          );
+          const afterProgressById = new Map(
+            (afterSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
+          );
+          const createdProgressIds: string[] = [];
+          const previousProgressRecords: ProgressRecord[] = [];
+          for (const nextRec of afterSnapshot.progressRecords ?? []) {
+            if (!beforeProgressById.has(nextRec.id)) {
+              createdProgressIds.push(nextRec.id);
+            }
+          }
+          for (const prevRec of beforeSnapshot.progressRecords ?? []) {
+            const nextRec = afterProgressById.get(prevRec.id);
+            if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+              previousProgressRecords.push(prevRec);
+            }
+          }
+
+          const beforeHabitById = new Map(
+            (beforeSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
+          );
+          const afterHabitById = new Map(
+            (afterSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
+          );
+          const createdHabitIds: string[] = [];
+          const previousHabitRecords: HabitRecord[] = [];
+          for (const nextRec of afterSnapshot.habitRecords ?? []) {
+            if (!beforeHabitById.has(nextRec.id)) {
+              createdHabitIds.push(nextRec.id);
+            }
+          }
+          for (const prevRec of beforeSnapshot.habitRecords ?? []) {
+            const nextRec = afterHabitById.get(prevRec.id);
+            if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+              previousHabitRecords.push(prevRec);
+            }
+          }
+
+          const rawToken = JSON.stringify({
+            kind: 'create-rollback',
+            domain: 'focusLogs',
+            createdIds,
+            ...(previousTasks.length > 0 ? { previousTasks } : {}),
+            ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+            ...(previousProgressRecords.length > 0 ? { previousProgressRecords } : {}),
+            ...(createdHabitIds.length > 0 ? { createdHabitIds } : {}),
+            ...(previousHabitRecords.length > 0 ? { previousHabitRecords } : {}),
+          });
+          undoToken = attachPostWriteCheckToUndoToken(afterSnapshot, rawToken);
+
+          const collections = new Set<string>(['focusLogs']);
+          if (previousTasks.length > 0) collections.add('tasks');
+          if (createdProgressIds.length > 0 || previousProgressRecords.length > 0) {
+            collections.add('progressRecords');
+          }
+          if (createdHabitIds.length > 0 || previousHabitRecords.length > 0) {
+            collections.add('habitRecords');
+          }
+          mutatedCollections = [...collections];
+        }
+      }
+
       return {
         kind: 'ok',
         data: { snapshot, saved: actuallySaved, completed },
@@ -313,7 +405,8 @@ export const createFocusControlTools = (
           : save
             ? '已停止专注计时（未保存记录）。'
             : '已停止并重置专注计时（未保存记录）。',
-        ...(actuallySaved ? { mutatedCollections: ['focusLogs'] } : {}),
+        ...(undoToken ? { undoToken } : {}),
+        ...(mutatedCollections ? { mutatedCollections } : {}),
       };
     },
   };

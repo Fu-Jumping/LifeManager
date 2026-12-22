@@ -768,6 +768,70 @@ describe('schema 常量与建表', () => {
     expect(() => ensureSchema(db)).toThrow(/newer than supported/);
     db.close();
   });
+
+  it('老 v2 库缺少 memory_items.deleted_at 列时打开自动幂等补列且保持 schema_version=2', () => {
+    const dbPath = makeTempDbPath();
+    const legacyV2 = new Database(dbPath);
+    for (const ddl of SCHEMA_DDL) {
+      if (ddl.includes('CREATE TABLE IF NOT EXISTS "memory_items"')) {
+        // 模拟旧版 2.3.0 v2 建表语句（无 deleted_at 列）
+        legacyV2.exec(ddl.replace(/\s*deleted_at TEXT,\r?\n/, '\n'));
+      } else {
+        legacyV2.exec(ddl);
+      }
+    }
+    legacyV2
+      .prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '2')`)
+      .run();
+
+    const colsBefore = (
+      legacyV2.prepare('PRAGMA table_info("memory_items")').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(colsBefore).not.toContain('deleted_at');
+
+    legacyV2
+      .prepare(`
+        INSERT INTO "memory_items" (
+          id, memory_type, domain, title, content, segmented_text, tags_json,
+          valid_from, valid_to, created_at, invalid_at, superseded_by, status,
+          importance, confidence, evidence_count, last_accessed_at, last_confirmed_at,
+          pinned, authority, privacy_level, embedding_blob
+        ) VALUES (
+          'legacy-v2-mem', 'semantic', 'study', '老库记忆', '缺 deleted_at 列的既有记忆',
+          '老库 记忆', '[]', '2026-10-01T00:00:00.000Z', NULL, '2026-10-01T00:00:00.000Z',
+          NULL, NULL, 'active', 6, 0.8, 1, NULL, '2026-10-01T00:00:00.000Z',
+          0, 'ai_inferred', 'standard', NULL
+        )
+      `)
+      .run();
+    legacyV2.close();
+
+    // 首次用新版 SqliteStore 打开，自动幂等补齐 deleted_at 且保持 SCHEMA_VERSION = 2
+    const store1 = SqliteStore.open(dbPath);
+    const db1 = store1.getDatabase();
+    expect(readSchemaVersion(db1)).toBe(2);
+    const colsAfter = (
+      db1.prepare('PRAGMA table_info("memory_items")').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(colsAfter).toContain('deleted_at');
+
+    const repo = createAgentMemoryRepository(db1);
+    const loaded = repo.getMemoryItem('legacy-v2-mem');
+    expect(loaded).not.toBeNull();
+    expect(loaded?.title).toBe('老库记忆');
+    expect(loaded?.deletedAt).toBeNull();
+
+    // 重复调用 ensureSchema 与重新打开均完全幂等
+    expect(() => ensureSchema(db1)).not.toThrow();
+    store1.close();
+
+    const store2 = SqliteStore.open(dbPath);
+    expect(readSchemaVersion(store2.getDatabase())).toBe(2);
+    expect(createAgentMemoryRepository(store2.getDatabase()).getMemoryItem('legacy-v2-mem')?.title).toBe(
+      '老库记忆',
+    );
+    store2.close();
+  });
 });
 
 /* ------------------------------------------------------------------ */

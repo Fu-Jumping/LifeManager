@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FocusFloatingDisplaySettings, FocusLog } from '../../../src/types';
+import type { DBData, FocusFloatingDisplaySettings, FocusLog } from '../../../src/types';
+import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
 import { createFocusSessionRuntime, type FocusSessionRuntime } from '../../focusSessionRuntime';
 import type { FocusFloatingWindowManager } from '../../focusFloatingWindow';
+import { executeAgentUndoToken } from './agentUndo';
 import { createFocusControlTools } from './focusControlTools';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
@@ -270,5 +272,163 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
       makeContext(),
     );
     expect(stopwatchZero.kind).toBe('ok');
+  });
+
+  it('RC-5: focus.stop({ save: true }) emits undoToken with postWriteCheck and executeAgentUndoToken rolls back focusLogs, linked task/progress, and recomputes dailyStats', async () => {
+    const db: DBData = {
+      tasks: [
+        {
+          id: 'task-focus-undo',
+          title: '复习操作系统',
+          status: 'todo',
+          isDailyPlan: true,
+          timeSpent: 15,
+          createdAt: '2026-12-18T08:00:00.000Z',
+          updatedAt: '2026-12-18T08:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+    };
+    const mutateDB = async <T,>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => mutator(db).result;
+
+    let fakeNowMs = new Date('2026-12-18T10:00:00.000Z').getTime();
+    let seq = 1;
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async (log) => {
+        const logId = `focus-live-${seq++}`;
+        const createdLog: FocusLog = { ...log, id: logId };
+        db.focusLogs.push(createdLog);
+        db.dailyStats = buildDailyStatsFromFocusLogs(db.focusLogs);
+        if (log.taskId) {
+          db.tasks = db.tasks.map((task) =>
+            task.id === log.taskId
+              ? {
+                  ...task,
+                  timeSpent: (task.timeSpent || 0) + log.duration,
+                  updatedAt: '2026-12-18T10:25:00.000Z',
+                }
+              : task,
+          );
+          db.progressRecords.push({
+            id: `pr-live-${seq}`,
+            taskId: log.taskId,
+            date: log.date,
+            unitType: 'minute',
+            delta: log.duration,
+            source: 'focus',
+            createdAt: '2026-12-18T10:25:00.000Z',
+          });
+        }
+      },
+      now: () => fakeNowMs,
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+
+    const bus = createAgentToolRegistry(
+      createFocusControlTools({
+        focusRuntime: runtime,
+        getSnapshot: () => db,
+      }),
+    );
+
+    // 1. Start and stop with save: false -> no undoToken
+    await bus.executeToolCall(
+      {
+        id: 'fc-start-nosave',
+        name: 'focus.start',
+        args: {
+          mode: 'pomodoro',
+          customMinutes: 25,
+          selection: { type: 'task', taskId: 'task-focus-undo', label: '复习操作系统' },
+        },
+      },
+      makeContext(),
+    );
+    fakeNowMs += 120_000;
+    const stopNoSave = await bus.executeToolCall(
+      { id: 'fc-stop-nosave', name: 'focus.stop', args: { save: false } },
+      makeContext(),
+    );
+    expect(stopNoSave.kind).toBe('ok');
+    if (stopNoSave.kind === 'ok') {
+      expect(stopNoSave.undoToken).toBeUndefined();
+    }
+
+    // 2. Start and stop with save: true -> produces undoToken with postWriteCheck
+    await bus.executeToolCall(
+      {
+        id: 'fc-start-save',
+        name: 'focus.start',
+        args: {
+          mode: 'pomodoro',
+          customMinutes: 25,
+          selection: { type: 'task', taskId: 'task-focus-undo', label: '复习操作系统' },
+        },
+      },
+      makeContext(),
+    );
+    fakeNowMs += 15 * 60_000;
+    const stopSave = await bus.executeToolCall(
+      { id: 'fc-stop-save', name: 'focus.stop', args: { save: true, completed: true } },
+      makeContext(),
+    );
+    expect(stopSave.kind).toBe('ok');
+    if (stopSave.kind !== 'ok' || !stopSave.undoToken) {
+      throw new Error('expected ok with undoToken');
+    }
+
+    const parsedToken = JSON.parse(stopSave.undoToken);
+    expect(parsedToken).toMatchObject({
+      kind: 'create-rollback',
+      domain: 'focusLogs',
+    });
+    expect(parsedToken.createdIds).toHaveLength(1);
+    expect(parsedToken.postWriteCheck).toBeDefined();
+    expect(db.focusLogs).toHaveLength(1);
+    expect(db.dailyStats[0]?.focusDuration).toBeGreaterThan(0);
+    expect(db.tasks[0]?.timeSpent).toBe(30);
+    expect(db.progressRecords).toHaveLength(1);
+
+    // 3. Manual edit after stop triggers conflict unless force: true
+    const originalTag = db.focusLogs[0]!.tag;
+    db.focusLogs[0]!.tag = '用户手动改标签';
+    const conflictUndo = await executeAgentUndoToken(
+      { undoToken: stopSave.undoToken, toolName: 'focus.stop' },
+      { mutateDB },
+    );
+    expect(conflictUndo).toMatchObject({ ok: false, conflict: true });
+    expect(db.focusLogs).toHaveLength(1);
+
+    // Restore tag and test normal undo (without force)
+    db.focusLogs[0]!.tag = originalTag;
+    const undoRes = await executeAgentUndoToken(
+      { undoToken: stopSave.undoToken, toolName: 'focus.stop' },
+      { mutateDB },
+    );
+    expect(undoRes.ok).toBe(true);
+    expect(db.focusLogs).toHaveLength(0);
+    expect(db.dailyStats).toEqual([]);
+    expect(db.tasks[0]?.timeSpent).toBe(15);
+    expect(db.progressRecords).toHaveLength(0);
   });
 });

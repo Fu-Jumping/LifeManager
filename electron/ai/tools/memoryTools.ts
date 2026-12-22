@@ -24,6 +24,7 @@ import {
   SOFT_COMMITMENT_STATUS_LABELS,
 } from '../../../src/shared/ai/userFacingCopy';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
+import { computeMemoryItemFingerprint } from './agentUndo';
 import { computeIdempotencyKey } from './hitlGate';
 import type {
   AgentRegisteredTool,
@@ -416,6 +417,13 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       const { segmentedText: _ignoredSegmented, ...publicMemory } = saved;
       void _ignoredSegmented;
+      const undoToken = JSON.stringify({
+        kind: 'memory-create-rollback',
+        domain: 'memoryItems',
+        memoryId: saved.id,
+        expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
+        expectedPostWriteHash: computeMemoryItemFingerprint(saved),
+      });
 
       return {
         kind: 'ok',
@@ -425,6 +433,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           memory: publicMemory,
         },
         summary: `已记录${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
+        undoToken,
       };
     },
   };
@@ -558,6 +567,13 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       const { segmentedText: _ignoredSegmented, ...publicCommitment } = saved;
       void _ignoredSegmented;
+      const undoToken = JSON.stringify({
+        kind: 'memory-create-rollback',
+        domain: 'memoryItems',
+        memoryId: saved.id,
+        expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
+        expectedPostWriteHash: computeMemoryItemFingerprint(saved),
+      });
 
       return {
         kind: 'ok',
@@ -569,6 +585,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           maxActive: MAX_ACTIVE_SOFT_COMMITMENTS,
         },
         summary: `已保存温和承诺「${saved.title}」（当前进行中 ${existingActive.length + 1}/${MAX_ACTIVE_SOFT_COMMITMENTS} 项）。`,
+        undoToken,
       };
     },
   };
@@ -634,14 +651,14 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
     definition: freezeDefinition({
       name: 'memory.forget',
       description:
-        '永久遗忘（级联物理删除）指定的长期记忆或软承诺条目；属于 Tier B 高敏感操作，必须先经用户明确确认。',
+        '遗忘（软删除移出有效记忆，支持在聊天中一键撤销恢复）指定的长期记忆或软承诺条目；属于 Tier B 高敏感操作，必须先经用户明确确认。',
       parameters: {
         type: 'object',
         required: ['memoryId'],
         properties: {
           memoryId: {
             type: 'string',
-            description: '要永久遗忘的记忆条目 ID',
+            description: '要遗忘的记忆条目 ID',
           },
           reason: {
             type: 'string',
@@ -699,11 +716,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           ? previewItem.title
           : null;
         const label = visibleTitle
-          ? `永久忘记「${visibleTitle}」`
-          : '永久忘记该条记忆';
+          ? `遗忘记忆「${visibleTitle}」`
+          : '遗忘该条记忆';
         const summary = visibleTitle
-          ? `将永久删除关于「${visibleTitle}」的长期记忆，删除后无法恢复${reason ? `；原因：${reason}` : ''}。`
-          : `将永久删除这条长期记忆，删除后无法恢复${reason ? `；原因：${reason}` : ''}。`;
+          ? `确认后会先将关于「${visibleTitle}」的长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`
+          : `确认后会先将这条长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`;
 
         const draft: AgentPendingActionDraft = {
           toolCallId,
@@ -734,14 +751,34 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         );
       }
 
-      const forgotten = deps.memoryRepo.forgetMemoryItem(memoryId, {
-        ...(reason ? { reason } : {}),
-        actor: ctx.externalClientId ? 'ai' : 'user',
-        nowIso: ctx.nowIso,
-      });
-
-      if (!forgotten) {
-        return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
+      let undoToken: string | undefined;
+      if (typeof deps.memoryRepo.softForgetMemoryItem === 'function') {
+        const softResult = deps.memoryRepo.softForgetMemoryItem(memoryId, {
+          ...(reason ? { reason } : {}),
+          actor: ctx.externalClientId ? 'ai' : 'user',
+          nowIso: ctx.nowIso,
+        });
+        if (!softResult.ok) {
+          return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
+        }
+        undoToken = JSON.stringify({
+          kind: 'memory-restore-soft-forget',
+          domain: 'memoryItems',
+          memoryId,
+          deletedAt: softResult.deletedAt,
+          previousStatus: softResult.previousStatus,
+          previousInvalidAt: softResult.previousInvalidAt,
+          expectedPostWriteDeletedAt: softResult.deletedAt,
+        });
+      } else {
+        const forgotten = deps.memoryRepo.forgetMemoryItem(memoryId, {
+          ...(reason ? { reason } : {}),
+          actor: ctx.externalClientId ? 'ai' : 'user',
+          nowIso: ctx.nowIso,
+        });
+        if (!forgotten) {
+          return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
+        }
       }
 
       const safeTitle = existing.privacyLevel === 'standard' ? existing.title : undefined;
@@ -750,12 +787,14 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         kind: 'ok',
         data: {
           forgotten: true,
+          softDeleted: Boolean(undoToken),
           memoryId,
           ...(safeTitle ? { title: safeTitle } : {}),
         },
         summary: safeTitle
-          ? `已永久删除关于「${safeTitle}」的记忆。`
-          : '已永久删除该条记忆。',
+          ? `已将关于「${safeTitle}」的记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`
+          : `已将该条记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`,
+        ...(undoToken ? { undoToken } : {}),
       };
     },
   };
@@ -1142,6 +1181,31 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       const { segmentedText: _prevSeg, ...beforeSafe } = existing;
       const { segmentedText: _nextSeg, ...afterSafe } = updated;
+      const undoToken = JSON.stringify({
+        kind: 'memory-snapshot-restore',
+        domain: 'memoryItems',
+        memoryId: updated.id,
+        previousSnapshot: {
+          memoryType: existing.memoryType,
+          domain: existing.domain,
+          title: existing.title,
+          content: existing.content,
+          tags: [...existing.tags],
+          validFrom: existing.validFrom,
+          validTo: existing.validTo,
+          status: existing.status,
+          importance: existing.importance,
+          confidence: existing.confidence,
+          evidenceCount: existing.evidenceCount,
+          lastAccessedAt: existing.lastAccessedAt,
+          lastConfirmedAt: existing.lastConfirmedAt,
+          pinned: existing.pinned,
+          authority: existing.authority,
+          privacyLevel: existing.privacyLevel,
+        },
+        expectedPostWriteLastConfirmedAt: updated.lastConfirmedAt,
+        expectedPostWriteHash: computeMemoryItemFingerprint(updated),
+      });
 
       return {
         kind: 'ok',
@@ -1150,6 +1214,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           previous: beforeSafe,
         },
         summary: `已更新记忆「${updated.title}」。`,
+        undoToken,
       };
     },
   };

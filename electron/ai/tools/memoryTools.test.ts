@@ -7,6 +7,7 @@ import {
 } from '../../storage/agentMemoryRepository';
 import { SqliteStore } from '../../storage/sqliteStore';
 import { MAX_ACTIVE_SOFT_COMMITMENTS } from '../memory/softCommitments';
+import { executeAgentUndoToken } from './agentUndo';
 import { createMemoryTools } from './memoryTools';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
@@ -618,6 +619,8 @@ describe('memoryTools', () => {
       updateMemoryItem: vi.fn(memoryRepo.updateMemoryItem),
       invalidateMemoryItem: vi.fn(memoryRepo.invalidateMemoryItem),
       forgetMemoryItem: vi.fn(memoryRepo.forgetMemoryItem),
+      softForgetMemoryItem: vi.fn(memoryRepo.softForgetMemoryItem!),
+      restoreForgottenMemoryItem: vi.fn(memoryRepo.restoreForgottenMemoryItem!),
       searchMemories: vi.fn(memoryRepo.searchMemories),
       listAuditLogs: vi.fn(memoryRepo.listAuditLogs),
     };
@@ -960,5 +963,191 @@ describe('memoryTools', () => {
     const after = memoryRepo.getMemoryItem(localOnly.id);
     expect(after?.privacyLevel).toBe('local_only');
     expect(after?.pinned).toBe(false);
+  });
+
+  it('RC-5: memory.forget soft-deletes with reversible undoToken preserving provenance, and save_fact/save_commitment/update emit undoTokens', async () => {
+    const { memoryRepo } = createHarness();
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+    const noopMutateDB = async <T,>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => mutator({} as DBData).result;
+
+    // 1. memory.forget: pending draft copy promises one-click undo (not irreversible)
+    const seeded = memoryRepo.addMemoryItem({
+      id: 'mem-soft-undo',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语阅读固定在早上做',
+      content: '早上 08:30-09:30 做两篇英语阅读理解正确率最高',
+      tags: ['英语', '阅读'],
+      provenance: [
+        {
+          sourceType: 'journal',
+          sourceId: '2026-12-10',
+          sourceDate: '2026-12-10',
+          sourceExcerpt: '早上做完两篇阅读只错了一题',
+        },
+      ],
+    });
+
+    const forgetDraft = await bus.executeToolCall(
+      {
+        id: 'call-soft-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: seeded.id, reason: '计划临时变更' },
+      },
+      makeContext(),
+    );
+    expect(forgetDraft.kind).toBe('needs_approval');
+    if (forgetDraft.kind === 'needs_approval') {
+      expect(forgetDraft.draft.summary).not.toContain('删除后无法恢复');
+      expect(forgetDraft.draft.summary).toContain('一键撤销恢复');
+    }
+
+    const forgetOk = await bus.executeToolCall(
+      {
+        id: 'call-soft-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: seeded.id, reason: '计划临时变更' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['call-soft-forget-1']) }),
+    );
+    expect(forgetOk.kind).toBe('ok');
+    if (forgetOk.kind !== 'ok') throw new Error('expected ok');
+    expect(forgetOk.undoToken).toBeTruthy();
+    const parsedForgetToken = JSON.parse(forgetOk.undoToken!);
+    expect(parsedForgetToken).toMatchObject({
+      domain: 'memoryItems',
+      kind: 'memory-restore-soft-forget',
+      memoryId: seeded.id,
+      previousStatus: 'active',
+      previousInvalidAt: null,
+      expectedPostWriteDeletedAt: NOW_ISO,
+    });
+
+    // Soft-forgotten item is invisible to normal reads and searches, yet provenance stays intact
+    expect(memoryRepo.getMemoryItem(seeded.id)).toBeNull();
+    expect(memoryRepo.searchMemories({ query: '英语阅读' })).toEqual([]);
+    const hidden = memoryRepo.getMemoryItem(seeded.id, { includeDeleted: true });
+    expect(hidden?.deletedAt).toBe(NOW_ISO);
+    expect(hidden?.provenance).toHaveLength(1);
+
+    // Undo restores memory completely with provenance and FTS searchability
+    const undoForget = await executeAgentUndoToken(
+      { undoToken: forgetOk.undoToken!, toolName: 'memory.forget' },
+      { mutateDB: noopMutateDB, memoryRepo, now: () => '2026-12-11T10:05:00.000Z' },
+    );
+    expect(undoForget.ok).toBe(true);
+    const restored = memoryRepo.getMemoryItem(seeded.id);
+    expect(restored).not.toBeNull();
+    expect(restored?.deletedAt).toBeNull();
+    expect(restored?.status).toBe('active');
+    expect(restored?.provenance).toHaveLength(1);
+    expect(memoryRepo.searchMemories({ query: '英语阅读' }).map((m) => m.id)).toContain(seeded.id);
+
+    // 2. Fallback when memoryRepo lacks softForgetMemoryItem still delegates to forgetMemoryItem
+    const fallbackItem = memoryRepo.addMemoryItem({
+      id: 'mem-legacy-repo',
+      memoryType: 'semantic',
+      domain: 'life',
+      title: '降级仓库测试',
+      content: '用于验证缺少 softForgetMemoryItem 时平稳降级',
+    });
+    const repoWithoutSoft: AgentMemoryRepository = {
+      ...memoryRepo,
+      softForgetMemoryItem: undefined,
+      restoreForgottenMemoryItem: undefined,
+    };
+    const fallbackBus = createAgentToolRegistry(createMemoryTools({ memoryRepo: repoWithoutSoft }));
+    const fallbackForget = await fallbackBus.executeToolCall(
+      { id: 'call-fallback-forget', name: 'memory.forget', args: { memoryId: fallbackItem.id } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(fallbackForget.kind).toBe('ok');
+    if (fallbackForget.kind === 'ok') {
+      expect(fallbackForget.undoToken).toBeUndefined();
+    }
+    expect(memoryRepo.getMemoryItem(fallbackItem.id, { includeDeleted: true })).toBeNull();
+
+    // 3. memory.save_fact -> memory-create-rollback undoToken
+    const factRes = await bus.executeToolCall(
+      {
+        id: 'call-fact-undo',
+        name: 'memory.save_fact',
+        args: { domain: 'study', title: '晚间复盘习惯', content: '每天 22:00 总结当天三件收获' },
+      },
+      makeContext(),
+    );
+    expect(factRes.kind).toBe('ok');
+    if (factRes.kind !== 'ok') throw new Error('expected ok');
+    const factToken = JSON.parse(factRes.undoToken!);
+    expect(factToken).toMatchObject({
+      domain: 'memoryItems',
+      kind: 'memory-create-rollback',
+      expectedPostWriteLastConfirmedAt: NOW_ISO,
+    });
+    const undoFact = await executeAgentUndoToken(
+      { undoToken: factRes.undoToken! },
+      { mutateDB: noopMutateDB, memoryRepo },
+    );
+    expect(undoFact.ok).toBe(true);
+    expect(memoryRepo.getMemoryItem(factToken.memoryId)).toBeNull();
+
+    // 4. memory.save_commitment -> memory-create-rollback undoToken
+    const commitRes = await bus.executeToolCall(
+      {
+        id: 'call-commit-undo',
+        name: 'memory.save_commitment',
+        args: { title: '每周跑两次 3 公里', content: '周三和周六傍晚下楼慢跑 3 公里' },
+      },
+      makeContext(),
+    );
+    expect(commitRes.kind).toBe('ok');
+    if (commitRes.kind !== 'ok') throw new Error('expected ok');
+    const commitToken = JSON.parse(commitRes.undoToken!);
+    expect(commitToken).toMatchObject({
+      domain: 'memoryItems',
+      kind: 'memory-create-rollback',
+      expectedPostWriteLastConfirmedAt: NOW_ISO,
+    });
+    const undoCommit = await executeAgentUndoToken(
+      { undoToken: commitRes.undoToken! },
+      { mutateDB: noopMutateDB, memoryRepo },
+    );
+    expect(undoCommit.ok).toBe(true);
+    expect(memoryRepo.getMemoryItem(commitToken.memoryId)).toBeNull();
+
+    // 5. memory.update -> memory-snapshot-restore undoToken
+    const updRes = await bus.executeToolCall(
+      {
+        id: 'call-upd-undo',
+        name: 'memory.update',
+        args: {
+          memoryId: seeded.id,
+          title: '英语阅读改到下午做',
+          pinned: true,
+        },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(updRes.kind).toBe('ok');
+    if (updRes.kind !== 'ok') throw new Error('expected ok');
+    const updToken = JSON.parse(updRes.undoToken!);
+    expect(updToken).toMatchObject({
+      domain: 'memoryItems',
+      kind: 'memory-snapshot-restore',
+      memoryId: seeded.id,
+    });
+    expect(updToken.expectedPostWriteLastConfirmedAt).toBeTruthy();
+    expect(memoryRepo.getMemoryItem(seeded.id)?.title).toBe('英语阅读改到下午做');
+    expect(memoryRepo.getMemoryItem(seeded.id)?.pinned).toBe(true);
+
+    const undoUpd = await executeAgentUndoToken(
+      { undoToken: updRes.undoToken! },
+      { mutateDB: noopMutateDB, memoryRepo },
+    );
+    expect(undoUpd.ok).toBe(true);
+    expect(memoryRepo.getMemoryItem(seeded.id)?.title).toBe('英语阅读固定在早上做');
+    expect(memoryRepo.getMemoryItem(seeded.id)?.pinned).toBe(false);
   });
 });

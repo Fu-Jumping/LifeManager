@@ -219,6 +219,16 @@ export interface UseAIAssistantTurnOrchestrationOptions {
   onMemoryChanged?: () => void;
 }
 
+export interface PendingUndoConflictState {
+  executionId: string;
+  execution: AIActionExecution;
+  undoToken: string;
+  toolName: string;
+  summary?: string;
+  message: string;
+  busy: boolean;
+}
+
 export function useAIAssistantTurnOrchestration({
   settings,
   secretStatus,
@@ -251,6 +261,7 @@ export function useAIAssistantTurnOrchestration({
 }: UseAIAssistantTurnOrchestrationOptions) {
   const [pendingAgentRuns, setPendingAgentRuns] = useState<AgentPendingRunSummary[]>([]);
   const [agentConflictByRunId, setAgentConflictByRunId] = useState<Record<string, string>>({});
+  const [pendingUndoConflict, setPendingUndoConflict] = useState<PendingUndoConflictState | null>(null);
   const [workbenchState, setWorkbenchState] = useState<AgentWorkbenchStateSnapshot | null>(null);
   const pendingWorkbenchDeltaSummaryRef = useRef<string | null>(null);
   const clarificationSubmittingRef = useRef(false);
@@ -478,9 +489,17 @@ export function useAIAssistantTurnOrchestration({
       const pendingSnapshot = turnCandidateRefs.length > 0
         ? mergePendingCandidateRefs(chatPendingCandidatesRef.current, turnCandidateRefs)
         : chatPendingCandidatesRef.current;
+      const persistedRuntimeSettings: AIModelRuntimeSettings =
+        assistantMessage.status === 'failed' && chatRuntimeSettings.modelSource !== 'session-override'
+          ? {
+              ...chatRuntimeSettings,
+              modelSource: 'global',
+              providerPreset: providerPresetId,
+            }
+          : chatRuntimeSettings;
       await persistChatSessionPatch({
         ...(autoTitle ? { title: autoTitle } : {}),
-        runtimeSettings: chatRuntimeSettings,
+        runtimeSettings: persistedRuntimeSettings,
         toolState: chatToolState,
         // 包3 G7：会话上次活跃日期随每回合更新——下一回合据此感知隔天。
         activeDate: effectiveActiveDate,
@@ -690,6 +709,7 @@ export function useAIAssistantTurnOrchestration({
               ...(activeEntryContext?.activeDate ? { selectedDate: effectiveActiveDate } : {}),
             },
             ...(isIncognitoTurn ? { incognito: true } : {}),
+            ...(isWeeklyReflectionTurn ? { complexMode: true } : {}),
             ...(resolvedExplicitSkill ? { explicitSkill: resolvedExplicitSkill } : {}),
             ...(resolvedExplicitSkillMeta ? { explicitSkillMeta: resolvedExplicitSkillMeta } : {}),
             nowIso: new Date().toISOString(),
@@ -1260,11 +1280,27 @@ export function useAIAssistantTurnOrchestration({
           | { kind?: string; undoToken?: string; toolName?: string }
           | undefined;
         if (agentUndoPayload?.kind === 'agent.undoToken' && agentUndoPayload.undoToken) {
+          const undoToolName = agentUndoPayload.toolName || execution.commandName;
           const undoRes = await undoAgentActionViaBridge({
             undoToken: agentUndoPayload.undoToken,
-            toolName: agentUndoPayload.toolName || execution.commandName,
+            toolName: undoToolName,
             summary: execution.resultSummary,
           });
+          if (!undoRes.ok && undoRes.conflict) {
+            setPendingUndoConflict({
+              executionId,
+              execution,
+              undoToken: agentUndoPayload.undoToken,
+              toolName: undoToolName,
+              summary: execution.resultSummary,
+              message:
+                undoRes.conflictMessage
+                || undoRes.message
+                || '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+              busy: false,
+            });
+            return;
+          }
           if (!undoRes.ok) {
             throw new Error(toUserFriendlyErrorMessage(undoRes.message, '撤销操作失败'));
           }
@@ -1581,7 +1617,11 @@ export function useAIAssistantTurnOrchestration({
         }
       }
 
-      if (res.ok && res.status === 'completed') {
+      const hasCommittedUndoables =
+        (res.ok && res.status === 'completed')
+        || res.committedMutations === true
+        || res.toolTrace.some((item) => item.status === 'succeeded' && Boolean(item.undoToken?.trim()));
+      if (hasCommittedUndoables) {
         const agentExecBundle = buildAgentUndoableExecutions(
           res.toolTrace,
           new Date().toISOString(),
@@ -1600,8 +1640,18 @@ export function useAIAssistantTurnOrchestration({
           for (const exec of agentExecBundle.executions) {
             chatController.upsertExecution(exec);
           }
+          if (agentExecBundle.latestTierAAutoAction) {
+            setLatestUndoableAction(agentExecBundle.latestTierAAutoAction);
+          }
         }
-        setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
+        if (res.ok && res.status === 'completed') {
+          setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
+        } else if (!res.ok) {
+          setWriteFeedback({
+            type: 'error',
+            text: toUserFriendlyErrorMessage(res.error?.message, '操作已生效，但生成回复摘要时遇到异常'),
+          });
+        }
         if (!isIncognitoRun) {
           onMemoryChangedRef.current?.();
         }
@@ -1695,6 +1745,64 @@ export function useAIAssistantTurnOrchestration({
     }
   }, [acquireIdLock, chatController.activeSession?.id, chatSession.id, pendingAgentRuns, releaseIdLock, setWriteFeedback]);
 
+  const cancelForceUndo = useCallback(() => {
+    setPendingUndoConflict((current) => (current?.busy ? current : null));
+  }, []);
+
+  const confirmForceUndo = useCallback(async () => {
+    const target = pendingUndoConflict;
+    if (!target || target.busy) {
+      return;
+    }
+    if (!acquireIdLock(inFlightExecutionIdsRef, setInFlightExecutionIds, target.executionId)) {
+      return;
+    }
+    setPendingUndoConflict((current) => (current ? { ...current, busy: true } : null));
+    try {
+      const undoRes = await undoAgentActionViaBridge({
+        undoToken: target.undoToken,
+        toolName: target.toolName,
+        summary: target.summary,
+        force: true,
+      });
+      if (!undoRes.ok) {
+        throw new Error(toUserFriendlyErrorMessage(undoRes.message, '撤销操作失败'));
+      }
+      const undone: AIActionExecution = {
+        ...target.execution,
+        undoAvailable: false,
+        undoneAt: new Date().toISOString(),
+      };
+      if (!incognitoRef.current) {
+        await aiChatRepository.saveExecution(undone);
+        setPersistedChatExecutions((current) =>
+          current.some((item) => item.id === target.executionId)
+            ? current.map((item) => (item.id === target.executionId ? undone : item))
+            : [undone, ...current]);
+      }
+      chatController.upsertExecution(undone);
+      setLatestUndoableAction((current) =>
+        current
+        && (current.id === target.executionId
+          || (current.kind === 'agent-undo-token' && current.executionId === target.executionId))
+          ? null
+          : current);
+      setPendingUndoConflict(null);
+      setWriteFeedback({ type: 'success', text: undoRes.message || '已强制撤销并还原该动作' });
+      if (!incognitoRef.current) {
+        onMemoryChangedRef.current?.();
+      }
+    } catch (error) {
+      setPendingUndoConflict((current) => (current ? { ...current, busy: false } : null));
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(error, '撤销失败'),
+      });
+    } finally {
+      releaseIdLock(inFlightExecutionIdsRef, setInFlightExecutionIds, target.executionId);
+    }
+  }, [acquireIdLock, chatController, pendingUndoConflict, releaseIdLock, setWriteFeedback]);
+
   const resetSessionTurnTransientState = useCallback(() => {
     chatClarificationsRef.current = [];
     setChatClarifications([]);
@@ -1702,6 +1810,7 @@ export function useAIAssistantTurnOrchestration({
     pendingWorkbenchDeltaSummaryRef.current = null;
     setActiveQuickMode?.(null);
     setLatestUndoableAction(null);
+    setPendingUndoConflict(null);
     setAgentConflictByRunId({});
     setPendingAgentRuns([]);
   }, [setActiveQuickMode]);
@@ -1724,6 +1833,9 @@ export function useAIAssistantTurnOrchestration({
     inFlightProposalIds,
     inFlightExecutionIds,
     agentConflictByRunId,
+    pendingUndoConflict,
+    confirmForceUndo,
+    cancelForceUndo,
     workbenchState,
     handleApproveAgentRun,
     handleRejectAgentRun,

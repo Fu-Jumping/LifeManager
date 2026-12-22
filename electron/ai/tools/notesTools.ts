@@ -46,7 +46,7 @@ export interface NotesTreeNode {
   children?: NotesTreeNode[];
 }
 
-interface NotesTrashManifest {
+export interface NotesTrashManifest {
   version: 1;
   trashId: string;
   relativePath: string;
@@ -56,9 +56,25 @@ interface NotesTrashManifest {
   previousMetaDocs: Record<string, NoteMetaEntry>;
 }
 
-const NOTES_TRASH_MANIFEST_FILE = 'trash-manifest.json';
+export const NOTES_TRASH_MANIFEST_FILE = 'trash-manifest.json';
+export const NOTES_UNDO_INLINE_MAX_BYTES = 128 * 1024;
+export const NOTES_UNDO_SNAPSHOT_DIR = 'undo-snapshots';
 
-const readTrashManifests = async (
+export const writeNotesUndoContentSnapshot = async (
+  rootPath: string,
+  previousContent: string,
+): Promise<{ previousContent: string } | { previousContentSnapshotId: string }> => {
+  if (Buffer.byteLength(previousContent, 'utf8') <= NOTES_UNDO_INLINE_MAX_BYTES) {
+    return { previousContent };
+  }
+  const snapshotId = `snap_${randomUUID().replace(/-/g, '')}`;
+  const snapshotDir = path.join(rootPath, NOTES_META_DIR, NOTES_UNDO_SNAPSHOT_DIR);
+  const snapshotFile = path.join(snapshotDir, `${snapshotId}.md`);
+  await atomicWriteFileSafe(snapshotFile, previousContent);
+  return { previousContentSnapshotId: snapshotId };
+};
+
+export const readTrashManifests = async (
   rootPath: string,
 ): Promise<Array<{ manifest: NotesTrashManifest; bucketDir: string; payloadPath: string }>> => {
   const trashRoot = path.join(rootPath, NOTES_META_DIR, 'trash');
@@ -126,10 +142,10 @@ interface MarkdownHeadingMatch {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const computeSha256 = (content: string): string =>
+export const computeSha256 = (content: string): string =>
   createHash('sha256').update(content, 'utf8').digest('hex');
 
-const toPosixRelativePath = (relPath: string): string =>
+export const toPosixRelativePath = (relPath: string): string =>
   relPath.split(path.sep).join('/').replace(/\\/g, '/');
 
 const clampInt = (
@@ -182,7 +198,7 @@ const isToolCallApproved = (
   return false;
 };
 
-const pathExists = async (targetPath: string): Promise<boolean> => {
+export const pathExists = async (targetPath: string): Promise<boolean> => {
   try {
     await fs.access(targetPath);
     return true;
@@ -191,12 +207,12 @@ const pathExists = async (targetPath: string): Promise<boolean> => {
   }
 };
 
-const isWithinResolvedRoot = (candidate: string, root: string): boolean => {
+export const isWithinResolvedRoot = (candidate: string, root: string): boolean => {
   const rel = path.relative(root, candidate);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
 
-const resolveDeepestExistingAncestor = async (targetPath: string): Promise<string | null> => {
+export const resolveDeepestExistingAncestor = async (targetPath: string): Promise<string | null> => {
   let cursor = path.resolve(targetPath);
   while (true) {
     if (await pathExists(cursor)) {
@@ -210,19 +226,19 @@ const resolveDeepestExistingAncestor = async (targetPath: string): Promise<strin
   }
 };
 
-interface SafeNotesPathSuccess {
+export interface SafeNotesPathSuccess {
   ok: true;
   rootPath: string;
   resolvedPath: string;
   relativePath: string;
 }
 
-type SafeNotesPathResult =
+export type SafeNotesPathResult =
   | SafeNotesPathSuccess
   | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> };
 
-const resolveSafeNotesTarget = async (
-  deps: NotesToolsDeps,
+export const resolveSafeNotesTarget = async (
+  deps: Pick<NotesToolsDeps, 'getNotesRoot' | 'resolvePathInRoot'>,
   rawInputPath: string,
   options: { requireMarkdown: boolean; allowRoot?: boolean },
 ): Promise<SafeNotesPathResult> => {
@@ -293,7 +309,7 @@ const resolveSafeNotesTarget = async (
   };
 };
 
-const isSafeSubpathWithinRoot = async (
+export const isSafeSubpathWithinRoot = async (
   candidatePath: string,
   realRoot: string,
 ): Promise<boolean> => {
@@ -492,10 +508,108 @@ const appendContentToSection = (
   return { ok: true, nextContent: nextLines.join(eol) };
 };
 
-const deriveNoteTitle = (relativePath: string): string => {
+export const deriveNoteTitle = (relativePath: string): string => {
   const base = path.posix.basename(relativePath);
   const ext = path.posix.extname(base);
   return ext ? base.slice(0, -ext.length) : base;
+};
+
+export interface CollectedMarkdownFile {
+  relativePath: string;
+  content: string;
+  contentHash: string;
+}
+
+export const collectMarkdownFilesRecursive = async (
+  targetAbs: string,
+  rootAbs: string,
+  realRoot: string,
+): Promise<CollectedMarkdownFile[]> => {
+  const stat = await fs.stat(targetAbs);
+  if (stat.isFile()) {
+    const rel = toPosixRelativePath(path.relative(rootAbs, targetAbs));
+    if (!isMarkdownFileName(targetAbs)) {
+      return [];
+    }
+    const content = await fs.readFile(targetAbs, 'utf8');
+    return [{ relativePath: rel, content, contentHash: computeSha256(content) }];
+  }
+  if (!stat.isDirectory()) {
+    return [];
+  }
+
+  const collected: CollectedMarkdownFile[] = [];
+  let entries;
+  try {
+    entries = await fs.readdir(targetAbs, { withFileTypes: true });
+  } catch (error) {
+    if (isSkippableNotesFsError(error)) {
+      return [];
+    }
+    throw error;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) {
+      continue;
+    }
+    if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
+      continue;
+    }
+    const childAbs = path.join(targetAbs, entry.name);
+    if (!(await isSafeSubpathWithinRoot(childAbs, realRoot))) {
+      continue;
+    }
+    if (entry.isDirectory()) {
+      collected.push(...(await collectMarkdownFilesRecursive(childAbs, rootAbs, realRoot)));
+    } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
+      const rel = toPosixRelativePath(path.relative(rootAbs, childAbs));
+      try {
+        const content = await fs.readFile(childAbs, 'utf8');
+        collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
+      } catch (error) {
+        if (!isSkippableNotesFsError(error)) {
+          throw error;
+        }
+      }
+    }
+  }
+  return collected;
+};
+
+export const toPosixMetaDocs = (meta: NotesLibraryMeta): Record<string, NoteMetaEntry> => {
+  const docs: Record<string, NoteMetaEntry> = {};
+  for (const [key, entry] of Object.entries(meta.docs)) {
+    docs[toPosixRelativePath(key)] = {
+      tags: [...entry.tags],
+      ...(entry.starred ? { starred: true } : {}),
+    };
+  }
+  return docs;
+};
+
+export const readMetaEntryForPosixPath = (
+  meta: NotesLibraryMeta,
+  posixRelPath: string,
+): { tags: string[]; starred: boolean } => {
+  for (const [key, entry] of Object.entries(meta.docs)) {
+    if (toPosixRelativePath(key) === posixRelPath) {
+      return { tags: [...entry.tags], starred: entry.starred === true };
+    }
+  }
+  return { tags: [], starred: false };
+};
+
+export const normalizeTargetSegmentValidation = (
+  rawInputPath: string,
+  rootPath: string,
+): { ok: true } | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> } => {
+  try {
+    resolveAndValidateTargetPath(rawInputPath, rootPath);
+    return { ok: true };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : '目标路径格式不合法';
+    return { ok: false, outcome: pathDenied(msg) };
+  }
 };
 
 const countSubstringOccurrences = (haystack: string, needle: string): number => {
@@ -1082,7 +1196,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               relativePath: resolved.relativePath,
               content,
             },
-            expectedVersions: [],
+            expectedVersions: [
+              {
+                collection: 'notes',
+                entityId: resolved.relativePath,
+                notePath: resolved.relativePath,
+                expectedContentHash: null,
+              },
+            ],
             idempotencyKey,
           },
         };
@@ -1120,6 +1241,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       deps.onNotesMutated?.();
 
       const contentHash = computeSha256(content);
+      const undoToken = JSON.stringify({
+        kind: 'notes-create-rollback',
+        domain: 'notes',
+        relativePath: resolved.relativePath,
+        expectedPostWriteHash: contentHash,
+      });
       return {
         kind: 'ok',
         data: {
@@ -1128,6 +1255,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           bytesWritten: Buffer.byteLength(content, 'utf8'),
         },
         summary: `已创建笔记「${resolved.relativePath}」（${content.length} 字）。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },
@@ -1294,6 +1422,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       deps.onNotesMutated?.();
 
       const nextHash = computeSha256(nextResult.nextContent);
+      const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+      const undoToken = JSON.stringify({
+        kind: 'notes-restore-content',
+        domain: 'notes',
+        relativePath: resolved.relativePath,
+        expectedPostWriteHash: nextHash,
+        ...snapshotRef,
+      });
       return {
         kind: 'ok',
         data: {
@@ -1302,6 +1438,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           contentHash: nextHash,
         },
         summary: `已向笔记「${resolved.relativePath}」追加内容。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },
@@ -1502,6 +1639,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       deps.onNotesMutated?.();
 
       const nextHash = computeSha256(nextContent);
+      const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+      const undoToken = JSON.stringify({
+        kind: 'notes-restore-content',
+        domain: 'notes',
+        relativePath: resolved.relativePath,
+        expectedPostWriteHash: nextHash,
+        ...snapshotRef,
+      });
       return {
         kind: 'ok',
         data: {
@@ -1510,107 +1655,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           contentHash: nextHash,
         },
         summary: `已更新笔记「${resolved.relativePath}」。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },
-  };
-
-  interface CollectedMarkdownFile {
-    relativePath: string;
-    content: string;
-    contentHash: string;
-  }
-
-  const collectMarkdownFilesRecursive = async (
-    targetAbs: string,
-    rootAbs: string,
-    realRoot: string,
-  ): Promise<CollectedMarkdownFile[]> => {
-    const stat = await fs.stat(targetAbs);
-    if (stat.isFile()) {
-      const rel = toPosixRelativePath(path.relative(rootAbs, targetAbs));
-      if (!isMarkdownFileName(targetAbs)) {
-        return [];
-      }
-      const content = await fs.readFile(targetAbs, 'utf8');
-      return [{ relativePath: rel, content, contentHash: computeSha256(content) }];
-    }
-    if (!stat.isDirectory()) {
-      return [];
-    }
-
-    const collected: CollectedMarkdownFile[] = [];
-    let entries;
-    try {
-      entries = await fs.readdir(targetAbs, { withFileTypes: true });
-    } catch (error) {
-      if (isSkippableNotesFsError(error)) {
-        return [];
-      }
-      throw error;
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) {
-        continue;
-      }
-      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
-        continue;
-      }
-      const childAbs = path.join(targetAbs, entry.name);
-      if (!(await isSafeSubpathWithinRoot(childAbs, realRoot))) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        collected.push(...(await collectMarkdownFilesRecursive(childAbs, rootAbs, realRoot)));
-      } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
-        const rel = toPosixRelativePath(path.relative(rootAbs, childAbs));
-        try {
-          const content = await fs.readFile(childAbs, 'utf8');
-          collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
-        } catch (error) {
-          if (!isSkippableNotesFsError(error)) {
-            throw error;
-          }
-        }
-      }
-    }
-    return collected;
-  };
-
-  const toPosixMetaDocs = (meta: NotesLibraryMeta): Record<string, NoteMetaEntry> => {
-    const docs: Record<string, NoteMetaEntry> = {};
-    for (const [key, entry] of Object.entries(meta.docs)) {
-      docs[toPosixRelativePath(key)] = {
-        tags: [...entry.tags],
-        ...(entry.starred ? { starred: true } : {}),
-      };
-    }
-    return docs;
-  };
-
-  const readMetaEntryForPosixPath = (
-    meta: NotesLibraryMeta,
-    posixRelPath: string,
-  ): { tags: string[]; starred: boolean } => {
-    for (const [key, entry] of Object.entries(meta.docs)) {
-      if (toPosixRelativePath(key) === posixRelPath) {
-        return { tags: [...entry.tags], starred: entry.starred === true };
-      }
-    }
-    return { tags: [], starred: false };
-  };
-
-  const normalizeTargetSegmentValidation = (
-    rawInputPath: string,
-    rootPath: string,
-  ): { ok: true } | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> } => {
-    try {
-      resolveAndValidateTargetPath(rawInputPath, rootPath);
-      return { ok: true };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : '目标路径格式不合法';
-      return { ok: false, outcome: pathDenied(msg) };
-    }
   };
 
   const metaGetTool: AgentRegisteredTool = {
@@ -1831,6 +1879,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       });
       deps.onNotesMutated?.();
 
+      const undoToken = JSON.stringify({
+        kind: 'notes-restore-meta',
+        domain: 'notes',
+        relativePath: resolved.relativePath,
+        previousMeta: {
+          tags: [...previousMeta.tags],
+          starred: previousMeta.starred,
+        },
+        expectedPostWriteMeta: {
+          tags: [...nextTags],
+          starred: nextStarred,
+        },
+      });
       return {
         kind: 'ok',
         data: {
@@ -1840,6 +1901,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           previousMeta,
         },
         summary: `已更新笔记「${resolved.relativePath}」的标签与星标元数据。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },
@@ -1923,6 +1985,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       await fs.mkdir(resolved.resolvedPath, { recursive: true });
       deps.onNotesMutated?.();
 
+      const undoToken = JSON.stringify({
+        kind: 'notes-delete-empty-dir',
+        domain: 'notes',
+        relativePath: resolved.relativePath,
+      });
       return {
         kind: 'ok',
         data: {
@@ -1930,6 +1997,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           type: 'directory',
         },
         summary: `已创建笔记目录「${resolved.relativePath}」。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },
@@ -2056,6 +2124,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     });
 
     const movedMappings: Array<{ from: string; to: string }> = [];
+    const expectedPostWriteFiles: Array<{ relativePath: string; contentHash: string }> = [];
     for (const file of affectedFiles) {
       const oldRel = file.relativePath;
       const suffix = oldRel === sourceResolved.relativePath
@@ -2063,6 +2132,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         : oldRel.slice(sourceResolved.relativePath.length);
       const newRel = `${targetResolved.relativePath}${suffix}`;
       movedMappings.push({ from: oldRel, to: newRel });
+      expectedPostWriteFiles.push({ relativePath: newRel, contentHash: file.contentHash });
       deps.ftsRepo?.removeNoteIndex(oldRel);
       const metaEntry = normalizedMigratedDocs[newRel];
       deps.ftsRepo?.upsertNoteIndex({
@@ -2074,16 +2144,40 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     }
     deps.onNotesMutated?.();
 
+    const previousAffectedMetaDocs: Record<string, NoteMetaEntry> = {};
+    for (const [key, entry] of Object.entries(previousMetaDocs)) {
+      if (
+        key === sourceResolved.relativePath
+        || key.startsWith(`${sourceResolved.relativePath}/`)
+      ) {
+        previousAffectedMetaDocs[key] = {
+          tags: [...entry.tags],
+          ...(entry.starred ? { starred: true } : {}),
+        };
+      }
+    }
+    const movedType: 'directory' | 'file' = sourceStat.isDirectory() ? 'directory' : 'file';
+    const undoToken = JSON.stringify({
+      kind: 'notes-revert-path',
+      domain: 'notes',
+      sourcePath: sourceResolved.relativePath,
+      targetPath: targetResolved.relativePath,
+      movedType,
+      previousMetaDocs: previousAffectedMetaDocs,
+      expectedPostWriteFiles,
+    });
+
     return {
       kind: 'ok',
       data: {
         sourcePath: sourceResolved.relativePath,
         targetPath: targetResolved.relativePath,
-        movedType: sourceStat.isDirectory() ? 'directory' : 'file',
+        movedType,
         movedMappings,
         previousMetaDocs,
       },
       summary: `已将「${sourceResolved.relativePath}」${toolName === 'notes.rename' ? '重命名' : '移动'}至「${targetResolved.relativePath}」。`,
+      undoToken,
       mutatedCollections: ['notes'],
     };
   };
@@ -2299,6 +2393,16 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
       deps.onNotesMutated?.();
 
+      const undoToken = trashMethod === 'controlled_trash' && trashId
+        ? JSON.stringify({
+            kind: 'notes-restore-trash',
+            domain: 'notes',
+            trashId,
+            relativePath: resolved.relativePath,
+            targetType: targetStat.isDirectory() ? 'directory' : 'file',
+          })
+        : undefined;
+
       return {
         kind: 'ok',
         data: {
@@ -2311,6 +2415,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           previousMetaDocs,
         },
         summary: `已将「${resolved.relativePath}」移入${trashMethod === 'system_trash' ? '系统回收站' : '受控回收目录'}，可按元数据恢复。`,
+        ...(undoToken ? { undoToken } : {}),
         mutatedCollections: ['notes'],
       };
     },
@@ -2468,6 +2573,18 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
       deps.onNotesMutated?.();
 
+      const undoToken = JSON.stringify({
+        kind: 'notes-redelete-restored',
+        domain: 'notes',
+        relativePath: targetResolved.relativePath,
+        originalTrashRelativePath: matched.manifest.relativePath,
+        targetType: matched.manifest.targetType,
+        expectedPostWriteFiles: restoredFiles.map((file) => ({
+          relativePath: file.relativePath,
+          contentHash: file.contentHash,
+        })),
+      });
+
       return {
         kind: 'ok',
         data: {
@@ -2477,6 +2594,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           restoredNotePaths: restoredFiles.map((f) => f.relativePath),
         },
         summary: `已从回收目录恢复「${targetResolved.relativePath}」并同步还原标签与全文索引。`,
+        undoToken,
         mutatedCollections: ['notes'],
       };
     },

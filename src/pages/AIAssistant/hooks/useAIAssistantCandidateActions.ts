@@ -406,7 +406,6 @@ export function useAIAssistantCandidateActions({
     try {
       if (latestUndoableAction.kind === 'agent-undo-token' && chatUndoExecution) {
         await chatUndoExecution(latestUndoableAction.executionId);
-        setLatestUndoableAction(null);
         return;
       }
       await undoAIAssistantAutoAction(latestUndoableAction);

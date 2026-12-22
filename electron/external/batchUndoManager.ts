@@ -306,7 +306,9 @@ export const createBatchUndoManager = (
         const baseline = structuredClone(draft);
         const aggregatedChanged = new Set<keyof import('../../src/types').DBData>();
         for (const entry of entriesWithTokens) {
-          const applyRes = applyAgentUndoTokenToDraft(draft, entry.undoToken!, now());
+          const applyRes = applyAgentUndoTokenToDraft(draft, entry.undoToken!, now(), undefined, {
+            force: true,
+          });
           if (!applyRes.ok) {
             for (const key of Object.keys(draft) as Array<keyof import('../../src/types').DBData>) {
               delete draft[key];

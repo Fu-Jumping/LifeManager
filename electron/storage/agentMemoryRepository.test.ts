@@ -425,4 +425,162 @@ describe('agentMemoryRepository', () => {
 
     db.close();
   });
+
+  it('RC-5: softForgetMemoryItem 与 restoreForgottenMemoryItem 支持可逆软遗忘、保留出处、冲突检测与 force 覆盖', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    const added = repo.addMemoryItem({
+      id: 'mem-soft-1',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆四楼复习高数',
+      content: '每周二周四晚去图书馆四楼刷高数真题',
+      tags: ['图书馆', '高数'],
+      importance: 4,
+      provenance: [
+        {
+          sourceType: 'journal',
+          sourceId: 'journal:2026-12-01',
+          sourceDate: '2026-12-01',
+          sourceExcerpt: '四楼安静，刷完一套真题',
+        },
+      ],
+    });
+
+    const softRes = repo.softForgetMemoryItem!(added.id, {
+      actor: 'user',
+      reason: '暂时不需要这条习惯记录',
+      nowIso: '2026-12-22T09:00:00.000Z',
+    });
+    expect(softRes.ok).toBe(true);
+    if (!softRes.ok) throw new Error('expected softForget ok');
+    expect(softRes.deletedAt).toBe('2026-12-22T09:00:00.000Z');
+    expect(softRes.previousStatus).toBe('active');
+    expect(softRes.previousInvalidAt).toBeNull();
+
+    // 默认查询、全文检索（即使 includeInvalidated/includeArchived）及衰减候选均不可见
+    expect(repo.getMemoryItem(added.id)).toBeNull();
+    expect(
+      repo.searchMemories({
+        query: '图书馆',
+        includeArchived: true,
+        includeInvalidated: true,
+        includeExcluded: true,
+      }),
+    ).toEqual([]);
+    expect(repo.listDecayCandidates?.().map((m) => m.id)).not.toContain(added.id);
+
+    // includeDeleted 可查到软删记录且 provenance 完好保留，FTS 已清理
+    const hidden = repo.getMemoryItem(added.id, { includeDeleted: true });
+    expect(hidden?.deletedAt).toBe('2026-12-22T09:00:00.000Z');
+    expect(hidden?.status).toBe('invalidated');
+    expect(hidden?.provenance).toHaveLength(1);
+    const ftsAfterSoft = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM "memory_items_fts" WHERE memory_id = ?')
+        .get(added.id) as { n: number }
+    ).n;
+    expect(ftsAfterSoft).toBe(0);
+
+    // expectedDeletedAt 不一致且未 force 时拦截冲突
+    const conflict = repo.restoreForgottenMemoryItem!(added.id, {
+      previousStatus: softRes.previousStatus,
+      previousInvalidAt: softRes.previousInvalidAt,
+      expectedDeletedAt: '2026-12-22T08:00:00.000Z',
+    });
+    expect(conflict).toMatchObject({ ok: false, conflict: true });
+    expect(repo.getMemoryItem(added.id)).toBeNull();
+
+    // 正常恢复：还原状态/清 deleted_at/重建 FTS/保留 provenance/写 restore 审计
+    const restored = repo.restoreForgottenMemoryItem!(added.id, {
+      previousStatus: softRes.previousStatus,
+      previousInvalidAt: softRes.previousInvalidAt,
+      expectedDeletedAt: softRes.deletedAt,
+      actor: 'user',
+      reason: '聊天一键撤销恢复',
+      nowIso: '2026-12-22T09:05:00.000Z',
+    });
+    expect(restored.ok).toBe(true);
+    if (restored.ok) {
+      expect(restored.item.deletedAt).toBeNull();
+      expect(restored.item.status).toBe('active');
+      expect(restored.item.invalidAt).toBeNull();
+      expect(restored.item.provenance).toHaveLength(1);
+    }
+    expect(repo.getMemoryItem(added.id)?.title).toBe('图书馆四楼复习高数');
+    expect(repo.searchMemories({ query: '图书馆' }).map((m) => m.id)).toEqual([added.id]);
+
+    const audits = repo.listAuditLogs({ targetTable: 'memory_items', targetId: added.id });
+    expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(['forget', 'restore']));
+
+    // 再次恢复已处于活跃态的记录，无 force 时冲突，force: true 时允许强制恢复
+    const alreadyActiveConflict = repo.restoreForgottenMemoryItem!(added.id, {
+      expectedDeletedAt: softRes.deletedAt,
+    });
+    expect(alreadyActiveConflict).toMatchObject({ ok: false, conflict: true });
+
+    const forced = repo.restoreForgottenMemoryItem!(added.id, {
+      previousStatus: 'archived',
+      previousInvalidAt: null,
+      expectedDeletedAt: softRes.deletedAt,
+      force: true,
+    });
+    expect(forced.ok).toBe(true);
+    if (forced.ok) {
+      expect(forced.item.status).toBe('archived');
+    }
+
+    // 物理 forgetMemoryItem 仍可彻底清理软删记录
+    repo.softForgetMemoryItem!(added.id, { nowIso: '2026-12-22T10:00:00.000Z' });
+    expect(repo.forgetMemoryItem(added.id, '用户手动永久清理')).toBe(true);
+    expect(repo.getMemoryItem(added.id, { includeDeleted: true })).toBeNull();
+    expect(repo.restoreForgottenMemoryItem!(added.id)).toMatchObject({ ok: false });
+
+    db.close();
+  });
+
+  it('RC-5: resolveProfileProposal 新建字段缺中文 label 时自动通过 formatProfileFieldLabel 兜底中文标题', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    const pKnown = repo.proposeProfileRevision({
+      id: 'prop-known-key',
+      fieldKey: 'sleep_target',
+      proposedValue: '23:15 前入睡',
+      rationale: '近期作息规律',
+      evidenceRefs: [{ sourceType: 'sleep', sourceId: 's1', date: '2026-12-20' }],
+      confidence: 0.85,
+      nowIso: '2026-12-22T08:00:00.000Z',
+    });
+    expect(pKnown.created).toBe(true);
+
+    const resKnown = repo.resolveProfileProposal('prop-known-key', 'accepted', {
+      nowIso: '2026-12-22T08:05:00.000Z',
+    });
+    expect(resKnown.ok).toBe(true);
+    expect(resKnown.field?.label).toBe('目标入睡时间');
+
+    const pUnknown = repo.proposeProfileRevision({
+      id: 'prop-unknown-key',
+      fieldKey: 'custom_unknown_style',
+      proposedValue: '喜欢用思维导图复习',
+      rationale: '多次在笔记中提及',
+      evidenceRefs: [{ sourceType: 'note', sourceId: 'n1', date: '2026-12-20' }],
+      confidence: 0.8,
+      nowIso: '2026-12-22T08:00:00.000Z',
+    });
+    expect(pUnknown.created).toBe(true);
+
+    const resUnknown = repo.resolveProfileProposal('prop-unknown-key', 'accepted', {
+      nowIso: '2026-12-22T08:05:00.000Z',
+    });
+    expect(resUnknown.ok).toBe(true);
+    expect(resUnknown.field?.label).not.toBe('custom_unknown_style');
+    expect(/[\u4e00-\u9fff]/.test(resUnknown.field?.label ?? '')).toBe(true);
+
+    db.close();
+  });
 });

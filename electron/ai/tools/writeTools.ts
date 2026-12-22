@@ -88,6 +88,7 @@ import {
 import { projectPublicSettings, resolveLogicalTodayDate } from './readTools';
 import { fromMinutes, toMinutes } from '../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
+import { attachPostWriteCheckToUndoToken } from './agentUndo';
 import {
   captureExpectedVersions,
   classifyWriteRisk,
@@ -1322,8 +1323,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const runCallKey = toolCallId.length > 0 ? `${ctx.runId}:${toolCallId}` : null;
 
-      if (approved) {
-        const storedExpectedVersions = resolveApprovalExpectedVersions(
+      const storedExpectedVersions = approved
+        ? resolveApprovalExpectedVersions(
           ctx,
           deps,
           rawArgs,
@@ -1331,19 +1332,20 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           toolCallId,
           pendingExpectedVersionsByKey,
           pendingExpectedVersionsByRunCall,
-        );
-        if (storedExpectedVersions && storedExpectedVersions.length > 0) {
-          const occCheck = await verifyExpectedVersions({
-            snapshot,
-            expectedVersions: storedExpectedVersions,
-          });
-          if (!occCheck.ok) {
-            return blockedOutcome(
-              'version_conflict',
-              formatVersionConflictMessage(occCheck.conflicts),
-              false,
-            );
-          }
+        )
+        : undefined;
+
+      if (approved && storedExpectedVersions && storedExpectedVersions.length > 0) {
+        const occCheck = await verifyExpectedVersions({
+          snapshot,
+          expectedVersions: storedExpectedVersions,
+        });
+        if (!occCheck.ok) {
+          return blockedOutcome(
+            'version_conflict',
+            formatVersionConflictMessage(occCheck.conflicts),
+            false,
+          );
         }
       }
 
@@ -1378,6 +1380,42 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const expectedVersions = captureExpectedVersions(snapshot, plan.versionRefs);
 
+      if (approved && storedExpectedVersions !== undefined && plan.versionRefs.length > 0) {
+        const storedTargetKeys = new Set(
+          storedExpectedVersions
+            .filter(
+              (item) =>
+                typeof item.collection === 'string'
+                && typeof item.entityId === 'string'
+                && item.entityId.trim().length > 0,
+            )
+            .map((item) => `${item.collection}:${item.entityId.trim()}`),
+        );
+        const hasSwappedOrUncoveredTarget = expectedVersions.some((currentVer) => {
+          const entityId = currentVer.entityId.trim();
+          if (!entityId) {
+            return false;
+          }
+          if (storedTargetKeys.has(`${currentVer.collection}:${entityId}`)) {
+            return false;
+          }
+          if (storedExpectedVersions.length > 0) {
+            return true;
+          }
+          return (
+            currentVer.expectedUpdatedAt !== null
+            || (currentVer.expectedContentHash !== undefined && currentVer.expectedContentHash !== null)
+          );
+        });
+        if (hasSwappedOrUncoveredTarget) {
+          return blockedOutcome(
+            'version_conflict',
+            '待确认操作的目标记录已变化，与审批前不一致，请取消后重新发起。',
+            false,
+          );
+        }
+      }
+
       if (resolvedRiskTier === 'tier_b' && !approved) {
         rememberPendingVersions(idempotencyKey, runCallKey, expectedVersions);
         return {
@@ -1396,17 +1434,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       }
 
       const expectedVersionsToVerify = approved
-        ? (
-          resolveApprovalExpectedVersions(
-            ctx,
-            deps,
-            rawArgs,
-            idempotencyKey,
-            toolCallId,
-            pendingExpectedVersionsByKey,
-            pendingExpectedVersionsByRunCall,
-          ) ?? expectedVersions
-        )
+        ? (storedExpectedVersions ?? expectedVersions)
         : [];
 
       let pendingAfterCommit: (() => Promise<void> | void) | undefined;
@@ -1449,6 +1477,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
         if (pendingAfterCommit) {
           await pendingAfterCommit();
+        }
+        if (outcome.undoToken) {
+          return {
+            ...outcome,
+            undoToken: attachPostWriteCheckToUndoToken(deps.getSnapshot(), outcome.undoToken),
+          };
         }
       }
 
@@ -2675,9 +2709,30 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   // ── 2. Sleep / Diet / Water ───────────────────────────────────────────────
 
+  const normalizeSleepQualityInput = (
+    rawQuality: number,
+  ): { quality: SleepQuality; originalPercentageScore?: number } => {
+    if (Number.isInteger(rawQuality) && rawQuality >= 20 && rawQuality <= 100) {
+      let quality: SleepQuality;
+      if (rawQuality >= 90) {
+        quality = 5;
+      } else if (rawQuality >= 75) {
+        quality = 4;
+      } else if (rawQuality >= 60) {
+        quality = 3;
+      } else if (rawQuality >= 40) {
+        quality = 2;
+      } else {
+        quality = 1;
+      }
+      return { quality, originalPercentageScore: rawQuality };
+    }
+    return { quality: clampIntRange(rawQuality, 1, 5) as SleepQuality };
+  };
+
   const sleepUpsertTool = buildWriteTool({
     name: 'sleep.upsert',
-    description: '记录或更新睡眠（新建睡眠必须由用户明确告知具体入睡/起床时刻，严禁在用户只说“睡了几个钟”时自行编造时刻；更新已有日期睡眠时支持仅改评分、备注、标签或午睡且自动保留未传字段）',
+    description: '记录或更新睡眠（新建夜间睡眠必须由用户明确告知具体入睡/起床时刻，严禁在用户只说“睡了几个钟”时自行编造时刻；仅记录午睡时可只传非空 naps；quality 为 1-5 星制；更新已有日期睡眠时支持仅改评分、备注、标签或午睡且自动保留未传字段）',
     label: '记录/更新睡眠',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema([], {
@@ -2685,7 +2740,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       bedtime: { type: 'string' },
       bedTime: { type: 'string' },
       wakeTime: { type: 'string' },
-      quality: { type: 'number' },
+      quality: {
+        type: 'number',
+        description: '睡眠质量评分（1-5 星制，1 最差、5 最好；若传入 20-100 百分制整数将自动按分段换算为 1-5 星并在备注标注原分）',
+      },
       memo: { type: ['string', 'null'] },
       note: { type: ['string', 'null'] },
       tags: { type: 'array', items: { type: 'string' } },
@@ -2795,9 +2853,26 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
 
-      const quality = args.quality !== undefined
-        ? (clampIntRange(args.quality, 1, 5) as SleepQuality)
+      const qualityResult = args.quality !== undefined
+        ? normalizeSleepQualityInput(args.quality as number)
         : undefined;
+      const quality = qualityResult?.quality;
+      const percentageScoreNote = qualityResult?.originalPercentageScore !== undefined
+        ? `原睡眠评分 ${qualityResult.originalPercentageScore}/100（已换算为 ${qualityResult.quality} 星）`
+        : undefined;
+      const normalizedMemo: string | null | undefined = (() => {
+        if (rawMemo === undefined) {
+          return percentageScoreNote;
+        }
+        if (rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '')) {
+          return percentageScoreNote ?? null;
+        }
+        const trimmedMemo = (rawMemo as string).trim();
+        if (percentageScoreNote && !trimmedMemo.includes(percentageScoreNote)) {
+          return `${trimmedMemo}；${percentageScoreNote}`;
+        }
+        return trimmedMemo;
+      })();
       const wakeEnergy = args.wakeEnergy === null
         ? null
         : args.wakeEnergy !== undefined
@@ -2814,9 +2889,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(Array.isArray(args.tags)
             ? { tags: args.tags.map((t) => t.trim()).filter(Boolean) }
             : {}),
-          ...(rawMemo !== undefined
-            ? { memo: rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '') ? null : (rawMemo as string).trim() }
-            : {}),
+          ...(normalizedMemo !== undefined ? { memo: normalizedMemo } : {}),
           ...(args.sleepLatencyMinutes !== undefined
             ? { sleepLatencyMinutes: args.sleepLatencyMinutes === null ? null : Math.round(args.sleepLatencyMinutes as number) }
             : {}),
@@ -2834,15 +2907,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const existing = (snapshot.sleepRecords ?? []).find(
         (record) => record.date === date && !record.deletedAt,
       );
+      const hasProvidedNaps = Array.isArray(args.naps) && args.naps.length > 0;
       const isMetadataOnlyUpdate =
         Boolean(existing) && args.bedTime === undefined && args.wakeTime === undefined;
+      const isNapOnlyCreate =
+        !existing && args.bedTime === undefined && args.wakeTime === undefined && hasProvidedNaps;
 
-      if (!existing && (!args.bedTime || !args.wakeTime)) {
+      if (!existing && !isNapOnlyCreate && (!args.bedTime || !args.wakeTime)) {
         return {
           ok: false,
           outcome: blockedOutcome(
             'invalid_args',
-            `新建 ${date} 的睡眠记录必须同时提供具体的 bedtime 与 wakeTime (HH:MM)。`,
+            `新建 ${date} 的睡眠记录必须同时提供具体的 bedtime 与 wakeTime (HH:MM)，或提供非空的午睡记录 naps。`,
             true,
           ),
         };
@@ -2850,7 +2926,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const userText = (ctx.userInput ?? '').trim();
       const isApprovedResume = Boolean(ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? ''));
-      if (!isMetadataOnlyUpdate) {
+      const mentionsNapWithArgs =
+        hasProvidedNaps && /(?:午睡|午休|小睡|打盹|眯一会|眯了)/u.test(userText);
+      if (!isMetadataOnlyUpdate && !isNapOnlyCreate && !mentionsNapWithArgs) {
         const mentionsFuzzySleepDuration =
           /(?:睡了|睡觉|昨晚睡|睡).{0,10}(?:[一二三四五六七八九十两半\d]+(?:\.\d+)?)\s*(?:个?多?小?时|个?多?钟头?)/u.test(userText);
         const hasExplicitSleepClock =
@@ -2872,6 +2950,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         const clockPattern = '(?:(?:[01]?\\d|2[0-3])[:：][0-5]\\d|(?:[零一二三四五六七八九十两\\d]+)\\s*点(?:\\s*(?:半|一刻|三刻|\\d{1,2}\\s*分?))?)';
         const hasExplicitWakeClock =
           new RegExp(`(?:睡到|睡至|[-~～])\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText)
+          || new RegExp(`${clockPattern}\\s*(?:到|至|—|–|-|~|～)\\s*(?:今早|早上|清晨|上午|次日|第二天|凌晨)?\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText)
           || new RegExp(`${clockPattern}.{0,6}(?:醒|起|起床)`, 'u').test(userText)
           || new RegExp(`(?:醒|起|起床).{0,6}${clockPattern}`, 'u').test(userText)
           || new RegExp(`(?:今早|早上|清晨|上午)\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText);
@@ -2887,15 +2966,31 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         }
       }
 
-      const bedTime = (args.bedTime as string | undefined) ?? existing!.bedTime;
-      const wakeTime = (args.wakeTime as string | undefined) ?? existing!.wakeTime;
-      if (bedTime === wakeTime) {
+      const bedTime = isNapOnlyCreate ? '' : ((args.bedTime as string | undefined) ?? existing!.bedTime);
+      const wakeTime = isNapOnlyCreate ? '' : ((args.wakeTime as string | undefined) ?? existing!.wakeTime);
+      if ((bedTime && !wakeTime) || (!bedTime && wakeTime)) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', 'sleep.upsert 必须同时提供有效的 bedtime 与 wakeTime (HH:MM)', true),
+        };
+      }
+      const hasMainSleepWindow = Boolean(bedTime && wakeTime);
+      if (hasMainSleepWindow && bedTime === wakeTime) {
         return {
           ok: false,
           outcome: blockedOutcome('invalid_args', 'sleep.upsert 的 bedTime 与 wakeTime 不能相同', true),
         };
       }
-      const duration = computeClockDurationMinutes(bedTime, wakeTime);
+      const duration = hasMainSleepWindow ? computeClockDurationMinutes(bedTime, wakeTime) : 0;
+      const napTotalMinutes = Array.isArray(args.naps)
+        ? (args.naps as Array<Omit<SleepNapSession, 'id'>>).reduce((sum, nap) => sum + nap.duration, 0)
+        : (existing?.naps ?? []).reduce((sum, nap) => sum + nap.duration, 0);
+      const percentageScoreMatch = typeof args.memo === 'string'
+        ? args.memo.match(/原睡眠评分 (\d+)\/100（已换算为 ([1-5]) 星）/u)
+        : null;
+      const percentageSummarySuffix = percentageScoreMatch
+        ? `，原评分 ${percentageScoreMatch[1]}/100 已换算为 ${percentageScoreMatch[2]} 星`
+        : '';
 
       return {
         ok: true,
@@ -2907,10 +3002,14 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ],
           targetCount: 1,
           overwritesExisting: Boolean(existing),
-          label: existing ? '覆盖睡眠记录' : '记录睡眠',
-          summary: existing
-            ? `覆盖 ${date} 已有睡眠记录（${bedTime} - ${wakeTime}，${duration} 分钟）`
-            : `记录 ${date} 睡眠（${bedTime} - ${wakeTime}，${duration} 分钟）`,
+          label: existing ? '覆盖睡眠记录' : (isNapOnlyCreate ? '记录午睡' : '记录睡眠'),
+          summary: hasMainSleepWindow
+            ? (existing
+                ? `覆盖 ${date} 已有睡眠记录（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`
+                : `记录 ${date} 睡眠（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`)
+            : (existing
+                ? `更新 ${date} 午睡记录（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`
+                : `记录 ${date} 午睡（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`),
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.sleepRecords ?? [];
             const idx = list.findIndex((r) => r.date === date && !r.deletedAt);
@@ -2921,6 +3020,22 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                   id: makeId(),
                 }))
               : prev?.naps ?? [];
+            const resolvedMemo = (() => {
+              if (args.memo !== undefined) {
+                if (typeof args.memo === 'string' && args.memo) {
+                  if (
+                    prev?.memo
+                    && /^原睡眠评分 \d+\/100（已换算为 [1-5] 星）$/u.test(args.memo)
+                    && !prev.memo.includes(args.memo)
+                  ) {
+                    return `${prev.memo}；${args.memo}`;
+                  }
+                  return args.memo;
+                }
+                return undefined;
+              }
+              return prev?.memo || undefined;
+            })();
 
             const record: SleepRecord = {
               id: prev?.id ?? makeId(),
@@ -2930,9 +3045,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               duration,
               quality: (args.quality as SleepQuality | undefined) ?? prev?.quality ?? 3,
               tags: (args.tags as string[] | undefined) ?? prev?.tags ?? [],
-              ...(args.memo !== undefined
-                ? (typeof args.memo === 'string' && args.memo ? { memo: args.memo } : {})
-                : prev?.memo ? { memo: prev.memo } : {}),
+              ...(resolvedMemo ? { memo: resolvedMemo } : {}),
               ...(args.sleepLatencyMinutes !== undefined
                 ? (typeof args.sleepLatencyMinutes === 'number' ? { sleepLatencyMinutes: args.sleepLatencyMinutes } : {})
                 : prev?.sleepLatencyMinutes !== undefined
@@ -2960,12 +3073,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               ? list.map((item, i) => (i === idx ? record : item))
               : [...list, record];
 
+            const effectiveNapMinutes = naps.reduce((sum, nap) => sum + nap.duration, 0);
+
             return {
               changedKeys: ['sleepRecords'],
               data: { record, overwritten: Boolean(prev) },
-              summary: prev
-                ? `已更新 ${date} 的睡眠记录（${duration} 分钟）`
-                : `已记录 ${date} 的睡眠（${duration} 分钟）`,
+              summary: hasMainSleepWindow
+                ? (prev
+                    ? `已更新 ${date} 的睡眠记录（${duration} 分钟${percentageSummarySuffix}）`
+                    : `已记录 ${date} 的睡眠（${duration} 分钟${percentageSummarySuffix}）`)
+                : (prev
+                    ? `已更新 ${date} 的午睡记录（共 ${effectiveNapMinutes} 分钟${percentageSummarySuffix}）`
+                    : `已记录 ${date} 的午睡（共 ${effectiveNapMinutes} 分钟${percentageSummarySuffix}）`),
               undoToken: JSON.stringify(
                 prev
                   ? { kind: 'snapshot-restore', domain: 'sleepRecords', previousRecord: prev }
@@ -3064,6 +3183,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       tags: { type: 'array', items: { type: 'string' } },
       feeling: { type: 'string', enum: [...VALID_DIET_FEELINGS] },
       cost: { type: 'number' },
+      calories: { type: 'number', description: '热量（千卡/kcal，可选非负整数）' },
       healthScore: { type: 'number' },
       icons: { type: 'array', items: { type: 'string' } },
     }),
@@ -3093,6 +3213,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
       ) {
         return { ok: false, error: 'diet.create cost 必须为非负数字' };
+      }
+      if (
+        args.calories !== undefined
+        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0)
+      ) {
+        return { ok: false, error: 'diet.create calories 必须为非负整数' };
       }
       if (
         args.healthScore !== undefined
@@ -3125,6 +3251,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           tags: normalizedTags,
           ...(args.feeling ? { feeling: args.feeling } : {}),
           ...(args.cost !== undefined ? { cost: args.cost } : {}),
+          ...(args.calories !== undefined ? { calories: Math.round(args.calories as number) } : {}),
           ...(args.healthScore !== undefined
             ? { healthScore: clampIntRange(args.healthScore, 1, 5) }
             : {}),
@@ -3186,6 +3313,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               tags: args.tags as FoodSource[],
               ...(args.feeling !== undefined ? { feeling: args.feeling as DietFeeling } : {}),
               ...(args.cost !== undefined ? { cost: args.cost as number } : {}),
+              ...(args.calories !== undefined ? { calories: args.calories as number } : {}),
               ...(args.healthScore !== undefined
                 ? { healthScore: args.healthScore as 1 | 2 | 3 | 4 | 5 }
                 : {}),
@@ -3213,7 +3341,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const dietUpdateTool = buildWriteTool({
     name: 'diet.update',
-    description: '修改已有饮食记录的餐名、日期、时间、餐次、标签、餐后感受、花费、健康评分或图标（可选字段传 null 可清空）',
+    description: '修改已有饮食记录的餐名、日期、时间、餐次、标签、餐后感受、花费、热量、健康评分或图标（可选字段传 null 可清空）',
     label: '修改饮食记录',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['recordId'], {
@@ -3226,6 +3354,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
       feeling: { type: ['string', 'null'] },
       cost: { type: ['number', 'null'] },
+      calories: { type: ['number', 'null'], description: '热量（千卡/kcal，可选非负整数，传 null 可清空）' },
       healthScore: { type: ['number', 'null'] },
       icons: { type: ['array', 'null'] },
     }),
@@ -3242,6 +3371,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         || args.tags !== undefined
         || args.feeling !== undefined
         || args.cost !== undefined
+        || args.calories !== undefined
         || args.healthScore !== undefined
         || args.icons !== undefined;
       if (!hasAnyPatch) {
@@ -3286,6 +3416,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         return { ok: false, error: 'diet.update cost 必须为非负数字或 null' };
       }
       if (
+        args.calories !== undefined
+        && args.calories !== null
+        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0)
+      ) {
+        return { ok: false, error: 'diet.update calories 必须为非负整数或 null' };
+      }
+      if (
         args.healthScore !== undefined
         && args.healthScore !== null
         && (typeof args.healthScore !== 'number' || !Number.isFinite(args.healthScore))
@@ -3310,6 +3447,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
           ...(args.feeling !== undefined ? { feeling: args.feeling } : {}),
           ...(args.cost !== undefined ? { cost: args.cost } : {}),
+          ...(args.calories !== undefined
+            ? { calories: args.calories === null ? null : Math.round(args.calories as number) }
+            : {}),
           ...(args.healthScore !== undefined
             ? { healthScore: args.healthScore === null ? null : clampIntRange(args.healthScore as number, 1, 5) }
             : {}),
@@ -3375,6 +3515,11 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               delete updated.cost;
             } else if (typeof args.cost === 'number') {
               updated.cost = args.cost;
+            }
+            if (args.calories === null) {
+              delete updated.calories;
+            } else if (typeof args.calories === 'number') {
+              updated.calories = args.calories;
             }
             if (args.healthScore === null) {
               delete updated.healthScore;
@@ -7301,11 +7446,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 : prev?.feeling !== undefined
                   ? { feeling: prev.feeling }
                   : {}),
-              ...(args.lastUsedAt !== undefined
-                ? { lastUsedAt: args.lastUsedAt as string | null }
-                : prev?.lastUsedAt !== undefined
-                  ? { lastUsedAt: prev.lastUsedAt }
-                  : {}),
+              lastUsedAt:
+                args.lastUsedAt !== undefined
+                  ? (args.lastUsedAt as string | null)
+                  : prev?.lastUsedAt ?? null,
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
               deletedAt: null,

@@ -4,10 +4,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { DBData } from '../../../src/types';
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { ensureSchema } from '../../storage/schema';
+import { executeAgentUndoToken } from './agentUndo';
+import { verifyExpectedVersions } from './hitlGate';
 import { createNotesTools } from './notesTools';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
@@ -1020,5 +1023,362 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       data: { tags: ['阅读', '复盘'], starred: true },
     });
     expect(ftsRepo.searchNotes({ query: '持续积累' })).toHaveLength(1);
+  });
+
+  it('RC-5: notes.create_note populates expectedContentHash: null on pause draft and detects created_concurrently via verifyExpectedVersions', async () => {
+    const bus = createAgentToolRegistry(
+      createNotesTools({ getNotesRoot: () => rootDir }),
+    );
+
+    const draftOutcome = await bus.executeToolCall(
+      {
+        id: 'call-create-occ-1',
+        name: 'notes.create_note',
+        args: { relativePath: 'plans/concurrent.md', content: '# 计划草案' },
+      },
+      makeContext(),
+    );
+    expect(draftOutcome.kind).toBe('needs_approval');
+    if (draftOutcome.kind !== 'needs_approval') {
+      throw new Error('expected needs_approval');
+    }
+
+    expect(draftOutcome.draft.expectedVersions).toEqual([
+      {
+        collection: 'notes',
+        entityId: 'plans/concurrent.md',
+        notePath: 'plans/concurrent.md',
+        expectedContentHash: null,
+      },
+    ]);
+
+    const readNoteContentHash = async (notePath: string): Promise<string | null> => {
+      try {
+        const text = await fs.readFile(path.join(rootDir, notePath), 'utf8');
+        return sha256(text);
+      } catch {
+        return null;
+      }
+    };
+
+    // Before file exists -> OCC passes
+    const preCheck = await verifyExpectedVersions({
+      snapshot: {} as never,
+      expectedVersions: draftOutcome.draft.expectedVersions,
+      readNoteContentHash,
+    });
+    expect(preCheck).toEqual({ ok: true });
+
+    // User creates the file concurrently while approval card is waiting
+    await fs.mkdir(path.join(rootDir, 'plans'), { recursive: true });
+    await fs.writeFile(path.join(rootDir, 'plans', 'concurrent.md'), '# 用户抢先创建的内容', 'utf8');
+
+    const postCheck = await verifyExpectedVersions({
+      snapshot: {} as never,
+      expectedVersions: draftOutcome.draft.expectedVersions,
+      readNoteContentHash,
+    });
+    expect(postCheck.ok).toBe(false);
+    if (!postCheck.ok) {
+      expect(postCheck.conflicts).toEqual([
+        expect.objectContaining({
+          collection: 'notes',
+          entityId: 'plans/concurrent.md',
+          expected: null,
+          reason: 'created_concurrently',
+        }),
+      ]);
+    }
+  });
+
+  it('RC-5: supports one-click undo for all 8/9 notes write tools, sidecar snapshots (>128KB), conflict detection, force override, and path traversal denial', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+    const onNotesMutated = vi.fn();
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        onNotesMutated,
+        now: () => '2026-12-22T10:00:00.000Z',
+      }),
+    );
+    const bypassCtx = makeContext({ bypassHitlWithSnapshot: true });
+    const mutateDBSpy = vi.fn(async <T,>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => mutator({} as DBData).result);
+
+    const undoNote = (undoToken: string, force = false) =>
+      executeAgentUndoToken(
+        { undoToken, force },
+        {
+          mutateDB: mutateDBSpy,
+          getNotesRoot: () => rootDir,
+          ftsRepo,
+          onNotesMutated,
+          now: () => '2026-12-22T10:05:00.000Z',
+        },
+      );
+
+    // 1. notes.create_note -> conflict after manual edit -> force rollback
+    const createRes = await bus.executeToolCall(
+      {
+        id: 'u-create',
+        name: 'notes.create_note',
+        args: { relativePath: 'undo/created.md', content: '# 初始笔记\n第一行' },
+      },
+      bypassCtx,
+    );
+    expect(createRes.kind).toBe('ok');
+    if (createRes.kind !== 'ok' || !createRes.undoToken) throw new Error('expected undoToken');
+
+    // Manual edit blocks normal undo
+    await fs.writeFile(path.join(rootDir, 'undo', 'created.md'), '# 初始笔记\n用户手改内容', 'utf8');
+    const createConflict = await undoNote(createRes.undoToken);
+    expect(createConflict).toMatchObject({ ok: false, conflict: true });
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'created.md'), 'utf8')).toContain('用户手改内容');
+
+    // force: true removes created note + cleans FTS
+    const createForced = await undoNote(createRes.undoToken, true);
+    expect(createForced.ok).toBe(true);
+    await expect(fs.access(path.join(rootDir, 'undo', 'created.md'))).rejects.toThrow();
+    expect(ftsRepo.searchNotes({ query: '初始笔记' })).toEqual([]);
+
+    // 2. notes.create_dir -> conflict when non-empty -> force remove
+    const dirRes = await bus.executeToolCall(
+      { id: 'u-dir', name: 'notes.create_dir', args: { relativePath: 'undo/empty-folder' } },
+      bypassCtx,
+    );
+    expect(dirRes.kind).toBe('ok');
+    if (dirRes.kind !== 'ok' || !dirRes.undoToken) throw new Error('expected undoToken');
+    await fs.writeFile(path.join(rootDir, 'undo', 'empty-folder', 'manual.md'), '# 手动放入', 'utf8');
+    const dirConflict = await undoNote(dirRes.undoToken);
+    expect(dirConflict).toMatchObject({ ok: false, conflict: true });
+    const dirForce = await undoNote(dirRes.undoToken, true);
+    expect(dirForce.ok).toBe(true);
+    await expect(fs.access(path.join(rootDir, 'undo', 'empty-folder'))).rejects.toThrow();
+
+    // Clean empty dir undo without force
+    const dirRes2 = await bus.executeToolCall(
+      { id: 'u-dir-2', name: 'notes.create_dir', args: { relativePath: 'undo/clean-folder' } },
+      bypassCtx,
+    );
+    expect(dirRes2.kind).toBe('ok');
+    if (dirRes2.kind !== 'ok' || !dirRes2.undoToken) throw new Error('expected undoToken');
+    const dirUndoClean = await undoNote(dirRes2.undoToken);
+    expect(dirUndoClean.ok).toBe(true);
+    await expect(fs.access(path.join(rootDir, 'undo', 'clean-folder'))).rejects.toThrow();
+
+    // 3. notes.append_to_note & notes.update_note (including >128KB sidecar snapshot)
+    const baseRes = await bus.executeToolCall(
+      {
+        id: 'u-base',
+        name: 'notes.create_note',
+        args: { relativePath: 'undo/doc.md', content: '# 文档\n原始段落' },
+      },
+      bypassCtx,
+    );
+    expect(baseRes.kind).toBe('ok');
+    const appendRes = await bus.executeToolCall(
+      {
+        id: 'u-append',
+        name: 'notes.append_to_note',
+        args: { relativePath: 'undo/doc.md', content: 'AI 追加的行' },
+      },
+      bypassCtx,
+    );
+    expect(appendRes.kind).toBe('ok');
+    if (appendRes.kind !== 'ok' || !appendRes.undoToken) throw new Error('expected undoToken');
+    await fs.writeFile(path.join(rootDir, 'undo', 'doc.md'), '# 文档\n原始段落\nAI 追加的行\n用户再补一行', 'utf8');
+    expect(await undoNote(appendRes.undoToken)).toMatchObject({ ok: false, conflict: true });
+    expect((await undoNote(appendRes.undoToken, true)).ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'doc.md'), 'utf8')).toBe('# 文档\n原始段落');
+
+    // Large file (>128KB) uses sidecar snapshot in .lifemanager/undo-snapshots/
+    const largeOriginal = `# 大文件\n${'长文本内容测试行0123456789\n'.repeat(6500)}`;
+    expect(Buffer.byteLength(largeOriginal, 'utf8')).toBeGreaterThan(128 * 1024);
+    await fs.writeFile(path.join(rootDir, 'undo', 'large.md'), largeOriginal, 'utf8');
+    const largeUpdate = await bus.executeToolCall(
+      {
+        id: 'u-large-upd',
+        name: 'notes.update_note',
+        args: { relativePath: 'undo/large.md', content: '# 精简版\n已替换' },
+      },
+      bypassCtx,
+    );
+    expect(largeUpdate.kind).toBe('ok');
+    if (largeUpdate.kind !== 'ok' || !largeUpdate.undoToken) throw new Error('expected undoToken');
+    const parsedLargeToken = JSON.parse(largeUpdate.undoToken) as {
+      previousContentSnapshotId?: string;
+      previousContent?: string;
+    };
+    expect(parsedLargeToken.previousContentSnapshotId).toBeTruthy();
+    expect(parsedLargeToken.previousContent).toBeUndefined();
+    const undoLarge = await undoNote(largeUpdate.undoToken);
+    expect(undoLarge.ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'large.md'), 'utf8')).toBe(largeOriginal);
+
+    // 4. notes.meta_set -> conflict on manual meta change -> force restore
+    const metaRes = await bus.executeToolCall(
+      {
+        id: 'u-meta',
+        name: 'notes.meta_set',
+        args: { relativePath: 'undo/doc.md', tags: ['工作'], starred: true },
+      },
+      bypassCtx,
+    );
+    expect(metaRes.kind).toBe('ok');
+    if (metaRes.kind !== 'ok' || !metaRes.undoToken) throw new Error('expected undoToken');
+    // Second manual meta change creates conflict for the first undoToken
+    await bus.executeToolCall(
+      {
+        id: 'u-meta-manual',
+        name: 'notes.meta_set',
+        args: { relativePath: 'undo/doc.md', tags: ['工作', '手动补充'], starred: true },
+      },
+      bypassCtx,
+    );
+    expect(await undoNote(metaRes.undoToken)).toMatchObject({ ok: false, conflict: true });
+    expect((await undoNote(metaRes.undoToken, true)).ok).toBe(true);
+    const metaRestored = await bus.executeToolCall(
+      { id: 'u-meta-get', name: 'notes.meta_get', args: { relativePath: 'undo/doc.md' } },
+      makeContext(),
+    );
+    expect(metaRestored).toMatchObject({
+      kind: 'ok',
+      data: { tags: [], starred: false },
+    });
+
+    // 5. notes.rename & notes.move -> revert path + meta + FTS (plus conflict when original occupied or target edited)
+    await bus.executeToolCall(
+      {
+        id: 'u-meta-for-rename',
+        name: 'notes.meta_set',
+        args: { relativePath: 'undo/doc.md', tags: ['核心'], starred: true },
+      },
+      bypassCtx,
+    );
+    const renameRes = await bus.executeToolCall(
+      {
+        id: 'u-rename',
+        name: 'notes.rename',
+        args: { sourcePath: 'undo/doc.md', targetPath: 'undo/doc-renamed.md' },
+      },
+      bypassCtx,
+    );
+    expect(renameRes.kind).toBe('ok');
+    if (renameRes.kind !== 'ok' || !renameRes.undoToken) throw new Error('expected undoToken');
+
+    // Original spot occupied -> conflict
+    await fs.writeFile(path.join(rootDir, 'undo', 'doc.md'), '# 占坑文件', 'utf8');
+    expect(await undoNote(renameRes.undoToken)).toMatchObject({ ok: false, conflict: true });
+    await fs.unlink(path.join(rootDir, 'undo', 'doc.md'));
+
+    // Normal revert succeeds & restores meta and FTS
+    expect((await undoNote(renameRes.undoToken)).ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'doc.md'), 'utf8')).toBe('# 文档\n原始段落');
+    expect(ftsRepo.searchNotes({ query: '原始段落' }).map((n) => n.notePath)).toContain('undo/doc.md');
+    const metaAfterRevert = await bus.executeToolCall(
+      { id: 'u-meta-revert', name: 'notes.meta_get', args: { relativePath: 'undo/doc.md' } },
+      makeContext(),
+    );
+    expect(metaAfterRevert).toMatchObject({
+      kind: 'ok',
+      data: { tags: ['核心'], starred: true },
+    });
+
+    // notes.move undo
+    await bus.executeToolCall(
+      { id: 'u-move-dir', name: 'notes.create_dir', args: { relativePath: 'moved' } },
+      bypassCtx,
+    );
+    const moveRes = await bus.executeToolCall(
+      {
+        id: 'u-move',
+        name: 'notes.move',
+        args: { sourcePath: 'undo/doc.md', targetPath: 'moved/doc.md' },
+      },
+      bypassCtx,
+    );
+    expect(moveRes.kind).toBe('ok');
+    if (moveRes.kind !== 'ok' || !moveRes.undoToken) throw new Error('expected undoToken');
+    expect((await undoNote(moveRes.undoToken)).ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'doc.md'), 'utf8')).toBe('# 文档\n原始段落');
+
+    // 6. notes.soft_delete (controlled trash) -> undo restores file + meta + FTS; system trash emits NO undoToken
+    const delRes = await bus.executeToolCall(
+      { id: 'u-del', name: 'notes.soft_delete', args: { relativePath: 'undo/doc.md' } },
+      bypassCtx,
+    );
+    expect(delRes.kind).toBe('ok');
+    if (delRes.kind !== 'ok' || !delRes.undoToken) throw new Error('expected undoToken');
+    await expect(fs.access(path.join(rootDir, 'undo', 'doc.md'))).rejects.toThrow();
+
+    expect((await undoNote(delRes.undoToken)).ok).toBe(true);
+    expect(await fs.readFile(path.join(rootDir, 'undo', 'doc.md'), 'utf8')).toBe('# 文档\n原始段落');
+    expect(ftsRepo.searchNotes({ query: '原始段落' }).map((n) => n.notePath)).toContain('undo/doc.md');
+
+    const systemTrashBus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        trashItem: async (absPath) => {
+          await fs.unlink(absPath);
+        },
+      }),
+    );
+    await fs.writeFile(path.join(rootDir, 'undo', 'sys-trash.md'), '# 系统回收站', 'utf8');
+    const sysDelRes = await systemTrashBus.executeToolCall(
+      { id: 'u-sys-del', name: 'notes.soft_delete', args: { relativePath: 'undo/sys-trash.md' } },
+      bypassCtx,
+    );
+    expect(sysDelRes.kind).toBe('ok');
+    if (sysDelRes.kind === 'ok') {
+      expect(sysDelRes.undoToken).toBeUndefined();
+    }
+
+    // 7. notes.restore -> notes-redelete-restored undo (plus conflict after edit -> force)
+    const delForRestore = await bus.executeToolCall(
+      { id: 'u-del2', name: 'notes.soft_delete', args: { relativePath: 'undo/doc.md' } },
+      bypassCtx,
+    );
+    expect(delForRestore.kind).toBe('ok');
+    const trashId = delForRestore.kind === 'ok' ? (delForRestore.data as { trashId?: string }).trashId : undefined;
+    const restoreRes = await bus.executeToolCall(
+      { id: 'u-restore', name: 'notes.restore', args: { trashId } },
+      bypassCtx,
+    );
+    expect(restoreRes.kind).toBe('ok');
+    if (restoreRes.kind !== 'ok' || !restoreRes.undoToken) throw new Error('expected undoToken');
+    await fs.writeFile(path.join(rootDir, 'undo', 'doc.md'), '# 恢复后手改', 'utf8');
+    expect(await undoNote(restoreRes.undoToken)).toMatchObject({ ok: false, conflict: true });
+    expect((await undoNote(restoreRes.undoToken, true)).ok).toBe(true);
+    await expect(fs.access(path.join(rootDir, 'undo', 'doc.md'))).rejects.toThrow();
+
+    // 8. Security: forged path traversal / hidden path / bad snapshotId / bad trashId tokens are rejected
+    const outsideSecret = path.join(outsideDir, 'must-stay.md');
+    await fs.writeFile(outsideSecret, '# 不可删除的外部文件', 'utf8');
+    const maliciousTokens = [
+      JSON.stringify({ kind: 'notes-create-rollback', domain: 'notes', relativePath: '../must-stay.md' }),
+      JSON.stringify({ kind: 'notes-create-rollback', domain: 'notes', relativePath: outsideSecret }),
+      JSON.stringify({ kind: 'notes-create-rollback', domain: 'notes', relativePath: '.lifemanager/note-meta.json' }),
+      JSON.stringify({
+        kind: 'notes-restore-content',
+        domain: 'notes',
+        relativePath: 'undo/large.md',
+        previousContentSnapshotId: '../../escape',
+      }),
+      JSON.stringify({
+        kind: 'notes-restore-trash',
+        domain: 'notes',
+        trashId: '../escape',
+        relativePath: 'undo/doc.md',
+      }),
+    ];
+    for (const badToken of maliciousTokens) {
+      const res = await undoNote(badToken, true);
+      expect(res.ok).toBe(false);
+    }
+    expect(await fs.readFile(outsideSecret, 'utf8')).toBe('# 不可删除的外部文件');
+    expect(mutateDBSpy).not.toHaveBeenCalled();
+    expect(onNotesMutated).toHaveBeenCalled();
   });
 });

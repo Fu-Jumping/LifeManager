@@ -16,6 +16,7 @@ import {
   extractFallbackSearchTerms,
   segmentForFtsIndex,
 } from './zhSegmenter';
+import { formatProfileFieldLabel } from '../../src/shared/ai/userFacingCopy';
 
 export type ProfileAuthority = 'user_locked' | 'user_edited' | 'ai_inferred';
 export type MemoryAuthority = 'user_explicit' | 'user_edited' | 'ai_inferred' | 'log_derived';
@@ -163,6 +164,7 @@ export interface MemoryItem {
   pinned: boolean;
   authority: MemoryAuthority;
   privacyLevel: PrivacyLevel;
+  deletedAt: string | null;
 }
 
 export interface MemoryItemWithProvenance extends MemoryItem {
@@ -230,6 +232,43 @@ export type ForgetMemoryOptions =
       nowIso?: string;
     };
 
+export interface GetMemoryItemOptions {
+  includeDeleted?: boolean;
+}
+
+export type SoftForgetMemoryResult =
+  | {
+      ok: true;
+      item: MemoryItemWithProvenance;
+      deletedAt: string;
+      previousStatus: MemoryStatus;
+      previousInvalidAt: string | null;
+    }
+  | {
+      ok: false;
+    };
+
+export interface RestoreForgottenMemoryOptions {
+  previousStatus?: MemoryStatus;
+  previousInvalidAt?: string | null;
+  expectedDeletedAt?: string;
+  force?: boolean;
+  actor?: string;
+  reason?: string;
+  nowIso?: string;
+}
+
+export type RestoreForgottenMemoryResult =
+  | {
+      ok: true;
+      item: MemoryItemWithProvenance;
+    }
+  | {
+      ok: false;
+      conflict?: boolean;
+      message: string;
+    };
+
 export interface SearchMemoriesOptions {
   query?: string;
   domains?: readonly string[];
@@ -238,6 +277,7 @@ export interface SearchMemoriesOptions {
   includeInvalidated?: boolean;
   includeExcluded?: boolean;
   includeLocalOnly?: boolean;
+  includeDeleted?: boolean;
   limit?: number;
   nowIso?: string;
 }
@@ -310,6 +350,7 @@ interface RawMemoryItemRow {
   pinned: number;
   authority: MemoryAuthority;
   privacy_level: PrivacyLevel;
+  deleted_at?: string | null;
   rank_score?: number;
 }
 
@@ -427,6 +468,7 @@ const mapMemoryRow = (
   pinned: row.pinned === 1,
   authority: row.authority,
   privacyLevel: row.privacy_level,
+  deletedAt: row.deleted_at ?? null,
   provenance,
 });
 
@@ -473,7 +515,7 @@ export interface AgentMemoryRepository {
     options?: ResolveProfileProposalOptions,
   ) => ResolveProfileProposalResult;
   addMemoryItem: (input: AddMemoryItemInput) => MemoryItemWithProvenance;
-  getMemoryItem: (id: string) => MemoryItemWithProvenance | null;
+  getMemoryItem: (id: string, options?: GetMemoryItemOptions) => MemoryItemWithProvenance | null;
   updateMemoryItem: (
     id: string,
     patch: UpdateMemoryItemPatch,
@@ -483,6 +525,14 @@ export interface AgentMemoryRepository {
     options?: InvalidateMemoryItemOptions,
   ) => MemoryItemWithProvenance | null;
   forgetMemoryItem: (id: string, reasonOrOptions?: ForgetMemoryOptions) => boolean;
+  softForgetMemoryItem?: (
+    id: string,
+    reasonOrOptions?: ForgetMemoryOptions,
+  ) => SoftForgetMemoryResult;
+  restoreForgottenMemoryItem?: (
+    id: string,
+    options?: RestoreForgottenMemoryOptions,
+  ) => RestoreForgottenMemoryResult;
   searchMemories: (options?: SearchMemoriesOptions) => MemorySearchResult[];
   listDecayCandidates?: (limit?: number) => MemoryItemWithProvenance[];
   listAuditLogs: (options?: {
@@ -877,10 +927,15 @@ export const createAgentMemoryRepository = (
         | undefined;
       const currentField = currentFieldRow ? mapProfileRow(currentFieldRow) : null;
 
+      const rawPreferredLabel =
+        currentField?.label && /[\u4e00-\u9fff]/.test(currentField.label)
+          ? currentField.label
+          : options?.label ?? currentField?.label;
+
       const upsertResult = upsertProfileField({
         fieldKey: existing.fieldKey,
         category: currentField?.category ?? options?.category ?? 'general',
-        label: currentField?.label ?? options?.label ?? existing.fieldKey,
+        label: formatProfileFieldLabel(existing.fieldKey, rawPreferredLabel),
         valueText: existing.proposedValue,
         actor: 'user',
         authority: 'user_edited',
@@ -906,6 +961,9 @@ export const createAgentMemoryRepository = (
   };
 
   const selectMemoryByIdStmt = db.prepare('SELECT * FROM "memory_items" WHERE id = ?');
+  const selectActiveMemoryByIdStmt = db.prepare(
+    'SELECT * FROM "memory_items" WHERE id = ? AND deleted_at IS NULL',
+  );
   const selectProvenanceByMemoryStmt = db.prepare(
     'SELECT * FROM "memory_provenance" WHERE memory_id = ? ORDER BY id ASC',
   );
@@ -927,8 +985,12 @@ export const createAgentMemoryRepository = (
     return map;
   };
 
-  const getMemoryItem = (id: string): MemoryItemWithProvenance | null => {
-    const row = selectMemoryByIdStmt.get(id) as RawMemoryItemRow | undefined;
+  const getMemoryItem = (
+    id: string,
+    options?: GetMemoryItemOptions,
+  ): MemoryItemWithProvenance | null => {
+    const stmt = options?.includeDeleted ? selectMemoryByIdStmt : selectActiveMemoryByIdStmt;
+    const row = stmt.get(id) as RawMemoryItemRow | undefined;
     if (!row) return null;
     const provRows = selectProvenanceByMemoryStmt.all(id) as RawProvenanceRow[];
     return mapMemoryRow(row, provRows.map(mapProvenanceRow));
@@ -1156,7 +1218,7 @@ export const createAgentMemoryRepository = (
     const nowIso = resolvedOptions.nowIso ?? new Date().toISOString();
 
     const execute = db.transaction((): boolean => {
-      const existing = getMemoryItem(id);
+      const existing = getMemoryItem(id, { includeDeleted: true });
       if (!existing) return false;
 
       // 清除其他记忆对它的 superseded_by 引用，避免外键阻止彻底遗忘
@@ -1182,6 +1244,124 @@ export const createAgentMemoryRepository = (
     return execute();
   };
 
+  const softForgetMemoryItem = (
+    id: string,
+    reasonOrOptions?: ForgetMemoryOptions,
+  ): SoftForgetMemoryResult => {
+    const resolvedOptions =
+      typeof reasonOrOptions === 'string'
+        ? { reason: reasonOrOptions }
+        : reasonOrOptions ?? {};
+    const nowIso = resolvedOptions.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): SoftForgetMemoryResult => {
+      const existing = getMemoryItem(id);
+      if (!existing) {
+        return { ok: false };
+      }
+
+      const previousStatus = existing.status;
+      const previousInvalidAt = existing.invalidAt;
+
+      db.prepare(`
+        UPDATE "memory_items"
+        SET deleted_at = ?, invalid_at = ?, status = 'invalidated'
+        WHERE id = ?
+      `).run(nowIso, nowIso, id);
+      // 从 FTS 索引移除但保留 memory_provenance 行，确保聊天一键撤销可无损还原
+      db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
+
+      const updated = getMemoryItem(id, { includeDeleted: true })!;
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'forget',
+        actor: resolvedOptions.actor ?? 'user',
+        before: existing,
+        after: updated,
+        reason: resolvedOptions.reason ?? 'User requested soft forget',
+        createdAt: nowIso,
+      });
+
+      return {
+        ok: true,
+        item: updated,
+        deletedAt: nowIso,
+        previousStatus,
+        previousInvalidAt,
+      };
+    });
+
+    return execute();
+  };
+
+  const restoreForgottenMemoryItem = (
+    id: string,
+    options?: RestoreForgottenMemoryOptions,
+  ): RestoreForgottenMemoryResult => {
+    const nowIso = options?.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): RestoreForgottenMemoryResult => {
+      const existing = getMemoryItem(id, { includeDeleted: true });
+      if (!existing) {
+        return { ok: false, message: '未找到要恢复的记忆条目，可能已被永久删除。' };
+      }
+
+      if (options?.force !== true) {
+        if (
+          options?.expectedDeletedAt !== undefined
+          && existing.deletedAt !== options.expectedDeletedAt
+        ) {
+          return {
+            ok: false,
+            conflict: true,
+            message: '这条记忆在助手操作后你又手动编辑过，继续撤销会覆盖你的最新修改。',
+          };
+        }
+        if (existing.deletedAt === null) {
+          return {
+            ok: false,
+            conflict: true,
+            message: '这条记忆当前未处于已遗忘状态，可能已被恢复或修改。',
+          };
+        }
+      }
+
+      const nextStatus: MemoryStatus = options?.previousStatus ?? 'active';
+      const nextInvalidAt: string | null =
+        options?.previousInvalidAt !== undefined ? options.previousInvalidAt : null;
+
+      db.prepare(`
+        UPDATE "memory_items"
+        SET deleted_at = NULL, status = ?, invalid_at = ?
+        WHERE id = ?
+      `).run(nextStatus, nextInvalidAt, id);
+
+      const nextSegmented = segmentForFtsIndex(`${existing.title}\n${existing.content}`);
+      const nextTagsText = segmentForFtsIndex(existing.tags.join(' '));
+      db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
+      db.prepare(
+        'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+      ).run(id, nextSegmented, nextTagsText);
+
+      const restored = getMemoryItem(id)!;
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'restore',
+        actor: options?.actor ?? 'user',
+        before: existing,
+        after: restored,
+        reason: options?.reason ?? 'User restored forgotten memory',
+        createdAt: nowIso,
+      });
+
+      return { ok: true, item: restored };
+    });
+
+    return execute();
+  };
+
   const clampSafeLimit = (raw: unknown, fallback: number, max: number): number => {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) {
       return fallback;
@@ -1198,6 +1378,9 @@ export const createAgentMemoryRepository = (
     const filterClauses: string[] = [];
     const filterParams: unknown[] = [];
 
+    if (!options?.includeDeleted) {
+      filterClauses.push('m.deleted_at IS NULL');
+    }
     if (!options?.includeInvalidated) {
       filterClauses.push(`m.invalid_at IS NULL AND m.status != 'invalidated'`);
     }
@@ -1365,6 +1548,7 @@ export const createAgentMemoryRepository = (
         FROM "memory_items"
         WHERE status = 'active'
           AND invalid_at IS NULL
+          AND deleted_at IS NULL
           AND pinned = 0
           AND importance < 6
           AND privacy_level = 'standard'
@@ -1412,6 +1596,8 @@ export const createAgentMemoryRepository = (
     updateMemoryItem,
     invalidateMemoryItem,
     forgetMemoryItem,
+    softForgetMemoryItem,
+    restoreForgottenMemoryItem,
     searchMemories,
     listDecayCandidates,
     listAuditLogs,

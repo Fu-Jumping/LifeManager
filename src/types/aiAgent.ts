@@ -118,6 +118,10 @@ export interface AgentRunInput {
   explicitSkill?: string;
   /** 显式模式补充元信息（用于用户轮次尾部注入补充优先级提示，不改静态 systemPrompt）。 */
   explicitSkillMeta?: AgentExplicitSkillMeta;
+  /** 用户自定义的换日小时（0-23），用于逻辑“今天”与感知窗口对齐。 */
+  dayStartHour?: number;
+  /** 用户自定义的周起始日（0=周日，1=周一）。 */
+  startOfWeek?: 0 | 1;
   nowIso?: string;
 }
 
@@ -151,6 +155,8 @@ export interface AgentRunResult {
   clarificationPrompt?: AgentClarificationPrompt;
   usageSummary: AgentUsageSummary;
   diagnostics?: AgentRunDiagnostics;
+  /** 审批恢复流程中数据库写入是否已提交生效（用于后续总结步遇模型报错时向前端准确告知写入状态）。 */
+  committedMutations?: boolean;
   error?: AgentRunError | null;
 }
 
@@ -196,10 +202,16 @@ export interface AgentUndoInput {
   undoToken: string;
   toolName?: string;
   summary?: string;
+  /** 检测到助手写入后用户又手动编辑过时，强制覆盖还原。 */
+  force?: boolean;
 }
 
 export interface AgentUndoResult {
   ok: boolean;
   message: string;
   changedKeys?: string[];
+  /** 是否因助手修改后记录又被手动编辑而触发撤销冲突保护。 */
+  conflict?: boolean;
+  /** 撤销冲突时面向用户的中文提示文案。 */
+  conflictMessage?: string;
 }
