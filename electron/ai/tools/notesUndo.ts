@@ -569,7 +569,7 @@ export const executeNotesUndoToken = async (
     const manifests = await readTrashManifests(rootPath);
     const matched = manifests.find((item) => item.manifest.trashId === trashId);
     if (!matched) {
-      return { ok: false, message: '在受控回收目录中找不到对应的已删除笔记，可能已被恢复或清理。' };
+      return { ok: false, message: '在笔记回收站中找不到对应的已删除笔记，可能已被恢复或清理。' };
     }
 
     const restoreRelInput =

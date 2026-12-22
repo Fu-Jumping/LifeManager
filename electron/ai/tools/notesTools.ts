@@ -690,7 +690,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           },
           includeTrash: {
             type: 'boolean',
-            description: '是否同时列出受控回收目录中可恢复的已删除笔记（默认 false）',
+            description: '是否同时列出笔记回收站中可恢复的已删除笔记（默认 false）',
           },
         },
       },
@@ -2258,7 +2258,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
   const softDeleteTool: AgentRegisteredTool = {
     definition: {
       name: 'notes.soft_delete',
-      description: '软删除笔记文件或文件夹（移入回收站或受控回收目录），同步清理元数据与全文索引，并返回可用于还原的信息。',
+      description: '软删除笔记文件或文件夹（移入回收站），同步清理元数据与全文索引，并返回可用于还原的信息。',
       parameters: {
         type: 'object',
         required: ['relativePath'],
@@ -2414,7 +2414,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           deletedNotePaths,
           previousMetaDocs,
         },
-        summary: `已将「${resolved.relativePath}」移入${trashMethod === 'system_trash' ? '系统回收站' : '受控回收目录'}，可按元数据恢复。`,
+        summary: `已将「${resolved.relativePath}」移入${trashMethod === 'system_trash' ? '系统回收站' : '笔记回收站'}，需要时随时可以恢复。`,
         ...(undoToken ? { undoToken } : {}),
         mutatedCollections: ['notes'],
       };
@@ -2424,7 +2424,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
   const restoreNoteTool: AgentRegisteredTool = {
     definition: {
       name: 'notes.restore',
-      description: '从受控回收目录恢复已软删除的笔记文件或目录（按回收编号或原路径定位，自动恢复原标签/星标并同步检索）。',
+      description: '从笔记回收站恢复已软删除的笔记文件或目录（按回收编号或原路径定位，自动恢复原标签/星标并同步检索）。',
       parameters: {
         type: 'object',
         properties: {
@@ -2475,7 +2475,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         return {
           kind: 'blocked',
           code: 'not_found',
-          message: `未在笔记受控回收目录中找到可恢复项：${trashId ?? requestedRel ?? ''}（请先调用 notes.list_tree({ includeTrash: true }) 查看可恢复列表）`,
+          message: `未在笔记回收站中找到可恢复项：${trashId ?? requestedRel ?? ''}（请先调用 notes.list_tree({ includeTrash: true }) 查看可恢复列表）`,
           recoverable: true,
         };
       }
