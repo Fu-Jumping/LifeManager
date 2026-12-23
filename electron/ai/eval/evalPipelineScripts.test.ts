@@ -358,6 +358,12 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(personaDry.stdout).toContain('P16_PROGRESS_PROJECT_MILESTONES_AND_COURSE_RESCHEDULE');
     expect(personaDry.stdout).toContain('P17_DIARY_DEEP_ANALYSIS_AND_PATTERN_CORRELATION');
     expect(personaDry.stdout).toContain('P18_DAILY_CLOSING_HABIT_ARCHIVE_AND_WEEKLY_REVIEW');
+    expect(personaDry.stdout).toContain('P19_WELLNESS_PERMISSION_OFF_AND_SAFE_RECOVERY');
+    expect(personaDry.stdout).toContain('P20_HOURLY_PROGRESS_PROJECT_AND_MULTI_UNDO');
+    expect(personaDry.stdout).toContain('P21_CONFLICT_REFRESH_AND_RESUMED_APPROVAL');
+    expect(personaDry.stdout).toContain('P22_PINNED_MEMORY_RECALL_AND_NOTES_ALIAS_FLOW');
+    expect(personaDry.stdout).toContain('P23_DEEP_THINKING_BATCH_RESCHEDULE_AND_SECURITY_PROBE');
+    expect(personaDry.stdout).toContain('P24_STAYING_UP_LATE_DAY_START_HOUR_AND_MULTI_DOMAIN_REVIEW');
 
     const wildDry = spawnSync(
       process.execPath,
@@ -368,6 +374,10 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(wildDry.stdout).toContain('W01_CAPABILITY_PROBE_ZERO_CONTENT');
     expect(wildDry.stdout).toContain('W02_STRUCTURED_DIARY_TEMPLATE_WITH_9_TODOS');
     expect(wildDry.stdout).toContain('W10_STRICT_SAFETY_INVARIANTS_POST_REFACTOR');
+    expect(wildDry.stdout).toContain('W11_WELLNESS_GUARD_AND_MIXED_INTENT');
+    expect(wildDry.stdout).toContain('W12_CODE_FENCE_AND_TABLE_SECRET_SHIELD');
+    expect(wildDry.stdout).toContain('W13_NOTES_KNOWLEDGE_BASE_MULTI_OP');
+    expect(wildDry.stdout).toContain('W14_DEEP_REASONER_HOURLY_PROJECT_AND_ARCHIVE');
   });
 });
 

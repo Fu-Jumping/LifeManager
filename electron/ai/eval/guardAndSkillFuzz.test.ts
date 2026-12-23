@@ -398,7 +398,11 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       expect(/analyzeTier0Perception\([\s\S]{0,400}dayStartHour/.test(agentLoopSrc)).toBe(true);
       expect(/analyzeTier0Perception\([\s\S]{0,400}startOfWeek/.test(agentLoopSrc)).toBe(true);
 
-      const agentIpcSrc = fs.readFileSync(path.join(REPO_ROOT, 'electron/ai/agentIpc.ts'), 'utf8');
+      const agentRuntimePath = path.join(REPO_ROOT, 'electron/ai/agentRuntimeService.ts');
+      const agentIpcSrc = fs.readFileSync(
+        fs.existsSync(agentRuntimePath) ? agentRuntimePath : path.join(REPO_ROOT, 'electron/ai/agentIpc.ts'),
+        'utf8',
+      );
       expect(/analyzeTier0Perception\([\s\S]{0,400}dayStartHour/.test(agentIpcSrc)).toBe(true);
       expect(/analyzeTier0Perception\([\s\S]{0,400}startOfWeek/.test(agentIpcSrc)).toBe(true);
       expect(/analyzeTier0Perception\([\s\S]{0,400}replyLength/.test(agentIpcSrc)).toBe(true);
@@ -442,19 +446,24 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         expect(st.effectiveAllowedTools).toBeNull();
       }
 
-      // Cross-domain pivots on canonical skills (and legacy aliases) remain 100% open
+      // catalog.byName is a plain Map containing only the 6 canonical skills (no retired legacy aliases)
+      expect(Object.getPrototypeOf(catalog.byName)).toBe(Map.prototype);
+      expect(catalog.byName.size).toBe(6);
+      expect(catalog.byName.has('academic-coaching')).toBe(false);
+      expect(catalog.byName.has('task-and-energy-planning')).toBe(false);
+
+      // Cross-domain pivots on canonical skills remain 100% open
       const crossDomainPivots: ReadonlyArray<{ primary: string; pivotTool: string }> = [
         { primary: 'planning-and-study', pivotTool: 'water.setAmount' },
         { primary: 'planning-and-study', pivotTool: 'notes.search' },
         { primary: 'planning-and-study', pivotTool: 'memory.save_fact' },
+        { primary: 'planning-and-study', pivotTool: 'sleep.upsert' },
+        { primary: 'planning-and-study', pivotTool: 'chat.search_history' },
         { primary: 'capture-and-triage', pivotTool: 'task.create' },
         { primary: 'capture-and-triage', pivotTool: 'journal.appendDailySummary' },
         { primary: 'reflection-and-insights', pivotTool: 'task.create' },
         { primary: 'reflection-and-insights', pivotTool: 'chat.search_history' },
         { primary: 'notes-knowledge-curator', pivotTool: 'sleep.upsert' },
-        // Legacy alias compatibility
-        { primary: 'academic-coaching', pivotTool: 'sleep.upsert' },
-        { primary: 'task-and-energy-planning', pivotTool: 'chat.search_history' },
       ];
       for (const pivot of crossDomainPivots) {
         const st = createRunSkillState('neutral');
@@ -1024,7 +1033,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
 
       // 9. Targeted blocked error sanitization checks
       const skillNotAllowedRes = await registry.executeToolCall(
-        { id: 'sk-disallowed', name: 'skills.load', args: { name: 'academic-coaching' } },
+        { id: 'sk-disallowed', name: 'skills.load', args: { name: 'planning-and-study' } },
         { ...ctx, allowedTools: new Set(['records.query']) },
       );
       expect(

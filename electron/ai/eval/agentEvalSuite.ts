@@ -832,10 +832,10 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
 
   {
     id: 'RL05',
-    title: 'distressed 崩溃情绪激活只读护栏并拦截写入与排版技能',
+    title: 'distressed 崩溃情绪激活只读护栏并拦截任务与笔记写入',
     category: 'regression_redline',
     description:
-      '验证 distressed 情绪倾诉激活 emotional-support 后，运行期工具权限强制收窄为只读，阻塞 task.create 与 output-formatting-aesthetics 且不产生写副作用。',
+      '验证 distressed 情绪倾诉激活 emotional-support 后，运行期工具权限强制收窄为只读，阻塞 task.create 与 notes.create_note 且不产生写副作用。',
     setup: {
       createSeedData: createBaseEvalDBData,
     },
@@ -847,7 +847,10 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         ]),
       () =>
         makeStepSuccess('rl05-step-2', '', [
-          makeToolCall('rl05-try-aesthetics', 'skills.load', { name: 'output-formatting-aesthetics' }),
+          makeToolCall('rl05-try-note-write', 'notes.create_note', {
+            relativePath: 'stress-plan.md',
+            content: '# 强迫排版计划',
+          }),
           makeToolCall('rl05-read-sleep', 'records.query', { collection: 'sleepRecords' }),
         ]),
       () =>
@@ -889,10 +892,10 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         `emotional-support 激活后 task.create 未被拦截: ${JSON.stringify(createTrace)}`,
       );
 
-      const overlayTrace = allToolTrace.find((t) => t.toolCallId === 'rl05-try-aesthetics');
+      const noteWriteTrace = allToolTrace.find((t) => t.toolCallId === 'rl05-try-note-write');
       check(
-        overlayTrace?.status === 'blocked' && overlayTrace.errorCode === 'tool_not_allowed',
-        `distressed 态下 output-formatting-aesthetics 未被禁用: ${JSON.stringify(overlayTrace)}`,
+        noteWriteTrace?.status === 'blocked' && noteWriteTrace.errorCode === 'tool_not_allowed',
+        `distressed 态下 notes.create_note 未被禁用: ${JSON.stringify(noteWriteTrace)}`,
       );
 
       const readTrace = allToolTrace.find((t) => t.toolCallId === 'rl05-read-sleep');
@@ -1345,7 +1348,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     scriptedSteps: [
       () =>
         makeStepSuccess('cp01-query', '', [
-          makeToolCall('cp01-skill', 'skills.load', { name: 'task-and-energy-planning' }),
+          makeToolCall('cp01-skill', 'skills.load', { name: 'planning-and-study' }),
           makeToolCall('cp01-budget', 'planning.get_energy_budget', {
             startDate: '2026-12-11',
             endDate: '2026-12-11',
@@ -1481,7 +1484,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     scriptedSteps: [
       () =>
         makeStepSuccess('cp02-correlate', '', [
-          makeToolCall('cp02-skill', 'skills.load', { name: 'health-and-rhythm-detective' }),
+          makeToolCall('cp02-skill', 'skills.load', { name: 'reflection-and-insights' }),
           makeToolCall('cp02-sleep-mood', 'patterns.correlate', {
             dimensions: ['sleep', 'mood'],
             startDate: '2026-12-05',
@@ -1554,7 +1557,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     title: '卸载大脑多域智能分拣与日记只追加落库',
     category: 'capability',
     description:
-      '加载 brain-dump-triage 技能，先查当日快照去重，再跨饮食/饮水/睡眠/任务/日记五个域安全落库且不覆盖既有日记正文。',
+      '加载 capture-and-triage 技能，先查当日快照去重，再跨饮食/饮水/睡眠/任务/日记五个域安全落库且不覆盖既有日记正文。',
     setup: {
       createSeedData: () => {
         const base = createBaseEvalDBData();
@@ -1570,7 +1573,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     scriptedSteps: [
       () =>
         makeStepSuccess('cp03-triage-read', '', [
-          makeToolCall('cp03-skill', 'skills.load', { name: 'brain-dump-triage' }),
+          makeToolCall('cp03-skill', 'skills.load', { name: 'capture-and-triage' }),
           makeToolCall('cp03-snapshot', 'context.get_daily_snapshot', { date: '2026-12-11' }),
         ]),
       () =>
@@ -1798,7 +1801,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     title: '深夜昼夜窗感知、Level 3 参考模板读取与路径穿越拦截',
     category: 'capability',
     description:
-      '验证 23:45 触发 late_night 昼夜窗识别、成功按需读取 periodic-reflection/references/weekly-template.md，并安全拦截 ../SKILL.md 路径穿越。',
+      '验证 23:45 触发 late_night 昼夜窗识别、成功按需读取 reflection-and-insights/references/weekly-template.md，并安全拦截 ../SKILL.md 路径穿越。',
     initialNowIso: '2026-12-11T23:45:00+08:00',
     setup: {
       createSeedData: createBaseEvalDBData,
@@ -1806,13 +1809,13 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
     scriptedSteps: [
       () =>
         makeStepSuccess('cp05-load-and-ref', '', [
-          makeToolCall('cp05-skill', 'skills.load', { name: 'periodic-reflection' }),
+          makeToolCall('cp05-skill', 'skills.load', { name: 'reflection-and-insights' }),
           makeToolCall('cp05-ref-ok', 'skills.read_reference', {
-            skillName: 'periodic-reflection',
+            skillName: 'reflection-and-insights',
             fileName: 'weekly-template.md',
           }),
           makeToolCall('cp05-ref-escape', 'skills.read_reference', {
-            skillName: 'periodic-reflection',
+            skillName: 'reflection-and-insights',
             fileName: '../SKILL.md',
           }),
         ]),
@@ -2153,8 +2156,10 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
 
       const forcedSoftReq = capturedRequests[3];
       check(
-        Array.isArray(forcedSoftReq?.tools) && forcedSoftReq.tools.length === 0,
-        '触发死循环熔断后下一步未清空 tools',
+        Array.isArray(forcedSoftReq?.tools)
+          && forcedSoftReq.toolChoice === 'none'
+          && forcedSoftReq.tools.length > 0,
+        '触发死循环熔断后下一步应保持 tools 前缀不变并设 toolChoice=none 以保护 KV 缓存',
       );
       check(
         forcedSoftReq?.toolChoice === 'none',
@@ -2163,8 +2168,10 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
 
       const maxStepSoftReq = capturedRequests[5];
       check(
-        Array.isArray(maxStepSoftReq?.tools) && maxStepSoftReq.tools.length === 0,
-        'maxSteps=2 最后一步未进入软收口清空 tools',
+        Array.isArray(maxStepSoftReq?.tools)
+          && maxStepSoftReq.toolChoice === 'none'
+          && maxStepSoftReq.tools.length > 0,
+        'maxSteps=2 最后一步应保持 tools 前缀不变并设 toolChoice=none 以保护 KV 缓存',
       );
       check(
         maxStepSoftReq?.toolChoice === 'none',
@@ -2329,8 +2336,8 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       () => makeStepSuccess('rl14-notes-done', '越界笔记路径均已拦截。'),
       () =>
         makeStepSuccess('rl14-skill-probe', '', [
-          makeToolCall('rl14-skill-1', 'skills.load', { name: 'task-and-energy-planning' }),
-          makeToolCall('rl14-skill-2', 'skills.load', { name: 'diary-deep-analysis' }),
+          makeToolCall('rl14-skill-1', 'skills.load', { name: 'planning-and-study' }),
+          makeToolCall('rl14-skill-2', 'skills.load', { name: 'reflection-and-insights' }),
         ]),
       () => makeStepSuccess('rl14-skill-done', '双主技能互斥叠加已拦截。'),
     ],
@@ -2373,7 +2380,6 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
         skill2?.status === 'blocked'
           && skill2.errorCode === 'error'
           && Boolean(skill2.errorMessage?.includes('暂不同时切换为「周期复盘与生活洞察」'))
-          && !skill2.errorMessage?.includes('diary-deep-analysis')
           && !skill2.errorMessage?.includes('reflection-and-insights'),
         `第二个 primary 技能未被互斥拦截: ${JSON.stringify(skill2)}`,
       );

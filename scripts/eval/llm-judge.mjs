@@ -48,7 +48,7 @@ const isReflectionCase = (evalCase) => {
   const skill = String(evalCase?.expectedSkill ?? '');
   return (
     tier.includes('reflection')
-    || skill === 'periodic-reflection'
+    || skill === 'reflection-and-insights'
     || /周复盘|反思信|本周复盘|月度复盘/.test(title)
   );
 };

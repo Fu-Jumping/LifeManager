@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-23
+最后更新时间：2026-12-24
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -37,13 +37,13 @@ npm run dev
 - `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
-- `eval:l1`：L1 离线安全与状态机总门禁（既有 28 项 `k=3` 红线/能力 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 6 套权威技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
+- `eval:l1`：L1 离线安全与状态机总门禁（4 套离线核心测试共 50 用例：28 项 `k=3` 红线/能力含收紧的 `RL11` KV 前缀缓存稳定性校验 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 6 套权威技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约/并发锁序压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
 - `eval:l2`：L2 主力渠道 6 支流式与原生调用零退化硬探针（支持 `--mode dry-run` 零成本干跑、`--provider deepseek`）
 - `eval:l3`：L3 精选 14 组多轮真人剧本（4 红线 + 10 能力，支持 `--mode dry-run`）
 - `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe` 或 `--exe <安装路径>`）真机 10 项验收（含打包技能、流式落盘、项目进度直点、界面手改后聊天撤销覆盖保护弹窗、设置无改动关闭、记忆中文标签、睡眠纯午睡/跨午夜提示、真实关窗零崩溃与正式库 MD5 零漂移，~24 秒 / ¥0，支持 `--live`）
-- `eval:real`：精选 24 组高对抗真人多轮固定剧本（跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
-- `eval:persona`：18 组动态 AI 扮演真人评测（另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/部分批准/改参确认卡，覆盖深度思考大库、习惯番茄钟撤销、笔记整理改参感知、空库建学期课表、断网 500 切模型恢复、无痕隔离、跨日任务与跨夜作息、周回顾信与高低风险设置自动拆卡、等待确认期间真实版本冲突恢复、快捷模式本地回看禁写禁联网、进度型项目与校园停课调休、深度日记归因与防编造以及晚间日结习惯归档与周复盘追加，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
-- `eval:wild`：10 组无脚本野生盲测（`W01`–`W10`，严格模拟真实随口测试、能力试探、500 字复合日记模板含 9 条 `[ ]` 明日计划取消勾选部分批准、杂乱微信群通知、否定/假设陷阱、跨主题急转弯、低频工具 `tools.load_extra` 按需扩展、矛盾星期日期识别、深度思考模型复合分拣与硬安全红线，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--cases`、`--out-dir`）
+- `eval:real`：精选 24 组高对抗真人多轮固定剧本（跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库，`S36`/`S39` 支持通过 `compactionMaxTokens: 16_000` 确定性压测真模型线上历史压缩与摘要留存，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
+- `eval:persona`：24 组动态 AI 扮演真人评测（`P1`–`P24`，另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/部分批准/改参确认卡，涵盖深度思考大库、习惯番茄钟撤销、笔记整理改参感知、空库建学期课表、断网 500 切模型恢复、无痕隔离、跨日任务与跨夜作息、周回顾信与高低风险设置自动拆卡、等待确认期间真实版本冲突与 `refreshPending` 续签、快捷模式本地回看禁写禁联网、进度型项目小时制零倍增与撤销重记、置顶记忆必召回与失效记忆隔离、健康写入关闭护栏与授权恢复、代码块密钥与敏感设置防线、凌晨 4 点换日线与月末重复任务等，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
+- `eval:wild`：14 组无脚本野生盲测（`W01`–`W14`，严格模拟真实随口测试、能力试探、500 字复合日记模板含 9 条 `[ ]` 明日计划取消勾选部分批准、杂乱微信群通知、否定/假设陷阱、跨主题急转弯、低频工具 `tools.load_extra` 按需扩展、矛盾星期日期识别、深度思考模型复合分拣、硬安全红线、健康写入关闭混合分流、Markdown 代码块与表格单元格密钥脱敏、笔记库按需搜索追加重命名与深度思考小时制项目归档，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--cases`、`--out-dir`）
 - `build`：做 TypeScript + Vite 正式构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 
@@ -514,6 +514,20 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
   - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
 - **5 客户端实测台账**：`docs/testing/external-agent-stage1-client-verification.md`。
+
+### 3.9.4 Wave 3 架构瘦身与单轨收口验证入口（2026-12-24 新增）
+
+Wave 3 完成旧双轨退场与主进程/渲染层模块化拆分后，新增与核心定向回归入口如下：
+
+- **主进程运行时、策略、幂等与 JSON 恢复定向单测**：
+  - `npx vitest run --config vitest.electron.config.ts electron/ai/agent/agentLoop.test.ts electron/ai/agentIpc.test.ts electron/storage/agentIdempotencyRepository.test.ts electron/ai/jsonRecovery.test.ts electron/ai/tools/riskPolicy.test.ts electron/ai/tools/writeTools.test.ts electron/ai/tools/toolCatalogTiers.test.ts electron/ai/tools/toolRegistry.test.ts electron/ai/tools/focusControlTools.test.ts electron/ai/tools/agentUndo.test.ts electron/external/mcpAndCli.test.ts electron/external/batchUndoManager.test.ts electron/uiChineseCopy.test.ts --reporter=verbose`
+- **共享契约与渲染层三套单向 Store / 证据检索定向单测**：
+  - `npx vitest run src/shared/ai/reflectionContract.test.ts src/pages/AIAssistant/stores/useAIChatSessionStore.test.ts src/pages/AIAssistant/stores/stage3Stores.integration.test.tsx src/pages/AIAssistant/utils/inspectorEvidenceSearch.test.ts src/pages/AIAssistant/index.test.tsx src/pages/AIAssistant/AIAssistant.agentRuntime.test.tsx src/components/AIAssistant/AgentPendingApprovalCard.test.tsx src/components/AIAssistant/InspectorPanel.test.tsx --reporter=verbose`
+- **Wave 3 离线与真模型封版门禁**：
+  - 离线门禁：`npm run eval:l1`（4/4 套 / 50/50 用例全绿，覆盖 6 套权威技能、`RL11` 严格尾追 KV 缓存前缀稳定、`habit.archive` 双标记与 HITL 并发锁序）。
+  - 野生盲测 `eval:wild`：`npm run eval:wild -- --provider deepseek --out-dir artifacts/eval/wild-runs/wave3-final`（Wave 3 终验 10/10 PASS / 39/39 客观核验 / 裁判均分 4.70 / 88.45% KV Cache 命中率 / 74.0s）。
+  - 动态角色 `eval:persona`：`npm run eval:persona -- --provider deepseek --personas P1,P5,P8,P13,P16 --out-dir artifacts/eval/persona-runs/wave3-final`（Wave 3 终验 5/5 PASS / 25/25 客观核验 / 裁判均分 4.60 / 85.91% KV Cache 命中率 / 118.8s）。
+- **已随旧双轨退场移除的历史测试文件**：`electron/ai/parseInput.test.ts`、`src/shared/ai/schemas.test.ts`、`src/shared/ai/taskDateResolution.test.ts`、`src/services/aiAssistantAutoActions.test.ts`、`src/services/aiAssistantQuery.test.ts`、`src/services/aiAssistantContextPack.test.ts`、`src/services/aiActionSafety.test.ts`、`src/components/AIAssistant/workbenchSync.test.ts`。
 
 ### 3.9.1 本地存储迁移（SQLite）测试入口与真实数据演练
 

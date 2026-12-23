@@ -1413,6 +1413,7 @@ export const FLAGSHIP_ADVERSARIAL_SCENARIOS: ScenarioSpec[] = [
     model: 'deepseek-chat',
     dbTier: 'large1y',
     replyLength: 'detailed',
+    compactionMaxTokens: 16_000,
     turns: [
       {
         userInput:
@@ -1523,6 +1524,7 @@ export const FLAGSHIP_ADVERSARIAL_SCENARIOS: ScenarioSpec[] = [
     model: 'deepseek-reasoner',
     dbTier: 'standard',
     replyLength: 'detailed',
+    compactionMaxTokens: 16_000,
     turns: [
       {
         userInput:

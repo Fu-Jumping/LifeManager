@@ -27,13 +27,13 @@ const getArg = (name, fallback = '') => {
 };
 
 const printHelp = () => {
-  console.log(`LifeManager 无脚本野生盲测评测（10 组高真实度野生场景 W01-W10 + 独立裁判 + 双版本报告）
+  console.log(`LifeManager 无脚本野生盲测评测（14 组高真实度野生场景 W01-W14 + 独立裁判 + 双版本报告）
 
 用法：
   node scripts/eval/run-eval-wild.mjs [选项]
 
 选项：
-  --dry-run                零成本离线校验 10 组野生场景清单、数据档位与客观验收项（不调模型、无需密钥）
+  --dry-run                零成本离线校验 14 组野生场景清单、数据档位与客观验收项（不调模型、无需密钥）
   --provider <preset>      模型渠道预设（默认 deepseek，从 .env.eval.local 读取密钥）
   --cases <W01,...>        仅运行指定场景（逗号分隔，支持短编号如 W01,W02 或完整编号）
   --agent-model <model>    覆盖 LifeManager 助手侧模型

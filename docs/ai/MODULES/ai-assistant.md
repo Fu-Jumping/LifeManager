@@ -2,25 +2,24 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-23（AI 助手架构级减法重构：拆除暴力回复覆写与脆弱关键词路由、Core 工具分级 + `tools.load_extra` 按需加载、15 套技能合并为 6 套权威技能、聊天内联可勾选确认卡片与 `eval:wild` 野生盲测集同步）
+最后更新时间：2026-12-24（Wave 3 架构瘦身与单轨收口重构：拆除旧版前端解析/编排双轨、`agentLoop.ts` 344L 薄门面 + 7 拆分模块、`agentIpc.ts` 87L + `agentRuntimeService.ts` + SQLite 幂等仓、`writeTools.ts` 34L + 10 领域域文件 + `toolMiddleware.ts` + 统一 `riskPolicy.ts` / `undoTypes.ts`、瘦身 Core 42 工具 17.3 KB + 严格尾追 `tools.load_extra`、外部 MCP `internalOnly` 隔离与批后水位守卫、前端三套单向 store + `inspectorEvidenceSearch.ts` + Schema 驱动 14 字段审批卡 + LIFO 撤销队列，以及 `eval:wild` 10/10 与 `eval:persona` 5/5 终验）
 
 ## 1. 模块边界
 
-AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11）：
+AI 助手已完成 Wave 3 单轨收口重构（2026-12-24），旧版 `parseInput` / `coach` / `freeformChat` / `recallAnswer` / `aiChatOrchestrator` / `CandidateCards` / `ActionProposalCards` / `workbenchSync` 双轨实现已整体退场，当前唯一架构为四层清晰边界：
 
-- 渲染层：`src/pages/AIAssistant/*` + `src/components/AIAssistant/*`
-- 共享解析层：`src/shared/ai/*`
-- 主进程 provider 层：`electron/ai/*`
-- 聊天编排与动作层：`AIChatOrchestrator / AIActionProposal / AIActionRiskPolicy / AIActionExecutor`
+- 渲染层与工作台状态：`src/pages/AIAssistant/index.tsx`（839L）+ 3 个单向 Store（`src/pages/AIAssistant/stores/{useAIChatSessionStore,useAgentTurnRunner,useAgentApprovalAndUndo}.ts`）+ 证据检索（`src/pages/AIAssistant/utils/inspectorEvidenceSearch.ts`）+ UI 组件（`src/components/AIAssistant/*`，含 257L `InspectorPanel.tsx` 与 Schema 驱动 14 字段 `AgentPendingApprovalCard.tsx`）+ 桥接层（`src/services/aiAgentBridge.ts`）
+- 共享契约与类型层：`src/types/electronApi.ts`（唯一 Preload API 契约真源）、`src/types/aiAgent.ts`、`src/types/ai.ts`、`src/shared/ai/reflectionContract.ts`、`src/shared/ai/*`
+- 主进程 Agent 运行时与 Provider 层：`electron/ai/agentIpc.ts`（87L 薄 IPC 注册）→ `electron/ai/agentRuntimeService.ts` + `electron/storage/agentIdempotencyRepository.ts`（SQLite `agent_committed_idempotency` 表）→ `electron/ai/agent/agentLoop.ts`（344L 薄门面）+ 拆分运行模块（`runPreflight` / `stepRunner` / `toolExecutor` / `checkpointLifecycle` / `checkpointState` / `responseGuards` / `toolMessageFormatting` / `tier0Perception` / `contextHygiene` / `replyStylePolish`）+ Provider 传输层（`providers/httpTransport.ts` / `openaiCompatible.ts` / `azureOpenAI.ts` / `structuredOutput.ts`）+ 统一 JSON 恢复（`electron/ai/jsonRecovery.ts`）
+- 主进程工具总线、技能与记忆层：`electron/ai/tools/toolContract.ts` + `toolRegistry.ts` + `toolMiddleware.ts` + `riskPolicy.ts`（唯一风险分级与写策略真源）+ `hitlGate.ts` + `undoTypes.ts` + `agentUndo.ts` + `writeTools.ts`（34L 聚合入口）+ 10 个业务域实现（`electron/ai/tools/domains/*.ts`）+ `readTools.ts` / `notesTools.ts` / `memoryTools.ts` / `focusControlTools.ts` / `signatureTools.ts` / `skillTools.ts` / `toolCatalogTiers.ts` / `toolDiscoveryTools.ts`；内置 6 套权威技能（`electron/ai/skills/*/SKILL.md`）与双层画像记忆（`electron/ai/memory/*`）
 
 核心原则：
 
-- parse 阶段只产出候选，不直接执行写库
-- 真正落库走 commands / repositories 边界
-- 结构化输出必须匹配 schema，再进入候选卡编辑和确认
-- parse 结果现在会保留规范化报告警告，命令确认前会走共享候选校验，不再把字段级问题静默吞掉
-- 聊天助手仍必须让模型只提出候选或动作 proposal，实际写入继续走 commands / repositories
-- 低风险动作可以自动执行，但必须可撤销；中高风险动作必须确认；删除、批量、同步、账号、设备、API key 类动作默认阻断
+- 所有对话、快速记录、本地回看、周复盘与陪跑统一走主进程 Agent 单轨运行时（`ai:agent-run` / `ai:agent-resume` / `ai:agent-reject` / `ai:agent-undo`）
+- 低风险单目标写入（Tier A）自动落库并附带可验证写后指纹的逆操作撤销令牌；中高风险/破坏性/批量/复合衍生待办（Tier B）经 SQLite 持久化检查点暂停并弹出可勾选/改参审批卡，确认前绝不落盘；敏感凭据拒写、锁定画像禁覆写、无痕隔离、`local_only` 隐私隔离与外部 MCP `internalOnly` 隔离由主进程确定性守门
+- 单步默认仅向大模型挂载 42 项瘦身 Core 工具（17.3 KB），其余低频领域工具通过严格尾追的 `tools.load_extra` 按需扩展，保持 KV Cache 前缀稳定命中
+
+> **历史段落说明**：下文 §2.1–§4.10 保留了历史演进决策记录，其中提及的 `parseInput.ts`、`coach.ts`、`freeformChat.ts`、`recallAnswer.ts`、`aiChatOrchestrator.ts`、`aiActionProposalBuilder.ts`、`aiActionRiskPolicy.ts`、`aiActionExecutor.ts`、`aiClarificationFlow.ts`、`aiAssistantAutoActions.ts`、`CandidateCards.tsx`、`ActionProposalCards.tsx`、`workbenchSync.ts`、`ReflectionConsentModal.tsx`、`aiPendingMemoryReminder.ts` 等均已在 2026-12-24 Wave 3 重构中正式退场，请勿据此恢复；现行代码位置以本节与文末「Wave 3 架构瘦身与单轨收口重构」小节为准。
 
 ### 1.1 当前界面收口（2026-12-10）
 
@@ -1272,21 +1271,17 @@ UI 实现注意：
 
 ## 5. 高频测试入口
 
-- `electron/ai/parseInput.test.ts`
-- `src/shared/ai/schemas.test.ts`
-- `src/shared/ai/taskDateResolution.test.ts`
-- `src/pages/AIAssistant/index.test.tsx`
-- `src/services/aiAssistantAutoActions.test.ts`
-- `src/services/aiAssistantQuery.test.ts`（只读查询与日期锚定）
-- `src/services/wellnessTrends.test.ts`（晚睡谓词 / 逐日质量口径）
-- `src/services/aiAssistantContextPack.test.ts`（证据排序 / 区间召回 / 证据扩容）
-- `electron/ai/providers/agentStep.test.ts`、`electron/ai/toolSchemaFreeze.test.ts`、`electron/ai/xmlReactFallback.test.ts`
-- `electron/storage/zhSegmenter.test.ts`、`electron/storage/ftsIndexRepository.test.ts`、`electron/storage/agentMemoryRepository.test.ts`、`electron/storage/agentPendingRunRepository.test.ts`
-- `electron/ai/agent/agentLoop.test.ts`、`electron/ai/agent/tier0Perception.test.ts`、`electron/ai/agent/contextHygiene.test.ts`、`electron/ai/agentIpc.test.ts`
-- `electron/ai/tools/*.test.ts`（`readTools` / `writeTools` / `notesTools` / `signatureTools` / `skillTools` / `memoryTools` / `hitlGate` / `toolRegistry`）
-- `electron/ai/skills/skillLoader.test.ts`、`electron/ai/skills/skillHintRouter.test.ts`、`electron/ai/skills/skillTriggerBoundaries.test.ts`
-- `electron/ai/memory/*.test.ts`（`memoryGuards` / `inlineMemoryExtractor` / `sleepTimeConsolidator` / `softCommitments`）、`electron/ai/memoryIpc.test.ts`
-- `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.test.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.test.tsx`、`src/components/AIAssistant/ChatMermaidBlock.test.tsx`、`src/components/AIAssistant/ChatCodeBlock.test.tsx`、`src/components/AIAssistant/workbenchSync.test.ts`、`src/components/AIAssistant/ComposerBar.test.tsx`、`src/components/AIAssistant/ChatMessageList.test.tsx`、`src/components/AIAssistant/InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`、`electron/ai/tools/agentUndo.test.ts`、`electron/ai/eval/agentEvalRunner.test.ts`、`electron/ai/eval/evalPipelineScripts.test.ts`
+### 5.1 Wave 3 现行核心测试入口（2026-12-24 更新）
+
+- 主进程 Agent 运行时与 IPC：`electron/ai/agent/agentLoop.test.ts`、`electron/ai/agent/tier0Perception.test.ts`、`electron/ai/agent/contextHygiene.test.ts`、`electron/ai/agent/replyStylePolish.test.ts`、`electron/ai/agentIpc.test.ts`、`electron/storage/agentIdempotencyRepository.test.ts`
+- Provider、JSON 恢复与协议边界：`electron/ai/providers/agentStep.test.ts`、`electron/ai/toolSchemaFreeze.test.ts`、`electron/ai/xmlReactFallback.test.ts`、`electron/ai/jsonRecovery.test.ts`、`electron/ai/reflection.test.ts`
+- 工具总线、风险策略与撤销：`electron/ai/tools/{readTools,writeTools,notesTools,focusControlTools,signatureTools,skillTools,memoryTools,hitlGate,riskPolicy,toolCatalogTiers,toolRegistry,agentUndo,round4CalendarTools}.test.ts`
+- 6 套权威技能、SQLite FTS5 与记忆中心：`electron/ai/skills/{skillLoader,skillHintRouter,skillTriggerBoundaries}.test.ts`、`electron/storage/{zhSegmenter,ftsIndexRepository,agentMemoryRepository,agentPendingRunRepository}.test.ts`、`electron/ai/memory/*.test.ts`、`electron/ai/memoryIpc.test.ts`
+- 共享契约与中文化守卫：`src/shared/ai/reflectionContract.test.ts`、`electron/uiChineseCopy.test.ts`
+- 渲染层三套 Store、证据检索与工作台组件：`src/pages/AIAssistant/stores/stage3Stores.integration.test.tsx`、`src/pages/AIAssistant/stores/useAIChatSessionStore.test.ts`、`src/pages/AIAssistant/utils/inspectorEvidenceSearch.test.ts`、`src/pages/AIAssistant/index.test.tsx`、`src/pages/AIAssistant/AIAssistant.agentRuntime.test.tsx`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`、`src/services/aiAgentBridge.test.ts`、`src/components/AIAssistant/{AgentPendingApprovalCard,ChatCodeBlock,ChatMermaidBlock,ChatMiniChartBlock,ChatMessageList,ChatShell,ComposerBar,InspectorPanel,MemoryCenterModal,ModelSelect,ProfileAndMemoryPanel,StartupDotMatrixBackground,useAIChatController,useAIChatModelOptions}.test.ts*`
+- 离线与真人化评测：`electron/ai/eval/{agentEvalRunner,evalPipelineScripts,evalDbProtect,guardAndSkillFuzz,hitlUndoAndSecurityStress,llmJudge}.test.ts`、`npm run eval:l1`、`npm run eval:wild`、`npm run eval:persona`
+
+> 已随 Wave 3 退场的历史测试文件（不再作为入口）：`electron/ai/parseInput.test.ts`、`src/shared/ai/schemas.test.ts`、`src/shared/ai/taskDateResolution.test.ts`、`src/services/aiAssistantAutoActions.test.ts`、`src/services/aiAssistantQuery.test.ts`、`src/services/aiAssistantContextPack.test.ts`、`src/services/aiActionSafety.test.ts`、`src/components/AIAssistant/workbenchSync.test.ts`。
 
 ## 6. 搜索关键词
 
@@ -1450,3 +1445,36 @@ UI 实现注意：
 - **15 套技能合并为 6 套权威技能**：通过 `git rm` 退场 12 个重叠旧技能目录，沉淀为 `capture-and-triage`、`planning-and-study`、`reflection-and-insights`、`notes-knowledge-curator`、`local-recall`、`emotional-support`（`skillLoader.ts` 内置 12 项历史别名零破坏兼容）；`skillHintRouter.ts` 移除 13 条竞争性关键词路由，仅保留「存入笔记」前缀与纯低落情绪支持。
 - **复合输入默认打包可勾选确认卡 + 聊天内联勾选 UI**：`task.create` 新增可选 `requireConfirmation?: boolean`（经 `hitlGate.ts` 升为 Tier B）；粘贴日记模板、群/教务通知或会议纪要时主记录（昨日日记、三餐等）直接落库，未勾选 `[ ]` 项/明日计划/截止待办批量打包进同一张可勾选确认卡；`AgentPendingApprovalCard.tsx` 在聊天 `inline-summary` 形态直接开放逐项勾选框与「确认执行（已选 N/M 项）」「在工作台细调」「取消操作」按钮。
 - **无脚本野生盲测集 `eval:wild`**：新增 `electron/ai/eval/realUser/wildBlindCases.ts`、`wildBlind.runner.ts`、`scripts/eval/run-eval-wild.mjs`（`W01`–`W10` 共 10 组真实盲测，覆盖能力试探、500 字复合模板部分取消勾选、半截话补价、原始微信群通知、否定/假设陷阱、跨主题急转弯、`tools.load_extra` 按需扩展、矛盾日期、深度思考与安全底线），真机 DeepSeek 复跑达到 10/10 PASS。
+
+### Wave 3 架构瘦身与单轨收口重构（2026-12-24，当前生效形态）
+
+实施计划：`docs/plans/2026-12-23-wave3-architecture-slimming-refactor-plan.md`。按三阶段（Stage 1 合同冻结与核心止血 → Stage 2 主进程模块化与工具/技能/旧轨道瘦身 → Stage 3 前端工作台单向数据流重构与实机封版）完成全链路瘦身：
+
+- **主进程 Agent 运行时与 IPC 拆分**：
+  - `electron/ai/agent/agentLoop.ts` 由 3,656 行收敛为 344 行薄门面（`-90.6%`），拆分出 7 个单职责模块：`runPreflight.ts`（前置校验/快速路径，含静默系统提示防复述护栏）、`stepRunner.ts`（单步推理循环）、`toolExecutor.ts`（工具分派与严格尾追加载）、`checkpointLifecycle.ts`（HITL 挂起与恢复锁序，先占锁再验版本号并在冲突/异常时原子回滚至 `awaiting_approval` 杜绝 TOCTOU 竞态）、`checkpointState.ts`（检查点状态结构）、`responseGuards.ts`（确定性安全底线）、`toolMessageFormatting.ts`（工具回执格式化）。
+  - `electron/ai/agentIpc.ts` 由 1,059 行收敛为 87 行薄 IPC 适配（`-91.8%`），运行时编排迁入 `electron/ai/agentRuntimeService.ts`（963L）；已提交写操作幂等键由内存 `Set` 升级为 SQLite 持久化仓库 `electron/storage/agentIdempotencyRepository.ts`（`agent_committed_idempotency` 自建表 + 7 天 TTL 自动清理，不改变 `SCHEMA_VERSION = 2`）。
+  - Provider 通信抽离 `electron/ai/providers/httpTransport.ts`（805L，单遍 SSE 解析 + 流前瞬时网络断开 1 次自动重试）与统一 JSON 恢复器 `electron/ai/jsonRecovery.ts`（242L）。
+- **工具层按域拆分、风险真源统一与 Schema 瘦身**：
+  - `electron/ai/tools/writeTools.ts` 由 9,015 行收敛为 34 行聚合导出（`-99.6%`），拆分为 10 个独立业务域文件 `electron/ai/tools/domains/{tasks,taskBatch,journals,wellness,sleep,habits,focus,progress,calendar,settings}.ts`（均 `<= 1,120L`）+ 公共管线 `toolMiddleware.ts`（777L）+ `sharedToolUtils.ts`（1,086L）+ `riskPolicy.ts`（468L，统一 Tier A/B/C 分级与写保护规则真源）+ `undoTypes.ts`（407L，强类型撤销快照契约）。
+  - 关键语义与安全修复：`habit.archive` 统一同时写 `archived: true` 与 `deletedAt`（兼容旧读取侧）；外部 MCP 工具暴露通过 `listDefinitions({ excludeInternal: true })` 物理隔离 `internalOnly` 工具（92 项对外，零泄露 `skills.*` / `tools.load_extra`）并在 `batchUndoManager` 增设批后水位防误回滚守卫。
+  - 工具 Schema 冻结瘦身与严格尾追 KV Cache 保活：全量 95 项工具 Schema 字节由 `46,453 B` 降至 `33,762 B`（`-27.32%`），默认 Core 42 项工具由 `25,391 B` 降至 `17,323 B`（`-31.78%`；保留 `focus.start` 等对象字段紧凑形态说明防止参数退化）；`tools.load_extra` 严格按首次加载顺序追加到 Frozen 前缀尾部，防止中途重排破坏模型前缀缓存。
+- **旧版双轨退场与契约收口**：
+  - 彻底移除旧版前端/主进程双轨死代码（`parseInput.ts`、`coach.ts`、`freeformChat.ts`、`recallAnswer.ts`、`aiChatOrchestrator.ts`、`aiActionProposalBuilder.ts`、`aiActionRiskPolicy.ts`、`aiActionExecutor.ts`、`aiClarificationFlow.ts`、`aiAssistantAutoActions.ts`、`CandidateCards.tsx`、`ActionProposalCards.tsx`、`workbenchSync.ts`、`ReflectionConsentModal.tsx`、`aiPendingMemoryReminder.ts` 及 6 条废弃 IPC 通道）。
+  - 统一 Preload 契约至 `src/types/electronApi.ts`（395L）、反思信共享契约至 `src/shared/ai/reflectionContract.ts`（406L）；内置技能收口为 6 套权威技能（移除 12 项旧别名残留）。
+- **前端工作台 Stage 3 单向数据流重构**：
+  - 拆分 3 套独立单向 Store：`src/pages/AIAssistant/stores/useAIChatSessionStore.ts`（会话/草稿/设置/模型同步）、`useAgentTurnRunner.ts`（主进程回合执行/流式事件/重试/中止）、`useAgentApprovalAndUndo.ts`（HITL 审批改参/冲突刷新/LIFO 撤销队列与手动编辑覆盖确认）。
+  - 独立右侧本地依据检索工具 `src/pages/AIAssistant/utils/inspectorEvidenceSearch.ts`（256L）；`src/pages/AIAssistant/index.tsx` 降至 839L、`InspectorPanel.tsx` 降至 257L；`AgentPendingApprovalCard.tsx` 升级为 Schema 驱动 14 字段内联编辑/勾选审批卡；退出无痕模式严格清理会话态零残留。
+  - 状态复杂度大幅收敛（`src/pages/AIAssistant/*` + `useAIChatController.ts`）：`useState` 降至 4、`useRef` 降至 15、`useEffect` 降至 14、`useReducer` 增至 5。
+- **Wave 3 真模型封版评测与多轮真人化实测加固（2026-12-24，Official DeepSeek 全量 62/62 PASS）**：
+  - **多轮实测发现并就地修复的 7 项生产缺陷**：
+    1. `xmlReactFallback.ts` 新增裸 XML `<function_calls>` / `<invoke name="...">...</invoke>` 与尾随 `</result>` 批处理挽救及围栏感知流式过滤（根治 `S22` 首轮裸 XML 调用泄露）；
+    2. `readTools.ts` 修复 `normalizeReadableProgressConfig` 对小时制时间型进度项目直接暴露原始分钟数导致模型误判“90/30 单位不统一”的投影缺陷，统一换算为显示单位并附带 `currentMinutes`/`totalMinutes`（根治 `W14` 假警报）；
+    3. `responseGuards.ts` 补齐假写入/假查库边角表达（如“已直接建好”“新的周回顾写好了”“具体时间定在 … 了”“确认卡已经发出”“帮我核查一遍最新数据”），并避免将“健康写入权限”名词误判为显式写操作（根治 `P15`、`P18`、`S18`、`S22`、`P23`）；
+    4. `domains/settings.ts` 补齐 `settings.update_public` 描述与 `patch` 字段说明中的 `ai.allowWellnessWrites` 与高低风险同轮自动拆卡说明（根治 `P18` 首轮误以为无权改健康开关）；
+    5. `skillHintRouter.ts` + `runPreflight.ts` 为非只读显式技能与假写入自检补充权限边界提示，切断从 `local-recall` 切出后的历史只读态幻觉传染（根治 `P15`）；
+    6. `stepRunner.ts` / `agentRuntimeService.ts` 支持可选 `compactionMaxTokens` 覆盖（生产态仍保持模型真实 `contextWindowTokens = 128k` 高缓存命中，`S36`/`S39` 可在 `16_000` 预算下确定性压测真模型线上历史压缩与摘要留存）；
+    7. 同步 `P18` 习惯归档核验口径与 BUG-02（`archived=true` + `deletedAt`）一致。
+  - **模拟真人测试集扩容（52 → 62 组，全量实测 62/62 PASS）**：
+    - `eval:persona` 扩容至 **24 组（`P1`–`P24`）**，新增 `P19`（健康写入关闭护栏与开权恢复）、`P20`（小时制进度零倍增与中途撤销重记）、`P21`（并发手改真实 `version_conflict` → `refreshPending` 续签成功）、`P22`（置顶记忆必召回 + 失效记忆隔离 + 笔记改名移动）、`P23`（深度思考大库批量改期 + 代码块密钥/敏感设置防线）、`P24`（凌晨 4 点换日线逻辑昨日 + 月末重复任务与倒计时），全部 **24/24 PASS**（新 6 组均分 4.83/5.0，0 泄露）；
+    - `eval:wild` 扩容至 **14 组（`W01`–`W14`）**，新增 `W11`–`W14` 覆盖健康开关混合分流、Markdown 代码块/表格密钥脱敏、笔记库按需整理与深度思考小时制项目归档，全量回归 `artifacts/eval/wild-runs/goal-final/` 达到 **14/14 PASS**（独立裁判均分 **4.59/5.0**，0 假报错 / 0 漏提待办 / 0 机械腔 / 0 泄露）；
+    - `eval:real` 24 组多轮对抗固定剧本（`S01`–`S47`）**24/24 PASS**（含 `S36`、`S39` 线上真实历史压缩与审批恢复）。

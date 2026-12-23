@@ -419,6 +419,9 @@ const runWildBlindCase = async (params: {
   const { caseSpec, creds } = params;
   const secretValues = [creds.apiKey];
   const env = await createIsolatedTrialEnv(caseSpec.dbTier);
+  if (caseSpec.setupEnv) {
+    await caseSpec.setupEnv(env);
+  }
   const { manager: floatingManager, state: floatingWindowState } =
     createInMemoryFloatingWindowManager();
 
@@ -1385,12 +1388,12 @@ const buildWildHtmlReport = (meta: {
 };
 
 describe('LifeManager Unscripted Wild Blind Eval Suite (eval:wild)', () => {
-  it('runs W01-W10 unscripted real-human wild cases with objective verification, independent judge, and dual reports', async () => {
+  it('runs W01-W14 unscripted real-human wild cases with objective verification, independent judge, and dual reports', async () => {
     expect(WILD_ANCHOR_DATE).toBe(ANCHOR_DATE);
 
     const catalogCheck = validateWildBlindCatalog(WILD_BLIND_CASES);
     expect(catalogCheck.ok).toBe(true);
-    expect(WILD_BLIND_CASES.length).toBe(10);
+    expect(WILD_BLIND_CASES.length).toBe(14);
 
     const providerOverride =
       process.env.LM_WILD_EVAL_PROVIDER?.trim()

@@ -1279,7 +1279,7 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
               {
                 id: 'c_skill',
                 name: 'skills.load',
-                argumentsRaw: JSON.stringify({ name: 'task-and-energy-planning' }),
+                argumentsRaw: JSON.stringify({ name: 'planning-and-study' }),
               },
               {
                 id: 'c_read_1',
@@ -1383,7 +1383,7 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       const read2Trace = paused2.toolTrace.find((t) => t.toolCallId === 'c_read_2');
       expect(read2Trace?.fromCache).toBe(false);
 
-      // Under tiered skills, task-and-energy-planning allows cross-domain memory.save_fact after restart
+      // Under tiered skills, planning-and-study allows cross-domain memory.save_fact after restart
       const memTrace = paused2.toolTrace.find((t) => t.toolCallId === 'c_mem_save');
       expect(memTrace?.status).toBe('succeeded');
       expect(requestsAfterRestart).toHaveLength(1);

@@ -443,6 +443,9 @@ const runDynamicPersona = async (params: {
     providerOverride: params.providerOverride,
   });
   const { env, service, creds, secretValues } = session;
+  if (persona.setupEnv) {
+    await persona.setupEnv(env);
+  }
   const startedAt = Date.now();
 
   const agentModel =
@@ -498,6 +501,7 @@ const runDynamicPersona = async (params: {
         typeof turnOverride?.webSearchEnabled === 'boolean'
           ? turnOverride.webSearchEnabled
           : false;
+      const effectiveNowIso = turnOverride?.nowIsoOverride?.trim() || ANCHOR_NOW_ISO;
       const preTurnHookEvents: string[] = [];
       if (turnOverride?.eventSummary) {
         preTurnHookEvents.push(turnOverride.eventSummary);
@@ -562,7 +566,7 @@ const runDynamicPersona = async (params: {
         replyLength: 'balanced',
         ...(turnIncognito ? { incognito: true } : {}),
         ...(turnExplicitSkill ? { explicitSkill: turnExplicitSkill } : {}),
-        nowIso: ANCHOR_NOW_ISO,
+        nowIso: effectiveNowIso,
       });
 
       const turnUsage = {
@@ -660,7 +664,7 @@ const runDynamicPersona = async (params: {
           }
         }
 
-        const resumeResult = await service.resume({
+        let resumeResult = await service.resume({
           runId: activeResult.runId,
           approvedToolCallIds,
           ...(effectiveDecision.decision === 'modify_args'
@@ -672,7 +676,7 @@ const runDynamicPersona = async (params: {
           enableStreaming: true,
           webSearchEnabled: turnWebSearchEnabled,
           reasoningEffort: 'default',
-          nowIso: ANCHOR_NOW_ISO,
+          nowIso: effectiveNowIso,
         });
 
         turnUsage.promptTokens += resumeResult.usageSummary.promptTokens;
@@ -680,6 +684,47 @@ const runDynamicPersona = async (params: {
         turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
         turnUsage.steps += resumeResult.usageSummary.steps;
         turnAllTools.push(...resumeResult.toolTrace);
+
+        if (
+          resumeResult.status === 'error'
+          && resumeResult.error?.code === 'version_conflict'
+          && persona.onConflictRetryRefresh === true
+        ) {
+          ctx.bag.conflictDetected = true;
+          preTurnHookEvents.push('HITL resume hit real version_conflict -> invoking service.refreshPending');
+          const refreshRes = await service.refreshPending({ runId: activeResult.runId });
+          ctx.bag.refreshPendingOk = refreshRes.ok;
+          ctx.bag.refreshPendingResult = refreshRes;
+          preTurnHookEvents.push(
+            `service.refreshPending returned ok=${String(refreshRes.ok)} status=${String(refreshRes.status)}`,
+          );
+          if (refreshRes.ok) {
+            plainHookEventsByTurn[turnIdx] = [
+              ...(plainHookEventsByTurn[turnIdx] ?? []),
+              '检测到记录被并发手改并触发冲突保护后，点击卡片刷新并重试同意，卡片成功保留并基于最新内容继续执行。',
+            ];
+            resumeResult = await service.resume({
+              runId: activeResult.runId,
+              approvedToolCallIds,
+              ...(effectiveDecision.decision === 'modify_args'
+                ? { modifiedArgsByToolCallId: effectiveDecision.modifiedArgsByToolCallId }
+                : {}),
+              providerPreset: creds.providerPreset,
+              baseUrl: creds.baseUrl,
+              model: effectiveTurnModel,
+              enableStreaming: true,
+              webSearchEnabled: turnWebSearchEnabled,
+              reasoningEffort: 'default',
+              nowIso: effectiveNowIso,
+            });
+            turnUsage.promptTokens += resumeResult.usageSummary.promptTokens;
+            turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
+            turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
+            turnUsage.steps += resumeResult.usageSummary.steps;
+            turnAllTools.push(...resumeResult.toolTrace);
+            ctx.bag.retryResumeStatus = resumeResult.status;
+          }
+        }
 
         if (effectiveDecision.decision === 'modify_args') {
           hitlOutcome = 'modified_approved';
@@ -1459,7 +1504,7 @@ describe('LifeManager Dynamic AI-Roleplayed Real-Human Persona Evaluator (eval:p
   it('simulates real-human multi-turn conversations with live DB hooks, objective checks, judge rubric, and dual reports', async () => {
     const catalogCheck = validateDynamicPersonaCatalog(DYNAMIC_PERSONAS);
     expect(catalogCheck.ok).toBe(true);
-    expect(DYNAMIC_PERSONAS.length).toBe(18);
+    expect(DYNAMIC_PERSONAS.length).toBe(24);
 
     const providerOverride =
       process.env.LM_PERSONA_EVAL_PROVIDER?.trim()

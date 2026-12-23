@@ -151,6 +151,8 @@ export interface ScenarioSpec {
   enableStreaming?: boolean;
   replyLength?: AIReplyLength;
   incognito?: boolean;
+  /** 可选覆盖长对话压缩上限（用于确定性压测真模型线上压缩与摘要留存链路）。 */
+  compactionMaxTokens?: number;
   turns: TurnSpec[];
   postScenarioCheck?: (ctx: ScenarioContext) => string[] | Promise<string[]>;
 }
@@ -388,6 +390,7 @@ export const createLiveAgentSession = async (options: {
   dbTier: DbTier;
   providerOverride?: string;
   budgetMs?: number;
+  compactionMaxTokens?: number;
 }): Promise<LiveAgentSessionHandle> => {
   const creds = resolveRealEvalCredentials(options.providerOverride);
   const secretValues = [creds.apiKey];
@@ -532,6 +535,9 @@ export const createLiveAgentSession = async (options: {
     onJournalMutated: env.syncJournal,
     syncJournalMirror: env.syncJournal,
     budgetMs: options.budgetMs ?? 180_000,
+    ...(options.compactionMaxTokens !== undefined
+      ? { compactionMaxTokens: options.compactionMaxTokens }
+      : {}),
     onStreamDelta: (_runId, event) => {
       activeStreamEvents.push({ kind: event.kind, payload: event.payload });
     },
@@ -580,6 +586,9 @@ export const runScenario = async (
   const session = await createLiveAgentSession({
     dbTier: spec.dbTier,
     providerOverride: options.providerOverride,
+    ...(spec.compactionMaxTokens !== undefined
+      ? { compactionMaxTokens: spec.compactionMaxTokens }
+      : {}),
   });
   const { env, service, creds, secretValues } = session;
   const startedAt = Date.now();
