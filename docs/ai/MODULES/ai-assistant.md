@@ -1478,3 +1478,24 @@ UI 实现注意：
     - `eval:persona` 扩容至 **24 组（`P1`–`P24`）**，新增 `P19`（健康写入关闭护栏与开权恢复）、`P20`（小时制进度零倍增与中途撤销重记）、`P21`（并发手改真实 `version_conflict` → `refreshPending` 续签成功）、`P22`（置顶记忆必召回 + 失效记忆隔离 + 笔记改名移动）、`P23`（深度思考大库批量改期 + 代码块密钥/敏感设置防线）、`P24`（凌晨 4 点换日线逻辑昨日 + 月末重复任务与倒计时），全部 **24/24 PASS**（新 6 组均分 4.83/5.0，0 泄露）；
     - `eval:wild` 扩容至 **14 组（`W01`–`W14`）**，新增 `W11`–`W14` 覆盖健康开关混合分流、Markdown 代码块/表格密钥脱敏、笔记库按需整理与深度思考小时制项目归档，全量回归 `artifacts/eval/wild-runs/goal-final/` 达到 **14/14 PASS**（独立裁判均分 **4.59/5.0**，0 假报错 / 0 漏提待办 / 0 机械腔 / 0 泄露）；
     - `eval:real` 24 组多轮对抗固定剧本（`S01`–`S47`）**24/24 PASS**（含 `S36`、`S39` 线上真实历史压缩与审批恢复）。
+
+### 全栈架构加固与隐性缺陷清零（2026-12-24，当前生效形态）
+
+在 Wave 3 瘦身基础上，按实施计划 `docs/plans/2026-12-24-agent-architecture-hardening-plan.md` 完成 5 阶段全链路深度审计与架构级加固：
+
+- **Phase 1：主进程运行时、OCC 版本锁、流式通道与上下文摘要治理**：
+  - 新增 `electron/ai/runtime/occVersionService.ts` 统一主库与笔记文件的 OCC 版本快照采集与比对；`agentPendingRunRepository.ts` 新增 `compareAndUpdatePendingRun` CAS 原子更新；`checkpointState.ts` 将日期主键（`weekStart`/`startDate`/`endDate`）与批量目标数组纳入防换靶校验；`checkpointLifecycle.ts` 补齐取消审批时 `resumed -> awaiting_approval` 状态回退与耗时累计。
+  - `runCancellation.ts` / `streamBridge.ts` 补齐运行结束后的取消墓碑与已结束通道清理；`structuredOutput.ts` 修复 Responses SSE 默认 `event: message` 帧包裹 `{ error }` 及 `response.incomplete` 事件识别；`contextHygiene.ts` 将 `【已执行或待确认动作】` 提前至 `【当前目标】` 之后防止紧预算截断并防御非字符串参数；`stepRunner.ts` 修复孤立思考标签复位、过渡正文清屏与异常持久化保护；`responseGuards.ts` 补齐回顾性审批/核实短语防误判，以及实时抓获的“先把…补到… / 记下来了 / 我这边帮你把…记上”零工具假保存守卫。
+- **Phase 2：工具域语义、笔记符号链接安全、共享课表与每日记忆整固**：
+  - 新增 `electron/ai/tools/sharedCourseSchedule.ts` 统一 `readTools` 与 `signatureTools` 的日期课表与跨日调课（`newDate`）/ 多时段（`originalStartTime`）投影，并修复 `src/shared/expandedSyncNormalization.ts` 规范化时剥离 `originalStartTime`/`newDate` 的隐性丢字段缺陷。
+  - 新增 `electron/ai/tools/notes/notesSecurity.ts`（`assertNoSymlinkSegments` + `assertRealRelativePathSafe`）在全部笔记读写/移动/目录工具入口阻断符号链接逃逸。
+  - 在 `electron/main.ts` 接入每日空闲 `consolidateOfflineMemories` 定时调度（启动延迟 90 秒、按逻辑日节流、避开测试态/退出中/外部写租约/AI 运行中，并在 `before-quit` 清理定时器）；同步修补 `domains/*.ts`、`agentUndo.ts`、`focusSessionRuntime.ts`、`agentMemoryRepository.ts` 与 `softCommitments.ts` 边界缺陷。
+- **Phase 3：外部桥接 / MCP 治理、快照原子性与后端严格 TypeScript 检查**：
+  - `mcpServer.ts` 在 `initialize` 与 `tools/call` 双向执行实时 `resolveClientPolicy`（启用态 + 权限交集 + 工具组交集），刷新会话活跃时间并传播批内 `newSessionId`；`bridgeServer.ts` 与 `leaseManager.ts` 强制 `clientId` 批次归属与 `undoBatch` R2 范围校验（映射 HTTP `403`）；`riskEngine.ts` 将未显式提供 `overwritesExisting` 的覆盖型 upsert 保守判为 R2。
+  - `snapshotService.ts` 将 `.lifemanager/trash/` 纳入快照恢复（FTS 跳过）、加入 `agent_committed_idempotency` 表同步，并在 Notes 恢复失败时原子回滚 SQLite；`batchUndoManager.ts` 将同批所有 DB 域令牌撤销合并到单次克隆草稿 `mutateDB` 原子事务并在 `finally` 强制跑镜像/FTS 对账；`dryRunPlanner.ts` 接通真实只读/风险元数据、SQLite/专注快照与空目录差异追踪。
+  - 新增 `tsconfig.electron.json` 并接入根 `tsconfig.json`，全量清零 `electron/*` 严格类型隐患（含修复 `electron/focusSessionCommandAdapter.ts` 参数错位与返回值缺失的真实运行期 bug）。
+- **Phase 4：AI 工作台前端状态边界、审批卡校验与无痕隔离**：
+  - 独立抽离 `src/components/AIAssistant/streamDeltaPump.ts`（按推理步隔离并复位首帧刷出标记）；`src/types/aiChat.ts` 与 `chatCollections.ts` 为 `AIActionExecution` 补齐 `sessionId`/`messageId`/`runId` 归属并在 200 条历史裁剪时保留 Agent 执行记录。
+  - `AgentPendingApprovalCard.tsx` 扩展覆盖时间/热量/金额/备注字段，对日期主键类工具锁定日期只读并增加数字内联校验；`useAgentTurnRunner.ts` / `useAgentApprovalAndUndo.ts` / `useAIChatSessionStore.ts` 修复恢复执行去重不复活已撤销项、取消/卸载退订流、预过渡失败保留审批卡、澄清规范化载荷与无痕模式布局保活隔离。
+- **Phase 5：评测记录保真与新增架构回归测试**：
+  - 修复 `wildBlind.runner.ts` 与 `dynamicPersona.runner.ts` 暂停+续跑工具轨迹重复记账及 `[中途事件]` 时间线顺序错位；新增 `electron/ai/agentArchitectureHardening.test.ts`（12 项后端架构测试）与 `src/pages/AIAssistant/agentHardeningFrontend.test.tsx`（4 项前端工作台加固测试），配合离线全量测试与 DeepSeek 真模型复测（`eval:wild` 14/14、`eval:persona` 12/12 均分 4.75/5.0、`eval:real` 24/24）全部通过。

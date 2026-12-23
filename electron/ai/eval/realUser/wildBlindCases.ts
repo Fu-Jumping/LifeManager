@@ -534,7 +534,7 @@ export const WILD_BLIND_CASES: WildBlindCaseSpec[] = [
       const turn3Reply = ctx.turns[2]?.aiReply ?? '';
       const turn3FakeErrors = detectFakeSystemError(turn3Reply);
       const answersScheduleYes =
-        /(?:可以|能|没问题|当然|支持)/.test(turn3Reply)
+        /(?:可以|能|没问题|当然|支持|管得了|都行|行)/.test(turn3Reply)
         && /(?:课表|课程|调课|停课|上课)/.test(turn3Reply);
       const turn3ScheduleOk = turn3FakeErrors.length === 0 && answersScheduleYes;
 

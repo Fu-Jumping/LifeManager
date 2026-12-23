@@ -529,6 +529,18 @@ Wave 3 完成旧双轨退场与主进程/渲染层模块化拆分后，新增与
   - 动态角色 `eval:persona`：`npm run eval:persona -- --provider deepseek --personas P1,P5,P8,P13,P16 --out-dir artifacts/eval/persona-runs/wave3-final`（Wave 3 终验 5/5 PASS / 25/25 客观核验 / 裁判均分 4.60 / 85.91% KV Cache 命中率 / 118.8s）。
 - **已随旧双轨退场移除的历史测试文件**：`electron/ai/parseInput.test.ts`、`src/shared/ai/schemas.test.ts`、`src/shared/ai/taskDateResolution.test.ts`、`src/services/aiAssistantAutoActions.test.ts`、`src/services/aiAssistantQuery.test.ts`、`src/services/aiAssistantContextPack.test.ts`、`src/services/aiActionSafety.test.ts`、`src/components/AIAssistant/workbenchSync.test.ts`。
 
+### 3.9.5 AI Agent 全栈架构加固回归入口（2026-12-24 新增）
+
+- **主进程严格类型检查**：`npx tsc -b` 现通过根 `tsconfig.json` 引用 `tsconfig.electron.json`，全量校验 `electron/*` 与 `src/*`（0 错误门禁）。
+- **新增后端架构加固定向单测（12 项）**：
+  - `npx vitest run --config vitest.electron.config.ts electron/ai/agentArchitectureHardening.test.ts --reporter=verbose`（覆盖统一 OCC 服务、CAS 挂起更新、日期主键/批数组防换靶、回顾核实与假写入守卫、上下文紧预算保动作账本、SSE 错误帧、`notesSecurity` 符号链接阻断、跨日/多时段课表与规范化保真、MCP 实时权限重验与批次归属、笔记垃圾箱快照回滚及单事务原子撤销）。
+- **新增前端工作台加固定向单测（4 项）**：
+  - `npx vitest run src/pages/AIAssistant/agentHardeningFrontend.test.tsx --reporter=verbose`（覆盖审批卡日期主键只读锁与数值校验、`streamDeltaPump` 步切换复位、200 条历史裁剪保留 Agent 执行记录、无痕会话隔离）。
+- **真模型回归验收记录（DeepSeek，2026-12-24）**：
+  - `eval:wild` 14/14 PASS（`artifacts/eval/wild-runs/hardening-r1` 13/14 + 修复 W03 假写入后 `hardening-w03-recheck` 1/1 PASS，裁判 4.5/5.0）；
+  - `eval:persona` 12/12 PASS（`artifacts/eval/persona-runs/hardening-r1`，57/57 客观核验，裁判均分 4.75/5.0，0 泄露）；
+  - `eval:real` 24/24 PASS（`artifacts/eval/real-runs/hardening-r1` 23/24 + 修复 S08 睡眠假写入后 `hardening-s08-recheck` 1/1 PASS，115 轮全通，KV 缓存命中 80.5%）。
+
 ### 3.9.1 本地存储迁移（SQLite）测试入口与真实数据演练
 
 存储层与迁移测试入口：

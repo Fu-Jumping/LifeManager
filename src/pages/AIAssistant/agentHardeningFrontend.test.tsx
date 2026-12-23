@@ -1,0 +1,175 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  pruneUnreachableProposalsAndExecutions,
+  readFromChatCollections,
+} from '../../shared/ai/chatCollections';
+import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
+import { createStreamDeltaPump } from '../../components/AIAssistant/streamDeltaPump';
+import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
+import type { AIActionExecution, AIChatMessage } from '../../types/ai';
+import type { AgentPendingRunSummary } from '../../types/aiAgent';
+
+describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
+  it('preserves Agent executions on 200-message pruning and reads sessionId-owned executions', () => {
+    const agentExec: AIActionExecution = {
+      id: 'agent-exec:call-1',
+      proposalId: 'agent-call:call-1',
+      sessionId: 'sess-1',
+      messageId: 'msg-keep',
+      runId: 'run-1',
+      executedAt: '2026-12-20T10:00:00.000Z',
+      executor: 'auto',
+      commandName: 'task.create',
+      resultSummary: '已创建任务',
+      undoAvailable: true,
+    };
+    const droppedAgentExec: AIActionExecution = {
+      ...agentExec,
+      id: 'agent-exec:call-old',
+      proposalId: 'agent-call:call-old',
+      messageId: 'msg-dropped',
+    };
+
+    const pruned = pruneUnreachableProposalsAndExecutions({
+      proposals: [],
+      executions: [agentExec, droppedAgentExec],
+      droppedMessageIds: new Set(['msg-dropped']),
+    });
+    expect(pruned.executions.map((e) => e.id)).toEqual(['agent-exec:call-1']);
+
+    const keepMsg: AIChatMessage = {
+      id: 'msg-keep',
+      sessionId: 'sess-1',
+      role: 'assistant',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      text: 'ok',
+      status: 'complete',
+      blocks: [{ kind: 'text', text: 'ok' }],
+    };
+    const readExecs = readFromChatCollections(
+      {
+        aiChatSessions: [],
+        aiChatMessages: [keepMsg],
+        aiActionProposals: [],
+        aiActionExecutions: [agentExec],
+      },
+      { target: 'executions', sessionId: 'sess-1' },
+    );
+    expect(readExecs.map((e) => e.id)).toEqual(['agent-exec:call-1']);
+  });
+
+  it('locks date on date-keyed tools and blocks invalid numeric edits inline in AgentPendingApprovalCard', () => {
+    const onApprove = vi.fn();
+    const pendingRun: AgentPendingRunSummary = {
+      runId: 'run-card-1',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-1',
+      status: 'awaiting_approval',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      expiresAt: '2026-12-21T10:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-sleep',
+          toolName: 'sleep.upsert',
+          riskTier: 'tier_b',
+          label: '覆盖睡眠记录',
+          summary: '更新 2026-12-20 睡眠',
+          args: { date: '2026-12-20', duration: 420, memo: '睡得还行' },
+          expectedVersions: [],
+        },
+      ],
+    };
+
+    render(
+      <AgentPendingApprovalCard
+        pendingRun={pendingRun}
+        onApprove={onApprove}
+        onReject={vi.fn()}
+      />,
+    );
+
+    const dateInput = screen.getByLabelText(/日期（不可更改）/);
+    expect(dateInput).toBeDisabled();
+
+    const durationInput = screen.getByLabelText('时长（分钟）');
+    fireEvent.change(durationInput, { target: { value: 'abc' } });
+
+    expect(screen.getByTestId('ai-agent-field-error-tc-sleep-duration')).toBeInTheDocument();
+    const approveBtn = screen.getByRole('button', { name: '确认执行' });
+    expect(approveBtn).toBeDisabled();
+    fireEvent.click(approveBtn);
+    expect(onApprove).not.toHaveBeenCalled();
+
+    // Fix numeric input -> re-enables and serializes as number (not string)
+    fireEvent.change(durationInput, { target: { value: '450' } });
+    expect(screen.queryByTestId('ai-agent-field-error-tc-sleep-duration')).toBeNull();
+    expect(approveBtn).not.toBeDisabled();
+    fireEvent.click(approveBtn);
+    expect(onApprove).toHaveBeenCalledWith({
+      runId: 'run-card-1',
+      approvedToolCallIds: ['tc-sleep'],
+      modifiedArgsByToolCallId: {
+        'tc-sleep': { duration: 450 },
+      },
+    });
+  });
+
+  it('ignores stale out-of-order stepIndex deltas and resets leadingFlushDone on reset', () => {
+    const flushes: string[] = [];
+    const pump = createStreamDeltaPump({
+      shouldIgnore: () => false,
+      onFlush: (snap) => flushes.push(snap.text),
+    });
+
+    pump.handleEvent({ runId: 'r1', kind: 'text-delta', payload: 'Step2 ', at: 't1', stepIndex: 2 } as never);
+    // Out-of-order stale delta from step 1 must be ignored
+    pump.handleEvent({ runId: 'r1', kind: 'text-delta', payload: 'STALE', at: 't2', stepIndex: 1 } as never);
+    expect(pump.getSnapshot().text).toBe('Step2 ');
+
+    // Reset clears text and re-arms immediate leading flush
+    pump.handleEvent({ runId: 'r1', kind: 'reset', payload: '', at: 't3', stepIndex: 3 } as never);
+    const flushCountAfterReset = flushes.length;
+    pump.handleEvent({ runId: 'r1', kind: 'text-delta', payload: 'Fresh', at: 't4', stepIndex: 3 } as never);
+    expect(flushes.length).toBe(flushCountAfterReset + 1);
+    expect(flushes[flushes.length - 1]).toBe('Fresh');
+    pump.clearTimer();
+  });
+
+  it('renders orphaned pendingAgentRuns whose assistantMessageId is not in messages', () => {
+    const orphanRun: AgentPendingRunSummary = {
+      runId: 'run-orphan-1',
+      sessionId: 'sess-1',
+      assistantMessageId: 'missing-msg-id',
+      status: 'awaiting_approval',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      expiresAt: '2026-12-21T10:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-orphan',
+          toolName: 'task.softDelete',
+          riskTier: 'tier_b',
+          label: '孤立待确认任务删除',
+          summary: '确认删除旧任务',
+          args: { taskId: 't-old' },
+          expectedVersions: [],
+        },
+      ],
+    };
+
+    render(
+      <ChatMessageList
+        messages={[]}
+        executions={[]}
+        runtimeMode="standard"
+        onInspect={vi.fn()}
+        pendingAgentRuns={[orphanRun]}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-orphaned-pending-runs')).toBeInTheDocument();
+    expect(screen.getByText('孤立待确认任务删除')).toBeInTheDocument();
+  });
+});

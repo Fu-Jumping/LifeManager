@@ -1054,7 +1054,10 @@ describe('createExternalBridgeServer', () => {
         conflict: true,
         errorCode: 'POST_BATCH_CONFLICT',
       });
-      expect(undoBatch).toHaveBeenCalledWith('b-conflict');
+      expect(undoBatch).toHaveBeenCalledWith('b-conflict', {
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+      });
 
       const forceUndo = await sendRawHttpRequest({
         port: started.port,
@@ -1068,7 +1071,11 @@ describe('createExternalBridgeServer', () => {
         body: JSON.stringify({ batchId: 'b-conflict', force: true }),
       });
       expect(forceUndo.statusCode).toBe(200);
-      expect(undoBatch).toHaveBeenLastCalledWith('b-conflict', { force: true });
+      expect(undoBatch).toHaveBeenLastCalledWith('b-conflict', {
+        force: true,
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+      });
     } finally {
       await server.stop();
     }

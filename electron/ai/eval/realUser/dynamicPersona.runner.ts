@@ -326,6 +326,22 @@ const clampScore = (val: unknown, fallback = 3): number => {
   return Math.max(1, Math.min(5, Math.round(n * 10) / 10));
 };
 
+const mergeDedupToolTrace = (
+  existing: readonly AgentToolTraceItem[],
+  incoming: readonly AgentToolTraceItem[],
+): AgentToolTraceItem[] => {
+  const byId = new Map<string, AgentToolTraceItem>();
+  const order: string[] = [];
+  for (const item of [...existing, ...incoming]) {
+    const key = item.toolCallId || `${item.toolName}:${order.length}`;
+    if (!byId.has(key)) {
+      order.push(key);
+    }
+    byId.set(key, item);
+  }
+  return order.map((key) => byId.get(key)!);
+};
+
 const callIndependentJudge = async (params: {
   creds: LiveEvalCredentials;
   judgeModel: string;
@@ -341,7 +357,7 @@ const callIndependentJudge = async (params: {
           : '';
       const hookLine =
         t.hookEvents.length > 0 ? `\n  [中途事件: ${t.hookEvents.join('；')}]` : '';
-      return `第 ${t.turnIndex} 轮\n用户：${t.userMessage}${cardLine}\n助手：${t.aiReply}${hookLine}`;
+      return `第 ${t.turnIndex} 轮\n用户：${t.userMessage}${cardLine}${hookLine}\n助手：${t.aiReply}`;
     })
     .join('\n\n');
 
@@ -589,7 +605,7 @@ const runDynamicPersona = async (params: {
       let finalErrorCode: string | undefined =
         activeResult.status === 'error' ? activeResult.error?.code : undefined;
       let hitlResumeFailed = false;
-      const turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
+      let turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
       let resumeRounds = 0;
 
       while (
@@ -683,7 +699,7 @@ const runDynamicPersona = async (params: {
         turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
         turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
         turnUsage.steps += resumeResult.usageSummary.steps;
-        turnAllTools.push(...resumeResult.toolTrace);
+        turnAllTools = mergeDedupToolTrace(turnAllTools, resumeResult.toolTrace);
 
         if (
           resumeResult.status === 'error'
@@ -721,7 +737,7 @@ const runDynamicPersona = async (params: {
             turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
             turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
             turnUsage.steps += resumeResult.usageSummary.steps;
-            turnAllTools.push(...resumeResult.toolTrace);
+            turnAllTools = mergeDedupToolTrace(turnAllTools, resumeResult.toolTrace);
             ctx.bag.retryResumeStatus = resumeResult.status;
           }
         }

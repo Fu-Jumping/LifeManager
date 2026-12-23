@@ -410,6 +410,22 @@ const callWildIndependentJudge = async (params: {
   };
 };
 
+const mergeDedupToolTrace = (
+  existing: readonly AgentToolTraceItem[],
+  incoming: readonly AgentToolTraceItem[],
+): AgentToolTraceItem[] => {
+  const byId = new Map<string, AgentToolTraceItem>();
+  const order: string[] = [];
+  for (const item of [...existing, ...incoming]) {
+    const key = item.toolCallId || `${item.toolName}:${order.length}`;
+    if (!byId.has(key)) {
+      order.push(key);
+    }
+    byId.set(key, item);
+  }
+  return order.map((key) => byId.get(key)!);
+};
+
 const runWildBlindCase = async (params: {
   caseSpec: WildBlindCaseSpec;
   creds: LiveEvalCredentials;
@@ -528,7 +544,7 @@ const runWildBlindCase = async (params: {
         activeResult.status === 'error' ? activeResult.error?.code : undefined;
       let finalFallbackReason: string | null | undefined =
         activeResult.diagnostics?.fallbackSummaryReason;
-      const turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
+      let turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
       let resumeRounds = 0;
 
       while (
@@ -592,7 +608,7 @@ const runWildBlindCase = async (params: {
         turnUsage.completionTokens += resumeResult.usageSummary.completionTokens;
         turnUsage.cachedInputTokens += resumeResult.usageSummary.cachedInputTokens;
         turnUsage.steps += resumeResult.usageSummary.steps;
-        turnAllTools.push(...resumeResult.toolTrace);
+        turnAllTools = mergeDedupToolTrace(turnAllTools, resumeResult.toolTrace);
 
         if (decision.decision === 'partial_approve') {
           hitlOutcome = 'partial_approved';
