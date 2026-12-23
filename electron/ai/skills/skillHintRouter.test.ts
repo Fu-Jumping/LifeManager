@@ -131,6 +131,8 @@ describe('skillHintRouter (simplified non-intrusive routing)', () => {
     expect(defaultTail).toContain('默认启动说明');
     expect(defaultTail).toContain('weekly-template.md');
     expect(defaultTail).toContain('复盘正文规则');
+    expect(defaultTail).toContain('权限边界');
+    expect(defaultTail).toContain('不受前序只读回看轮次限制');
 
     const supplementReadOnlyTail = formatExplicitSkillTailContext({
       skillName: 'local-recall',
@@ -145,5 +147,21 @@ describe('skillHintRouter (simplified non-intrusive routing)', () => {
     expect(supplementReadOnlyTail).toContain('只读边界提示');
     expect(supplementReadOnlyTail).toContain('权限约束');
     expect(supplementReadOnlyTail).toContain('只读回看规则');
+
+    // Explicit Save-to-Note / notes-knowledge-curator pre-activation context
+    const notesSkill = catalog.byName.get('notes-knowledge-curator')!;
+    const explicitSaveToNoteTail = formatExplicitSkillTailContext({
+      skillName: notesSkill.summary.name,
+      skillTitle: notesSkill.summary.title,
+      modeLabel: '存为笔记',
+      body: notesSkill.body,
+      references: notesSkill.summary.references,
+      hasUserSupplement: true,
+      readOnlyMode: false,
+    });
+    expect(explicitSaveToNoteTail).toContain('[用户显式选择的快捷模式]');
+    expect(explicitSaveToNoteTail).toContain('存为笔记');
+    expect(explicitSaveToNoteTail).toContain('notes-knowledge-curator');
+    expect(explicitSaveToNoteTail).toContain('notes.create_note');
   });
 });

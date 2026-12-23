@@ -1244,4 +1244,168 @@ describe('provider runAgentStep', () => {
     expect(fencedDeltas.join('')).not.toContain('```');
     expect(fencedStep.toolCalls[0]?.name).toBe('list_tasks');
   });
+
+  it('attaches stream_options.include_usage on streaming chat completions when supported and captures trailing usage chunk', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body)));
+      return createChunkedSseResponse([
+        'data: {"choices":[{"delta":{"content":"用量测试"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":980,"completion_tokens":14,"prompt_cache_hit_tokens":768,"prompt_cache_miss_tokens":212}}\n\n',
+        'data: [DONE]\n\n',
+      ], 0);
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const streamRes = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查用量' }],
+    });
+
+    expect(capturedBodies[0].stream).toBe(true);
+    expect(capturedBodies[0].stream_options).toEqual({ include_usage: true });
+    expect(streamRes.text).toBe('用量测试');
+    expect(streamRes.usage).toEqual({
+      promptTokens: 980,
+      completionTokens: 14,
+      cachedInputTokens: 768,
+      cacheMissTokens: 212,
+    });
+
+    // Non-streaming must NOT include stream_options.
+    await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '非流式' }],
+    });
+    expect(capturedBodies[1].stream_options).toBeUndefined();
+
+    // Presets with supportsStreamIncludeUsage: false (e.g. zhipu) omit stream_options.
+    await provider.runAgentStep!({
+      providerPreset: 'zhipu',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      model: 'glm-4.5-flash',
+      apiKey: 'sk-zp',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '智谱流式' }],
+    });
+    expect(capturedBodies[2].stream).toBe(true);
+    expect(capturedBodies[2].stream_options).toBeUndefined();
+  });
+
+  it('isolates native-tool unsupported cache across distinct relay baseUrls for the same preset and model', async () => {
+    const relayA = 'https://relay-a.example.com/v1';
+    const relayB = 'https://relay-b.example.com/v1';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body));
+      if (url.startsWith(relayA) && body.tools) {
+        return createJsonResponse(400, {
+          error: { message: 'Model does not support function calling tools' },
+        });
+      }
+      return createJsonResponse(200, {
+        status: 'completed',
+        output_text: url.startsWith(relayA) ? 'relay-a xml ok' : 'relay-b native ok',
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    const stepA = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: relayA,
+      model: 'shared-relay-model',
+      apiKey: 'sk-a',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(stepA.usedXmlFallback).toBe(true);
+    expect(isModelNativeToolUnsupported('new-api', 'shared-relay-model', relayA)).toBe(true);
+    expect(isModelNativeToolUnsupported('new-api', 'shared-relay-model', relayB)).toBe(false);
+
+    // Relay B must still attempt and succeed with native tools without being polluted by Relay A.
+    const stepB = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: relayB,
+      model: 'shared-relay-model',
+      apiKey: 'sk-b',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(stepB.usedXmlFallback).toBe(false);
+    expect(stepB.text).toBe('relay-b native ok');
+  });
+
+  it('strips leaked <ds_safety> tags live during streaming runAgentStep and handles non-SSE JSON fallback', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => createChunkedSseResponse([
+        'data: {"choices":[{"delta":{"content":"<ds_saf"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"ety>安全标签</ds_sa"}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"fety>\\n\\n你好，今天安排好了。"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ], 0))
+      .mockImplementationOnce(async () => createJsonResponse(200, {
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { role: 'assistant', content: '非SSE回退正文' },
+          },
+        ],
+      }));
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    const streamed: string[] = [];
+    const safetyStep = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: [],
+      messages: [{ role: 'user', content: '你好' }],
+      onDelta: { onTextDelta: (c) => streamed.push(c) },
+    });
+    expect(streamed.join('')).toBe('你好，今天安排好了。');
+    expect(safetyStep.text).toBe('你好，今天安排好了。');
+
+    const fallbackStep = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: [],
+      messages: [{ role: 'user', content: '回退' }],
+    });
+    expect(fallbackStep.text).toBe('非SSE回退正文');
+  });
 });

@@ -612,4 +612,88 @@ describe('memoryGuards', () => {
     expect(isBarnumOrVagueStatement('有时外向有时内向')).toBe(true);
     expect(isBarnumOrVagueStatement('有时候开朗有时候沉默')).toBe(true);
   });
+
+  it('BUG-06b: buildMemoryTailContext 将软承诺、画像、召回记忆与边界提示全部纳入统一 Token 预算，并保留置顶记忆且刷新 last_accessed_at', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const createdIso = '2026-09-01T08:00:00.000Z';
+    const recallIso = '2026-10-20T11:00:00.000Z';
+
+    repo.upsertProfileField({
+      fieldKey: 'preferred_name',
+      category: 'identity',
+      label: '称呼偏好',
+      valueText: '小付',
+      actor: 'user',
+      authority: 'user_locked',
+      confidence: 1,
+      nowIso: createdIso,
+    });
+    repo.addMemoryItem({
+      id: 'mem-pinned-diet',
+      memoryType: 'semantic',
+      domain: 'diet',
+      title: '饮食过敏提醒',
+      content: '对花生和海鲜过敏，不吃辣，晚饭偏好清淡饮食',
+      pinned: true,
+      importance: 9,
+      confidence: 0.95,
+      validFrom: createdIso,
+      createdAt: createdIso,
+      lastConfirmedAt: createdIso,
+      lastAccessedAt: null,
+    });
+    repo.addMemoryItem({
+      id: 'mem-study-1',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆高数习惯',
+      content: '每天晚上 20:00 在图书馆二楼自习室刷高数真题 2 小时',
+      importance: 8,
+      confidence: 0.9,
+      validFrom: createdIso,
+      createdAt: createdIso,
+      lastConfirmedAt: createdIso,
+      lastAccessedAt: null,
+    });
+
+    // 超长软承诺列表（25 条，远超预算）
+    const hugeSoftCommitments = Array.from(
+      { length: 25 },
+      (_, idx) => `- 软承诺 #${idx + 1}：本周坚持每天 22:30 前放下手机并在笔记本上记录 15 分钟复盘要点`,
+    ).join('\n');
+
+    // 1. 严格统一总预算 totalTokenBudget=420：所有段落（含软承诺与边界提示）总量绝不超标
+    const strictTotalBudget = 420;
+    const boundedTail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '今天去图书馆复习高数',
+      softCommitmentsSection: hugeSoftCommitments,
+      nowIso: recallIso,
+      totalTokenBudget: strictTotalBudget,
+    });
+    expect(boundedTail.length).toBeGreaterThan(0);
+    expect(estimateTokenCount(boundedTail)).toBeLessThanOrEqual(strictTotalBudget);
+    expect(boundedTail).toContain('<stable_user_profile>');
+    expect(boundedTail).toContain('<active_soft_commitments>');
+    expect(boundedTail).not.toContain('软承诺 #25');
+
+    // 2. 宽松默认总预算下：软承诺也受独立预算裁剪、置顶无关查询词记忆被保留、且 last_accessed_at 已刷新
+    const fullTail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '今天去图书馆复习高数',
+      softCommitmentsSection: hugeSoftCommitments,
+      nowIso: recallIso,
+      softCommitmentsTokenBudget: 120,
+    });
+    const softBlock = fullTail.match(/<active_soft_commitments>[\s\S]*?<\/active_soft_commitments>/)?.[0] ?? '';
+    expect(softBlock.length).toBeGreaterThan(0);
+    expect(estimateTokenCount(softBlock)).toBeLessThanOrEqual(120);
+    expect(fullTail).toContain('饮食过敏提醒');
+    expect(fullTail).toContain('图书馆高数习惯');
+    expect(repo.getMemoryItem('mem-pinned-diet')?.lastAccessedAt).toBe(recallIso);
+    expect(repo.getMemoryItem('mem-study-1')?.lastAccessedAt).toBe(recallIso);
+
+    store.close();
+  });
 });

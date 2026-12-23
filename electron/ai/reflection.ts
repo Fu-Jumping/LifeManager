@@ -1,15 +1,12 @@
-import * as electron from 'electron';
 import { isValidCalendarDate } from '../../src/utils/logicalDate';
-import {
-  buildReflectionSystemPrompt,
-  buildReflectionUserPrompt,
-} from '../../src/shared/ai/prompts';
 import {
   AI_REFLECTION_JSON_SCHEMA,
   AI_REFLECTION_SCHEMA_NAME,
+  buildReflectionSystemPrompt,
+  buildReflectionUserPrompt,
   createEmptyAIReflectionLetterResult,
   normalizeAIReflectionLetterResult,
-} from '../../src/shared/ai/schemas';
+} from '../../src/shared/ai/reflectionContract';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
 import type {
   AIReflectionLetterError,
@@ -17,8 +14,6 @@ import type {
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../../src/types/ai';
-import { getAiSecretStore } from './secretStore';
-import { verifyReflectionLetterNumbers } from '../../src/services/weeklyReflectionPack';
 import {
   createProviderRegistry,
   ProviderRunCancelledError,
@@ -33,9 +28,11 @@ import {
 } from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
+import { verifyReflectionLetterNumbers } from '../../src/services/weeklyReflectionPack';
 import { polishAssistantReplyStyle } from './agent/replyStylePolish';
+import { isReflectionGenerationInFlight, runWithReflectionLock } from './reflectionLock';
 
-const { ipcMain } = electron;
+export { isReflectionGenerationInFlight, runWithReflectionLock };
 
 // 标准形状的信件 JSON（4 条观察 + 证据）token 量明显大于折叠形状，
 // DeepSeek-V4-Flash 偶发生成超 30s，超时预算与 coach 官方 chat 主面对齐到 45s。
@@ -457,30 +454,4 @@ export const generateReflectionLetterWithAI = async (
       );
     }
   });
-};
-
-import { isReflectionGenerationInFlight, runWithReflectionLock } from './reflectionLock';
-
-export { isReflectionGenerationInFlight, runWithReflectionLock };
-
-export const setupAIReflection = (): void => {
-  ipcMain.removeHandler('ai:generate-reflection-letter');
-
-  ipcMain.handle(
-    'ai:generate-reflection-letter',
-    async (_event, input: AIReflectionLetterInput, runId?: string) => {
-      const locked = await runWithReflectionLock(async () => {
-        const apiKey = getAiSecretStore().readApiKey();
-        return await generateReflectionLetterWithAI(input, { apiKey, runId });
-      });
-      if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
-        return buildFailureResult(input, new Date().toISOString(), 0, {
-          code: 'unknown',
-          retryable: true,
-          message: '正在生成回顾信，请勿重复点击',
-        });
-      }
-      return locked;
-    },
-  );
 };

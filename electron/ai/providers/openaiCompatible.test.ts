@@ -1,7 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { ProviderRunCancelledError } from '../providerRegistry';
-import { createOpenAICompatibleProvider } from './openaiCompatible';
+import {
+  createOpenAICompatibleProvider,
+  resolveStreamingTotalDeadlineMs,
+  STREAM_CHUNK_INTERVAL_TIMEOUT_MS,
+  STREAM_FIRST_BYTE_TIMEOUT_MS,
+  STREAM_TOTAL_DEADLINE_TIMEOUT_MS,
+} from './openaiCompatible';
+import { isTransientNetworkError } from './httpTransport';
 
 const createEventStreamResponse = (chunks: string[]) =>
   new Response(chunks.join('\n'), {
@@ -1291,5 +1298,329 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
     expect(result.text).toBe('| 项目 | 值 |\n| --- | --- |\n| 起床 | 07:00 |');
     expect(result.text).not.toContain('</think>');
     expect(result.text).not.toContain('内部思考过程');
+  });
+
+  it('redacts raw apiKey from HTTP and network errors across all openai-compatible endpoints (BUG-03b)', async () => {
+    const rawKey = 'custom-opaque-secret-token-99887766';
+    const errorResponse = () =>
+      new Response(
+        JSON.stringify({
+          error: { message: `Unauthorized credential rejected: ${rawKey}` },
+        }),
+        {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => errorResponse()) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    await expect(provider.validateConnection({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    // validateConnection fallback path also redacts apiKey
+    const fallbackErrorProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: `bad primary ${rawKey}` } }), { status: 404 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: `bad fallback ${rawKey}` } }), { status: 403 })) as typeof fetch,
+    });
+    await expect(fallbackErrorProvider.validateConnection({
+      providerPreset: 'custom-openai-compatible',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'relay-model',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+    })).rejects.toMatchObject({
+      statusCode: 403,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    await expect(provider.parseInput({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    await expect(provider.runChat({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    await expect(provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(rawKey),
+    });
+
+    // Network error never leaks raw apiKey either
+    const networkFailProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => {
+        throw new Error(`ECONNRESET while sending ${rawKey}`);
+      }) as typeof fetch,
+    });
+    await expect(networkFailProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: rawKey,
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toThrow(/^network:/);
+  });
+
+  it('does not clamp streaming totalDeadlineSignal to a 30s non-streaming timeout so 40s TTFB and 45s chunk-gap take effect', async () => {
+    // 1. Default streaming floor never clamps 30s non-streaming timeout below 40s TTFB + 45s chunk gap / 120s floor
+    expect(resolveStreamingTotalDeadlineMs(30_000)).toBeGreaterThanOrEqual(
+      Math.max(STREAM_TOTAL_DEADLINE_TIMEOUT_MS, STREAM_FIRST_BYTE_TIMEOUT_MS + STREAM_CHUNK_INTERVAL_TIMEOUT_MS),
+    );
+    expect(resolveStreamingTotalDeadlineMs(180_000)).toBe(180_000);
+
+    // 2. Runtime behavior: slow first byte (55ms) + chunks (40ms apart) exceed a 30ms non-streaming timeoutMs,
+    //    but remain within firstByteTimeoutMs (120ms) and chunkIntervalTimeoutMs (120ms) -> must succeed!
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 55);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason ?? new Error('aborted'));
+        }, { once: true });
+      });
+      return createChunkedStreamResponse(CHAT_SSE_CHUNKS, 35);
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: {
+        firstByteTimeoutMs: 150,
+        chunkIntervalTimeoutMs: 150,
+      },
+    });
+
+    const result = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-reasoner',
+      apiKey: 'sk-relay',
+      timeoutMs: 30,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: '你好' }],
+      tools: [],
+    });
+
+    expect(result.text).toBe('分段回复');
+    expect(result.reasoning).toBe('先想');
+
+    // Also test custom-openai-compatible primary Responses surface with Responses SSE
+    const responsesChunks = [
+      'event: response.reasoning_summary_text.delta\ndata: {"delta":"思考中"}\n\n',
+      'event: response.output_text.delta\ndata: {"delta":"响应"}\n\n',
+      'event: response.output_text.delta\ndata: {"delta":"完成"}\n\n',
+      'event: response.completed\ndata: {"type":"response.completed","response":{}}\n\n',
+    ];
+    const responsesFetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 55);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason ?? new Error('aborted'));
+        }, { once: true });
+      });
+      return createChunkedStreamResponse(responsesChunks, 35);
+    });
+    const responsesProvider = createOpenAICompatibleProvider({
+      fetchImpl: responsesFetchMock as typeof fetch,
+      streamTimeouts: {
+        firstByteTimeoutMs: 150,
+        chunkIntervalTimeoutMs: 150,
+      },
+    });
+    const responsesResult = await responsesProvider.runAgentStep!({
+      providerPreset: 'custom-openai-compatible',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'deepseek-reasoner',
+      apiKey: 'sk-relay',
+      timeoutMs: 30,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: '你好' }],
+      tools: [],
+    });
+    expect(responsesResult.text).toBe('响应完成');
+    expect(responsesResult.reasoning).toBe('思考中');
+  });
+
+  it('retries once on transient pre-response transport/socket errors (ECONNRESET / fetch failed) and never retries when aborted or on generic errors', async () => {
+    expect(isTransientNetworkError(new Error('read ECONNRESET'))).toBe(true);
+    expect(isTransientNetworkError(new Error('socket hang up'))).toBe(true);
+    expect(isTransientNetworkError(new Error('other side closed'))).toBe(true);
+    expect(
+      isTransientNetworkError(
+        Object.assign(new TypeError('fetch failed'), {
+          cause: { code: 'UND_ERR_SOCKET', message: 'terminated' },
+        }),
+      ),
+    ).toBe(true);
+    expect(isTransientNetworkError(new Error('generic offline failure'))).toBe(false);
+
+    // 1. ECONNRESET on first streaming call retries once and succeeds without duplicate deltas
+    let econnCalls = 0;
+    const econnDeltas: string[] = [];
+    const econnFetchMock = vi.fn(async () => {
+      econnCalls += 1;
+      if (econnCalls === 1) {
+        throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+      }
+      return createEventStreamResponse([
+        'data: {"choices":[{"delta":{"content":"重连成功"}}]}',
+        '',
+        'data: [DONE]',
+        '',
+      ]);
+    });
+    const econnProvider = createOpenAICompatibleProvider({
+      fetchImpl: econnFetchMock as typeof fetch,
+    });
+    const econnResult = await econnProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+      onDelta: {
+        onTextDelta: (chunk) => econnDeltas.push(chunk),
+      },
+    });
+    expect(econnFetchMock).toHaveBeenCalledTimes(2);
+    expect(econnResult.text).toBe('重连成功');
+    expect(econnDeltas.join('')).toBe('重连成功');
+
+    // 2. TypeError('fetch failed') with nested cause retries once and succeeds
+    let fetchFailCalls = 0;
+    const fetchFailMock = vi.fn(async () => {
+      fetchFailCalls += 1;
+      if (fetchFailCalls === 1) {
+        const err = new TypeError('fetch failed');
+        (err as { cause?: unknown }).cause = { code: 'UND_ERR_SOCKET' };
+        throw err;
+      }
+      return createJsonResponse(200, {
+        choices: [{ message: { role: 'assistant', content: '恢复成功' }, finish_reason: 'stop' }],
+      });
+    });
+    const fetchFailProvider = createOpenAICompatibleProvider({
+      fetchImpl: fetchFailMock as typeof fetch,
+    });
+    const fetchFailResult = await fetchFailProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    });
+    expect(fetchFailMock).toHaveBeenCalledTimes(2);
+    expect(fetchFailResult.text).toBe('恢复成功');
+
+    // 3. Non-transient generic error does NOT retry (single fetch call)
+    const genericFetchMock = vi.fn(async () => {
+      throw new Error('unexpected custom failure');
+    });
+    const genericProvider = createOpenAICompatibleProvider({
+      fetchImpl: genericFetchMock as typeof fetch,
+    });
+    await expect(genericProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toThrow('network:chat-completions');
+    expect(genericFetchMock).toHaveBeenCalledTimes(1);
+
+    // 4. Aborting during the transient retry backoff cancels immediately without a second fetch
+    const abortController = new AbortController();
+    const abortedFetchMock = vi.fn(async () => {
+      setTimeout(() => abortController.abort(), 30);
+      throw new Error('read ECONNRESET');
+    });
+    const abortedProvider = createOpenAICompatibleProvider({
+      fetchImpl: abortedFetchMock as typeof fetch,
+    });
+    await expect(abortedProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-deepseek',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      signal: abortController.signal,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    expect(abortedFetchMock).toHaveBeenCalledTimes(1);
   });
 });

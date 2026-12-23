@@ -73,17 +73,76 @@ export interface FrozenToolDefinitions {
   serializedToolsJson: string;
 }
 
+export interface FreezeToolDefinitionsOptions {
+  /**
+   * 为 true 时保留调用方传入的工具顺序（适用于「冻结 Core 前缀 + 严格尾部追加扩展工具」以最大化 KV 前缀缓存）；
+   * 默认 false（按工具名词典升序排列，保持向后兼容）。
+   */
+  preserveOrder?: boolean;
+}
+
+interface FrozenCacheEntry {
+  result: FrozenToolDefinitions;
+  isAlphabeticallySorted: boolean;
+}
+
+const frozenToolDefinitionsCache = new WeakMap<
+  readonly AgentToolDefinition[],
+  FrozenCacheEntry
+>();
+
+const EMPTY_FROZEN_TOOLS_ARRAY: readonly AgentToolDefinition[] = Object.freeze([]);
+const EMPTY_FROZEN_TOOLS_JSON = '[]';
+const EMPTY_FROZEN_TOOLS_HASH = createHash('sha256')
+  .update(EMPTY_FROZEN_TOOLS_JSON, 'utf8')
+  .digest('hex');
+const EMPTY_FROZEN_RESULT: FrozenToolDefinitions = Object.freeze({
+  tools: EMPTY_FROZEN_TOOLS_ARRAY,
+  schemaHash: EMPTY_FROZEN_TOOLS_HASH,
+  serializedToolsJson: EMPTY_FROZEN_TOOLS_JSON,
+});
+
+frozenToolDefinitionsCache.set(EMPTY_FROZEN_TOOLS_ARRAY, {
+  result: EMPTY_FROZEN_RESULT,
+  isAlphabeticallySorted: true,
+});
+
+const isSortedByToolName = (tools: readonly AgentToolDefinition[]): boolean => {
+  for (let index = 1; index < tools.length; index += 1) {
+    if (compareLexicographical(tools[index - 1]!.name, tools[index]!.name) > 0) {
+      return false;
+    }
+  }
+  return true;
+};
+
 /**
- * 冻结工具定义列表：按 name 字典升序排列并深层规范化 parameters，生成稳定 sha256 哈希，
- * 以确保多轮前缀缓存字节级一致。
+ * 冻结工具定义列表：深层规范化 parameters 并生成稳定 sha256 哈希，以确保多轮前缀缓存字节级一致。
+ * - 默认按 name 字典升序排列；传入 `{ preserveOrder: true }` 时保留调用方顺序（Core 前缀 + 尾部追加）。
+ * - 对已经冻结过的工具数组（通过 WeakMap 记忆）在 O(1) 内直接返回缓存结果，避免重复排序、克隆与哈希。
  */
 export const freezeToolDefinitions = (
   tools: readonly AgentToolDefinition[],
+  options?: FreezeToolDefinitionsOptions,
 ): FrozenToolDefinitions => {
-  const sortedTools = [...tools].sort((left, right) =>
-    compareLexicographical(left.name, right.name));
+  const cached = frozenToolDefinitionsCache.get(tools);
+  if (cached) {
+    // 未显式要求按字典重排，或已按字典有序时，O(1) 返回原冻结结果（保留已有顺序与哈希）。
+    if (options?.preserveOrder !== false || cached.isAlphabeticallySorted) {
+      return cached.result;
+    }
+  }
 
-  const normalizedTools: AgentToolDefinition[] = sortedTools.map((tool) => {
+  if (tools.length === 0) {
+    return EMPTY_FROZEN_RESULT;
+  }
+
+  const preserveOrder = options?.preserveOrder === true;
+  const orderedTools = preserveOrder
+    ? tools
+    : [...tools].sort((left, right) => compareLexicographical(left.name, right.name));
+
+  const normalizedTools: AgentToolDefinition[] = orderedTools.map((tool) => {
     const normalizedParameters = (canonicalizeJsonValue(tool.parameters ?? {}) ?? {}) as Record<
       string,
       unknown
@@ -103,11 +162,18 @@ export const freezeToolDefinitions = (
     .update(serializedToolsJson, 'utf8')
     .digest('hex');
 
-  return {
+  const result: FrozenToolDefinitions = Object.freeze({
     tools: frozenList,
     schemaHash,
     serializedToolsJson,
-  };
+  });
+
+  frozenToolDefinitionsCache.set(frozenList, {
+    result,
+    isAlphabeticallySorted: !preserveOrder || isSortedByToolName(frozenList),
+  });
+
+  return result;
 };
 
 /**

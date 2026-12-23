@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
+  ChatCompletionsSseAccumulator,
+  ResponsesSseAccumulator,
   createSseDeltaFeeder,
   extractChatPlainText,
   extractChatPlainTextWithMeta,
@@ -582,5 +584,194 @@ describe('agent step parsing (chat-completions & responses)', () => {
       { index: 0, id: 'call_live', nameDelta: 'ping', argumentsDelta: '{"a":' },
       { index: 0, argumentsDelta: '1}' },
     ]);
+  });
+});
+
+describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & ResponsesSseAccumulator)', () => {
+  it('streams ChatCompletionsSseAccumulator across fragmented UTF-8 byte splits, CRLF boundaries, tool call deltas, reasoning, and usage chunks', () => {
+    const rawSse = [
+      ': keep-alive',
+      '',
+      'data: {"choices":[{"delta":{"reasoning_content":"中文思考过程"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"你好，"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"世界！","extra_content":{"google":{"thought_signature":"sig-1"}}}}]}',
+      '',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_utf8","function":{"name":"records__query","arguments":"{\\"q\\":"}}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"睡眠记录\\"}"}}]},"finish_reason":"tool_calls"}]}',
+      '',
+      'data: {"choices":[],"usage":{"prompt_tokens":1500,"completion_tokens":42,"prompt_tokens_details":{"cached_tokens":1024}}}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\r\n');
+
+    const textDeltas: string[] = [];
+    const reasoningDeltas: string[] = [];
+    const toolCallDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+
+    const accumulator = new ChatCompletionsSseAccumulator({
+      onTextDelta: (chunk) => textDeltas.push(chunk),
+      onReasoningDelta: (chunk) => reasoningDeltas.push(chunk),
+      onToolCallDelta: (delta) => toolCallDeltas.push(delta),
+    });
+
+    // Slice UTF-8 bytes by 5 bytes so multibyte CJK characters and \r\n are cut mid-sequence.
+    const bytes = new TextEncoder().encode(rawSse);
+    const decoder = new TextDecoder();
+    for (let offset = 0; offset < bytes.length; offset += 5) {
+      const piece = decoder.decode(bytes.subarray(offset, offset + 5), { stream: true });
+      accumulator.push(piece);
+    }
+    const tail = decoder.decode();
+    if (tail) {
+      accumulator.push(tail);
+    }
+
+    const result = accumulator.finalize();
+    expect(accumulator.isSse).toBe(true);
+    expect(reasoningDeltas).toEqual(['中文思考过程']);
+    expect(textDeltas).toEqual(['你好，', '世界！']);
+    expect(toolCallDeltas).toEqual([
+      { index: 0, id: 'call_utf8', nameDelta: 'records__query', argumentsDelta: '{"q":' },
+      { index: 0, argumentsDelta: '"睡眠记录"}' },
+    ]);
+    expect(result).toEqual({
+      text: '你好，世界！',
+      reasoning: '中文思考过程',
+      finishReason: 'tool_calls',
+      usage: {
+        promptTokens: 1500,
+        completionTokens: 42,
+        cachedInputTokens: 1024,
+      },
+      extraContent: { google: { thought_signature: 'sig-1' } },
+      toolCalls: [
+        {
+          id: 'call_utf8',
+          name: 'records__query',
+          argumentsRaw: '{"q":"睡眠记录"}',
+          argumentsParsed: { q: '睡眠记录' },
+        },
+      ],
+    });
+  });
+
+  it('falls back cleanly to non-SSE JSON in ChatCompletionsSseAccumulator across all finalize modes', () => {
+    const jsonPayload = JSON.stringify({
+      choices: [
+        {
+          finish_reason: 'stop',
+          message: {
+            role: 'assistant',
+            content: '{"ok":true}',
+            reasoning_content: '整包推理',
+          },
+        },
+      ],
+      usage: { prompt_tokens: 100, completion_tokens: 10 },
+    });
+
+    const stepAcc = new ChatCompletionsSseAccumulator();
+    stepAcc.push(jsonPayload.slice(0, 17));
+    stepAcc.push(jsonPayload.slice(17));
+    const step = stepAcc.finalize();
+    expect(stepAcc.isSse).toBe(false);
+    expect(step.text).toBe('{"ok":true}');
+    expect(step.reasoning).toBe('整包推理');
+    expect(step.usage).toEqual({ promptTokens: 100, completionTokens: 10 });
+
+    const structuredAcc = new ChatCompletionsSseAccumulator();
+    structuredAcc.push(jsonPayload);
+    expect(structuredAcc.finalizeStructured()).toEqual({
+      value: { ok: true },
+      reasoning: '整包推理',
+    });
+
+    const plainAcc = new ChatCompletionsSseAccumulator();
+    plainAcc.push(jsonPayload);
+    expect(plainAcc.finalizePlainText()).toEqual({
+      value: '{"ok":true}',
+      reasoning: '整包推理',
+    });
+  });
+
+  it('streams ResponsesSseAccumulator across fragmented UTF-8 chunks with reasoning, tool calls, usage, and non-SSE fallback', () => {
+    const rawSse = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"推理摘要"}',
+      '',
+      'event: response.output_item.added',
+      'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_u","type":"function_call","call_id":"call_u","name":"list_tasks","arguments":""}}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"type":"response.function_call_arguments.delta","item_id":"fc_u","output_index":0,"delta":"{\\"date\\":\\"2026-12-23\\"}"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","delta":"查询完成"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":600,"output_tokens":25,"input_tokens_details":{"cached_tokens":400}}}}',
+      '',
+    ].join('\r\n');
+
+    const textDeltas: string[] = [];
+    const reasoningDeltas: string[] = [];
+    const toolDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+
+    const accumulator = new ResponsesSseAccumulator({
+      onTextDelta: (c) => textDeltas.push(c),
+      onReasoningDelta: (c) => reasoningDeltas.push(c),
+      onToolCallDelta: (d) => toolDeltas.push(d),
+    });
+
+    const bytes = new TextEncoder().encode(rawSse);
+    const decoder = new TextDecoder();
+    for (let offset = 0; offset < bytes.length; offset += 7) {
+      accumulator.push(decoder.decode(bytes.subarray(offset, offset + 7), { stream: true }));
+    }
+    const tail = decoder.decode();
+    if (tail) {
+      accumulator.push(tail);
+    }
+
+    const result = accumulator.finalize();
+    expect(accumulator.isSse).toBe(true);
+    expect(reasoningDeltas).toEqual(['推理摘要']);
+    expect(textDeltas).toEqual(['查询完成']);
+    expect(toolDeltas).toEqual([
+      { index: 0, id: 'call_u', nameDelta: 'list_tasks' },
+      { index: 0, argumentsDelta: '{"date":"2026-12-23"}' },
+    ]);
+    expect(result).toEqual({
+      text: '查询完成',
+      reasoning: '推理摘要',
+      finishReason: 'tool_calls',
+      usage: {
+        promptTokens: 600,
+        completionTokens: 25,
+        cachedInputTokens: 400,
+      },
+      toolCalls: [
+        {
+          id: 'call_u',
+          name: 'list_tasks',
+          argumentsRaw: '{"date":"2026-12-23"}',
+          argumentsParsed: { date: '2026-12-23' },
+        },
+      ],
+    });
+
+    // Non-SSE JSON fallback on ResponsesSseAccumulator
+    const nonSseAcc = new ResponsesSseAccumulator();
+    nonSseAcc.push(JSON.stringify({
+      status: 'completed',
+      output_text: '{"status":"ok"}',
+      usage: { input_tokens: 120, output_tokens: 8 },
+    }));
+    expect(nonSseAcc.finalizeStructured()).toEqual({ value: { status: 'ok' } });
+    expect(nonSseAcc.isSse).toBe(false);
   });
 });

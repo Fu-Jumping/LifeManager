@@ -280,6 +280,8 @@ export interface SearchMemoriesOptions {
   includeDeleted?: boolean;
   limit?: number;
   nowIso?: string;
+  /** 是否将命中的活跃记忆批量刷新 last_accessed_at（默认在有 query 召回时为 true，无 query 浏览时为 false）。 */
+  touchLastAccessed?: boolean;
 }
 
 export interface MemorySearchResult extends MemoryItemWithProvenance {
@@ -534,6 +536,7 @@ export interface AgentMemoryRepository {
     options?: RestoreForgottenMemoryOptions,
   ) => RestoreForgottenMemoryResult;
   searchMemories: (options?: SearchMemoriesOptions) => MemorySearchResult[];
+  touchMemoriesAccessed?: (ids: readonly string[], nowIso?: string) => void;
   listDecayCandidates?: (limit?: number) => MemoryItemWithProvenance[];
   listAuditLogs: (options?: {
     targetTable?: string;
@@ -1147,10 +1150,13 @@ export const createAgentMemoryRepository = (
         id,
       );
 
+      const nextStatus = patch.status ?? existing.status;
       db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
-      db.prepare(
-        'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
-      ).run(id, nextSegmented, nextTagsText);
+      if (nextStatus !== 'invalidated' && existing.deletedAt === null) {
+        db.prepare(
+          'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+        ).run(id, nextSegmented, nextTagsText);
+      }
 
       const updated = getMemoryItem(id)!;
       writeAudit({
@@ -1188,6 +1194,7 @@ export const createAgentMemoryRepository = (
           superseded_by = COALESCE(?, superseded_by)
         WHERE id = ?
       `).run(invalidAt, options?.supersededBy ?? null, id);
+      db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
 
       const updated = getMemoryItem(id)!;
       writeAudit({
@@ -1340,9 +1347,11 @@ export const createAgentMemoryRepository = (
       const nextSegmented = segmentForFtsIndex(`${existing.title}\n${existing.content}`);
       const nextTagsText = segmentForFtsIndex(existing.tags.join(' '));
       db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
-      db.prepare(
-        'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
-      ).run(id, nextSegmented, nextTagsText);
+      if (nextStatus !== 'invalidated' && nextInvalidAt === null) {
+        db.prepare(
+          'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+        ).run(id, nextSegmented, nextTagsText);
+      }
 
       const restored = getMemoryItem(id)!;
       writeAudit({
@@ -1367,6 +1376,30 @@ export const createAgentMemoryRepository = (
       return fallback;
     }
     return Math.max(1, Math.min(max, Math.trunc(raw)));
+  };
+
+  const touchMemoriesAccessed = (
+    ids: readonly string[],
+    nowIso: string = new Date().toISOString(),
+  ): void => {
+    if (ids.length === 0 || db.readonly) {
+      return;
+    }
+    const uniqueIds = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.length > 0)));
+    if (uniqueIds.length === 0) {
+      return;
+    }
+    const chunkSize = 200;
+    const execute = db.transaction(() => {
+      for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+        const chunk = uniqueIds.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => '?').join(', ');
+        db.prepare(
+          `UPDATE "memory_items" SET last_accessed_at = ? WHERE id IN (${placeholders})`,
+        ).run(nowIso, ...chunk);
+      }
+    });
+    execute();
   };
 
   const searchMemories = (options?: SearchMemoriesOptions): MemorySearchResult[] => {
@@ -1408,7 +1441,7 @@ export const createAgentMemoryRepository = (
     const rawQuery = options?.query;
     const hasQueryString = typeof rawQuery === 'string' && rawQuery.trim().length > 0;
 
-    let candidates: Array<{ row: RawMemoryItemRow; source: 'fts' | 'like' | 'browse' }> = [];
+    let candidates: Array<{ row: RawMemoryItemRow; source: 'fts' | 'like' | 'browse' | 'pinned' }> = [];
 
     if (!hasQueryString) {
       const browseRows = db
@@ -1424,10 +1457,6 @@ export const createAgentMemoryRepository = (
     } else {
       const ftsQuery = buildFtsMatchQuery(rawQuery);
       const fallbackTerms = extractFallbackSearchTerms(rawQuery);
-      if (ftsQuery === null && fallbackTerms.length === 0) {
-        return [];
-      }
-
       const seenIds = new Set<string>();
       const candidatePoolLimit = Math.max(limit * 4, 60);
 
@@ -1456,11 +1485,13 @@ export const createAgentMemoryRepository = (
 
       const isSingleHanzi = SINGLE_HANZI_REGEX.test(rawQuery.trim());
       const isShort = rawQuery.trim().replace(/\s+/g, '').length <= 2;
-      if (
+      const needsLikeFallback =
         fallbackTerms.length > 0 &&
         ((candidates.length === 0 && (ftsFailed || isShort || ftsQuery === null || fallbackTerms.length <= 2)) ||
-          isSingleHanzi)
-      ) {
+          isSingleHanzi ||
+          options?.includeInvalidated === true);
+
+      if (needsLikeFallback) {
         const longerTerms = fallbackTerms.filter((term) => term.length >= 2);
         const likeTerms = longerTerms.length > 0 ? longerTerms.slice(0, 6) : fallbackTerms.slice(0, 4);
         const likeOrParts: string[] = [];
@@ -1474,11 +1505,19 @@ export const createAgentMemoryRepository = (
           likeParams.push(pattern, pattern, pattern);
         }
 
+        const onlyInvalidatedLike =
+          options?.includeInvalidated === true
+          && candidates.length > 0
+          && !isSingleHanzi;
+        const extraLikeGuard = onlyInvalidatedLike
+          ? ` AND (m.status = 'invalidated' OR m.invalid_at IS NOT NULL)`
+          : '';
+
         const likeRows = db
           .prepare(`
             SELECT m.*
             FROM "memory_items" AS m
-            WHERE (${likeOrParts.join(' OR ')}) AND ${baseFilterSql}
+            WHERE (${likeOrParts.join(' OR ')}) AND ${baseFilterSql}${extraLikeGuard}
             LIMIT ?
           `)
           .all(...likeParams, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
@@ -1488,6 +1527,28 @@ export const createAgentMemoryRepository = (
           seenIds.add(row.id);
           candidates.push({ row, source: 'like' });
         }
+      }
+
+      // 非空查询召回分支始终并入活跃的 pinned=1 标准记忆，防止置顶关键记忆被漏召回
+      const pinnedRows = db
+        .prepare(`
+          SELECT m.*
+          FROM "memory_items" AS m
+          WHERE m.pinned = 1
+            AND m.status = 'active'
+            AND m.invalid_at IS NULL
+            AND m.deleted_at IS NULL
+            AND m.privacy_level = 'standard'
+            AND ${baseFilterSql}
+          ORDER BY m.last_confirmed_at DESC, m.valid_from DESC
+          LIMIT ?
+        `)
+        .all(...filterParams, limit) as RawMemoryItemRow[];
+
+      for (const row of pinnedRows) {
+        if (seenIds.has(row.id)) continue;
+        seenIds.add(row.id);
+        candidates.push({ row, source: 'pinned' });
       }
     }
 
@@ -1527,7 +1588,7 @@ export const createAgentMemoryRepository = (
       };
     });
 
-    scored.sort((left, right) => {
+    const compareScored = (left: MemorySearchResult, right: MemorySearchResult): number => {
       if (Math.abs(right.score - left.score) > 1e-9) {
         return right.score - left.score;
       }
@@ -1535,9 +1596,45 @@ export const createAgentMemoryRepository = (
         return right.pinned ? 1 : -1;
       }
       return right.validFrom.localeCompare(left.validFrom);
-    });
+    };
 
-    return scored.slice(0, limit);
+    let finalResults: MemorySearchResult[];
+    if (hasQueryString) {
+      const isGuaranteedPinned = (item: MemorySearchResult): boolean =>
+        item.pinned
+        && item.status === 'active'
+        && item.invalidAt === null
+        && item.deletedAt === null
+        && item.privacyLevel === 'standard';
+      const pinnedItems = scored.filter(isGuaranteedPinned).sort(compareScored);
+      const regularItems = scored.filter((item) => !isGuaranteedPinned(item)).sort(compareScored);
+      const keptPinned = pinnedItems.slice(0, limit);
+      const remainingSlots = Math.max(0, limit - keptPinned.length);
+      finalResults = [...keptPinned, ...regularItems.slice(0, remainingSlots)];
+    } else {
+      scored.sort(compareScored);
+      finalResults = scored.slice(0, limit);
+    }
+
+    const shouldTouchLastAccessed =
+      options?.touchLastAccessed === true
+      || (options?.touchLastAccessed !== false && hasQueryString);
+    if (shouldTouchLastAccessed && finalResults.length > 0) {
+      const idsToTouch = finalResults
+        .filter((item) => item.status === 'active' && item.invalidAt === null && item.deletedAt === null)
+        .map((item) => item.id);
+      if (idsToTouch.length > 0) {
+        touchMemoriesAccessed(idsToTouch, nowIso);
+        const touchedSet = new Set(idsToTouch);
+        for (const item of finalResults) {
+          if (touchedSet.has(item.id)) {
+            item.lastAccessedAt = nowIso;
+          }
+        }
+      }
+    }
+
+    return finalResults;
   };
 
   const listDecayCandidates = (rawLimit?: number): MemoryItemWithProvenance[] => {
@@ -1599,6 +1696,7 @@ export const createAgentMemoryRepository = (
     softForgetMemoryItem,
     restoreForgottenMemoryItem,
     searchMemories,
+    touchMemoriesAccessed,
     listDecayCandidates,
     listAuditLogs,
   };

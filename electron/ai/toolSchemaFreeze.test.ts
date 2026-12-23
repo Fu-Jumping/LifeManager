@@ -177,4 +177,73 @@ describe('toolSchemaFreeze', () => {
       (messages[1] as Extract<AgentMessage, { role: 'assistant' }>).toolCalls?.[0].extraContent,
     ).toEqual({ google: { thought_signature: 'sig-tool' } });
   });
+
+  it('preserves caller order when preserveOrder is true (frozen Core prefix + tail-appended extra tools)', () => {
+    const coreTools: AgentToolDefinition[] = [
+      {
+        name: 'zeta_core',
+        description: 'Core tool',
+        parameters: { type: 'object', properties: { b: { type: 'string' }, a: { type: 'number' } } },
+      },
+      {
+        name: 'mid_core',
+        description: 'Core tool 2',
+        parameters: { type: 'object', properties: {} },
+      },
+    ];
+    const extraTool: AgentToolDefinition = {
+      name: 'alpha_extra',
+      description: 'Dynamically appended extra tool',
+      parameters: { type: 'object', properties: { z: { type: 'boolean' }, a: { type: 'string' } } },
+    };
+
+    const preserved = freezeToolDefinitions([...coreTools, extraTool], { preserveOrder: true });
+    expect(preserved.tools.map((tool) => tool.name)).toEqual([
+      'zeta_core',
+      'mid_core',
+      'alpha_extra',
+    ]);
+    // Nested parameters are still canonicalized & frozen for KV prefix byte stability.
+    expect(JSON.stringify(preserved.tools[0].parameters)).toBe(
+      '{"properties":{"a":{"type":"number"},"b":{"type":"string"}},"type":"object"}',
+    );
+    expect(Object.isFrozen(preserved.tools)).toBe(true);
+    expect(Object.isFrozen(preserved.tools[2].parameters)).toBe(true);
+
+    // Default preserveOrder=false continues to sort alphabetically.
+    const sorted = freezeToolDefinitions([...coreTools, extraTool]);
+    expect(sorted.tools.map((tool) => tool.name)).toEqual([
+      'alpha_extra',
+      'mid_core',
+      'zeta_core',
+    ]);
+    expect(preserved.schemaHash).not.toBe(sorted.schemaHash);
+  });
+
+  it('memoizes already-frozen tool arrays in O(1) via WeakMap without re-sorting', () => {
+    const tools: AgentToolDefinition[] = [
+      { name: 'zeta_core', description: 'Core', parameters: { type: 'object', properties: {} } },
+      { name: 'alpha_extra', description: 'Extra', parameters: { type: 'object', properties: {} } },
+    ];
+
+    const frozenPreserved = freezeToolDefinitions(tools, { preserveOrder: true });
+    // Calling freezeToolDefinitions(alreadyFrozenList) with omitted options (e.g. inside prepareAgentStepContext)
+    // must return the exact cached result reference without re-sorting.
+    const refrozenDefault = freezeToolDefinitions(frozenPreserved.tools);
+    expect(refrozenDefault).toBe(frozenPreserved);
+    expect(refrozenDefault.tools.map((tool) => tool.name)).toEqual(['zeta_core', 'alpha_extra']);
+
+    const refrozenPreserved = freezeToolDefinitions(frozenPreserved.tools, { preserveOrder: true });
+    expect(refrozenPreserved).toBe(frozenPreserved);
+
+    // Explicit preserveOrder: false on a non-alphabetical frozen list re-sorts alphabetically.
+    const resorted = freezeToolDefinitions(frozenPreserved.tools, { preserveOrder: false });
+    expect(resorted).not.toBe(frozenPreserved);
+    expect(resorted.tools.map((tool) => tool.name)).toEqual(['alpha_extra', 'zeta_core']);
+
+    // Already alphabetically sorted frozen list hits cache for both omitted and preserveOrder: true.
+    expect(freezeToolDefinitions(resorted.tools)).toBe(resorted);
+    expect(freezeToolDefinitions(resorted.tools, { preserveOrder: true })).toBe(resorted);
+    expect(freezeToolDefinitions(resorted.tools, { preserveOrder: false })).toBe(resorted);
+  });
 });

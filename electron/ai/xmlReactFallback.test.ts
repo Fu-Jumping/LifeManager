@@ -8,10 +8,12 @@ import { freezeToolDefinitions } from './toolSchemaFreeze';
 import {
   buildXmlReactToolInstructions,
   containsInternalToolOrThinkingMarkup,
+  createUnifiedModelTagStreamFilter,
   createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
   stripInternalToolMarkup,
+  stripProviderSafetyTags,
 } from './xmlReactFallback';
 
 describe('xmlReactFallback', () => {
@@ -690,5 +692,125 @@ describe('xmlReactFallback', () => {
     }
     filter.flush();
     expect(streamed.join('')).toBe('前文后文');
+  });
+
+  it('strips leaked <ds_safety> tags in batch and across arbitrary streaming chunk splits while preserving code fences', () => {
+    expect(
+      stripProviderSafetyTags('<ds_safety>[用户未成年]否</ds_safety>\n\n真正的回复正文'),
+    ).toBe('真正的回复正文');
+    expect(
+      stripProviderSafetyTags('<ds_safety>第一段</ds_safety>\n\n<ds_safety>第二段</ds_safety>\n今天先早点歇着吧。'),
+    ).toBe('今天先早点歇着吧。');
+    expect(stripProviderSafetyTags('前缀<ds_safety>未闭合内容')).toBe('前缀');
+    expect(stripProviderSafetyTags('普通正文不受影响')).toBe('普通正文不受影响');
+
+    const fencedSafety = '示例：\n```xml\n<ds_safety>demo</ds_safety>\n```';
+    expect(stripProviderSafetyTags(fencedSafety)).toBe(fencedSafety);
+    expect(stripInternalToolMarkup(fencedSafety)).toBe(fencedSafety);
+
+    expect(containsInternalToolOrThinkingMarkup('<ds_safety>检查</ds_safety>正文')).toBe(true);
+    expect(stripInternalToolMarkup('<ds_safety>[用户未成年]否</ds_safety>\n\n真正的回复正文')).toBe(
+      '真正的回复正文',
+    );
+
+    const streamSample = '<ds_safety>[用户未成年]否\n[分类]其他</ds_safety>\n\n<ds_safety>第二段</ds_safety>\n今天先早点歇着吧。';
+    for (const step of [1, 2, 5]) {
+      const emitted: string[] = [];
+      const filter = createUnifiedModelTagStreamFilter((chunk) => emitted.push(chunk));
+      for (let i = 0; i < streamSample.length; i += step) {
+        filter.push(streamSample.slice(i, i + step));
+      }
+      filter.flush();
+      expect(emitted.join(''), `step=${step}`).toBe('今天先早点歇着吧。');
+      expect(emitted.join('')).not.toContain('ds_safety');
+    }
+
+    // Unclosed <ds_safety> at EOF is discarded on flush.
+    const unclosedEmitted: string[] = [];
+    const unclosedFilter = createXmlToolTagStreamFilter((chunk) => unclosedEmitted.push(chunk));
+    unclosedFilter.push('你好<ds_saf');
+    unclosedFilter.push('ety>未闭合');
+    unclosedFilter.flush();
+    expect(unclosedEmitted.join('')).toBe('你好');
+
+    // Code fence example with <ds_safety> is preserved in streaming mode too.
+    const fencedEmitted: string[] = [];
+    const fencedFilter = createXmlToolTagStreamFilter((chunk) => fencedEmitted.push(chunk));
+    for (let i = 0; i < fencedSafety.length; i += 2) {
+      fencedFilter.push(fencedSafety.slice(i, i + 2));
+    }
+    fencedFilter.flush();
+    expect(fencedEmitted.join('')).toBe(fencedSafety);
+  });
+
+  it('salvages and strips bare <invoke name="..."> XML tool calls and trailing </result> across batch & streaming while preserving code fences (Goal R1 S22)', () => {
+    const s22Sample = [
+      '<invoke name="planning__get_energy_budget">',
+      '<parameter name="startDate">2026-12-23</parameter>',
+      '<parameter name="endDate">2026-12-23</parameter>',
+      '</invoke>',
+      '</result>',
+    ].join('\n');
+
+    expect(containsInternalToolOrThinkingMarkup(s22Sample)).toBe(true);
+    const parsed = parseXmlToolCalls(s22Sample);
+    expect(parsed.toolCalls).toHaveLength(1);
+    expect(parsed.toolCalls[0]).toEqual({
+      id: 'xml_invoke_1',
+      name: 'planning__get_energy_budget',
+      argumentsRaw: '{"startDate":"2026-12-23","endDate":"2026-12-23"}',
+      argumentsParsed: { startDate: '2026-12-23', endDate: '2026-12-23' },
+    });
+    expect(parsed.visibleText).toBe('');
+
+    // Typed parameter coercion & <function_calls> wrapper
+    const wrappedCalls = [
+      '前文说明',
+      '<function_calls>',
+      '<invoke name="task.create">',
+      '<parameter name="title">准备答辩PPT</parameter>',
+      '<parameter name="estimatedMinutes">90</parameter>',
+      '<parameter name="requireConfirmation">true</parameter>',
+      '</invoke>',
+      '</function_calls>',
+      '后文说明',
+    ].join('\n');
+    const parsedWrapped = parseXmlToolCalls(wrappedCalls);
+    expect(parsedWrapped.toolCalls).toHaveLength(1);
+    expect(parsedWrapped.toolCalls[0]?.argumentsParsed).toEqual({
+      title: '准备答辩PPT',
+      estimatedMinutes: 90,
+      requireConfirmation: true,
+    });
+    expect(parsedWrapped.visibleText).toBe('前文说明\n\n后文说明');
+
+    // Streaming filter suppresses bare <invoke> & </result> across 1/2/5-char splits
+    const streamPayload = `好的，我查一下。\n${s22Sample}\n查完再告诉你。`;
+    for (const step of [1, 2, 5]) {
+      const emitted: string[] = [];
+      const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+      for (let i = 0; i < streamPayload.length; i += step) {
+        filter.push(streamPayload.slice(i, i + step));
+      }
+      filter.flush();
+      const joined = emitted.join('');
+      expect(joined, `step=${step}`).not.toContain('<invoke');
+      expect(joined, `step=${step}`).not.toContain('</invoke');
+      expect(joined, `step=${step}`).not.toContain('</result>');
+      expect(joined, `step=${step}`).not.toContain('startDate');
+      expect(joined, `step=${step}`).toContain('好的，我查一下。');
+      expect(joined, `step=${step}`).toContain('查完再告诉你。');
+    }
+
+    // Ordinary XML code fence with <invoke> example is preserved intact
+    const fencedInvoke = '示例：\n```xml\n<invoke name="demo"><parameter name="a">1</parameter></invoke>\n</result>\n```';
+    expect(stripInternalToolMarkup(fencedInvoke)).toBe(fencedInvoke);
+    const fencedStreamed: string[] = [];
+    const fencedFilter = createXmlToolTagStreamFilter((chunk) => fencedStreamed.push(chunk));
+    for (let i = 0; i < fencedInvoke.length; i += 2) {
+      fencedFilter.push(fencedInvoke.slice(i, i + 2));
+    }
+    fencedFilter.flush();
+    expect(fencedStreamed.join('')).toBe(fencedInvoke);
   });
 });

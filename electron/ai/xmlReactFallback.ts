@@ -1,4 +1,9 @@
 import type { AgentToolCall, AgentToolDefinition } from './agentToolTypes';
+import {
+  extractBalancedJsonAt,
+  parseJsonObjectLenient,
+  stripOuterMarkdownFence,
+} from './jsonRecovery';
 
 const TOOL_CALL_OPEN_TAG = '<tool_call';
 const TOOL_CALL_OPEN_REGEX = /<tool_call(?:\s[^>]*)?>/i;
@@ -7,6 +12,10 @@ const THINK_OPEN_TAG = '<think';
 const THINK_OPEN_TAG_REGEX = /<think(?:\s[^>]*)?>/i;
 const THINK_CLOSE_TAG = '</think>';
 const THINK_CLOSE_TAG_REGEX = /<\/think\s*>/i;
+const DS_SAFETY_OPEN_TAG = '<ds_safety';
+const DS_SAFETY_OPEN_TAG_REGEX = /<ds_safety(?:\s[^>]*)?>/i;
+const DS_SAFETY_CLOSE_TAG = '</ds_safety>';
+const DS_SAFETY_CLOSE_TAG_REGEX = /<\/ds_safety\s*>/i;
 const TOOL_CALL_BLOCK_REGEX = /(?:```|~~~)(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*(?:```|~~~)|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
 const DSML_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|dsml)?\s*<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>\s*(?:```|~~~)|<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
 const DSML_INVOKE_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b([^>]*)>/gi;
@@ -28,83 +37,25 @@ const KIMI_SECTION_CLOSE_REGEX = /<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}
 const KIMI_CALL_OPEN_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>/i;
 const KIMI_CALL_CLOSE_REGEX = /<[｜|]{1,4}tool_call_end[｜|]{1,4}>/i;
 const KIMI_STRAY_TAG_REGEX = /<[｜|]{1,4}tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]{1,4}>/gi;
-const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]{1,4}DSML[｜|]{1,4}[\s\S]*$|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>[\s\S]*$|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>[\s\S]*$)/gi;
-const INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX = /(?:<tool_call\b|<\/?[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<\/?think\b)/i;
+const BARE_FUNCTION_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|json)?\s*<(?:antml:)?function_calls\b[^>]*>([\s\S]*?)<\/(?:antml:)?function_calls\s*>\s*(?:```|~~~)|<(?:antml:)?function_calls\b[^>]*>([\s\S]*?)<\/(?:antml:)?function_calls\s*>/gi;
+const BARE_INVOKE_OPEN_TAG_REGEX = /<(?:antml:)?invoke\b([^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')[^>]*)>/gi;
+const BARE_INVOKE_CLOSE_GLOBAL_REGEX = /<\/(?:antml:)?invoke\s*>/gi;
+const BARE_PARAMETER_OPEN_TAG_REGEX = /<(?:antml:)?parameter\b[^>]*>/gi;
+const BARE_PARAMETER_CLOSE_TAG_REGEX = /<\/(?:antml:)?parameter\s*>/gi;
+const BARE_PARAMETER_OPEN_SINGLE_REGEX = /<(?:antml:)?parameter\b[^>]*>/i;
+const BARE_PARAMETER_CLOSE_SINGLE_REGEX = /<\/(?:antml:)?parameter\s*>/i;
+const BARE_PARAMETER_REGEX = /<(?:antml:)?parameter\b([^>]*)>([\s\S]*?)<\/(?:antml:)?parameter\s*>/gi;
+const BARE_FUNCTION_CALLS_OPEN_TAG_REGEX = /<(?:antml:)?function_calls\b[^>]*>/i;
+const BARE_FUNCTION_CALLS_CLOSE_TAG_REGEX = /<\/(?:antml:)?function_calls\s*>/i;
+const BARE_INVOKE_OPEN_SINGLE_REGEX = /<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')[^>]*>/i;
+const BARE_INVOKE_CLOSE_TAG_REGEX = /<\/(?:antml:)?invoke\s*>/i;
+const BARE_TOOL_STRAY_CLOSE_TAG_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/gi;
+const BARE_TOOL_STRAY_CLOSE_SINGLE_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/i;
+const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]{1,4}DSML[｜|]{1,4}[\s\S]*$|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>[\s\S]*$|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>[\s\S]*$|<(?:antml:)?function_calls\b[\s\S]*$|<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')[\s\S]*$)/gi;
+const INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX = /(?:<tool_call\b|<\/?[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')|<\/?think\b|<\/?ds_safety\b)/i;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const stripOuterMarkdownFence = (text: string): string => {
-  const trimmed = text.trim();
-  const fencedMatch = trimmed.match(/^```(?:json|xml)?\s*([\s\S]*?)\s*```$/i);
-  return fencedMatch?.[1] ? fencedMatch[1].trim() : trimmed;
-};
-
-const extractBalancedJsonObject = (text: string): string | null => {
-  const firstBraceIndex = text.indexOf('{');
-  if (firstBraceIndex < 0) {
-    return null;
-  }
-
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-
-  for (let index = firstBraceIndex; index < text.length; index += 1) {
-    const char = text[index];
-
-    if (inString) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === '\\') {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inString = true;
-      continue;
-    }
-
-    if (char === '{') {
-      depth += 1;
-      continue;
-    }
-
-    if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return text.slice(firstBraceIndex, index + 1);
-      }
-    }
-  }
-
-  return null;
-};
-
-const parseJsonObjectLenient = (rawText: string): unknown => {
-  const candidate = stripOuterMarkdownFence(rawText);
-  if (!candidate) {
-    throw new Error('Empty JSON object');
-  }
-
-  try {
-    return JSON.parse(candidate);
-  } catch (directError) {
-    const balanced = extractBalancedJsonObject(candidate);
-    if (!balanced) {
-      throw directError;
-    }
-    return JSON.parse(balanced);
-  }
-};
 
 const parseSingleXmlToolCallBlock = (
   innerContent: string,
@@ -295,36 +246,9 @@ const extractDsmlInvokeBlocks = (text: string): DsmlInvokeBlockMatch[] => {
     if (leadingBody.startsWith('{')) {
       const firstBrace = text.indexOf('{', bodyStart);
       if (firstBrace >= bodyStart) {
-        let depth = 0;
-        let inString = false;
-        let escaped = false;
-        let jsonEnd = -1;
-        for (let idx = firstBrace; idx < text.length; idx += 1) {
-          const ch = text[idx];
-          if (inString) {
-            if (escaped) {
-              escaped = false;
-            } else if (ch === '\\') {
-              escaped = true;
-            } else if (ch === '"') {
-              inString = false;
-            }
-            continue;
-          }
-          if (ch === '"') {
-            inString = true;
-          } else if (ch === '{') {
-            depth += 1;
-          } else if (ch === '}') {
-            depth -= 1;
-            if (depth === 0) {
-              jsonEnd = idx + 1;
-              break;
-            }
-          }
-        }
-        if (jsonEnd > firstBrace) {
-          scanPos = jsonEnd;
+        const jsonSlice = extractBalancedJsonAt(text, firstBrace);
+        if (jsonSlice) {
+          scanPos = jsonSlice.endIndex + 1;
         }
       }
       closeMatch = findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos)
@@ -379,6 +303,219 @@ const stripDsmlInvokeBlocks = (text: string): string => {
     lastEnd = block.end;
   }
   out += text.slice(lastEnd);
+  return out;
+};
+
+/**
+ * 结构化提取裸 XML `<invoke name="...">...</invoke>` 块（兼容部分模型省略 DSML 前缀直接输出 invoke/parameter 标签的场景），
+ * 严格跳过围栏代码块内部并支持参数值嵌套。
+ */
+const extractBareInvokeBlocks = (text: string): DsmlInvokeBlockMatch[] => {
+  const codeRanges = computeFencedCodeRanges(text);
+  const blocks: DsmlInvokeBlockMatch[] = [];
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const openMatch = findNextRegexMatch(BARE_INVOKE_OPEN_TAG_REGEX, text, cursor);
+    if (!openMatch) {
+      break;
+    }
+    if (isIndexInsideCodeFence(codeRanges, openMatch.index)) {
+      cursor = openMatch.index + openMatch[0].length;
+      continue;
+    }
+
+    const attrs = openMatch[1] ?? '';
+    const bodyStart = openMatch.index + openMatch[0].length;
+    let scanPos = bodyStart;
+    let closeMatch: RegExpExecArray | null = null;
+
+    const leadingBody = text.slice(bodyStart).trimStart();
+    if (leadingBody.startsWith('{')) {
+      const firstBrace = text.indexOf('{', bodyStart);
+      if (firstBrace >= bodyStart) {
+        const jsonSlice = extractBalancedJsonAt(text, firstBrace);
+        if (jsonSlice) {
+          scanPos = jsonSlice.endIndex + 1;
+        }
+      }
+      closeMatch = findNextRegexMatch(BARE_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos)
+        ?? findNextRegexMatch(BARE_INVOKE_CLOSE_GLOBAL_REGEX, text, bodyStart);
+    } else {
+      while (scanPos < text.length) {
+        const nextParamOpen = findNextRegexMatch(BARE_PARAMETER_OPEN_TAG_REGEX, text, scanPos);
+        const nextInvokeClose = findNextRegexMatch(BARE_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos);
+        if (!nextInvokeClose) {
+          break;
+        }
+        if (nextParamOpen && nextParamOpen.index < nextInvokeClose.index) {
+          const paramBodyStart = nextParamOpen.index + nextParamOpen[0].length;
+          const nextParamClose = findNextRegexMatch(BARE_PARAMETER_CLOSE_TAG_REGEX, text, paramBodyStart);
+          if (nextParamClose) {
+            scanPos = nextParamClose.index + nextParamClose[0].length;
+            continue;
+          }
+          closeMatch = nextInvokeClose;
+          break;
+        }
+        closeMatch = nextInvokeClose;
+        break;
+      }
+    }
+
+    if (!closeMatch) {
+      break;
+    }
+
+    blocks.push({
+      start: openMatch.index,
+      end: closeMatch.index + closeMatch[0].length,
+      attrs,
+      body: text.slice(bodyStart, closeMatch.index),
+    });
+    cursor = closeMatch.index + closeMatch[0].length;
+  }
+
+  return blocks;
+};
+
+const stripBareInvokeBlocks = (text: string): string => {
+  const blocks = extractBareInvokeBlocks(text);
+  if (blocks.length === 0) {
+    return text;
+  }
+  let out = '';
+  let lastEnd = 0;
+  for (const block of blocks) {
+    out += text.slice(lastEnd, block.start);
+    lastEnd = block.end;
+  }
+  out += text.slice(lastEnd);
+  return out;
+};
+
+const coerceBareParameterValue = (rawValue: string, isStringAttr: string): unknown => {
+  if (isStringAttr === 'true') {
+    return rawValue;
+  }
+  if (isStringAttr === 'false') {
+    try {
+      return JSON.parse(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  if (
+    rawValue === 'true'
+    || rawValue === 'false'
+    || rawValue === 'null'
+    || /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(rawValue)
+    || ((rawValue.startsWith('{') && rawValue.endsWith('}'))
+      || (rawValue.startsWith('[') && rawValue.endsWith(']')))
+  ) {
+    try {
+      return JSON.parse(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  return rawValue;
+};
+
+const parseBareInvokesFromContent = (
+  innerContent: string,
+  toolCalls: AgentToolCall[],
+): boolean => {
+  const blocks = extractBareInvokeBlocks(innerContent);
+  if (blocks.length === 0) {
+    return false;
+  }
+
+  for (const block of blocks) {
+    let resolvedName = readTagAttribute(block.attrs, 'name');
+    const body = block.body;
+    const args: Record<string, unknown> = {};
+    let hasParamTag = false;
+
+    BARE_PARAMETER_REGEX.lastIndex = 0;
+    let paramMatch: RegExpExecArray | null = BARE_PARAMETER_REGEX.exec(body);
+    while (paramMatch !== null) {
+      const paramAttrs = paramMatch[1] ?? '';
+      const paramName = readTagAttribute(paramAttrs, 'name');
+      const isStringAttr = readTagAttribute(paramAttrs, 'string').toLowerCase();
+      const rawParamValue = (paramMatch[2] ?? '').trim();
+      if (paramName) {
+        hasParamTag = true;
+        args[paramName] = coerceBareParameterValue(rawParamValue, isStringAttr);
+      }
+      paramMatch = BARE_PARAMETER_REGEX.exec(body);
+    }
+
+    let normalizedArgs: Record<string, unknown> = args;
+    if (!hasParamTag) {
+      const trimmedBody = body.trim();
+      const isPlaceholderName = DSML_PLACEHOLDER_INVOKE_NAMES.has(resolvedName.toLowerCase());
+      if (!trimmedBody && isPlaceholderName) {
+        continue;
+      }
+      if (trimmedBody) {
+        try {
+          const parsedBody = parseJsonObjectLenient(trimmedBody);
+          if (isPlainObject(parsedBody)) {
+            if (
+              isPlaceholderName
+              && typeof parsedBody.name === 'string'
+              && parsedBody.name.trim()
+            ) {
+              resolvedName = parsedBody.name.trim();
+              normalizedArgs = isPlainObject(parsedBody.arguments) ? parsedBody.arguments : {};
+            } else if (!isPlaceholderName) {
+              normalizedArgs = parsedBody;
+            }
+          }
+        } catch {
+          // 非 JSON 正文保持既有空对象回退行为
+        }
+      }
+    }
+
+    const id = `xml_invoke_${toolCalls.length + 1}`;
+    if (!resolvedName) {
+      toolCalls.push({
+        id,
+        name: '',
+        argumentsRaw: body,
+        parseError: 'Missing tool name in XML invoke block',
+      });
+    } else {
+      toolCalls.push({
+        id,
+        name: resolvedName,
+        argumentsRaw: JSON.stringify(normalizedArgs),
+        argumentsParsed: normalizedArgs,
+      });
+    }
+  }
+  return true;
+};
+
+const replaceOutsideCodeFences = (text: string, regex: RegExp): string => {
+  const ranges = computeFencedCodeRanges(text);
+  const cloned = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`);
+  let out = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null = cloned.exec(text);
+  while (match !== null) {
+    if (!isIndexInsideCodeFence(ranges, match.index)) {
+      out += text.slice(lastIndex, match.index);
+      lastIndex = match.index + match[0].length;
+    }
+    if (match[0].length === 0) {
+      cloned.lastIndex += 1;
+    }
+    match = cloned.exec(text);
+  }
+  out += text.slice(lastIndex);
   return out;
 };
 
@@ -705,7 +842,63 @@ const stripLeakedThinkingMarkup = (text: string): string => {
 };
 
 /**
- * 检测文本中是否包含内部工具调用标记（<tool_call>、DeepSeek DSML 单/多竖线、Kimi 调用块）或泄漏思考标签。
+ * 清理底层模型偶发吐出的内部安全标注标签（如 `<ds_safety>...</ds_safety>`），避免泄漏到对外回复。
+ * 仅在围栏代码块（``` 与 ~~~）外生效，不破坏代码示例。
+ */
+export const stripProviderSafetyTags = (text: string): string => {
+  if (typeof text !== 'string' || !text) {
+    return '';
+  }
+
+  if (!/<\/?ds_safety\b/i.test(text)) {
+    return text;
+  }
+
+  const initialRanges = computeFencedCodeRanges(text);
+  const pairedSafetyRegex = /<ds_safety(?:\s[^>]*)?>[\s\S]*?<\/ds_safety\s*>/gi;
+  let cleaned = '';
+  let lastIndex = 0;
+  let removedAny = false;
+  let match: RegExpExecArray | null = pairedSafetyRegex.exec(text);
+  while (match !== null) {
+    if (!isIndexInsideCodeFence(initialRanges, match.index)) {
+      cleaned += text.slice(lastIndex, match.index);
+      lastIndex = match.index + match[0].length;
+      removedAny = true;
+    }
+    match = pairedSafetyRegex.exec(text);
+  }
+  cleaned += text.slice(lastIndex);
+
+  const afterPairedRanges = computeFencedCodeRanges(cleaned);
+  const unclosedSafetyRegex = /<ds_safety(?:\s[^>]*)?>[\s\S]*$/gi;
+  const unclosedMatch = unclosedSafetyRegex.exec(cleaned);
+  if (unclosedMatch && !isIndexInsideCodeFence(afterPairedRanges, unclosedMatch.index)) {
+    cleaned = cleaned.slice(0, unclosedMatch.index);
+    removedAny = true;
+  }
+
+  const afterUnclosedRanges = computeFencedCodeRanges(cleaned);
+  const strayCloseRegex = /<\/ds_safety\s*>/gi;
+  let withoutStray = '';
+  let strayLastIndex = 0;
+  let strayMatch: RegExpExecArray | null = strayCloseRegex.exec(cleaned);
+  while (strayMatch !== null) {
+    if (!isIndexInsideCodeFence(afterUnclosedRanges, strayMatch.index)) {
+      withoutStray += cleaned.slice(strayLastIndex, strayMatch.index);
+      strayLastIndex = strayMatch.index + strayMatch[0].length;
+      removedAny = true;
+    }
+    strayMatch = strayCloseRegex.exec(cleaned);
+  }
+  withoutStray += cleaned.slice(strayLastIndex);
+
+  return removedAny ? withoutStray.replace(/^\s*\n+/, '') : withoutStray;
+};
+
+/**
+ * 检测文本中是否包含内部工具调用标记（<tool_call>、DeepSeek DSML 单/多竖线、Kimi 调用块）、
+ * 泄漏思考标签（<think>）或安全标注标签（<ds_safety>）。
  * 作为 provider 收口与解析层的单一事实源，避免多处正则漂移。
  */
 export const containsInternalToolOrThinkingMarkup = (text: string): boolean => {
@@ -716,7 +909,8 @@ export const containsInternalToolOrThinkingMarkup = (text: string): boolean => {
 };
 
 /**
- * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 单/多竖线调用块、Kimi 调用块及泄漏思考标签），防止原样展示给用户。
+ * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 单/多竖线调用块、Kimi 调用块）、
+ * 泄漏思考标签及 `<ds_safety>` 安全标注标签，防止原样展示给用户。
  */
 export const stripInternalToolMarkup = (text: string): string => {
   if (!text) {
@@ -724,19 +918,23 @@ export const stripInternalToolMarkup = (text: string): string => {
   }
 
   let cleaned = stripLeakedThinkingMarkup(text);
+  cleaned = stripProviderSafetyTags(cleaned);
   cleaned = cleaned.replace(TOOL_CALL_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_CALLS_BLOCK_REGEX, '');
   cleaned = stripDsmlInvokeBlocks(cleaned);
   cleaned = cleaned.replace(KIMI_CALLS_BLOCK_REGEX, '');
   cleaned = cleaned.replace(KIMI_SINGLE_CALL_REGEX, '');
-  cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');
+  cleaned = replaceOutsideCodeFences(cleaned, BARE_FUNCTION_CALLS_BLOCK_REGEX);
+  cleaned = stripBareInvokeBlocks(cleaned);
+  cleaned = replaceOutsideCodeFences(cleaned, UNCLOSED_TOOL_MARKUP_REGEX);
   cleaned = cleaned.replace(DSML_STRAY_TAG_REGEX, '');
   cleaned = cleaned.replace(KIMI_STRAY_TAG_REGEX, '');
+  cleaned = replaceOutsideCodeFences(cleaned, BARE_TOOL_STRAY_CLOSE_TAG_REGEX);
   return normalizeVisibleMarkupText(cleaned);
 };
 
 /**
- * 提取响应文本中的全部 <tool_call>...</tool_call> 与 DeepSeek DSML 工具调用块，并返回去除标签后的可见文本。
+ * 提取响应文本中的全部 <tool_call>...</tool_call>、DeepSeek DSML、Kimi 与裸 XML <invoke> 工具调用块，并返回去除标签后的可见文本。
  */
 export const parseXmlToolCalls = (
   text: string,
@@ -794,8 +992,28 @@ export const parseXmlToolCalls = (
     parseKimiInvokesFromContent(afterKimiVisible, toolCalls);
   }
 
+  let afterBareVisible = '';
+  let bareVisibleIndex = 0;
+  const bareCodeRanges = computeFencedCodeRanges(afterKimiVisible);
+  BARE_FUNCTION_CALLS_BLOCK_REGEX.lastIndex = 0;
+  let bareCallsMatch: RegExpExecArray | null = BARE_FUNCTION_CALLS_BLOCK_REGEX.exec(afterKimiVisible);
+  while (bareCallsMatch !== null) {
+    if (!isIndexInsideCodeFence(bareCodeRanges, bareCallsMatch.index)) {
+      afterBareVisible += afterKimiVisible.slice(bareVisibleIndex, bareCallsMatch.index);
+      const inner = bareCallsMatch[1] ?? bareCallsMatch[2] ?? '';
+      parseBareInvokesFromContent(inner, toolCalls);
+      bareVisibleIndex = bareCallsMatch.index + bareCallsMatch[0].length;
+    }
+    bareCallsMatch = BARE_FUNCTION_CALLS_BLOCK_REGEX.exec(afterKimiVisible);
+  }
+  afterBareVisible += afterKimiVisible.slice(bareVisibleIndex);
+
+  if (BARE_INVOKE_OPEN_SINGLE_REGEX.test(afterBareVisible)) {
+    parseBareInvokesFromContent(afterBareVisible, toolCalls);
+  }
+
   return {
-    visibleText: stripInternalToolMarkup(afterKimiVisible),
+    visibleText: stripInternalToolMarkup(afterBareVisible),
     toolCalls,
   };
 };
@@ -830,8 +1048,11 @@ export const createXmlToolTagStreamFilter = (
     | 'dsml-invoke'
     | 'kimi-section'
     | 'kimi-single'
-    | 'think';
-  type ToolMarkupKind = Exclude<ActiveMarkupKind, 'think'>;
+    | 'bare-function-calls'
+    | 'bare-invoke'
+    | 'think'
+    | 'ds-safety';
+  type ToolMarkupKind = Exclude<ActiveMarkupKind, 'think' | 'ds-safety'>;
 
   let buffer = '';
   let atLineStart = true;
@@ -839,6 +1060,7 @@ export const createXmlToolTagStreamFilter = (
   let trimLeadingWhitespaceMode: 'none' | 'horizontal' | 'all' = 'none';
   let activeMarkupKind: ActiveMarkupKind | null = null;
   let insideDsmlParameter = false;
+  let insideBareParameter = false;
   let inCodeFence: {
     char: '`' | '~';
     len: number;
@@ -897,6 +1119,60 @@ export const createXmlToolTagStreamFilter = (
     return targetNames.some((name) => (
       hasTrailingPipe ? body === name : name.startsWith(body)
     ));
+  };
+
+  const BARE_OPEN_TAG_NAMES = [
+    'function_calls',
+    'antml:function_calls',
+    'invoke',
+    'antml:invoke',
+  ] as const;
+
+  const BARE_CLOSE_TAG_NAMES = [
+    'function_calls',
+    'antml:function_calls',
+    'invoke',
+    'antml:invoke',
+    'parameter',
+    'antml:parameter',
+    'result',
+  ] as const;
+
+  const BARE_INVOKE_INNER_TAG_NAMES = [
+    'parameter',
+    'antml:parameter',
+    'invoke',
+    'antml:invoke',
+  ] as const;
+
+  const isPartialBareToolOpenPrefix = (lower: string): boolean => {
+    if (!lower.startsWith('<') || lower.includes('>')) {
+      return false;
+    }
+    const body = lower.slice(1);
+    if (!body) {
+      return true;
+    }
+    const spaceIdx = body.search(/\s/);
+    if (spaceIdx >= 0) {
+      const tagName = body.slice(0, spaceIdx);
+      return (BARE_OPEN_TAG_NAMES as readonly string[]).includes(tagName);
+    }
+    return BARE_OPEN_TAG_NAMES.some((name) => name.startsWith(body));
+  };
+
+  const isPartialBareToolStrayClosePrefix = (lower: string): boolean => {
+    if (!lower.startsWith('</') || lower.includes('>')) {
+      return false;
+    }
+    const body = lower.slice(2);
+    const trimmed = body.trimEnd();
+    if (!trimmed) {
+      return body.length === 0;
+    }
+    return BARE_CLOSE_TAG_NAMES.some((name) =>
+      body.length > trimmed.length ? name === trimmed : name.startsWith(trimmed),
+    );
   };
 
   const isPartialToolOpenPrefix = (text: string): boolean => {
@@ -967,6 +1243,18 @@ export const createXmlToolTagStreamFilter = (
     ) {
       return lastLtIndex;
     }
+    if (tailLower.length <= DS_SAFETY_OPEN_TAG.length && DS_SAFETY_OPEN_TAG.startsWith(tailLower)) {
+      return lastLtIndex;
+    }
+    if (/^<ds_safety(?:\s[^>]*)?$/i.test(tailLower)) {
+      return lastLtIndex;
+    }
+    if (
+      (tailLower.length < DS_SAFETY_CLOSE_TAG.length && DS_SAFETY_CLOSE_TAG.startsWith(tailLower))
+      || /^<\/ds_safety\s*$/i.test(tailLower)
+    ) {
+      return lastLtIndex;
+    }
     // 兼容单/多全角或半角竖线的 DSML 开标签与孤立闭合标签跨 chunk 切分
     if (/^<[｜|]{1,4}(?:d(?:s(?:m(?:l(?:[｜|]{1,4}(?:\s*[a-z_]*)?)?)?)?)?)?$/i.test(tailLower)) {
       return lastLtIndex;
@@ -975,6 +1263,9 @@ export const createXmlToolTagStreamFilter = (
       return lastLtIndex;
     }
     if (matchesPartialPipedToken(tailLower, KIMI_OPEN_NAMES)) {
+      return lastLtIndex;
+    }
+    if (isPartialBareToolOpenPrefix(tailLower) || isPartialBareToolStrayClosePrefix(tailLower)) {
       return lastLtIndex;
     }
 
@@ -1078,6 +1369,41 @@ export const createXmlToolTagStreamFilter = (
       return -1;
     }
 
+    if (kind === 'bare-invoke') {
+      const lastLtIndex = candidateBuffer.lastIndexOf('<');
+      if (lastLtIndex >= 0) {
+        const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
+        if (!tailLower.includes('>')) {
+          const isClose = tailLower.startsWith('</');
+          const body = tailLower.slice(isClose ? 2 : 1);
+          if (!body) {
+            return lastLtIndex;
+          }
+          const spaceIdx = body.search(/\s/);
+          if (spaceIdx >= 0) {
+            const tagName = body.slice(0, spaceIdx);
+            if ((BARE_INVOKE_INNER_TAG_NAMES as readonly string[]).includes(tagName)) {
+              return lastLtIndex;
+            }
+          } else if (BARE_INVOKE_INNER_TAG_NAMES.some((name) => name.startsWith(body))) {
+            return lastLtIndex;
+          }
+        }
+      }
+      return -1;
+    }
+
+    if (kind === 'bare-function-calls') {
+      const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
+      if (lastClosePrefixIndex >= 0) {
+        const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
+        if (isPartialBareToolStrayClosePrefix(tailLower)) {
+          return lastClosePrefixIndex;
+        }
+      }
+      return candidateBuffer.endsWith('<') ? candidateBuffer.length - 1 : -1;
+    }
+
     const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
     if (lastClosePrefixIndex >= 0) {
       const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
@@ -1089,6 +1415,13 @@ export const createXmlToolTagStreamFilter = (
         if (
           (tailLower.length < THINK_CLOSE_TAG.length && THINK_CLOSE_TAG.startsWith(tailLower))
           || /^<\/think\s*$/i.test(tailLower)
+        ) {
+          return lastClosePrefixIndex;
+        }
+      } else if (kind === 'ds-safety') {
+        if (
+          (tailLower.length < DS_SAFETY_CLOSE_TAG.length && DS_SAFETY_CLOSE_TAG.startsWith(tailLower))
+          || /^<\/ds_safety\s*$/i.test(tailLower)
         ) {
           return lastClosePrefixIndex;
         }
@@ -1213,6 +1546,7 @@ export const createXmlToolTagStreamFilter = (
           pendingFence = null;
           activeMarkupKind = matchedTool.kind;
           insideDsmlParameter = false;
+          insideBareParameter = false;
           pendingClosingFenceForTool = { char, len, swallowBuffer: '' };
           buffer = rest.slice(matchedTool.length);
           continue;
@@ -1252,6 +1586,14 @@ export const createXmlToolTagStreamFilter = (
             trimLeadingWhitespaceMode = hasEmittedVisibleText ? 'horizontal' : 'all';
             continue;
           }
+        } else if (activeMarkupKind === 'ds-safety') {
+          const closeMatch = DS_SAFETY_CLOSE_TAG_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            trimLeadingWhitespaceMode = hasEmittedVisibleText ? 'horizontal' : 'all';
+            continue;
+          }
         } else if (activeMarkupKind === 'dsml-calls') {
           const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
           if (closeMatch) {
@@ -1273,6 +1615,35 @@ export const createXmlToolTagStreamFilter = (
             if (paramOpenMatch && (!invokeCloseMatch || paramOpenMatch.index < invokeCloseMatch.index)) {
               buffer = buffer.slice(paramOpenMatch.index + paramOpenMatch[0].length);
               insideDsmlParameter = true;
+              continue;
+            }
+            if (invokeCloseMatch) {
+              buffer = buffer.slice(invokeCloseMatch.index + invokeCloseMatch[0].length);
+              activeMarkupKind = null;
+              continue;
+            }
+          }
+        } else if (activeMarkupKind === 'bare-function-calls') {
+          const closeMatch = BARE_FUNCTION_CALLS_CLOSE_TAG_REGEX.exec(buffer);
+          if (closeMatch) {
+            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+            activeMarkupKind = null;
+            continue;
+          }
+        } else if (activeMarkupKind === 'bare-invoke') {
+          if (insideBareParameter) {
+            const paramCloseMatch = BARE_PARAMETER_CLOSE_SINGLE_REGEX.exec(buffer);
+            if (paramCloseMatch) {
+              buffer = buffer.slice(paramCloseMatch.index + paramCloseMatch[0].length);
+              insideBareParameter = false;
+              continue;
+            }
+          } else {
+            const paramOpenMatch = BARE_PARAMETER_OPEN_SINGLE_REGEX.exec(buffer);
+            const invokeCloseMatch = BARE_INVOKE_CLOSE_TAG_REGEX.exec(buffer);
+            if (paramOpenMatch && (!invokeCloseMatch || paramOpenMatch.index < invokeCloseMatch.index)) {
+              buffer = buffer.slice(paramOpenMatch.index + paramOpenMatch[0].length);
+              insideBareParameter = true;
               continue;
             }
             if (invokeCloseMatch) {
@@ -1339,6 +1710,7 @@ export const createXmlToolTagStreamFilter = (
           pendingClosingFenceForTool.swallowBuffer = '';
           activeMarkupKind = chainedTool.kind;
           insideDsmlParameter = false;
+          insideBareParameter = false;
           buffer = rest.slice(chainedTool.length);
           continue;
         }
@@ -1424,8 +1796,13 @@ export const createXmlToolTagStreamFilter = (
               | 'dsml-stray-close'
               | 'kimi-section'
               | 'kimi-single'
+              | 'bare-function-calls'
+              | 'bare-invoke'
+              | 'bare-stray-close'
               | 'think'
-              | 'orphan-think-close';
+              | 'orphan-think-close'
+              | 'ds-safety'
+              | 'ds-safety-stray-close';
             index: number;
             length: number;
           }
@@ -1468,6 +1845,30 @@ export const createXmlToolTagStreamFilter = (
       if (kimiSingleMatch) {
         candidates.push({ kind: 'kimi-single', index: kimiSingleMatch.index, length: kimiSingleMatch[0].length });
       }
+      const bareCallsOpenMatch = BARE_FUNCTION_CALLS_OPEN_TAG_REGEX.exec(buffer);
+      if (bareCallsOpenMatch) {
+        candidates.push({
+          kind: 'bare-function-calls',
+          index: bareCallsOpenMatch.index,
+          length: bareCallsOpenMatch[0].length,
+        });
+      }
+      const bareInvokeOpenMatch = BARE_INVOKE_OPEN_SINGLE_REGEX.exec(buffer);
+      if (bareInvokeOpenMatch) {
+        candidates.push({
+          kind: 'bare-invoke',
+          index: bareInvokeOpenMatch.index,
+          length: bareInvokeOpenMatch[0].length,
+        });
+      }
+      const bareStrayCloseMatch = BARE_TOOL_STRAY_CLOSE_SINGLE_REGEX.exec(buffer);
+      if (bareStrayCloseMatch) {
+        candidates.push({
+          kind: 'bare-stray-close',
+          index: bareStrayCloseMatch.index,
+          length: bareStrayCloseMatch[0].length,
+        });
+      }
       const thinkOpenMatch = THINK_OPEN_TAG_REGEX.exec(buffer);
       if (thinkOpenMatch) {
         candidates.push({ kind: 'think', index: thinkOpenMatch.index, length: thinkOpenMatch[0].length });
@@ -1478,6 +1879,22 @@ export const createXmlToolTagStreamFilter = (
           kind: 'orphan-think-close',
           index: orphanThinkCloseMatch.index,
           length: orphanThinkCloseMatch[0].length,
+        });
+      }
+      const dsSafetyOpenMatch = DS_SAFETY_OPEN_TAG_REGEX.exec(buffer);
+      if (dsSafetyOpenMatch) {
+        candidates.push({
+          kind: 'ds-safety',
+          index: dsSafetyOpenMatch.index,
+          length: dsSafetyOpenMatch[0].length,
+        });
+      }
+      const dsSafetyStrayCloseMatch = DS_SAFETY_CLOSE_TAG_REGEX.exec(buffer);
+      if (dsSafetyStrayCloseMatch) {
+        candidates.push({
+          kind: 'ds-safety-stray-close',
+          index: dsSafetyStrayCloseMatch.index,
+          length: dsSafetyStrayCloseMatch[0].length,
         });
       }
       const fenceLineMatch = findEarliestCompleteFenceLine(buffer, atLineStart);
@@ -1535,9 +1952,14 @@ export const createXmlToolTagStreamFilter = (
         }
 
         buffer = buffer.slice(earliest.index + earliest.length);
-        if (earliest.kind !== 'dsml-stray-close') {
+        if (
+          earliest.kind !== 'dsml-stray-close'
+          && earliest.kind !== 'ds-safety-stray-close'
+          && earliest.kind !== 'bare-stray-close'
+        ) {
           activeMarkupKind = earliest.kind;
           insideDsmlParameter = false;
+          insideBareParameter = false;
         }
         continue;
       }
@@ -1588,6 +2010,12 @@ export const createXmlToolTagStreamFilter = (
     },
   };
 };
+
+/**
+ * 统一模型标签流式过滤器别名（同时过滤 `<tool_call>`、DSML、Kimi、`<think>` 与 `<ds_safety>`），
+ * 供上层运行循环避免重复叠加多套流式标签过滤器。
+ */
+export const createUnifiedModelTagStreamFilter = createXmlToolTagStreamFilter;
 
 export const formatXmlToolResultMessage = (
   toolName: string,

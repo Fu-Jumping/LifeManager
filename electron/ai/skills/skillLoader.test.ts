@@ -20,7 +20,6 @@ import { createSignatureTools } from '../tools/signatureTools';
 import { createToolDiscoveryTools } from '../tools/toolDiscoveryTools';
 import { createWriteTools } from '../tools/writeTools';
 import {
-  SKILL_NAME_ALIASES,
   activateSkillInRun,
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
@@ -30,7 +29,6 @@ import {
   loadSkillCatalog,
   parseSkillMarkdown,
   readSkillReference,
-  resolveCanonicalSkillName,
   resolveDefaultSkillsRoot,
   serializeRunSkillState,
 } from './skillLoader';
@@ -201,7 +199,7 @@ describe('skillLoader', () => {
     });
   });
 
-  describe('built-in 6-skill canonical catalog, aliases & Level 1/2/3 loading', () => {
+  describe('built-in 6-skill canonical catalog & Level 1/2/3 loading', () => {
     it('discovers all 6 built-in canonical skills and 2 references sorted deterministically ascending by name', () => {
       const root = resolveDefaultSkillsRoot();
       expect(path.basename(root)).toBe('skills');
@@ -330,28 +328,44 @@ describe('skillLoader', () => {
       expect(estimatedTokens).toBeLessThanOrEqual(650);
     });
 
-    it('transparently resolves all 12 legacy skill aliases to the 6 canonical skills', () => {
+    it('stores only the 6 canonical skills in a plain Map and does not resolve the 12 retired legacy aliases', () => {
       const catalog = loadSkillCatalog();
-      expect(Object.keys(SKILL_NAME_ALIASES)).toHaveLength(12);
+      const retiredAliases = [
+        'brain-dump-triage',
+        'quick-capture-organizer',
+        'daily-checkin-and-closing',
+        'task-and-energy-planning',
+        'project-and-milestone-coaching',
+        'focus-session-coach',
+        'academic-coaching',
+        'output-formatting-aesthetics',
+        'periodic-reflection',
+        'diary-deep-analysis',
+        'health-and-rhythm-detective',
+        'memory-and-profile-steward',
+      ];
 
-      for (const [legacySlug, canonicalSlug] of Object.entries(SKILL_NAME_ALIASES)) {
-        expect(resolveCanonicalSkillName(legacySlug)).toBe(canonicalSlug);
-        expect(catalog.byName.has(legacySlug)).toBe(true);
-        const byMap = catalog.byName.get(legacySlug);
-        expect(byMap?.summary.name).toBe(canonicalSlug);
+      expect(Object.getPrototypeOf(catalog.byName)).toBe(Map.prototype);
+      expect(catalog.byName.size).toBe(6);
 
-        const loaded = loadSkillBody(catalog, legacySlug);
+      for (const expected of EXPECTED_BUILTIN_SKILLS) {
+        expect(catalog.byName.has(expected.name)).toBe(true);
+        const loaded = loadSkillBody(catalog, expected.name);
         expect(loaded).not.toBeNull();
-        expect(loaded!.summary.name).toBe(canonicalSlug);
+        expect(loaded!.summary.name).toBe(expected.name);
       }
 
-      expect(resolveCanonicalSkillName('capture-and-triage')).toBe('capture-and-triage');
-      expect(resolveCanonicalSkillName('   ')).toBe('');
+      for (const retiredSlug of retiredAliases) {
+        expect(catalog.byName.has(retiredSlug), `${retiredSlug} should not be resolved`).toBe(false);
+        expect(catalog.byName.get(retiredSlug)).toBeUndefined();
+        expect(loadSkillBody(catalog, retiredSlug)).toBeNull();
+      }
+
       expect(loadSkillBody(catalog, 'non-existent-skill')).toBeNull();
       expect(loadSkillBody(catalog, '   ')).toBeNull();
     });
 
-    it('reads valid Level 3 references (canonical + legacy aliases) and blocks path traversal / non-markdown / missing files', () => {
+    it('reads valid Level 3 references for canonical skills and blocks path traversal / non-markdown / missing or retired names', () => {
       const catalog = loadSkillCatalog();
 
       const weekly = readSkillReference(catalog, 'reflection-and-insights', 'weekly-template.md');
@@ -359,13 +373,6 @@ describe('skillLoader', () => {
       if (weekly.ok) {
         expect(weekly.skillName).toBe('reflection-and-insights');
         expect(weekly.content).toContain('本周真实足迹');
-      }
-
-      const legacyWeekly = readSkillReference(catalog, 'periodic-reflection', 'weekly-template.md');
-      expect(legacyWeekly.ok).toBe(true);
-      if (legacyWeekly.ok) {
-        expect(legacyWeekly.skillName).toBe('reflection-and-insights');
-        expect(legacyWeekly.content).toContain('本周真实足迹');
       }
 
       const studyGuide = readSkillReference(catalog, 'planning-and-study', 'formatting-and-study-guide.md');
@@ -376,21 +383,19 @@ describe('skillLoader', () => {
         expect(studyGuide.content).toContain('sampleDays');
       }
 
-      const legacyMatrix = readSkillReference(catalog, 'output-formatting-aesthetics', 'format-matrix.md');
-      expect(legacyMatrix.ok).toBe(true);
-      if (legacyMatrix.ok) {
-        expect(legacyMatrix.skillName).toBe('planning-and-study');
-        expect(legacyMatrix.fileName).toBe('formatting-and-study-guide.md');
-        expect(legacyMatrix.content).toContain('sampleDays');
-      }
-
-      const legacyFormula = readSkillReference(catalog, 'academic-coaching', 'formula-and-diagram-guide.md');
-      expect(legacyFormula.ok).toBe(true);
-      if (legacyFormula.ok) {
-        expect(legacyFormula.skillName).toBe('planning-and-study');
-        expect(legacyFormula.fileName).toBe('formatting-and-study-guide.md');
-        expect(legacyFormula.content).toContain('KaTeX');
-      }
+      // Retired legacy skill / reference aliases are no longer resolved
+      expect(readSkillReference(catalog, 'periodic-reflection', 'weekly-template.md')).toMatchObject({
+        ok: false,
+        code: 'not_found',
+      });
+      expect(readSkillReference(catalog, 'planning-and-study', 'format-matrix.md')).toMatchObject({
+        ok: false,
+        code: 'not_found',
+      });
+      expect(readSkillReference(catalog, 'planning-and-study', 'formula-and-diagram-guide.md')).toMatchObject({
+        ok: false,
+        code: 'not_found',
+      });
 
       const deniedInputs = [
         '../SKILL.md',
@@ -532,9 +537,9 @@ describe('skillLoader', () => {
       });
       expect(state.activePrimary).toBe('planning-and-study');
 
-      // Alias resolving to the same canonical primary is idempotent
-      const aliasIdempotent = activateSkillInRun(state, catalog.byName.get('task-and-energy-planning')!);
-      expect(aliasIdempotent).toMatchObject({
+      // Re-activating the same canonical primary is idempotent
+      const repeatIdempotent = activateSkillInRun(state, planning);
+      expect(repeatIdempotent).toMatchObject({
         ok: true,
         alreadyActive: true,
       });
@@ -556,43 +561,54 @@ describe('skillLoader', () => {
       expect(state.activeOverlays).toEqual(['emotional-support']);
     });
 
-    it('forbids legacy output-formatting-aesthetics alias in distressed/crisis emotion or when emotional-support is active', () => {
+    it('enforces forbidWithEmotion and maxEmotionAllowed guardrails on skills', () => {
       const catalog = loadSkillCatalog();
-      const formattingAlias = catalog.byName.get('output-formatting-aesthetics')!;
-      const emotional = catalog.byName.get('emotional-support')!;
+      const planning = catalog.byName.get('planning-and-study')!;
+      const emotionGuardedSkill = {
+        ...planning,
+        forbidWithEmotion: ['distressed', 'crisis'] as const,
+        maxEmotionAllowed: 'stressed' as const,
+      };
+      const mutableGuardedSkill = {
+        ...emotionGuardedSkill,
+        forbidWithEmotion: [...emotionGuardedSkill.forbidWithEmotion],
+      };
 
       const distressedState = createRunSkillState('distressed');
-      expect(activateSkillInRun(distressedState, formattingAlias)).toMatchObject({
+      expect(activateSkillInRun(distressedState, mutableGuardedSkill)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
       expect(distressedState.activePrimary).toBeNull();
 
       const crisisState = createRunSkillState('crisis');
-      expect(activateSkillInRun(crisisState, formattingAlias)).toMatchObject({
+      expect(activateSkillInRun(crisisState, mutableGuardedSkill)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
 
       const neutralWithOverride = createRunSkillState('neutral');
       expect(
-        activateSkillInRun(neutralWithOverride, formattingAlias, { emotionLevel: 'distressed' }),
+        activateSkillInRun(neutralWithOverride, mutableGuardedSkill, { emotionLevel: 'distressed' }),
       ).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
 
-      const supportFirstState = createRunSkillState('stressed');
-      expect(activateSkillInRun(supportFirstState, emotional).ok).toBe(true);
-      expect(activateSkillInRun(supportFirstState, formattingAlias)).toMatchObject({
+      const maxEmotionOnlySkill = {
+        ...planning,
+        forbidWithEmotion: [],
+        maxEmotionAllowed: 'neutral' as const,
+      };
+      const stressedState = createRunSkillState('stressed');
+      expect(activateSkillInRun(stressedState, maxEmotionOnlySkill)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
-      expect(supportFirstState.activeOverlays).toEqual(['emotional-support']);
 
-      // In neutral state without emotional-support, the formatting alias resolves cleanly to planning-and-study
+      // In neutral state the skill activates cleanly
       const neutralState = createRunSkillState('neutral');
-      expect(activateSkillInRun(neutralState, formattingAlias).ok).toBe(true);
+      expect(activateSkillInRun(neutralState, mutableGuardedSkill).ok).toBe(true);
       expect(neutralState.activePrimary).toBe('planning-and-study');
     });
 
@@ -644,7 +660,7 @@ describe('skillLoader', () => {
       expect(allowedC.has('web.search')).toBe(false);
     });
 
-    it('keeps effectiveAllowedTools unrestricted (null) for all 4 guidance skills and migrates legacy checkpoint primary slugs cleanly', () => {
+    it('keeps effectiveAllowedTools unrestricted (null) for all 4 guidance skills across checkpoint roundtrip', () => {
       const catalog = loadSkillCatalog();
       const ordinarySkills = [
         'capture-and-triage',
@@ -669,7 +685,7 @@ describe('skillLoader', () => {
         );
         expect(roundTripped?.effectiveAllowedTools).toBeNull();
 
-        const legacyStaleArray = deserializeRunSkillState(
+        const staleArrayCheckpoint = deserializeRunSkillState(
           {
             activePrimary: skillName,
             activeOverlays: [],
@@ -679,22 +695,22 @@ describe('skillLoader', () => {
           },
           catalog,
         );
-        expect(legacyStaleArray?.effectiveAllowedTools).toBeNull();
+        expect(staleArrayCheckpoint?.effectiveAllowedTools).toBeNull();
       }
 
-      // Legacy checkpoint primary slug resolves cleanly to canonical primary with unrestricted tools
-      const legacyCheckpoint = deserializeRunSkillState(
+      // Canonical checkpoint primary restores cleanly with unrestricted tools
+      const canonicalCheckpoint = deserializeRunSkillState(
         {
-          activePrimary: 'periodic-reflection',
+          activePrimary: 'reflection-and-insights',
           activeOverlays: [],
-          loadedHistory: ['periodic-reflection'],
+          loadedHistory: ['reflection-and-insights'],
           effectiveAllowedTools: ['records.query'],
           emotionLevel: 'neutral',
         },
         catalog,
       );
-      expect(legacyCheckpoint?.activePrimary).toBe('reflection-and-insights');
-      expect(legacyCheckpoint?.effectiveAllowedTools).toBeNull();
+      expect(canonicalCheckpoint?.activePrimary).toBe('reflection-and-insights');
+      expect(canonicalCheckpoint?.effectiveAllowedTools).toBeNull();
     });
 
     it('enforces RC-2 guardrail invariant: only local-recall and emotional-support declare strictly local read-only allowed-tools', () => {

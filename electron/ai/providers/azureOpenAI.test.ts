@@ -531,4 +531,159 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     })).rejects.toBeInstanceOf(ProviderRunCancelledError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('redacts raw apiKey from HTTP and network errors across all Azure OpenAI endpoints (BUG-03b)', async () => {
+    const azureKey = 'az-raw-32char-secret-9988776655443322';
+    const errorResponse = () =>
+      new Response(
+        JSON.stringify({
+          error: { message: `Invalid subscription api-key: ${azureKey}` },
+        }),
+        {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => errorResponse()) as typeof fetch,
+    });
+
+    await expect(provider.listModels({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(azureKey),
+    });
+
+    await expect(provider.validateConnection({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(azureKey),
+    });
+
+    await expect(provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(azureKey),
+    });
+
+    await expect(provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(azureKey),
+    });
+
+    await expect(provider.runAgentStep!({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.not.stringContaining(azureKey),
+    });
+
+    const networkFailProvider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async () => {
+        throw new Error(`socket hang up api-key=${azureKey}`);
+      }) as typeof fetch,
+    });
+    await expect(networkFailProvider.runAgentStep!({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: azureKey,
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [],
+    })).rejects.toThrow('network:responses');
+  });
+
+  it('does not clamp Azure streaming totalDeadlineSignal to a short non-streaming timeoutMs', async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 55);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason ?? new Error('aborted'));
+        }, { once: true });
+      });
+
+      const chunks = [
+        'event: response.output_text.delta\ndata: {"delta":"azure "}\n\n',
+        'event: response.output_text.delta\ndata: {"delta":"stream ok"}\n\n',
+        'event: response.completed\ndata: {"type":"response.completed","response":{}}\n\n',
+      ];
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          for (const chunk of chunks) {
+            await new Promise((resolve) => setTimeout(resolve, 35));
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: {
+        firstByteTimeoutMs: 150,
+        chunkIntervalTimeoutMs: 150,
+      },
+    });
+
+    const result = await provider.runAgentStep!({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 30,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: '你好' }],
+      tools: [],
+    });
+
+    expect(result.text).toBe('azure stream ok');
+  });
 });

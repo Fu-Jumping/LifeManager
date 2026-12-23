@@ -211,6 +211,23 @@ describe('tier0Perception', () => {
       ).toBe('agent_loop');
     });
 
+    it('does not falsely intercept explicit time-range target commands as clarify_first', () => {
+      const explicitTimeRangeCases = [
+        '把今天的待办顺延到明天',
+        '清空昨天的日记',
+        '把本周的任务推迟三天',
+        '把明天的待办挪到后天',
+        '把周五的日程改到周一',
+        '删掉昨天的待办',
+      ];
+      for (const input of explicitTimeRangeCases) {
+        expect(analyzeTier0Perception(input).route, input).toBe('agent_loop');
+      }
+      // 缺少具体业务域对象的泛化“记录”或含指代词的模糊时间短语仍应走 clarify_first
+      expect(analyzeTier0Perception('把昨天的记录删掉').route).toBe('clarify_first');
+      expect(analyzeTier0Perception('把上周那篇笔记改一改').route).toBe('clarify_first');
+    });
+
     it('routes personal records, notes, diary, energy budget, patterns, memories, weather, search, and writes to agent_loop', () => {
       const agentInputs = [
         '我今天有哪些待办任务？',

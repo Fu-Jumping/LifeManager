@@ -16,8 +16,11 @@ const LEADING_ENGLISH_META_LINE_PATTERN =
 const LEADING_ENGLISH_PREFIX_STARTS = ['i', 'let', 'sure', 'here'];
 const LEADING_ENGLISH_CJK_LOOKAHEAD = 200;
 
-const POTENTIAL_TRIGGER_TAIL_PATTERN =
-  /(?:[」”』][ \t]*——[ \t]*[^，,。！？!?;；：:\n]{0,12}|[ \t]*—+[ \t]*|[ \t]+|(?<![A-Za-z0-9_])(?:Bearer(?:[ \t]+[A-Za-z0-9._~+/=-]*)?|Beare|Bear|Bea|Be|B|eyJ[A-Za-z0-9_.-]*|ey|e|sk_(?:(?:live|test)_[A-Za-z0-9_-]*|live|liv|li|l|test|tes|te|t)?|sk-[A-Za-z0-9_-]*|sk|s|tvly-[A-Za-z0-9_-]*|tvly|tvl|tv|t|gh[po]_[A-Za-z0-9_]*|gh[po]|gh|g|AIza[0-9A-Za-z_-]*|AIz|AI|A|ds-[A-Za-z0-9_-]*|ds|d))$/u;
+const POTENTIAL_EM_DASH_TAIL_PATTERN =
+  /(?:[」”』][ \t]*——[ \t]*[^，,。！？!?;；：:\n]{0,12}|[ \t]*—+[ \t]*|[ \t]+)$/u;
+const POTENTIAL_SECRET_TAIL_PATTERN =
+  /(?:(?<![A-Za-z0-9_])(?:Bearer(?:[ \t]+[A-Za-z0-9._~+/=-]*)?|Beare|Bear|Bea|Be|B|eyJ[A-Za-z0-9_.-]*|ey|e|sk_(?:(?:live|test)_[A-Za-z0-9_-]*|live|liv|li|l|test|tes|te|t)?|sk-[A-Za-z0-9_-]*|sk|s|tvly-[A-Za-z0-9_-]*|tvly|tvl|tv|t|gh[po]_[A-Za-z0-9_]*|gh[po]|gh|g|AIza[0-9A-Za-z_-]*|AIz|AI|A|ds-[A-Za-z0-9_-]*|ds|d))$/u;
+const WORD_CHAR_END_PATTERN = /[A-Za-z0-9_]$/u;
 
 interface SpanReplacement {
   start: number;
@@ -102,22 +105,23 @@ const polishEmDashes = (segment: string, contextTail: string): string => {
 };
 
 /**
- * 仅针对普通正文片段温和整理偶发长破折号 `——` 并脱敏疑似明文密钥，
+ * 仅针对普通正文片段温和整理偶发长破折号 `——`，
  * 完整保留「不是……而是……」「不在于……而在于……」原句语义不做改写。
+ * 敏感密钥脱敏由无条件全格式 `SecretRedactionStreamFilter` 统一执行，永不跳过任何 Markdown 结构。
  */
 const polishProseSegment = (segment: string, contextTail = ''): string => {
   if (!segment) {
     return segment;
   }
-  return polishEmDashes(segment, contextTail).replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
+  return polishEmDashes(segment, contextTail);
 };
 
 /**
- * 将单行非围栏文本按行内代码（`` `...` ``）拆分，仅整理代码外的偶发长破折号，
- * 并统一脱敏常见明文 API 密钥/令牌（含行内反引号包裹形态）。
+ * 将单行非围栏文本按行内代码（`` `...` ``）拆分，仅整理代码外的偶发长破折号；
+ * 敏感密钥脱敏统一由下游无条件 `SecretRedactionStreamFilter` 处理。
  */
 const polishInlineLine = (line: string): string => {
-  if (!line || !MAY_CONTAIN_POLISH_TARGET_PATTERN.test(line)) {
+  if (!line || !line.includes('——')) {
     return line;
   }
   if (/^[ \t]*[|>]/u.test(line)) {
@@ -136,8 +140,7 @@ const polishInlineLine = (line: string): string => {
       result += polishProseSegment(plainChunk, contextTail);
       contextTail = `${contextTail}${plainChunk}`;
     }
-    const maskedCode = match[0].replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
-    result += maskedCode;
+    result += match[0];
     contextTail = `${contextTail}${match[0]}`;
     cursor = match.index + match[0].length;
   }
@@ -150,7 +153,7 @@ const polishInlineLine = (line: string): string => {
 };
 
 /**
- * 仅执行明文敏感密钥/令牌脱敏（不改写任何标点与措辞），用于危机态等跳过润色路径的兜底安全保护。
+ * 仅执行明文敏感密钥/令牌脱敏（不改写任何标点与措辞），用于危机态、待确认文案等路径的无条件安全保护。
  */
 export const redactSensitiveTokensOnly = (text: string): string => {
   if (typeof text !== 'string' || !text) {
@@ -160,11 +163,67 @@ export const redactSensitiveTokensOnly = (text: string): string => {
 };
 
 /**
+ * 无条件全格式流式密钥脱敏过滤器：
+ * 对所有输出（含围栏代码块 ``` / ~~~、Markdown 表格、> 引用块、行内代码与普通正文）统一拦截明文密钥/令牌，
+ * 并保证任意分块 `push + flush` 与一次性 `redactSensitiveTokensOnly` 逐字节一致。
+ */
+export const createSecretRedactionStreamFilter = (): AssistantReplyStreamPolisher => {
+  let buffer = '';
+  let prevEndedWithWordChar = false;
+
+  const findSafeEmitLength = (combined: string, prefixLen: number): number => {
+    let safeCombinedEnd = combined.length;
+    while (safeCombinedEnd > prefixLen) {
+      const slice = combined.slice(0, safeCombinedEnd);
+      const tailMatch = slice.match(POTENTIAL_SECRET_TAIL_PATTERN);
+      if (!tailMatch || !tailMatch[0]) {
+        break;
+      }
+      safeCombinedEnd -= tailMatch[0].length;
+    }
+    return Math.max(0, safeCombinedEnd - prefixLen);
+  };
+
+  const redactWithBoundaryPrefix = (segment: string): string => {
+    const prefix = prevEndedWithWordChar ? '_' : '';
+    const redacted = `${prefix}${segment}`.replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
+    prevEndedWithWordChar = WORD_CHAR_END_PATTERN.test(segment);
+    return prefix ? redacted.slice(prefix.length) : redacted;
+  };
+
+  return {
+    push(chunk: string): string {
+      if (!chunk) {
+        return '';
+      }
+      buffer += chunk;
+      const prefix = prevEndedWithWordChar ? '_' : '';
+      const combined = `${prefix}${buffer}`;
+      const safeBufEnd = findSafeEmitLength(combined, prefix.length);
+      if (safeBufEnd <= 0) {
+        return '';
+      }
+      const ready = buffer.slice(0, safeBufEnd);
+      buffer = buffer.slice(safeBufEnd);
+      return redactWithBoundaryPrefix(ready);
+    },
+    flush(): string {
+      if (!buffer) {
+        return '';
+      }
+      const remaining = buffer;
+      buffer = '';
+      return redactWithBoundaryPrefix(remaining);
+    },
+  };
+};
+
+/**
  * 收尾表达润色主函数：
- * 自动保护 ```` ``` ```` 与 `~~~` 围栏代码块、行内代码、Markdown 表格行与 `>` 引用行，
+ * 自动保护 ```` ``` ```` 与 `~~~` 围栏代码块、行内代码、Markdown 表格行与 `>` 引用行免受长破折号改写，
  * 温和替换普通正文中的偶发长破折号 `——`（保留学年区间与书名/引号署名），
  * 完整保留「不是……而是……」「不在于……而在于……」原句语义，
- * 同时剥离中文回复开头偶发的整句英文元过渡语，并脱敏正文误回显的常见密钥与令牌。
+ * 剥离中文回复开头偶发的整句英文元过渡语，并对所有格式无条件执行明文密钥/令牌脱敏。
  */
 export const polishAssistantReplyStyle = (text: string): string => {
   if (typeof text !== 'string' || !text) {
@@ -214,7 +273,7 @@ const findSafeEmitEndOnNormalLine = (pending: string): number => {
   if (unclosedTickIdx < 0) {
     while (safeEnd > 0) {
       const slice = pending.slice(0, safeEnd);
-      const tailMatch = slice.match(POTENTIAL_TRIGGER_TAIL_PATTERN);
+      const tailMatch = slice.match(POTENTIAL_EM_DASH_TAIL_PATTERN);
       if (!tailMatch || !tailMatch[0]) {
         break;
       }
@@ -272,6 +331,7 @@ const isClosingFenceFor = (trimmedLine: string, fenceChar: '`' | '~', fenceLengt
  * 确保逐字符、任意分块 `push + flush` 的结果与一次性调用 `polishAssistantReplyStyle` 完全相同。
  */
 export const createAssistantReplyStreamPolisher = (): AssistantReplyStreamPolisher => {
+  const secretFilter = createSecretRedactionStreamFilter();
   let activeFenceChar: '`' | '~' | null = null;
   let activeFenceLength = 0;
   let currentLine = '';
@@ -471,7 +531,8 @@ export const createAssistantReplyStreamPolisher = (): AssistantReplyStreamPolish
       if (!chunk) {
         return '';
       }
-      return feedPreamble(chunk);
+      const styled = feedPreamble(chunk);
+      return styled ? secretFilter.push(styled) : '';
     },
     flush(): string {
       let out = '';
@@ -490,10 +551,11 @@ export const createAssistantReplyStreamPolisher = (): AssistantReplyStreamPolish
         out += pushToLinePolisher(release);
       }
 
-      if (!currentLine && emittedRawLen === 0) {
-        return out;
+      if (currentLine || emittedRawLen !== 0) {
+        out += processCompleteLine(true);
       }
-      return `${out}${processCompleteLine(true)}`;
+      const pushed = out ? secretFilter.push(out) : '';
+      return `${pushed}${secretFilter.flush()}`;
     },
   };
 };

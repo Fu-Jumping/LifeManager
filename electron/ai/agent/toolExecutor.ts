@@ -1,0 +1,695 @@
+import type {
+  AgentPendingActionDraft,
+  AgentToolRiskTier,
+  AgentToolTraceItem,
+} from '../../../src/types/aiAgent';
+import type { AgentMessage, AgentToolCall } from '../agentToolTypes';
+import { isAIRunCancelledError } from '../runCancellation';
+import { canonicalizeJsonValue } from '../toolSchemaFreeze';
+import type {
+  AgentRegisteredTool,
+  AgentToolContext,
+  AgentToolExecutionOutcome,
+} from '../tools/toolContract';
+import { classifyWriteRisk } from '../tools/hitlGate';
+import { formatToolDisplayName, formatToolErrorForUser } from '../../../src/shared/ai/userFacingCopy';
+import {
+  MAX_ARG_REPAIR_RETRIES,
+  MAX_CONSECUTIVE_TOOL_FAILURES,
+  type AgentLoopDeps,
+  type DeltaEmitter,
+  type LoopExecutionState,
+} from './runPreflight';
+import {
+  formatBlockedToolMessage,
+  formatFailedToolMessage,
+  formatOkToolMessage,
+  inferReadToolCollections,
+  invalidateReadCacheByMutations,
+  isConsecutiveRepeatStagnation,
+  isPingPongStagnation,
+  parseToolArguments,
+  resolveEffectiveAllowedTools,
+  summarizeArgsText,
+  summarizeShortText,
+  upsertToolTraceItem,
+} from './toolMessageFormatting';
+
+export {
+  buildAwaitingApprovalFallbackText,
+  buildFallbackSummary,
+  formatBlockedToolMessage,
+  formatFailedToolMessage,
+  formatOkToolMessage,
+  inferReadToolCollections,
+  invalidateReadCacheByMutations,
+  mergeExpectedVersions,
+  normalizeBatchToolCalls,
+  resolveEffectiveAllowedTools,
+  resolveStepExposedTools,
+  summarizeArgsText,
+  summarizeShortText,
+  upsertToolTraceItem,
+} from './toolMessageFormatting';
+
+export const READ_ONLY_CONCURRENCY_LIMIT = 4;
+
+const SERIAL_META_TOOL_NAMES = new Set<string>([
+  'skills.load',
+  'skills.read_reference',
+  'tools.load_extra',
+]);
+
+export const runWithConcurrencyLimit = async <T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> => {
+  if (items.length === 0) return;
+  const concurrency = Math.max(1, Math.min(limit, items.length));
+  let cursor = 0;
+  const runner = async (): Promise<void> => {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      await worker(items[idx]!);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => runner()));
+};
+
+interface SingleToolExecutionResult {
+  kind: 'ok' | 'needs_approval' | 'blocked' | 'failed' | 'cancelled';
+  message?: Extract<AgentMessage, { role: 'tool' }>;
+  draft?: AgentPendingActionDraft;
+  outcome?: AgentToolExecutionOutcome;
+  userFacingError?: string;
+}
+
+/**
+ * 统一单次工具调用执行器（供 live loop 与 HITL resume 共用，消除重复的 trace/delta/错误处理逻辑）。
+ */
+const executeSingleToolCall = async (params: {
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  step: number;
+  riskTier: AgentToolRiskTier;
+  toolCtx: AgentToolContext;
+  toolTrace: AgentToolTraceItem[];
+  deps: AgentLoopDeps;
+  effectiveSignal: AbortSignal | undefined;
+  emitDelta: DeltaEmitter;
+  resumed?: boolean;
+  userModifiedArgs?: Record<string, unknown>;
+  onBlockedGuidance?: (code: string, message: string, recoverable: boolean) => string | undefined;
+}): Promise<SingleToolExecutionResult> => {
+  const {
+    toolCallId,
+    toolName,
+    args,
+    step,
+    riskTier,
+    toolCtx,
+    toolTrace,
+    deps,
+    effectiveSignal,
+    emitDelta,
+    resumed,
+    userModifiedArgs,
+    onBlockedGuidance,
+  } = params;
+  const argumentSummary = summarizeArgsText(args);
+
+  emitDelta(
+    'tool-call-start',
+    JSON.stringify({ toolCallId, toolName, ...(resumed ? { resumed: true } : {}) }),
+    step,
+  );
+
+  const toolStartMs = Date.now();
+  let outcome: AgentToolExecutionOutcome;
+  try {
+    outcome = await deps.toolBus.executeToolCall(
+      { id: toolCallId, name: toolName, args },
+      toolCtx,
+    );
+  } catch (toolError) {
+    if (isAIRunCancelledError(toolError, effectiveSignal)) {
+      return { kind: 'cancelled' };
+    }
+    const durationMs = Math.max(0, Date.now() - toolStartMs);
+    const errorMessage = toolError instanceof Error && toolError.message.trim()
+      ? toolError.message.trim()
+      : (resumed ? '工具恢复执行异常' : '工具执行异常');
+    const userFacingError = formatToolErrorForUser(toolName, 'tool_error', errorMessage);
+    upsertToolTraceItem(toolTrace, {
+      toolCallId,
+      toolName,
+      step,
+      riskTier,
+      status: 'failed',
+      argumentSummary,
+      errorCode: 'tool_error',
+      errorMessage: userFacingError,
+      durationMs,
+    });
+    emitDelta('tool-call-result', JSON.stringify({
+      toolCallId,
+      toolName,
+      status: 'failed',
+      error: userFacingError,
+    }), step);
+    return {
+      kind: 'failed',
+      message: formatFailedToolMessage(toolCallId, toolName, 'tool_error', errorMessage),
+      userFacingError,
+    };
+  }
+
+  if (effectiveSignal?.aborted) {
+    return { kind: 'cancelled' };
+  }
+
+  const durationMs = Math.max(0, Date.now() - toolStartMs);
+
+  if (outcome.kind === 'ok') {
+    upsertToolTraceItem(toolTrace, {
+      toolCallId,
+      toolName,
+      step,
+      riskTier,
+      status: 'succeeded',
+      ...(resumed ? {} : { fromCache: false }),
+      argumentSummary,
+      resultSummary: summarizeShortText(outcome.summary),
+      ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
+      durationMs,
+    });
+    emitDelta('tool-call-result', JSON.stringify({
+      toolCallId,
+      toolName,
+      status: 'succeeded',
+      summary: outcome.summary,
+    }), step);
+    const hasModifiedArgs = Boolean(userModifiedArgs && Object.keys(userModifiedArgs).length > 0);
+    return {
+      kind: 'ok',
+      outcome,
+      message: formatOkToolMessage(
+        toolCallId,
+        toolName,
+        outcome,
+        hasModifiedArgs ? { userModifiedArgs } : undefined,
+      ),
+    };
+  }
+
+  if (outcome.kind === 'needs_approval') {
+    if (resumed) {
+      upsertToolTraceItem(toolTrace, {
+        toolCallId,
+        toolName,
+        step,
+        riskTier: 'tier_b',
+        status: 'blocked',
+        argumentSummary,
+        errorCode: 'unexpected_needs_approval',
+        errorMessage: '确认状态核对未通过，本次操作未保存，请重新试一次。',
+        durationMs,
+      });
+      return {
+        kind: 'blocked',
+        outcome,
+        message: formatBlockedToolMessage(
+          toolCallId,
+          toolName,
+          'unexpected_needs_approval',
+          '确认状态核对未通过，本次操作未保存。',
+          false,
+        ),
+        userFacingError: '确认状态核对未通过，本次操作未保存，请重新试一次。',
+      };
+    }
+
+    upsertToolTraceItem(toolTrace, {
+      toolCallId,
+      toolName,
+      step,
+      riskTier: 'tier_b',
+      status: 'awaiting_approval',
+      argumentSummary,
+      resultSummary: summarizeShortText(outcome.draft.summary),
+      durationMs,
+    });
+    emitDelta('tool-call-result', JSON.stringify({
+      toolCallId,
+      toolName,
+      status: 'awaiting_approval',
+      summary: outcome.draft.summary,
+    }), step);
+    return { kind: 'needs_approval', draft: outcome.draft, outcome };
+  }
+
+  const isRecoverable = outcome.recoverable === true
+    || (outcome.recoverable === undefined && outcome.code === 'invalid_args');
+  const guidance = onBlockedGuidance?.(outcome.code, outcome.message, isRecoverable);
+  const userFacingBlocked = formatToolErrorForUser(toolName, outcome.code, outcome.message);
+  upsertToolTraceItem(toolTrace, {
+    toolCallId,
+    toolName,
+    step,
+    riskTier,
+    status: 'blocked',
+    argumentSummary,
+    errorCode: outcome.code,
+    errorMessage: userFacingBlocked,
+    durationMs,
+  });
+  emitDelta('tool-call-result', JSON.stringify({
+    toolCallId,
+    toolName,
+    status: 'blocked',
+    code: outcome.code,
+    error: userFacingBlocked,
+  }), step);
+  return {
+    kind: 'blocked',
+    outcome,
+    message: formatBlockedToolMessage(toolCallId, toolName, outcome.code, outcome.message, isRecoverable, guidance),
+    userFacingError: userFacingBlocked,
+  };
+};
+
+type BatchCallBucket = 'immediate_reject' | 'meta_serial' | 'read_parallel' | 'tier_a_serial' | 'tier_b_serial';
+
+interface PreparedBatchCall {
+  call: AgentToolCall;
+  callIndex: number;
+  registeredTool: AgentRegisteredTool | undefined;
+  parsedArgsResult: ReturnType<typeof parseToolArguments>;
+  bucket: BatchCallBucket;
+  effectiveRiskTier: AgentToolRiskTier;
+}
+
+const classifyBatchCall = (
+  call: AgentToolCall,
+  callIndex: number,
+  registeredTool: AgentRegisteredTool | undefined,
+  isProactiveSuggestion: boolean | undefined,
+): PreparedBatchCall => {
+  const parsedArgsResult = parseToolArguments(call);
+  if (!parsedArgsResult.ok) {
+    return { call, callIndex, registeredTool, parsedArgsResult, bucket: 'immediate_reject', effectiveRiskTier: registeredTool?.riskTier ?? 'read' };
+  }
+  if (!registeredTool) {
+    return { call, callIndex, registeredTool, parsedArgsResult, bucket: 'immediate_reject', effectiveRiskTier: 'tier_c' };
+  }
+  if (SERIAL_META_TOOL_NAMES.has(call.name)) {
+    return { call, callIndex, registeredTool, parsedArgsResult, bucket: 'meta_serial', effectiveRiskTier: 'read' };
+  }
+  if (registeredTool.readOnly === true) {
+    return { call, callIndex, registeredTool, parsedArgsResult, bucket: 'read_parallel', effectiveRiskTier: 'read' };
+  }
+  const dynamicRisk = classifyWriteRisk({
+    toolName: call.name,
+    args: parsedArgsResult.args,
+    isProactiveSuggestion,
+  });
+  if (registeredTool.riskTier === 'tier_c' || dynamicRisk === 'tier_c') {
+    return { call, callIndex, registeredTool, parsedArgsResult, bucket: 'immediate_reject', effectiveRiskTier: 'tier_c' };
+  }
+  const resolvedTier: AgentToolRiskTier =
+    registeredTool.riskTier === 'tier_b' || dynamicRisk === 'tier_b' ? 'tier_b' : 'tier_a';
+  return {
+    call,
+    callIndex,
+    registeredTool,
+    parsedArgsResult,
+    bucket: resolvedTier === 'tier_a' ? 'tier_a_serial' : 'tier_b_serial',
+    effectiveRiskTier: resolvedTier,
+  };
+};
+
+export interface ExecuteToolBatchResult {
+  toolMessageByIndex: Map<number, Extract<AgentMessage, { role: 'tool' }>>;
+  pendingActions: AgentPendingActionDraft[];
+  aborted: boolean;
+}
+
+/**
+ * 统一单批工具执行引擎（彻底废除死逻辑 `deferredToolCalls`）：
+ * 1. 动态风险预分类：非法参数 / 未知幻觉工具 / Tier C 立即拒绝；
+ * 2. 串行元工具（`skills.load` / `tools.load_extra`）；
+ * 3. 有界并发（并发度 4）执行只读工具；
+ * 4. 串行执行 Tier A 自动写入（精细按 `mutatedCollections` 失效读缓存）；
+ * 5. 收集全部 Tier B 审批草稿。
+ */
+export const executeToolCallBatch = async (params: {
+  normalizedToolCalls: readonly AgentToolCall[];
+  step: number;
+  state: LoopExecutionState;
+  deps: AgentLoopDeps;
+  allowedToolsSet: ReadonlySet<string> | undefined;
+  effectiveSignal: AbortSignal | undefined;
+  emitDelta: DeltaEmitter;
+}): Promise<ExecuteToolBatchResult> => {
+  const { normalizedToolCalls, step, state, deps, allowedToolsSet, effectiveSignal, emitDelta } = params;
+  const toolMessageByIndex = new Map<number, Extract<AgentMessage, { role: 'tool' }>>();
+  const pendingActions: AgentPendingActionDraft[] = [];
+  let aborted = false;
+
+  const baseToolCtx: AgentToolContext = {
+    runId: state.runId,
+    sessionId: state.sessionId,
+    nowIso: state.nowIso,
+    ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+    userInput: state.userInput,
+    activeViewContext: state.activeViewContext,
+    allowedTools: allowedToolsSet,
+    isProactiveSuggestion: state.isProactiveSuggestion,
+    ...(state.incognito ? { incognito: true } : {}),
+  };
+
+  const executePreparedCall = async (item: PreparedBatchCall): Promise<void> => {
+    if (aborted || effectiveSignal?.aborted) {
+      aborted = true;
+      return;
+    }
+    const { call, callIndex, registeredTool, parsedArgsResult, effectiveRiskTier } = item;
+
+    if (!parsedArgsResult.ok) {
+      state.consecutiveFailureCount += 1;
+      const attempts = (state.repairAttemptsByTool.get(call.name) ?? 0) + 1;
+      state.repairAttemptsByTool.set(call.name, attempts);
+      const userFacing = formatToolErrorForUser(call.name, 'invalid_args', parsedArgsResult.error);
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: effectiveRiskTier,
+        status: 'failed',
+        argumentSummary: summarizeArgsText(call.argumentsRaw),
+        errorCode: 'invalid_args',
+        errorMessage: userFacing,
+        durationMs: 0,
+      });
+      const guidance = attempts <= MAX_ARG_REPAIR_RETRIES
+        ? '参数 JSON 解析失败，请检查字段名称、类型与引号格式后重新调用该工具。'
+        : '该工具参数解析重试次数已达上限，请停止重试并直接向用户说明情况。';
+      if (attempts > MAX_ARG_REPAIR_RETRIES || state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) {
+        state.forceFinalAnswer = true;
+      }
+      toolMessageByIndex.set(callIndex, formatFailedToolMessage(call.id, call.name, 'invalid_args', parsedArgsResult.error, guidance));
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
+      emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'failed', error: userFacing }), step);
+      return;
+    }
+
+    const parsedArgs = parsedArgsResult.args;
+    const signature = `${call.name}:${JSON.stringify(canonicalizeJsonValue(parsedArgs))}`;
+    const argumentSummary = summarizeArgsText(parsedArgs);
+
+    if (!registeredTool) {
+      state.consecutiveFailureCount += 1;
+      if (state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) state.forceFinalAnswer = true;
+      const errMsg = `未找到可用工具：${call.name}`;
+      const userFacing = formatToolErrorForUser(call.name, 'not_found', errMsg);
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: 'read',
+        status: 'blocked',
+        argumentSummary,
+        errorCode: 'not_found',
+        errorMessage: userFacing,
+        durationMs: 0,
+      });
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
+      emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'blocked', code: 'not_found', error: userFacing }), step);
+      toolMessageByIndex.set(
+        callIndex,
+        formatBlockedToolMessage(call.id, call.name, 'not_found', errMsg, false, '该工具不存在或未加载；若为低频工具请先调用 tools.load_extra，否则请勿编造工具名。'),
+      );
+      return;
+    }
+
+    if (state.forceFinalAnswer) {
+      toolMessageByIndex.set(callIndex, formatBlockedToolMessage(call.id, call.name, 'loop_stopped', '已达到本轮操作次数限制，未继续执行下一步。', false));
+      return;
+    }
+
+    if (isConsecutiveRepeatStagnation(state.recentCallSignatures, signature) || isPingPongStagnation(state.recentCallSignatures, signature)) {
+      state.forceFinalAnswer = true;
+      state.recentCallSignatures.push(signature);
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: effectiveRiskTier,
+        status: 'blocked',
+        argumentSummary,
+        errorCode: 'loop_stagnation',
+        errorMessage: '检测到连续重复的操作请求，已自动停止重复尝试。',
+        durationMs: 0,
+      });
+      toolMessageByIndex.set(
+        callIndex,
+        formatBlockedToolMessage(call.id, call.name, 'loop_stagnation', '检测到重复或交替循环调用相同工具与参数，已停止工具循环。', false, '请立即停止调用工具，直接基于目前掌握的信息向用户给出最终回复。'),
+      );
+      return;
+    }
+
+    state.recentCallSignatures.push(signature);
+
+    if (registeredTool.readOnly === true && state.readCache.has(signature)) {
+      const cached = state.readCache.get(signature)!;
+      // 命中缓存不再重置 consecutiveFailureCount，避免缓存读掩盖连续失败死循环
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: effectiveRiskTier,
+        status: 'succeeded',
+        fromCache: true,
+        argumentSummary,
+        resultSummary: summarizeShortText(cached.outcome.summary),
+        ...(cached.outcome.undoToken ? { undoToken: cached.outcome.undoToken } : {}),
+        durationMs: 0,
+      });
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name, fromCache: true }), step);
+      emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'succeeded', fromCache: true, summary: cached.outcome.summary }), step);
+      toolMessageByIndex.set(callIndex, formatOkToolMessage(call.id, call.name, cached.outcome));
+      return;
+    }
+
+    const effectiveAllowedTools = resolveEffectiveAllowedTools(allowedToolsSet, deps.getDynamicAllowedTools?.(state.runId));
+    const res = await executeSingleToolCall({
+      toolCallId: call.id,
+      toolName: call.name,
+      args: parsedArgs,
+      step,
+      riskTier: effectiveRiskTier,
+      toolCtx: { ...baseToolCtx, allowedTools: effectiveAllowedTools, currentToolCallId: call.id },
+      toolTrace: state.toolTrace,
+      deps,
+      effectiveSignal,
+      emitDelta,
+      onBlockedGuidance: (_code, message, recoverable) => {
+        if (!recoverable) return undefined;
+        const attempts = (state.repairAttemptsByTool.get(call.name) ?? 0) + 1;
+        state.repairAttemptsByTool.set(call.name, attempts);
+        if (attempts <= MAX_ARG_REPAIR_RETRIES) {
+          return `参数或前置条件校验未通过（${message}），请修正参数后在下一步重试。`;
+        }
+        state.forceFinalAnswer = true;
+        return `该工具参数自修复已达 ${MAX_ARG_REPAIR_RETRIES} 次上限，请停止重试并直接向用户说明限制。`;
+      },
+    });
+
+    if (res.kind === 'cancelled') {
+      aborted = true;
+      return;
+    }
+    if (res.kind === 'ok' && res.outcome?.kind === 'ok') {
+      state.consecutiveFailureCount = 0;
+      if (registeredTool.readOnly === true) {
+        state.readCache.set(signature, {
+          outcome: res.outcome,
+          toolName: call.name,
+          readCollections: inferReadToolCollections(registeredTool, call.name, parsedArgs),
+        });
+      } else {
+        invalidateReadCacheByMutations(state.readCache, res.outcome.mutatedCollections);
+      }
+      if (res.message) toolMessageByIndex.set(callIndex, res.message);
+      return;
+    }
+    if (res.kind === 'needs_approval' && res.draft) {
+      state.consecutiveFailureCount = 0;
+      pendingActions.push(res.draft);
+      return;
+    }
+    state.consecutiveFailureCount += 1;
+    if (state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) {
+      state.forceFinalAnswer = true;
+    }
+    if (res.message) toolMessageByIndex.set(callIndex, res.message);
+  };
+
+  const classified = normalizedToolCalls.map((call, idx) =>
+    classifyBatchCall(call, idx, deps.toolBus.getTool(call.name), state.isProactiveSuggestion));
+
+  for (const item of classified.filter((c) => c.bucket === 'immediate_reject')) {
+    await executePreparedCall(item);
+    if (aborted) break;
+  }
+  if (!aborted) {
+    for (const item of classified.filter((c) => c.bucket === 'meta_serial')) {
+      await executePreparedCall(item);
+      if (aborted) break;
+    }
+  }
+  if (!aborted) {
+    const readParallel = classified.filter((c) => c.bucket === 'read_parallel');
+    const seenBatchReadSigs = new Set<string>();
+    const uniqueReads: PreparedBatchCall[] = [];
+    const duplicateReads: PreparedBatchCall[] = [];
+    for (const item of readParallel) {
+      const sig = item.parsedArgsResult.ok
+        ? `${item.call.name}:${JSON.stringify(canonicalizeJsonValue(item.parsedArgsResult.args))}`
+        : `${item.call.name}:${item.callIndex}`;
+      if (seenBatchReadSigs.has(sig)) duplicateReads.push(item);
+      else {
+        seenBatchReadSigs.add(sig);
+        uniqueReads.push(item);
+      }
+    }
+    await runWithConcurrencyLimit(uniqueReads, READ_ONLY_CONCURRENCY_LIMIT, executePreparedCall);
+    if (!aborted) {
+      for (const item of duplicateReads) {
+        await executePreparedCall(item);
+        if (aborted) break;
+      }
+    }
+  }
+  if (!aborted) {
+    for (const item of classified.filter((c) => c.bucket === 'tier_a_serial')) {
+      await executePreparedCall(item);
+      if (aborted) break;
+    }
+  }
+  if (!aborted) {
+    for (const item of classified.filter((c) => c.bucket === 'tier_b_serial')) {
+      await executePreparedCall(item);
+      if (aborted) break;
+    }
+  }
+
+  return { toolMessageByIndex, pendingActions, aborted };
+};
+
+export interface ExecuteApprovedDraftsResult {
+  toolResultByCallId: Map<string, Extract<AgentMessage, { role: 'tool' }>>;
+  approvalOutcomeLines: string[];
+  anyWriteSucceeded: boolean;
+  cancelled: boolean;
+}
+
+/**
+ * 审批恢复阶段统一执行已批准/已拒绝的待确认草稿，复用 `executeSingleToolCall`。
+ */
+export const executeApprovedPendingDrafts = async (params: {
+  pendingActions: readonly AgentPendingActionDraft[];
+  approvedSet: ReadonlySet<string>;
+  modifiedArgsByToolCallId: Record<string, Record<string, unknown>> | undefined;
+  step: number;
+  resumeToolCtx: AgentToolContext;
+  workingTrace: AgentToolTraceItem[];
+  deps: AgentLoopDeps;
+  effectiveSignal: AbortSignal | undefined;
+  emitDelta: DeltaEmitter;
+}): Promise<ExecuteApprovedDraftsResult> => {
+  const {
+    pendingActions,
+    approvedSet,
+    modifiedArgsByToolCallId,
+    step,
+    resumeToolCtx,
+    workingTrace,
+    deps,
+    effectiveSignal,
+    emitDelta,
+  } = params;
+  const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
+  const approvalOutcomeLines: string[] = [];
+  let anyWriteSucceeded = false;
+
+  for (const draft of pendingActions) {
+    if (effectiveSignal?.aborted) {
+      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: true };
+    }
+
+    if (!approvedSet.has(draft.toolCallId)) {
+      upsertToolTraceItem(workingTrace, {
+        toolCallId: draft.toolCallId,
+        toolName: draft.toolName,
+        step,
+        riskTier: 'tier_b',
+        status: 'blocked',
+        argumentSummary: summarizeArgsText(draft.args),
+        errorCode: 'user_rejected',
+        errorMessage: '用户取消执行该操作',
+        durationMs: 0,
+      });
+      toolResultByCallId.set(draft.toolCallId, {
+        role: 'tool',
+        toolCallId: draft.toolCallId,
+        toolName: draft.toolName,
+        content: JSON.stringify({ ok: false, rejected: true, message: '用户取消执行该操作' }),
+      });
+      approvalOutcomeLines.push(`- 已取消：${formatToolDisplayName(draft.toolName)}`);
+      continue;
+    }
+
+    const modifiedArgs = modifiedArgsByToolCallId?.[draft.toolCallId];
+    const finalArgs = modifiedArgs ? { ...draft.args, ...modifiedArgs } : draft.args;
+
+    const res = await executeSingleToolCall({
+      toolCallId: draft.toolCallId,
+      toolName: draft.toolName,
+      args: finalArgs,
+      step,
+      riskTier: 'tier_b',
+      toolCtx: {
+        ...resumeToolCtx,
+        currentToolCallId: draft.toolCallId,
+        ...(Array.isArray(draft.expectedVersions) ? { expectedVersions: draft.expectedVersions } : {}),
+        ...(draft.idempotencyKey ? { idempotencyKey: draft.idempotencyKey } : {}),
+      },
+      toolTrace: workingTrace,
+      deps,
+      effectiveSignal,
+      emitDelta,
+      resumed: true,
+      userModifiedArgs: modifiedArgs,
+    });
+
+    if (res.kind === 'cancelled') {
+      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: true };
+    }
+    if (res.message) toolResultByCallId.set(draft.toolCallId, res.message);
+
+    if (res.kind === 'ok' && res.outcome?.kind === 'ok') {
+      if (deps.toolBus.getTool(draft.toolName)?.readOnly !== true) anyWriteSucceeded = true;
+      approvalOutcomeLines.push(`- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${res.outcome.summary || '已完成'}）`);
+    } else if (res.kind === 'blocked' && res.outcome?.kind === 'blocked') {
+      approvalOutcomeLines.push(`- 已批准但被拦截：${formatToolDisplayName(draft.toolName)}（${res.userFacingError || '已拦截'}）`);
+    } else if (res.kind === 'failed') {
+      approvalOutcomeLines.push(`- 已批准但执行失败：${formatToolDisplayName(draft.toolName)}（${res.userFacingError || '执行失败'}）`);
+    }
+  }
+
+  return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: false };
+};

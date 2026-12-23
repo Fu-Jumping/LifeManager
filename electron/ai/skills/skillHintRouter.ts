@@ -1,4 +1,5 @@
 import type { AgentEmotionLevel } from '../../../src/types/aiAgent';
+import { hasExplicitWriteRequest } from '../agent/agentLoop';
 import type { SkillCatalog } from './skillTypes';
 
 export interface SuggestSkillsInput {
@@ -12,33 +13,10 @@ const SAVE_TO_NOTE_PREFIX_PATTERN =
   /^请将以下内容整理(?:为\s*Markdown\s*笔记|并存成一篇本地笔记)/u;
 
 /**
- * 识别用户在 distressed 情绪句中是否仍包含明确的记事/改期/删除/写入请求。
- * 若有明确写入意图，则不强制锁死到只读 `emotional-support`，交由大模型结合精简技能目录自然处理。
- */
-const EXPLICIT_WRITE_OR_CAPTURE_PATTERN =
-  /(?:(?<![不别没无])(?:记一下|记一笔|记进|记到|记上|追加进|补记|补录|写进日记|补充进日记|打卡|归档|存入笔记|存为笔记|存成(?:一篇)?(?:本地|Markdown\s*)?笔记|写入.{0,6}笔记|追加.{0,6}笔记|保存.{0,6}笔记|新建|创建|添加|建一个|建个|修改|改一下|改动|改掉|改成|改到|改期|顺延|推迟|延后|挪到|删除|删掉|删了|移除|撤销|恢复|忘掉|遗忘|标记完成|标为完成|标成已完成|开始.{0,4}专注|启动.{0,4}专注|暂停.{0,4}专注|继续.{0,4}专注|结束.{0,4}专注|停止.{0,4}专注|打开悬浮窗|关闭悬浮窗|加入.{0,4}收藏|停课|调课|拆成|拆解))/iu;
-
-const EXPLICIT_RECORD_CAPTURE_PATTERN =
-  /(?:(?:刚|刚刚|刚才|中午|早上|晚上|今天|昨晚)?(?:喝了|饮水)\s*\d+\s*(?:ml|毫升)|(?:刚|刚刚|刚才|中午|早上|晚上|今天)?吃了.{1,16}|(?:昨晚|昨天晚上|今天凌晨)\s*\d{1,2}(?:[:：]\d{2}|点半?|点)\s*睡)/iu;
-
-const NEGATED_WRITE_PATTERN =
-  /(?:不要|不用|别|不想|勿)(?:再)?(?:给我|帮我)?(?:记|写|新建|创建|列|改|删|排|存)/u;
-
-const hasExplicitWriteOrCaptureRequest = (text: string): boolean => {
-  if (EXPLICIT_RECORD_CAPTURE_PATTERN.test(text)) {
-    return true;
-  }
-  if (!EXPLICIT_WRITE_OR_CAPTURE_PATTERN.test(text)) {
-    return false;
-  }
-  return !NEGATED_WRITE_PATTERN.test(text);
-};
-
-/**
  * 极简、非侵入式技能路由提示器：
  * - `crisis`：零技能、零工具安全陪伴；
  * - 显式「存为笔记」UI 前缀：定向引导 `notes-knowledge-curator`；
- * - `distressed` 且无明确写入/记事诉求：激活只读 `emotional-support` 情绪守护；
+ * - `distressed` 且无明确写入/记事诉求（复用 `agentLoop.hasExplicitWriteRequest` 单一真源）：激活只读 `emotional-support` 情绪守护；
  * - 其他常规轮次返回 `[]`，由大模型基于精简 Level 1 技能目录（6 套）自主判断按需加载。
  */
 export const suggestSkillsForTurn = ({
@@ -60,7 +38,7 @@ export const suggestSkillsForTurn = ({
   }
 
   if (emotionLevel === 'distressed') {
-    if (hasExplicitWriteOrCaptureRequest(text)) {
+    if (hasExplicitWriteRequest(text)) {
       return [];
     }
     return catalog.byName.has(OVERLAY_EMOTION_SKILL) ? [OVERLAY_EMOTION_SKILL] : [];
@@ -139,6 +117,10 @@ export const formatExplicitSkillTailContext = ({
   if (readOnlyMode) {
     lines.push(
       '- 【权限约束】：当前模式严格只读且不联网，所有写入类与联网类工具已在运行期被当前模式主动禁用；严禁声称已修改数据或已联网查询。若用户要求联网查询，请明确说明是当前「本地回看」模式主动限制不联网（与联网开关是否打开无关），绝不要误导用户说「联网搜索未开启」。',
+    );
+  } else {
+    lines.push(
+      '- 【权限边界】：当前模式支持正常调用本轮已挂载的只读与写入工具（不受前序只读回看轮次限制）；明确可落库项请立即调用对应工具写入，严禁口头宣称“已建好”或误判为无写入权限。',
     );
   }
 

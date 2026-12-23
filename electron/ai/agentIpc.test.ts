@@ -677,9 +677,9 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
             toolCalls: [
               {
                 id: 'call-blocked-overlay',
-                name: 'skills.load',
-                argumentsRaw: '{"name":"output-formatting-aesthetics"}',
-                argumentsParsed: { name: 'output-formatting-aesthetics' },
+                name: 'notes.create_note',
+                argumentsRaw: '{"relativePath":"sad.md","content":"强迫写笔记"}',
+                argumentsParsed: { relativePath: 'sad.md', content: '强迫写笔记' },
               },
             ],
             finishReason: 'tool_calls',
@@ -725,7 +725,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect(result.status).toBe('completed');
       expect(result.emotionLevel).toBe('distressed');
       expect(streamEvents.some((evt) => evt.kind === 'skill-loaded' && evt.payload.includes('emotional-support'))).toBe(true);
-      // task.create 与 output-formatting-aesthetics 均被运行期拦截，库内任务数量维持原 2 条。
+      // task.create 与 notes.create_note 均被运行期只读护栏拦截，库内任务数量维持原 2 条。
       expect(store.data.tasks).toHaveLength(2);
       expect(result.toolTrace.find((item) => item.toolCallId === 'call-unauthorized-create')?.errorCode).toBe('tool_not_allowed');
       expect(result.toolTrace.find((item) => item.toolCallId === 'call-blocked-overlay')?.errorCode).toBe('tool_not_allowed');
@@ -840,9 +840,9 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         baseUrl: 'https://api.deepseek.com',
         model: 'deepseek-chat',
         input: '我不想活了',
-        explicitSkill: 'academic-coaching',
+        explicitSkill: 'planning-and-study',
         explicitSkillMeta: {
-          modeId: 'academic-coaching',
+          modeId: 'planning-and-study',
           modeLabel: '学业陪跑',
           hasUserSupplement: true,
         },
@@ -869,18 +869,18 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
             {
               id: 'call-ref-ok',
               name: 'skills.read_reference',
-              argumentsRaw: '{"skillName":"periodic-reflection","fileName":"weekly-template.md"}',
+              argumentsRaw: '{"skillName":"reflection-and-insights","fileName":"weekly-template.md"}',
               argumentsParsed: {
-                skillName: 'periodic-reflection',
+                skillName: 'reflection-and-insights',
                 fileName: 'weekly-template.md',
               },
             },
             {
               id: 'call-ref-escape',
               name: 'skills.read_reference',
-              argumentsRaw: '{"skillName":"periodic-reflection","fileName":"../SKILL.md"}',
+              argumentsRaw: '{"skillName":"reflection-and-insights","fileName":"../SKILL.md"}',
               argumentsParsed: {
-                skillName: 'periodic-reflection',
+                skillName: 'reflection-and-insights',
                 fileName: '../SKILL.md',
               },
             },
@@ -1440,7 +1440,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
     }
   });
 
-  it('allows memory.save_fact with undoToken and pauses Tier B memory.forget under guidance skill memory-and-profile-steward (RC-2 / ISS-017)', async () => {
+  it('allows memory.save_fact with undoToken and pauses Tier B memory.forget under guidance skill reflection-and-insights (RC-2 / ISS-017)', async () => {
     const { store, notesRoot, mutateDB } = await setupRealEnvironment();
     try {
       const memoryRepo = createAgentMemoryRepository(store.getDatabase());
@@ -1465,8 +1465,8 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
             {
               id: 'call-steward-load',
               name: 'skills.load',
-              argumentsRaw: '{"name":"memory-and-profile-steward"}',
-              argumentsParsed: { name: 'memory-and-profile-steward' },
+              argumentsRaw: '{"name":"reflection-and-insights"}',
+              argumentsParsed: { name: 'reflection-and-insights' },
             },
           ],
           finishReason: 'tool_calls',
@@ -1659,6 +1659,242 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       });
       expect(expiredResume.ok).toBe(false);
       expect(expiredResume.error?.code).toBe('expired');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('registers ai:agent-refresh-pending, preserves awaiting_approval on OCC conflict, refreshes DB/note expectedVersions, and succeeds on subsequent resume (BUG-04)', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'tier-b-pause',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-rename-task',
+              name: 'task.updateFields',
+              argumentsRaw: JSON.stringify({
+                taskId: 'task-1',
+                changes: { title: '高数错题整理（终极版）' },
+              }),
+              argumentsParsed: {
+                taskId: 'task-1',
+                changes: { title: '高数错题整理（终极版）' },
+              },
+            },
+            {
+              id: 'call-append-note',
+              name: 'notes.append_to_note',
+              argumentsRaw: JSON.stringify({
+                relativePath: 'study/math-plan.md',
+                content: '\n## 第二阶段\n刷近十年真题。\n',
+              }),
+              argumentsParsed: {
+                relativePath: 'study/math-plan.md',
+                content: '\n## 第二阶段\n刷近十年真题。\n',
+              },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'resumed-after-refresh',
+          text: '已更新任务标题并向复习计划笔记追加了第二阶段安排。',
+          toolCalls: [],
+          finishReason: 'stop',
+        }),
+      ]);
+
+      setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T18:00:00.000Z',
+      });
+
+      expect(AI_AGENT_IPC_CHANNELS.refreshPending).toBe('ai:agent-refresh-pending');
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.refreshPending)).toBe(true);
+
+      const paused = await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, {
+        runId: 'run-ipc-occ-refresh',
+        sessionId: 'session-ipc-occ-refresh',
+        assistantMessageId: 'msg-ipc-occ-refresh',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '把高数错题整理改名为高数错题整理（终极版），并往 math-plan.md 追加第二阶段真题安排',
+      });
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions).toHaveLength(2);
+
+      // 模拟用户在确认前同时手改了任务和笔记文件，制造双域 OCC 冲突
+      await mutateDB((draft) => {
+        const task = draft.tasks.find((t) => t.id === 'task-1')!;
+        task.description = '用户手动补充了备注';
+        task.updatedAt = '2026-12-11T18:02:00.000Z';
+        return { changedKeys: ['tasks'], result: null };
+      });
+      writeFileSync(
+        path.join(notesRoot, 'study', 'math-plan.md'),
+        '# 高数复习计划\n\n## 第一阶段\n完成不定积分与级数专题（用户刚手改过）。\n',
+        'utf-8',
+      );
+
+      // 1. 首次确认因 OCC 冲突失败，但 pending run 保持 awaiting_approval 绝不蒸发
+      const conflictRes = await handlers.get(AI_AGENT_IPC_CHANNELS.resume)!({}, {
+        runId: 'run-ipc-occ-refresh',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        nowIso: '2026-12-11T18:03:00.000Z',
+      });
+      expect(conflictRes.ok).toBe(false);
+      expect(conflictRes.error?.code).toBe('version_conflict');
+
+      const pendingAfterConflict = await handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'session-ipc-occ-refresh');
+      expect(pendingAfterConflict).toHaveLength(1);
+      expect(pendingAfterConflict[0]?.status).toBe('awaiting_approval');
+
+      // 2. 通过 ai:agent-refresh-pending 重新采集最新 DB 与笔记版本指纹
+      const refreshed = await handlers.get(AI_AGENT_IPC_CHANNELS.refreshPending)!({}, {
+        runId: 'run-ipc-occ-refresh',
+        nowIso: '2026-12-11T18:04:00.000Z',
+      });
+      expect(refreshed.ok).toBe(true);
+      expect(refreshed.status).toBe('refreshed');
+      expect(refreshed.pendingRun?.status).toBe('awaiting_approval');
+      const taskDraft = refreshed.pendingRun?.pendingActions.find(
+        (d: { toolName: string }) => d.toolName === 'task.updateFields',
+      );
+      expect(taskDraft?.expectedVersions[0]?.expectedUpdatedAt).toBe('2026-12-11T18:02:00.000Z');
+
+      // 3. 刷新后再次确认：原子执行成功，任务与笔记均生效且保留用户之前的手改
+      const resumed = await handlers.get(AI_AGENT_IPC_CHANNELS.resume)!({}, {
+        runId: 'run-ipc-occ-refresh',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        nowIso: '2026-12-11T18:05:00.000Z',
+      });
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(store.data.tasks.find((t) => t.id === 'task-1')?.title).toBe('高数错题整理（终极版）');
+      expect(store.data.tasks.find((t) => t.id === 'task-1')?.description).toBe('用户手动补充了备注');
+      const updatedNote = readFileSync(path.join(notesRoot, 'study', 'math-plan.md'), 'utf-8');
+      expect(updatedNote).toContain('用户刚手改过');
+      expect(updatedNote).toContain('刷近十年真题');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('persists committed Tier B idempotency keys in SQLite across service restarts and rejects replay', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'pause-idempotent',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-idem-persist',
+              name: 'task.updateFields',
+              argumentsRaw: JSON.stringify({
+                taskId: 'task-1',
+                changes: { title: '幂等持久化验证标题' },
+              }),
+              argumentsParsed: {
+                taskId: 'task-1',
+                changes: { title: '幂等持久化验证标题' },
+              },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'resumed-idempotent',
+          text: '已更新标题。',
+          toolCalls: [],
+          finishReason: 'stop',
+        }),
+      ]);
+
+      const serviceA = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T19:00:00.000Z',
+      });
+
+      const paused = await serviceA.run({
+        runId: 'run-idem-sqlite-1',
+        sessionId: 'sess-idem-sqlite',
+        assistantMessageId: 'msg-idem-sqlite',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '把 task-1 改名为幂等持久化验证标题',
+      });
+      expect(paused.status).toBe('awaiting_approval');
+      const committedKey = paused.pendingActions?.[0]?.idempotencyKey;
+      expect(committedKey).toBeTruthy();
+
+      const resumed = await serviceA.resume({
+        runId: 'run-idem-sqlite-1',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        nowIso: '2026-12-11T19:01:00.000Z',
+      });
+      expect(resumed.ok).toBe(true);
+
+      // 模拟应用重启：在同一 SQLite 库上重新创建全新的 serviceB，表内幂等键仍持久保留并阻断重放
+      const rows = store
+        .getDatabase()
+        .prepare('SELECT idempotency_key FROM agent_committed_idempotency WHERE idempotency_key = ?')
+        .all(committedKey) as Array<{ idempotency_key: string }>;
+      expect(rows).toHaveLength(1);
+
+      const serviceB = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry: createStubRegistry([]).registry,
+        now: () => '2026-12-11T19:02:00.000Z',
+      });
+      const replayTool = serviceB.getToolBus().getTool('task.updateFields');
+      expect(replayTool).toBeDefined();
+      const replayOutcome = await replayTool!.execute(
+        { taskId: 'task-1', changes: { title: '不应再次生效的重放标题' } },
+        {
+          runId: 'run-idem-replay',
+          sessionId: 'sess-idem-sqlite',
+          nowIso: '2026-12-11T19:02:00.000Z',
+          currentToolCallId: 'call-idem-replay',
+          approvedToolCallIds: new Set(['call-idem-replay']),
+          approvedIdempotencyKeys: new Set([committedKey!]),
+          idempotencyKey: committedKey!,
+        },
+      );
+      expect(replayOutcome.kind).toBe('blocked');
+      if (replayOutcome.kind === 'blocked') {
+        expect(replayOutcome.code).toBe('duplicate_idempotency');
+      }
+      expect(store.data.tasks.find((t) => t.id === 'task-1')?.title).toBe('幂等持久化验证标题');
     } finally {
       store.close();
     }

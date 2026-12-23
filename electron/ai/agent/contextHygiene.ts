@@ -1,14 +1,26 @@
 import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
-import type { AgentMessage, AgentToolCall } from '../agentToolTypes';
+import type { AgentMessage, AgentToolCall, AgentToolDefinition } from '../agentToolTypes';
 
 export interface PruneToolObservationsOptions {
   keepRecentToolResults?: number;
   maxToolResultChars?: number;
+  /** 为 true 时绝不回溯改写历史已入栈的 tool 消息内容（仅剥离历史已完成轮次的 reasoningContent），保障多步 KV Prefix Cache 稳定。 */
+  preserveExistingToolOutputs?: boolean;
 }
 
 export interface CompactConversationHistoryOptions {
   maxTokens?: number;
+  /** 真实模型上下文窗口大小；未显式指定 maxTokens 时据此扣减预留输出后计算输入预算。 */
+  contextWindowTokens?: number;
+  /** 静态系统提示词，计入固定前缀 token 占用。 */
+  systemPrompt?: string;
+  /** 当前暴露工具定义列表，计入固定前缀 token 占用。 */
+  tools?: readonly AgentToolDefinition[];
+  /** 为模型输出预留的 token 缓冲（默认 min(8192, window * 0.25)）。 */
+  reservedOutputTokens?: number;
   triggerRatio?: number;
+  /** 分期高水位压缩目标比例（触发后一次压缩至该低水位，避免后续每步重复触发改写前缀）。 */
+  targetRatio?: number;
   keepTailTurns?: number;
 }
 
@@ -17,10 +29,12 @@ export interface CompactConversationHistoryResult {
   compacted: boolean;
 }
 
+export const DEFAULT_ON_PUSH_TOOL_RESULT_CHARS = 12_000;
 const DEFAULT_KEEP_RECENT_TOOL_RESULTS = 3;
 const DEFAULT_MAX_TOOL_RESULT_CHARS = 1200;
 const DEFAULT_MAX_TOKENS = 16_000;
 const DEFAULT_TRIGGER_RATIO = 0.72;
+const DEFAULT_TARGET_RATIO = 0.48;
 const DEFAULT_KEEP_TAIL_TURNS = 4;
 const CJK_CHAR_REGEX = /[\u3400-\u9fff\uf900-\ufaff]/g;
 
@@ -122,6 +136,41 @@ export const estimateMessageTokens = (message: AgentMessage): number => {
 export const estimateConversationTokens = (messages: readonly AgentMessage[]): number =>
   messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
 
+/**
+ * 估算系统提示词 + 工具 Schema 前缀的固定 token 占用，使历史压缩阈值准确计入真实上下文开销。
+ */
+export const estimatePrefixOverheadTokens = (
+  systemPrompt?: string,
+  tools?: readonly AgentToolDefinition[],
+): number => {
+  let total = 0;
+  if (typeof systemPrompt === 'string' && systemPrompt.length > 0) {
+    total += 4 + estimateTextTokens(systemPrompt);
+  }
+  if (Array.isArray(tools) && tools.length > 0) {
+    total += estimateTextTokens(JSON.stringify(tools));
+  }
+  return Math.ceil(total);
+};
+
+/**
+ * 入栈一次性定型截断：工具结果在生成入栈时即完成定长截断，之后多步循环不再反复改写历史 tool 消息，
+ * 彻底消除第 4 步起滑动压缩破坏 KV Prefix Cache 的问题，同时保证 UTF-16 代理对完整。
+ */
+export const truncateToolResultOnPush = (
+  toolName: string,
+  content: string,
+  maxChars = DEFAULT_ON_PUSH_TOOL_RESULT_CHARS,
+): string => {
+  const safeMax = Math.max(256, Math.floor(maxChars));
+  if (content.length <= safeMax) {
+    return content;
+  }
+  const suffix = `\n…[工具 ${toolName} 输出共 ${content.length} 字符，入栈已截断]`;
+  const headBudget = Math.max(64, safeMax - suffix.length);
+  return truncateUtf16Safe(content, headBudget, suffix);
+};
+
 const buildCompactToolObservation = (
   toolName: string,
   originalContent: string,
@@ -140,7 +189,8 @@ const buildCompactToolObservation = (
 
 /**
  * 观察期修剪：保留最新 keepRecentToolResults 条 tool 结果原文，压缩更早的大体积 tool 输出，
- * 并剥离早先 assistant 轮次的 reasoningContent（仅保留最近一条 assistant 的思考文本），
+ * 并仅剥离已完成历史用户轮次的 reasoningContent（严格保留当前用户轮次内全部 assistant 工具调用的思考文本，
+ * 保障 KV Prefix Cache 与 DeepSeek-Reasoner / Kimi-K2 同轮多步工具链协议兼容），
  * 全程保持 assistant.toolCalls 与 tool 消息的配对顺序完整且不修改原数组。
  */
 export const pruneToolObservations = (
@@ -157,13 +207,13 @@ export const pruneToolObservations = (
   );
 
   const toolIndices: number[] = [];
-  let lastAssistantIndex = -1;
+  let lastUserIndex = -1;
 
   messages.forEach((message, index) => {
     if (message.role === 'tool') {
       toolIndices.push(index);
-    } else if (message.role === 'assistant') {
-      lastAssistantIndex = index;
+    } else if (message.role === 'user') {
+      lastUserIndex = index;
     }
   });
 
@@ -172,9 +222,13 @@ export const pruneToolObservations = (
     : new Set<number>();
 
   const recentHardCap = Math.max(maxToolResultChars, 16_000);
+  const preserveExistingToolOutputs = options.preserveExistingToolOutputs === true;
 
   return messages.map((message, index) => {
     if (message.role === 'tool') {
+      if (preserveExistingToolOutputs) {
+        return cloneAgentMessage(message);
+      }
       const cap = preservedToolIndices.has(index) ? recentHardCap : maxToolResultChars;
       if (message.content.length > cap) {
         return {
@@ -193,7 +247,7 @@ export const pruneToolObservations = (
 
     if (message.role === 'assistant') {
       return cloneAgentMessage(message, {
-        stripReasoning: index < lastAssistantIndex,
+        stripReasoning: lastUserIndex >= 0 && index < lastUserIndex,
       });
     }
 
@@ -390,9 +444,10 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
 };
 
 /**
- * 对话历史压缩：当估算 token 超过 maxTokens * triggerRatio 且轮次数大于 keepTailTurns 时，
- * 按安全边界（永不拆散 assistant.toolCalls 与后续 tool 消息）切分，将早期轮次确定性压缩为
- * 单条结构化摘要消息。
+ * 对话历史压缩：结合真实模型窗口与 systemPrompt + tools 前缀开销动态计算预算，
+ * 达到高水位 triggerRatio 时按安全边界（永不拆散 assistant.toolCalls 与后续 tool 消息）
+ * 一次性分期压缩至目标低水位 targetRatio（并至少保留 keepTailTurns 个尾部原子单元），
+ * 减少频繁改写对 KV Prefix Cache 的抖动。
  */
 export const compactConversationHistory = (
   messages: readonly AgentMessage[],
@@ -402,12 +457,31 @@ export const compactConversationHistory = (
     return { messages: [], compacted: false };
   }
 
-  const maxTokens = Math.max(1, options.maxTokens ?? DEFAULT_MAX_TOKENS);
-  const triggerRatio = Math.min(1, Math.max(0.1, options.triggerRatio ?? DEFAULT_TRIGGER_RATIO));
-  const keepTailTurns = Math.max(1, options.keepTailTurns ?? DEFAULT_KEEP_TAIL_TURNS);
+  let effectiveMaxTokens: number;
+  if (options.maxTokens !== undefined) {
+    effectiveMaxTokens = Math.max(1, options.maxTokens);
+  } else if (
+    typeof options.contextWindowTokens === 'number'
+    && Number.isFinite(options.contextWindowTokens)
+    && options.contextWindowTokens > 0
+  ) {
+    const defaultReserved = Math.min(8_192, Math.floor(options.contextWindowTokens * 0.25));
+    const reserved = options.reservedOutputTokens ?? defaultReserved;
+    effectiveMaxTokens = Math.max(4_000, options.contextWindowTokens - Math.max(0, reserved));
+  } else {
+    effectiveMaxTokens = DEFAULT_MAX_TOKENS;
+  }
 
-  const estimatedTokens = estimateConversationTokens(messages);
-  if (estimatedTokens <= maxTokens * triggerRatio) {
+  const triggerRatio = Math.min(1, Math.max(0.1, options.triggerRatio ?? DEFAULT_TRIGGER_RATIO));
+  const targetRatio = Math.min(
+    triggerRatio,
+    Math.max(0.1, options.targetRatio ?? Math.min(DEFAULT_TARGET_RATIO, triggerRatio)),
+  );
+  const keepTailTurns = Math.max(1, options.keepTailTurns ?? DEFAULT_KEEP_TAIL_TURNS);
+  const prefixOverheadTokens = estimatePrefixOverheadTokens(options.systemPrompt, options.tools);
+
+  const estimatedTotalTokens = prefixOverheadTokens + estimateConversationTokens(messages);
+  if (estimatedTotalTokens <= effectiveMaxTokens * triggerRatio) {
     return {
       messages: messages.map((msg) => cloneAgentMessage(msg)),
       compacted: false,
@@ -425,7 +499,11 @@ export const compactConversationHistory = (
 
   if (atomicUnits.length <= keepTailTurns) {
     // 轮次虽少但总长度已超预算时，仍对超长单条文本/工具输出执行安全裁剪，防止挤爆上下文窗口。
-    const perMessageCap = Math.max(1000, Math.floor((maxTokens * triggerRatio * 3) / Math.max(1, conversationBody.length)));
+    const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - prefixOverheadTokens);
+    const perMessageCap = Math.max(
+      1000,
+      Math.floor((availableBodyTokens * 3) / Math.max(1, conversationBody.length)),
+    );
     let trimmedAny = false;
     const trimmedBody = conversationBody.map((msg) => {
       if ((msg.role === 'tool' || msg.role === 'user' || msg.role === 'assistant') && msg.content.length > perMessageCap) {
@@ -452,7 +530,32 @@ export const compactConversationHistory = (
     };
   }
 
-  const splitIndex = atomicUnits.length - keepTailTurns;
+  const maxSplitIndex = atomicUnits.length - keepTailTurns;
+  const targetBudgetTokens = effectiveMaxTokens * targetRatio;
+  let splitIndex = maxSplitIndex;
+
+  // 若保留更多近期单元依然能够降到 targetRatio 低水位以下，优先多保留近期上下文；
+  // 否则一步压到 maxSplitIndex，使后续多步无需再触发压缩。
+  if (options.targetRatio !== undefined || options.contextWindowTokens !== undefined) {
+    const leadingTokens = prefixOverheadTokens + estimateConversationTokens(leadingSystems);
+    for (let candidate = 1; candidate <= maxSplitIndex; candidate += 1) {
+      const olderCandidate = atomicUnits.slice(0, candidate).flat();
+      const tailCandidate = atomicUnits.slice(candidate).flat();
+      const digestCandidate: AgentMessage = {
+        role: 'user',
+        content: summarizeOlderMessagesDigest(olderCandidate),
+      };
+      const candidateTotal =
+        leadingTokens
+        + estimateMessageTokens(digestCandidate)
+        + estimateConversationTokens(tailCandidate);
+      if (candidateTotal <= targetBudgetTokens) {
+        splitIndex = candidate;
+        break;
+      }
+    }
+  }
+
   const olderMessages = atomicUnits.slice(0, splitIndex).flat();
   const tailMessages = atomicUnits.slice(splitIndex).flat();
 

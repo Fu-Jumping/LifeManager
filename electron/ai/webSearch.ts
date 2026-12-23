@@ -376,24 +376,9 @@ export const setupAIWebSearch = (): void => {
     secretStore: getAiSecretStore(),
   });
 
-  ipcMain.removeHandler('ai:web-search');
   ipcMain.removeHandler('ai:web-search-config:read');
   ipcMain.removeHandler('ai:web-search-config:save');
 
-  ipcMain.handle(
-    'ai:web-search',
-    async (_event, input: { query?: string; runId?: string }, runId?: string) => {
-      const resolvedRunId = typeof runId === 'string' && runId.trim()
-        ? runId.trim()
-        : typeof input?.runId === 'string' && input.runId.trim()
-          ? input.runId.trim()
-          : undefined;
-      return webSearchService?.runSearch(
-        typeof input?.query === 'string' ? input.query : '',
-        resolvedRunId ? { runId: resolvedRunId } : undefined,
-      );
-    },
-  );
   ipcMain.handle('ai:web-search-config:read', () => webSearchService?.readConfig());
   ipcMain.handle('ai:web-search-config:save', (_event, config: AIWebSearchConfig) =>
     webSearchService?.saveConfig(config));

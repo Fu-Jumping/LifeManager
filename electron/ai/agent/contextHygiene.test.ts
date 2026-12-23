@@ -5,7 +5,9 @@ import {
   compactConversationHistory,
   estimateConversationTokens,
   estimateMessageTokens,
+  estimatePrefixOverheadTokens,
   pruneToolObservations,
+  truncateToolResultOnPush,
 } from './contextHygiene';
 
 describe('contextHygiene', () => {
@@ -38,7 +40,7 @@ describe('contextHygiene', () => {
   });
 
   describe('pruneToolObservations', () => {
-    it('compresses older bulky tool outputs, keeps newest 3 verbatim, strips earlier reasoningContent, and preserves pairings without mutating input', () => {
+    it('compresses older bulky tool outputs, keeps newest 3 verbatim, preserves same-turn reasoningContent, and preserves pairings without mutating input', () => {
       const bulky1 = 'A'.repeat(1600);
       const bulky2 = 'B'.repeat(1500);
       const smallOld = '{"tasks":["keep small"]}';
@@ -47,11 +49,17 @@ describe('contextHygiene', () => {
       const recent3 = 'E'.repeat(2000);
 
       const originalMessages: AgentMessage[] = [
+        { role: 'user', content: '上一轮：你好' },
+        {
+          role: 'assistant',
+          content: '你好，我在。',
+          reasoningContent: '上一已完成轮次的思考内容应被剥离',
+        },
         { role: 'user', content: '帮我汇总这周数据' },
         {
           role: 'assistant',
           content: '',
-          reasoningContent: '早期思考内容1',
+          reasoningContent: '当前轮次步骤1思考内容',
           toolCalls: [
             { id: 'c1', name: 'list_tasks', argumentsRaw: '{}' },
             { id: 'c2', name: 'list_notes', argumentsRaw: '{}' },
@@ -64,7 +72,7 @@ describe('contextHygiene', () => {
         {
           role: 'assistant',
           content: '',
-          reasoningContent: '最新助手思考内容',
+          reasoningContent: '当前轮次步骤2思考内容',
           toolCalls: [
             { id: 'c4', name: 'get_sleep', argumentsRaw: '{}' },
             { id: 'c5', name: 'get_diet', argumentsRaw: '{}' },
@@ -81,33 +89,103 @@ describe('contextHygiene', () => {
       expect(pruned).toHaveLength(originalMessages.length);
 
       // Earlier bulky tool results compressed; small old tool result preserved verbatim
-      const prunedC1 = pruned[2] as Extract<AgentMessage, { role: 'tool' }>;
+      const prunedC1 = pruned[4] as Extract<AgentMessage, { role: 'tool' }>;
       expect(prunedC1.toolCallId).toBe('c1');
       expect(prunedC1.content).toContain('[已压缩历史工具输出 list_tasks (1600 字符)]');
       expect(prunedC1.content.length).toBeLessThan(350);
 
-      const prunedC2 = pruned[3] as Extract<AgentMessage, { role: 'tool' }>;
+      const prunedC2 = pruned[5] as Extract<AgentMessage, { role: 'tool' }>;
       expect(prunedC2.content).toBe(smallOld);
 
-      const prunedC3 = pruned[4] as Extract<AgentMessage, { role: 'tool' }>;
+      const prunedC3 = pruned[6] as Extract<AgentMessage, { role: 'tool' }>;
       expect(prunedC3.content).toContain('[已压缩历史工具输出 list_habits (1500 字符)]');
 
       // Newest 3 tool results remain verbatim
-      expect((pruned[6] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent1);
-      expect((pruned[7] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent2);
-      expect((pruned[8] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent3);
+      expect((pruned[8] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent1);
+      expect((pruned[9] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent2);
+      expect((pruned[10] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(recent3);
 
-      // Earlier assistant reasoningContent stripped; latest assistant keeps reasoningContent
+      // Prior completed user turn reasoningContent is stripped; ALL current-turn assistant messages keep reasoningContent
       expect((pruned[1] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBeUndefined();
-      expect((pruned[5] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
-        '最新助手思考内容',
+      expect((pruned[3] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '当前轮次步骤1思考内容',
+      );
+      expect((pruned[7] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '当前轮次步骤2思考内容',
       );
 
       // Original messages untouched
       expect((originalMessages[1] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
-        '早期思考内容1',
+        '上一已完成轮次的思考内容应被剥离',
       );
-      expect((originalMessages[2] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(bulky1);
+      expect((originalMessages[4] as Extract<AgentMessage, { role: 'tool' }>).content).toBe(bulky1);
+    });
+
+    it('preserves reasoningContent across a 4-step tool chain in the current user turn while stripping completed prior turns (DeepSeek-Reasoner / KV cache)', () => {
+      const messages: AgentMessage[] = [
+        { role: 'user', content: '第1轮：查下任务' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第1轮步骤1旧思考',
+          toolCalls: [{ id: 'old-1', name: 'tasks.list', argumentsRaw: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'old-1', toolName: 'tasks.list', content: '{"tasks":[]}' },
+        {
+          role: 'assistant',
+          content: '第1轮答复完成。',
+          reasoningContent: '第1轮最终旧思考',
+        },
+        { role: 'user', content: '第2轮：多步核对本周任务、睡眠、饮食和笔记' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第2轮步骤1思考：先查任务',
+          toolCalls: [{ id: 'cur-1', name: 'tasks.list', argumentsRaw: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'cur-1', toolName: 'tasks.list', content: '{"tasks":[]}' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第2轮步骤2思考：再查睡眠',
+          toolCalls: [{ id: 'cur-2', name: 'sleep.list', argumentsRaw: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'cur-2', toolName: 'sleep.list', content: '{"sleep":[]}' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第2轮步骤3思考：再查饮食',
+          toolCalls: [{ id: 'cur-3', name: 'diet.list', argumentsRaw: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'cur-3', toolName: 'diet.list', content: '{"diet":[]}' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '第2轮步骤4思考：最后查笔记',
+          toolCalls: [{ id: 'cur-4', name: 'notes.search', argumentsRaw: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'cur-4', toolName: 'notes.search', content: '{"notes":[]}' },
+      ];
+
+      const pruned = pruneToolObservations(messages);
+
+      // Prior completed user turn (indices 1 & 3) must have reasoningContent stripped
+      expect((pruned[1] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBeUndefined();
+      expect((pruned[3] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBeUndefined();
+
+      // All 4 steps in the current user turn (indices 5, 7, 9, 11) must preserve reasoningContent verbatim
+      expect((pruned[5] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '第2轮步骤1思考：先查任务',
+      );
+      expect((pruned[7] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '第2轮步骤2思考：再查睡眠',
+      );
+      expect((pruned[9] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '第2轮步骤3思考：再查饮食',
+      );
+      expect((pruned[11] as Extract<AgentMessage, { role: 'assistant' }>).reasoningContent).toBe(
+        '第2轮步骤4思考：最后查笔记',
+      );
     });
 
     it('handles keepRecentToolResults: 0 without keeping all tool results', () => {
@@ -268,6 +346,74 @@ describe('contextHygiene', () => {
       expect(compacted2.compacted).toBe(true);
       expect(compacted2.messages[0].content).toContain('55%');
       expect(compacted2.messages[0].content).toContain('周六全天彻底休息');
+    });
+
+    it('supports one-shot on-push tool truncation without rewriting historical tool messages across step 4+ (KV prefix cache stability)', () => {
+      const truncated = truncateToolResultOnPush('records.query', 'A'.repeat(2000), 400);
+      expect(truncated.length).toBeLessThanOrEqual(400);
+      expect(truncated).toContain('输出共 2000 字符');
+
+      const messages: AgentMessage[] = [
+        { role: 'user', content: '多步查询' },
+        { role: 'assistant', content: '', reasoningContent: 'step1', toolCalls: [{ id: 'c1', name: 't1', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c1', toolName: 't1', content: 'X'.repeat(3000) },
+        { role: 'assistant', content: '', reasoningContent: 'step2', toolCalls: [{ id: 'c2', name: 't2', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c2', toolName: 't2', content: 'Y'.repeat(3000) },
+        { role: 'assistant', content: '', reasoningContent: 'step3', toolCalls: [{ id: 'c3', name: 't3', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c3', toolName: 't3', content: 'Z'.repeat(3000) },
+        { role: 'assistant', content: '', reasoningContent: 'step4', toolCalls: [{ id: 'c4', name: 't4', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c4', toolName: 't4', content: 'W'.repeat(3000) },
+      ];
+
+      const stable = pruneToolObservations(messages, { preserveExistingToolOutputs: true });
+      // Earlier tool results stay byte-identical on step 4+
+      expect((stable[2] as Extract<AgentMessage, { role: 'tool' }>).content).toBe('X'.repeat(3000));
+      expect((stable[4] as Extract<AgentMessage, { role: 'tool' }>).content).toBe('Y'.repeat(3000));
+      expect((stable[6] as Extract<AgentMessage, { role: 'tool' }>).content).toBe('Z'.repeat(3000));
+      expect((stable[8] as Extract<AgentMessage, { role: 'tool' }>).content).toBe('W'.repeat(3000));
+    });
+
+    it('accounts for real model contextWindowTokens plus systemPrompt and tools overhead during phased compaction', () => {
+      const bigSystemPrompt = '系统规则提示词'.repeat(1200);
+      const fakeTools = [
+        {
+          name: 'records.query',
+          description: '查询记录'.repeat(300),
+          parameters: { type: 'object', properties: {} },
+        },
+      ];
+      const overhead = estimatePrefixOverheadTokens(bigSystemPrompt, fakeTools);
+      expect(overhead).toBeGreaterThan(2000);
+
+      const history: AgentMessage[] = [
+        { role: 'user', content: '第1轮'.repeat(400) },
+        { role: 'assistant', content: '回复1'.repeat(400) },
+        { role: 'user', content: '第2轮'.repeat(400) },
+        { role: 'assistant', content: '回复2'.repeat(400) },
+        { role: 'user', content: '第3轮'.repeat(400) },
+        { role: 'assistant', content: '回复3'.repeat(400) },
+        { role: 'user', content: '第4轮' },
+        { role: 'assistant', content: '回复4' },
+      ];
+
+      // Under a large 128k model context window, this modest conversation must NOT prematurely compact
+      const underLargeWindow = compactConversationHistory(history, {
+        contextWindowTokens: 128_000,
+        systemPrompt: bigSystemPrompt,
+        tools: fakeTools,
+      });
+      expect(underLargeWindow.compacted).toBe(false);
+
+      // Under a tight window where systemPrompt + tools + history exceeds 72% watermark, compaction triggers
+      const underTightWindow = compactConversationHistory(history, {
+        contextWindowTokens: 12_000,
+        reservedOutputTokens: 2_000,
+        systemPrompt: bigSystemPrompt,
+        tools: fakeTools,
+        keepTailTurns: 2,
+      });
+      expect(underTightWindow.compacted).toBe(true);
+      expect(underTightWindow.messages.length).toBeLessThan(history.length);
     });
   });
 });

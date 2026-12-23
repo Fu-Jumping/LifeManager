@@ -1,0 +1,409 @@
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
+import type {
+  AgentExpectedVersion,
+  AgentPendingActionDraft,
+  AgentToolTraceItem,
+} from '../../../src/types/aiAgent';
+import type {
+  AgentMessage,
+  AgentToolCall,
+  AgentToolDefinition,
+} from '../agentToolTypes';
+import { canonicalizeJsonValue, freezeToolDefinitions } from '../toolSchemaFreeze';
+import type {
+  AgentRegisteredTool,
+  AgentToolExecutionOutcome,
+} from '../tools/toolContract';
+import { splitMixedRiskSettingsPatch } from '../tools/hitlGate';
+import { CORE_LLM_TOOL_NAMES } from '../tools/toolCatalogTiers';
+import {
+  formatToolDisplayName,
+  toUserFriendlyErrorMessage,
+} from '../../../src/shared/ai/userFacingCopy';
+import { truncateToolResultOnPush } from './contextHygiene';
+import {
+  isPlainObject,
+  type AgentLoopDeps,
+  type FallbackSummaryReason,
+  type ReadCacheEntry,
+} from './runPreflight';
+
+export const resolveEffectiveAllowedTools = (
+  base?: ReadonlySet<string>,
+  dynamic?: ReadonlySet<string>,
+): ReadonlySet<string> | undefined => {
+  if (!base && !dynamic) return undefined;
+  if (!base) return dynamic;
+  if (!dynamic) return base;
+  const intersected = new Set<string>();
+  for (const name of base) {
+    if (dynamic.has(name)) intersected.add(name);
+  }
+  return intersected;
+};
+
+/**
+ * 解析当前步骤向模型暴露的工具列表：
+ * - 常规分级模式下，先按字典序冻结 Core 核心工具前缀，再将 `tools.load_extra` 动态加载的扩展工具
+ *   严格尾部追加（绝不中轮插队重排前缀），保护 KV Prefix Cache；
+ * - 支持 `deps.exposeFullCatalog === true` 单表对比开关（Gate 2 A/B 实测用）。
+ */
+export const resolveStepExposedTools = (
+  deps: Pick<
+    AgentLoopDeps,
+    'toolBus' | 'getDynamicAllowedTools' | 'getDynamicExtraToolNames' | 'exposeFullCatalog'
+  >,
+  options: {
+    runId: string;
+    explicitAllowedTools?: ReadonlySet<string>;
+    filterOutWebSearch: boolean;
+  },
+): readonly AgentToolDefinition[] => {
+  const dynamicAllowed = deps.getDynamicAllowedTools?.(options.runId);
+  const effectiveAllowed = resolveEffectiveAllowedTools(options.explicitAllowedTools, dynamicAllowed);
+  const hasToolDiscovery = deps.toolBus.getTool('tools.load_extra') !== undefined;
+  const useTieredTailAppend =
+    deps.exposeFullCatalog !== true
+    && hasToolDiscovery
+    && options.explicitAllowedTools === undefined;
+
+  if (!useTieredTailAppend) {
+    const rawDefs = deps.toolBus.listDefinitions(effectiveAllowed);
+    const filtered = rawDefs.filter((def) => {
+      if (options.filterOutWebSearch && def.name === 'web.search') return false;
+      if (deps.exposeFullCatalog === true && def.name === 'tools.load_extra') return false;
+      return true;
+    });
+    return freezeToolDefinitions(filtered).tools;
+  }
+
+  const allAllowedDefs = deps.toolBus.listDefinitions(effectiveAllowed);
+  const defByName = new Map<string, AgentToolDefinition>();
+  for (const def of allAllowedDefs) {
+    if (options.filterOutWebSearch && def.name === 'web.search') continue;
+    defByName.set(def.name, def);
+  }
+
+  const coreDefs: AgentToolDefinition[] = [];
+  for (const name of defByName.keys()) {
+    if (CORE_LLM_TOOL_NAMES.has(name)) coreDefs.push(defByName.get(name)!);
+  }
+  coreDefs.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  const extraNames = deps.getDynamicExtraToolNames?.(options.runId);
+  const tailDefs: AgentToolDefinition[] = [];
+  const seenTail = new Set<string>();
+  if (extraNames) {
+    for (const extraName of extraNames) {
+      if (CORE_LLM_TOOL_NAMES.has(extraName) || seenTail.has(extraName)) continue;
+      const def = defByName.get(extraName);
+      if (def) {
+        seenTail.add(extraName);
+        tailDefs.push(def);
+      }
+    }
+  }
+
+  const orderedDefs = [...coreDefs, ...tailDefs];
+  return freezeToolDefinitions(orderedDefs, { preserveOrder: true }).tools;
+};
+
+export const summarizeArgsText = (rawOrParsed: unknown): string => {
+  const serialized = typeof rawOrParsed === 'string'
+    ? rawOrParsed.trim()
+    : JSON.stringify(canonicalizeJsonValue(rawOrParsed ?? {}));
+  const compact = serialized.replace(/\s+/g, ' ').trim();
+  if (!compact) return '{}';
+  return compact.length > 160 ? truncateUtf16Safe(compact, 160, '...') : compact;
+};
+
+export const summarizeShortText = (text: string, maxChars = 200): string => {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  return compact.length > maxChars ? truncateUtf16Safe(compact, maxChars, '...') : compact;
+};
+
+export const parseToolArguments = (
+  call: AgentToolCall,
+): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } => {
+  if (call.parseError) return { ok: false, error: call.parseError };
+  if (call.argumentsParsed !== undefined) {
+    return isPlainObject(call.argumentsParsed)
+      ? { ok: true, args: call.argumentsParsed }
+      : { ok: false, error: '操作参数格式有误' };
+  }
+  const trimmed = call.argumentsRaw.trim();
+  if (!trimmed) return { ok: true, args: {} };
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return isPlainObject(parsed)
+      ? { ok: true, args: parsed }
+      : { ok: false, error: '操作参数格式有误' };
+  } catch {
+    return { ok: false, error: '操作参数格式异常，正在尝试重新整理。' };
+  }
+};
+
+export const formatOkToolMessage = (
+  toolCallId: string,
+  toolName: string,
+  outcome: Extract<AgentToolExecutionOutcome, { kind: 'ok' }>,
+  options?: { userModifiedArgs?: Record<string, unknown> },
+): Extract<AgentMessage, { role: 'tool' }> => {
+  const hasUserModifiedArgs = Boolean(
+    options?.userModifiedArgs && Object.keys(options.userModifiedArgs).length > 0,
+  );
+  const rawJson = JSON.stringify({
+    ok: true,
+    summary: outcome.summary,
+    ...(hasUserModifiedArgs
+      ? {
+          userModifiedInApprovalCard: options?.userModifiedArgs,
+          noteForReply:
+            '用户在待确认卡片中亲手修改了上述字段并已按修改后的最新值执行，回复时必须按用户修改后的最终内容准确汇报，不可沿用改前旧文案或旧参数。',
+        }
+      : {}),
+    ...(outcome.mutatedCollections ? { mutatedCollections: outcome.mutatedCollections } : {}),
+    ...(outcome.data !== undefined ? { data: outcome.data } : {}),
+  });
+  return {
+    role: 'tool',
+    toolCallId,
+    toolName,
+    content: truncateToolResultOnPush(toolName, rawJson),
+  };
+};
+
+export const formatBlockedToolMessage = (
+  toolCallId: string,
+  toolName: string,
+  code: string,
+  message: string,
+  recoverable: boolean,
+  guidance?: string,
+): Extract<AgentMessage, { role: 'tool' }> => ({
+  role: 'tool',
+  toolCallId,
+  toolName,
+  content: truncateToolResultOnPush(
+    toolName,
+    JSON.stringify({
+      ok: false,
+      blocked: true,
+      code,
+      message,
+      recoverable,
+      ...(guidance ? { guidance } : {}),
+    }),
+  ),
+});
+
+export const formatFailedToolMessage = (
+  toolCallId: string,
+  toolName: string,
+  errorCode: string,
+  message: string,
+  guidance?: string,
+): Extract<AgentMessage, { role: 'tool' }> => ({
+  role: 'tool',
+  toolCallId,
+  toolName,
+  content: truncateToolResultOnPush(
+    toolName,
+    JSON.stringify({
+      ok: false,
+      error: errorCode,
+      message,
+      ...(guidance ? { guidance } : {}),
+    }),
+  ),
+});
+
+export const upsertToolTraceItem = (
+  toolTrace: AgentToolTraceItem[],
+  item: AgentToolTraceItem,
+): void => {
+  const existingIndex = toolTrace.findIndex((entry) => entry.toolCallId === item.toolCallId);
+  if (existingIndex >= 0) {
+    toolTrace[existingIndex] = item;
+    return;
+  }
+  toolTrace.push(item);
+};
+
+export const isConsecutiveRepeatStagnation = (
+  recentSignatures: readonly string[],
+  nextSignature: string,
+): boolean => {
+  const len = recentSignatures.length;
+  return len >= 2
+    && recentSignatures[len - 1] === nextSignature
+    && recentSignatures[len - 2] === nextSignature;
+};
+
+export const isPingPongStagnation = (
+  recentSignatures: readonly string[],
+  nextSignature: string,
+): boolean => {
+  const len = recentSignatures.length;
+  if (len < 3) return false;
+  const prev1 = recentSignatures[len - 1];
+  const prev2 = recentSignatures[len - 2];
+  const prev3 = recentSignatures[len - 3];
+  return prev3 === prev1 && prev2 === nextSignature && prev1 !== nextSignature;
+};
+
+export const buildFallbackSummary = (
+  toolTrace: readonly AgentToolTraceItem[],
+  reason: FallbackSummaryReason,
+): string => {
+  const succeeded = toolTrace.filter((item) => item.status === 'succeeded');
+  const failedOrBlocked = toolTrace.filter(
+    (item) => item.status === 'failed' || item.status === 'blocked',
+  );
+  const parts: string[] = [];
+  if (reason === 'stopped_early') {
+    parts.push('本次执行已触发安全保护上限，我为你汇总当前掌握到的情况：');
+  } else if (reason === 'length_truncated') {
+    parts.push('本次回答因思考内容过长达到单次输出长度上限而中断，以下是已经查到的进展（你可以让我“直接给结论”或切换更精简的回复篇幅重试）：');
+  } else if (reason === 'empty_response') {
+    parts.push('模型刚刚未能整理出完整回复，以下是当前已查到的进展：');
+  } else {
+    parts.push('已到达本轮执行上限，以下是当前处理进展：');
+  }
+
+  if (succeeded.length > 0) {
+    parts.push(
+      '已完成项目：',
+      ...succeeded.slice(-4).map((item) => `- ${formatToolDisplayName(item.toolName)}：${item.resultSummary || '已完成'}`),
+    );
+  }
+  if (failedOrBlocked.length > 0) {
+    parts.push(
+      '未能完成项：',
+      ...failedOrBlocked.slice(-3).map((item) => `- ${formatToolDisplayName(item.toolName)}：${toUserFriendlyErrorMessage(item.errorMessage, '未能完成')}`),
+    );
+  }
+  if (succeeded.length === 0 && failedOrBlocked.length === 0) {
+    parts.push('暂时没有获得可展示的结果，请补充更具体的信息后重试。');
+  }
+  return parts.join('\n');
+};
+
+export const buildAwaitingApprovalFallbackText = (
+  toolTrace: readonly AgentToolTraceItem[],
+  pendingActions: readonly AgentPendingActionDraft[],
+): string => {
+  const lines: string[] = [];
+  const succeededWrites = toolTrace.filter((item) => item.riskTier !== 'read' && item.status === 'succeeded');
+  if (succeededWrites.length > 0) {
+    lines.push(
+      `已先为你完成：${succeededWrites.map((i) => i.resultSummary?.trim() || formatToolDisplayName(i.toolName)).join('、')}。`,
+    );
+  }
+  const pendingItems = pendingActions.map((action) => {
+    const label = action.label?.trim();
+    const summary = action.summary?.trim();
+    if (label && summary && label !== summary) return `${label}（${summary}）`;
+    return summary || label || formatToolDisplayName(action.toolName);
+  });
+  if (pendingItems.length > 0) {
+    lines.push(`以下操作需要你确认后才会执行：${pendingItems.join('、')}。`);
+  }
+  return lines.join('\n');
+};
+
+export const mergeExpectedVersions = (
+  drafts: readonly AgentPendingActionDraft[],
+): AgentExpectedVersion[] => {
+  const seen = new Set<string>();
+  const merged: AgentExpectedVersion[] = [];
+  for (const draft of drafts) {
+    for (const version of draft.expectedVersions) {
+      const key = `${version.collection}::${version.entityId}::${version.notePath ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(version);
+    }
+  }
+  return merged;
+};
+
+export const inferReadToolCollections = (
+  tool: AgentRegisteredTool | undefined,
+  toolName: string,
+  args: Record<string, unknown>,
+): readonly string[] => {
+  if (tool?.readCollections && tool.readCollections.length > 0) return tool.readCollections;
+  if (toolName === 'web.search') return ['web'];
+  if (toolName.startsWith('notes.')) return ['notes'];
+  if (toolName.startsWith('memory.') || toolName.startsWith('profile.')) return ['memory'];
+  if (toolName.startsWith('focus.')) return ['focusLogs', 'focusSession'];
+  if (toolName === 'records.query' && typeof args.collection === 'string' && args.collection.trim()) {
+    return [args.collection.trim()];
+  }
+  if (toolName.startsWith('journal.')) return ['journals'];
+  return ['*'];
+};
+
+export const invalidateReadCacheByMutations = (
+  readCache: Map<string, ReadCacheEntry>,
+  mutatedCollections: readonly string[] | undefined,
+): void => {
+  if (readCache.size === 0) return;
+  const mutatedSet = Array.isArray(mutatedCollections) && mutatedCollections.length > 0
+    ? new Set(mutatedCollections)
+    : null;
+  const isWildcard = Boolean(mutatedSet?.has('*'));
+
+  for (const [key, entry] of Array.from(readCache.entries())) {
+    const domains = entry.readCollections ?? ['*'];
+    if (domains.length === 1 && domains[0] === 'web' && !mutatedSet?.has('web')) {
+      continue;
+    }
+    if (!mutatedSet || isWildcard) {
+      readCache.delete(key);
+      continue;
+    }
+    if (domains.includes('*') || domains.some((domain) => mutatedSet.has(domain))) {
+      readCache.delete(key);
+    }
+  }
+};
+
+export const normalizeBatchToolCalls = (
+  rawToolCalls: readonly AgentToolCall[],
+  existingTrace: readonly AgentToolTraceItem[],
+  step: number,
+): AgentToolCall[] => {
+  const seenToolCallIds = new Set<string>(existingTrace.map((entry) => entry.toolCallId));
+  const allocateUniqueToolCallId = (baseId: string): string => {
+    let uniqueId = baseId;
+    let disambig = 1;
+    while (seenToolCallIds.has(uniqueId)) {
+      uniqueId = `${baseId}_${step}_${disambig}`;
+      disambig += 1;
+    }
+    seenToolCallIds.add(uniqueId);
+    return uniqueId;
+  };
+
+  const normalizedToolCalls: AgentToolCall[] = [];
+  for (let idx = 0; idx < rawToolCalls.length; idx += 1) {
+    const call = rawToolCalls[idx]!;
+    const uniqueId = allocateUniqueToolCallId(call.id.trim() || `call_${step}_${idx}`);
+    if (call.name === 'settings.update_public') {
+      const parsed = parseToolArguments(call);
+      const split = parsed.ok ? splitMixedRiskSettingsPatch(parsed.args) : null;
+      if (split) {
+        const permId = allocateUniqueToolCallId(`${uniqueId}_perm`);
+        normalizedToolCalls.push(
+          { id: uniqueId, name: call.name, argumentsRaw: JSON.stringify(split.safeArgs), argumentsParsed: split.safeArgs },
+          { id: permId, name: call.name, argumentsRaw: JSON.stringify(split.permissionArgs), argumentsParsed: split.permissionArgs },
+        );
+        continue;
+      }
+    }
+    normalizedToolCalls.push({ ...call, id: uniqueId });
+  }
+  return normalizedToolCalls;
+};

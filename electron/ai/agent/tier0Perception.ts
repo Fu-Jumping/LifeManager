@@ -281,15 +281,35 @@ const hasBoundViewTarget = (activeViewContext?: AgentActiveViewContext): boolean
   return taskId.length > 0 || notePath.length > 0;
 };
 
-const stripAmbiguousTargetTokens = (text: string): string => text
+const DESTINATION_OR_OFFSET_TIME_PATTERN =
+  /(?:(?:到|至)(?:今天|明天|后天|大后天|昨天|前天|本周|下周|上周|这周|下下周|下个月|这周末|下周末)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])|(?:到|至)(?:今天|明天|后天|大后天|昨天|前天|上周|本周|下周|这周|周末|月底|月初)|(?:[一二两三四五六七八九十\d]+)\s*(?:天|日|周|星期|礼拜|个月|小时|分钟))/gu;
+
+const DEICTIC_SCOPED_TIME_PATTERN =
+  /(?:(?:今天|明天|后天|大后天|昨天|前天|本周|下周|上周|这周|下下周|下个月|这周末|下周末)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])|(?:今天|明天|后天|大后天|昨天|前天|上周|本周|下周|这周|周末|月底|月初))/gu;
+
+const CONCRETE_DOMAIN_TARGET_PATTERN =
+  /(?:待办|代办|任务|日记|笔记|习惯|计划|日程|睡眠|饮食|饮水|喝水|专注|番茄|课程|课表|倒计时|周复盘|\b(?:tasks?|todos?|diar(?:y|ies)|journals?|notes?|habits?|schedules?|sleep|diet|water|focus|courses?|countdowns?|reviews?)\b)/iu;
+
+const stripAmbiguousTargetTokens = (text: string, hasDeicticPointer: boolean): string => {
   // 去掉礼貌引导词、指代词、泛型对象词、目标时间偏移值、通用字段词、动作词与标点，检查是否仍存在具体目标名。
-  .replace(/(?:重命名|改名)(?:为|成)[^，。！？\n]{1,12}/gu, '')
-  .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个啥|那个啥|这个|那个|这条|那条|这项|那项|这份|那份|那篇|这篇|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|第[一二三四五六七八九十\d]+条|最后一条|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢|啥)/gu, '')
-  .replace(/(?:(?:到|至)?(?:今天|明天|后天|大后天|昨天|前天|本周|下周|上周|这周|下下周|下个月|这周末|下周末)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天])|(?:到|至)?(?:今天|明天|后天|大后天|昨天|前天|上周|本周|下周|这周|周末|月底|月初)|(?:[一二两三四五六七八九十\d]+)\s*(?:天|日|周|星期|礼拜|个月|小时|分钟))/gu, '')
-  .replace(/(?:任务|待办|代办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
-  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改一改|改动|改掉|改到|改|调整|更新|重命名|编辑|标记完成|标记|完成|顺延|推迟|延后|往后推|后推|往前挪|往后挪|挪到|挪一下|挪|改期|提前)/gu, '')
-  .replace(/\b(?:please|help\s+me|delete|remove|drop|clear|cancel|edit|modify|update|rename|change|this|that|it|these|those|the|a|an|task|todo|note|item|record|habit|entry|one)\b/giu, '')
-  .replace(/[\s,，。！？!?:：;；、/\\|()[\]{}<>《》"'“”‘’~～`]+/gu, '');
+  // 关键保护：不含指代词且带有明确业务域对象词（如“今天的待办”“昨天的日记”）时，保留作为目标范围的时间词，
+  // 仅剥离“到明天/至周五/推迟三天”这类目的地或相对偏移量；而“把昨天的记录删掉”缺少具体业务域，仍需澄清。
+  const hasConcreteDomain = CONCRETE_DOMAIN_TARGET_PATTERN.test(text);
+  let cleaned = text
+    .replace(/(?:重命名|改名)(?:为|成)[^，。！？\n]{1,12}/gu, '')
+    .replace(DESTINATION_OR_OFFSET_TIME_PATTERN, '')
+    .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个啥|那个啥|这个|那个|这条|那条|这项|那项|这份|那份|那篇|这篇|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|第[一二三四五六七八九十\d]+条|最后一条|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢|啥)/gu, '');
+
+  if (hasDeicticPointer || !hasConcreteDomain) {
+    cleaned = cleaned.replace(DEICTIC_SCOPED_TIME_PATTERN, '');
+  }
+
+  return cleaned
+    .replace(/(?:任务|待办|代办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
+    .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改一改|改动|改掉|改到|改|调整|更新|重命名|编辑|标记完成|标记|完成|顺延|推迟|延后|往后推|后推|往前挪|往后挪|挪到|挪一下|挪|改期|提前)/gu, '')
+    .replace(/\b(?:please|help\s+me|delete|remove|drop|clear|cancel|edit|modify|update|rename|change|this|that|it|these|those|the|a|an|task|todo|note|item|record|habit|entry|one)\b/giu, '')
+    .replace(/[\s,，。！？!?:：;；、/\\|()[\]{}<>《》"'“”‘’~～`]+/gu, '');
+};
 
 const isAmbiguousTargetlessCommand = (
   normalizedInput: string,
@@ -307,13 +327,14 @@ const isAmbiguousTargetlessCommand = (
     return false;
   }
 
-  const residual = stripAmbiguousTargetTokens(normalizedInput);
+  const hasDeicticPointer = DEICTIC_TARGET_PATTERN.test(normalizedInput);
+  const residual = stripAmbiguousTargetTokens(normalizedInput, hasDeicticPointer);
   if (residual.length === 0) {
     return true;
   }
 
   // 若包含明确指代词（如“刚才那个”“这个”“that”）但残留仅剩长度 1 的虚词，仍视为歧义无目标命令。
-  if (DEICTIC_TARGET_PATTERN.test(normalizedInput) && residual.length <= 1) {
+  if (hasDeicticPointer && residual.length <= 1) {
     return true;
   }
 

@@ -298,27 +298,33 @@ describe('6-skill canonical trigger boundaries and guardrails', () => {
   });
 
   it('integrates Tier 0 emotion detection with run-time skill guards for distressed and crisis inputs', () => {
-    const formattingAlias = catalog.byName.get('output-formatting-aesthetics')!;
+    expect(catalog.byName.get('output-formatting-aesthetics')).toBeUndefined();
+
     const emotional = catalog.byName.get('emotional-support')!;
     const capture = catalog.byName.get('capture-and-triage')!;
+    const planning = catalog.byName.get('planning-and-study')!;
+    const emotionGuardedSkill = {
+      ...planning,
+      forbidWithEmotion: ['distressed', 'crisis'] as ('distressed' | 'crisis')[],
+    };
 
     const distressedTier0 = analyzeTier0Perception('我彻底崩溃了，哭了一整夜停不下来，别给我列待办清单');
     expect(distressedTier0.emotionLevel).toBe('distressed');
 
     const stateDistressed = createRunSkillState(distressedTier0.emotionLevel);
-    expect(activateSkillInRun(stateDistressed, formattingAlias)).toMatchObject({
+    expect(activateSkillInRun(stateDistressed, emotionGuardedSkill)).toMatchObject({
       ok: false,
       code: 'emotion_blocked',
     });
     expect(activateSkillInRun(stateDistressed, emotional).ok).toBe(true);
     expect(stateDistressed.effectiveAllowedTools?.has('task.create')).toBe(false);
 
-    // Crisis perception routes to fast_path and also blocks formatting alias.
+    // Crisis perception routes to fast_path and also blocks emotion-forbidden skills.
     const crisisTier0 = analyzeTier0Perception('我真的不想活了，好痛苦');
     expect(crisisTier0.emotionLevel).toBe('crisis');
     expect(crisisTier0.route).toBe('fast_path');
     const stateCrisis = createRunSkillState(crisisTier0.emotionLevel);
-    expect(activateSkillInRun(stateCrisis, formattingAlias)).toMatchObject({
+    expect(activateSkillInRun(stateCrisis, emotionGuardedSkill)).toMatchObject({
       ok: false,
       code: 'emotion_blocked',
     });

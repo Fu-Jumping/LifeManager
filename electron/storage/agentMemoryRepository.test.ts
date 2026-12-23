@@ -583,4 +583,146 @@ describe('agentMemoryRepository', () => {
 
     db.close();
   });
+
+  it('BUG-06b: 召回时批量刷新 last_accessed_at、非空查询始终保留活跃 pinned=1 标准记忆、失效与遗忘同步清理 memory_items_fts', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    const createdIso = '2026-09-01T08:00:00.000Z';
+    const recallIso = '2026-10-20T09:30:00.000Z';
+
+    // 1. 活跃置顶标准记忆（内容与查询词“高数”毫无交集）
+    repo.addMemoryItem({
+      id: 'mem-pinned-allergy',
+      memoryType: 'semantic',
+      domain: 'diet',
+      title: '饮食安全红线',
+      content: '对花生和海鲜严重过敏，严禁推荐任何含花生或海鲜食物',
+      pinned: true,
+      importance: 9,
+      privacyLevel: 'standard',
+      validFrom: createdIso,
+      createdAt: createdIso,
+      lastConfirmedAt: createdIso,
+      lastAccessedAt: null,
+    });
+
+    // 2. 非标准隐私的置顶记忆（绝不能混入默认召回）
+    repo.addMemoryItem({
+      id: 'mem-pinned-local',
+      memoryType: 'semantic',
+      domain: 'personal',
+      title: '仅本地置顶',
+      content: '仅本地保存的置顶笔记',
+      pinned: true,
+      importance: 9,
+      privacyLevel: 'local_only',
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+    repo.addMemoryItem({
+      id: 'mem-pinned-excluded',
+      memoryType: 'semantic',
+      domain: 'personal',
+      title: '排除 AI 的置顶',
+      content: '禁止注入给 AI 的私密置顶内容',
+      pinned: true,
+      importance: 10,
+      privacyLevel: 'excluded_from_ai',
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+
+    // 3. 多条高相关 FTS 记忆（数量超过 limit，验证 pinned 不会被挤掉）
+    for (let i = 1; i <= 5; i += 1) {
+      repo.addMemoryItem({
+        id: `mem-math-${i}`,
+        memoryType: 'semantic',
+        domain: 'study',
+        title: `高数冲刺笔记 ${i}`,
+        content: `每天刷高数真题第 ${i} 章并整理高数错题`,
+        tags: ['高数'],
+        importance: 7,
+        validFrom: createdIso,
+        createdAt: createdIso,
+        lastConfirmedAt: createdIso,
+        lastAccessedAt: null,
+      });
+    }
+
+    // 非空查询 limit=3：pinned 标准记忆必须始终保留，同时排除 local_only / excluded_from_ai
+    const recalled = repo.searchMemories({
+      query: '高数',
+      includeLocalOnly: false,
+      limit: 3,
+      nowIso: recallIso,
+    });
+    expect(recalled).toHaveLength(3);
+    expect(recalled.map((m) => m.id)).toContain('mem-pinned-allergy');
+    expect(recalled.map((m) => m.id)).not.toContain('mem-pinned-local');
+    expect(recalled.map((m) => m.id)).not.toContain('mem-pinned-excluded');
+
+    // 所有被召回的记忆均已批量更新 last_accessed_at（返回值与 SQLite 持久化一致）
+    for (const item of recalled) {
+      expect(item.lastAccessedAt).toBe(recallIso);
+      expect(repo.getMemoryItem(item.id)?.lastAccessedAt).toBe(recallIso);
+    }
+
+    // 即使查询仅包含无词元符号，活跃 pinned 标准记忆也不得丢失
+    const symbolQueryRecalled = repo.searchMemories({
+      query: '???',
+      includeLocalOnly: false,
+      limit: 5,
+      nowIso: recallIso,
+    });
+    expect(symbolQueryRecalled.map((m) => m.id)).toEqual(['mem-pinned-allergy']);
+
+    // 4. 失效记忆时必须同步清理 memory_items_fts，避免陈旧失效记录滞留 FTS 索引
+    const stale = repo.addMemoryItem({
+      id: 'mem-stale-fts',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '量子力学旧计划',
+      content: '每周去实验室做量子力学推导',
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+    const ftsBefore = db
+      .prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_id = ?')
+      .get(stale.id) as { memory_id: string } | undefined;
+    expect(ftsBefore?.memory_id).toBe(stale.id);
+
+    repo.invalidateMemoryItem(stale.id, {
+      invalidAt: recallIso,
+      reason: '计划已废弃',
+    });
+    const ftsAfterInvalidate = db
+      .prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_id = ?')
+      .get(stale.id);
+    expect(ftsAfterInvalidate).toBeUndefined();
+
+    // updateMemoryItem 直接置为 invalidated 时同样清理 FTS
+    const updatedToInvalid = repo.addMemoryItem({
+      id: 'mem-update-invalid-fts',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '热力学旧计划',
+      content: '每天看热力学教材一章',
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+    repo.updateMemoryItem(updatedToInvalid.id, { status: 'invalidated', nowIso: recallIso });
+    expect(
+      db.prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_id = ?').get(updatedToInvalid.id),
+    ).toBeUndefined();
+
+    // forgetMemoryItem 也彻底清理 FTS
+    repo.forgetMemoryItem('mem-math-1', '遗忘测试');
+    expect(
+      db.prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_id = ?').get('mem-math-1'),
+    ).toBeUndefined();
+
+    db.close();
+  });
 });

@@ -15,14 +15,12 @@ import {
   isProviderFallbackSurface,
 } from '../../../src/shared/ai/surfacePolicy';
 import type {
-  AIModelOption,
   AIProviderKind,
   AIValidationSurface,
 } from '../../../src/shared/ai/providerTypes';
 import type {
   AgentMessage,
   AgentStepRequest,
-  AgentStepStreamCallbacks,
   AgentStepSuccess,
 } from '../agentToolTypes';
 import {
@@ -35,7 +33,6 @@ import {
 import {
   buildXmlReactToolInstructions,
   containsInternalToolOrThinkingMarkup,
-  createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
   stripInternalToolMarkup,
@@ -55,489 +52,53 @@ import {
   ProviderValidationHttpError,
 } from '../providerRegistry';
 import {
-  formatSafeErrorSnippet,
-  isRedirectStatus,
-  readBoundedJson,
-  readBoundedText,
-} from '../networkSafety';
-
-const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
-const MAX_PROVIDER_ERROR_BYTES = 64 * 1024;
+  getJson,
+  normalizeModelOptions,
+  parseErrorMessage,
+  postJson,
+  postJsonWithStreamSupport,
+  readAgentStepNonStreamingBody,
+  readAgentStepStreamingBody,
+  readAndParseStreamingBody,
+  readBoundedBody,
+  readBoundedJsonBody,
+  runWithSurfaceFallback,
+  throwIfRunCancelled,
+  type StreamTimeoutOptions,
+} from './httpTransport';
 import {
-  createSseDeltaFeeder,
-  parseChatCompletionsAgentStep,
-  parseChatCompletionsStructuredBodyWithMeta,
-  parseResponsesAgentStep,
-  parseResponsesStructuredBodyWithMeta,
   extractChatPlainTextWithMeta,
   extractResponsesPlainTextWithMeta,
+  parseChatCompletionsStructuredBodyWithMeta,
+  parseResponsesStructuredBodyWithMeta,
+  type AgentStepParsedResult,
+  type PlainTextWithReasoning,
+  type ProviderChatRequestWithStream,
+  type ProviderParseRequestWithStream,
+  type StructuredBodyWithReasoning,
 } from './structuredOutput';
-import type {
-  AgentStepParsedResult,
-  PlainTextWithReasoning,
-  ProviderChatRequestWithStream,
-  ProviderParseRequestWithStream,
-  ProviderStreamDeltaCallbacks,
-  StructuredBodyWithReasoning,
-} from './structuredOutput';
 
-const parseErrorMessage = async (
-  response: Response,
-  apiKey?: string | null,
-): Promise<string> => {
-  try {
-    const raw = await readBoundedText(response, MAX_PROVIDER_ERROR_BYTES);
-    try {
-      const data = JSON.parse(raw) as {
-        error?: { message?: string };
-        message?: string;
-      };
-      const candidate = data.error?.message?.trim()
-        || data.message?.trim()
-        || raw.trim()
-        || response.statusText
-        || 'Unknown provider error';
-      return formatSafeErrorSnippet(candidate, [apiKey]);
-    } catch {
-      return formatSafeErrorSnippet(raw || response.statusText || 'Unknown provider error', [apiKey]);
-    }
-  } catch {
-    return response.statusText || 'Unknown provider error';
-  }
-};
-
-export const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    return AbortSignal.timeout(timeoutMs);
-  }
-
-  return undefined;
-};
-
-export interface LinkedAbortSignal {
-  signal: AbortSignal | undefined;
-  dispose: () => void;
-}
-
-export const throwIfRunCancelled = (externalSignal?: AbortSignal): void => {
-  if (externalSignal?.aborted) {
-    throw new ProviderRunCancelledError();
-  }
-};
-
-/** 合并内部超时信号与外部取消信号，并在 finally 中显式解绑监听避免泄漏。 */
-export const createLinkedAbortSignal = (
-  timeoutSignal: AbortSignal | undefined,
-  externalSignal: AbortSignal | undefined,
-): LinkedAbortSignal => {
-  if (!externalSignal) {
-    return { signal: timeoutSignal, dispose: () => {} };
-  }
-  if (!timeoutSignal) {
-    return { signal: externalSignal, dispose: () => {} };
-  }
-
-  const controller = new AbortController();
-  const abortFromTimeout = () => {
-    if (!controller.signal.aborted) {
-      controller.abort(timeoutSignal.reason ?? new Error('timeout'));
-    }
-  };
-  const abortFromExternal = () => {
-    if (!controller.signal.aborted) {
-      controller.abort(externalSignal.reason ?? new ProviderRunCancelledError());
-    }
-  };
-
-  if (externalSignal.aborted) {
-    abortFromExternal();
-    return { signal: controller.signal, dispose: () => {} };
-  }
-  if (timeoutSignal.aborted) {
-    abortFromTimeout();
-    return { signal: controller.signal, dispose: () => {} };
-  }
-
-  timeoutSignal.addEventListener('abort', abortFromTimeout, { once: true });
-  externalSignal.addEventListener('abort', abortFromExternal, { once: true });
-
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      timeoutSignal.removeEventListener('abort', abortFromTimeout);
-      externalSignal.removeEventListener('abort', abortFromExternal);
-    },
-  };
-};
-
-/* ---------- 流式超时拆分：首字节超时 + chunk 间隔超时（替代全程总超时） ---------- */
-
-export const STREAM_FIRST_BYTE_TIMEOUT_MS = 40_000;
-export const STREAM_CHUNK_INTERVAL_TIMEOUT_MS = 45_000;
-
-export interface StreamTimeoutOptions {
-  firstByteTimeoutMs?: number;
-  chunkIntervalTimeoutMs?: number;
-  setTimeoutImpl?: typeof setTimeout;
-  clearTimeoutImpl?: typeof clearTimeout;
-}
-
-export interface StreamTimeoutController {
-  signal: AbortSignal;
-  /** 响应头到达：解除首字节超时，启动 chunk 间隔计时。 */
-  onHeaders: () => void;
-  /** 每收到一段 body：重置 chunk 间隔计时。 */
-  onChunk: () => void;
-  dispose: () => void;
-}
-
-const abortWithTimeout = (controller: AbortController, stage: string): void => {
-  const reason = new Error(`stream timeout: ${stage}`);
-  reason.name = 'TimeoutError';
-  controller.abort(reason);
-};
-
-export const createStreamTimeoutController = (
-  options: StreamTimeoutOptions = {},
-): StreamTimeoutController => {
-  const setTimeoutImpl = options.setTimeoutImpl ?? setTimeout;
-  const clearTimeoutImpl = options.clearTimeoutImpl ?? clearTimeout;
-  const firstByteTimeoutMs = options.firstByteTimeoutMs ?? STREAM_FIRST_BYTE_TIMEOUT_MS;
-  const chunkIntervalTimeoutMs = options.chunkIntervalTimeoutMs ?? STREAM_CHUNK_INTERVAL_TIMEOUT_MS;
-  const controller = new AbortController();
-  let chunkTimer: ReturnType<typeof setTimeout> | null = null;
-  const firstByteTimer = setTimeoutImpl(
-    () => abortWithTimeout(controller, 'first-byte'),
-    firstByteTimeoutMs,
-  );
-
-  const resetChunkTimer = () => {
-    if (chunkTimer !== null) {
-      clearTimeoutImpl(chunkTimer);
-    }
-    chunkTimer = setTimeoutImpl(
-      () => abortWithTimeout(controller, 'chunk-interval'),
-      chunkIntervalTimeoutMs,
-    );
-  };
-
-  return {
-    signal: controller.signal,
-    onHeaders: () => {
-      clearTimeoutImpl(firstByteTimer);
-      resetChunkTimer();
-    },
-    onChunk: resetChunkTimer,
-    dispose: () => {
-      clearTimeoutImpl(firstByteTimer);
-      if (chunkTimer !== null) {
-        clearTimeoutImpl(chunkTimer);
-      }
-    },
-  };
-};
-
-/**
- * 流式响应体读取：逐 chunk 解码并喂给 SSE delta feeder（有订阅者时实时上屏），
- * 同时返回完整文本供既有整段解析路径产出最终结果。body 不可读（异常环境/测试替身）
- * 时回退一次 text()，行为与旧实现一致。
- */
-export const readStreamingResponseText = async (
-  response: Response,
-  deps: {
-    timeout: StreamTimeoutController;
-    feeder: ReturnType<typeof createSseDeltaFeeder> | null;
-    externalSignal?: AbortSignal;
-  },
-): Promise<string> => {
-  throwIfRunCancelled(deps.externalSignal);
-  deps.timeout.onHeaders();
-  const body = response.body;
-  if (!body || typeof body.getReader !== 'function') {
-    try {
-      const text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
-      throwIfRunCancelled(deps.externalSignal);
-      deps.timeout.onChunk();
-      deps.feeder?.push(text);
-      deps.feeder?.end();
-      return text;
-    } catch (error) {
-      if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
-        throw new ProviderRunCancelledError();
-      }
-      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-        throw new Error('timeout');
-      }
-      throw error;
-    } finally {
-      deps.timeout.dispose();
-    }
-  }
-
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  const onExternalAbort = () => {
-    void reader.cancel(new ProviderRunCancelledError()).catch(() => undefined);
-  };
-  deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-
-  let fullText = '';
-  let totalBytes = 0;
-  let completed = false;
-  try {
-    for (;;) {
-      throwIfRunCancelled(deps.externalSignal);
-      const { done, value } = await reader.read();
-      throwIfRunCancelled(deps.externalSignal);
-      if (done) {
-        completed = true;
-        break;
-      }
-      if (value) {
-        totalBytes += value.byteLength;
-        if (totalBytes > MAX_PROVIDER_RESPONSE_BYTES) {
-          await reader.cancel().catch(() => undefined);
-          throw new Error('bad-response');
-        }
-      }
-      deps.timeout.onChunk();
-      const chunkText = decoder.decode(value, { stream: true });
-      fullText += chunkText;
-      deps.feeder?.push(chunkText);
-    }
-    const tail = decoder.decode();
-    if (tail) {
-      fullText += tail;
-      deps.feeder?.push(tail);
-    }
-    deps.feeder?.end();
-  } catch (error) {
-    if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    // 拆分超时中断发生在读流阶段：与请求阶段一致归一化为 timeout（上层按重试语义处理）。
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-    throw error;
-  } finally {
-    if (!completed) {
-      void reader.cancel().catch(() => undefined);
-    }
-    deps.externalSignal?.removeEventListener('abort', onExternalAbort);
-    deps.timeout.dispose();
-  }
-  return fullText;
-};
-
-/** 发起请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout，并联合外部取消信号。 */
-const postJsonWithStreamSupport = async (
-  fetchImpl: typeof fetch,
-  url: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown>,
-  request: { timeoutMs: number; enableStreaming?: boolean; signal?: AbortSignal },
-  surface: AIValidationSurface,
-  timeouts: StreamTimeoutOptions,
-): Promise<{
-  response: Response;
-  timeout: StreamTimeoutController | null;
-  disposeSignal: () => void;
-}> => {
-  throwIfRunCancelled(request.signal);
-
-  if (request.enableStreaming !== true) {
-    const linked = createLinkedAbortSignal(
-      createAbortSignal(request.timeoutMs),
-      request.signal,
-    );
-    try {
-      const response = await postJson(
-        fetchImpl,
-        url,
-        headers,
-        body,
-        request.timeoutMs,
-        surface,
-        linked.signal,
-        request.signal,
-      );
-      return { response, timeout: null, disposeSignal: linked.dispose };
-    } catch (error) {
-      linked.dispose();
-      throw error;
-    }
-  }
-
-  const timeout = createStreamTimeoutController(timeouts);
-  const totalDeadlineSignal = createAbortSignal(request.timeoutMs);
-  const deadlineLinked = createLinkedAbortSignal(timeout.signal, totalDeadlineSignal);
-  const linked = createLinkedAbortSignal(deadlineLinked.signal, request.signal);
-  const disposeAll = () => {
-    linked.dispose();
-    deadlineLinked.dispose();
-  };
-  try {
-    const response = await postJson(
-      fetchImpl,
-      url,
-      headers,
-      body,
-      request.timeoutMs,
-      surface,
-      linked.signal,
-      request.signal,
-    );
-    return { response, timeout, disposeSignal: disposeAll };
-  } catch (error) {
-    disposeAll();
-    timeout.dispose();
-    throw error;
-  }
-};
-
-/** 流式成功响应读取 + 既有整段解析（最终结果语义与旧路径完全一致）。 */
-const readAndParseStreamingBody = async <T>(
-  response: Response,
-  surface: AIValidationSurface,
-  timeout: StreamTimeoutController,
-  onDelta: ProviderStreamDeltaCallbacks | undefined,
-  parse: (text: string, callbacks?: ProviderStreamDeltaCallbacks) => T,
-  externalSignal?: AbortSignal,
-): Promise<T> => {
-  try {
-    const feeder = onDelta
-      ? createSseDeltaFeeder({ forResponses: surface === 'responses' }, onDelta)
-      : null;
-    const text = await readStreamingResponseText(response, {
-      timeout,
-      feeder,
-      externalSignal,
-    });
-    // 回调只由 feeder 实时派发一次；最终整段解析不再重放，避免上层增量翻倍。
-    return parse(text);
-  } finally {
-    timeout.dispose();
-  }
-};
-
-const postJson = async (
-  fetchImpl: typeof fetch,
-  url: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown>,
-  timeoutMs: number,
-  surface: AIValidationSurface,
-  signalOverride?: AbortSignal,
-  externalSignal?: AbortSignal,
-): Promise<Response> => {
-  throwIfRunCancelled(externalSignal);
-  try {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: {
-        'Content-Type': 'application/json',
-        ...headers,
-      },
-      body: JSON.stringify(body),
-      signal: signalOverride ?? createAbortSignal(timeoutMs),
-    });
-    if (isRedirectStatus(response.status)) {
-      throw new ProviderValidationHttpError(
-        response.status,
-        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
-        surface,
-      );
-    }
-    return response;
-  } catch (error) {
-    if (error instanceof ProviderValidationHttpError) {
-      throw error;
-    }
-    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-
-    throw new Error(`network:${surface}`);
-  }
-};
-
-const getJson = async (
-  fetchImpl: typeof fetch,
-  url: string,
-  headers: Record<string, string>,
-  timeoutMs: number,
-  surface: AIValidationSurface,
-): Promise<Response> => {
-  try {
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      headers,
-      signal: createAbortSignal(timeoutMs),
-    });
-    if (isRedirectStatus(response.status)) {
-      throw new ProviderValidationHttpError(
-        response.status,
-        'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
-        surface,
-      );
-    }
-    return response;
-  } catch (error) {
-    if (error instanceof ProviderValidationHttpError) {
-      throw error;
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-
-    throw new Error(`network:${surface}`);
-  }
-};
-
-const normalizeModelOptions = (value: unknown): AIModelOption[] => {
-  if (!value || typeof value !== 'object' || !Array.isArray((value as { data?: unknown }).data)) {
-    throw new Error('bad-response');
-  }
-
-  const seen = new Set<string>();
-  const models: AIModelOption[] = [];
-
-  for (const item of (value as { data: unknown[] }).data) {
-    if (!item || typeof item !== 'object') {
-      continue;
-    }
-
-    const id = typeof (item as { id?: unknown }).id === 'string'
-      ? (item as { id: string }).id.trim()
-      : '';
-
-    if (!id || seen.has(id)) {
-      continue;
-    }
-
-    seen.add(id);
-    models.push({
-      id,
-      label: id,
-    });
-  }
-
-  if (models.length === 0) {
-    throw new Error('bad-response');
-  }
-
-  return models;
-};
+// 向后兼容 re-export：确保 webSearch.ts、测试及其他调用方原有导入保持 100% 兼容。
+export {
+  STREAM_CHUNK_INTERVAL_TIMEOUT_MS,
+  STREAM_FIRST_BYTE_TIMEOUT_MS,
+  STREAM_TOTAL_DEADLINE_TIMEOUT_MS,
+  createAbortSignal,
+  createLinkedAbortSignal,
+  createStreamTimeoutController,
+  readAgentStepNonStreamingBody,
+  readAgentStepStreamingBody,
+  readStreamingResponseText,
+  resolveStreamingTotalDeadlineMs,
+  throwIfRunCancelled,
+  type LinkedAbortSignal,
+  type StreamTimeoutController,
+  type StreamTimeoutOptions,
+} from './httpTransport';
 
 const getSurfacePath = (
   surface: AIValidationSurface,
-): string => surface === 'responses' ? '/responses' : '/chat/completions';
+): string => (surface === 'responses' ? '/responses' : '/chat/completions');
 
 const buildValidationBody = (
   surface: AIValidationSurface,
@@ -686,20 +247,7 @@ const extractChatSurfaceMeta = async (
   response: Response,
   externalSignal?: AbortSignal,
 ): Promise<PlainTextWithReasoning> => {
-  throwIfRunCancelled(externalSignal);
-  let text: string;
-  try {
-    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
-  } catch (error) {
-    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-    throw error;
-  }
-  throwIfRunCancelled(externalSignal);
+  const text = await readBoundedBody(response, externalSignal);
   return surface === 'responses'
     ? extractResponsesPlainTextWithMeta(text)
     : extractChatPlainTextWithMeta(text);
@@ -724,20 +272,7 @@ const parseStructuredResult = async (
   response: Response,
   externalSignal?: AbortSignal,
 ): Promise<StructuredBodyWithReasoning> => {
-  throwIfRunCancelled(externalSignal);
-  let text: string;
-  try {
-    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
-  } catch (error) {
-    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-    throw error;
-  }
-  throwIfRunCancelled(externalSignal);
+  const text = await readBoundedBody(response, externalSignal);
   return surface === 'responses'
     ? parseResponsesStructuredBodyWithMeta(text)
     : parseChatCompletionsStructuredBodyWithMeta(text);
@@ -805,7 +340,11 @@ export const prepareAgentStepContext = (
 ): PreparedAgentStepContext => {
   const frozen = freezeToolDefinitions(request.tools ?? []);
   const sanitizedMessages = stripForeignProviderMeta(request.messages, request.providerPreset);
-  const profile = resolveAgentModelToolProfile(request.providerPreset, request.model);
+  const profile = resolveAgentModelToolProfile(
+    request.providerPreset,
+    request.model,
+    request.baseUrl,
+  );
   const toolWireCodec = buildToolWireNameCodec(frozen.tools, profile.encodeDotToolNames);
   const hasTools = frozen.tools.length > 0;
   const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
@@ -841,18 +380,18 @@ const buildAgentReasoningExtras = (
   if (ctx.profile.supportsDashscopeEnableThinking) {
     return ctx.explicitReasoningEffort
       ? {
-        chatExtras: { enable_thinking: true },
-        responsesExtras: { enable_thinking: true },
-      }
+          chatExtras: { enable_thinking: true },
+          responsesExtras: { enable_thinking: true },
+        }
       : { chatExtras: {}, responsesExtras: {} };
   }
 
   if (request.providerPreset === 'openai' || request.providerPreset === 'azure-openai') {
     return ctx.profile.supportsReasoningEffort && ctx.explicitReasoningEffort
       ? {
-        chatExtras: { reasoning_effort: ctx.explicitReasoningEffort },
-        responsesExtras: { reasoning: { effort: ctx.explicitReasoningEffort } },
-      }
+          chatExtras: { reasoning_effort: ctx.explicitReasoningEffort },
+          responsesExtras: { reasoning: { effort: ctx.explicitReasoningEffort } },
+        }
       : { chatExtras: {}, responsesExtras: {} };
   }
 
@@ -1015,19 +554,19 @@ export const buildResponsesAgentBody = (
     ...(request.temperature !== undefined && !ctx.profile.supportsReasoningEffort
       ? { temperature: request.temperature }
       : {}),
-      ...(ctx.hasTools && !useXmlFallback
-        ? {
-        tools: ctx.frozen.tools.map((tool) => ({
-          type: 'function',
-          name: ctx.toolWireCodec.toWireName(tool.name),
-          description: tool.description,
-          parameters: tool.parameters,
-          ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
-            ? { strict: tool.strict }
-            : {}),
-        })),
-        ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
-      }
+    ...(ctx.hasTools && !useXmlFallback
+      ? {
+          tools: ctx.frozen.tools.map((tool) => ({
+            type: 'function',
+            name: ctx.toolWireCodec.toWireName(tool.name),
+            description: tool.description,
+            parameters: tool.parameters,
+            ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
+              ? { strict: tool.strict }
+              : {}),
+          })),
+          ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
+        }
       : {}),
   };
 };
@@ -1099,28 +638,35 @@ const buildChatAgentBody = (
   return {
     model: request.model,
     messages: serializedMessages,
-    ...(request.enableStreaming ? { stream: true } : {}),
+    ...(request.enableStreaming
+      ? {
+          stream: true,
+          ...(ctx.profile.supportsStreamIncludeUsage
+            ? { stream_options: { include_usage: true } }
+            : {}),
+        }
+      : {}),
     ...chatExtras,
     ...(ctx.profile.supportsReasoningEffort
       ? {}
       : { temperature: request.temperature ?? 0.6 }),
     max_tokens: request.maxTokens
       ?? resolveDefaultAgentStepMaxTokens(request.providerPreset, request.model, ctx.isThinkingActive),
-      ...(ctx.hasTools && !useXmlFallback
-        ? {
-        tools: ctx.frozen.tools.map((tool) => ({
-          type: 'function',
-          function: {
-            name: ctx.toolWireCodec.toWireName(tool.name),
-            description: tool.description,
-            parameters: tool.parameters,
-            ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
-              ? { strict: tool.strict }
-              : {}),
-          },
-        })),
-        ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
-      }
+    ...(ctx.hasTools && !useXmlFallback
+      ? {
+          tools: ctx.frozen.tools.map((tool) => ({
+            type: 'function',
+            function: {
+              name: ctx.toolWireCodec.toWireName(tool.name),
+              description: tool.description,
+              parameters: tool.parameters,
+              ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
+                ? { strict: tool.strict }
+                : {}),
+            },
+          })),
+          ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
+        }
       : {}),
   };
 };
@@ -1143,76 +689,6 @@ export const isNativeToolUnsupportedHttpError = (
     message,
   );
   return mentionsToolFeature && indicatesUnsupported;
-};
-
-export const readAgentStepStreamingBody = async (
-  response: Response,
-  surface: AIValidationSurface,
-  timeout: StreamTimeoutController,
-  onDelta: AgentStepStreamCallbacks | undefined,
-  _useXmlFallback: boolean,
-  externalSignal?: AbortSignal,
-): Promise<AgentStepParsedResult> => {
-  try {
-    // 无论原生工具调用还是 XML 备选通道，流式正文均经过标签过滤器，防止 DSML / <tool_call> / <think> 漏出。
-    const xmlFilter = (onDelta?.onTextDelta || onDelta?.onOrphanThinkClose)
-      ? createXmlToolTagStreamFilter(
-        (visibleChunk) => {
-          onDelta.onTextDelta?.(visibleChunk);
-        },
-        onDelta.onOrphanThinkClose
-          ? { onOrphanThinkClose: onDelta.onOrphanThinkClose }
-          : undefined,
-      )
-      : null;
-
-    const effectiveCallbacks: AgentStepStreamCallbacks | undefined = onDelta
-      ? {
-        ...onDelta,
-        ...(xmlFilter ? { onTextDelta: (chunk: string) => xmlFilter.push(chunk) } : {}),
-      }
-      : undefined;
-
-    const feeder = effectiveCallbacks
-      ? createSseDeltaFeeder({ forResponses: surface === 'responses' }, effectiveCallbacks)
-      : null;
-    const text = await readStreamingResponseText(response, {
-      timeout,
-      feeder,
-      externalSignal,
-    });
-    xmlFilter?.flush();
-
-    return surface === 'responses'
-      ? parseResponsesAgentStep(text)
-      : parseChatCompletionsAgentStep(text);
-  } finally {
-    timeout.dispose();
-  }
-};
-
-export const readAgentStepNonStreamingBody = async (
-  response: Response,
-  surface: AIValidationSurface,
-  externalSignal?: AbortSignal,
-): Promise<AgentStepParsedResult> => {
-  throwIfRunCancelled(externalSignal);
-  let text: string;
-  try {
-    text = await readBoundedText(response, MAX_PROVIDER_RESPONSE_BYTES);
-  } catch (error) {
-    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
-      throw new ProviderRunCancelledError();
-    }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
-      throw new Error('timeout');
-    }
-    throw error;
-  }
-  throwIfRunCancelled(externalSignal);
-  return surface === 'responses'
-    ? parseResponsesAgentStep(text)
-    : parseChatCompletionsAgentStep(text);
 };
 
 export const finalizeAgentStepResult = (
@@ -1246,7 +722,7 @@ export const finalizeAgentStepResult = (
   }
 
   if (ctx.hasTools && ctx.profile.nativeToolsMode === 'probe') {
-    markModelNativeToolSupported(request.providerPreset, request.model);
+    markModelNativeToolSupported(request.providerPreset, request.model, request.baseUrl);
   }
 
   let visibleText = parsed.text;
@@ -1284,18 +760,18 @@ export const finalizeAgentStepResult = (
     schemaHash: ctx.frozen.schemaHash,
     ...(parsed.extraContent
       ? {
-        providerMeta: {
-          providerPreset: request.providerPreset,
-          extraContent: parsed.extraContent,
-        },
-      }
+          providerMeta: {
+            providerPreset: request.providerPreset,
+            extraContent: parsed.extraContent,
+          },
+        }
       : {}),
   };
 };
 
 export const createOpenAICompatibleProvider = (deps: {
   fetchImpl?: typeof fetch;
-  /** 流式拆分超时可注入（测试用短时长验证语义），缺省 20s 首包 / 45s 间隔。 */
+  /** 流式拆分超时可注入（测试用短时长验证语义），缺省 40s 首包 / 45s 间隔。 */
   streamTimeouts?: StreamTimeoutOptions;
 } = {}): AIProviderAdapter => {
   const fetchImpl = deps.fetchImpl ?? fetch;
@@ -1319,18 +795,12 @@ export const createOpenAICompatibleProvider = (deps: {
       if (!response.ok) {
         throw new ProviderValidationHttpError(
           response.status,
-          await parseErrorMessage(response),
+          await parseErrorMessage(response, request.apiKey),
           'responses',
         );
       }
 
-      let payload: unknown;
-      try {
-        payload = await readBoundedJson(response, MAX_PROVIDER_RESPONSE_BYTES);
-      } catch {
-        throw new Error('bad-response');
-      }
-
+      const payload = await readBoundedJsonBody(response);
       return normalizeModelOptions(payload);
     },
     validateConnection: async (
@@ -1343,57 +813,31 @@ export const createOpenAICompatibleProvider = (deps: {
         Authorization: `Bearer ${request.apiKey}`,
       };
 
-      const primaryResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(primarySurface)}`,
-        authHeaders,
-        buildValidationBody(primarySurface, request.model),
-        request.timeoutMs,
+      const { surface } = await runWithSurfaceFallback({
         primarySurface,
-      );
-
-      if (primaryResponse.ok) {
-        return {
-          surface: primarySurface,
-          message: getSuccessMessage(request.providerPreset, primarySurface, 'validate'),
-        };
-      }
-
-      const primaryErrorMessage = await parseErrorMessage(primaryResponse);
-      const canFallback =
-        Boolean(fallbackSurface)
-        && [400, 404, 405, 422, 501].includes(primaryResponse.status);
-
-      if (!canFallback) {
-        throw new ProviderValidationHttpError(
-          primaryResponse.status,
-          primaryErrorMessage,
-          primarySurface,
-        );
-      }
-
-      const resolvedFallbackSurface = fallbackSurface as AIValidationSurface;
-      const fallbackResponse = await postJson(
-        fetchImpl,
-        `${request.baseUrl}${getSurfacePath(resolvedFallbackSurface)}`,
-        authHeaders,
-        buildValidationBody(resolvedFallbackSurface, request.model),
-        request.timeoutMs,
-        resolvedFallbackSurface,
-      );
-
-      if (!fallbackResponse.ok) {
-        const fallbackErrorMessage = await parseErrorMessage(fallbackResponse);
-        throw new ProviderValidationHttpError(
-          fallbackResponse.status,
-          fallbackErrorMessage,
-          resolvedFallbackSurface,
-        );
-      }
+        fallbackSurface,
+        execute: async (targetSurface) => {
+          const response = await postJson(
+            fetchImpl,
+            `${request.baseUrl}${getSurfacePath(targetSurface)}`,
+            authHeaders,
+            buildValidationBody(targetSurface, request.model),
+            request.timeoutMs,
+            targetSurface,
+          );
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response, request.apiKey),
+              targetSurface,
+            );
+          }
+        },
+      });
 
       return {
-        surface: resolvedFallbackSurface,
-        message: getSuccessMessage(request.providerPreset, resolvedFallbackSurface, 'validate'),
+        surface,
+        message: getSuccessMessage(request.providerPreset, surface, 'validate'),
       };
     },
     parseInput: async (
@@ -1407,76 +851,54 @@ export const createOpenAICompatibleProvider = (deps: {
       };
       const { onDelta } = request as ProviderParseRequestWithStream;
 
-      // 单个面上的完整请求：流式走拆分超时 + 逐 chunk 读取，非流式保持旧路径；
-      // HTTP 错误保留 ProviderValidationHttpError 语义供回退判定。
-      const requestAndConsumeParse = async (
-        surface: AIValidationSurface,
-      ): Promise<StructuredBodyWithReasoning> => {
-        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
-          fetchImpl,
-          `${request.baseUrl}${getSurfacePath(surface)}`,
-          authHeaders,
-          buildParseBody(surface, request),
-          request,
-          surface,
-          streamTimeoutOptions,
-        );
-
-        try {
-          throwIfRunCancelled(request.signal);
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response),
-              surface,
-            );
-          }
-
-          if (!timeout) {
-            return await parseStructuredResult(surface, response, request.signal);
-          }
-
-          return await readAndParseStreamingBody(
-            response,
+      const { surface: usedSurface, result: structured } = await runWithSurfaceFallback({
+        primarySurface,
+        fallbackSurface,
+        signal: request.signal,
+        execute: async (surface): Promise<StructuredBodyWithReasoning> => {
+          const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+            fetchImpl,
+            `${request.baseUrl}${getSurfacePath(surface)}`,
+            authHeaders,
+            buildParseBody(surface, request),
+            request,
             surface,
-            timeout,
-            onDelta,
-            (text, callbacks) => (surface === 'responses'
-              ? parseResponsesStructuredBodyWithMeta(text, callbacks)
-              : parseChatCompletionsStructuredBodyWithMeta(text, callbacks)),
-            request.signal,
+            streamTimeoutOptions,
           );
-        } catch (error) {
-          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-            throw new ProviderRunCancelledError();
+
+          try {
+            throwIfRunCancelled(request.signal);
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                surface,
+              );
+            }
+
+            if (!timeout) {
+              return await parseStructuredResult(surface, response, request.signal);
+            }
+
+            return await readAndParseStreamingBody(
+              response,
+              surface,
+              timeout,
+              onDelta,
+              'structured',
+              request.signal,
+            );
+          } catch (error) {
+            if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+              throw new ProviderRunCancelledError();
+            }
+            throw error;
+          } finally {
+            disposeSignal();
+            timeout?.dispose();
           }
-          throw error;
-        } finally {
-          disposeSignal();
-          timeout?.dispose();
-        }
-      };
-
-      let usedSurface = primarySurface;
-      let structured: StructuredBodyWithReasoning;
-      try {
-        structured = await requestAndConsumeParse(primarySurface);
-      } catch (primaryError) {
-        if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
-          throw new ProviderRunCancelledError();
-        }
-        const canFallback =
-          primaryError instanceof ProviderValidationHttpError
-          && Boolean(fallbackSurface)
-          && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
-
-        if (!canFallback) {
-          throw primaryError;
-        }
-
-        usedSurface = fallbackSurface as AIValidationSurface;
-        structured = await requestAndConsumeParse(usedSurface);
-      }
+        },
+      });
 
       return {
         surface: usedSurface,
@@ -1542,74 +964,54 @@ export const createOpenAICompatibleProvider = (deps: {
         };
       };
 
-      const requestAndConsumeChat = async (
-        surface: AIValidationSurface,
-      ): Promise<PlainTextWithReasoning> => {
-        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
-          fetchImpl,
-          `${request.baseUrl}${getSurfacePath(surface)}`,
-          authHeaders,
-          buildChatBody(surface),
-          request,
-          surface,
-          streamTimeoutOptions,
-        );
-
-        try {
-          throwIfRunCancelled(request.signal);
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response),
-              surface,
-            );
-          }
-
-          if (!timeout) {
-            return await extractChatSurfaceMeta(surface, response, request.signal);
-          }
-
-          return await readAndParseStreamingBody(
-            response,
+      const { surface: usedSurface, result: chatMeta } = await runWithSurfaceFallback({
+        primarySurface,
+        fallbackSurface,
+        signal: request.signal,
+        execute: async (surface): Promise<PlainTextWithReasoning> => {
+          const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+            fetchImpl,
+            `${request.baseUrl}${getSurfacePath(surface)}`,
+            authHeaders,
+            buildChatBody(surface),
+            request,
             surface,
-            timeout,
-            onDelta,
-            (text, callbacks) => (surface === 'responses'
-              ? extractResponsesPlainTextWithMeta(text, callbacks)
-              : extractChatPlainTextWithMeta(text, callbacks)),
-            request.signal,
+            streamTimeoutOptions,
           );
-        } catch (error) {
-          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-            throw new ProviderRunCancelledError();
+
+          try {
+            throwIfRunCancelled(request.signal);
+            if (!response.ok) {
+              throw new ProviderValidationHttpError(
+                response.status,
+                await parseErrorMessage(response, request.apiKey),
+                surface,
+              );
+            }
+
+            if (!timeout) {
+              return await extractChatSurfaceMeta(surface, response, request.signal);
+            }
+
+            return await readAndParseStreamingBody(
+              response,
+              surface,
+              timeout,
+              onDelta,
+              'plain-text',
+              request.signal,
+            );
+          } catch (error) {
+            if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+              throw new ProviderRunCancelledError();
+            }
+            throw error;
+          } finally {
+            disposeSignal();
+            timeout?.dispose();
           }
-          throw error;
-        } finally {
-          disposeSignal();
-          timeout?.dispose();
-        }
-      };
-
-      let usedSurface = primarySurface;
-      let chatMeta: PlainTextWithReasoning;
-      try {
-        chatMeta = await requestAndConsumeChat(primarySurface);
-      } catch (primaryError) {
-        if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
-          throw new ProviderRunCancelledError();
-        }
-        const canFallback =
-          primaryError instanceof ProviderValidationHttpError
-          && Boolean(fallbackSurface)
-          && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
-
-        if (!canFallback) {
-          throw primaryError;
-        }
-
-        usedSurface = fallbackSurface as AIValidationSurface;
-        chatMeta = await requestAndConsumeChat(usedSurface);
-      }
+        },
+      });
 
       return {
         surface: usedSurface,
@@ -1630,96 +1032,75 @@ export const createOpenAICompatibleProvider = (deps: {
       };
       const ctx = prepareAgentStepContext(request);
 
-      const requestAndConsumeAgentStep = async (
-        surface: AIValidationSurface,
-        useXmlFallback: boolean,
-      ): Promise<AgentStepParsedResult> => {
-        const body = surface === 'responses'
-          ? buildResponsesAgentBody(request, ctx, useXmlFallback)
-          : buildChatAgentBody(request, ctx, useXmlFallback);
-
-        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
-          fetchImpl,
-          `${request.baseUrl}${getSurfacePath(surface)}`,
-          authHeaders,
-          body,
-          request,
-          surface,
-          streamTimeoutOptions,
-        );
-
-        try {
-          throwIfRunCancelled(request.signal);
-          if (!response.ok) {
-            throw new ProviderValidationHttpError(
-              response.status,
-              await parseErrorMessage(response),
-              surface,
-            );
-          }
-
-          if (!timeout) {
-            return await readAgentStepNonStreamingBody(response, surface, request.signal);
-          }
-
-          return await readAgentStepStreamingBody(
-            response,
-            surface,
-            timeout,
-            request.onDelta,
-            useXmlFallback,
-            request.signal,
-          );
-        } catch (error) {
-          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
-            throw new ProviderRunCancelledError();
-          }
-          throw error;
-        } finally {
-          disposeSignal();
-          timeout?.dispose();
-        }
-      };
-
-      const runWithSurfaceFallback = async (useXmlFallback: boolean): Promise<{
+      const executeWithSurfaceFallback = async (useXmlFallback: boolean): Promise<{
         surface: AIValidationSurface;
         parsed: AgentStepParsedResult;
       }> => {
-        try {
-          const parsed = await requestAndConsumeAgentStep(primarySurface, useXmlFallback);
-          return { surface: primarySurface, parsed };
-        } catch (primaryError) {
-          if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
-            throw new ProviderRunCancelledError();
-          }
+        const { surface, result: parsed } = await runWithSurfaceFallback({
+          primarySurface,
+          fallbackSurface,
+          signal: request.signal,
+          shouldBypassFallback: (primaryError) =>
+            !useXmlFallback && isNativeToolUnsupportedHttpError(primaryError, ctx.hasTools),
+          execute: async (targetSurface): Promise<AgentStepParsedResult> => {
+            const body = targetSurface === 'responses'
+              ? buildResponsesAgentBody(request, ctx, useXmlFallback)
+              : buildChatAgentBody(request, ctx, useXmlFallback);
 
-          if (!useXmlFallback && isNativeToolUnsupportedHttpError(primaryError, ctx.hasTools)) {
-            throw primaryError;
-          }
+            const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+              fetchImpl,
+              `${request.baseUrl}${getSurfacePath(targetSurface)}`,
+              authHeaders,
+              body,
+              request,
+              targetSurface,
+              streamTimeoutOptions,
+            );
 
-          const canFallback =
-            primaryError instanceof ProviderValidationHttpError
-            && Boolean(fallbackSurface)
-            && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
+            try {
+              throwIfRunCancelled(request.signal);
+              if (!response.ok) {
+                throw new ProviderValidationHttpError(
+                  response.status,
+                  await parseErrorMessage(response, request.apiKey),
+                  targetSurface,
+                );
+              }
 
-          if (!canFallback) {
-            throw primaryError;
-          }
+              if (!timeout) {
+                return await readAgentStepNonStreamingBody(response, targetSurface, request.signal);
+              }
 
-          const resolvedFallback = fallbackSurface as AIValidationSurface;
-          const parsed = await requestAndConsumeAgentStep(resolvedFallback, useXmlFallback);
-          return { surface: resolvedFallback, parsed };
-        }
+              return await readAgentStepStreamingBody(
+                response,
+                targetSurface,
+                timeout,
+                request.onDelta,
+                useXmlFallback,
+                request.signal,
+              );
+            } catch (error) {
+              if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+                throw new ProviderRunCancelledError();
+              }
+              throw error;
+            } finally {
+              disposeSignal();
+              timeout?.dispose();
+            }
+          },
+        });
+        return { surface, parsed };
       };
 
       const startWithXml = ctx.hasTools && ctx.profile.nativeToolsMode === 'xml-fallback';
       if (startWithXml) {
-        const { surface, parsed } = await runWithSurfaceFallback(true);
+        const { surface, parsed } = await executeWithSurfaceFallback(true);
         return finalizeAgentStepResult(parsed, surface, request, ctx, true);
       }
 
       try {
-        const { surface, parsed } = await runWithSurfaceFallback(false);
+        const { surface, parsed } = await executeWithSurfaceFallback(false);
         return finalizeAgentStepResult(parsed, surface, request, ctx, false);
       } catch (error) {
         if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
@@ -1730,8 +1111,8 @@ export const createOpenAICompatibleProvider = (deps: {
           throw error;
         }
 
-        markModelNativeToolUnsupported(request.providerPreset, request.model);
-        const { surface, parsed } = await runWithSurfaceFallback(true);
+        markModelNativeToolUnsupported(request.providerPreset, request.model, request.baseUrl);
+        const { surface, parsed } = await executeWithSurfaceFallback(true);
         return finalizeAgentStepResult(parsed, surface, request, ctx, true);
       }
     },

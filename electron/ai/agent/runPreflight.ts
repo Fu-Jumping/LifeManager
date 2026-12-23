@@ -1,0 +1,581 @@
+import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
+import {
+  getAIProviderPreset,
+  isPlaceholderProviderBaseUrl,
+} from '../../../src/shared/ai/providerPresets';
+import type { AIProviderPreset, AIValidationSurface } from '../../../src/shared/ai/providerTypes';
+import type {
+  AgentActiveViewContext,
+  AgentCircadianWindow,
+  AgentEmotionLevel,
+  AgentExpectedVersion,
+  AgentRunDiagnostics,
+  AgentRunError,
+  AgentRunInput,
+  AgentRunResult,
+  AgentRouteDecision,
+  AgentToolTraceItem,
+  AgentUsageSummary,
+} from '../../../src/types/aiAgent';
+import type {
+  AgentMessage,
+  AgentPromptCacheMetrics,
+  AgentToolDefinition,
+} from '../agentToolTypes';
+import {
+  ProviderValidationHttpError,
+  type AIProviderRegistry,
+} from '../providerRegistry';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+} from '../runCancellation';
+import { sendAIStreamDelta, type AIStreamDeltaKind } from '../streamBridge';
+import type {
+  AgentToolBus,
+  AgentToolExecutionOutcome,
+} from '../tools/toolContract';
+import type { AgentPendingRunRepository } from '../../storage/agentPendingRunRepository';
+import { toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
+import type { Tier0PerceptionResult } from './tier0Perception';
+
+export const DEFAULT_AGENT_BUDGET_MS = 120_000;
+export const DEFAULT_STEP_TIMEOUT_MS = 30_000;
+export const OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS = 60_000;
+export const PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
+export const MAX_ARG_REPAIR_RETRIES = 2;
+export const MAX_CONSECUTIVE_TOOL_FAILURES = 3;
+
+export const FAST_PATH_NO_TOOLS_REMINDER =
+  '[当前通道说明] 当前为直答快通道，本轮未挂载任何工具（包括 skills.load）。严禁尝试调用工具或输出任何工具调用标记（如 DSML / XML / tool_call）。本说明仅限本轮内部静默约束，严禁向用户提及“通道/未挂载工具/暂时无法记事或查库”等内部状态（后续用户需要记事或查询时系统会自动挂载工具）；请像平常一样用自然简体中文打招呼或回应即可。';
+
+export const LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION =
+  '[系统提示] 上一步因思考过程过长触及输出长度上限，导致正式回复尚未输出。请大幅压缩内部思考，不要再调用任何工具，直接基于已掌握的信息用清晰完整的简体中文向用户输出最终答复。';
+
+export const INCOGNITO_TAIL_NOTICE =
+  '[无痕对话模式] 当前已开启无痕模式：本次对话不读取也不写入你的长期记忆和个人画像，也不保存聊天记录；若用户要求记住偏好或查看个人画像/私密记忆，请直接如实说明当前处于无痕模式，无法保存或读取长期记忆与画像，严禁口头声称已存入长期记忆。';
+
+export const NO_WEB_SEARCH_TAIL_NOTICE =
+  '[联网状态] 当前联网搜索功能未开启，无法检索实时公开网页；若用户询问实时天气、新闻、最新公告或联网搜索，请直接诚实告知「联网搜索尚未开启」，建议在设置或输入框开启，严禁编造实时数据。';
+
+export const FAKE_WRITE_REPAIR_INSTRUCTION =
+  '[系统自检提醒] 本轮后台写入工具调用次数为 0，数据尚未写入且未弹出待确认卡片。本轮已正常挂载写入工具（所需低频工具未在当前列表时先调用 tools.load_extra 加载）；若用户确实给出了明确且完整的记录/修改内容，请立即调用对应写入工具（切勿受前序只读轮次影响误以为无写入权限）；若用户只是在询问能力或缺少正文、日期、数值等关键信息，请直接温和自然地向用户说明并询问缺失内容（严禁声称已保存，也严禁编造“系统保存失败”）。本提醒对用户静默。';
+
+export const FAKE_READ_REPAIR_INSTRUCTION =
+  '[系统自检提醒] 本轮尚未调用任何本机查询工具，严禁在未查询的情况下声称“已查过记录/未找到”或凭记忆编造数据。若需要核对本机最新记录请立即调用对应只读工具；若用户只是在闲聊或询问通用问题，请直接自然回复（严禁编造“系统检索失败”）。本提醒对用户静默。';
+
+/**
+ * 静态系统提示词前缀：严格保持跨轮、跨会话字节级不变，
+ * 所有日期、昼夜时段、情绪与当前视图上下文均只通过用户轮次尾部注入。
+ */
+export const DEFAULT_AGENT_SYSTEM_PROMPT = [
+  '你是 LifeManager 桌面应用的个人成长与生活管理智能助手，用自然、真诚、清晰的简体中文沟通。',
+  '核心原则：',
+  '1. 先听懂人话、缺内容直接问、发现日期冲突先确认：用户询问能力（如“能帮我记一下昨天的日记吗？”）或缺少正文、时刻、毫升数等必要信息时，自然确认能力并询问具体内容，绝不猜数、绝不编造正文，也绝不声称保存失败；若用户话里星期几与日期矛盾（对照 `[动态运行上下文]` 本周日历，如把周四 12-24 说成周五），先礼貌指出冲突请用户确认，绝不擅自按错日期建单。',
+  '2. 先查后答、如实汇报：凡涉及个人任务、课表、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆，先调只读工具核实最新真实数据（未查证前绝不臆断库里已有课表或记录）；多步操作部分成功或部分失败、遇到冲突时逐项如实说明已完成与未完成原因；若所需工具不在当前列表，先调 `tools.load_extra` 加载后再执行，绝不口头假装已改好；回复不透出内部工具名、技能英文代号、字段键名或代码术语。',
+  '3. 日常明确项直接记 + 复合模板/群通知主动打包确认卡：',
+  '   - 用户明确给出内容的饮食（及后续补充金额/备注）、明确毫升数饮水、专注、习惯、进度、日记追加或明确日期的新待办，直接调用工具记录（多数写入支持聊天一键撤销，仅将笔记移入系统回收站或计时器实时控制不可撤销）；日记与周复盘默认追加不擅自覆盖。',
+  '   - 当用户粘贴结构化日记模板、群/教务通知、会议纪要或多域长文本时——即使只说“帮我写进昨天的日记”或“帮我看着办”——必须通读全文：先把主记录（如昨日日记、明确三餐）直接落库，同时把文中明确截止作业/待办、未勾选 `[ ]` 项与「明日计划」（按相对日期准确换算，如昨日日记里的“明日计划”即今日日期，跳过已勾选 `[x]` 项）逐条用 `task.create({ ..., requireConfirmation: true })` 与其他待确认项（如调停课）一并打包进同一张可勾选确认卡片供一键批准，严禁只扔一句“回复确认我再建”或“想变成待办跟我说一声”。',
+  '4. 确认卡、安全红线与按需扩展：用户明确要求删除、覆盖整篇日记、调课、笔记写入、遗忘记忆或 `requireConfirmation: true` 时，直接调用对应工具发起待确认卡片（系统会自动暂停等用户点击，绝不会直接落库），不要只用文字口头追问“你确定吗”；遇到密钥、密码等敏感凭证严禁写入或原样复述；严禁直接覆写用户已锁定画像（最多提交修订建议）；活跃温和约定不超过 3 条；涉及多候选歧义先列清单请用户指定。默认已挂载高频核心工具，遇悬浮窗计时器、习惯归档、回收站恢复、笔记重命名/移动、学期课表增删等低频操作时，先调用 `tools.load_extra` 按需加载对应领域工具包。',
+  '5. 技能按需选用与情绪边界：需要复杂多域分拣、深度复盘或学业排期规程时，参考下方 `[可用技能目录]` 按需调用 `skills.load`；用户低落吐槽或纯闲聊时温和陪伴，不强行推销建待办或记账。',
+].join('\n');
+
+export interface AgentVersionConflict {
+  collection: string;
+  entityId: string;
+  reason: string;
+}
+
+export type VerifyExpectedVersionsResult =
+  | { ok: true }
+  | { ok: false; conflicts: AgentVersionConflict[] };
+
+export interface AgentLoopDeps {
+  apiKey: string | null | undefined;
+  registry?: AIProviderRegistry;
+  toolBus: AgentToolBus;
+  pendingRunRepo?: AgentPendingRunRepository | null;
+  saveEphemeralPendingRun?: (input: Parameters<AgentPendingRunRepository['savePendingRun']>[0]) => void;
+  getSerializableSkillState?: (runId: string) => unknown;
+  restoreRunSkillState?: (runId: string, state: unknown) => void;
+  verifyExpectedVersions?: (
+    versions: AgentExpectedVersion[],
+    ctx?: { runId: string; sessionId: string },
+  ) => Promise<VerifyExpectedVersionsResult>;
+  refreshExpectedVersions?: (
+    versions: readonly AgentExpectedVersion[],
+    ctx?: { runId: string; sessionId: string },
+  ) => Promise<AgentExpectedVersion[]>;
+  getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
+  /** 本轮通过 `tools.load_extra` 动态按需加载的扩展工具名集合（保持加载顺序以尾部追加）。 */
+  getDynamicExtraToolNames?: (runId: string) => ReadonlySet<string> | undefined;
+  getSerializableExtraToolDomains?: (runId: string) => string[] | undefined;
+  restoreExtraToolDomains?: (runId: string, domains: readonly string[]) => void;
+  /** 动态运行期步数下限（仅在调用方未显式传入 maxSteps 时生效，例如重型复盘技能）。 */
+  getDynamicMinMaxSteps?: (runId: string) => number | undefined;
+  /** Gate 2 A/B 实测开关：为 true 时单次挂载完整精简工具表（省略 Core/Extra 分级与 tools.load_extra 跳步）。 */
+  exposeFullCatalog?: boolean;
+  /** 可选由上层运行时复用已计算的 Tier 0 感知结果，避免同轮重复计算 analyzeTier0Perception。 */
+  precomputedPerception?: Tier0PerceptionResult;
+  /** 动态记忆与画像上下文（仅拼在用户轮次尾部，绝不修改静态 systemPrompt）。 */
+  memoryTailContext?: string;
+  onStreamDelta?: (
+    runId: string,
+    event: { kind: AIStreamDeltaKind; payload: string; stepIndex?: number },
+  ) => void;
+  signal?: AbortSignal;
+  systemPrompt?: string;
+  budgetMs?: number;
+  /** 可选覆盖上下文压缩预算上限（主要用于长对话压缩回归测试；未传时按模型真实 contextWindowTokens 动态计算）。 */
+  compactionMaxTokens?: number;
+  now?: () => string;
+  createId?: () => string;
+}
+
+export interface ValidatedProviderConfig {
+  presetKind: 'openai-compatible' | 'azure-openai';
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  apiKey: string;
+}
+
+export interface ReadCacheEntry {
+  outcome: Extract<AgentToolExecutionOutcome, { kind: 'ok' }>;
+  toolName: string;
+  readCollections?: readonly string[];
+}
+
+export interface LoopExecutionState {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  userInput: string;
+  activeViewContext?: AgentActiveViewContext;
+  allowedTools?: string[];
+  isProactiveSuggestion?: boolean;
+  incognito?: boolean;
+  webSearchEnabled?: boolean;
+  hasPriorHistory: boolean;
+  route: AgentRouteDecision;
+  emotionLevel: AgentEmotionLevel;
+  circadianWindow: AgentCircadianWindow;
+  nowIso: string;
+  providerPreset: AIProviderPreset;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  apiKey: string;
+  enableStreaming: boolean;
+  reasoningEffort?: AgentRunInput['reasoningEffort'];
+  systemPrompt: string;
+  maxSteps: number;
+  hasExplicitMaxSteps?: boolean;
+  startStep: number;
+  budgetMs: number;
+  startedAtMs: number;
+  frozenTools: readonly AgentToolDefinition[];
+  messages: AgentMessage[];
+  toolTrace: AgentToolTraceItem[];
+  usageSummary: AgentUsageSummary;
+  readCache: Map<string, ReadCacheEntry>;
+  recentCallSignatures: string[];
+  consecutiveFailureCount: number;
+  repairAttemptsByTool: Map<string, number>;
+  fakeWriteRepairCount: number;
+  fakeReadRepairCount: number;
+  lengthTruncationRepairCount: number;
+  xmlFallbackSteps: number;
+  salvagedTextToolCallSteps: number;
+  lastFinishReason?: string;
+  stepMaxTokensOverride?: number;
+  disableToolsForRepair?: boolean;
+  forceFinalAnswer: boolean;
+  lastSurface?: AIValidationSurface;
+  lastReasoning: string;
+  streamedVisibleText: string;
+}
+
+export type FallbackSummaryReason =
+  | 'stopped_early'
+  | 'step_limit'
+  | 'length_truncated'
+  | 'empty_response';
+
+export type DeltaEmitter = (kind: AIStreamDeltaKind, payload: string, stepIndex?: number) => void;
+
+export const isLengthTruncatedFinishReason = (finishReason: string | undefined): boolean => {
+  if (!finishReason) {
+    return false;
+  }
+  const normalized = finishReason.trim().toLowerCase();
+  return normalized === 'length'
+    || normalized === 'max_output_tokens'
+    || normalized === 'max_tokens';
+};
+
+export const normalizeOptionalString = (value: unknown): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+export const normalizeBaseUrl = (value: unknown): string =>
+  normalizeOptionalString(value).replace(/\/+$/, '');
+
+export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const createEmptyUsageSummary = (): AgentUsageSummary => ({
+  promptTokens: 0,
+  completionTokens: 0,
+  cachedInputTokens: 0,
+  steps: 0,
+  durationMs: 0,
+});
+
+export const accumulateStepUsage = (
+  target: AgentUsageSummary,
+  stepUsage: AgentPromptCacheMetrics | undefined,
+): void => {
+  target.steps += 1;
+  if (!stepUsage) {
+    return;
+  }
+  if (typeof stepUsage.promptTokens === 'number' && Number.isFinite(stepUsage.promptTokens)) {
+    target.promptTokens += stepUsage.promptTokens;
+  }
+  if (typeof stepUsage.completionTokens === 'number' && Number.isFinite(stepUsage.completionTokens)) {
+    target.completionTokens += stepUsage.completionTokens;
+  }
+  if (
+    typeof stepUsage.cachedInputTokens === 'number'
+    && Number.isFinite(stepUsage.cachedInputTokens)
+  ) {
+    target.cachedInputTokens += stepUsage.cachedInputTokens;
+  }
+};
+
+export const finalizeUsageSummary = (
+  usage: AgentUsageSummary,
+  startedAtMs: number,
+): AgentUsageSummary => ({
+  ...usage,
+  durationMs: Math.max(0, Date.now() - startedAtMs),
+});
+
+export const computeExpiresAtIso = (baseIso: string, ttlMs = PENDING_RUN_TTL_MS): string => {
+  const baseMs = Date.parse(baseIso);
+  const safeBaseMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return new Date(safeBaseMs + ttlMs).toISOString();
+};
+
+export const readErrorReasoning = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === 'string' ? reasoning.trim() : '';
+};
+
+const mapHttpStatusToErrorCode = (statusCode: number, message: string): string => {
+  if (statusCode === 200) {
+    const lower = message.toLowerCase();
+    return lower.includes('invalid json') || lower.includes('empty response')
+      ? 'invalid-json'
+      : 'invalid-schema';
+  }
+  if (statusCode === 400) return 'bad-request';
+  if (statusCode === 401) return 'unauthorized';
+  if (statusCode === 403) return 'forbidden';
+  if (statusCode === 404) return 'not-found';
+  if (statusCode === 429) return 'rate-limit';
+  if (statusCode >= 500) return 'server-error';
+  return 'unknown';
+};
+
+export const normalizeProviderError = (
+  error: unknown,
+  signal?: AbortSignal,
+): { code: string; message: string; retryable: boolean; statusCode?: number; surface?: AIValidationSurface } => {
+  if (isAIRunCancelledError(error, signal)) {
+    return {
+      code: 'cancelled',
+      message: AI_RUN_CANCELLED_MESSAGE,
+      retryable: false,
+    };
+  }
+
+  if (error instanceof ProviderValidationHttpError) {
+    const code = mapHttpStatusToErrorCode(error.statusCode, error.message);
+    const httpMessage = code === 'rate-limit'
+      ? '当前模型接口触发了请求频率限制，请稍等片刻再试，或在设置中切换其他模型。'
+      : code === 'unauthorized'
+        ? '访问密钥无效或已过期，请在设置中核对后重试。'
+        : code === 'forbidden'
+          ? '当前配置暂无访问权限，请检查设置中的服务与密钥。'
+          : toUserFriendlyErrorMessage(
+              error,
+              error.statusCode >= 500
+                ? 'AI 服务暂时繁忙，请稍后重试。'
+                : '模型请求失败，请检查设置或稍后重试。',
+            );
+    return {
+      code,
+      statusCode: error.statusCode,
+      surface: error.surface,
+      retryable: code === 'rate-limit' || code === 'server-error',
+      message: httpMessage,
+    };
+  }
+
+  if (
+    error instanceof Error
+    && (error.message === 'timeout' || error.name === 'TimeoutError' || error.name === 'AbortError')
+  ) {
+    return {
+      code: 'timeout',
+      message: '请求超时，请稍后重试。',
+      retryable: true,
+    };
+  }
+
+  return {
+    code: 'network',
+    message: toUserFriendlyErrorMessage(error, 'AI 服务调用失败，请检查网络或配置后重试。'),
+    retryable: true,
+  };
+};
+
+export const createDeltaEmitter = (
+  runId: string,
+  onStreamDelta?: AgentLoopDeps['onStreamDelta'],
+): DeltaEmitter => (kind, payload, stepIndex) => {
+  const event = stepIndex !== undefined ? { kind, payload, stepIndex } : { kind, payload };
+  if (onStreamDelta) {
+    onStreamDelta(runId, event);
+    return;
+  }
+  sendAIStreamDelta(runId, event);
+};
+
+export const linkAbortSignals = (
+  first?: AbortSignal,
+  second?: AbortSignal,
+): { signal: AbortSignal | undefined; dispose: () => void } => {
+  if (!first && !second) {
+    return { signal: undefined, dispose: () => {} };
+  }
+  if (!first) {
+    return { signal: second, dispose: () => {} };
+  }
+  if (!second) {
+    return { signal: first, dispose: () => {} };
+  }
+
+  const controller = new AbortController();
+  const forwardAbort = (source: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
+  };
+
+  if (first.aborted) {
+    forwardAbort(first);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  if (second.aborted) {
+    forwardAbort(second);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+
+  const onFirstAbort = () => forwardAbort(first);
+  const onSecondAbort = () => forwardAbort(second);
+  first.addEventListener('abort', onFirstAbort, { once: true });
+  second.addEventListener('abort', onSecondAbort, { once: true });
+
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      first.removeEventListener('abort', onFirstAbort);
+      second.removeEventListener('abort', onSecondAbort);
+    },
+  };
+};
+
+export const resolveStepTimeoutMs = (
+  providerPreset: AIProviderPreset,
+  budgetMs: number,
+  startedAtMs: number,
+  enableStreaming?: boolean,
+): number => {
+  const remainingMs = budgetMs - (Date.now() - startedAtMs);
+  if (remainingMs <= 0) {
+    return 1;
+  }
+  if (enableStreaming === true) {
+    return Math.max(100, remainingMs);
+  }
+
+  const preset = getAIProviderPreset(providerPreset);
+  const baseTimeout = preset?.endpointTier === 'official'
+    && preset.primarySurface === 'chat-completions'
+    ? OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS
+    : DEFAULT_STEP_TIMEOUT_MS;
+
+  return Math.max(100, Math.min(baseTimeout, remainingMs));
+};
+
+export const validateProviderPreflight = (
+  config: {
+    providerPreset: AIProviderPreset;
+    baseUrl?: string;
+    model?: string;
+  },
+  rawApiKey: string | null | undefined,
+): { ok: true; value: ValidatedProviderConfig } | { ok: false; error: AgentRunError } => {
+  const preset = getAIProviderPreset(config.providerPreset);
+  if (!preset) {
+    return {
+      ok: false,
+      error: {
+        code: 'unknown',
+        message: '暂不支持当前选择的 AI 服务类型，请在设置中重新选择。',
+        retryable: false,
+      },
+    };
+  }
+
+  const apiKey = normalizeOptionalString(rawApiKey);
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing-api-key',
+        message: '请先在设置中填写并保存访问密钥',
+        retryable: false,
+      },
+    };
+  }
+
+  const normalizedBaseUrl = normalizeBaseUrl(config.baseUrl);
+  if (!normalizedBaseUrl || isPlaceholderProviderBaseUrl(config.providerPreset, normalizedBaseUrl)) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing-base-url',
+        message: '请先在设置中填写有效的服务地址',
+        retryable: false,
+      },
+    };
+  }
+
+  const normalizedModel = normalizeOptionalString(config.model);
+  if (!normalizedModel) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing-model',
+        message: '请先填写模型名称',
+        retryable: false,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      presetKind: preset.kind,
+      normalizedBaseUrl,
+      normalizedModel,
+      apiKey,
+    },
+  };
+};
+
+export const buildErrorRunResult = (params: {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  route: AgentRouteDecision;
+  emotionLevel: AgentEmotionLevel;
+  circadianWindow: AgentCircadianWindow;
+  error: AgentRunError;
+  replyText?: string;
+  reasoning?: string;
+  surface?: AIValidationSurface;
+  toolTrace?: AgentToolTraceItem[];
+  usageSummary?: AgentUsageSummary;
+  diagnostics?: AgentRunDiagnostics;
+  status?: 'error' | 'cancelled';
+}): AgentRunResult => ({
+  ok: false,
+  status: params.status ?? 'error',
+  runId: params.runId,
+  sessionId: params.sessionId,
+  assistantMessageId: params.assistantMessageId,
+  route: params.route,
+  emotionLevel: params.emotionLevel,
+  circadianWindow: params.circadianWindow,
+  ...(params.surface ? { surface: params.surface } : {}),
+  replyText: params.replyText ?? '',
+  ...(params.reasoning?.trim() ? { reasoning: params.reasoning.trim() } : {}),
+  toolTrace: params.toolTrace ?? [],
+  usageSummary: params.usageSummary ?? createEmptyUsageSummary(),
+  ...(params.diagnostics ? { diagnostics: params.diagnostics } : {}),
+  error: params.error,
+});
+
+export const buildCancelledRunResult = (params: {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  route: AgentRouteDecision;
+  emotionLevel: AgentEmotionLevel;
+  circadianWindow: AgentCircadianWindow;
+  surface?: AIValidationSurface;
+  reasoning?: string;
+  toolTrace?: AgentToolTraceItem[];
+  usageSummary?: AgentUsageSummary;
+}): AgentRunResult =>
+  buildErrorRunResult({
+    ...params,
+    status: 'cancelled',
+    error: {
+      code: 'cancelled',
+      message: AI_RUN_CANCELLED_MESSAGE,
+      retryable: false,
+    },
+  });
+
+const MAX_HISTORY_ITEM_CHARS = 8_000;
+
+export const normalizeInputHistory = (
+  history: AgentRunInput['history'],
+): AgentMessage[] => {
+  if (!Array.isArray(history)) {
+    return [];
+  }
+
+  return history
+    .filter((entry): entry is { role: 'user' | 'assistant'; content: string } => (
+      isPlainObject(entry)
+      && (entry.role === 'user' || entry.role === 'assistant')
+      && typeof entry.content === 'string'
+      && entry.content.trim().length > 0
+      && (entry as { contextExcluded?: unknown }).contextExcluded !== true
+    ))
+    .map((entry) => ({
+      role: entry.role,
+      content: truncateUtf16Safe(entry.content.trim(), MAX_HISTORY_ITEM_CHARS),
+    }));
+};
+
+export const buildRunDiagnostics = (
+  state: Pick<
+    LoopExecutionState,
+    'xmlFallbackSteps' | 'salvagedTextToolCallSteps' | 'lengthTruncationRepairCount' | 'lastFinishReason'
+  >,
+  fallbackSummaryReason: string | null = null,
+): AgentRunDiagnostics => ({
+  xmlFallbackSteps: state.xmlFallbackSteps,
+  salvagedTextToolCallSteps: state.salvagedTextToolCallSteps,
+  lengthTruncatedRetries: state.lengthTruncationRepairCount,
+  fallbackSummaryReason,
+  ...(state.lastFinishReason ? { lastFinishReason: state.lastFinishReason } : {}),
+});

@@ -9,6 +9,8 @@ import type {
 export const PROFILE_FIELD_SLOTS_MAX = 12;
 export const PROFILE_TOKEN_BUDGET_DEFAULT = 700;
 export const MEMORY_TOKEN_BUDGET_DEFAULT = 900;
+export const SOFT_COMMITMENTS_TOKEN_BUDGET_DEFAULT = 300;
+export const MEMORY_TAIL_TOTAL_TOKEN_BUDGET_DEFAULT = 2200;
 
 const CJK_HANZI_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
 const FULLWIDTH_PUNCT_REGEX = /[\u3000-\u303f\uff00-\uffef]/g;
@@ -237,6 +239,8 @@ export interface BuildMemoryTailContextInput {
   nowIso?: string;
   profileTokenBudget?: number;
   memoryTokenBudget?: number;
+  softCommitmentsTokenBudget?: number;
+  totalTokenBudget?: number;
 }
 
 /**
@@ -484,6 +488,7 @@ const buildMemoriesSection = (
     includeInvalidated: false,
     includeExcluded: false,
     includeLocalOnly: false,
+    touchLastAccessed: true,
     limit: 15,
     nowIso,
   });
@@ -510,8 +515,38 @@ const buildMemoriesSection = (
   return `<recalled_memories>\n${selectedLines.join('\n')}\n</recalled_memories>`;
 };
 
-const buildSoftCommitmentsSection = (softCommitmentsSection?: string): string => {
-  if (typeof softCommitmentsSection !== 'string') {
+const MEMORY_TAIL_BOUNDARY_NOTICE =
+  '[记忆与画像使用边界]\n- 以上画像偏好、软承诺与回忆仅作静默背景参考：日常闲聊、吐槽、喊饿、逗猫或晚间道晚安时严禁直接背诵复述其中的具体作息时刻或微习惯来督促提醒，也绝不借机盘点今日未完成待办/逾期报销单，更不在聊天末尾顺口附带“回来告诉我我帮你记上”“接着帮你记”“要不要帮你追加到今天日记”“告诉我几点睡着帮你补准”等任何记账或写日记邀约；若记忆写明不吃辣、对某食材过敏或喜欢清淡，推荐吃食必须严格给真正清淡无辣无过敏原方案（绝不推麻辣烫、酸汤或辣底面）；当用户自我否定这周“啥也没干成”时，全程每一轮都绝不提及未完成或逾期任务，只在困惑连续几天犯迷糊/睡不好、自我否定或怀旧找当初方向时，用只读工具悄悄翻查真实努力与历史日记来温和托底。';
+
+const MEMORY_TAIL_BOUNDARY_NOTICE_COMPACT =
+  '[记忆与画像使用边界]\n- 以上背景仅供静默参考，勿在闲聊中复述作息催促或邀约记账，严格遵守饮食与过敏禁忌。';
+
+const truncateTextToTokenLimit = (text: string, maxTokens: number): string => {
+  if (maxTokens <= 0 || !text) {
+    return '';
+  }
+  if (estimateTokenCount(text) <= maxTokens) {
+    return text;
+  }
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = `${text.slice(0, mid).trimEnd()}…`;
+    if (estimateTokenCount(candidate) <= maxTokens) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low > 0 ? `${text.slice(0, low).trimEnd()}…` : '';
+};
+
+const buildSoftCommitmentsSection = (
+  softCommitmentsSection: string | undefined,
+  tokenBudget: number,
+): string => {
+  if (tokenBudget <= 0 || typeof softCommitmentsSection !== 'string') {
     return '';
   }
   const trimmed = softCommitmentsSection.trim();
@@ -528,35 +563,172 @@ const buildSoftCommitmentsSection = (softCommitmentsSection?: string): string =>
     return '';
   }
 
-  return `<active_soft_commitments>\n${unwrapped}\n</active_soft_commitments>`;
+  const lines = unwrapped
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) {
+    return '';
+  }
+
+  const selectedLines: string[] = [];
+  for (const line of lines) {
+    const candidateLines = [...selectedLines, line];
+    const candidateBlock = `<active_soft_commitments>\n${candidateLines.join('\n')}\n</active_soft_commitments>`;
+    if (estimateTokenCount(candidateBlock) <= tokenBudget) {
+      selectedLines.push(line);
+    }
+  }
+
+  if (selectedLines.length === 0) {
+    const wrapperOverhead = estimateTokenCount('<active_soft_commitments>\n\n</active_soft_commitments>');
+    const availableForLine = tokenBudget - wrapperOverhead;
+    const clipped = truncateTextToTokenLimit(lines[0]!, availableForLine);
+    if (!clipped) {
+      return '';
+    }
+    const singleBlock = `<active_soft_commitments>\n${clipped}\n</active_soft_commitments>`;
+    return estimateTokenCount(singleBlock) <= tokenBudget ? singleBlock : '';
+  }
+
+  return `<active_soft_commitments>\n${selectedLines.join('\n')}\n</active_soft_commitments>`;
+};
+
+const trimTagBlockToTokenBudget = (block: string, maxTokens: number): string => {
+  if (maxTokens <= 0 || !block) {
+    return '';
+  }
+  if (estimateTokenCount(block) <= maxTokens) {
+    return block;
+  }
+  const match = block.match(/^(<[a-z0-9_]+>)\n([\s\S]*?)\n(<\/[a-z0-9_]+>)$/i);
+  if (!match) {
+    return truncateTextToTokenLimit(block, maxTokens);
+  }
+  const [, openTag, body, closeTag] = match;
+  const lines = body!.split('\n');
+  const kept: string[] = [];
+  for (const line of lines) {
+    const candidate = `${openTag}\n${[...kept, line].join('\n')}\n${closeTag}`;
+    if (estimateTokenCount(candidate) <= maxTokens) {
+      kept.push(line);
+    } else {
+      break;
+    }
+  }
+  return kept.length > 0 ? `${openTag}\n${kept.join('\n')}\n${closeTag}` : '';
 };
 
 /**
  * 组装用户轮次尾部记忆上下文（严禁拼入系统提示词前缀，保持 Prompt Cache 稳定）。
- * 严格隔离 `excluded_from_ai` 与 Barnum 话术，按优先级与 Token 预算裁剪。
+ * 严格隔离 `excluded_from_ai` 与 Barnum 话术，并将画像、软承诺、召回记忆与边界提示
+ * 全部纳入统一的 Token 预算内按优先级裁剪。
  */
 export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): string => {
   const profileTokenBudget =
     typeof input.profileTokenBudget === 'number' && Number.isFinite(input.profileTokenBudget)
       ? Math.max(0, Math.floor(input.profileTokenBudget))
       : PROFILE_TOKEN_BUDGET_DEFAULT;
+  const softCommitmentsTokenBudget =
+    typeof input.softCommitmentsTokenBudget === 'number' && Number.isFinite(input.softCommitmentsTokenBudget)
+      ? Math.max(0, Math.floor(input.softCommitmentsTokenBudget))
+      : SOFT_COMMITMENTS_TOKEN_BUDGET_DEFAULT;
   const memoryTokenBudget =
     typeof input.memoryTokenBudget === 'number' && Number.isFinite(input.memoryTokenBudget)
       ? Math.max(0, Math.floor(input.memoryTokenBudget))
       : MEMORY_TOKEN_BUDGET_DEFAULT;
+  const totalTokenBudget =
+    typeof input.totalTokenBudget === 'number' && Number.isFinite(input.totalTokenBudget)
+      ? Math.max(0, Math.floor(input.totalTokenBudget))
+      : MEMORY_TAIL_TOTAL_TOKEN_BUDGET_DEFAULT;
 
-  const sections = [
-    buildProfileSection(input.memoryRepo, profileTokenBudget),
-    buildSoftCommitmentsSection(input.softCommitmentsSection),
-    buildMemoriesSection(input.memoryRepo, input.userInput, input.nowIso, memoryTokenBudget),
-  ].filter((section) => section.length > 0);
+  if (totalTokenBudget <= 0) {
+    return '';
+  }
+
+  const fullFooterTokens = estimateTokenCount(MEMORY_TAIL_BOUNDARY_NOTICE);
+  const compactFooterTokens = estimateTokenCount(MEMORY_TAIL_BOUNDARY_NOTICE_COMPACT);
+  const separatorOverhead = 2;
+
+  let footerText = '';
+  if (totalTokenBudget >= fullFooterTokens + 120) {
+    footerText = MEMORY_TAIL_BOUNDARY_NOTICE;
+  } else if (totalTokenBudget >= compactFooterTokens + 60) {
+    footerText = MEMORY_TAIL_BOUNDARY_NOTICE_COMPACT;
+  }
+
+  let remainingDataBudget = Math.max(
+    0,
+    totalTokenBudget - (footerText ? estimateTokenCount(footerText) + separatorOverhead : 0),
+  );
+
+  const sections: string[] = [];
+  const pushSection = (section: string): void => {
+    if (!section) {
+      return;
+    }
+    const cost = estimateTokenCount(section) + (sections.length > 0 ? separatorOverhead : 0);
+    sections.push(section);
+    remainingDataBudget = Math.max(0, remainingDataBudget - cost);
+  };
+
+  const profileSection = buildProfileSection(
+    input.memoryRepo,
+    Math.min(profileTokenBudget, remainingDataBudget),
+  );
+  pushSection(profileSection);
+
+  const softSection = buildSoftCommitmentsSection(
+    input.softCommitmentsSection,
+    Math.min(softCommitmentsTokenBudget, remainingDataBudget),
+  );
+  pushSection(softSection);
+
+  const memorySection = buildMemoriesSection(
+    input.memoryRepo,
+    input.userInput,
+    input.nowIso,
+    Math.min(memoryTokenBudget, remainingDataBudget),
+  );
+  pushSection(memorySection);
 
   if (sections.length === 0) {
     return '';
   }
 
-  return [
-    ...sections,
-    '[记忆与画像使用边界]\n- 以上画像偏好、软承诺与回忆仅作静默背景参考：日常闲聊、吐槽、喊饿、逗猫或晚间道晚安时严禁直接背诵复述其中的具体作息时刻或微习惯来督促提醒，也绝不借机盘点今日未完成待办/逾期报销单，更不在聊天末尾顺口附带“回来告诉我我帮你记上”“接着帮你记”“要不要帮你追加到今天日记”“告诉我几点睡着帮你补准”等任何记账或写日记邀约；若记忆写明不吃辣、对某食材过敏或喜欢清淡，推荐吃食必须严格给真正清淡无辣无过敏原方案（绝不推麻辣烫、酸汤或辣底面）；当用户自我否定这周“啥也没干成”时，全程每一轮都绝不提及未完成或逾期任务，只在困惑连续几天犯迷糊/睡不好、自我否定或怀旧找当初方向时，用只读工具悄悄翻查真实努力与历史日记来温和托底。',
-  ].join('\n\n');
+  const assemble = (activeSections: string[], activeFooter: string): string =>
+    (activeFooter ? [...activeSections, activeFooter] : activeSections).join('\n\n');
+
+  let activeSections = [...sections];
+  let activeFooter = footerText;
+  let assembled = assemble(activeSections, activeFooter);
+
+  if (estimateTokenCount(assembled) > totalTokenBudget && activeFooter === MEMORY_TAIL_BOUNDARY_NOTICE) {
+    activeFooter = MEMORY_TAIL_BOUNDARY_NOTICE_COMPACT;
+    assembled = assemble(activeSections, activeFooter);
+  }
+  if (estimateTokenCount(assembled) > totalTokenBudget && activeFooter) {
+    const withoutFooter = assemble(activeSections, '');
+    if (estimateTokenCount(withoutFooter) <= totalTokenBudget) {
+      activeFooter = '';
+      assembled = withoutFooter;
+    }
+  }
+  while (estimateTokenCount(assembled) > totalTokenBudget && activeSections.length > 0) {
+    const lastIdx = activeSections.length - 1;
+    const prefix = assemble(activeSections.slice(0, lastIdx), activeFooter);
+    const available = totalTokenBudget - (prefix ? estimateTokenCount(prefix) + separatorOverhead : 0);
+    const trimmedLast = trimTagBlockToTokenBudget(activeSections[lastIdx]!, available);
+    if (trimmedLast) {
+      activeSections[lastIdx] = trimmedLast;
+      assembled = assemble(activeSections, activeFooter);
+      if (estimateTokenCount(assembled) <= totalTokenBudget) {
+        break;
+      }
+    }
+    activeSections = activeSections.slice(0, lastIdx);
+    assembled = activeSections.length > 0 ? assemble(activeSections, activeFooter) : '';
+  }
+
+  return assembled;
 };

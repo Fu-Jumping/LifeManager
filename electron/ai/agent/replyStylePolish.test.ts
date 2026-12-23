@@ -3,7 +3,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   createAssistantReplyStreamPolisher,
+  createSecretRedactionStreamFilter,
   polishAssistantReplyStyle,
+  redactSensitiveTokensOnly,
 } from './replyStylePolish';
 
 const REAL_18_NOT_BUT_SENTENCES = [
@@ -246,5 +248,83 @@ describe('replyStylePolish', () => {
     const pureEnglish = 'I have all the numbers ready.\n\n1. Sleep was 6h.\n2. Water was 1500ml.';
     expect(polishAssistantReplyStyle(pureEnglish)).toBe(pureEnglish);
     expect(runStreamInChunks(pureEnglish, [2, 3])).toBe(pureEnglish);
+  });
+
+  it('unconditionally redacts secrets inside fenced code blocks (``` and ~~~), Markdown tables, and > blockquotes across batch and streaming (BUG-03a)', () => {
+    const fencedAndStructuredDoc = [
+      '配置示例如下（请勿泄露真实凭证）：',
+      '',
+      '```bash',
+      'export OPENAI_API_KEY="sk-1234567890abcdef123456"',
+      'export TAVILY_KEY=tvly-dev-abcdef1234567890',
+      'curl -H "Authorization: Bearer tok_abcdef1234567890xyz" https://api.example.com',
+      'const keepDash = "foo——bar";',
+      '```',
+      '',
+      '~~~json',
+      '{"jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123456", "gh": "ghp_1234567890abcdef1234567890abcdef1234"}',
+      '~~~',
+      '',
+      '| 来源 | 凭证示例 | 保留破折号 |',
+      '| --- | --- | --- |',
+      '| DeepSeek | ds-1234567890abcdef1234 | A——B |',
+      '| Google | AIzaSyD-1234567890abcdefghijk | C——D |',
+      '',
+      '> 引用里的凭证：Bearer another_secret_token_987654 与 sk_live_51AbCdEf1234567890（保留——破折号）',
+    ].join('\n');
+
+    const leakedTokens = [
+      'sk-1234567890abcdef123456',
+      'tvly-dev-abcdef1234567890',
+      'Bearer tok_abcdef1234567890xyz',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signature123456',
+      'ghp_1234567890abcdef1234567890abcdef1234',
+      'ds-1234567890abcdef1234',
+      'AIzaSyD-1234567890abcdefghijk',
+      'Bearer another_secret_token_987654',
+      'sk_live_51AbCdEf1234567890',
+    ];
+
+    const polished = polishAssistantReplyStyle(fencedAndStructuredDoc);
+    for (const token of leakedTokens) {
+      expect(polished).not.toContain(token);
+    }
+    // 围栏代码、表格与引用里的长破折号仍受保护不被改写
+    expect(polished).toContain('const keepDash = "foo——bar";');
+    expect(polished).toContain('| A——B |');
+    expect(polished).toContain('（保留——破折号）');
+    expect(polished).toContain('「已隐藏密钥片段」');
+
+    // 流式任意分块与批处理结果逐字节一致
+    expect(runStreamInChunks(fencedAndStructuredDoc, [1])).toBe(polished);
+    expect(runStreamInChunks(fencedAndStructuredDoc, [2, 3, 5])).toBe(polished);
+    expect(runStreamInChunks(fencedAndStructuredDoc, [7, 1, 11])).toBe(polished);
+
+    // 独立无条件流式脱敏器（用于危机态等路径）同样 100% 脱敏且与 redactSensitiveTokensOnly 逐字节一致
+    const runSecretFilterChunks = (text: string, sizes: number[]): string => {
+      const filter = createSecretRedactionStreamFilter();
+      let out = '';
+      let pos = 0;
+      let idx = 0;
+      while (pos < text.length) {
+        const size = sizes[idx % sizes.length] ?? 1;
+        out += filter.push(text.slice(pos, pos + size));
+        pos += size;
+        idx += 1;
+      }
+      return `${out}${filter.flush()}`;
+    };
+
+    const expectedRedactedOnly = redactSensitiveTokensOnly(fencedAndStructuredDoc);
+    expect(runSecretFilterChunks(fencedAndStructuredDoc, [1])).toBe(expectedRedactedOnly);
+    expect(runSecretFilterChunks(fencedAndStructuredDoc, [3, 2, 4])).toBe(expectedRedactedOnly);
+
+    // 跨分块词边界保护：前段以字母结尾时（如 "isk-..."）不得误杀，空格后接密钥则正常脱敏
+    const boundaryText = 'prefixisk-1234567890abcdef123456 and sk-1234567890abcdef123456!';
+    const expectedBoundary = redactSensitiveTokensOnly(boundaryText);
+    expect(expectedBoundary).toContain('prefixisk-1234567890abcdef123456');
+    expect(expectedBoundary).toContain('and 「已隐藏密钥片段」!');
+    expect(runSecretFilterChunks(boundaryText, [1])).toBe(expectedBoundary);
+    expect(runSecretFilterChunks(boundaryText, [8, 4, 3])).toBe(expectedBoundary);
   });
 });
