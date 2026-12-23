@@ -18,24 +18,12 @@ const {
   readSettingsSnapshotMock,
   readStatusMock,
   aiModelDiscoveryListModelsMock,
-  readAllTasksMock,
-  readAllJournalsMock,
-  readAllWeeklyReviewsMock,
-  readAllMemoryCardsMock,
   cancelRunMock,
-  parseInputMock,
-  runReflectionMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
   aiModelDiscoveryListModelsMock: vi.fn(),
-  readAllTasksMock: vi.fn(),
-  readAllJournalsMock: vi.fn(),
-  readAllWeeklyReviewsMock: vi.fn(),
-  readAllMemoryCardsMock: vi.fn(),
   cancelRunMock: vi.fn(async () => true),
-  parseInputMock: vi.fn(),
-  runReflectionMock: vi.fn(),
 }));
 
 vi.mock('../../services/settingsSnapshot', () => ({
@@ -57,36 +45,7 @@ vi.mock('../../services/aiModelDiscovery', () => ({
 
 vi.mock('../../services/aiClient', () => ({
   aiClientService: {
-    parseInput: parseInputMock,
-    runCoach: vi.fn(),
-    runFreeformChat: vi.fn(),
-    runReflection: runReflectionMock,
     cancelRun: cancelRunMock,
-  },
-}));
-
-vi.mock('../../repositories/taskRepository', () => ({
-  taskRepository: {
-    readAll: readAllTasksMock,
-    findById: vi.fn(async () => undefined),
-  },
-}));
-
-vi.mock('../../repositories/journalRepository', () => ({
-  journalRepository: {
-    readAll: readAllJournalsMock,
-  },
-}));
-
-vi.mock('../../repositories/weeklyReviewRepository', () => ({
-  weeklyReviewRepository: {
-    readAll: readAllWeeklyReviewsMock,
-  },
-}));
-
-vi.mock('../../repositories/aiMemoryRepository', () => ({
-  aiMemoryRepository: {
-    readAll: readAllMemoryCardsMock,
   },
 }));
 
@@ -125,10 +84,6 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       models: [{ id: 'deepseek-chat' }],
       source: 'preset',
     });
-    readAllTasksMock.mockResolvedValue([]);
-    readAllJournalsMock.mockResolvedValue({});
-    readAllWeeklyReviewsMock.mockResolvedValue([]);
-    readAllMemoryCardsMock.mockResolvedValue([]);
 
     memorySnapshotState = {
       generatedAt: '2026-12-11T10:00:00.000Z',
@@ -272,7 +227,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       emit?.({
         runId: input.runId!,
         kind: 'skill-loaded',
-        payload: JSON.stringify({ name: 'task-and-energy-planning' }),
+        payload: JSON.stringify({ name: 'planning-and-study' }),
         at: '2026-12-11T10:01:00.000Z',
       });
       emit?.({
@@ -434,6 +389,27 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       }),
       aiAgentResume: aiAgentResumeMock,
       aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentRefreshPending: vi.fn(async ({ runId }: { runId: string }) => {
+        const current = pendingRunsStore.find((item) => item.runId === runId);
+        if (!current) {
+          return { ok: false, runId, status: 'not_found' as const, message: '未找到待确认操作' };
+        }
+        const refreshed = {
+          ...current,
+          updatedAt: '2026-12-11T10:02:00.000Z',
+        };
+        const index = pendingRunsStore.findIndex((item) => item.runId === runId);
+        if (index >= 0) {
+          pendingRunsStore[index] = refreshed;
+        }
+        return {
+          ok: true,
+          runId,
+          status: 'refreshed' as const,
+          message: '已刷新最新版本',
+          pendingRun: refreshed,
+        };
+      }),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn((runId: string, cb: (evt: AIChatStreamEvent) => void) => {
@@ -1187,34 +1163,6 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       settings: { general: {}, interface: {}, ai: {} },
     };
 
-    runReflectionMock.mockResolvedValue({
-      ok: true,
-      error: null,
-      providerPreset: 'deepseek',
-      providerKind: 'openai-compatible',
-      normalizedBaseUrl: 'https://api.deepseek.com',
-      normalizedModel: 'deepseek-chat',
-      surface: 'responses',
-      readiness: 'green',
-      generatedAt: '2026-12-17T08:30:00.000Z',
-      latencyMs: 50,
-      message: 'ok',
-      warnings: [],
-      letter: {
-        observations: [
-          {
-            dimension: 'task',
-            text: '本周完成情况平稳。',
-            dataStatus: 'sufficient',
-            evidence: ['任务记录：2/2'],
-          },
-        ],
-        suggestedAction: { title: '明天继续保持节奏' },
-        lastWeekReviewComment: '',
-        encouragement: '稳步推进即可。',
-      },
-    });
-
     const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
       ok: true,
       status: 'completed',
@@ -1261,8 +1209,6 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     await waitFor(() => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
     });
-    expect(runReflectionMock).not.toHaveBeenCalled();
-    expect(parseInputMock).not.toHaveBeenCalled();
     expect(aiAgentRunMock.mock.calls[0]?.[0]).toMatchObject({
       explicitSkill: 'reflection-and-insights',
       explicitSkillMeta: {
@@ -1273,7 +1219,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     });
     expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
 
-    // 在同一个会话内发送普通消息也应继续走新版智能体，不应回退旧版 parseInput
+    // 在同一个会话内发送普通消息也应继续走新版智能体
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
       fireEvent.change(textbox, { target: { value: '帮我总结一下刚刚的重点' } });
@@ -1297,7 +1243,6 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     await waitFor(() => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(3);
     });
-    expect(parseInputMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
@@ -1472,5 +1417,416 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
 
     expect(await screen.findByText('我是较早的每日总结旧会话内容')).toBeInTheDocument();
     expect(screen.queryByText('我是关闭前最后聊过的新工作台会话')).toBeNull();
+  });
+
+  const createEmptyDbSnapshot = (): ChatCollectionsSnapshot & Record<string, unknown> => ({
+    tasks: [],
+    taskOccurrences: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    progressRecords: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
+    sleepRecords: [],
+    dietRecords: [],
+    dietFavorites: [],
+    waterRecords: [],
+    reflectionLetters: [],
+    aiChatSessions: [],
+    aiChatMessages: [],
+    aiActionProposals: [],
+    aiActionExecutions: [],
+    aiMemoryCards: [],
+    settings: { general: {}, interface: {}, ai: {} },
+  });
+
+  it('BUG-05a: shares pending approval edits and selection between Inspector full card and inline chat card', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const pendingRunsStore: AgentPendingRunSummary[] = [];
+    const aiAgentResumeMock = vi.fn(async (input: {
+      runId: string;
+      approvedToolCallIds?: string[];
+      modifiedArgsByToolCallId?: Record<string, Record<string, unknown>>;
+    }): Promise<AgentRunResult> => ({
+      ok: true,
+      status: 'completed',
+      runId: input.runId,
+      sessionId: 'session-shared-approval',
+      assistantMessageId: 'msg-shared-approval',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '已按你的微调保存任务。',
+      toolTrace: [],
+      usageSummary: { promptTokens: 20, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 40 },
+      error: null,
+    }));
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (req: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, req)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.collections);
+        return { changedKeys: applied.changedKeys, collections: applied.collections };
+      }),
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
+        const runId = input.runId ?? 'run-shared-approval';
+        const pendingActions = [
+          {
+            toolCallId: 'tc-shared-task',
+            toolName: 'task.create',
+            riskTier: 'tier_b' as const,
+            label: '新建任务：复习线代',
+            summary: '新建任务「复习线代」（2026-12-12）',
+            args: { title: '复习线代', planDate: '2026-12-12' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-shared-1',
+          },
+          {
+            toolCallId: 'tc-shared-note',
+            toolName: 'notes.create_note',
+            riskTier: 'tier_b' as const,
+            label: '新建笔记：复习提纲',
+            summary: '写入提纲笔记',
+            args: { relativePath: '复习提纲.md', content: '第一章矩阵' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-shared-2',
+          },
+        ];
+        pendingRunsStore.push({
+          runId,
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          status: 'awaiting_approval',
+          pendingActions,
+          expiresAt: '2026-12-12T10:00:00.000Z',
+          createdAt: '2026-12-11T10:00:00.000Z',
+          updatedAt: '2026-12-11T10:00:00.000Z',
+        });
+        return {
+          ok: true,
+          status: 'awaiting_approval',
+          runId,
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '已整理 2 项待确认操作。',
+          toolTrace: [],
+          pendingActions,
+          usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 20 },
+          error: null,
+        };
+      }),
+      aiAgentResume: aiAgentResumeMock,
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
+      aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '帮我安排线代复习并建笔记' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    expect(await screen.findByText('已整理 2 项待确认操作。')).toBeInTheDocument();
+
+    // 点击流内卡「在工作台细调」展开右侧工作台完整编辑卡
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '在工作台细调' }));
+    });
+    const inspector = screen.getByTestId('ai-chat-inspector');
+    expect(inspector).toHaveAttribute('data-open', 'true');
+
+    // 在右侧工作台修改标题与日期，并取消勾选第二项
+    const taskGroup = within(inspector).getByRole('group', { name: '新建任务：复习线代' });
+    await act(async () => {
+      fireEvent.change(within(taskGroup).getByLabelText('标题'), {
+        target: { value: '线代特征值专项复习' },
+      });
+      fireEvent.change(within(taskGroup).getByLabelText('计划日期'), {
+        target: { value: '2026-12-18' },
+      });
+      fireEvent.click(within(inspector).getByRole('checkbox', { name: '新建笔记：复习提纲' }));
+    });
+
+    // 回到主聊天流内联摘要卡点击「确认执行（已选 1/2 项）」：工作台修改与勾选 100% 保留
+    const inlineApproveBtn = screen.getByRole('button', { name: '确认执行（已选 1/2 项）' });
+    await act(async () => {
+      fireEvent.click(inlineApproveBtn);
+    });
+
+    await waitFor(() => {
+      expect(aiAgentResumeMock).toHaveBeenCalledTimes(1);
+    });
+    expect(aiAgentResumeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approvedToolCallIds: ['tc-shared-task'],
+        modifiedArgsByToolCallId: {
+          'tc-shared-task': {
+            title: '线代特征值专项复习',
+            planDate: '2026-12-18',
+          },
+        },
+      }),
+    );
+  });
+
+  it('BUG-04: calls aiAgentRefreshPending on conflict, preserves card with honest error on failure, and refreshes on success', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const pendingRunsStore: AgentPendingRunSummary[] = [];
+    const aiAgentResumeMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 'error',
+        runId: 'run-conflict-refresh',
+        sessionId: 'session-conflict',
+        assistantMessageId: 'msg-conflict',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 5 },
+        error: {
+          code: 'version_conflict',
+          message: '数据版本冲突：任务已被修改',
+          retryable: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 'completed',
+        runId: 'run-conflict-refresh',
+        sessionId: 'session-conflict',
+        assistantMessageId: 'msg-conflict',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '冲突刷新后已成功执行。',
+        toolTrace: [],
+        usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 15 },
+        error: null,
+      });
+
+    const aiAgentRefreshPendingMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        runId: 'run-conflict-refresh',
+        status: 'expired',
+        message: '待确认快照暂时不可用，请重试',
+      })
+      .mockImplementationOnce(async ({ runId }: { runId: string }) => {
+        const current = pendingRunsStore.find((item) => item.runId === runId)!;
+        const refreshed: AgentPendingRunSummary = {
+          ...current,
+          updatedAt: '2026-12-11T10:15:00.000Z',
+          pendingActions: current.pendingActions.map((action) => ({
+            ...action,
+            expectedVersions: [
+              { collection: 'tasks', entityId: 'task-1', expectedUpdatedAt: '2026-12-11T10:14:00.000Z' },
+            ],
+          })),
+        };
+        pendingRunsStore[0] = refreshed;
+        return {
+          ok: true,
+          runId,
+          status: 'refreshed',
+          message: '已重新采集最新数据版本',
+          pendingRun: refreshed,
+        };
+      });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (req: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, req)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.collections);
+        return { changedKeys: applied.changedKeys, collections: applied.collections };
+      }),
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
+        const pendingActions = [
+          {
+            toolCallId: 'tc-conflict-1',
+            toolName: 'task.updateFields',
+            riskTier: 'tier_b' as const,
+            label: '修改任务日期',
+            summary: '把高数复习改到明天',
+            args: { taskId: 'task-1', changes: { planDate: '2026-12-12' } },
+            expectedVersions: [
+              { collection: 'tasks', entityId: 'task-1', expectedUpdatedAt: '2026-12-11T09:00:00.000Z' },
+            ],
+            idempotencyKey: 'idem-conflict-1',
+          },
+        ];
+        pendingRunsStore.push({
+          runId: 'run-conflict-refresh',
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          status: 'awaiting_approval',
+          pendingActions,
+          expiresAt: '2026-12-12T10:00:00.000Z',
+          createdAt: '2026-12-11T10:00:00.000Z',
+          updatedAt: '2026-12-11T10:00:00.000Z',
+        });
+        return {
+          ok: true,
+          status: 'awaiting_approval',
+          runId: 'run-conflict-refresh',
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '请确认修改任务日期。',
+          toolTrace: [],
+          pendingActions,
+          usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 20 },
+          error: null,
+        };
+      }),
+      aiAgentResume: aiAgentResumeMock,
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'run-conflict-refresh', status: 'rejected', message: 'ok' })),
+      aiAgentRefreshPending: aiAgentRefreshPendingMock,
+      aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
+      aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '把高数复习改到明天' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(await screen.findByText('请确认修改任务日期。')).toBeInTheDocument();
+
+    // 1) 首次确认触发版本冲突
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    expect((await screen.findAllByTestId('ai-agent-conflict-run-conflict-refresh')).length).toBeGreaterThanOrEqual(1);
+
+    // 2) 首次点「刷新最新数据」接口返回失败：不得静默蒸发卡片，不得显示假成功，诚实展示错误
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: /刷新最新数据/ }))[0]!);
+    });
+    expect(aiAgentRefreshPendingMock).toHaveBeenCalledWith({ runId: 'run-conflict-refresh' });
+    expect(screen.getAllByTestId('ai-agent-pending-approval-run-conflict-refresh').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('待确认快照暂时不可用，请重试').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('已重新加载最新状态，可再次确认')).toBeNull();
+
+    // 3) 再次点「刷新最新数据」成功：清除冲突告警并可再次确认完成
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: /刷新最新数据/ }))[0]!);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-agent-conflict-run-conflict-refresh')).toBeNull();
+    });
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    expect(await screen.findByText('冲突刷新后已成功执行。')).toBeInTheDocument();
+  });
+
+  it('decouples agent-undo-token quick undo bar into turn orchestration without candidate actions', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const aiAgentUndoMock = vi.fn(async () => ({ ok: true, message: '已撤销自动补录' }));
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (req: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, req)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.collections);
+        return { changedKeys: applied.changedKeys, collections: applied.collections };
+      }),
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? 'run-undo-direct',
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已帮你记录 250ml 饮水。',
+        toolTrace: [
+          {
+            toolCallId: 'tc-water-1',
+            toolName: 'water.add',
+            step: 1,
+            riskTier: 'tier_a',
+            status: 'succeeded',
+            argumentSummary: '250ml',
+            resultSummary: '已记录饮水 250ml',
+            undoToken: 'undo-token-water-1',
+            durationMs: 12,
+          },
+        ],
+        usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 20 },
+        error: null,
+      })),
+      aiAgentListPending: vi.fn(async () => []),
+      aiAgentUndo: aiAgentUndoMock,
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '喝了 250ml 水' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    const quickUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
+    await act(async () => {
+      fireEvent.click(quickUndoBtn);
+    });
+
+    await waitFor(() => {
+      expect(aiAgentUndoMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          undoToken: 'undo-token-water-1',
+          toolName: 'water.add',
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '立即撤销' })).toBeNull();
+    });
   });
 });

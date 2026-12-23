@@ -1,7 +1,12 @@
+import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentPendingApprovalCard } from './AgentPendingApprovalCard';
+import {
+  AgentPendingApprovalCard,
+  type AgentPendingApprovalApproveInput,
+  type AgentPendingApprovalEditedValues,
+} from './AgentPendingApprovalCard';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
 
 const makePendingRun = (overrides?: Partial<AgentPendingRunSummary>): AgentPendingRunSummary => ({
@@ -340,6 +345,185 @@ describe('AgentPendingApprovalCard', () => {
       expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '在工作台细调' })).toBeDisabled();
       expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
+    });
+  });
+
+  describe('shared controlled draft synchronization (BUG-05a)', () => {
+    it('preserves 100% of field edits and selection changes made in full Inspector card when approving from inline-summary card', () => {
+      const pendingRun = makePendingRun();
+      const onApprove = vi.fn<(input: AgentPendingApprovalApproveInput) => void>();
+
+      const DualSurfaceHarness = () => {
+        const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+          pendingRun.pendingActions.map((action) => action.toolCallId));
+        const [editedValues, setEditedValues] = useState<AgentPendingApprovalEditedValues>({});
+
+        return (
+          <div>
+            <div data-testid="inline-container">
+              <AgentPendingApprovalCard
+                pendingRun={pendingRun}
+                presentation="inline-summary"
+                selectedToolCallIds={selectedIds}
+                editedValuesByToolCallId={editedValues}
+                onSelectedToolCallIdsChange={(_runId, nextIds) => setSelectedIds(nextIds)}
+                onEditedValuesChange={(_runId, nextEdits) => setEditedValues(nextEdits)}
+                onApprove={onApprove}
+                onReject={vi.fn()}
+              />
+            </div>
+            <div data-testid="inspector-container">
+              <AgentPendingApprovalCard
+                pendingRun={pendingRun}
+                presentation="full"
+                selectedToolCallIds={selectedIds}
+                editedValuesByToolCallId={editedValues}
+                onSelectedToolCallIdsChange={(_runId, nextIds) => setSelectedIds(nextIds)}
+                onEditedValuesChange={(_runId, nextEdits) => setEditedValues(nextEdits)}
+                onApprove={onApprove}
+                onReject={vi.fn()}
+              />
+            </div>
+          </div>
+        );
+      };
+
+      render(<DualSurfaceHarness />);
+
+      const inlineContainer = screen.getByTestId('inline-container');
+      const inspectorContainer = screen.getByTestId('inspector-container');
+
+      // 在右栏完整卡片里修改标题、计划日期，并取消勾选第二项
+      const taskGroup = within(inspectorContainer).getByRole('group', { name: '新建复习任务' });
+      fireEvent.change(within(taskGroup).getByLabelText('标题'), {
+        target: { value: '高数错题精炼版' },
+      });
+      fireEvent.change(within(taskGroup).getByLabelText('计划日期'), {
+        target: { value: '2026-12-20' },
+      });
+      fireEvent.click(within(inspectorContainer).getByRole('checkbox', { name: '创建复盘笔记' }));
+
+      // 内联摘要卡应立刻同步勾选状态与已选数量
+      expect(
+        within(inlineContainer).getByRole('checkbox', { name: '创建复盘笔记' }),
+      ).not.toBeChecked();
+      expect(
+        within(inlineContainer).getByTestId('ai-agent-pending-count-run-pending-1'),
+      ).toHaveTextContent('已选 1/2 项');
+
+      // 在内联卡直接点击「确认执行」：完整保留工作台里的所有编辑与勾选结果
+      fireEvent.click(
+        within(inlineContainer).getByRole('button', { name: '确认执行（已选 1/2 项）' }),
+      );
+
+      expect(onApprove).toHaveBeenCalledTimes(1);
+      expect(onApprove).toHaveBeenCalledWith({
+        runId: 'run-pending-1',
+        approvedToolCallIds: ['tc-task-1'],
+        modifiedArgsByToolCallId: {
+          'tc-task-1': {
+            title: '高数错题精炼版',
+            planDate: '2026-12-20',
+          },
+        },
+      });
+    });
+  });
+
+  describe('schema-driven extensible editable fields (Stage 3)', () => {
+    it('renders and serializes extended top-level and nested changes fields with numeric coercion', () => {
+      const onApprove = vi.fn();
+      const extendedRun = makePendingRun({
+        runId: 'run-extended-fields',
+        pendingActions: [
+          {
+            toolCallId: 'tc-task-update',
+            toolName: 'task.update',
+            riskTier: 'tier_b',
+            label: '调整复习任务排期',
+            summary: '修改开始结束时间、截止日期与预计时长',
+            args: {
+              taskId: 't-1',
+              changes: {
+                dueDate: '2026-12-25',
+                startTime: '09:00',
+                endTime: '10:30',
+                estimatedMinutes: 90,
+                description: '旧说明',
+              },
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-ext-1',
+          },
+          {
+            toolCallId: 'tc-wellness-sleep',
+            toolName: 'sleep.record',
+            riskTier: 'tier_b',
+            label: '补录昨晚睡眠与饮水',
+            summary: '修改日期、作息时间、名称、数量与备注',
+            args: {
+              name: '温水',
+              date: '2026-12-22',
+              bedTime: '23:30',
+              wakeTime: '07:15',
+              amount: 300,
+              note: '睡前放松',
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-ext-2',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={extendedRun}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const taskGroup = screen.getByRole('group', { name: '调整复习任务排期' });
+      fireEvent.change(within(taskGroup).getByLabelText('截止日期'), { target: { value: '2026-12-26' } });
+      fireEvent.change(within(taskGroup).getByLabelText('开始时间'), { target: { value: '09:30' } });
+      fireEvent.change(within(taskGroup).getByLabelText('结束时间'), { target: { value: '11:00' } });
+      fireEvent.change(within(taskGroup).getByLabelText('预计时长（分钟）'), { target: { value: '75' } });
+      fireEvent.change(within(taskGroup).getByLabelText('说明'), { target: { value: '更新后的复习说明' } });
+
+      const wellnessGroup = screen.getByRole('group', { name: '补录昨晚睡眠与饮水' });
+      fireEvent.change(within(wellnessGroup).getByLabelText('名称'), { target: { value: '温开水' } });
+      fireEvent.change(within(wellnessGroup).getByLabelText('日期'), { target: { value: '2026-12-23' } });
+      fireEvent.change(within(wellnessGroup).getByLabelText('入睡时间'), { target: { value: '23:00' } });
+      fireEvent.change(within(wellnessGroup).getByLabelText('起床时间'), { target: { value: '07:00' } });
+      fireEvent.change(within(wellnessGroup).getByLabelText('数量 / 毫升'), { target: { value: '450' } });
+      fireEvent.change(within(wellnessGroup).getByLabelText('备注'), { target: { value: '睡眠充足' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
+
+      expect(onApprove).toHaveBeenCalledWith({
+        runId: 'run-extended-fields',
+        approvedToolCallIds: ['tc-task-update', 'tc-wellness-sleep'],
+        modifiedArgsByToolCallId: {
+          'tc-task-update': {
+            changes: {
+              dueDate: '2026-12-26',
+              startTime: '09:30',
+              endTime: '11:00',
+              estimatedMinutes: 75,
+              description: '更新后的复习说明',
+            },
+          },
+          'tc-wellness-sleep': {
+            name: '温开水',
+            date: '2026-12-23',
+            bedTime: '23:00',
+            wakeTime: '07:00',
+            amount: 450,
+            note: '睡眠充足',
+          },
+        },
+      });
     });
   });
 });

@@ -16,71 +16,160 @@ export interface AgentPendingApprovalApproveInput {
   modifiedArgsByToolCallId: Record<string, Record<string, unknown>>;
 }
 
+export type AgentPendingApprovalEditableFieldKey =
+  | 'title'
+  | 'name'
+  | 'planDate'
+  | 'dueDate'
+  | 'date'
+  | 'startTime'
+  | 'endTime'
+  | 'bedTime'
+  | 'wakeTime'
+  | 'estimatedMinutes'
+  | 'amount'
+  | 'description'
+  | 'note'
+  | 'content';
+
+export type AgentPendingApprovalEditedValues = Record<
+  string,
+  Partial<Record<AgentPendingApprovalEditableFieldKey, string>>
+>;
+
+export interface AgentPendingApprovalDraftState {
+  selectedToolCallIds: string[];
+  editedValuesByToolCallId: AgentPendingApprovalEditedValues;
+}
+
 export interface AgentPendingApprovalCardProps {
   pendingRun: AgentPendingRunSummary;
   busy?: boolean;
   conflictMessage?: string | null;
   /** full：右栏完整表单编辑器；inline-summary：流内可勾选摘要卡（隐藏表单输入框，支持逐项勾选与直接确认执行，复杂编辑可跳转右栏工作台）。 */
   presentation?: 'full' | 'inline-summary';
+  /** 受控已勾选工具调用 ID（传入时由父级在流内摘要卡与工作台细调卡之间共享）。 */
+  selectedToolCallIds?: readonly string[];
+  /** 受控字段修改草稿（传入时由父级共享，避免工作台细调后在流内确认丢弃改动）。 */
+  editedValuesByToolCallId?: AgentPendingApprovalEditedValues;
+  onSelectedToolCallIdsChange?: (runId: string, nextIds: string[]) => void;
+  onEditedValuesChange?: (
+    runId: string,
+    nextEditedValues: AgentPendingApprovalEditedValues,
+  ) => void;
   onOpenInInspector?: () => void;
   onApprove: (input: AgentPendingApprovalApproveInput) => void;
   onReject: (runId: string) => void;
   onRefreshOnConflict?: (runId: string) => void;
 }
 
-type EditableFieldKey = 'title' | 'planDate' | 'content';
+type EditableFieldKey = AgentPendingApprovalEditableFieldKey;
 
-interface EditableFieldSpec {
+interface EditableFieldSchemaEntry {
   field: EditableFieldKey;
+  label: string;
+  control: 'text' | 'textarea' | 'number';
+  placeholder?: string;
+}
+
+interface EditableFieldSpec extends EditableFieldSchemaEntry {
   initialValue: string;
+  valueType: 'string' | 'number';
   nestedInChanges: boolean;
 }
 
-const EDITABLE_FIELD_ORDER: readonly EditableFieldKey[] = ['title', 'planDate', 'content'];
-
-const EDITABLE_FIELD_LABELS: Record<EditableFieldKey, string> = {
-  title: '标题',
-  planDate: '计划日期',
-  content: '内容',
-};
+/** Schema 驱动的可编辑字段定义：按字段出现顺序声明，工具草稿 args 或 args.changes 命中即自动渲染编辑控件。 */
+const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
+  { field: 'title', label: '标题', control: 'text' },
+  { field: 'name', label: '名称', control: 'text' },
+  { field: 'planDate', label: '计划日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'dueDate', label: '截止日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'date', label: '日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'startTime', label: '开始时间', control: 'text', placeholder: '时间，如 09:00' },
+  { field: 'endTime', label: '结束时间', control: 'text', placeholder: '时间，如 10:30' },
+  { field: 'bedTime', label: '入睡时间', control: 'text', placeholder: '时间，如 23:30' },
+  { field: 'wakeTime', label: '起床时间', control: 'text', placeholder: '时间，如 07:30' },
+  { field: 'estimatedMinutes', label: '预计时长（分钟）', control: 'number', placeholder: '例如 45' },
+  { field: 'amount', label: '数量 / 毫升', control: 'number', placeholder: '例如 300' },
+  { field: 'description', label: '说明', control: 'textarea' },
+  { field: 'note', label: '备注', control: 'textarea' },
+  { field: 'content', label: '内容', control: 'textarea' },
+];
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const readEditableFieldValue = (
+  record: Record<string, unknown>,
+  entry: EditableFieldSchemaEntry,
+): { initialValue: string; valueType: 'string' | 'number' } | null => {
+  const raw = record[entry.field];
+  if (typeof raw === 'string') {
+    return { initialValue: raw, valueType: 'string' };
+  }
+  if (entry.control === 'number' && typeof raw === 'number' && Number.isFinite(raw)) {
+    return { initialValue: String(raw), valueType: 'number' };
+  }
+  return null;
+};
 
 const extractEditableFields = (args: Record<string, unknown>): EditableFieldSpec[] => {
   const fields: EditableFieldSpec[] = [];
   const nestedChanges = isPlainRecord(args.changes) ? args.changes : null;
 
-  for (const field of EDITABLE_FIELD_ORDER) {
-    if (typeof args[field] === 'string') {
+  for (const entry of EDITABLE_FIELD_SCHEMA) {
+    const topMatch = readEditableFieldValue(args, entry);
+    if (topMatch) {
       fields.push({
-        field,
-        initialValue: args[field] as string,
+        ...entry,
+        ...topMatch,
         nestedInChanges: false,
       });
-    } else if (nestedChanges && typeof nestedChanges[field] === 'string') {
-      fields.push({
-        field,
-        initialValue: nestedChanges[field] as string,
-        nestedInChanges: true,
-      });
+      continue;
+    }
+    if (nestedChanges) {
+      const nestedMatch = readEditableFieldValue(nestedChanges, entry);
+      if (nestedMatch) {
+        fields.push({
+          ...entry,
+          ...nestedMatch,
+          nestedInChanges: true,
+        });
+      }
     }
   }
 
   return fields;
 };
 
+const serializeEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): unknown => {
+  if (spec.valueType === 'number') {
+    const trimmed = rawValue.trim();
+    if (trimmed.length > 0) {
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric)) {
+        return numeric;
+      }
+    }
+  }
+  return rawValue;
+};
+
 const buildActionSignature = (pendingRun: AgentPendingRunSummary): string =>
   `${pendingRun.runId}::${pendingRun.updatedAt}::${pendingRun.pendingActions.map((item) => item.toolCallId).join(',')}`;
 
 /**
- * Tier B 待确认操作审批卡：支持逐项勾选、内联或工作台编辑参数、冲突告警与刷新恢复。
+ * Tier B 待确认操作审批卡：支持逐项勾选、Schema 驱动工作台字段编辑、冲突告警与刷新恢复。
  */
 export const AgentPendingApprovalCard = ({
   pendingRun,
   busy = false,
   conflictMessage,
   presentation = 'full',
+  selectedToolCallIds: controlledSelectedToolCallIds,
+  editedValuesByToolCallId: controlledEditedValuesByToolCallId,
+  onSelectedToolCallIdsChange,
+  onEditedValuesChange,
   onOpenInInspector,
   onApprove,
   onReject,
@@ -88,17 +177,30 @@ export const AgentPendingApprovalCard = ({
 }: AgentPendingApprovalCardProps) => {
   const instanceId = useId();
   const actionSignature = buildActionSignature(pendingRun);
+  const isSelectionControlled = controlledSelectedToolCallIds !== undefined;
+  const isEditsControlled = controlledEditedValuesByToolCallId !== undefined;
 
-  const [selectedToolCallIds, setSelectedToolCallIds] = useState<string[]>(() =>
+  const [uncontrolledSelectedIds, setUncontrolledSelectedIds] = useState<string[]>(() =>
     pendingRun.pendingActions.map((action) => action.toolCallId));
-  const [editedValuesByToolCallId, setEditedValuesByToolCallId] = useState<
-    Record<string, Partial<Record<EditableFieldKey, string>>>
+  const [uncontrolledEditedValues, setUncontrolledEditedValues] = useState<
+    AgentPendingApprovalEditedValues
   >({});
 
   useEffect(() => {
-    setSelectedToolCallIds(pendingRun.pendingActions.map((action) => action.toolCallId));
-    setEditedValuesByToolCallId({});
-  }, [actionSignature]);
+    if (!isSelectionControlled) {
+      setUncontrolledSelectedIds(pendingRun.pendingActions.map((action) => action.toolCallId));
+    }
+    if (!isEditsControlled) {
+      setUncontrolledEditedValues({});
+    }
+  }, [actionSignature, isEditsControlled, isSelectionControlled]);
+
+  const selectedToolCallIds = isSelectionControlled
+    ? controlledSelectedToolCallIds
+    : uncontrolledSelectedIds;
+  const editedValuesByToolCallId = isEditsControlled
+    ? controlledEditedValuesByToolCallId
+    : uncontrolledEditedValues;
 
   const editableFieldsByToolCallId = useMemo(() => {
     const map = new Map<string, EditableFieldSpec[]>();
@@ -118,22 +220,46 @@ export const AgentPendingApprovalCard = ({
     : '确认执行';
 
   const toggleActionSelection = (toolCallId: string, checked: boolean) => {
-    setSelectedToolCallIds((current) => {
+    const computeNext = (current: readonly string[]): string[] => {
       if (checked) {
-        return current.includes(toolCallId) ? current : [...current, toolCallId];
+        return current.includes(toolCallId) ? [...current] : [...current, toolCallId];
       }
       return current.filter((id) => id !== toolCallId);
+    };
+
+    if (isSelectionControlled) {
+      onSelectedToolCallIdsChange?.(pendingRun.runId, computeNext(selectedToolCallIds));
+      return;
+    }
+
+    setUncontrolledSelectedIds((current) => {
+      const next = computeNext(current);
+      onSelectedToolCallIdsChange?.(pendingRun.runId, next);
+      return next;
     });
   };
 
   const updateFieldValue = (toolCallId: string, field: EditableFieldKey, value: string) => {
-    setEditedValuesByToolCallId((current) => ({
+    const computeNext = (
+      current: AgentPendingApprovalEditedValues,
+    ): AgentPendingApprovalEditedValues => ({
       ...current,
       [toolCallId]: {
         ...current[toolCallId],
         [field]: value,
       },
-    }));
+    });
+
+    if (isEditsControlled) {
+      onEditedValuesChange?.(pendingRun.runId, computeNext(editedValuesByToolCallId));
+      return;
+    }
+
+    setUncontrolledEditedValues((current) => {
+      const next = computeNext(current);
+      onEditedValuesChange?.(pendingRun.runId, next);
+      return next;
+    });
   };
 
   const handleApproveClick = () => {
@@ -158,10 +284,11 @@ export const AgentPendingApprovalCard = ({
       for (const spec of specs) {
         const nextVal = edited[spec.field];
         if (nextVal !== undefined && nextVal !== spec.initialValue) {
+          const serialized = serializeEditedFieldValue(spec, nextVal);
           if (spec.nestedInChanges) {
-            nestedDiff[spec.field] = nextVal;
+            nestedDiff[spec.field] = serialized;
           } else {
-            topLevelDiff[spec.field] = nextVal;
+            topLevelDiff[spec.field] = serialized;
           }
         }
       }
@@ -243,9 +370,9 @@ export const AgentPendingApprovalCard = ({
                       color: 'var(--awb-text-muted)',
                     }}
                   >
-                    {EDITABLE_FIELD_LABELS[spec.field]}
+                    {spec.label}
                   </label>
-                  {spec.field === 'content' ? (
+                  {spec.control === 'textarea' ? (
                     <DSTextarea
                       id={inputId}
                       size="sm"
@@ -261,8 +388,9 @@ export const AgentPendingApprovalCard = ({
                       id={inputId}
                       size="sm"
                       disabled={busy}
+                      inputMode={spec.control === 'number' ? 'numeric' : undefined}
                       value={currentValue}
-                      placeholder={spec.field === 'planDate' ? '日期，如 2026-05-10' : undefined}
+                      placeholder={spec.placeholder}
                       onChange={(event) =>
                         updateFieldValue(draft.toolCallId, spec.field, event.target.value)
                       }

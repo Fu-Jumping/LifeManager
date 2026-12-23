@@ -23,6 +23,8 @@ import type {
 
 export interface UseAIMemoryCenterOptions {
   enabled?: boolean;
+  /** 当前承载面是否可见/活跃；非活跃态下暂停轮询与外部中心更新监听，恢复活跃时自动拉齐。 */
+  active?: boolean;
   onError?: (msg: string) => void;
 }
 
@@ -52,10 +54,11 @@ export function useAIMemoryCenter(
   options?: UseAIMemoryCenterOptions,
 ): UseAIMemoryCenterResult {
   const available = options?.enabled !== false && isMemoryCenterAvailable();
+  const active = options?.active !== false;
   const [memorySnapshot, setMemorySnapshot] = useState<AgentMemoryCenterSnapshot | undefined>(
     undefined,
   );
-  const [memoryLoading, setMemoryLoading] = useState<boolean>(available);
+  const [memoryLoading, setMemoryLoading] = useState<boolean>(available && active);
   const [consolidatingMemory, setConsolidatingMemory] = useState<boolean>(false);
 
   const mountedRef = useRef(true);
@@ -64,6 +67,7 @@ export function useAIMemoryCenter(
   const mutationInFlightRef = useRef(false);
   const optionsRef = useRef(options);
   const availableRef = useRef(available);
+  const activeRef = useRef(active);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -75,10 +79,11 @@ export function useAIMemoryCenter(
   useEffect(() => {
     optionsRef.current = options;
     availableRef.current = available;
+    activeRef.current = active;
   });
 
   const refreshMemory = useCallback(async (query?: MemorySnapshotQueryInput): Promise<void> => {
-    if (!availableRef.current || !isMemoryCenterAvailable()) {
+    if (!availableRef.current || !activeRef.current || !isMemoryCenterAvailable()) {
       return;
     }
 
@@ -89,7 +94,7 @@ export function useAIMemoryCenter(
 
     try {
       const snapshot = await getMemoryCenterSnapshot(query);
-      if (!mountedRef.current || !availableRef.current || seq !== snapshotSeqRef.current) {
+      if (!mountedRef.current || !availableRef.current || !activeRef.current || seq !== snapshotSeqRef.current) {
         return;
       }
       setMemorySnapshot(snapshot ?? undefined);
@@ -113,6 +118,12 @@ export function useAIMemoryCenter(
       setConsolidatingMemory(false);
       return;
     }
+    if (!active) {
+      snapshotSeqRef.current += 1;
+      setMemoryLoading(false);
+      return;
+    }
+    activeRef.current = true;
     void refreshMemory();
     const unsubscribeHub = window.electronAPI?.externalAgentSubscribeHubUpdated?.(() => {
       void refreshMemory();
@@ -120,7 +131,7 @@ export function useAIMemoryCenter(
     return () => {
       unsubscribeHub?.();
     };
-  }, [available, refreshMemory]);
+  }, [active, available, refreshMemory]);
 
   const executeMemoryMutation = useCallback(async (
     task: () => Promise<{ ok: boolean; error?: string; reason?: string }>,

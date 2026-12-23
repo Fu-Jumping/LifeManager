@@ -20,14 +20,14 @@ import {
   WrenchIcon,
   BookIcon,
 } from './aiWorkbenchIcons';
-import { ActionProposalCards } from './ActionProposalCards';
 import {
   AgentPendingApprovalCard,
   type AgentPendingApprovalApproveInput,
+  type AgentPendingApprovalDraftState,
+  type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
 import { renderChatMarkdown } from './chatMarkdown';
 import {
-  CandidateGroupCard,
   ClarificationCard,
   ClarificationStaticCard,
   ExecutionCard,
@@ -39,10 +39,8 @@ import {
   formatToolCompletedStep,
   toUserFriendlyErrorMessage,
 } from '../../shared/ai/userFacingCopy';
-import { isReflectionProposalId } from '../../services/reflectionActionBridge';
-// 思考超长截断尾注：与编排器（toThinkingBlock）共用同一常量，保证拆分判定与
-// 拼接来源是单一事实来源；服务模块不反向导入组件，不存在循环依赖。
-import { THINKING_TRUNCATION_SUFFIX } from '../../services/aiChatOrchestrator';
+// 思考超长截断尾注：统一由共享反思/对话契约模块提供，保证拆分判定与拼接来源一致。
+import { THINKING_TRUNCATION_SUFFIX } from '../../shared/ai/reflectionContract';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
@@ -50,12 +48,10 @@ import type { AIInspectorSelection } from './useAIChatController';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
   AIActionExecution,
-  AIActionProposal,
   AIChatBlock,
   AIChatMessage,
   AIChatMessageQuickMode,
   AIModelRuntimeMode,
-  AIAssistantParsePayload,
   AIToolCallTrace,
 } from '../../types/ai';
 
@@ -85,21 +81,12 @@ const renderUserQuickModeIcon = (modeId: string) => {
 
 export interface ChatMessageListProps {
   messages: AIChatMessage[];
-  proposals: AIActionProposal[];
   executions: AIActionExecution[];
   /** 复盘信件数据源：reflection-letter 块按 letterId 查找渲染。 */
   reflectionLetters?: ReflectionLetter[];
   /** 消息头模式徽章（只展示，不可切换）。 */
   runtimeMode: AIModelRuntimeMode;
-  /**
-   * 候选组批量确认/忽略：通知型回调（侧边栏#4）——页面读取右栏当前编辑值
-   * （parseResult.parsed）执行确认，不信任消息块内的快照 payload。
-   */
-  onConfirmAllCandidates: () => void;
-  onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
   onInspect: (selection: AIInspectorSelection) => void;
-  onConfirmProposal: (proposalId: string) => void;
-  onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /**
@@ -115,14 +102,18 @@ export interface ChatMessageListProps {
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   /** 回合进行中禁用重试、澄清与存入笔记等触发新请求的按钮。 */
   busy?: boolean;
-  /** 候选处理中禁用候选组批量确认与忽略。 */
-  candidateBusy?: boolean;
   /** 正在写入本地笔记的消息 ID 集合。 */
   savingNoteMessageIds?: ReadonlySet<string>;
   /** 待审批 Agent 运行列表（按 assistantMessageId 归属到对应回复气泡下方）。 */
   pendingAgentRuns?: AgentPendingRunSummary[];
+  /** 受控待审批草稿（勾选与字段编辑），在流内摘要卡与工作台细调卡之间共享。 */
+  pendingApprovalDraftByRunId?: Readonly<Record<string, AgentPendingApprovalDraftState>>;
+  onPendingApprovalSelectionChange?: (runId: string, nextIds: string[]) => void;
+  onPendingApprovalEditsChange?: (
+    runId: string,
+    nextEditedValues: AgentPendingApprovalEditedValues,
+  ) => void;
   busyAgentRunIds?: ReadonlySet<string>;
-  busyProposalIds?: ReadonlySet<string>;
   busyExecutionIds?: ReadonlySet<string>;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
@@ -136,17 +127,12 @@ export interface ChatMessageListProps {
  * 的 memo 把每 flush 重渲染收敛到流式那一行。
  */
 export interface ChatMessageRowSharedProps {
-  proposals: AIActionProposal[];
   executions: AIActionExecution[];
   /** 复盘信件数据源：reflection-letter 块按 letterId 查找渲染。 */
   reflectionLetters?: ReflectionLetter[];
   /** 消息头模式徽章（只展示，不可切换）。 */
   runtimeMode: AIModelRuntimeMode;
-  onConfirmAllCandidates: () => void;
-  onIgnoreAllCandidates: (payload: AIAssistantParsePayload) => void;
   onInspect: (selection: AIInspectorSelection) => void;
-  onConfirmProposal: (proposalId: string) => void;
-  onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
@@ -157,11 +143,14 @@ export interface ChatMessageRowSharedProps {
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   onRefreshAgentConflict?: (runId: string) => void;
+  onPendingApprovalSelectionChange?: (runId: string, nextIds: string[]) => void;
+  onPendingApprovalEditsChange?: (
+    runId: string,
+    nextEditedValues: AgentPendingApprovalEditedValues,
+  ) => void;
   busy?: boolean;
-  candidateBusy?: boolean;
   savingNoteMessageIds?: ReadonlySet<string>;
   busyAgentRunIds?: ReadonlySet<string>;
-  busyProposalIds?: ReadonlySet<string>;
   busyExecutionIds?: ReadonlySet<string>;
 }
 
@@ -178,6 +167,7 @@ const TOOL_CALL_STATUS_LABELS: Record<AIToolCallTrace['status'], string> = {
 };
 
 const EMPTY_CONFLICTS_MAP = new Map<string, Readonly<Record<string, string>>>();
+const EMPTY_APPROVAL_DRAFTS_MAP = new Map<string, Readonly<Record<string, AgentPendingApprovalDraftState>>>();
 const NOOP_APPROVE_AGENT_RUN = (): void => {};
 const NOOP_REJECT_AGENT_RUN = (): void => {};
 
@@ -692,41 +682,6 @@ const renderBlock = (
     );
   }
 
-  if (block.kind === 'candidate-set') {
-    return (
-      <CandidateGroupCard
-        key={`${message.id}-candidates`}
-        payload={block.payload}
-        busy={shared.candidateBusy}
-        onConfirmAll={() => shared.onConfirmAllCandidates()}
-        onIgnoreAll={() => shared.onIgnoreAllCandidates(block.payload)}
-        onInspect={() => shared.onInspect({ tab: 'candidates', blockId: message.id })}
-      />
-    );
-  }
-
-  if (block.kind === 'action-proposal') {
-    const selected = shared.proposals.filter((proposal) =>
-      block.proposalIds.includes(proposal.id));
-    const reflectionVariant = block.proposalIds.length > 0
-      && block.proposalIds.every((proposalId) => isReflectionProposalId(proposalId));
-
-    return (
-      <ActionProposalCards
-        key={`${message.id}-actions`}
-        proposals={selected}
-        executions={shared.executions}
-        busyProposalIds={shared.busyProposalIds}
-        busyExecutionIds={shared.busyExecutionIds}
-        variant={reflectionVariant ? 'reflection' : 'default'}
-        onConfirm={shared.onConfirmProposal}
-        onReject={shared.onRejectProposal}
-        onUndo={shared.onUndoExecution}
-        onInspect={(proposalId) => shared.onInspect({ tab: 'actions', proposalId })}
-      />
-    );
-  }
-
   if (block.kind === 'execution-status') {
     return (
       <div key={`${message.id}-executions`} className="aiwb-card-stack">
@@ -823,11 +778,22 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   retryQuickMode?: AIChatMessageQuickMode;
   /** 关联到本条消息的待审批 Agent 运行（列表层按 assistantMessageId 派生以保持非匹配行引用稳定）。 */
   pendingRuns?: readonly AgentPendingRunSummary[];
+  /** 本条消息关联待审批运行的共享草稿（勾选与编辑），按消息隔离以保持无关行 memo 命中。 */
+  pendingApprovalDraftByRunId?: Readonly<Record<string, AgentPendingApprovalDraftState>>;
   /** 本条消息关联待审批运行的冲突告警文案（列表层派生以隔离跨消息干扰）。 */
   conflictByRunId?: Readonly<Record<string, string>>;
   shared: ChatMessageRowSharedProps;
 }) {
-  const { message, isLatest, retryText, retryQuickMode, pendingRuns, conflictByRunId, shared } = item;
+  const {
+    message,
+    isLatest,
+    retryText,
+    retryQuickMode,
+    pendingRuns,
+    pendingApprovalDraftByRunId,
+    conflictByRunId,
+    shared,
+  } = item;
   // 渲染计数观察（流式#1 验收线）：effect 仅在本行真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
@@ -1043,6 +1009,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 key={run.runId}
                 pendingRun={run}
                 presentation="inline-summary"
+                selectedToolCallIds={pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
+                editedValuesByToolCallId={pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+                onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
+                onEditedValuesChange={shared.onPendingApprovalEditsChange}
                 onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
                 busy={shared.busyAgentRunIds?.has(run.runId)}
                 conflictMessage={conflictByRunId?.[run.runId]}
@@ -1067,15 +1037,10 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
   // 行间共享 props 派生：不含 messages（行组件不需要），
   // 流式 flush 只改 messages 时 shared 引用不变 → 非流式历史行全部命中 memo。
   const shared = useMemo<ChatMessageRowSharedProps>(() => ({
-    proposals: props.proposals,
     executions: props.executions,
     reflectionLetters: props.reflectionLetters,
     runtimeMode: props.runtimeMode,
-    onConfirmAllCandidates: props.onConfirmAllCandidates,
-    onIgnoreAllCandidates: props.onIgnoreAllCandidates,
     onInspect: props.onInspect,
-    onConfirmProposal: props.onConfirmProposal,
-    onRejectProposal: props.onRejectProposal,
     onUndoExecution: props.onUndoExecution,
     onAnswerClarification: props.onAnswerClarification,
     clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
@@ -1085,22 +1050,17 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onApproveAgentRun: props.onApproveAgentRun,
     onRejectAgentRun: props.onRejectAgentRun,
     onRefreshAgentConflict: props.onRefreshAgentConflict,
+    onPendingApprovalSelectionChange: props.onPendingApprovalSelectionChange,
+    onPendingApprovalEditsChange: props.onPendingApprovalEditsChange,
     busy: props.busy,
-    candidateBusy: props.candidateBusy,
     savingNoteMessageIds: props.savingNoteMessageIds,
     busyAgentRunIds: props.busyAgentRunIds,
-    busyProposalIds: props.busyProposalIds,
     busyExecutionIds: props.busyExecutionIds,
   }), [
-    props.proposals,
     props.executions,
     props.reflectionLetters,
     props.runtimeMode,
-    props.onConfirmAllCandidates,
-    props.onIgnoreAllCandidates,
     props.onInspect,
-    props.onConfirmProposal,
-    props.onRejectProposal,
     props.onUndoExecution,
     props.onAnswerClarification,
     props.clarificationStatusByQuestionId,
@@ -1110,11 +1070,11 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onApproveAgentRun,
     props.onRejectAgentRun,
     props.onRefreshAgentConflict,
+    props.onPendingApprovalSelectionChange,
+    props.onPendingApprovalEditsChange,
     props.busy,
-    props.candidateBusy,
     props.savingNoteMessageIds,
     props.busyAgentRunIds,
-    props.busyProposalIds,
     props.busyExecutionIds,
   ]);
 
@@ -1133,6 +1093,28 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     }
     return map;
   }, [props.pendingAgentRuns]);
+
+  const pendingApprovalDraftsByMessageId = useMemo(() => {
+    if (!props.pendingApprovalDraftByRunId || pendingRunsByMessageId.size === 0) {
+      return EMPTY_APPROVAL_DRAFTS_MAP;
+    }
+    const map = new Map<string, Readonly<Record<string, AgentPendingApprovalDraftState>>>();
+    for (const [messageId, runs] of pendingRunsByMessageId.entries()) {
+      const scoped: Record<string, AgentPendingApprovalDraftState> = {};
+      let hasAny = false;
+      for (const run of runs) {
+        const draft = props.pendingApprovalDraftByRunId[run.runId];
+        if (draft) {
+          scoped[run.runId] = draft;
+          hasAny = true;
+        }
+      }
+      if (hasAny) {
+        map.set(messageId, scoped);
+      }
+    }
+    return map;
+  }, [pendingRunsByMessageId, props.pendingApprovalDraftByRunId]);
 
   const conflictsByMessageId = useMemo(() => {
     if (!props.agentConflictByRunId || pendingRunsByMessageId.size === 0) {
@@ -1195,6 +1177,11 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
             pendingRuns={
               message.role === 'assistant'
                 ? pendingRunsByMessageId.get(message.id)
+                : undefined
+            }
+            pendingApprovalDraftByRunId={
+              message.role === 'assistant'
+                ? pendingApprovalDraftsByMessageId.get(message.id)
                 : undefined
             }
             conflictByRunId={

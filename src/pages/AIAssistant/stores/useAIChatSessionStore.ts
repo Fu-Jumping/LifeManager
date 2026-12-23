@@ -1,0 +1,1516 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from 'react';
+import {
+  readAIChatActiveSessionId,
+  readAIChatSidebarCollapsed,
+  readLastWorkbenchAIChatSessionId,
+  writeAIChatActiveSessionId,
+  writeAIChatSidebarCollapsed,
+  writeLastWorkbenchAIChatSessionId,
+} from '../../../components/AIAssistant/conversationSidebarUtils';
+import type {
+  AIInspectorSelection,
+  AIInspectorTab,
+} from '../../../components/AIAssistant/useAIChatController';
+import { listActiveReflectionLetters } from '../../../commands/reflectionLetters';
+import { aiChatRepository } from '../../../repositories/aiChatRepository';
+import {
+  clearLocalAIAssistantDraft,
+  getLocalAIAssistantDraftScopeKey,
+  writeLocalAIAssistantDraft,
+  type AIAssistantLocalDraftSnapshot,
+} from '../../../services/aiAssistantDraftStorage';
+import {
+  isAgentRuntimeAvailable,
+  listPendingAgentRuns,
+} from '../../../services/aiAgentBridge';
+import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
+import { resolveWellnessActiveDate } from '../../../services/wellnessTrends';
+import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
+import {
+  getQuickTaskModeById,
+  getQuickTaskModeByLabel,
+  type AIQuickTaskModeDefinition,
+  type AIQuickTaskModeId,
+} from '../../../shared/ai/quickTaskModes';
+import type { ReflectionLetter } from '../../../types';
+import type {
+  AIAssistantDefaultToolState,
+  AIAssistantEntryContext,
+  AIActionExecution,
+  AIChatMessage,
+  AIChatMessageQuickMode,
+  AIChatSession,
+  AIClarificationState,
+  AIModelReasoningEffort,
+  AIModelRuntimeSettings,
+  AIReplyLength,
+} from '../../../types/ai';
+import type { AgentPendingRunSummary } from '../../../types/aiAgent';
+import { formatLogicalDate } from '../../../utils/logicalDate';
+import {
+  buildChatClarificationStatusByQuestionId,
+  cloneEntryContext,
+  createEphemeralAIChatSessionId,
+  createTransientAIChatSession,
+  DEFAULT_CHAT_TOOL_STATE,
+  EMPTY_CLARIFICATION_SELECTION_DRAFT,
+  EMPTY_CLARIFICATION_THREAD_DRAFT,
+  hasMeaningfulComposerText,
+  normalizeChatRuntimeSettings,
+  normalizeChatToolState,
+  readMeaningfulRecoverableDraft,
+  resolveAIChatTopicKeys,
+  resolveSessionEffectiveModel,
+  selectActiveChatSession,
+} from '../utils/aiAssistantPageHelpers';
+
+export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
+
+export interface SessionStoreBridgeCallbacks {
+  isTurnBusy: () => boolean;
+  setPendingRuns: (runs: AgentPendingRunSummary[]) => void;
+  resetTransientState: () => void;
+  cleanupIncognitoPendingRuns: () => void;
+}
+
+export interface UseAIChatSessionStoreOptions {
+  settingsLoaded: boolean;
+  surfaceMode: 'workbench' | 'drawer';
+  isSurfaceActive: boolean;
+  entryContext: AIAssistantEntryContext | null;
+  providerPreset: AIProviderPreset;
+  normalizedModel: string;
+  streamingEnabled: boolean;
+  defaultReplyLength: AIReplyLength;
+  dayStartHour: number;
+  logicalToday: string;
+  defaultInspectorOpen?: boolean;
+  bridgeCallbacksRef?: { current: SessionStoreBridgeCallbacks | null };
+}
+
+interface SessionStoreState {
+  sessions: AIChatSession[];
+  activeSession: AIChatSession | null;
+  messages: AIChatMessage[];
+  executions: AIActionExecution[];
+  persistedExecutions: AIActionExecution[];
+  clarifications: AIClarificationState[];
+  /** 全页唯一输入框文本真源（Single Input Text Source of Truth）。 */
+  composerText: string;
+  activeQuickMode: AIQuickTaskModeDefinition | null;
+  chatModel: string;
+  chatReasoningEffort: AIModelReasoningEffort;
+  chatReplyLength: AIReplyLength;
+  chatToolState: AIAssistantDefaultToolState;
+  sidebarOpen: boolean;
+  inspectorOpen: boolean;
+  inspectorSelection: AIInspectorSelection | null;
+  composerFocusSignal: number;
+  incognito: boolean;
+  workingEntryContext: AIAssistantEntryContext | null;
+  resolvedActiveDate: string;
+  reflectionLetters: ReflectionLetter[];
+  streamVersion: number;
+}
+
+type SessionStoreAction =
+  | { type: 'SET_SESSIONS'; sessions: AIChatSession[] }
+  | { type: 'SET_ACTIVE_SESSION'; session: AIChatSession | null }
+  | { type: 'UPDATE_ACTIVE_SESSION'; updater: (current: AIChatSession | null) => AIChatSession | null }
+  | { type: 'SET_MESSAGES'; messages: AIChatMessage[]; bumpStream?: boolean }
+  | { type: 'UPDATE_MESSAGES'; updater: (current: AIChatMessage[]) => AIChatMessage[]; bumpStream?: boolean }
+  | { type: 'UPSERT_EXECUTION'; execution: AIActionExecution; includePersisted?: boolean }
+  | { type: 'PREPEND_EXECUTIONS'; executions: AIActionExecution[]; includePersisted?: boolean }
+  | { type: 'SET_PERSISTED_EXECUTIONS'; executions: AIActionExecution[] }
+  | { type: 'SET_CLARIFICATIONS'; clarifications: AIClarificationState[] }
+  | { type: 'SET_COMPOSER_TEXT'; value: string }
+  | { type: 'SET_ACTIVE_QUICK_MODE'; mode: AIQuickTaskModeDefinition | null; focusComposer?: boolean }
+  | { type: 'SET_MODEL'; model: string }
+  | { type: 'SET_REASONING_EFFORT'; effort: AIModelReasoningEffort }
+  | { type: 'SET_REPLY_LENGTH'; replyLength: AIReplyLength }
+  | { type: 'SET_TOOL_STATE'; toolState: AIAssistantDefaultToolState }
+  | { type: 'TOGGLE_SIDEBAR' }
+  | { type: 'OPEN_INSPECTOR'; selection: AIInspectorSelection }
+  | { type: 'SELECT_INSPECTOR_TAB'; tab: AIInspectorTab }
+  | { type: 'CLOSE_INSPECTOR' }
+  | { type: 'FOCUS_COMPOSER' }
+  | { type: 'SET_WORKING_ENTRY_CONTEXT'; context: AIAssistantEntryContext | null }
+  | { type: 'SET_RESOLVED_ACTIVE_DATE'; date: string }
+  | { type: 'SET_REFLECTION_LETTERS'; letters: ReflectionLetter[] }
+  | { type: 'BUMP_STREAM_VERSION' }
+  | { type: 'MARK_CONTEXT_EXCLUDED'; clearedAt: string }
+  | { type: 'CLEAR_MESSAGES' }
+  | {
+      type: 'HYDRATE_SESSION_BUNDLE';
+      sessions?: AIChatSession[];
+      session?: AIChatSession | null;
+      messages?: AIChatMessage[];
+      executions?: AIActionExecution[];
+      persistedExecutions?: AIActionExecution[];
+      clarifications?: AIClarificationState[];
+      composerText?: string;
+      inspectorOpen?: boolean;
+      inspectorSelection?: AIInspectorSelection | null;
+      chatModel?: string;
+      chatReasoningEffort?: AIModelReasoningEffort;
+      chatReplyLength?: AIReplyLength;
+      chatToolState?: AIAssistantDefaultToolState;
+    }
+  | { type: 'ENTER_INCOGNITO' }
+  | { type: 'EXIT_INCOGNITO'; restoredComposerText: string };
+
+const sessionStoreReducer = (
+  state: SessionStoreState,
+  action: SessionStoreAction,
+): SessionStoreState => {
+  switch (action.type) {
+    case 'SET_SESSIONS':
+      return { ...state, sessions: action.sessions };
+    case 'SET_ACTIVE_SESSION':
+      return { ...state, activeSession: action.session };
+    case 'UPDATE_ACTIVE_SESSION':
+      return { ...state, activeSession: action.updater(state.activeSession) };
+    case 'SET_MESSAGES':
+      return {
+        ...state,
+        messages: action.messages,
+        streamVersion: action.bumpStream ? state.streamVersion + 1 : state.streamVersion,
+      };
+    case 'UPDATE_MESSAGES':
+      return {
+        ...state,
+        messages: action.updater(state.messages),
+        streamVersion: action.bumpStream ? state.streamVersion + 1 : state.streamVersion,
+      };
+    case 'UPSERT_EXECUTION': {
+      const nextExecutions = state.executions.some((item) => item.id === action.execution.id)
+        ? state.executions.map((item) => (item.id === action.execution.id ? action.execution : item))
+        : [...state.executions, action.execution];
+      const nextPersisted = action.includePersisted
+        ? (
+            state.persistedExecutions.some((item) => item.id === action.execution.id)
+              ? state.persistedExecutions.map((item) =>
+                (item.id === action.execution.id ? action.execution : item))
+              : [action.execution, ...state.persistedExecutions]
+          )
+        : state.persistedExecutions;
+      return {
+        ...state,
+        executions: nextExecutions,
+        persistedExecutions: nextPersisted,
+      };
+    }
+    case 'PREPEND_EXECUTIONS': {
+      if (action.executions.length === 0) {
+        return state;
+      }
+      const seen = new Set(action.executions.map((item) => item.id));
+      const nextExecutions = [
+        ...state.executions.filter((item) => !seen.has(item.id)),
+        ...action.executions,
+      ];
+      const nextPersisted = action.includePersisted
+        ? [
+            ...action.executions,
+            ...state.persistedExecutions.filter((item) => !seen.has(item.id)),
+          ]
+        : state.persistedExecutions;
+      return {
+        ...state,
+        executions: nextExecutions,
+        persistedExecutions: nextPersisted,
+      };
+    }
+    case 'SET_PERSISTED_EXECUTIONS':
+      return { ...state, persistedExecutions: action.executions };
+    case 'SET_CLARIFICATIONS':
+      return { ...state, clarifications: action.clarifications };
+    case 'SET_COMPOSER_TEXT':
+      return state.composerText === action.value
+        ? state
+        : { ...state, composerText: action.value };
+    case 'SET_ACTIVE_QUICK_MODE':
+      return {
+        ...state,
+        activeQuickMode: action.mode,
+        composerFocusSignal: action.focusComposer
+          ? state.composerFocusSignal + 1
+          : state.composerFocusSignal,
+      };
+    case 'SET_MODEL':
+      return state.chatModel === action.model ? state : { ...state, chatModel: action.model };
+    case 'SET_REASONING_EFFORT':
+      return state.chatReasoningEffort === action.effort
+        ? state
+        : { ...state, chatReasoningEffort: action.effort };
+    case 'SET_REPLY_LENGTH':
+      return state.chatReplyLength === action.replyLength
+        ? state
+        : { ...state, chatReplyLength: action.replyLength };
+    case 'SET_TOOL_STATE':
+      return { ...state, chatToolState: action.toolState };
+    case 'TOGGLE_SIDEBAR':
+      return { ...state, sidebarOpen: !state.sidebarOpen };
+    case 'OPEN_INSPECTOR':
+      return {
+        ...state,
+        inspectorSelection: { ...state.inspectorSelection, ...action.selection },
+        inspectorOpen: true,
+      };
+    case 'SELECT_INSPECTOR_TAB':
+      return {
+        ...state,
+        inspectorSelection: { tab: action.tab },
+        inspectorOpen: true,
+      };
+    case 'CLOSE_INSPECTOR':
+      return state.inspectorOpen ? { ...state, inspectorOpen: false } : state;
+    case 'FOCUS_COMPOSER':
+      return { ...state, composerFocusSignal: state.composerFocusSignal + 1 };
+    case 'SET_WORKING_ENTRY_CONTEXT':
+      return { ...state, workingEntryContext: action.context };
+    case 'SET_RESOLVED_ACTIVE_DATE':
+      return state.resolvedActiveDate === action.date
+        ? state
+        : { ...state, resolvedActiveDate: action.date };
+    case 'SET_REFLECTION_LETTERS':
+      return { ...state, reflectionLetters: action.letters };
+    case 'BUMP_STREAM_VERSION':
+      return { ...state, streamVersion: state.streamVersion + 1 };
+    case 'MARK_CONTEXT_EXCLUDED':
+      return {
+        ...state,
+        messages: state.messages.map((message) => ({ ...message, contextExcluded: true })),
+        activeSession: state.activeSession
+          ? {
+              ...state.activeSession,
+              contextClearedAt: action.clearedAt,
+              updatedAt: action.clearedAt,
+            }
+          : null,
+      };
+    case 'CLEAR_MESSAGES':
+      return { ...state, messages: [], executions: [] };
+    case 'HYDRATE_SESSION_BUNDLE':
+      return {
+        ...state,
+        sessions: action.sessions ?? state.sessions,
+        activeSession: 'session' in action ? (action.session ?? null) : state.activeSession,
+        messages: action.messages ?? state.messages,
+        executions: action.executions ?? state.executions,
+        persistedExecutions: action.persistedExecutions ?? state.persistedExecutions,
+        clarifications: action.clarifications ?? state.clarifications,
+        composerText: typeof action.composerText === 'string'
+          ? action.composerText
+          : state.composerText,
+        inspectorOpen: typeof action.inspectorOpen === 'boolean'
+          ? action.inspectorOpen
+          : state.inspectorOpen,
+        inspectorSelection: 'inspectorSelection' in action
+          ? (action.inspectorSelection ?? null)
+          : state.inspectorSelection,
+        chatModel: typeof action.chatModel === 'string' ? action.chatModel : state.chatModel,
+        chatReasoningEffort: action.chatReasoningEffort ?? state.chatReasoningEffort,
+        chatReplyLength: action.chatReplyLength ?? state.chatReplyLength,
+        chatToolState: action.chatToolState ?? state.chatToolState,
+      };
+    case 'ENTER_INCOGNITO':
+      return {
+        ...state,
+        incognito: true,
+        composerText: '',
+        activeQuickMode: null,
+      };
+    case 'EXIT_INCOGNITO':
+      return {
+        ...state,
+        incognito: false,
+        messages: [],
+        executions: [],
+        clarifications: [],
+        composerText: action.restoredComposerText,
+        activeQuickMode: null,
+      };
+  }
+};
+
+export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
+  const isDrawerSurface = options.surfaceMode === 'drawer';
+
+  const [state, dispatch] = useReducer(sessionStoreReducer, options, (init) => {
+    const initialWorkingEntry = cloneEntryContext(init.entryContext);
+    const activeEntry = initialWorkingEntry ?? init.entryContext;
+    const restoredDraft = readMeaningfulRecoverableDraft(activeEntry);
+    const initialIsDrawer = init.surfaceMode === 'drawer';
+    return {
+      sessions: [],
+      activeSession: null,
+      messages: [],
+      executions: [],
+      persistedExecutions: [],
+      clarifications: [],
+      composerText: restoredDraft?.chatComposerText?.trim() ? restoredDraft.chatComposerText : '',
+      activeQuickMode: null,
+      chatModel: '',
+      chatReasoningEffort: 'default' as AIModelReasoningEffort,
+      chatReplyLength: init.defaultReplyLength,
+      chatToolState: DEFAULT_CHAT_TOOL_STATE,
+      sidebarOpen: !readAIChatSidebarCollapsed(),
+      inspectorOpen: initialIsDrawer
+        ? false
+        : (restoredDraft?.chatInspectorOpen ?? init.defaultInspectorOpen ?? false),
+      inspectorSelection: initialIsDrawer
+        ? null
+        : (restoredDraft?.chatInspectorSelection ?? null),
+      composerFocusSignal: 0,
+      incognito: false,
+      workingEntryContext: initialWorkingEntry,
+      resolvedActiveDate: resolveWellnessActiveDate(
+        activeEntry?.activeDate,
+        formatLogicalDate(new Date(), init.dayStartHour),
+      ),
+      reflectionLetters: [],
+      streamVersion: 0,
+    };
+  });
+
+  const activeEntryContext = state.workingEntryContext ?? options.entryContext;
+  const effectiveActiveDate = state.resolvedActiveDate;
+  const activeChatModel = state.chatModel || options.normalizedModel || 'gpt-4.1-mini';
+
+  const chatRuntimeSettings = useMemo<AIModelRuntimeSettings>(() => {
+    const isSessionOverride = state.activeSession?.runtimeSettings?.modelSource === 'session-override';
+    return {
+      mode: 'standard',
+      model: activeChatModel,
+      modelSource: isSessionOverride ? 'session-override' : 'global',
+      providerPreset: isSessionOverride
+        ? (state.activeSession?.runtimeSettings?.providerPreset ?? options.providerPreset)
+        : options.providerPreset,
+      temperature: 0.7,
+      topP: 1,
+      streaming: options.streamingEnabled,
+      reasoningEffort: state.chatReasoningEffort,
+      replyLength: state.chatReplyLength,
+      autoCollapseThinking: true,
+    };
+  }, [
+    activeChatModel,
+    options.providerPreset,
+    options.streamingEnabled,
+    state.activeSession?.runtimeSettings?.modelSource,
+    state.activeSession?.runtimeSettings?.providerPreset,
+    state.chatReasoningEffort,
+    state.chatReplyLength,
+  ]);
+
+  const chatTopicKeys = useMemo(
+    () => resolveAIChatTopicKeys(activeEntryContext, effectiveActiveDate),
+    [activeEntryContext, effectiveActiveDate],
+  );
+  const chatTopicKey = chatTopicKeys[0] ?? 'source:ai-assistant';
+
+  const fallbackChatSession = useMemo<AIChatSession>(() => createTransientAIChatSession({
+    topicKey: chatTopicKey,
+    activeDate: effectiveActiveDate,
+    runtimeSettings: chatRuntimeSettings,
+    toolState: state.chatToolState,
+  }), [chatRuntimeSettings, chatTopicKey, effectiveActiveDate, state.chatToolState]);
+
+  const chatSession = state.activeSession ?? fallbackChatSession;
+
+  const clarificationStatusByQuestionId = useMemo(
+    () => buildChatClarificationStatusByQuestionId(state.clarifications),
+    [state.clarifications],
+  );
+  const pendingClarifications = useMemo(
+    () => state.clarifications.filter((item) => item.status === 'pending'),
+    [state.clarifications],
+  );
+
+  /** 集中式最新值引用（替代旧 18 个分散镜像 Ref，供异步回调无陈旧闭包读取）。 */
+  const latestRef = useRef({
+    options,
+    state,
+    activeEntryContext,
+    effectiveActiveDate,
+    activeChatModel,
+    chatRuntimeSettings,
+    chatTopicKeys,
+    chatTopicKey,
+    chatSession,
+    isDrawerSurface,
+  });
+  useLayoutEffect(() => {
+    latestRef.current = {
+      options,
+      state,
+      activeEntryContext,
+      effectiveActiveDate,
+      activeChatModel,
+      chatRuntimeSettings,
+      chatTopicKeys,
+      chatTopicKey,
+      chatSession,
+      isDrawerSurface,
+    };
+  });
+
+  /** 会话水合与同步状态机控制位（单 Ref 集中管理）。 */
+  const lifecycleRef = useRef({
+    sessionLoadSeq: 0,
+    hasExplicitSessionModel: false,
+    userSelectedModel: false,
+    hasExplicitSessionReplyLength: false,
+    userSelectedReplyLength: false,
+    prevGlobalModel: options.normalizedModel,
+    prevProviderPreset: options.providerPreset,
+    prevSettingsLoaded: options.settingsLoaded,
+    surfaceActivationMounted: false,
+    hasHydratedScope: null as string | null,
+    prevIsSurfaceActive: options.isSurfaceActive,
+    prevSurfaceTrigger: {
+      surfaceMode: options.surfaceMode,
+      entryRequestId: options.entryContext?.requestId ?? null,
+    },
+    syncTriggeredThisTurn: false,
+    appliedEntryRequestId: null as string | null,
+    draftScopeKey: getLocalAIAssistantDraftScopeKey(options.entryContext),
+  });
+
+  const markSyncTriggeredThisTurn = useCallback(() => {
+    lifecycleRef.current.syncTriggeredThisTurn = true;
+    queueMicrotask(() => {
+      lifecycleRef.current.syncTriggeredThisTurn = false;
+    });
+  }, []);
+
+  const isTurnBusy = useCallback(
+    () => latestRef.current.options.bridgeCallbacksRef?.current?.isTurnBusy() ?? false,
+    [],
+  );
+
+  // 1. 逻辑日期跟踪（无入口日期跟随逻辑今天，有入口日期保持冻结）+ 抽屉自动收起右栏。
+  useEffect(() => {
+    if (isDrawerSurface) {
+      dispatch({ type: 'CLOSE_INSPECTOR' });
+    }
+    const entryDate = activeEntryContext?.activeDate;
+    if (entryDate) {
+      dispatch({
+        type: 'SET_RESOLVED_ACTIVE_DATE',
+        date: resolveWellnessActiveDate(
+          entryDate,
+          formatLogicalDate(new Date(), options.dayStartHour),
+        ),
+      });
+      return undefined;
+    }
+    if (options.logicalToday) {
+      dispatch({ type: 'SET_RESOLVED_ACTIVE_DATE', date: options.logicalToday });
+      return undefined;
+    }
+    const syncToToday = () => {
+      dispatch({
+        type: 'SET_RESOLVED_ACTIVE_DATE',
+        date: formatLogicalDate(new Date(), options.dayStartHour),
+      });
+    };
+    syncToToday();
+    const intervalId = window.setInterval(syncToToday, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncToToday();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    activeEntryContext?.activeDate,
+    isDrawerSurface,
+    options.dayStartHour,
+    options.entryContext?.requestId,
+    options.logicalToday,
+  ]);
+
+  // 2. 全局模型 / 默认回复篇幅同步（保留 RC-3 防卡死机制：跨服务商 / 失败会话自动解黏）。
+  useEffect(() => {
+    const lc = lifecycleRef.current;
+    if (options.settingsLoaded && !lc.hasExplicitSessionReplyLength && !lc.userSelectedReplyLength) {
+      dispatch({ type: 'SET_REPLY_LENGTH', replyLength: options.defaultReplyLength });
+    }
+
+    const prevGlobalModel = lc.prevGlobalModel;
+    const prevProviderPreset = lc.prevProviderPreset;
+    const prevSettingsLoaded = lc.prevSettingsLoaded;
+    lc.prevGlobalModel = options.normalizedModel;
+    lc.prevProviderPreset = options.providerPreset;
+    lc.prevSettingsLoaded = options.settingsLoaded;
+
+    if (!options.normalizedModel) {
+      return;
+    }
+
+    const globalModelChanged = Boolean(prevGlobalModel && prevGlobalModel !== options.normalizedModel);
+    const globalProviderChanged = Boolean(
+      prevProviderPreset && options.providerPreset && prevProviderPreset !== options.providerPreset,
+    );
+    const settingsJustLoaded = options.settingsLoaded && !prevSettingsLoaded;
+
+    const currentSession = latestRef.current.state.activeSession ?? latestRef.current.chatSession;
+    const currentMessages = latestRef.current.state.messages;
+
+    let shouldSyncGlobalModel = !lc.hasExplicitSessionModel && !lc.userSelectedModel;
+    if (!shouldSyncGlobalModel && (globalModelChanged || globalProviderChanged || settingsJustLoaded)) {
+      const assistantMessages = currentMessages.filter((message) => message.role === 'assistant');
+      const lastAssistantMessage = assistantMessages[assistantMessages.length - 1];
+      const isFailedSession = lastAssistantMessage?.status === 'failed';
+      const isCrossProvider = Boolean(
+        globalProviderChanged
+        || (
+          options.settingsLoaded
+          && options.providerPreset
+          && currentSession?.runtimeSettings?.providerPreset
+          && currentSession.runtimeSettings.providerPreset !== options.providerPreset
+        ),
+      );
+      if (isCrossProvider || isFailedSession) {
+        shouldSyncGlobalModel = true;
+      } else if (!lc.userSelectedModel) {
+        const resolved = resolveSessionEffectiveModel({
+          session: currentSession,
+          messages: currentMessages,
+          globalModel: options.normalizedModel,
+          globalProviderPreset: options.settingsLoaded ? options.providerPreset : undefined,
+        });
+        shouldSyncGlobalModel = !resolved.isExplicitOverride;
+      }
+    }
+
+    if (!shouldSyncGlobalModel) {
+      return;
+    }
+
+    lc.hasExplicitSessionModel = false;
+    lc.userSelectedModel = false;
+    dispatch({ type: 'SET_MODEL', model: options.normalizedModel });
+    dispatch({
+      type: 'UPDATE_ACTIVE_SESSION',
+      updater: (current) => (
+        current
+          ? {
+              ...current,
+              runtimeSettings: {
+                ...normalizeChatRuntimeSettings(
+                  current.runtimeSettings,
+                  latestRef.current.chatRuntimeSettings,
+                ),
+                model: options.normalizedModel,
+                modelSource: 'global',
+                ...(options.providerPreset ? { providerPreset: options.providerPreset } : {}),
+              },
+            }
+          : current
+      ),
+    });
+  }, [
+    options.defaultReplyLength,
+    options.normalizedModel,
+    options.providerPreset,
+    options.settingsLoaded,
+  ]);
+
+  // 3. 单一草稿落盘与入口上下文应用（无痕态严格不读不写 localStorage，保留用户正常草稿不被破坏）。
+  const persistComposerDraftToStorage = useCallback((draftText: string) => {
+    const cur = latestRef.current;
+    if (cur.state.incognito) {
+      return;
+    }
+    const scopeKey = lifecycleRef.current.draftScopeKey;
+    if (!hasMeaningfulComposerText(draftText, cur.activeEntryContext)) {
+      return;
+    }
+    const existing = cur.isDrawerSurface
+      ? readMeaningfulRecoverableDraft(cur.activeEntryContext)
+      : null;
+    const snapshot: AIAssistantLocalDraftSnapshot = {
+      savedAt: new Date().toISOString(),
+      input: draftText,
+      chatComposerText: draftText,
+      followUpInput: '',
+      clarificationThread: EMPTY_CLARIFICATION_THREAD_DRAFT,
+      clarificationSelections: EMPTY_CLARIFICATION_SELECTION_DRAFT,
+      parseResult: null,
+      chatInspectorOpen: cur.isDrawerSurface
+        ? existing?.chatInspectorOpen
+        : cur.state.inspectorOpen,
+      chatInspectorSelection: cur.isDrawerSurface
+        ? existing?.chatInspectorSelection
+        : cur.state.inspectorSelection,
+    };
+    writeLocalAIAssistantDraft(snapshot, scopeKey);
+  }, []);
+
+  const clearSentComposerDraft = useCallback(() => {
+    if (latestRef.current.state.incognito) {
+      return;
+    }
+    clearLocalAIAssistantDraft(lifecycleRef.current.draftScopeKey);
+  }, []);
+
+  useEffect(() => {
+    if (state.incognito) {
+      return;
+    }
+    if (hasMeaningfulComposerText(state.composerText, activeEntryContext)) {
+      persistComposerDraftToStorage(state.composerText);
+    }
+  }, [
+    activeEntryContext,
+    persistComposerDraftToStorage,
+    state.composerText,
+    state.incognito,
+    state.inspectorOpen,
+    state.inspectorSelection,
+  ]);
+
+  useEffect(() => {
+    if (!options.isSurfaceActive) {
+      return;
+    }
+    const lc = lifecycleRef.current;
+    const incomingEntry = options.entryContext;
+    if (!incomingEntry) {
+      if (hasMeaningfulComposerText(latestRef.current.state.composerText, activeEntryContext)) {
+        return;
+      }
+      lc.appliedEntryRequestId = null;
+      lc.draftScopeKey = getLocalAIAssistantDraftScopeKey(null);
+      if (state.workingEntryContext) {
+        dispatch({ type: 'SET_WORKING_ENTRY_CONTEXT', context: null });
+      }
+      return;
+    }
+
+    if (lc.appliedEntryRequestId === incomingEntry.requestId) {
+      return;
+    }
+    if (hasMeaningfulComposerText(latestRef.current.state.composerText, activeEntryContext)) {
+      return;
+    }
+
+    lc.appliedEntryRequestId = incomingEntry.requestId;
+    lc.draftScopeKey = getLocalAIAssistantDraftScopeKey(incomingEntry);
+    dispatch({ type: 'SET_WORKING_ENTRY_CONTEXT', context: cloneEntryContext(incomingEntry) });
+
+    if (incomingEntry.initialIntent === 'weekly-reflection') {
+      const normalizedSuggested = (incomingEntry.suggestedInput ?? '').trim();
+      const shouldPrefill = Boolean(
+        normalizedSuggested
+        && normalizedSuggested !== '帮我做本周复盘'
+        && normalizedSuggested !== '请帮我做一次本周复盘',
+      );
+      dispatch({ type: 'SET_COMPOSER_TEXT', value: shouldPrefill ? normalizedSuggested : '' });
+      const weeklyMode = getQuickTaskModeById('weekly-reflection');
+      if (weeklyMode) {
+        dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: weeklyMode, focusComposer: true });
+      }
+      return;
+    }
+
+    dispatch({ type: 'SET_COMPOSER_TEXT', value: '' });
+  }, [
+    activeEntryContext,
+    options.entryContext,
+    options.isSurfaceActive,
+    state.workingEntryContext,
+  ]);
+
+  // 4. 会话水合、双表面激活同步（BUG-05b）与复盘信刷新。
+  const syncCurrentSurfaceSession = useCallback(async () => {
+    const cur = latestRef.current;
+    if (!cur.options.isSurfaceActive || isTurnBusy() || cur.state.incognito) {
+      return;
+    }
+
+    const lc = lifecycleRef.current;
+    const seq = ++lc.sessionLoadSeq;
+    try {
+      const sessions = await aiChatRepository.readActiveSessions();
+      if (seq !== lc.sessionLoadSeq || isTurnBusy() || latestRef.current.state.incognito) {
+        return;
+      }
+
+      const currentActive = latestRef.current.state.activeSession;
+      const currentInDb = currentActive?.id
+        ? sessions.find((session) => session.id === currentActive.id && !session.archivedAt) ?? null
+        : null;
+
+      const hasExplicitEntryIntent = Boolean(
+        latestRef.current.activeEntryContext?.suggestedInput?.trim(),
+      );
+      const lastWorkbenchSessionId =
+        latestRef.current.options.surfaceMode === 'workbench' && !hasExplicitEntryIntent
+          ? readLastWorkbenchAIChatSessionId()
+          : null;
+      const lastWorkbenchSession = lastWorkbenchSessionId
+        ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt) ?? null
+        : null;
+      const pointerSessionId = readAIChatActiveSessionId(latestRef.current.chatTopicKey);
+      const pointerSession = pointerSessionId
+        ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt) ?? null
+        : null;
+      const fallbackPersistedSession =
+        lastWorkbenchSession
+        ?? pointerSession
+        ?? selectActiveChatSession(sessions, latestRef.current.chatTopicKeys)
+        ?? null;
+
+      const targetSession =
+        currentInDb
+        ?? (latestRef.current.state.messages.length === 0 ? fallbackPersistedSession : null)
+        ?? currentActive;
+
+      if (!targetSession) {
+        dispatch({ type: 'SET_SESSIONS', sessions });
+        return;
+      }
+
+      const [messages, executions, pendingRuns, allExecutions] = await Promise.all([
+        aiChatRepository.readMessages(targetSession.id),
+        aiChatRepository.readExecutions(targetSession.id),
+        isAgentRuntimeAvailable()
+          ? listPendingAgentRuns(targetSession.id).catch(() => [] as AgentPendingRunSummary[])
+          : Promise.resolve([] as AgentPendingRunSummary[]),
+        aiChatRepository.readAllExecutions().catch(() => null),
+      ]);
+
+      if (seq !== lc.sessionLoadSeq || isTurnBusy() || latestRef.current.state.incognito) {
+        return;
+      }
+
+      latestRef.current.options.bridgeCallbacksRef?.current?.setPendingRuns(pendingRuns);
+      dispatch({
+        type: 'HYDRATE_SESSION_BUNDLE',
+        sessions,
+        session: targetSession,
+        messages,
+        executions,
+        ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+        clarifications: targetSession.clarifications ?? [],
+      });
+    } catch {
+      // 同步拉取失败保留当前内存会话，不打断交互。
+    }
+  }, [isTurnBusy]);
+
+  useEffect(() => {
+    if (!options.isSurfaceActive) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const lc = lifecycleRef.current;
+    const currentScopeKey = `${chatTopicKey}::${effectiveActiveDate}`;
+
+    // 刷新复盘信并仅在活跃态监听 DB 更新与表面同步事件（BUG-05b）。
+    const refreshLetters = () => {
+      void listActiveReflectionLetters()
+        .then((letters) => {
+          if (!cancelled) {
+            dispatch({ type: 'SET_REFLECTION_LETTERS', letters });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            dispatch({ type: 'SET_REFLECTION_LETTERS', letters: [] });
+          }
+        });
+    };
+    refreshLetters();
+
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+      if (detail?.key && detail.key !== 'reflectionLetters' && detail.key !== 'all') {
+        return;
+      }
+      refreshLetters();
+    };
+    const handleSurfaceSync = () => {
+      if (lc.syncTriggeredThisTurn) {
+        return;
+      }
+      void syncCurrentSurfaceSession();
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    window.addEventListener(AI_SURFACE_SYNC_EVENT, handleSurfaceSync);
+
+    const prevTrigger = lc.prevSurfaceTrigger;
+    const prevActive = lc.prevIsSurfaceActive;
+    const entryRequestId = options.entryContext?.requestId ?? null;
+    lc.prevSurfaceTrigger = { surfaceMode: options.surfaceMode, entryRequestId };
+    lc.prevIsSurfaceActive = options.isSurfaceActive;
+
+    const needsInitialHydrate = lc.hasHydratedScope !== currentScopeKey;
+    if (needsInitialHydrate) {
+      let completed = false;
+      lc.hasHydratedScope = currentScopeKey;
+      lc.surfaceActivationMounted = true;
+      markSyncTriggeredThisTurn();
+      lc.hasExplicitSessionModel = false;
+      lc.userSelectedModel = false;
+      lc.hasExplicitSessionReplyLength = false;
+      lc.userSelectedReplyLength = false;
+
+      const hydrateChatState = async () => {
+        const seq = ++lc.sessionLoadSeq;
+        try {
+          const [sessions, allExecutions] = await Promise.all([
+            aiChatRepository.readActiveSessions(),
+            aiChatRepository.readAllExecutions().catch(() => [] as AIActionExecution[]),
+          ]);
+          if (cancelled || seq !== lc.sessionLoadSeq || isTurnBusy()) {
+            return;
+          }
+          const hasExplicitEntryIntent = Boolean(
+            latestRef.current.activeEntryContext?.suggestedInput?.trim(),
+          );
+          const lastWorkbenchSessionId =
+            options.surfaceMode === 'workbench' && !hasExplicitEntryIntent
+              ? readLastWorkbenchAIChatSessionId()
+              : null;
+          const lastWorkbenchSession = lastWorkbenchSessionId
+            ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt)
+            : null;
+          const pointerSessionId = readAIChatActiveSessionId(chatTopicKey);
+          const pointerSession = pointerSessionId
+            ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
+            : null;
+          const persistedSession =
+            lastWorkbenchSession
+            ?? pointerSession
+            ?? selectActiveChatSession(sessions, chatTopicKeys)
+            ?? null;
+          const selectedSession = persistedSession
+            ?? createTransientAIChatSession({
+              topicKey: chatTopicKey,
+              activeDate: effectiveActiveDate,
+              runtimeSettings: latestRef.current.chatRuntimeSettings,
+              toolState: latestRef.current.state.chatToolState,
+            });
+          const [messages, executions, pendingRuns] = await Promise.all([
+            aiChatRepository.readMessages(selectedSession.id),
+            aiChatRepository.readExecutions(selectedSession.id),
+            isAgentRuntimeAvailable() && !latestRef.current.state.incognito
+              ? listPendingAgentRuns(selectedSession.id).catch(() => [] as AgentPendingRunSummary[])
+              : Promise.resolve([] as AgentPendingRunSummary[]),
+          ]);
+          if (cancelled || seq !== lc.sessionLoadSeq || isTurnBusy()) {
+            return;
+          }
+
+          const nextRuntimeSettings = normalizeChatRuntimeSettings(
+            selectedSession.runtimeSettings,
+            latestRef.current.chatRuntimeSettings,
+          );
+          const nextToolState = normalizeChatToolState(selectedSession.toolState);
+          const latestSettingsLoaded = latestRef.current.options.settingsLoaded;
+          const latestGlobalModel = latestSettingsLoaded ? latestRef.current.options.normalizedModel : '';
+          const latestProviderPreset = latestSettingsLoaded
+            ? latestRef.current.options.providerPreset
+            : undefined;
+          const modelResolution = resolveSessionEffectiveModel({
+            session: persistedSession,
+            messages,
+            globalModel: latestGlobalModel,
+            globalProviderPreset: latestProviderPreset,
+          });
+          const resolvedSession: AIChatSession = (
+            !modelResolution.isExplicitOverride
+            && latestSettingsLoaded
+            && modelResolution.model
+            && modelResolution.model !== selectedSession.runtimeSettings?.model
+          )
+            ? {
+                ...selectedSession,
+                runtimeSettings: {
+                  ...nextRuntimeSettings,
+                  model: modelResolution.model,
+                  modelSource: 'global',
+                  ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
+                },
+              }
+            : selectedSession;
+
+          let resolvedChatModel: string | undefined;
+          if (persistedSession && modelResolution.isExplicitOverride && modelResolution.model) {
+            lc.hasExplicitSessionModel = true;
+            resolvedChatModel = modelResolution.model;
+          } else if (latestSettingsLoaded && (modelResolution.model || latestGlobalModel)) {
+            lc.hasExplicitSessionModel = false;
+            resolvedChatModel = modelResolution.model || latestGlobalModel;
+          } else {
+            lc.hasExplicitSessionModel = false;
+            if (!lc.userSelectedModel) {
+              resolvedChatModel = '';
+            }
+          }
+
+          const persistedReplyLength = persistedSession?.runtimeSettings?.replyLength;
+          let resolvedReplyLength: AIReplyLength | undefined;
+          if (persistedSession && persistedReplyLength) {
+            lc.hasExplicitSessionReplyLength = true;
+            resolvedReplyLength = persistedReplyLength;
+          } else if (latestSettingsLoaded) {
+            lc.hasExplicitSessionReplyLength = false;
+            resolvedReplyLength = latestRef.current.options.defaultReplyLength;
+          } else {
+            lc.hasExplicitSessionReplyLength = false;
+          }
+
+          if (options.surfaceMode === 'workbench' && persistedSession) {
+            writeLastWorkbenchAIChatSessionId(persistedSession.id);
+          }
+          if (!latestRef.current.state.incognito) {
+            latestRef.current.options.bridgeCallbacksRef?.current?.setPendingRuns(pendingRuns);
+          }
+
+          dispatch({
+            type: 'HYDRATE_SESSION_BUNDLE',
+            sessions,
+            session: resolvedSession,
+            messages,
+            executions,
+            persistedExecutions: allExecutions,
+            clarifications: resolvedSession.clarifications ?? [],
+            ...(resolvedChatModel !== undefined ? { chatModel: resolvedChatModel } : {}),
+            chatReasoningEffort: nextRuntimeSettings.reasoningEffort ?? 'default',
+            ...(resolvedReplyLength ? { chatReplyLength: resolvedReplyLength } : {}),
+            chatToolState: nextToolState,
+          });
+          completed = true;
+        } catch {
+          if (!cancelled && seq === lc.sessionLoadSeq && !isTurnBusy()) {
+            dispatch({
+              type: 'HYDRATE_SESSION_BUNDLE',
+              session: latestRef.current.chatSession,
+              clarifications: [],
+            });
+            completed = true;
+          }
+        }
+      };
+
+      void hydrateChatState();
+      return () => {
+        cancelled = true;
+        window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+        window.removeEventListener(AI_SURFACE_SYNC_EVENT, handleSurfaceSync);
+        if (!completed && lc.hasHydratedScope === currentScopeKey) {
+          lc.hasHydratedScope = null;
+        }
+      };
+    }
+
+    if (lc.surfaceActivationMounted) {
+      const becameActive = !prevActive && options.isSurfaceActive;
+      const triggerChanged =
+        prevTrigger.surfaceMode !== options.surfaceMode
+        || prevTrigger.entryRequestId !== entryRequestId;
+      if ((becameActive || triggerChanged) && !lc.syncTriggeredThisTurn) {
+        markSyncTriggeredThisTurn();
+        void syncCurrentSurfaceSession();
+      }
+    } else {
+      lc.surfaceActivationMounted = true;
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+      window.removeEventListener(AI_SURFACE_SYNC_EVENT, handleSurfaceSync);
+    };
+  }, [
+    chatTopicKey,
+    chatTopicKeys,
+    effectiveActiveDate,
+    isTurnBusy,
+    markSyncTriggeredThisTurn,
+    options.entryContext?.requestId,
+    options.isSurfaceActive,
+    options.surfaceMode,
+    syncCurrentSurfaceSession,
+  ]);
+
+  // 同步非活跃态标记（false 切换时需要记录 prevIsSurfaceActive，以便下次 false -> true 精准触发 resync）。
+  useEffect(() => {
+    if (!options.isSurfaceActive) {
+      lifecycleRef.current.prevIsSurfaceActive = false;
+    }
+  }, [options.isSurfaceActive]);
+
+  // 5. 卸载时若处于无痕态，自动 reject 后台残留的无痕待审批单（绝不泄漏挂起检查点）。
+  useEffect(() => () => {
+    if (latestRef.current.state.incognito) {
+      latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+    }
+  }, []);
+
+  const persistSessionPatch = useCallback(async (
+    patch: Partial<AIChatSession>,
+    patchOptions?: { baseSession?: AIChatSession | null },
+  ): Promise<AIChatSession> => {
+    const cur = latestRef.current;
+    const nowIso = new Date().toISOString();
+    const baseSession = patchOptions?.baseSession ?? cur.state.activeSession ?? cur.chatSession;
+    const currentSessionId = (cur.state.activeSession ?? cur.chatSession).id;
+    const nextSession: AIChatSession = {
+      ...baseSession,
+      topicKey: baseSession.topicKey ?? cur.chatTopicKey,
+      activeDate: baseSession.activeDate ?? cur.effectiveActiveDate,
+      runtimeSettings: patch.runtimeSettings ?? baseSession.runtimeSettings ?? cur.chatRuntimeSettings,
+      toolState: patch.toolState ?? baseSession.toolState ?? cur.state.chatToolState,
+      ...patch,
+      updatedAt: nowIso,
+      archivedAt: patch.archivedAt ?? baseSession.archivedAt ?? null,
+    };
+
+    if (nextSession.id === currentSessionId) {
+      dispatch({ type: 'SET_ACTIVE_SESSION', session: nextSession });
+    }
+    if (cur.state.incognito) {
+      return nextSession;
+    }
+    await aiChatRepository.saveSession(nextSession);
+    if (cur.options.surfaceMode === 'workbench') {
+      writeLastWorkbenchAIChatSessionId(nextSession.id);
+    }
+    return nextSession;
+  }, []);
+
+  const refreshSessionsAndExecutions = useCallback(async () => {
+    const cur = latestRef.current;
+    if (!cur.options.isSurfaceActive || cur.state.incognito) {
+      return;
+    }
+    try {
+      const [sessions, allExecutions] = await Promise.all([
+        aiChatRepository.readActiveSessions(),
+        aiChatRepository.readAllExecutions().catch(() => null),
+      ]);
+      dispatch({
+        type: 'HYDRATE_SESSION_BUNDLE',
+        sessions,
+        ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+      });
+    } catch {
+      // 刷新失败保留现有列表
+    }
+  }, []);
+
+  const buildPersistedRuntimeSettings = useCallback((
+    patch?: Partial<AIModelRuntimeSettings>,
+  ): AIModelRuntimeSettings => {
+    const cur = latestRef.current;
+    const lc = lifecycleRef.current;
+    const existingRuntime = cur.state.activeSession?.runtimeSettings;
+    const effectiveModelSource: AIModelRuntimeSettings['modelSource'] =
+      patch?.modelSource
+      ?? (
+        lc.hasExplicitSessionModel || lc.userSelectedModel
+          ? 'session-override'
+          : existingRuntime?.modelSource ?? 'global'
+      );
+    const effectiveProviderPreset =
+      patch?.providerPreset
+      ?? cur.options.providerPreset
+      ?? existingRuntime?.providerPreset;
+    return {
+      ...cur.chatRuntimeSettings,
+      ...patch,
+      modelSource: effectiveModelSource,
+      ...(effectiveProviderPreset ? { providerPreset: effectiveProviderPreset } : {}),
+    };
+  }, []);
+
+  const handleToggleSidebar = useCallback(() => {
+    const nextOpen = !latestRef.current.state.sidebarOpen;
+    dispatch({ type: 'TOGGLE_SIDEBAR' });
+    writeAIChatSidebarCollapsed(!nextOpen);
+  }, []);
+
+  const handleSelectConversation = useCallback(async (session: AIChatSession) => {
+    const cur = latestRef.current;
+    if (isTurnBusy() || session.id === cur.state.activeSession?.id) {
+      return;
+    }
+    const lc = lifecycleRef.current;
+    const seq = ++lc.sessionLoadSeq;
+    try {
+      const [messages, executions] = await Promise.all([
+        aiChatRepository.readMessages(session.id),
+        aiChatRepository.readExecutions(session.id),
+      ]);
+      if (seq !== lc.sessionLoadSeq || isTurnBusy()) {
+        return;
+      }
+
+      const nextRuntimeSettings = normalizeChatRuntimeSettings(
+        session.runtimeSettings,
+        latestRef.current.chatRuntimeSettings,
+      );
+      const latestSettingsLoaded = latestRef.current.options.settingsLoaded;
+      const latestGlobalModel = latestRef.current.options.normalizedModel;
+      const latestProviderPreset = latestSettingsLoaded
+        ? latestRef.current.options.providerPreset
+        : undefined;
+      const modelResolution = resolveSessionEffectiveModel({
+        session,
+        messages,
+        globalModel: latestGlobalModel,
+        globalProviderPreset: latestProviderPreset,
+      });
+      const effectiveModel = modelResolution.model || nextRuntimeSettings.model;
+      const resolvedSession: AIChatSession = (
+        !modelResolution.isExplicitOverride
+        && effectiveModel
+        && effectiveModel !== session.runtimeSettings?.model
+      )
+        ? {
+            ...session,
+            runtimeSettings: {
+              ...nextRuntimeSettings,
+              model: effectiveModel,
+              modelSource: 'global',
+              ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
+            },
+          }
+        : session;
+
+      lc.hasExplicitSessionModel = modelResolution.isExplicitOverride;
+      lc.userSelectedModel = false;
+      const persistedReplyLength = session.runtimeSettings?.replyLength;
+      lc.hasExplicitSessionReplyLength = Boolean(persistedReplyLength);
+
+      latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
+      dispatch({
+        type: 'HYDRATE_SESSION_BUNDLE',
+        session: resolvedSession,
+        messages,
+        executions,
+        clarifications: resolvedSession.clarifications ?? [],
+        composerText: '',
+        inspectorSelection: null,
+        chatModel: effectiveModel,
+        chatReasoningEffort: nextRuntimeSettings.reasoningEffort ?? 'default',
+        chatReplyLength: persistedReplyLength ?? latestRef.current.options.defaultReplyLength,
+        chatToolState: normalizeChatToolState(session.toolState),
+      });
+      dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+
+      if (!latestRef.current.state.incognito) {
+        writeAIChatActiveSessionId(latestRef.current.chatTopicKey, session.id);
+        if (latestRef.current.options.surfaceMode === 'workbench') {
+          writeLastWorkbenchAIChatSessionId(session.id);
+        }
+      }
+    } catch {
+      // 读取失败保持当前会话不动
+    }
+  }, [isTurnBusy]);
+
+  const handleNewConversation = useCallback(() => {
+    const cur = latestRef.current;
+    if (isTurnBusy() || cur.state.messages.length === 0) {
+      return;
+    }
+    const lc = lifecycleRef.current;
+    lc.sessionLoadSeq += 1;
+    const nextSession = createTransientAIChatSession({
+      id: createEphemeralAIChatSessionId(cur.chatTopicKey),
+      topicKey: cur.chatTopicKey,
+      activeDate: cur.effectiveActiveDate,
+      runtimeSettings: {
+        ...cur.chatRuntimeSettings,
+        ...(cur.options.normalizedModel ? { model: cur.options.normalizedModel } : {}),
+        modelSource: 'global',
+        ...(cur.options.providerPreset ? { providerPreset: cur.options.providerPreset } : {}),
+      },
+      toolState: cur.state.chatToolState,
+    });
+    lc.hasExplicitSessionModel = false;
+    lc.userSelectedModel = false;
+    lc.hasExplicitSessionReplyLength = false;
+    lc.userSelectedReplyLength = false;
+
+    cur.options.bridgeCallbacksRef?.current?.resetTransientState();
+    dispatch({
+      type: 'HYDRATE_SESSION_BUNDLE',
+      session: nextSession,
+      messages: [],
+      executions: [],
+      clarifications: [],
+      composerText: '',
+      inspectorSelection: null,
+      ...(cur.options.normalizedModel ? { chatModel: cur.options.normalizedModel } : {}),
+      chatReplyLength: cur.options.defaultReplyLength,
+    });
+    dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+
+    if (!cur.state.incognito) {
+      writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
+      if (cur.options.surfaceMode === 'workbench') {
+        writeLastWorkbenchAIChatSessionId(nextSession.id);
+      }
+    }
+  }, [isTurnBusy]);
+
+  /**
+   * 无痕模式开关（干净退出：自动 reject 残留无痕待审批单，同时完整保留用户正常本地草稿）。
+   */
+  const handleToggleIncognito = useCallback(() => {
+    const cur = latestRef.current;
+    if (cur.state.incognito) {
+      cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+      cur.options.bridgeCallbacksRef?.current?.resetTransientState();
+      const preservedDraft = readMeaningfulRecoverableDraft(cur.activeEntryContext);
+      const restoredComposerText = preservedDraft?.chatComposerText?.trim()
+        ? preservedDraft.chatComposerText
+        : '';
+      dispatch({ type: 'EXIT_INCOGNITO', restoredComposerText });
+      queueMicrotask(() => {
+        void syncCurrentSurfaceSession();
+      });
+    } else {
+      cur.options.bridgeCallbacksRef?.current?.setPendingRuns([]);
+      dispatch({ type: 'ENTER_INCOGNITO' });
+    }
+  }, [syncCurrentSurfaceSession]);
+
+  const setComposerText = useCallback((value: string) => {
+    dispatch({ type: 'SET_COMPOSER_TEXT', value });
+  }, []);
+
+  const setActiveQuickMode = useCallback((mode: AIQuickTaskModeDefinition | null) => {
+    dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode });
+  }, []);
+
+  const handleSelectQuickMode = useCallback((mode: AIQuickTaskModeDefinition) => {
+    dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode, focusComposer: true });
+  }, []);
+
+  const handleClearQuickMode = useCallback(() => {
+    dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+  }, []);
+
+  const activateQuickModeById = useCallback((modeId: AIQuickTaskModeId) => {
+    const mode = getQuickTaskModeById(modeId);
+    if (!mode) {
+      return;
+    }
+    dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode, focusComposer: true });
+  }, []);
+
+  const handleQuickPhrase = useCallback((phrase: string) => {
+    const matchedMode = getQuickTaskModeByLabel(phrase);
+    if (matchedMode) {
+      dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: matchedMode, focusComposer: true });
+      return;
+    }
+    dispatch({ type: 'SET_COMPOSER_TEXT', value: phrase });
+    dispatch({ type: 'FOCUS_COMPOSER' });
+  }, []);
+
+  const handleEditUserMessage = useCallback((
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+  ) => {
+    dispatch({ type: 'SET_COMPOSER_TEXT', value: text });
+    dispatch({
+      type: 'SET_ACTIVE_QUICK_MODE',
+      mode: quickMode ? (getQuickTaskModeById(quickMode.id) ?? null) : null,
+      focusComposer: true,
+    });
+  }, []);
+
+  const handleChatModelChange = useCallback((model: string) => {
+    const lc = lifecycleRef.current;
+    lc.hasExplicitSessionModel = true;
+    lc.userSelectedModel = true;
+    const nextRuntime = buildPersistedRuntimeSettings({
+      model,
+      modelSource: 'session-override',
+      ...(latestRef.current.options.providerPreset
+        ? { providerPreset: latestRef.current.options.providerPreset }
+        : {}),
+    });
+    dispatch({ type: 'SET_MODEL', model });
+    void persistSessionPatch({
+      runtimeSettings: nextRuntime,
+      toolState: latestRef.current.state.chatToolState,
+    }).catch((error) => {
+      console.error('Failed to persist chat model patch:', error);
+    });
+  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+
+  const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
+    const nextRuntime = buildPersistedRuntimeSettings({ reasoningEffort: effort });
+    dispatch({ type: 'SET_REASONING_EFFORT', effort });
+    void persistSessionPatch({
+      runtimeSettings: nextRuntime,
+      toolState: latestRef.current.state.chatToolState,
+    }).catch((error) => {
+      console.error('Failed to persist chat reasoningEffort patch:', error);
+    });
+  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+
+  const handleChatReplyLengthChange = useCallback((replyLength: AIReplyLength) => {
+    lifecycleRef.current.userSelectedReplyLength = true;
+    const nextRuntime = buildPersistedRuntimeSettings({ replyLength });
+    dispatch({ type: 'SET_REPLY_LENGTH', replyLength });
+    void persistSessionPatch({
+      runtimeSettings: nextRuntime,
+      toolState: latestRef.current.state.chatToolState,
+    }).catch((error) => {
+      console.error('Failed to persist chat replyLength patch:', error);
+    });
+  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+
+  const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
+    const nextRuntime = buildPersistedRuntimeSettings();
+    dispatch({ type: 'SET_TOOL_STATE', toolState });
+    void persistSessionPatch({
+      runtimeSettings: nextRuntime,
+      toolState,
+    }).catch((error) => {
+      console.error('Failed to persist chat toolState patch:', error);
+    });
+  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+
+  const openInspector = useCallback((selection: AIInspectorSelection) => {
+    dispatch({ type: 'OPEN_INSPECTOR', selection });
+  }, []);
+
+  const selectInspectorTab = useCallback((tab: AIInspectorTab) => {
+    dispatch({ type: 'SELECT_INSPECTOR_TAB', tab });
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    dispatch({ type: 'CLOSE_INSPECTOR' });
+  }, []);
+
+  const applyClarifications = useCallback((clarifications: AIClarificationState[]) => {
+    dispatch({ type: 'SET_CLARIFICATIONS', clarifications });
+  }, []);
+
+  const updateMessages = useCallback(
+    (updater: (current: AIChatMessage[]) => AIChatMessage[], bumpStream = false) => {
+      dispatch({ type: 'UPDATE_MESSAGES', updater, bumpStream });
+    },
+    [],
+  );
+
+  const patchMessage = useCallback(
+    (messageId: string, updater: (message: AIChatMessage) => AIChatMessage) => {
+      dispatch({
+        type: 'UPDATE_MESSAGES',
+        updater: (current) => current.map((item) => (item.id === messageId ? updater(item) : item)),
+      });
+    },
+    [],
+  );
+
+  const upsertExecution = useCallback((execution: AIActionExecution, includePersisted = false) => {
+    dispatch({ type: 'UPSERT_EXECUTION', execution, includePersisted });
+  }, []);
+
+  const prependExecutions = useCallback(
+    (executions: AIActionExecution[], includePersisted = false) => {
+      dispatch({ type: 'PREPEND_EXECUTIONS', executions, includePersisted });
+    },
+    [],
+  );
+
+  const markContextExcluded = useCallback((clearedAt: string) => {
+    dispatch({ type: 'MARK_CONTEXT_EXCLUDED', clearedAt });
+  }, []);
+
+  const clearMessagesLocal = useCallback(() => {
+    dispatch({ type: 'CLEAR_MESSAGES' });
+  }, []);
+
+  return {
+    // 响应式状态
+    sessions: state.sessions,
+    activeSession: state.activeSession,
+    chatSession,
+    messages: state.messages,
+    executions: state.executions,
+    persistedExecutions: state.persistedExecutions,
+    clarifications: state.clarifications,
+    clarificationStatusByQuestionId,
+    pendingClarifications,
+    composerText: state.composerText,
+    activeQuickMode: state.activeQuickMode,
+    activeChatModel,
+    chatRuntimeSettings,
+    chatReasoningEffort: state.chatReasoningEffort,
+    chatReplyLength: state.chatReplyLength,
+    chatToolState: state.chatToolState,
+    chatTopicKey,
+    sidebarOpen: state.sidebarOpen,
+    inspectorOpen: state.inspectorOpen,
+    inspectorSelection: state.inspectorSelection,
+    composerFocusSignal: state.composerFocusSignal,
+    incognito: state.incognito,
+    activeEntryContext,
+    effectiveActiveDate,
+    reflectionLetters: state.reflectionLetters,
+    streamVersion: state.streamVersion,
+    // 无陈旧闭包的同步读取
+    getSnapshot: () => latestRef.current,
+    // 单向动作方法
+    setComposerText,
+    flushComposerDraft: persistComposerDraftToStorage,
+    clearSentComposerDraft,
+    setActiveQuickMode,
+    handleSelectQuickMode,
+    handleClearQuickMode,
+    activateQuickModeById,
+    handleQuickPhrase,
+    handleEditUserMessage,
+    handleToggleSidebar,
+    handleSelectConversation,
+    handleNewConversation,
+    handleToggleIncognito,
+    handleChatModelChange,
+    handleChatReasoningEffortChange,
+    handleChatReplyLengthChange,
+    handleChatToolStateChange,
+    openInspector,
+    selectInspectorTab,
+    closeInspector,
+    applyClarifications,
+    updateMessages,
+    patchMessage,
+    upsertExecution,
+    prependExecutions,
+    markContextExcluded,
+    clearMessagesLocal,
+    persistSessionPatch,
+    refreshSessionsAndExecutions,
+    syncCurrentSurfaceSession,
+  };
+}
+
+export type AIChatSessionStore = ReturnType<typeof useAIChatSessionStore>;

@@ -1,0 +1,364 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { aiChatRepository } from '../../../repositories/aiChatRepository';
+import {
+  AI_ASSISTANT_DRAFT_STORAGE_KEY,
+  readLocalAIAssistantDraft,
+} from '../../../services/aiAssistantDraftStorage';
+import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
+import type {
+  AIAssistantDefaultToolState,
+  AIChatMessage,
+  AIChatSession,
+} from '../../../types/ai';
+import {
+  normalizeChatRuntimeSettings,
+  resolveSessionEffectiveModel,
+} from '../utils/aiAssistantPageHelpers';
+import {
+  useAIChatSessionStore,
+  type SessionStoreBridgeCallbacks,
+} from './useAIChatSessionStore';
+
+const NOW = '2026-12-22T09:00:00.000Z';
+
+const DEFAULT_TOOLS: AIAssistantDefaultToolState = {
+  localRecords: true,
+  webSearch: false,
+  knowledgeBase: false,
+  mcp: false,
+};
+
+const makeSession = (overrides?: Partial<AIChatSession>): AIChatSession => ({
+  id: 'session-1',
+  title: '历史对话',
+  source: 'ai-assistant',
+  topicKey: 'source:ai-assistant',
+  activeDate: '2026-12-22',
+  runtimeSettings: {
+    mode: 'standard',
+    model: 'broken-old-model',
+  },
+  toolState: DEFAULT_TOOLS,
+  createdAt: NOW,
+  updatedAt: NOW,
+  archivedAt: null,
+  ...overrides,
+});
+
+const makeMessage = (
+  role: 'user' | 'assistant',
+  status: AIChatMessage['status'],
+  id: string,
+  sessionId = 'session-1',
+): AIChatMessage => ({
+  id,
+  sessionId,
+  role,
+  createdAt: NOW,
+  text: role === 'user' ? '你好' : status === 'failed' ? '请求失败' : '正常回复',
+  status,
+  blocks: [{ kind: 'text', text: role === 'user' ? '你好' : '回复' }],
+});
+
+describe('resolveSessionEffectiveModel & normalizeChatRuntimeSettings (RC-3)', () => {
+  it('preserves modelSource and providerPreset in normalizeChatRuntimeSettings', () => {
+    const normalized = normalizeChatRuntimeSettings(
+      {
+        mode: 'standard',
+        model: 'Qwen/Qwen3-8B',
+        modelSource: 'session-override',
+        providerPreset: 'siliconflow',
+      },
+      {
+        mode: 'standard',
+        model: 'deepseek-chat',
+      },
+    );
+    expect(normalized.model).toBe('Qwen/Qwen3-8B');
+    expect(normalized.modelSource).toBe('session-override');
+    expect(normalized.providerPreset).toBe('siliconflow');
+  });
+
+  it('follows globalModel when session is null or modelSource is global', () => {
+    expect(resolveSessionEffectiveModel({
+      session: null,
+      messages: [],
+      globalModel: 'deepseek-chat',
+      globalProviderPreset: 'deepseek',
+    })).toEqual({ model: 'deepseek-chat', isExplicitOverride: false });
+
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: {
+          mode: 'standard',
+          model: 'old-model',
+          modelSource: 'global',
+          providerPreset: 'deepseek',
+        },
+      }),
+      messages: [makeMessage('assistant', 'complete', 'm1')],
+      globalModel: 'deepseek-reasoner',
+      globalProviderPreset: 'deepseek',
+    })).toEqual({ model: 'deepseek-reasoner', isExplicitOverride: false });
+  });
+
+  it('un-sticks session model when providerPreset differs from globalProviderPreset', () => {
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: {
+          mode: 'standard',
+          model: 'Qwen/Qwen3-8B',
+          modelSource: 'session-override',
+          providerPreset: 'siliconflow',
+        },
+      }),
+      messages: [makeMessage('assistant', 'complete', 'm1')],
+      globalModel: 'deepseek-chat',
+      globalProviderPreset: 'deepseek',
+    })).toEqual({ model: 'deepseek-chat', isExplicitOverride: false });
+  });
+
+  it('un-sticks failed or never-succeeded legacy sessions when globalModel changes', () => {
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: {
+          mode: 'standard',
+          model: 'bad-model',
+          modelSource: 'session-override',
+          providerPreset: 'deepseek',
+        },
+      }),
+      messages: [
+        makeMessage('user', 'complete', 'u1'),
+        makeMessage('assistant', 'complete', 'a1'),
+        makeMessage('user', 'complete', 'u2'),
+        makeMessage('assistant', 'failed', 'a2'),
+      ],
+      globalModel: 'deepseek-chat',
+      globalProviderPreset: 'deepseek',
+    })).toEqual({ model: 'deepseek-chat', isExplicitOverride: false });
+
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: { mode: 'standard', model: 'legacy-broken' },
+      }),
+      messages: [makeMessage('user', 'complete', 'u1')],
+      globalModel: 'deepseek-chat',
+      globalProviderPreset: 'deepseek',
+    })).toEqual({ model: 'deepseek-chat', isExplicitOverride: false });
+  });
+
+  it('keeps session model for explicit same-provider non-failed overrides and completed legacy sessions', () => {
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: {
+          mode: 'standard',
+          model: 'Qwen/Qwen3-8B',
+          modelSource: 'session-override',
+          providerPreset: 'siliconflow',
+        },
+      }),
+      messages: [],
+      globalModel: 'deepseek-ai/DeepSeek-V3',
+      globalProviderPreset: 'siliconflow',
+    })).toEqual({ model: 'Qwen/Qwen3-8B', isExplicitOverride: true });
+
+    expect(resolveSessionEffectiveModel({
+      session: makeSession({
+        runtimeSettings: { mode: 'standard', model: 'gpt-4o' },
+      }),
+      messages: [
+        makeMessage('user', 'complete', 'u1'),
+        makeMessage('assistant', 'complete', 'a1'),
+      ],
+      globalModel: 'gpt-4.1-mini',
+      globalProviderPreset: 'openai',
+    })).toEqual({ model: 'gpt-4o', isExplicitOverride: true });
+  });
+});
+
+describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  const setupStoreHarness = (
+    initialProps: {
+      settingsLoaded: boolean;
+      normalizedModel: string;
+      providerPreset?: AIProviderPreset;
+    },
+    bridgeCallbacks?: Partial<SessionStoreBridgeCallbacks>,
+  ) => {
+    const callbacksRef: { current: SessionStoreBridgeCallbacks | null } = {
+      current: {
+        isTurnBusy: () => false,
+        setPendingRuns: vi.fn(),
+        resetTransientState: vi.fn(),
+        cleanupIncognitoPendingRuns: vi.fn(),
+        ...bridgeCallbacks,
+      },
+    };
+
+    const hook = renderHook(
+      (props: {
+        settingsLoaded: boolean;
+        normalizedModel: string;
+        providerPreset?: AIProviderPreset;
+      }) => useAIChatSessionStore({
+        settingsLoaded: props.settingsLoaded,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: props.providerPreset ?? 'deepseek',
+        normalizedModel: props.normalizedModel,
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-22',
+        defaultInspectorOpen: false,
+        bridgeCallbacksRef: callbacksRef,
+      }),
+      { initialProps },
+    );
+
+    return { hook, callbacksRef };
+  };
+
+  it('un-sticks a persisted failed session when settings load with a new global model (RC-3)', async () => {
+    const failedSession = makeSession({
+      runtimeSettings: {
+        mode: 'standard',
+        model: 'Qwen/Qwen3-8B',
+        modelSource: 'session-override',
+        providerPreset: 'siliconflow',
+      },
+    });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([failedSession]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([
+      makeMessage('user', 'complete', 'u1'),
+      makeMessage('assistant', 'failed', 'a1'),
+    ]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'saveSession').mockResolvedValue([]);
+
+    const { hook } = setupStoreHarness({
+      settingsLoaded: false,
+      normalizedModel: '',
+      providerPreset: 'openai',
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.messages).toHaveLength(2);
+    });
+
+    hook.rerender({
+      settingsLoaded: true,
+      normalizedModel: 'deepseek-chat',
+      providerPreset: 'deepseek',
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.activeChatModel).toBe('deepseek-chat');
+    });
+    expect(hook.result.current.activeSession?.runtimeSettings?.model).toBe('deepseek-chat');
+    expect(hook.result.current.activeSession?.runtimeSettings?.modelSource).toBe('global');
+  });
+
+  it('keeps explicit same-provider model selection and persists modelSource: session-override (RC-3)', async () => {
+    const cleanSession = makeSession({
+      runtimeSettings: {
+        mode: 'standard',
+        model: 'deepseek-chat',
+        modelSource: 'global',
+        providerPreset: 'deepseek',
+      },
+    });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([cleanSession]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([
+      makeMessage('user', 'complete', 'u1'),
+      makeMessage('assistant', 'complete', 'a1'),
+    ]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockResolvedValue([]);
+
+    const { hook } = setupStoreHarness({
+      settingsLoaded: true,
+      normalizedModel: 'deepseek-chat',
+      providerPreset: 'deepseek',
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.activeChatModel).toBe('deepseek-chat');
+    });
+
+    act(() => {
+      hook.result.current.handleChatModelChange('deepseek-reasoner');
+    });
+
+    expect(hook.result.current.activeChatModel).toBe('deepseek-reasoner');
+    expect(saveSessionSpy).toHaveBeenCalledWith(expect.objectContaining({
+      runtimeSettings: expect.objectContaining({
+        model: 'deepseek-reasoner',
+        modelSource: 'session-override',
+        providerPreset: 'deepseek',
+      }),
+    }));
+  });
+
+  it('preserves user normal local draft intact across incognito enter/exit and cleans up incognito pending runs on exit and unmount', async () => {
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    const cleanupIncognitoPendingRuns = vi.fn();
+
+    const { hook } = setupStoreHarness(
+      {
+        settingsLoaded: true,
+        normalizedModel: 'deepseek-chat',
+        providerPreset: 'deepseek',
+      },
+      { cleanupIncognitoPendingRuns },
+    );
+
+    // 1. 正常模式下写入未发送草稿（单一输入文本真源同步落盘）
+    act(() => {
+      hook.result.current.setComposerText('正常模式未发送草稿');
+    });
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('正常模式未发送草稿');
+
+    // 2. 进入无痕模式：不破坏 localStorage 里的正常草稿，输入无痕文本也不写盘
+    act(() => {
+      hook.result.current.handleToggleIncognito();
+    });
+    expect(hook.result.current.incognito).toBe(true);
+    expect(hook.result.current.composerText).toBe('');
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('正常模式未发送草稿');
+
+    act(() => {
+      hook.result.current.setComposerText('无痕模式敏感输入');
+    });
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('正常模式未发送草稿');
+
+    // 3. 退出无痕模式：自动调用 cleanupIncognitoPendingRuns，并无损恢复正常本地草稿
+    act(() => {
+      hook.result.current.handleToggleIncognito();
+    });
+    expect(hook.result.current.incognito).toBe(false);
+    expect(cleanupIncognitoPendingRuns).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.composerText).toBe('正常模式未发送草稿');
+    expect(window.localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain('正常模式未发送草稿');
+
+    // 4. 再次进入无痕并直接卸载：卸载清理自动触发 cleanupIncognitoPendingRuns
+    act(() => {
+      hook.result.current.handleToggleIncognito();
+    });
+    hook.unmount();
+    expect(cleanupIncognitoPendingRuns).toHaveBeenCalledTimes(2);
+  });
+});

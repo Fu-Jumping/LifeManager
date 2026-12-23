@@ -90,7 +90,7 @@ describe('ComposerBar', () => {
 
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemcheckbox', { name: '本地知识库与日志' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitemcheckbox', { name: '本地知识库与日志' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '本周复盘' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '学业陪跑' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeInTheDocument();
@@ -149,7 +149,6 @@ describe('ComposerBar', () => {
     fireEvent.click(screen.getAllByTestId('ai-chat-model-option')[1]);
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '本地知识库与日志' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     fireEvent.click(screen.getByRole('menuitem', { name: '学业陪跑' }));
@@ -161,12 +160,6 @@ describe('ComposerBar', () => {
       localRecords: true,
       webSearch: true,
       knowledgeBase: false,
-      mcp: false,
-    });
-    expect(handlers.onToolStateChange).toHaveBeenCalledWith({
-      localRecords: true,
-      webSearch: false,
-      knowledgeBase: true,
       mcp: false,
     });
     expect(handlers.onQuickPhrase).toHaveBeenCalledWith('本周复盘');

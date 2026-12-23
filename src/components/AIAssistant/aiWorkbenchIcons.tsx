@@ -1,4 +1,5 @@
 import React from 'react';
+import type { AIQuickTaskModeIcon } from '../../shared/ai/quickTaskModes';
 import { FigmaIcon, type FigmaIconName } from '../design-system';
 
 export interface AIWorkbenchIconProps {
@@ -246,3 +247,37 @@ export const PinOffIcon: React.FC<AIWorkbenchIconProps> = ({
     <path d="M2.5 2.5L13.5 13.5" />
   </svg>
 );
+
+export interface QuickModeIconProps {
+  icon: AIQuickTaskModeIcon;
+  size?: number;
+  strokeWidth?: number;
+}
+
+/** 快捷模式图标统一映射（欢迎卡片 / 输入区标签 / `+` 与 `/` 菜单共用）。 */
+export const QuickModeIcon: React.FC<QuickModeIconProps> = ({
+  icon,
+  size = 14,
+  strokeWidth = 2.05,
+}) => {
+  switch (icon) {
+    case 'moon':
+      return <MoonIcon size={size} strokeWidth={strokeWidth} />;
+    case 'book':
+      return <BookIcon size={size} strokeWidth={strokeWidth} />;
+    case 'pen-line':
+      return <PenLineIcon size={size} strokeWidth={strokeWidth} />;
+    case 'history':
+      return <HistoryIcon size={size} strokeWidth={strokeWidth} />;
+    case 'calendar':
+      return <CalendarIcon size={size} strokeWidth={strokeWidth} />;
+    case 'sun':
+      return <SunIcon size={size} strokeWidth={strokeWidth} />;
+    case 'file-text':
+      return <FileTextIcon size={size} strokeWidth={strokeWidth} />;
+    case 'clipboard':
+      return <ClipboardIcon size={size} strokeWidth={strokeWidth} />;
+    default:
+      return <SparkleIcon size={size} strokeWidth={strokeWidth} />;
+  }
+};

@@ -20,33 +20,13 @@ const {
   readSettingsSnapshotMock,
   readStatusMock,
   aiModelDiscoveryListModelsMock,
-  readAllTasksMock,
-  readAllJournalsMock,
-  readAllWeeklyReviewsMock,
-  readAllMemoryCardsMock,
-  parseInputMock,
-  runCoachMock,
-  runFreeformChatMock,
-  runReflectionMock,
   cancelRunMock,
-  confirmTaskCandidateMock,
-  saveReflectionLetterMock,
   listActiveReflectionLettersMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
   aiModelDiscoveryListModelsMock: vi.fn(),
-  readAllTasksMock: vi.fn(),
-  readAllJournalsMock: vi.fn(),
-  readAllWeeklyReviewsMock: vi.fn(),
-  readAllMemoryCardsMock: vi.fn(),
-  parseInputMock: vi.fn(),
-  runCoachMock: vi.fn(),
-  runFreeformChatMock: vi.fn(),
-  runReflectionMock: vi.fn(),
   cancelRunMock: vi.fn(async () => true),
-  confirmTaskCandidateMock: vi.fn(),
-  saveReflectionLetterMock: vi.fn(),
   listActiveReflectionLettersMock: vi.fn(async () => []),
 }));
 
@@ -69,53 +49,15 @@ vi.mock('../../services/aiModelDiscovery', () => ({
 
 vi.mock('../../services/aiClient', () => ({
   aiClientService: {
-    parseInput: parseInputMock,
-    runCoach: runCoachMock,
-    runFreeformChat: runFreeformChatMock,
-    runReflection: runReflectionMock,
     cancelRun: cancelRunMock,
   },
 }));
 
-vi.mock('../../repositories/taskRepository', () => ({
-  taskRepository: {
-    readAll: readAllTasksMock,
-    findById: vi.fn(async () => undefined),
-  },
-}));
-
-vi.mock('../../repositories/journalRepository', () => ({
-  journalRepository: {
-    readAll: readAllJournalsMock,
-  },
-}));
-
-vi.mock('../../repositories/weeklyReviewRepository', () => ({
-  weeklyReviewRepository: {
-    readAll: readAllWeeklyReviewsMock,
-  },
-}));
-
-vi.mock('../../repositories/aiMemoryRepository', () => ({
-  aiMemoryRepository: {
-    readAll: readAllMemoryCardsMock,
-  },
-}));
-
 vi.mock('../../commands/reflectionLetters', () => ({
-  saveReflectionLetter: saveReflectionLetterMock,
   listActiveReflectionLetters: listActiveReflectionLettersMock,
   updateReflectionLetterAction: vi.fn(async () => ({ changed: true })),
   getReflectionLetterByWeek: vi.fn(async () => undefined),
 }));
-
-vi.mock('../../commands/aiAssistant', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../commands/aiAssistant')>();
-  return {
-    ...original,
-    confirmTaskCandidate: confirmTaskCandidateMock,
-  };
-});
 
 const createEmptyDbSnapshot = (): ChatCollectionsSnapshot & Record<string, unknown> => ({
   tasks: [],
@@ -256,7 +198,7 @@ const setupElectronApi = (
   return api;
 };
 
-describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
+describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -282,109 +224,6 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       ok: true,
       models: [{ id: 'gpt-4.1-mini' }],
       source: 'preset',
-    });
-    readAllTasksMock.mockResolvedValue([]);
-    readAllJournalsMock.mockResolvedValue({});
-    readAllWeeklyReviewsMock.mockResolvedValue([]);
-    readAllMemoryCardsMock.mockResolvedValue([]);
-    confirmTaskCandidateMock.mockResolvedValue({
-      task: { id: 'created-task-1', title: '同步锁任务' },
-      tasks: [{ id: 'created-task-1', title: '同步锁任务' }],
-      created: true,
-    });
-    saveReflectionLetterMock.mockResolvedValue({
-      letter: null,
-      letters: [],
-      created: true,
-    });
-  });
-
-  it('AI-01: prevents same-tick double confirmation and unlocks immediately if synchronous error happens', async () => {
-    const dbSnapshot = createEmptyDbSnapshot();
-    setupElectronApi(dbSnapshot, { withAgentRuntime: false });
-
-    let releaseFirstConfirm: (() => void) | null = null;
-    confirmTaskCandidateMock
-      .mockImplementationOnce(() => {
-        throw new Error('同步抛出异常');
-      })
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        releaseFirstConfirm = () => resolve({
-          task: { id: 'created-task-2', title: '同步锁任务' },
-          tasks: [],
-          created: true,
-        });
-      }));
-
-    parseInputMock.mockResolvedValue({
-      ok: true,
-      providerPreset: 'openai',
-      providerKind: 'openai-compatible',
-      normalizedBaseUrl: 'https://api.openai.com/v1',
-      normalizedModel: 'gpt-4.1-mini',
-      surface: 'responses',
-      readiness: 'green',
-      parsedAt: '2026-12-17T08:00:00.000Z',
-      latencyMs: 10,
-      message: 'ok',
-      warnings: [],
-      error: null,
-      parsed: {
-        clarifications: [],
-        clarificationQuestions: [],
-        tasks: [{ title: '同步锁任务', isDailyPlan: false }],
-        taskUpdates: [],
-        projectProgressCandidates: [],
-        focusCandidates: [],
-        dietCandidates: [],
-        habitRecordCandidates: [],
-        habitCandidates: [],
-        memoryDrafts: [],
-        dailySummaryDraft: null,
-        weeklyReviewDraft: null,
-        sleepCandidate: null,
-        waterCandidate: null,
-      },
-    });
-
-    render(
-      <AntdApp>
-        <AIAssistantPage surfaceMode="workbench" />
-      </AntdApp>,
-    );
-
-    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
-    await act(async () => {
-      fireEvent.change(textbox, { target: { value: '记一条任务' } });
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    });
-    expect(await screen.findByText('同步锁任务')).toBeInTheDocument();
-    await act(async () => {
-      fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
-    });
-
-    const createBtn = await screen.findByRole('button', { name: '创建任务' });
-    // 第一次点击触发同步抛错，不应永久锁死
-    await act(async () => {
-      fireEvent.click(createBtn);
-    });
-    expect(await screen.findByText('同步抛出异常')).toBeInTheDocument();
-    expect(createBtn).not.toBeDisabled();
-
-    // 同一 tick 连续两次点击：同步 ref 锁拦截第二次调用
-    await act(async () => {
-      fireEvent.click(createBtn);
-      fireEvent.click(createBtn);
-    });
-    expect(confirmTaskCandidateMock).toHaveBeenCalledTimes(2);
-
-    await act(async () => {
-      releaseFirstConfirm?.();
-    });
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '创建任务' })).not.toBeInTheDocument();
     });
   });
 
@@ -443,7 +282,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(screen.queryByTestId('ai-topbar-settings-btn')).not.toBeInTheDocument();
   });
 
-  it('AI-03: syncs messages, proposals, clarifications, and pendingAgentRuns on lifemanager:ai-surface-sync when idle and skips when busy', async () => {
+  it('AI-03: syncs messages, clarifications, and pendingAgentRuns on lifemanager:ai-surface-sync when idle and skips when busy', async () => {
     const dbSnapshot = createEmptyDbSnapshot();
     const initialSession = {
       id: 'session-sync-1',
@@ -549,26 +388,8 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
         text: '抽屉形态刚生成的新回复',
         blocks: [
           { kind: 'text', text: '抽屉形态刚生成的新回复' },
-          { kind: 'action-proposal', proposalIds: ['prop-sync-1'] },
         ],
         status: 'complete',
-      },
-    ];
-    dbSnapshot.aiActionProposals = [
-      {
-        id: 'prop-sync-1',
-        sessionId: 'session-sync-1',
-        messageId: 'msg-synced-2',
-        toolName: 'task.create',
-        title: '同步过来的提案',
-        summary: '同步提案摘要',
-        arguments: {},
-        riskLevel: 'low',
-        executionMode: 'confirm',
-        confidence: 0.9,
-        targetRefs: [],
-        createdAt: '2026-12-17T08:05:00.000Z',
-        status: 'pending',
       },
     ];
     pendingRunsStore.push({
@@ -598,7 +419,6 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     });
 
     expect(await screen.findByText('抽屉形态刚生成的新回复')).toBeInTheDocument();
-    expect(screen.getAllByText('同步过来的提案').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('同步过来的澄清问题？')).toBeInTheDocument();
     expect(screen.getAllByText('同步待确认动作').length).toBeGreaterThanOrEqual(1);
 
@@ -635,126 +455,6 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       releaseBusyRun?.();
     });
     expect(await screen.findByText('当前生成完成')).toBeInTheDocument();
-  });
-
-  it('AI-04: aligns taskIds by original surviving index in handleIgnoreAllCandidates so remaining task does not inherit deleted editing state', async () => {
-    const dbSnapshot = createEmptyDbSnapshot();
-    setupElectronApi(dbSnapshot, { withAgentRuntime: false });
-
-    parseInputMock
-      .mockResolvedValueOnce({
-        ok: true,
-        providerPreset: 'openai',
-        providerKind: 'openai-compatible',
-        normalizedBaseUrl: 'https://api.openai.com/v1',
-        normalizedModel: 'gpt-4.1-mini',
-        surface: 'responses',
-        readiness: 'green',
-        parsedAt: '2026-12-17T08:00:00.000Z',
-        latencyMs: 10,
-        message: 'ok',
-        warnings: [],
-        error: null,
-        parsed: {
-          clarifications: [],
-          clarificationQuestions: [],
-          tasks: [
-            { title: '第一条任务A', isDailyPlan: false },
-          ],
-          taskUpdates: [],
-          projectProgressCandidates: [],
-          focusCandidates: [],
-          dietCandidates: [],
-          habitRecordCandidates: [],
-          habitCandidates: [],
-          memoryDrafts: [],
-          dailySummaryDraft: null,
-          weeklyReviewDraft: null,
-          sleepCandidate: null,
-          waterCandidate: null,
-        },
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        providerPreset: 'openai',
-        providerKind: 'openai-compatible',
-        normalizedBaseUrl: 'https://api.openai.com/v1',
-        normalizedModel: 'gpt-4.1-mini',
-        surface: 'responses',
-        readiness: 'green',
-        parsedAt: '2026-12-17T08:00:00.000Z',
-        latencyMs: 10,
-        message: 'ok',
-        warnings: [],
-        error: null,
-        parsed: {
-          clarifications: [],
-          clarificationQuestions: [],
-          tasks: [
-            { title: '第一条任务A', isDailyPlan: false },
-            { title: '第二条任务B', isDailyPlan: false },
-          ],
-          taskUpdates: [],
-          projectProgressCandidates: [],
-          focusCandidates: [],
-          dietCandidates: [],
-          habitRecordCandidates: [],
-          habitCandidates: [],
-          memoryDrafts: [],
-          dailySummaryDraft: null,
-          weeklyReviewDraft: null,
-          sleepCandidate: null,
-          waterCandidate: null,
-        },
-      });
-
-    render(
-      <AntdApp>
-        <AIAssistantPage surfaceMode="workbench" />
-      </AntdApp>,
-    );
-
-    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
-    // 第1轮先生成仅含任务A的消息（其消息块内「忽略」按钮只带任务A）
-    await act(async () => {
-      fireEvent.change(textbox, { target: { value: '记一条任务A' } });
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    });
-    expect(await screen.findByText('第一条任务A')).toBeInTheDocument();
-
-    // 第2轮右栏更新为任务A + 任务B
-    const nextTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
-    await act(async () => {
-      fireEvent.change(nextTextbox, { target: { value: '记两条任务A和B' } });
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '发送' }));
-    });
-    await act(async () => {
-      fireEvent.click(await screen.findByRole('tab', { name: '候选' }));
-    });
-    expect(await screen.findByText('第二条任务B')).toBeInTheDocument();
-
-    // 打开第一条任务A（index 0）的编辑态；第二条任务B（index 1）保持非编辑态
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('ai-task-toggle-edit-0'));
-    });
-    expect(screen.getByTestId('ai-task-title-0')).toBeInTheDocument();
-    expect(screen.queryByTestId('ai-task-title-1')).not.toBeInTheDocument();
-
-    // 点击第1轮消息气泡上的「忽略」，只忽略任务A；任务B移到下标0且不应继承任务A的编辑态
-    const ignoreButtons = screen.getAllByRole('button', { name: '忽略' });
-    await act(async () => {
-      fireEvent.click(ignoreButtons[0]!);
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByDisplayValue('第一条任务A')).not.toBeInTheDocument();
-    });
-    expect(screen.getByText('第二条任务B')).toBeInTheDocument();
-    expect(screen.queryByTestId('ai-task-title-0')).not.toBeInTheDocument();
   });
 
   it('AI-05: routes weekly reflection requests and quick mode chips directly to aiAgentRun without ReflectionConsentModal', async () => {
@@ -799,7 +499,6 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
-    expect(runReflectionMock).not.toHaveBeenCalled();
     expect((api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({
       input: '复盘一下我这周',
       explicitSkill: 'reflection-and-insights',
@@ -1001,7 +700,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(await screen.findByText('拒绝动作失败')).toBeInTheDocument();
   });
 
-  it('AI-08: keeps incognito turns strictly in-memory across fallback, draft storage, cancel, and approval', async () => {
+  it('AI-08: keeps incognito turns strictly in-memory across agent turns, draft storage, and cancel', async () => {
     localStorage.setItem(AI_ASSISTANT_DRAFT_STORAGE_KEY, JSON.stringify({
       version: 2,
       scopes: {
@@ -1018,51 +717,33 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     }));
 
     const dbSnapshot = createEmptyDbSnapshot();
-    const api = setupElectronApi(dbSnapshot, { withAgentRuntime: false });
-    parseInputMock.mockResolvedValue({
-      ok: true,
-      providerPreset: 'openai',
-      providerKind: 'openai-compatible',
-      normalizedBaseUrl: 'https://api.openai.com/v1',
-      normalizedModel: 'gpt-4.1-mini',
-      surface: 'responses',
-      readiness: 'green',
-      parsedAt: '2026-12-17T08:00:00.000Z',
-      latencyMs: 10,
-      message: 'ok',
-      warnings: [],
-      error: null,
-      parsed: {
-        clarifications: [],
-        clarificationQuestions: [],
-        tasks: [],
-        taskUpdates: [],
-        projectProgressCandidates: [],
-        focusCandidates: [],
-        dietCandidates: [],
-        habitRecordCandidates: [],
-        habitCandidates: [],
-        memoryDrafts: [],
-        dailySummaryDraft: null,
-        weeklyReviewDraft: null,
-        sleepCandidate: null,
-        waterCandidate: null,
-      },
+    let rejectPending: ((err: Error) => void) | null = null;
+    let callIndex = 0;
+    const aiAgentRun = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
+      callIndex += 1;
+      if (callIndex === 3) {
+        return new Promise<AgentRunResult>((_resolve, reject) => {
+          rejectPending = reject;
+        });
+      }
+      return {
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? `run-incognito-${callIndex}`,
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: callIndex === 1 ? '正常持久化回复' : '无痕不落库回复',
+        toolTrace: [],
+        usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+        error: null,
+      };
     });
-    runFreeformChatMock.mockResolvedValue({
-      ok: true,
-      replyText: '兜底无痕回复',
-      repliedAt: '2026-12-17T08:00:00.000Z',
-      providerPreset: 'openai',
-      providerKind: 'openai-compatible',
-      normalizedBaseUrl: 'https://api.openai.com/v1',
-      normalizedModel: 'gpt-4.1-mini',
-      surface: 'responses',
-      readiness: 'green',
-      latencyMs: 10,
-      message: 'ok',
-      warnings: [],
-      error: null,
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      aiAgentRun,
     });
 
     render(
@@ -1074,14 +755,14 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     expect(textbox).toHaveValue('残留旧草稿');
 
-    // 先发送一条正常消息（进入库与候选池/历史）
+    // 先发送一条正常消息（进入本地会话存储）
     await act(async () => {
       fireEvent.change(textbox, { target: { value: '帮我写一段早安问候' } });
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
-    expect(await screen.findByText('兜底无痕回复')).toBeInTheDocument();
+    expect(await screen.findByText('正常持久化回复')).toBeInTheDocument();
     const persistedMessageCountBeforeIncognito = (dbSnapshot.aiChatMessages as unknown[]).length;
     expect(persistedMessageCountBeforeIncognito).toBe(2);
 
@@ -1101,25 +782,22 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     });
     expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
 
-    // 发送无痕消息：兜底分支不带任何 history，且完全跳过 persistChatTurnResult 落库
+    // 发送无痕消息：不带历史、携带 incognito: true，且完全跳过 persistChatTurnResult 落库
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
     await waitFor(() => {
-      expect(runFreeformChatMock).toHaveBeenCalledTimes(2);
+      expect(aiAgentRun).toHaveBeenCalledTimes(2);
     });
-    const incognitoCallArgs = runFreeformChatMock.mock.calls[1]?.[0];
+    expect(await screen.findByText('无痕不落库回复')).toBeInTheDocument();
+    const incognitoCallArgs = aiAgentRun.mock.calls[1]?.[0];
+    expect(incognitoCallArgs?.incognito).toBe(true);
     expect(incognitoCallArgs?.history ?? []).toEqual([]);
     expect((dbSnapshot.aiChatMessages as unknown[]).length).toBe(persistedMessageCountBeforeIncognito);
 
     // 即使在无痕态下手动取消生成，也不得将取消记录落库
-    let rejectPending: ((err: Error) => void) | null = null;
-    runFreeformChatMock.mockImplementationOnce(
-      () => new Promise((_resolve, reject) => {
-        rejectPending = reject;
-      }),
-    );
+    const mutateCountBeforeCancel = (api.dbChatMutate as ReturnType<typeof vi.fn>).mock.calls.length;
     await act(async () => {
       fireEvent.change(liveTextbox, { target: { value: '写一段待取消的无痕长文' } });
     });
@@ -1136,9 +814,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     await act(async () => {
       rejectPending?.(new Error('late'));
     });
-    expect(api.dbChatMutate).not.toHaveBeenCalledWith(expect.objectContaining({
-      entity: 'messages',
-    }));
+    expect((api.dbChatMutate as ReturnType<typeof vi.fn>).mock.calls.length).toBe(mutateCountBeforeCancel);
   });
 
   it('AI-08b: skips local history/proposal persistence when approving agent run in incognito mode', async () => {
@@ -1396,10 +1072,9 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    expect(await screen.findByTestId('ai-inspector-workbench-note-draft')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '立即撤销' })).toBeInTheDocument();
 
-    // 切换到会话二：workbenchState 与 latestUndoableAction 必须同步重置
+    // 切换到会话二：undoQueue / latestUndoableAction 必须同步重置
     const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
     const session2Btn = sidebarItems.find((item) => item.dataset.sessionId === session2.id);
     expect(session2Btn).toBeDefined();
@@ -1408,7 +1083,6 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     });
 
     expect(await screen.findByText('会话二历史')).toBeInTheDocument();
-    expect(screen.queryByTestId('ai-inspector-workbench-note-draft')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
 
     // 生成中禁用「清空上下文」按钮
@@ -1429,11 +1103,157 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(await screen.findByText('二次生成结束')).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '清空上下文' })).not.toBeDisabled();
 
-    // 新建对话同样重置工作台态
+    // 新建对话同样重置瞬态撤销栈
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-chat-sidebar-new'));
     });
-    expect(screen.queryByTestId('ai-inspector-workbench-note-draft')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+  });
+
+  it('BUG-05b: skips redundant DB/memory refreshes while surface is inactive and reliably resyncs messages & pending runs on false -> true activation', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const initialSession = {
+      id: 'session-drawer-sync-1',
+      title: '抽屉同步会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-17',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-17T08:00:00.000Z',
+      updatedAt: '2026-12-17T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [initialSession];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-drawer-init-1',
+        sessionId: 'session-drawer-sync-1',
+        role: 'assistant',
+        createdAt: '2026-12-17T08:01:00.000Z',
+        text: '抽屉首次打开时的消息',
+        blocks: [{ kind: 'text', text: '抽屉首次打开时的消息' }],
+        status: 'complete',
+      },
+    ];
+
+    const pendingRunsStore: AgentPendingRunSummary[] = [];
+    const hubListeners = new Set<() => void>();
+    const aiMemoryGetSnapshotMock = vi.fn(async () => ({
+      generatedAt: '2026-12-17T08:00:00.000Z',
+      profileFields: [],
+      pendingProposals: [],
+      memories: [],
+      softCommitments: [],
+    }));
+    setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      pendingRuns: pendingRunsStore,
+    });
+    const api = (window as unknown as { electronAPI: Record<string, unknown> }).electronAPI;
+    api.aiMemoryGetSnapshot = aiMemoryGetSnapshotMock;
+    api.externalAgentSubscribeHubUpdated = vi.fn((cb: () => void) => {
+      hubListeners.add(cb);
+      return () => {
+        hubListeners.delete(cb);
+      };
+    });
+
+    const { rerender } = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="drawer" isSurfaceActive={true} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('抽屉首次打开时的消息')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(aiMemoryGetSnapshotMock).toHaveBeenCalledTimes(1);
+    });
+    expect(hubListeners.size).toBe(1);
+
+    // 关闭抽屉（destroyOnHidden=false 场景下组件仍挂载，仅 isSurfaceActive 变为 false）
+    rerender(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="drawer" isSurfaceActive={false} />
+      </AntdApp>,
+    );
+
+    // 隐藏态下必须解绑外部中心监听，且对 DB_UPDATED_EVENT 零冗余刷新
+    expect(hubListeners.size).toBe(0);
+    const dbReadMock = api.dbRead as ReturnType<typeof vi.fn>;
+    dbReadMock.mockClear();
+    aiMemoryGetSnapshotMock.mockClear();
+    readSettingsSnapshotMock.mockClear();
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'tasks' } }));
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'settings' } }));
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'reflectionLetters' } }));
+      window.dispatchEvent(new CustomEvent('lifemanager:ai-surface-sync'));
+    });
+
+    expect(dbReadMock).not.toHaveBeenCalled();
+    expect(aiMemoryGetSnapshotMock).not.toHaveBeenCalled();
+    expect(readSettingsSnapshotMock).not.toHaveBeenCalled();
+
+    // 模拟工作台写入新消息与待确认操作，随后重新打开抽屉（isSurfaceActive: false -> true）
+    dbSnapshot.aiChatMessages = [
+      ...(dbSnapshot.aiChatMessages as unknown[]),
+      {
+        id: 'msg-drawer-resync-2',
+        sessionId: 'session-drawer-sync-1',
+        role: 'assistant',
+        createdAt: '2026-12-17T08:12:00.000Z',
+        text: '工作台写入后抽屉重开立刻同步到的消息',
+        blocks: [{ kind: 'text', text: '工作台写入后抽屉重开立刻同步到的消息' }],
+        status: 'complete',
+      },
+    ];
+    pendingRunsStore.push({
+      runId: 'run-drawer-resync-1',
+      sessionId: 'session-drawer-sync-1',
+      assistantMessageId: 'msg-drawer-resync-2',
+      status: 'awaiting_approval',
+      expiresAt: '2026-12-18T08:12:00.000Z',
+      createdAt: '2026-12-17T08:12:00.000Z',
+      updatedAt: '2026-12-17T08:12:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-drawer-resync-1',
+          toolName: 'task.create',
+          riskTier: 'tier_b',
+          label: '重开抽屉同步到的待确认动作',
+          summary: '同步校验说明',
+          args: { title: '同步任务' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-drawer-resync-1',
+        },
+      ],
+    });
+
+    rerender(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="drawer" isSurfaceActive={true} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('工作台写入后抽屉重开立刻同步到的消息')).toBeInTheDocument();
+    expect(await screen.findByText('重开抽屉同步到的待确认动作')).toBeInTheDocument();
+    expect(aiMemoryGetSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(hubListeners.size).toBe(1);
   });
 });

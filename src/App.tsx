@@ -1099,7 +1099,6 @@ const AppInner: React.FC = () => {
     }
 
     if (key === '11') {
-      const alreadyOnWorkbench = currentKey === '11' && aiSurfaceMode === 'workbench' && !isAIDrawerOpen;
       if (!aiAssistantEntry) {
         setAiAssistantEntry(buildAutomaticAIAssistantEntry());
       }
@@ -1109,9 +1108,6 @@ const AppInner: React.FC = () => {
       if (currentKey !== '11' && !collapsed) {
         prevCollapsedBeforeAIRef.current = false;
         setCollapsed(true);
-      }
-      if (!alreadyOnWorkbench) {
-        dispatchAISurfaceSync();
       }
     } else if (currentKey === '11' && prevCollapsedBeforeAIRef.current !== null) {
       setCollapsed(prevCollapsedBeforeAIRef.current);
@@ -1125,7 +1121,6 @@ const AppInner: React.FC = () => {
     setAiAssistantEntry(createAIAssistantEntryContext(request));
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
-    dispatchAISurfaceSync();
   };
 
   const clearRestoreStates = () => {
@@ -1321,8 +1316,23 @@ const AppInner: React.FC = () => {
     setAiAssistantEntry(nextEntry);
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
-    dispatchAISurfaceSync();
   };
+
+  // 等 React 提交 isSurfaceActive=true 后再派发 AI 表面同步事件，彻底消除先派发后提交导致的事件丢弃竞态。
+  const activeAISurfaceKey = isAIDrawerOpen
+    ? `drawer:${aiAssistantEntry?.requestId ?? 'default'}`
+    : currentKey === '11'
+      ? `workbench:${aiAssistantEntry?.requestId ?? 'default'}`
+      : null;
+  const prevActiveAISurfaceKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const prevKey = prevActiveAISurfaceKeyRef.current;
+    prevActiveAISurfaceKeyRef.current = activeAISurfaceKey;
+    if (activeAISurfaceKey && activeAISurfaceKey !== prevKey) {
+      dispatchAISurfaceSync();
+    }
+  }, [activeAISurfaceKey]);
 
   // 周复盘定时提醒：到点检查（挂载时 + 每 30 分钟），命中即提示一次并记录当日已提示。
   const [weeklyReflectionDue, setWeeklyReflectionDue] = useState(false);
@@ -1566,6 +1576,7 @@ const AppInner: React.FC = () => {
       return (
         <AIAssistantPage
           surfaceMode={aiSurfaceMode}
+          isSurfaceActive={!isAIDrawerOpen}
           entryContext={aiAssistantEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onReturnToSource={handleReturnFromAIAssistant}

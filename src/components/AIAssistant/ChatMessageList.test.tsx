@@ -1,51 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
-import { THINKING_TRUNCATION_SUFFIX } from '../../services/aiChatOrchestrator';
+import { THINKING_TRUNCATION_SUFFIX } from '../../shared/ai/reflectionContract';
 import { ChatMessageList } from './ChatMessageList';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type {
   AIActionExecution,
-  AIActionProposal,
   AIChatMessage,
 } from '../../types/ai';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
 
-const proposal: AIActionProposal = {
-  id: 'proposal-1',
-  sessionId: 'session-1',
-  messageId: 'message-1',
-  toolName: 'task.updateFields',
-  title: '调整任务日期',
-  summary: '改到明天',
-  arguments: {},
-  preview: {
-    targetLabel: '统计页导出',
-    fieldChanges: [
-      {
-        field: 'planDate',
-        label: '计划日期',
-        before: '2026-05-24',
-        after: '2026-05-25',
-      },
-    ],
-  },
-  riskLevel: 'low',
-  executionMode: 'confirm',
-  confidence: 0.9,
-  targetRefs: [],
-  createdAt: '2026-05-24T09:00:00.000Z',
-  status: 'pending',
-};
-
 const execution: AIActionExecution = {
   id: 'execution-1',
-  proposalId: proposal.id,
+  proposalId: 'proposal-1',
   executedAt: '2026-05-24T09:00:00.000Z',
   executor: 'auto',
-  commandName: proposal.toolName,
+  commandName: 'task.updateFields',
   resultSummary: '已执行',
   undoAvailable: true,
 };
@@ -71,8 +41,6 @@ const message: AIChatMessage = {
       ],
     },
     { kind: 'warning', warnings: ['已阻止删除'] },
-    { kind: 'candidate-set', payload: createEmptyAIAssistantParsePayload() },
-    { kind: 'action-proposal', proposalIds: ['proposal-1'] },
     { kind: 'execution-status', executionIds: ['execution-1'] },
     {
       kind: 'clarification',
@@ -107,13 +75,8 @@ const message: AIChatMessage = {
 };
 
 const baseProps = {
-  proposals: [proposal],
   executions: [execution],
   runtimeMode: 'standard' as const,
-  onConfirmAllCandidates: vi.fn(),
-  onIgnoreAllCandidates: vi.fn(),
-  onConfirmProposal: vi.fn(),
-  onRejectProposal: vi.fn(),
   onUndoExecution: vi.fn(),
   onAnswerClarification: vi.fn(),
 };
@@ -147,14 +110,9 @@ describe('ChatMessageList 渲染收敛（流式#1 flush 只渲染流式行）', 
     };
     // 页面侧回调引用（模拟 index.tsx useCallback 化后的稳定引用）。
     const pageCallbacks = {
-      proposals: [],
       executions: [],
       runtimeMode: 'standard' as const,
-      onConfirmAllCandidates: vi.fn(),
-      onIgnoreAllCandidates: vi.fn(),
       onInspect: vi.fn(),
-      onConfirmProposal: vi.fn(),
-      onRejectProposal: vi.fn(),
       onUndoExecution: vi.fn(),
       onAnswerClarification: vi.fn(),
     };
@@ -209,15 +167,10 @@ describe('ChatMessageList 渲染收敛（流式#1 flush 只渲染流式行）', 
       },
     ];
     const pageCallbacks = {
-      proposals: [],
       executions: [],
       runtimeMode: 'standard' as const,
       messages,
-      onConfirmAllCandidates: vi.fn(),
-      onIgnoreAllCandidates: vi.fn(),
       onInspect: vi.fn(),
-      onConfirmProposal: vi.fn(),
-      onRejectProposal: vi.fn(),
       onUndoExecution: vi.fn(),
       onAnswerClarification: vi.fn(),
     };
@@ -466,13 +419,8 @@ describe('ChatMessageList', () => {
 
     // 流程内运营卡不受影响。
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
-    expect(screen.getByText('0 条候选待确认')).toBeInTheDocument();
-    expect(screen.getByText('调整任务日期')).toBeInTheDocument();
     expect(within(screen.getByRole('status', { name: '执行状态 已执行' })).getByText('已执行')).toBeInTheDocument();
     expect(screen.getByText('选哪一条？')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '去确认' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
   });
 
   it('exposes accessible summary card names without depending on final visual shells', () => {
@@ -487,8 +435,6 @@ describe('ChatMessageList', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开分析摘要' }));
 
     expect(screen.getByRole('region', { name: '分析摘要 结论' })).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: '候选摘要' })).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: '动作摘要 调整任务日期' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: '执行状态 已执行' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '澄清 选哪一条？' })).toBeInTheDocument();
   });
@@ -504,52 +450,6 @@ describe('ChatMessageList', () => {
 
     expect(screen.getByText('标准 · 已完成')).toBeInTheDocument();
     expect(screen.getByLabelText('补充回答 选哪一条？')).toBeInTheDocument();
-  });
-
-  it('offers confirm-all only for low-risk task candidates and falls back to inspect otherwise', () => {
-    const onInspect = vi.fn();
-    const onConfirmAllCandidates = vi.fn();
-    const payload = createEmptyAIAssistantParsePayload();
-    payload.tasks.push({
-      title: '写周报',
-      isDailyPlan: false,
-    });
-    const userMessage: AIChatMessage = {
-      id: 'message-2',
-      sessionId: 'session-1',
-      role: 'user',
-      createdAt: '2026-05-24T09:00:00.000Z',
-      status: 'complete',
-      blocks: [{ kind: 'candidate-set', payload }],
-    };
-
-    const { rerender } = render(
-      <ChatMessageList
-        {...baseProps}
-        messages={[{ ...message, blocks: [{ kind: 'candidate-set', payload }] }]}
-        onConfirmAllCandidates={onConfirmAllCandidates}
-        onInspect={onInspect}
-      />,
-    );
-
-    // 仅低风险任务候选：显示「确认全部」；通知型回调（页面读右栏当前编辑值）
-    fireEvent.click(screen.getByRole('button', { name: '确认全部' }));
-    expect(onConfirmAllCandidates).toHaveBeenCalledWith();
-
-    // 含任务更新/睡眠修改：退化为「去确认」并跳详情栏
-    const riskyPayload = createEmptyAIAssistantParsePayload();
-    riskyPayload.tasks.push({ title: '新任务', isDailyPlan: false });
-    riskyPayload.taskUpdates.push({ title: '调整任务' });
-    rerender(
-      <ChatMessageList
-        {...baseProps}
-        messages={[{ ...userMessage, blocks: [{ kind: 'candidate-set', payload: riskyPayload }] }]}
-        onConfirmAllCandidates={onConfirmAllCandidates}
-        onInspect={onInspect}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: '去确认' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'candidates' }));
   });
 });
 
@@ -722,7 +622,6 @@ describe('ChatMessageList agent working-process affordances', () => {
                 },
               ],
             },
-            { kind: 'candidate-set', payload: createEmptyAIAssistantParsePayload() },
           ],
         }]}
         onInspect={vi.fn()}
@@ -1523,14 +1422,9 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     };
 
     const stableShared = {
-      proposals: [] as AIActionProposal[],
       executions: [] as AIActionExecution[],
       runtimeMode: 'standard' as const,
-      onConfirmAllCandidates: vi.fn(),
-      onIgnoreAllCandidates: vi.fn(),
       onInspect,
-      onConfirmProposal: vi.fn(),
-      onRejectProposal: vi.fn(),
       onUndoExecution: vi.fn(),
       onAnswerClarification: vi.fn(),
       onSaveToNote,
@@ -1692,7 +1586,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(children[3]).not.toHaveClass('aiwb-msg--context-excluded');
   });
 
-  it('passes busyAgentRunIds and busyProposalIds to approval and proposal cards (AI-07)', () => {
+  it('passes busyAgentRunIds to pending approval cards (AI-07)', () => {
     const pendingRun: AgentPendingRunSummary = {
       runId: 'run-busy-1',
       sessionId: 'session-1',
@@ -1720,23 +1614,17 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       role: 'assistant',
       createdAt: '2026-12-17T10:00:00.000Z',
       status: 'complete',
-      blocks: [{ kind: 'action-proposal', proposalIds: [proposal.id] }],
+      blocks: [{ kind: 'text', text: '请确认创建任务' }],
     };
 
     render(
       <ChatMessageList
         messages={[msgWithAction]}
-        proposals={[proposal]}
         executions={[]}
         runtimeMode="standard"
         pendingAgentRuns={[pendingRun]}
         busyAgentRunIds={new Set(['run-busy-1'])}
-        busyProposalIds={new Set([proposal.id])}
-        onConfirmAllCandidates={vi.fn()}
-        onIgnoreAllCandidates={vi.fn()}
         onInspect={vi.fn()}
-        onConfirmProposal={vi.fn()}
-        onRejectProposal={vi.fn()}
         onUndoExecution={vi.fn()}
         onAnswerClarification={vi.fn()}
         onApproveAgentRun={vi.fn()}
@@ -1747,8 +1635,6 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '在工作台细调' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
   });
 
   it('copies derived savableText when message.text is undefined, hides CopyButton when empty, and marks streaming rows pending', async () => {
@@ -1799,7 +1685,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     const quickMode = {
       id: 'weekly-reflection' as const,
       label: '本周复盘',
-      skillName: 'periodic-reflection',
+      skillName: 'reflection-and-insights',
     };
     const userMsg: AIChatMessage = {
       id: 'msg-user-mode',

@@ -3,7 +3,6 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   filterQuickTaskModes,
   type AIQuickTaskModeDefinition,
-  type AIQuickTaskModeIcon,
 } from '../../shared/ai/quickTaskModes';
 import type {
   AIAssistantDefaultToolState,
@@ -11,51 +10,21 @@ import type {
   AIReplyLength,
 } from '../../types/ai';
 import {
-  BookIcon,
   BroomIcon,
-  CalendarIcon,
   CheckIcon,
-  ClipboardIcon,
   CloseIcon,
   EyeOffIcon,
-  FileTextIcon,
   GlobeIcon,
-  HistoryIcon,
-  MoonIcon,
-  PenLineIcon,
   PlusIcon,
+  QuickModeIcon,
   SendIcon,
   SparkleIcon,
   StopIcon,
-  SunIcon,
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
-
-const renderQuickModeIcon = (icon: AIQuickTaskModeIcon, size = 14) => {
-  switch (icon) {
-    case 'moon':
-      return <MoonIcon size={size} strokeWidth={2.05} />;
-    case 'book':
-      return <BookIcon size={size} strokeWidth={2.05} />;
-    case 'pen-line':
-      return <PenLineIcon size={size} strokeWidth={2.05} />;
-    case 'history':
-      return <HistoryIcon size={size} strokeWidth={2.05} />;
-    case 'calendar':
-      return <CalendarIcon size={size} strokeWidth={2.05} />;
-    case 'sun':
-      return <SunIcon size={size} strokeWidth={2.05} />;
-    case 'file-text':
-      return <FileTextIcon size={size} strokeWidth={2.05} />;
-    case 'clipboard':
-      return <ClipboardIcon size={size} strokeWidth={2.05} />;
-    default:
-      return <SparkleIcon size={size} strokeWidth={2.05} />;
-  }
-};
 
 export interface ComposerBarProps {
   value: string;
@@ -117,7 +86,7 @@ const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
 /**
  * 输入区（极简单行工具栏 + 自适应输入框）：
- * - 次要开关（联网增强 / 本地知识库与日志 / 无痕模式 / 快捷入口 / 清空上下文）收纳在 `+` 工具菜单；
+ * - 次要开关（联网增强 / 无痕模式 / 快捷入口 / 清空上下文）收纳在 `+` 工具菜单；
  * - `/` 按钮或空输入敲入 `/` 唤出快捷指令菜单；
  * - 模型、思考深度与回复篇幅合并为一个自适应宽度弹层，恒定单行零截断。
  */
@@ -262,6 +231,8 @@ export const ComposerBar = memo(function ComposerBar({
   }, [activeMenu]);
 
   const commitDraft = (nextValue: string) => {
+    draftRef.current = nextValue;
+    valueRef.current = nextValue;
     setDraft(nextValue);
     onChange(nextValue);
   };
@@ -288,6 +259,7 @@ export const ComposerBar = memo(function ComposerBar({
   };
 
   const handleDraftChange = (nextValue: string) => {
+    draftRef.current = nextValue;
     setDraft(nextValue);
     if (nextValue.startsWith('/') && (slashModes?.length || quickPhrases.length > 0)) {
       setModelOpen(false);
@@ -394,7 +366,7 @@ export const ComposerBar = memo(function ComposerBar({
             onClick={handleQuickModeClear}
           >
             <span className="aiwb-mode-chip__icon" aria-hidden="true">
-              {renderQuickModeIcon(activeQuickMode.icon, 13)}
+              <QuickModeIcon icon={activeQuickMode.icon} size={13} />
             </span>
             <span>{activeQuickMode.label}</span>
             <span className="aiwb-mode-chip__close" aria-hidden="true">
@@ -411,7 +383,10 @@ export const ComposerBar = memo(function ComposerBar({
           value={draft}
           placeholder={effectivePlaceholder}
           onChange={(event) => handleDraftChange(event.target.value)}
-          onBlur={() => onChange(draft)}
+          onBlur={() => {
+            valueRef.current = draft;
+            onChange(draft);
+          }}
           onKeyDown={handleKeyDown}
           rows={2}
         />
@@ -489,24 +464,6 @@ export const ComposerBar = memo(function ComposerBar({
                     {toolState.webSearch ? '已开' : '已关'}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="aiwb-composer-menu__item"
-                  role="menuitemcheckbox"
-                  aria-label="本地知识库与日志"
-                  aria-checked={toolState.knowledgeBase}
-                  aria-pressed={toolState.knowledgeBase}
-                  data-on={toolState.knowledgeBase || undefined}
-                  onClick={() => onToolStateChange(toggleTool(toolState, 'knowledgeBase'))}
-                >
-                  <span className="aiwb-composer-menu__lead">
-                    <BookIcon size={14} strokeWidth={2.1} />
-                    <span>本地知识库与日志</span>
-                  </span>
-                  <span className={`aiwb-composer-menu__state${toolState.knowledgeBase ? ' is-on' : ''}`}>
-                    {toolState.knowledgeBase ? '已开' : '已关'}
-                  </span>
-                </button>
                 {onToggleIncognito ? (
                   <button
                     type="button"
@@ -546,7 +503,7 @@ export const ComposerBar = memo(function ComposerBar({
                           onClick={() => handleQuickModeSelect(mode)}
                         >
                           <span className="aiwb-composer-menu__lead">
-                            {renderQuickModeIcon(mode.icon, 14)}
+                            <QuickModeIcon icon={mode.icon} size={14} />
                             <span>{mode.label}</span>
                           </span>
                           {isModeActive ? <CheckIcon size={13} strokeWidth={2.2} /> : null}
@@ -633,7 +590,7 @@ export const ComposerBar = memo(function ComposerBar({
                           onClick={() => handleQuickModeSelect(mode)}
                         >
                           <span className="aiwb-composer-menu__lead">
-                            {renderQuickModeIcon(mode.icon, 14)}
+                            <QuickModeIcon icon={mode.icon} size={14} />
                             <span>{`/${mode.label}`}</span>
                           </span>
                           {isModeActive ? <CheckIcon size={13} strokeWidth={2.2} /> : null}

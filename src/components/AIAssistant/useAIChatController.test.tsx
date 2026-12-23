@@ -1,11 +1,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import { aiClientService } from '../../services/aiClient';
 import { useAIChatController } from './useAIChatController';
 import type {
   AIActionExecution,
-  AIActionProposal,
   AIChatMessage,
   AIChatSession,
   AIModelRuntimeSettings,
@@ -28,36 +26,21 @@ const message: AIChatMessage = {
   role: 'assistant',
   createdAt: NOW,
   status: 'complete',
+  text: '测试回复',
   blocks: [
     {
-      kind: 'candidate-set',
-      payload: createEmptyAIAssistantParsePayload(),
+      kind: 'text',
+      text: '测试回复',
     },
   ],
 };
 
-const proposal: AIActionProposal = {
-  id: 'proposal-1',
-  sessionId: session.id,
-  messageId: message.id,
-  toolName: 'task.updateFields',
-  title: '调整任务日期',
-  summary: '改到明天',
-  arguments: {},
-  riskLevel: 'low',
-  executionMode: 'confirm',
-  confidence: 0.9,
-  targetRefs: [],
-  createdAt: NOW,
-  status: 'pending',
-};
-
 const execution: AIActionExecution = {
   id: 'execution-1',
-  proposalId: proposal.id,
+  proposalId: 'proposal-1',
   executedAt: NOW,
   executor: 'auto',
-  commandName: proposal.toolName,
+  commandName: 'task.updateFields',
   resultSummary: '已执行',
   undoAvailable: true,
 };
@@ -72,7 +55,6 @@ describe('useAIChatController', () => {
     const { result } = renderHook(() => useAIChatController({
       initialSession: session,
       initialMessages: [message],
-      initialProposals: [proposal],
       initialExecutions: [execution],
       runtimeSettings,
       toolState: {
@@ -85,7 +67,6 @@ describe('useAIChatController', () => {
 
     expect(result.current.activeSession).toBe(session);
     expect(result.current.messages).toHaveLength(1);
-    expect(result.current.proposals).toHaveLength(1);
     expect(result.current.executions).toHaveLength(1);
     expect(result.current.runtimeSettings.model).toBe('gpt-test');
     expect(result.current.toolState.localRecords).toBe(true);
@@ -109,13 +90,13 @@ describe('useAIChatController', () => {
 
     act(() => result.current.openInspector({
       tab: 'actions',
-      proposalId: proposal.id,
+      proposalId: 'proposal-1',
     }));
 
     expect(result.current.inspectorOpen).toBe(true);
     expect(result.current.inspectorSelection).toMatchObject({
       tab: 'actions',
-      proposalId: proposal.id,
+      proposalId: 'proposal-1',
     });
 
     act(() => result.current.closeInspector());
@@ -226,13 +207,10 @@ describe('useAIChatController', () => {
           blocks: [{ kind: 'text' as const, text: '发送' }],
         },
         assistantMessage: message,
-        proposals: [proposal],
         executions: [execution],
       })),
       onClearMessages: vi.fn(async () => undefined),
       onClearContext: vi.fn(async () => undefined),
-      onConfirmProposal: vi.fn(async () => undefined),
-      onRejectProposal: vi.fn(async () => undefined),
       onUndoExecution: vi.fn(async () => undefined),
       onAnswerClarification: vi.fn(async () => undefined),
     };
@@ -250,8 +228,6 @@ describe('useAIChatController', () => {
 
     act(() => result.current.setComposerText('发送'));
     await act(async () => result.current.sendMessage());
-    await act(async () => result.current.confirmProposal('proposal-1'));
-    await act(async () => result.current.rejectProposal('proposal-1'));
     await act(async () => result.current.undoExecution('execution-1'));
     await act(async () => result.current.answerClarification({
       questionId: 'question-1',
@@ -271,8 +247,6 @@ describe('useAIChatController', () => {
     expect(
       (callbacks.onSendMessage as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]?.onDelta,
     ).toBeUndefined();
-    expect(callbacks.onConfirmProposal).toHaveBeenCalledWith('proposal-1');
-    expect(callbacks.onRejectProposal).toHaveBeenCalledWith('proposal-1');
     expect(callbacks.onUndoExecution).toHaveBeenCalledWith('execution-1');
     expect(callbacks.onAnswerClarification).toHaveBeenCalledWith({
       questionId: 'question-1',
@@ -298,25 +272,23 @@ describe('useAIChatController', () => {
     act(() => result.current.hydrate({
       session,
       messages: [message],
-      proposals: [proposal],
       executions: [execution],
       composerText: '恢复的输入',
       inspectorOpen: true,
       inspectorSelection: {
         tab: 'actions',
-        proposalId: proposal.id,
+        proposalId: 'proposal-1',
       },
     }));
 
     expect(result.current.activeSession).toBe(session);
     expect(result.current.messages).toEqual([message]);
-    expect(result.current.proposals).toEqual([proposal]);
     expect(result.current.executions).toEqual([execution]);
     expect(result.current.composerText).toBe('恢复的输入');
     expect(result.current.inspectorOpen).toBe(true);
     expect(result.current.inspectorSelection).toMatchObject({
       tab: 'actions',
-      proposalId: proposal.id,
+      proposalId: 'proposal-1',
     });
   });
 
@@ -1031,117 +1003,13 @@ describe('useAIChatController', () => {
   });
 });
 
-describe('useAIChatController 会话级候选池（P4-S2）', () => {
-  const candidatePayload = {
-    ...createEmptyAIAssistantParsePayload(),
-    tasks: [{ title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false }],
-  };
-
-  const buildTurnResult = (payload: typeof candidatePayload) => ({
-    userMessage: {
-      id: 'user-turn',
-      sessionId: session.id,
-      role: 'user' as const,
-      createdAt: NOW,
-      text: '帮我记个组会',
-      status: 'complete' as const,
-      blocks: [{ kind: 'text' as const, text: '帮我记个组会' }],
-    },
-    assistantMessage: {
-      id: 'assistant-turn',
-      sessionId: session.id,
-      role: 'assistant' as const,
-      createdAt: NOW,
-      status: 'complete' as const,
-      blocks: [{ kind: 'candidate-set' as const, payload }],
-    },
-  });
-
-  const renderPoolController = (
-    overrides: Partial<Parameters<typeof useAIChatController>[0]> = {},
-  ) => renderHook(() => useAIChatController({
-    initialSession: session,
-    runtimeSettings,
-    toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
-    ...overrides,
-  }));
-
-  it('每轮 capture 候选入池；同类型同摘要去重；不同候选累加', async () => {
-    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
-    const { result } = renderPoolController({ onSendMessage });
-
-    expect(result.current.pendingCandidates).toEqual([]);
-
-    await act(async () => result.current.sendMessage('帮我记个组会'));
-    expect(result.current.pendingCandidates).toHaveLength(1);
-    expect(result.current.pendingCandidates[0]).toMatchObject({ kind: 'tasks', index: 0 });
-    expect(result.current.pendingCandidates[0].summary).toContain('组会');
-
-    // 同候选再来一轮：去重不加。
-    await act(async () => result.current.sendMessage('帮我记个组会'));
-    expect(result.current.pendingCandidates).toHaveLength(1);
-
-    // 不同候选：累加（保留最近 10 条语义见 mergePendingCandidateRefs 单测）。
-    const nextPayload = {
-      ...createEmptyAIAssistantParsePayload(),
-      tasks: [{ title: '交作业', isDailyPlan: false }],
-    };
-    (onSendMessage as ReturnType<typeof vi.fn>).mockResolvedValue(buildTurnResult(nextPayload));
-    await act(async () => result.current.sendMessage('帮我记个交作业'));
-    expect(result.current.pendingCandidates).toHaveLength(2);
-  });
-
-  it('清空上下文清空候选池；切会话 hydrate 恢复该会话快照', async () => {
-    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
-    const { result } = renderPoolController({ onSendMessage });
-
-    await act(async () => result.current.sendMessage('帮我记个组会'));
-    expect(result.current.pendingCandidates).toHaveLength(1);
-
-    await act(async () => result.current.clearContext());
-    expect(result.current.pendingCandidates).toEqual([]);
-
-    // 切会话：恢复目标会话快照。
-    const otherSession: AIChatSession = {
-      ...session,
-      id: 'session-2',
-      lastPendingCandidates: [{
-        kind: 'tasks',
-        index: 0,
-        payload: { title: '快照候选', isDailyPlan: false },
-        summary: '新建任务「快照候选」',
-        createdAt: NOW,
-      }],
-    };
-    act(() => result.current.hydrate({ session: otherSession }));
-    expect(result.current.pendingCandidates).toHaveLength(1);
-    expect(result.current.pendingCandidates[0].summary).toContain('快照候选');
-
-    // 旧数据（无快照字段）缺省空池。
-    act(() => result.current.hydrate({ session }));
-    expect(result.current.pendingCandidates).toEqual([]);
-  });
-
-  it('removePendingCandidates 按谓词移除（S5 确认后移除的控制器半边）', async () => {
-    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
-    const { result } = renderPoolController({ onSendMessage });
-
-    await act(async () => result.current.sendMessage('帮我记个组会'));
-    expect(result.current.pendingCandidates).toHaveLength(1);
-
-    act(() => result.current.removePendingCandidates((ref) => {
-      const payload = ref.payload as { title?: string };
-      return ref.kind === 'tasks' && payload.title === '组会';
-    }));
-    expect(result.current.pendingCandidates).toEqual([]);
-  });
-
+describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () => {
   describe('cancelTurn 中断与竞态收口（M1）', () => {
     afterEach(() => {
       vi.restoreAllMocks();
     });
 
-    it('case (a): 流式有未 flush 的局部正文时立即定格正文、附加停顿提醒并忽略晚到返回与提案', async () => {
+    it('case (a): 流式有未 flush 的局部正文时立即定格正文、附加停顿提醒并忽略晚到返回与执行记录', async () => {
       const cancelRunSpy = vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
       const onCancelTurn = vi.fn(async () => undefined);
       let releaseTurn: (() => void) | null = null;
@@ -1185,7 +1053,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
               text: '完整晚到回复',
               blocks: [{ kind: 'text' as const, text: '完整晚到回复' }],
             },
-            proposals: [proposal],
             executions: [execution],
           };
         }),
@@ -1226,7 +1093,7 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
         assistantMessage: expect.objectContaining({ status: 'complete', text: '已输出一半的正文' }),
       }));
 
-      // 放行晚到结果，并等待节流周期，确保消息、提案与执行记录都不被覆盖。
+      // 放行晚到结果，并等待节流周期，确保消息与执行记录都不被覆盖。
       releaseTurn?.();
       await act(async () => {
         await sendPromise;
@@ -1235,7 +1102,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
 
       expect(result.current.messages).toHaveLength(2);
       expect(result.current.messages[1]?.text).toBe('已输出一半的正文');
-      expect(result.current.proposals).toEqual([]);
       expect(result.current.executions).toEqual([]);
     });
 
@@ -1319,7 +1185,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
             return {
               userMessage: { ...message, id: 'late-u1', role: 'user' as const, text },
               assistantMessage: { ...message, id: 'late-a1', text: '轮次1晚到' },
-              proposals: [],
               executions: [],
             };
           }
@@ -1329,7 +1194,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
           return {
             userMessage: { ...message, id: 'u2', role: 'user' as const, text },
             assistantMessage: { ...message, id: 'a2', text: '轮次2成功' },
-            proposals: [],
             executions: [],
           };
         }),
@@ -1374,128 +1238,16 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
     });
   });
 
-  describe('lastRouteId 运行态生命周期与取消竞态保护（第 4 批 M5）', () => {
+  describe('状态保护与流式覆盖（AI-06 / AI-09 / A-01 / A-02 / RC-3）', () => {
     afterEach(() => {
       vi.restoreAllMocks();
-    });
-
-    it('初始化与 hydrate 按 session.lastRouteId ?? null 恢复，回合完成同步更新，clearContext 归零', async () => {
-      const initialAdviceSession: AIChatSession = {
-        ...session,
-        lastRouteId: 'advice',
-      };
-      const onSendMessage = vi.fn(async () => ({
-        userMessage: {
-          ...message,
-          id: 'u-write',
-          role: 'user' as const,
-          text: '写一封请假条',
-          blocks: [{ kind: 'text' as const, text: '写一封请假条' }],
-        },
-        assistantMessage: {
-          ...message,
-          id: 'a-write',
-          text: '请假条正文',
-          blocks: [{ kind: 'text' as const, text: '请假条正文' }],
-        },
-        routeId: 'writing' as const,
-      }));
-      const onClearContext = vi.fn(async () => undefined);
-
-      const { result } = renderHook(() => useAIChatController({
-        initialSession: initialAdviceSession,
-        runtimeSettings,
-        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
-        onSendMessage,
-        onClearContext,
-      }));
-
-      expect(result.current.lastRouteId).toBe('advice');
-
-      await act(async () => result.current.sendMessage('写一封请假条'));
-      expect(result.current.lastRouteId).toBe('writing');
-
-      await act(async () => result.current.clearContext());
-      expect(onClearContext).toHaveBeenCalledTimes(1);
-      expect(result.current.lastRouteId).toBeNull();
-
-      // 切到带历史路由的会话：恢复；切到无 lastRouteId 的新建会话：归零。
-      act(() => result.current.hydrate({
-        session: {
-          ...session,
-          id: 'session-emotion',
-          lastRouteId: 'emotional-support',
-        },
-      }));
-      expect(result.current.lastRouteId).toBe('emotional-support');
-
-      act(() => result.current.hydrate({
-        session: {
-          ...session,
-          id: 'session-new',
-        },
-      }));
-      expect(result.current.lastRouteId).toBeNull();
-    });
-
-    it('手动取消或 result.cancelled 为真时绝不覆盖控制器 lastRouteId', async () => {
-      vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
-      let releaseTurn: (() => void) | null = null;
-      const gate = new Promise<void>((resolve) => {
-        releaseTurn = resolve;
-      });
-      const onSendMessage = vi.fn(async () => {
-        await gate;
-        return {
-          userMessage: {
-            ...message,
-            id: 'u-late',
-            role: 'user' as const,
-            text: '生成反思信',
-            blocks: [{ kind: 'text' as const, text: '生成反思信' }],
-          },
-          assistantMessage: {
-            ...message,
-            id: 'a-late',
-            text: '晚到结果',
-            blocks: [{ kind: 'text' as const, text: '晚到结果' }],
-          },
-          routeId: 'weekly-reflection' as const,
-        };
-      });
-
-      const { result } = renderHook(() => useAIChatController({
-        initialSession: { ...session, lastRouteId: 'advice' },
-        runtimeSettings,
-        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
-        onSendMessage,
-      }));
-
-      expect(result.current.lastRouteId).toBe('advice');
-
-      let p!: Promise<void>;
-      act(() => {
-        p = result.current.sendMessage('生成反思信');
-      });
-      await waitFor(() => expect(result.current.chatBusy).toBe(true));
-
-      act(() => {
-        result.current.cancelTurn();
-      });
-
-      releaseTurn?.();
-      await act(async () => {
-        await p;
-      });
-
-      expect(result.current.lastRouteId).toBe('advice');
     });
 
     it('blocks clearContext while a turn is in flight (AI-09)', async () => {
       let releaseTurn: (() => void) | null = null;
       const onClearContext = vi.fn(async () => undefined);
       const { result } = renderHook(() => useAIChatController({
-        initialSession: { ...session, lastRouteId: 'advice' },
+        initialSession: session,
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         onSendMessage: vi.fn(async () => {
@@ -1520,7 +1272,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
         await result.current.clearContext();
       });
       expect(onClearContext).not.toHaveBeenCalled();
-      expect(result.current.lastRouteId).toBe('advice');
 
       releaseTurn?.();
       await act(async () => {
@@ -1530,7 +1281,7 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
 
     it('preserves user bubble and normalizes empty assistant cancelled turn (AI-06)', async () => {
       const { result } = renderHook(() => useAIChatController({
-        initialSession: { ...session, lastRouteId: 'advice' },
+        initialSession: session,
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         onSendMessage: vi.fn(async () => ({
@@ -1558,7 +1309,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       expect(result.current.messages).toHaveLength(2);
       expect(result.current.messages[0]?.text).toBe('后台被取消的问题');
       expect(result.current.messages[1]?.text).toBe('本次生成已取消。');
-      expect(result.current.lastRouteId).toBe('advice');
     });
 
     it('drops same-frame duplicate sendMessage calls synchronously (A-01)', async () => {
@@ -1594,21 +1344,7 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       });
     });
 
-    it('preserves concurrent patchProposal and upsertExecution updates without stale overwrite (A-02)', () => {
-      const p1 = {
-        id: 'prop-1',
-        sessionId: session.id,
-        messageId: 'm-1',
-        title: '提案 1',
-        summary: '摘要 1',
-        riskLevel: 'low' as const,
-        executionMode: 'confirm' as const,
-        status: 'pending' as const,
-        commandName: 'tasks.create',
-        payload: {},
-        createdAt: NOW,
-      };
-      const p2 = { ...p1, id: 'prop-2', title: '提案 2' };
+    it('preserves concurrent upsertExecution updates without stale overwrite (A-02)', () => {
       const e1 = {
         id: 'exec-1',
         proposalId: 'prop-1',
@@ -1623,7 +1359,6 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
 
       const { result } = renderHook(() => useAIChatController({
         initialSession: session,
-        initialProposals: [p1, p2],
         initialExecutions: [],
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
@@ -1631,14 +1366,10 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       }));
 
       act(() => {
-        result.current.patchProposal('prop-1', (item) => ({ ...item, status: 'executed' }));
-        result.current.patchProposal('prop-2', (item) => ({ ...item, status: 'rejected' }));
         result.current.upsertExecution(e1);
         result.current.upsertExecution(e2);
       });
 
-      expect(result.current.proposals.find((item) => item.id === 'prop-1')?.status).toBe('executed');
-      expect(result.current.proposals.find((item) => item.id === 'prop-2')?.status).toBe('rejected');
       expect(result.current.executions.map((item) => item.id)).toEqual(['exec-1', 'exec-2']);
 
       act(() => {
