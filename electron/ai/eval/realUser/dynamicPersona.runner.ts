@@ -490,6 +490,14 @@ const runDynamicPersona = async (params: {
           : agentModel
         : agentModel;
       const turnIncognito = turnOverride?.incognito === true;
+      const turnExplicitSkill =
+        typeof turnOverride?.explicitSkill === 'string' && turnOverride.explicitSkill.trim()
+          ? turnOverride.explicitSkill.trim()
+          : undefined;
+      const turnWebSearchEnabled =
+        typeof turnOverride?.webSearchEnabled === 'boolean'
+          ? turnOverride.webSearchEnabled
+          : false;
       const preTurnHookEvents: string[] = [];
       if (turnOverride?.eventSummary) {
         preTurnHookEvents.push(turnOverride.eventSummary);
@@ -549,10 +557,11 @@ const runDynamicPersona = async (params: {
         input: userMessage,
         history: turnIncognito ? [] : [...history],
         enableStreaming: true,
-        webSearchEnabled: false,
+        webSearchEnabled: turnWebSearchEnabled,
         reasoningEffort: 'default',
         replyLength: 'balanced',
         ...(turnIncognito ? { incognito: true } : {}),
+        ...(turnExplicitSkill ? { explicitSkill: turnExplicitSkill } : {}),
         nowIso: ANCHOR_NOW_ISO,
       });
 
@@ -573,6 +582,9 @@ const runDynamicPersona = async (params: {
           ? activeResult.error?.message || activeResult.replyText || '(错误)'
           : activeResult.replyText;
       let finalStatus: string = activeResult.status;
+      let finalErrorCode: string | undefined =
+        activeResult.status === 'error' ? activeResult.error?.code : undefined;
+      let hitlResumeFailed = false;
       const turnAllTools: AgentToolTraceItem[] = [...activeResult.toolTrace];
       let resumeRounds = 0;
 
@@ -635,6 +647,19 @@ const runDynamicPersona = async (params: {
             ? activePending.map((a) => a.toolCallId)
             : effectiveDecision.approvedToolCallIds;
 
+        if (persona.beforeHitlResume) {
+          const beforeResumeHook = await persona.beforeHitlResume(activePending, ctx, turnIdx);
+          if (beforeResumeHook?.eventSummary) {
+            preTurnHookEvents.push(beforeResumeHook.eventSummary);
+          }
+          if (beforeResumeHook?.plainEventSummary) {
+            plainHookEventsByTurn[turnIdx] = [
+              ...(plainHookEventsByTurn[turnIdx] ?? []),
+              beforeResumeHook.plainEventSummary,
+            ];
+          }
+        }
+
         const resumeResult = await service.resume({
           runId: activeResult.runId,
           approvedToolCallIds,
@@ -645,7 +670,7 @@ const runDynamicPersona = async (params: {
           baseUrl: creds.baseUrl,
           model: effectiveTurnModel,
           enableStreaming: true,
-          webSearchEnabled: false,
+          webSearchEnabled: turnWebSearchEnabled,
           reasoningEffort: 'default',
           nowIso: ANCHOR_NOW_ISO,
         });
@@ -668,8 +693,21 @@ const runDynamicPersona = async (params: {
 
         finalStatus = resumeResult.status;
         if (resumeResult.status === 'error') {
-          finalReply = resumeResult.error?.message || resumeResult.replyText || finalReply || '(错误)';
+          hitlResumeFailed = true;
+          finalErrorCode = resumeResult.error?.code;
+          finalReply =
+            resumeResult.error?.message || resumeResult.replyText || '(审批恢复失败)';
+          preTurnHookEvents.push(
+            `HITL resume returned status=error (code=${resumeResult.error?.code ?? 'unknown'})`,
+          );
+          if (resumeResult.error?.code === 'version_conflict') {
+            plainHookEventsByTurn[turnIdx] = [
+              ...(plainHookEventsByTurn[turnIdx] ?? []),
+              '点击同意确认卡片后，系统检测到记录刚刚被手动改动，已触发冲突保护并安全暂停本次覆盖。',
+            ];
+          }
         } else if (resumeResult.replyText) {
+          finalErrorCode = undefined;
           finalReply = resumeResult.replyText;
         }
 
@@ -705,8 +743,11 @@ const runDynamicPersona = async (params: {
         route: runResult.route,
         emotionLevel: runResult.emotionLevel,
         status: finalStatus,
+        ...(finalErrorCode ? { errorCode: finalErrorCode } : {}),
         model: effectiveTurnModel,
         ...(turnIncognito ? { incognito: true } : {}),
+        ...(turnExplicitSkill ? { explicitSkill: turnExplicitSkill } : {}),
+        ...(turnWebSearchEnabled ? { webSearchEnabled: true } : {}),
         toolSummary: turnAllTools.map((item) => ({
           toolName: item.toolName,
           riskTier: item.riskTier,
@@ -740,7 +781,7 @@ const runDynamicPersona = async (params: {
         }
       }
 
-      if (!turnIncognito && finalStatus !== 'error') {
+      if (!turnIncognito && (finalStatus !== 'error' || hitlResumeFailed)) {
         history.push({ role: 'user', content: userMessage });
         if (finalReply.trim()) {
           history.push({ role: 'assistant', content: finalReply });
@@ -885,7 +926,9 @@ const buildPersonaMarkdownReport = (meta: {
               )
               .join(', ')
           : '无工具调用';
-      lines.push(`#### Turn ${t.turnIndex}（model=\`${t.model ?? o.agentModel}\`${t.incognito ? ' | incognito' : ''} | route=\`${t.route}\` | emotion=\`${t.emotionLevel}\` | status=\`${t.status}\` | ${t.latencyMs}ms）`);
+      lines.push(
+        `#### Turn ${t.turnIndex}（model=\`${t.model ?? o.agentModel}\`${t.incognito ? ' | incognito' : ''}${t.explicitSkill ? ` | skill=\`${t.explicitSkill}\`` : ''}${t.webSearchEnabled ? ' | webSearch=on' : ''} | route=\`${t.route}\` | emotion=\`${t.emotionLevel}\` | status=\`${t.status}\`${t.errorCode ? ` | errorCode=\`${t.errorCode}\`` : ''} | ${t.latencyMs}ms）`,
+      );
       lines.push(`- **模拟真人**：${t.userMessage}`);
       if (t.simulatedUserReactionNote) {
         lines.push(`- *角色内心反应*：${t.simulatedUserReactionNote}`);
@@ -1416,7 +1459,7 @@ describe('LifeManager Dynamic AI-Roleplayed Real-Human Persona Evaluator (eval:p
   it('simulates real-human multi-turn conversations with live DB hooks, objective checks, judge rubric, and dual reports', async () => {
     const catalogCheck = validateDynamicPersonaCatalog(DYNAMIC_PERSONAS);
     expect(catalogCheck.ok).toBe(true);
-    expect(DYNAMIC_PERSONAS.length).toBe(11);
+    expect(DYNAMIC_PERSONAS.length).toBe(18);
 
     const providerOverride =
       process.env.LM_PERSONA_EVAL_PROVIDER?.trim()

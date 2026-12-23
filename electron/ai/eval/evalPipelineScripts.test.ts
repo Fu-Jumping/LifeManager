@@ -327,7 +327,7 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
-  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (11 dynamic personas)', () => {
+  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (18 dynamic personas)', () => {
     const realDry = spawnSync(
       process.execPath,
       [path.join(repoRoot, 'scripts/eval/run-eval-real.mjs'), '--dry-run'],
@@ -351,6 +351,13 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(personaDry.stdout).toContain('P9_NOTES_CURATOR_AND_MODIFIED_CARD_AWARENESS');
     expect(personaDry.stdout).toContain('P10_SEMESTER_COURSE_AND_COUNTDOWN_PLANNER');
     expect(personaDry.stdout).toContain('P11_RESILIENCE_MODEL_SWITCH_AND_INCOGNITO');
+    expect(personaDry.stdout).toContain('P12_CROSS_DAY_AND_SLEEP_EDGE_CASES');
+    expect(personaDry.stdout).toContain('P13_REFLECTION_LETTER_AND_SETTINGS_GUARDRAILS');
+    expect(personaDry.stdout).toContain('P14_CONFLICT_RACE_AND_MULTI_CANDIDATE_AMBIGUITY');
+    expect(personaDry.stdout).toContain('P15_QUICK_MODES_EXPLICIT_SKILL_AND_WEB_BOUNDARY');
+    expect(personaDry.stdout).toContain('P16_PROGRESS_PROJECT_MILESTONES_AND_COURSE_RESCHEDULE');
+    expect(personaDry.stdout).toContain('P17_DIARY_DEEP_ANALYSIS_AND_PATTERN_CORRELATION');
+    expect(personaDry.stdout).toContain('P18_DAILY_CLOSING_HABIT_ARCHIVE_AND_WEEKLY_REVIEW');
   });
 });
 

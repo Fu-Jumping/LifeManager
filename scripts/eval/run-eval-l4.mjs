@@ -275,7 +275,11 @@ const mainStderrLines = [];
 try {
   let providerConfig;
   if (liveMode) {
-    const resolved = resolveLiveEvalConfig({ repoRoot });
+    const resolved = resolveLiveEvalConfig({
+      repoRoot,
+      providerOverride: getArg('provider'),
+      modelOverride: getArg('model'),
+    });
     if (!resolved.hasApiKey) {
       throw new Error('--live 模式缺少测试 API 密钥（LM_EVAL_API_KEY / .env.eval.local）');
     }
