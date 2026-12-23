@@ -19,8 +19,11 @@ describe('userFacingCopy', () => {
     expect(formatSkillDisplayName('capture-and-triage')).toBe('多域记事与日结');
     expect(formatSkillDisplayName('planning-and-study')).toBe('排期规划与学业陪跑');
     expect(formatSkillDisplayName('reflection-and-insights')).toBe('周期复盘与生活洞察');
-    expect(formatSkillDisplayName('output-formatting-aesthetics')).toBe('内容排版整理');
-    expect(formatSkillLoadingStatus('task-and-energy-planning')).toBe('正在准备「日程与精力规划」…');
+    expect(formatSkillDisplayName('notes-knowledge-curator')).toBe('笔记检索与整理');
+    expect(formatSkillDisplayName('local-recall')).toBe('本地记录回看');
+    expect(formatSkillDisplayName('emotional-support')).toBe('情绪陪伴');
+    expect(formatSkillLoadingStatus('planning-and-study')).toBe('正在准备「排期规划与学业陪跑」…');
+    expect(formatSkillDisplayName('output-formatting-aesthetics')).toBe('专业辅助能力');
     expect(formatToolDisplayName('tools.load_extra')).toBe('按需加载扩展能力');
     expect(formatToolProgressStatus('tools.load_extra')).toBe('正在准备相关扩展操作…');
     expect(formatToolCompletedStep('tools.load_extra', 'succeeded')).toBe('已加载所需扩展操作');

@@ -37,19 +37,6 @@ export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
   'notes-knowledge-curator': '笔记检索与整理',
   'local-recall': '本地记录回看',
   'emotional-support': '情绪陪伴',
-  // 历史兼容别名（保留以支持旧对话记录正常渲染中文标题）
-  'academic-coaching': '学习答疑与备考',
-  'brain-dump-triage': '随手记整理',
-  'daily-checkin-and-closing': '晨起与睡前日结',
-  'diary-deep-analysis': '日记深度回顾',
-  'focus-session-coach': '专注陪跑',
-  'health-and-rhythm-detective': '作息与健康规律分析',
-  'memory-and-profile-steward': '个人画像与记忆',
-  'output-formatting-aesthetics': '内容排版整理',
-  'periodic-reflection': '周期复盘',
-  'project-and-milestone-coaching': '项目与习惯推进',
-  'quick-capture-organizer': '长文信息拆解',
-  'task-and-energy-planning': '日程与精力规划',
 };
 
 export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {

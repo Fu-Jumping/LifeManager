@@ -147,4 +147,61 @@ describe('agentModelCapabilities', () => {
     const openaiGpt = resolveAgentModelToolProfile('openai', 'gpt-4.1-mini');
     expect(openaiGpt.encodeDotToolNames).toBe(true);
   });
+
+  it('exposes accurate contextWindowTokens, supportsStreamIncludeUsage, and supportsToolChoiceNone across providers', () => {
+    expect(resolveAgentModelToolProfile('openai', 'gpt-4.1-mini').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('openai', 'gpt-4o').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('openai', 'o3-mini').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('azure-openai', 'gpt-5-mini').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('deepseek', 'deepseek-chat').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('gemini-openai', 'gemini-2.5-flash').contextWindowTokens).toBe(1_000_000);
+    expect(resolveAgentModelToolProfile('gemini-openai', 'gemini-3-pro-preview').contextWindowTokens).toBe(1_000_000);
+    expect(resolveAgentModelToolProfile('new-api', 'google/gemini-2.5-pro').contextWindowTokens).toBe(1_000_000);
+    expect(resolveAgentModelToolProfile('dashscope-qwen', 'qwen-plus').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('moonshot-kimi', 'kimi-k2-0905-preview').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('zhipu', 'glm-5.3-flash').contextWindowTokens).toBe(128_000);
+    expect(resolveAgentModelToolProfile('custom-openai-compatible', 'my-local-model').contextWindowTokens).toBe(64_000);
+    expect(resolveAgentModelToolProfile('siliconflow', 'meta-llama/Llama-3.1-8B').contextWindowTokens).toBe(64_000);
+
+    expect(resolveAgentModelToolProfile('deepseek', 'deepseek-chat').supportsStreamIncludeUsage).toBe(true);
+    expect(resolveAgentModelToolProfile('dashscope-qwen', 'qwen-plus').supportsStreamIncludeUsage).toBe(true);
+    expect(resolveAgentModelToolProfile('gemini-openai', 'gemini-2.5-flash').supportsStreamIncludeUsage).toBe(true);
+    expect(resolveAgentModelToolProfile('siliconflow', 'Qwen/Qwen3-8B').supportsStreamIncludeUsage).toBe(true);
+    expect(resolveAgentModelToolProfile('new-api', 'gpt-4.1-mini').supportsStreamIncludeUsage).toBe(true);
+    expect(resolveAgentModelToolProfile('zhipu', 'glm-4.5-flash').supportsStreamIncludeUsage).toBe(false);
+    expect(resolveAgentModelToolProfile('custom-openai-compatible', 'my-local-model').supportsStreamIncludeUsage).toBe(false);
+
+    expect(resolveAgentModelToolProfile('openai', 'gpt-4.1-mini').supportsToolChoiceNone).toBe(true);
+    expect(resolveAgentModelToolProfile('deepseek', 'deepseek-reasoner').supportsToolChoiceNone).toBe(true);
+    expect(resolveAgentModelToolProfile('azure-openai', 'gpt-4.1-mini').supportsToolChoiceNone).toBe(true);
+  });
+
+  it('isolates runtime capability cache strictly by normalized baseUrl while keeping 2-arg query backward-compatible', () => {
+    const relayA = 'https://Relay-A.Example.com/v1/';
+    const relayANormalized = 'https://relay-a.example.com/v1';
+    const relayB = 'https://relay-b.example.com/v1';
+
+    markModelNativeToolUnsupported('new-api', 'shared-model', relayA);
+
+    // Relay A hits xml-fallback regardless of trailing slash / casing differences.
+    expect(isModelNativeToolUnsupported('new-api', 'shared-model', relayANormalized)).toBe(true);
+    const profileA = resolveAgentModelToolProfile('new-api', 'shared-model', relayANormalized);
+    expect(profileA.nativeToolsMode).toBe('xml-fallback');
+    expect(profileA.supportsToolChoiceNone).toBe(false);
+
+    // Relay B for the exact same preset + model is NOT polluted!
+    expect(isModelNativeToolUnsupported('new-api', 'shared-model', relayB)).toBe(false);
+    const profileB = resolveAgentModelToolProfile('new-api', 'shared-model', relayB);
+    expect(profileB.nativeToolsMode).toBe('probe');
+    expect(profileB.supportsToolChoiceNone).toBe(true);
+
+    // Marking Relay B supported does not affect Relay A's xml-fallback state.
+    markModelNativeToolSupported('new-api', 'shared-model', relayB);
+    expect(resolveAgentModelToolProfile('new-api', 'shared-model', relayB).nativeToolsMode).toBe('supported');
+    expect(resolveAgentModelToolProfile('new-api', 'shared-model', relayANormalized).nativeToolsMode).toBe('xml-fallback');
+
+    // Backward-compatible 2-arg query (baseUrl omitted) matches scoped unsupported entries too.
+    expect(isModelNativeToolUnsupported('new-api', 'shared-model')).toBe(true);
+    expect(isModelNativeToolUnsupported('new-api', 'other-model')).toBe(false);
+  });
 });

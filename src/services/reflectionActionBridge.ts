@@ -6,9 +6,7 @@ import {
   listActiveReflectionLetters,
   updateReflectionLetterAction,
 } from '../commands/reflectionLetters';
-import { executeAIActionProposal, undoAIActionExecution, isAIActionToolUndoable } from './aiActionExecutor';
-import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
-import { aiChatRepository } from '../repositories/aiChatRepository';
+import { saveTask, softDeleteTask } from '../commands/tasks';
 
 /**
  * 反思信行动 × 统一动作总线的桥接层。
@@ -161,15 +159,22 @@ export const applyReflectionProposalUndone = async (
 export interface ConfirmReflectionLetterActionResult {
   ok: boolean;
   reason?: string;
+  taskId?: string;
   execution?: AIActionExecution;
 }
 
 const inFlightLetterActionIds = new Set<string>();
 
+const createReflectionTaskId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `reflection-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+};
+
 /**
  * 周复盘中心的完整确认流程（支持改写标题）：
- * 构造提案 → 本地风险裁决 → 总线执行 → 持久化 → 回写信件。
- * 聊天内的确认不走这里（执行由聊天确认链路完成，回写走 applyReflectionProposalConfirmed）。
+ * 直接调用任务命令 `saveTask` 落库，再回写信件状态与 `confirmedTaskId`（不再依赖旧动作执行器）。
  */
 export const confirmReflectionLetterAction = async (
   letter: ReflectionLetter,
@@ -182,6 +187,11 @@ export const confirmReflectionLetterAction = async (
   if (inFlightLetterActionIds.has(letter.id)) {
     return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
   }
+  const trimmedTitle = finalTitle.trim();
+  if (!trimmedTitle) {
+    return { ok: false, reason: '行动内容不能为空，请填写具体行动后再保存' };
+  }
+
   inFlightLetterActionIds.add(letter.id);
   try {
     if (typeof listActiveReflectionLetters === 'function') {
@@ -191,48 +201,50 @@ export const confirmReflectionLetterAction = async (
         return { ok: false, reason: '这份复盘的行动已经处理过了' };
       }
     }
-    const originalTitle = letter.suggestedAction.title;
-    const isRewritten = finalTitle !== originalTitle;
-    const proposal = buildReflectionLetterProposal(letter, finalTitle, context);
-    // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
-    const decision = decideAIActionExecutionMode(proposal, {
-      undoAvailable: isAIActionToolUndoable(proposal.toolName),
-    });
-    if (decision.executionMode === 'blocked') {
-      return { ok: false, reason: `这个动作没有通过本地安全校验：${decision.reason}` };
-    }
 
+    const isRewritten = trimmedTitle !== letter.suggestedAction.title.trim();
     const planDate = getReflectionActionPlanDate(letter);
-    const result = await executeAIActionProposal({
-      proposal,
-      activeDate: planDate,
-      weekRange: { start: letter.weekStart, end: letter.weekEnd },
-      executor: 'user-confirmed',
-      nowIso: context.nowIso,
-    });
-    await aiChatRepository.saveProposals([result.proposal]);
-    await aiChatRepository.saveExecution(result.execution);
-    if (isRewritten) {
-      await applyReflectionProposalRewritten({
-        letterId: letter.id,
-        execution: result.execution,
-        finalTitle,
-        nowIso: context.nowIso,
-      });
-    } else {
-      await applyReflectionProposalConfirmed({
-        letterId: letter.id,
-        execution: result.execution,
-        nowIso: context.nowIso,
-      });
-    }
-    return { ok: true, execution: result.execution };
+    const taskId = createReflectionTaskId();
+    const saved = await saveTask(
+      {
+        id: taskId,
+        title: trimmedTitle,
+        ...(letter.suggestedAction.note ? { description: letter.suggestedAction.note } : {}),
+        status: 'todo',
+        planDate,
+        startDate: planDate,
+        dateMode: 'single',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: context.nowIso,
+        updatedAt: context.nowIso,
+      },
+      context.nowIso,
+    );
+    const confirmedTaskId = saved?.task?.id ?? taskId;
+
+    await updateReflectionLetterAction(
+      letter.id,
+      isRewritten
+        ? {
+          status: 'rewritten',
+          rewrittenTitle: trimmedTitle,
+          confirmedTaskId,
+        }
+        : {
+          status: 'confirmed',
+          confirmedTaskId,
+        },
+      context.nowIso,
+    );
+
+    return { ok: true, taskId: confirmedTaskId };
   } finally {
     inFlightLetterActionIds.delete(letter.id);
   }
 };
 
-/** 周复盘中心的完整撤销流程：按信上的执行句柄定位 → 撤销 → 提案置 undone → 信回 suggested。 */
+/** 周复盘中心的完整撤销流程：直接软删关联任务并将信件回退到 suggested。 */
 export const undoReflectionLetterAction = async (
   letter: ReflectionLetter,
   nowIso?: string,
@@ -240,24 +252,17 @@ export const undoReflectionLetterAction = async (
   if (inFlightLetterActionIds.has(letter.id)) {
     return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
   }
-  const executionId = letter.suggestedAction.actionExecutionId;
-  if (!executionId) {
+  const confirmedTaskId = letter.suggestedAction.confirmedTaskId;
+  if (!confirmedTaskId) {
     return { ok: false, reason: '没有找到可撤销的写入记录' };
   }
 
   inFlightLetterActionIds.add(letter.id);
   try {
-    const executions = await aiChatRepository.readAllExecutions();
-    const execution = executions.find((item) => item.id === executionId);
-    if (!execution || execution.undoneAt) {
-      return { ok: false, reason: '没有找到可撤销的写入记录' };
-    }
-
-    const undone = await undoAIActionExecution(execution);
-    await aiChatRepository.saveExecution(undone);
-    await aiChatRepository.updateProposalStatus(execution.proposalId, { status: 'undone' });
-    await applyReflectionProposalUndone(letter.id, nowIso ?? new Date().toISOString());
-    return { ok: true, execution: undone };
+    const undoIso = nowIso ?? new Date().toISOString();
+    await softDeleteTask(confirmedTaskId, undoIso);
+    await applyReflectionProposalUndone(letter.id, undoIso);
+    return { ok: true, taskId: confirmedTaskId };
   } finally {
     inFlightLetterActionIds.delete(letter.id);
   }

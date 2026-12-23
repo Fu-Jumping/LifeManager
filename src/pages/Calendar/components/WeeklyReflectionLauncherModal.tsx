@@ -29,7 +29,7 @@ import { listActiveReflectionLetters } from '../../../commands/reflectionLetters
 import { readSettingsSnapshot } from '../../../services/settingsSnapshot';
 import { updateDeviceSettings } from '../../../commands/settings';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
-import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../services/aiChatOrchestrator';
+import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../shared/ai/reflectionContract';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';

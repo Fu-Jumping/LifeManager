@@ -1,7 +1,3 @@
-import {
-  normalizeAIAssistantCoachResult,
-  normalizeAIAssistantParsePayload,
-} from '../shared/ai/schemas';
 import { getAIProviderPreset } from '../shared/ai/providerPresets';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from '../utils/storage';
 import type {
@@ -11,11 +7,17 @@ import type {
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
 import type {
+  AIAssistantClarificationQuestion,
   AIAssistantCoachResponse,
+  AIAssistantCoachResult,
   AIAssistantEntryContext,
   AIAssistantParseError,
+  AIAssistantParsePayload,
   AIAssistantParseResult,
   AIAssistantRecallResult,
+  AIAssistantTaskCandidate,
+  AIAssistantTaskUpdateCandidate,
+  AIMemoryDraft,
 } from '../types/ai';
 
 export const AI_ASSISTANT_DRAFT_STORAGE_KEY = 'lifemanager:ai-assistant-draft';
@@ -179,6 +181,165 @@ const normalizeParseError = (value: unknown): AIAssistantParseError | null => {
   };
 };
 
+const normalizeStoredClarificationQuestions = (
+  value: unknown,
+): AIAssistantClarificationQuestion[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): AIAssistantClarificationQuestion[] => {
+    if (!isPlainObject(item)) {
+      return [];
+    }
+    const id = normalizeString(item.id);
+    const question = normalizeString(item.question);
+    const options = Array.isArray(item.options)
+      ? item.options.flatMap((opt) => {
+        if (!isPlainObject(opt)) {
+          return [];
+        }
+        const optId = normalizeString(opt.id);
+        const label = normalizeString(opt.label);
+        if (!optId || !label) {
+          return [];
+        }
+        return [{
+          id: optId,
+          label,
+          contextAppend: normalizeString(opt.contextAppend),
+        }];
+      })
+      : [];
+    if (!id || !question) {
+      return [];
+    }
+    return [{
+      id,
+      question,
+      selectionMode: item.selectionMode === 'multiple' ? 'multiple' : 'single',
+      options,
+    }];
+  });
+};
+
+const normalizeStoredTaskCandidates = (value: unknown): AIAssistantTaskCandidate[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): AIAssistantTaskCandidate[] => {
+    if (!isPlainObject(item)) {
+      return [];
+    }
+    const title = normalizeString(item.title);
+    if (!title) {
+      return [];
+    }
+    return [{
+      ...(item as unknown as AIAssistantTaskCandidate),
+      title,
+      isDailyPlan: item.isDailyPlan === true,
+    }];
+  });
+};
+
+const normalizeStoredTaskUpdateCandidates = (value: unknown): AIAssistantTaskUpdateCandidate[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): AIAssistantTaskUpdateCandidate[] => {
+    if (!isPlainObject(item)) {
+      return [];
+    }
+    const targetHint = normalizeString(item.targetHint);
+    if (!targetHint) {
+      return [];
+    }
+    return [{
+      ...(item as unknown as AIAssistantTaskUpdateCandidate),
+      targetHint,
+    }];
+  });
+};
+
+const normalizeStoredMemoryDrafts = (value: unknown): AIMemoryDraft[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): AIMemoryDraft[] => {
+    if (!isPlainObject(item)) {
+      return [];
+    }
+    const title = normalizeString(item.title);
+    const summary = normalizeString(item.summary);
+    if (!title || !summary) {
+      return [];
+    }
+    return [{
+      ...(item as unknown as AIMemoryDraft),
+      title,
+      summary,
+      confidence: typeof item.confidence === 'number' && Number.isFinite(item.confidence)
+        ? item.confidence
+        : 0.5,
+      riskLevel: item.riskLevel === 'high' || item.riskLevel === 'medium' ? item.riskLevel : 'low',
+      sourceRefs: Array.isArray(item.sourceRefs) ? item.sourceRefs : [],
+    }];
+  });
+};
+
+const normalizeStoredParsePayload = (value: unknown): AIAssistantParsePayload => {
+  const raw = isPlainObject(value) ? value : {};
+  return {
+    clarifications: normalizeStringArray(raw.clarifications),
+    clarificationQuestions: normalizeStoredClarificationQuestions(raw.clarificationQuestions),
+    tasks: normalizeStoredTaskCandidates(raw.tasks),
+    taskUpdates: normalizeStoredTaskUpdateCandidates(raw.taskUpdates),
+    ...(Array.isArray(raw.projectProgressCandidates)
+      ? { projectProgressCandidates: raw.projectProgressCandidates as AIAssistantParsePayload['projectProgressCandidates'] }
+      : {}),
+    dailySummaryDraft: isPlainObject(raw.dailySummaryDraft) && normalizeString(raw.dailySummaryDraft.appendText)
+      ? {
+        appendText: normalizeString(raw.dailySummaryDraft.appendText),
+        ...(typeof raw.dailySummaryDraft.showInLibrary === 'boolean'
+          ? { showInLibrary: raw.dailySummaryDraft.showInLibrary }
+          : {}),
+      }
+      : null,
+    weeklyReviewDraft: isPlainObject(raw.weeklyReviewDraft)
+      ? (raw.weeklyReviewDraft as AIAssistantParsePayload['weeklyReviewDraft'])
+      : null,
+    sleepCandidate: isPlainObject(raw.sleepCandidate)
+      ? (raw.sleepCandidate as AIAssistantParsePayload['sleepCandidate'])
+      : null,
+    focusCandidates: Array.isArray(raw.focusCandidates)
+      ? (raw.focusCandidates as AIAssistantParsePayload['focusCandidates'])
+      : [],
+    dietCandidates: Array.isArray(raw.dietCandidates)
+      ? (raw.dietCandidates as AIAssistantParsePayload['dietCandidates'])
+      : [],
+    habitRecordCandidates: Array.isArray(raw.habitRecordCandidates)
+      ? (raw.habitRecordCandidates as AIAssistantParsePayload['habitRecordCandidates'])
+      : [],
+    habitCandidates: Array.isArray(raw.habitCandidates)
+      ? (raw.habitCandidates as AIAssistantParsePayload['habitCandidates'])
+      : [],
+    waterCandidate: isPlainObject(raw.waterCandidate) && Array.isArray(raw.waterCandidate.intakes)
+      ? (raw.waterCandidate as unknown as AIAssistantParsePayload['waterCandidate'])
+      : null,
+    memoryDrafts: normalizeStoredMemoryDrafts(raw.memoryDrafts),
+    unclassifiedText: normalizeString(raw.unclassifiedText),
+  };
+};
+
+const normalizeStoredCoachResult = (value: Record<string, unknown>): AIAssistantCoachResult => ({
+  summary: normalizeString(value.summary),
+  suggestions: normalizeStringArray(value.suggestions),
+  clarifications: normalizeStringArray(value.clarifications),
+  taskCandidates: normalizeStoredTaskCandidates(value.taskCandidates),
+  taskUpdates: normalizeStoredTaskUpdateCandidates(value.taskUpdates),
+  memoryDrafts: normalizeStoredMemoryDrafts(value.memoryDrafts),
+});
+
 const normalizeParseResult = (value: unknown): AIAssistantParseResult | null => {
   if (!isPlainObject(value)) {
     return null;
@@ -200,7 +361,7 @@ const normalizeParseResult = (value: unknown): AIAssistantParseResult | null => 
     latencyMs: normalizeNumber(value.latencyMs),
     message: normalizeString(value.message) || (ok ? '解析完成' : '解析失败'),
     warnings: normalizeStringArray(value.warnings),
-    parsed: normalizeAIAssistantParsePayload(value.parsed),
+    parsed: normalizeStoredParsePayload(value.parsed),
   };
 
   if (ok) {
@@ -407,7 +568,7 @@ const normalizeCoachResult = (value: unknown): AIAssistantCoachResponse | null =
     latencyMs: normalizeNumber(value.latencyMs),
     message: normalizeString(value.message) || (ok ? '陪跑建议已生成' : '陪跑建议生成失败'),
     warnings: normalizeStringArray(value.warnings),
-    coached: normalizeAIAssistantCoachResult(coached),
+    coached: normalizeStoredCoachResult(coached),
   };
 
   if (ok) {

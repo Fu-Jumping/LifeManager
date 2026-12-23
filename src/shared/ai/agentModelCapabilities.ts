@@ -12,19 +12,40 @@ export interface AgentModelToolProfile {
   allowStrictToolSchema: boolean;
   supportsDashscopeEnableThinking: boolean;
   supportsReasoningEffort: boolean;
+  /** 模型上下文窗口大小（token），用于精确估算压缩阈值与预算。 */
+  contextWindowTokens: number;
+  /** Chat Completions 流式请求是否支持 `stream_options: { include_usage: true }` 以回传准确用量与缓存命中指标。 */
+  supportsStreamIncludeUsage: boolean;
+  /** 是否支持在保留 `tools` 定义的前提下发送 `tool_choice: 'none'`（软着陆时保住 100% KV 前缀缓存）。 */
+  supportsToolChoiceNone: boolean;
 }
 
 type CachedCapabilityState = 'supported' | 'xml-fallback';
 
 const runtimeCapabilityCache = new Map<string, CachedCapabilityState>();
 
+const normalizeModelKey = (model: string): string => model.trim().toLowerCase();
+
+const normalizeBaseUrlKey = (baseUrl?: string): string => {
+  if (typeof baseUrl !== 'string') {
+    return '';
+  }
+  return baseUrl.trim().replace(/\/+$/, '').toLowerCase();
+};
+
 const normalizeCacheKey = (
   providerPreset: AIProviderPreset,
   model: string,
+  baseUrl?: string,
 ): string | null => {
-  const normalizedModel = model.trim().toLowerCase();
+  const normalizedModel = normalizeModelKey(model);
   if (!normalizedModel) {
     return null;
+  }
+
+  const normalizedBaseUrl = normalizeBaseUrlKey(baseUrl);
+  if (normalizedBaseUrl) {
+    return `${providerPreset}::${normalizedBaseUrl}::${normalizedModel}`;
   }
 
   return `${providerPreset}::${normalizedModel}`;
@@ -32,6 +53,41 @@ const normalizeCacheKey = (
 
 const isOpenAIReasoningModel = (normalizedModel: string): boolean =>
   /(?:^|[/_-])(?:o[134](?:$|[/_-])|gpt-5(?:$|[/_.-]))/.test(normalizedModel);
+
+const resolveModelContextWindowTokens = (
+  providerPreset: AIProviderPreset,
+  normalizedModel: string,
+): number => {
+  if (/(?:^|\/|models\/)gemini-(?:2\.5|3|2\.0|1\.5)/.test(normalizedModel)) {
+    return 1_000_000;
+  }
+
+  if (/(?:^|\/)claude-/.test(normalizedModel)) {
+    return 200_000;
+  }
+
+  if (/(?:^|\/)(?:gpt-4\.1|gpt-4o|gpt-5|o[134](?:$|[-_./]))/.test(normalizedModel)) {
+    return 128_000;
+  }
+
+  if (/(?:deepseek|qwen|qwq|kimi|moonshot|glm)/.test(normalizedModel)) {
+    return 128_000;
+  }
+
+  switch (providerPreset) {
+    case 'gemini-openai':
+      return 1_000_000;
+    case 'openai':
+    case 'azure-openai':
+    case 'deepseek':
+    case 'dashscope-qwen':
+    case 'moonshot-kimi':
+    case 'zhipu':
+      return 128_000;
+    default:
+      return 64_000;
+  }
+};
 
 const createBaseProfile = (
   overrides: Partial<AgentModelToolProfile> = {},
@@ -47,6 +103,9 @@ const createBaseProfile = (
   allowStrictToolSchema: false,
   supportsDashscopeEnableThinking: false,
   supportsReasoningEffort: false,
+  contextWindowTokens: 64_000,
+  supportsStreamIncludeUsage: false,
+  supportsToolChoiceNone: true,
   ...overrides,
 });
 
@@ -54,15 +113,28 @@ const resolveDefaultToolProfile = (
   providerPreset: AIProviderPreset,
   model: string,
 ): AgentModelToolProfile => {
-  const normalizedModel = model.trim().toLowerCase();
+  const normalizedModel = normalizeModelKey(model);
+  const contextWindowTokens = resolveModelContextWindowTokens(providerPreset, normalizedModel);
 
   switch (providerPreset) {
     case 'openai':
+      return createBaseProfile({
+        nativeToolsMode: 'supported',
+        allowStrictToolSchema: true,
+        supportsReasoningEffort: isOpenAIReasoningModel(normalizedModel),
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
+      });
+
     case 'azure-openai':
       return createBaseProfile({
         nativeToolsMode: 'supported',
         allowStrictToolSchema: true,
         supportsReasoningEffort: isOpenAIReasoningModel(normalizedModel),
+        contextWindowTokens,
+        supportsStreamIncludeUsage: false,
+        supportsToolChoiceNone: true,
       });
 
     case 'deepseek': {
@@ -74,6 +146,9 @@ const resolveDefaultToolProfile = (
         preserveReasoningContentInToolLoop: true,
         forbidToolChoiceRequiredWhenThinking: true,
         supportsReasoningEffort: true,
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
       });
     }
 
@@ -84,6 +159,9 @@ const resolveDefaultToolProfile = (
         preserveReasoningContentInToolLoop: true,
         forbidToolChoiceRequiredWhenThinking: true,
         supportsDashscopeEnableThinking: true,
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
       });
     }
 
@@ -94,6 +172,9 @@ const resolveDefaultToolProfile = (
         preserveExtraContent: true,
         preserveReasoningContentInToolLoop: true,
         supportsReasoningEffort: true,
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
       });
     }
 
@@ -104,6 +185,9 @@ const resolveDefaultToolProfile = (
         opaqueToolCallId: true,
         encodeDotToolNames: true,
         preserveReasoningContentInToolLoop: true,
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
       });
     }
 
@@ -112,6 +196,9 @@ const resolveDefaultToolProfile = (
       return createBaseProfile({
         nativeToolsMode: isKnownSupported ? 'supported' : 'probe',
         preserveReasoningContentInToolLoop: true,
+        contextWindowTokens,
+        supportsStreamIncludeUsage: false,
+        supportsToolChoiceNone: true,
       });
     }
 
@@ -124,10 +211,31 @@ const resolveDefaultToolProfile = (
         preserveReasoningContentInToolLoop: true,
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
         forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
       });
     }
 
     case 'new-api':
+      return createBaseProfile({
+        nativeToolsMode: 'probe',
+        preserveReasoningContentInToolLoop: /(?:deepseek|qwen|qwq|glm|kimi|gemini)/.test(
+          normalizedModel,
+        ),
+        forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
+        preserveExtraContent: /gemini/.test(normalizedModel),
+        opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
+        allowStrictToolSchema: /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o[134](?:$|[-_]))/.test(
+          normalizedModel,
+        ),
+        supportsReasoningEffort: isOpenAIReasoningModel(normalizedModel)
+          || /(?:deepseek|gemini)/.test(normalizedModel),
+        contextWindowTokens,
+        supportsStreamIncludeUsage: true,
+        supportsToolChoiceNone: true,
+      });
+
     case 'custom-openai-compatible':
     default:
       return createBaseProfile({
@@ -143,6 +251,9 @@ const resolveDefaultToolProfile = (
         ),
         supportsReasoningEffort: isOpenAIReasoningModel(normalizedModel)
           || /(?:deepseek|gemini)/.test(normalizedModel),
+        contextWindowTokens,
+        supportsStreamIncludeUsage: false,
+        supportsToolChoiceNone: true,
       });
   }
 };
@@ -150,8 +261,9 @@ const resolveDefaultToolProfile = (
 export const markModelNativeToolUnsupported = (
   providerPreset: AIProviderPreset,
   model: string,
+  baseUrl?: string,
 ): void => {
-  const key = normalizeCacheKey(providerPreset, model);
+  const key = normalizeCacheKey(providerPreset, model, baseUrl);
   if (!key) {
     return;
   }
@@ -162,8 +274,9 @@ export const markModelNativeToolUnsupported = (
 export const markModelNativeToolSupported = (
   providerPreset: AIProviderPreset,
   model: string,
+  baseUrl?: string,
 ): void => {
-  const key = normalizeCacheKey(providerPreset, model);
+  const key = normalizeCacheKey(providerPreset, model, baseUrl);
   if (!key) {
     return;
   }
@@ -174,21 +287,48 @@ export const markModelNativeToolSupported = (
 export const isModelNativeToolUnsupported = (
   providerPreset: AIProviderPreset,
   model: string,
+  baseUrl?: string,
 ): boolean => {
-  const key = normalizeCacheKey(providerPreset, model);
-  if (!key) {
+  const normalizedModel = normalizeModelKey(model);
+  if (!normalizedModel) {
     return false;
   }
 
-  return runtimeCapabilityCache.get(key) === 'xml-fallback';
+  const normalizedBaseUrl = normalizeBaseUrlKey(baseUrl);
+  if (normalizedBaseUrl) {
+    const scopedKey = `${providerPreset}::${normalizedBaseUrl}::${normalizedModel}`;
+    return runtimeCapabilityCache.get(scopedKey) === 'xml-fallback';
+  }
+
+  const unscopedKey = `${providerPreset}::${normalizedModel}`;
+  if (runtimeCapabilityCache.get(unscopedKey) === 'xml-fallback') {
+    return true;
+  }
+
+  // 向后兼容 2 参查询：未提供 baseUrl 时，同时匹配任意 `${preset}::*::${model}` 作用域条目。
+  const prefix = `${providerPreset}::`;
+  const suffix = `::${normalizedModel}`;
+  for (const [entryKey, state] of runtimeCapabilityCache.entries()) {
+    if (
+      state === 'xml-fallback'
+      && entryKey.startsWith(prefix)
+      && entryKey.endsWith(suffix)
+      && entryKey.length > prefix.length + suffix.length
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 };
 
 export const resolveAgentModelToolProfile = (
   providerPreset: AIProviderPreset,
   model: string,
+  baseUrl?: string,
 ): AgentModelToolProfile => {
   const baseProfile = resolveDefaultToolProfile(providerPreset, model);
-  const key = normalizeCacheKey(providerPreset, model);
+  const key = normalizeCacheKey(providerPreset, model, baseUrl);
   if (!key) {
     return baseProfile;
   }
@@ -198,6 +338,7 @@ export const resolveAgentModelToolProfile = (
     return {
       ...baseProfile,
       nativeToolsMode: 'xml-fallback',
+      supportsToolChoiceNone: false,
     };
   }
 

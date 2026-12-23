@@ -29,20 +29,12 @@ vi.mock('../../commands/reflectionLetters', () => ({
   softDeleteReflectionLetter: vi.fn(),
 }));
 
-vi.mock('../../services/aiActionExecutor', () => ({
-  executeAIActionProposal: executeAIActionProposalMock,
-  undoAIActionExecution: undoAIActionExecutionMock,
-  // M7（2026-10-28）：风险裁决调用点改消费真实撤销信号；测试按「工具可撤销」放行。
-  isAIActionToolUndoable: vi.fn(() => true),
-}));
-
-vi.mock('../../repositories/aiChatRepository', () => ({
-  aiChatRepository: {
-    saveProposals: saveProposalsMock,
-    saveExecution: saveExecutionMock,
-    readAllExecutions: readAllExecutionsMock,
-    updateProposalStatus: updateProposalStatusMock,
-  },
+vi.mock('../../commands/tasks', () => ({
+  saveTask: saveTaskMock,
+  softDeleteTask: softDeleteTaskMock,
+  patchTask: vi.fn(),
+  setTaskCompleted: vi.fn(),
+  updateTaskFields: vi.fn(),
 }));
 
 vi.mock('../../commands/settings', () => ({
@@ -54,24 +46,14 @@ vi.mock('../../commands/settings', () => ({
 const {
   listActiveReflectionLettersMock,
   updateReflectionLetterActionMock,
-  saveReflectionLetterMock,
-  executeAIActionProposalMock,
-  undoAIActionExecutionMock,
-  saveProposalsMock,
-  saveExecutionMock,
-  readAllExecutionsMock,
-  updateProposalStatusMock,
+  saveTaskMock,
+  softDeleteTaskMock,
   updateDeviceSettingsMock,
 } = vi.hoisted(() => ({
   listActiveReflectionLettersMock: vi.fn(async () => []),
   updateReflectionLetterActionMock: vi.fn(async () => ({ changed: true })),
-  saveReflectionLetterMock: vi.fn(async () => ({ letter: undefined, letters: [], created: false })),
-  executeAIActionProposalMock: vi.fn(),
-  undoAIActionExecutionMock: vi.fn(),
-  saveProposalsMock: vi.fn(async () => []),
-  saveExecutionMock: vi.fn(async () => []),
-  readAllExecutionsMock: vi.fn(async () => []),
-  updateProposalStatusMock: vi.fn(async () => []),
+  saveTaskMock: vi.fn(),
+  softDeleteTaskMock: vi.fn(async () => ({ changed: true })),
   updateDeviceSettingsMock: vi.fn(async () => ({})),
 }));
 
@@ -213,21 +195,13 @@ describe('CalendarPage weekly reflection launcher', () => {
     expect(request.sourceState).toMatchObject({ viewedDate: '2026-03-05' });
   });
 
-  it('lists history letters, opens one, and confirms its action through the action bus', async () => {
+  it('lists history letters, opens one, and confirms its action directly via task commands', async () => {
     listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
-    executeAIActionProposalMock.mockResolvedValue({
-      proposal: { id: 'reflection-action:letter-1', status: 'executed' },
-      execution: {
-        id: 'execution-1',
-        proposalId: 'reflection-action:letter-1',
-        executedAt: '2026-03-09T09:00:00.000Z',
-        executor: 'user-confirmed',
-        commandName: 'task.create',
-        resultSummary: '已创建任务「上周建议的行动」',
-        undoAvailable: true,
-        undoPayload: { kind: 'create-rollback', domain: 'task', recordId: 'task-1' },
-      },
-    });
+    saveTaskMock.mockImplementation(async (task: Record<string, unknown>) => ({
+      task: { ...task, id: 'task-1' },
+      tasks: [{ ...task, id: 'task-1' }],
+      created: true,
+    }));
 
     render(
       <AntdApp>
@@ -254,15 +228,20 @@ describe('CalendarPage weekly reflection launcher', () => {
     fireEvent.click(within(actionFooter!).getByTestId('weekly-reflection-launcher-confirm-action'));
 
     await waitFor(() => {
-      expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+      expect(saveTaskMock).toHaveBeenCalledTimes(1);
     });
-    const input = executeAIActionProposalMock.mock.calls[0][0];
-    expect(input.proposal.toolName).toBe('task.create');
-    expect(input.executor).toBe('user-confirmed');
+    expect(saveTaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '上周建议的行动',
+        planDate: '2026-03-09',
+        status: 'todo',
+      }),
+      expect.any(String),
+    );
     await waitFor(() => {
       expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
         'letter-1',
-        expect.objectContaining({ status: 'confirmed', actionExecutionId: 'execution-1' }),
+        expect.objectContaining({ status: 'confirmed', confirmedTaskId: 'task-1' }),
         expect.any(String),
       );
     });

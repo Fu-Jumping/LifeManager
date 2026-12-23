@@ -3,12 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReflectionLetter } from '../types';
 import type { AIActionExecution } from '../types/ai';
 
-const executeAIActionProposalMock = vi.hoisted(() => vi.fn());
-const undoAIActionExecutionMock = vi.hoisted(() => vi.fn());
-const saveProposalsMock = vi.hoisted(() => vi.fn());
-const saveExecutionMock = vi.hoisted(() => vi.fn());
-const readAllExecutionsMock = vi.hoisted(() => vi.fn());
-const updateProposalStatusMock = vi.hoisted(() => vi.fn());
+const saveTaskMock = vi.hoisted(() => vi.fn());
+const softDeleteTaskMock = vi.hoisted(() => vi.fn());
 const updateReflectionLetterActionMock = vi.hoisted(() => vi.fn());
 const listActiveReflectionLettersMock = vi.hoisted(() => vi.fn());
 
@@ -17,20 +13,9 @@ vi.mock('../commands/reflectionLetters', () => ({
   listActiveReflectionLetters: listActiveReflectionLettersMock,
 }));
 
-vi.mock('./aiActionExecutor', () => ({
-  executeAIActionProposal: executeAIActionProposalMock,
-  undoAIActionExecution: undoAIActionExecutionMock,
-  // M7（2026-10-28）：风险裁决调用点改消费真实撤销信号；测试按「工具可撤销」放行。
-  isAIActionToolUndoable: vi.fn(() => true),
-}));
-
-vi.mock('../repositories/aiChatRepository', () => ({
-  aiChatRepository: {
-    saveProposals: saveProposalsMock,
-    saveExecution: saveExecutionMock,
-    readAllExecutions: readAllExecutionsMock,
-    updateProposalStatus: updateProposalStatusMock,
-  },
+vi.mock('../commands/tasks', () => ({
+  saveTask: saveTaskMock,
+  softDeleteTask: softDeleteTaskMock,
 }));
 
 import {
@@ -180,87 +165,99 @@ describe('applyReflectionProposal* write-backs', () => {
 describe('confirmReflectionLetterAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    saveProposalsMock.mockResolvedValue([]);
-    saveExecutionMock.mockResolvedValue([]);
+    saveTaskMock.mockImplementation(async (task) => ({
+      task: { ...task, id: 'task-1' },
+      tasks: [{ ...task, id: 'task-1' }],
+      created: true,
+    }));
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
     listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
-  it('runs the risk decision, executes through the bus and writes the letter back', async () => {
-    executeAIActionProposalMock.mockResolvedValue({
-      proposal: { id: 'reflection-action:letter-1', status: 'executed' },
-      execution: createExecution(),
-    });
-
+  it('creates the task directly via task commands and writes the letter back', async () => {
     const result = await confirmReflectionLetterAction(createLetter(), '本周尝试 23:30 前入睡', {
       sessionId: 'reflection-letter',
       messageId: 'letter-1',
       nowIso: '2026-03-15T21:00:00.000Z',
     });
 
-    expect(result.ok).toBe(true);
-    expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
-    const input = executeAIActionProposalMock.mock.calls[0][0];
-    expect(input.proposal.toolName).toBe('task.create');
-    expect(input.executor).toBe('user-confirmed');
-    expect(saveProposalsMock).toHaveBeenCalledTimes(1);
-    expect(saveExecutionMock).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: true, taskId: 'task-1' });
+    expect(saveTaskMock).toHaveBeenCalledTimes(1);
+    expect(saveTaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '本周尝试 23:30 前入睡',
+        status: 'todo',
+        planDate: '2026-03-16',
+        startDate: '2026-03-16',
+        dateMode: 'single',
+        isDailyPlan: false,
+        timeSpent: 0,
+      }),
+      '2026-03-15T21:00:00.000Z',
+    );
     expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
       'letter-1',
       {
         status: 'confirmed',
         confirmedTaskId: 'task-1',
-        actionExecutionId: 'execution-1',
       },
       '2026-03-15T21:00:00.000Z',
     );
   });
 
-  it('marks rewritten status when the title differs from the original action', async () => {
-    executeAIActionProposalMock.mockResolvedValue({
-      proposal: { id: 'reflection-action:letter-1', status: 'executed' },
-      execution: createExecution(),
-    });
+  it('marks rewritten status and forwards note as task description when the title differs', async () => {
+    await confirmReflectionLetterAction(
+      createLetter({
+        suggestedAction: { title: '本周尝试 23:30 前入睡', note: '只写行为本身', status: 'suggested' },
+      }),
+      '改成更合适的版本',
+      {
+        sessionId: 'reflection-letter',
+        messageId: 'letter-1',
+        nowIso: '2026-03-15T21:00:00.000Z',
+      },
+    );
 
-    await confirmReflectionLetterAction(createLetter(), '改成更合适的版本', {
-      sessionId: 'reflection-letter',
-      messageId: 'letter-1',
-      nowIso: '2026-03-15T21:00:00.000Z',
-    });
-
+    expect(saveTaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '改成更合适的版本',
+        description: '只写行为本身',
+        planDate: '2026-03-16',
+      }),
+      '2026-03-15T21:00:00.000Z',
+    );
     expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
       'letter-1',
       {
         status: 'rewritten',
         rewrittenTitle: '改成更合适的版本',
         confirmedTaskId: 'task-1',
-        actionExecutionId: 'execution-1',
       },
       '2026-03-15T21:00:00.000Z',
     );
   });
 
-  it('refuses without executing when the local risk decision blocks', async () => {
-    // 空标题使提案参数不满足 task.create 合同 → 本地裁决 blocked。
-    const result = await confirmReflectionLetterAction(createLetter(), '', {
+  it('refuses without creating a task when the trimmed title is empty', async () => {
+    const result = await confirmReflectionLetterAction(createLetter(), '   ', {
       sessionId: 'reflection-letter',
       messageId: 'letter-1',
       nowIso: '2026-03-15T21:00:00.000Z',
     });
 
     expect(result.ok).toBe(false);
-    expect(result.reason).toContain('本地');
-    expect(executeAIActionProposalMock).not.toHaveBeenCalled();
+    expect(result.reason).toContain('不能为空');
+    expect(saveTaskMock).not.toHaveBeenCalled();
     expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
   });
 
   it('rejects concurrent duplicate confirmations and already-handled letters', async () => {
     let releaseFirst!: () => void;
-    executeAIActionProposalMock.mockImplementationOnce(
-      () => new Promise((resolve) => {
+    saveTaskMock.mockImplementationOnce(
+      (task) => new Promise((resolve) => {
         releaseFirst = () => resolve({
-          proposal: { id: 'reflection-action:letter-1', status: 'executed' },
-          execution: createExecution(),
+          task: { ...task, id: 'task-1' },
+          tasks: [{ ...task, id: 'task-1' }],
+          created: true,
         });
       }),
     );
@@ -279,7 +276,7 @@ describe('confirmReflectionLetterAction', () => {
     releaseFirst();
     const firstResult = await firstPromise;
     expect(firstResult.ok).toBe(true);
-    expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+    expect(saveTaskMock).toHaveBeenCalledTimes(1);
 
     listActiveReflectionLettersMock.mockResolvedValueOnce([
       createLetter({ suggestedAction: { title: '行动', status: 'confirmed' } }),
@@ -290,41 +287,32 @@ describe('confirmReflectionLetterAction', () => {
       nowIso: '2026-03-15T21:00:00.000Z',
     });
     expect(alreadyConfirmed.ok).toBe(false);
-    expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
+    expect(saveTaskMock).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('undoReflectionLetterAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    saveExecutionMock.mockResolvedValue([]);
-    updateProposalStatusMock.mockResolvedValue([]);
+    softDeleteTaskMock.mockResolvedValue({ changed: true });
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
     listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
-  it('undoes via the execution handle and returns the letter to suggested', async () => {
-    const execution = createExecution();
-    readAllExecutionsMock.mockResolvedValue([execution]);
-    undoAIActionExecutionMock.mockResolvedValue({ ...execution, undoneAt: '2026-03-16T09:00:00.000Z' });
-
+  it('soft-deletes the confirmed task directly and returns the letter to suggested', async () => {
     const result = await undoReflectionLetterAction(
       createLetter({
         suggestedAction: {
           title: '行动',
           status: 'confirmed',
           confirmedTaskId: 'task-1',
-          actionExecutionId: 'execution-1',
         },
       }),
       '2026-03-16T09:00:01.000Z',
     );
 
-    expect(result.ok).toBe(true);
-    expect(undoAIActionExecutionMock).toHaveBeenCalledWith(execution);
-    expect(updateProposalStatusMock).toHaveBeenCalledWith('reflection-action:letter-1', {
-      status: 'undone',
-    });
+    expect(result).toEqual({ ok: true, taskId: 'task-1' });
+    expect(softDeleteTaskMock).toHaveBeenCalledWith('task-1', '2026-03-16T09:00:01.000Z');
     expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
       'letter-1',
       {
@@ -336,10 +324,10 @@ describe('undoReflectionLetterAction', () => {
     );
   });
 
-  it('fails gracefully when no execution handle exists', async () => {
+  it('fails gracefully when no confirmed task handle exists', async () => {
     const result = await undoReflectionLetterAction(createLetter());
 
     expect(result.ok).toBe(false);
-    expect(undoAIActionExecutionMock).not.toHaveBeenCalled();
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
   });
 });

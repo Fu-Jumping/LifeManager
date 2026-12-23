@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  cancelAgentRun,
   consolidateMemoriesViaBridge,
   forgetMemoryItemViaBridge,
   getMemoryCenterSnapshot,
@@ -7,9 +8,11 @@ import {
   isMemoryCenterAvailable,
   listPendingAgentRuns,
   mapAgentRunResultToChatTurn,
+  refreshPendingAgentRun,
   rejectAgentRun,
   resolveProfileProposalViaBridge,
   resumeAgentRun,
+  resumeAgentRunThroughBridge,
   runAgentTurnThroughBridge,
   setProfileLockViaBridge,
   updateMemoryItemViaBridge,
@@ -17,10 +20,12 @@ import {
 } from './aiAgentBridge';
 import type {
   AgentPendingRunSummary,
+  AgentRefreshPendingResult,
   AgentRejectResult,
   AgentRunInput,
   AgentRunResult,
 } from '../types/aiAgent';
+import type { ElectronAPI } from '../types/electronApi';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryConsolidationResult,
@@ -33,7 +38,9 @@ import type { AIChatStreamEvent, ElectronAPIWithAIStream } from '../types/aiStre
 
 const NOW = '2026-12-11T08:00:00.000Z';
 
-const setMockElectronAPI = (api: Partial<ElectronAPIWithAIStream> | undefined): void => {
+const setMockElectronAPI = (
+  api: Partial<ElectronAPIWithAIStream & Pick<ElectronAPI, 'aiAgentRefreshPending'>> | undefined,
+): void => {
   Object.defineProperty(window, 'electronAPI', {
     configurable: true,
     writable: true,
@@ -388,7 +395,7 @@ describe('aiAgentBridge', () => {
         listener?.({
           runId: 'run-stream-1',
           kind: 'skill-loaded',
-          payload: JSON.stringify({ name: 'task-and-energy-planning', category: 'planning' }),
+          payload: JSON.stringify({ name: 'planning-and-study', category: 'planning' }),
           at: NOW,
         });
         listener?.({
@@ -430,56 +437,6 @@ describe('aiAgentBridge', () => {
         });
         listener?.({
           runId: 'run-stream-1',
-          kind: 'ui-state-snapshot',
-          payload: JSON.stringify({
-            artifact: {
-              kind: 'note-draft',
-              id: 'note-1',
-              title: '复习提纲',
-              content: '# 线性代数',
-            },
-            revision: 1,
-            updatedAt: NOW,
-            dirtyByUser: false,
-          }),
-          at: NOW,
-        });
-        listener?.({
-          runId: 'run-stream-1',
-          kind: 'ui-state-delta',
-          payload: JSON.stringify({
-            revision: 2,
-            artifactId: 'note-1',
-            kind: 'note-draft',
-            changes: { content: '# 线性代数（已补充特征值）' },
-            summary: '补充特征值章节',
-            updatedAt: NOW,
-          }),
-          at: NOW,
-        });
-        listener?.({
-          runId: 'run-stream-1',
-          kind: 'ui-state-delta',
-          payload: JSON.stringify({
-            title: '复习提纲 v2',
-          }),
-          at: NOW,
-        });
-        // 坏 JSON 载荷不得抛错
-        listener?.({
-          runId: 'run-stream-1',
-          kind: 'ui-state-snapshot',
-          payload: '{broken json',
-          at: NOW,
-        });
-        listener?.({
-          runId: 'run-stream-1',
-          kind: 'ui-state-delta',
-          payload: '{broken delta',
-          at: NOW,
-        });
-        listener?.({
-          runId: 'run-stream-1',
           kind: 'skill-loaded',
           payload: '{broken skill',
           at: NOW,
@@ -493,8 +450,6 @@ describe('aiAgentBridge', () => {
       setMockElectronAPI({ aiAgentRun, aiStreamSubscribe });
 
       const onDelta = vi.fn();
-      const onWorkbenchSnapshot = vi.fn();
-      const onWorkbenchDelta = vi.fn();
       const onSkillLoaded = vi.fn();
 
       const output = await runAgentTurnThroughBridge({
@@ -507,32 +462,12 @@ describe('aiAgentBridge', () => {
           isCancelled: () => false,
           onDelta,
         },
-        onWorkbenchSnapshot,
-        onWorkbenchDelta,
         onSkillLoaded,
       });
 
       expect(unsubscribe).toHaveBeenCalledTimes(1);
       expect(onSkillLoaded).toHaveBeenCalledTimes(1);
-      expect(onSkillLoaded).toHaveBeenCalledWith('task-and-energy-planning');
-      expect(onWorkbenchSnapshot).toHaveBeenCalledTimes(1);
-      expect(onWorkbenchSnapshot.mock.calls[0]?.[0]?.artifact).toMatchObject({
-        kind: 'note-draft',
-        id: 'note-1',
-        title: '复习提纲',
-      });
-      expect(onWorkbenchDelta).toHaveBeenCalledTimes(2);
-      expect(onWorkbenchDelta.mock.calls[0]?.[0]).toMatchObject({
-        revision: 2,
-        artifactId: 'note-1',
-        kind: 'note-draft',
-        summary: '补充特征值章节',
-      });
-      expect(onWorkbenchDelta.mock.calls[1]?.[0]).toMatchObject({
-        artifactId: 'note-1',
-        kind: 'note-draft',
-        changes: { title: '复习提纲 v2' },
-      });
+      expect(onSkillLoaded).toHaveBeenCalledWith('planning-and-study');
 
       const deltaKinds = onDelta.mock.calls.map(([evt]) => (evt as AIChatStreamEvent).kind);
       expect(deltaKinds).toEqual([
@@ -551,12 +486,69 @@ describe('aiAgentBridge', () => {
         at: NOW,
         stepIndex: 2,
       });
-      expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「日程与精力规划」…');
-      expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('task-and-energy-planning');
+      expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「排期规划与学业陪跑」…');
+      expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('planning-and-study');
       expect(onDelta.mock.calls[1]?.[0]?.payload).toBe('正在查看你的待办任务…');
       expect(onDelta.mock.calls[1]?.[0]?.payload).not.toContain('tasks.list');
       expect(output.userMessage.id).toBe('user-stream-1');
       expect(output.assistantMessage.id).toBe('msg-stream-1');
+    });
+
+    it('subscribes to stream events during resumeAgentRunThroughBridge and unsubscribes on completion', async () => {
+      let listener: ((event: AIChatStreamEvent) => void) | undefined;
+      const unsubscribe = vi.fn();
+      const aiStreamSubscribe = vi.fn((runId: string, cb: (event: AIChatStreamEvent) => void) => {
+        expect(runId).toBe('run-resume-stream-1');
+        listener = cb;
+        return unsubscribe;
+      });
+      const aiAgentResume = vi.fn(async () => {
+        listener?.({
+          runId: 'run-resume-stream-1',
+          kind: 'tool-call-start',
+          payload: JSON.stringify({ toolCallId: 'tc-1', toolName: 'tasks.create' }),
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-resume-stream-1',
+          kind: 'text-delta',
+          payload: '审批后流式回复片段',
+          at: NOW,
+        });
+        return createBaseRunResult({
+          runId: 'run-resume-stream-1',
+          replyText: '审批后流式回复片段',
+        });
+      });
+      const aiCancelRun = vi.fn(async () => true);
+
+      setMockElectronAPI({ aiAgentResume, aiStreamSubscribe, aiCancelRun });
+
+      const onDelta = vi.fn();
+      const res = await resumeAgentRunThroughBridge({
+        input: {
+          runId: 'run-resume-stream-1',
+          providerPreset: 'openai',
+          approvedToolCallIds: ['tc-1'],
+        },
+        streamHandle: {
+          isCancelled: () => false,
+          onDelta,
+        },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(onDelta).toHaveBeenCalledTimes(2);
+      expect(onDelta.mock.calls[0]?.[0]?.kind).toBe('status');
+      expect(onDelta.mock.calls[1]?.[0]).toMatchObject({
+        kind: 'text-delta',
+        payload: '审批后流式回复片段',
+      });
+
+      const cancelled = await cancelAgentRun('run-resume-stream-1');
+      expect(cancelled).toBe(true);
+      expect(aiCancelRun).toHaveBeenCalledWith('run-resume-stream-1');
     });
 
     it('still unsubscribes on error and ignores events after cancellation', async () => {
@@ -615,6 +607,14 @@ describe('aiAgentBridge', () => {
       expect(rejected.ok).toBe(false);
       expect(rejected.runId).toBe('run-1');
 
+      const refreshed = await refreshPendingAgentRun({ runId: 'run-1' });
+      expect(refreshed).toEqual({
+        ok: false,
+        runId: 'run-1',
+        status: 'not_found',
+        message: '当前环境暂不支持刷新待确认操作',
+      });
+
       expect(await listPendingAgentRuns('session-1')).toEqual([]);
       expect(await getMemoryCenterSnapshot()).toBeNull();
       expect(await consolidateMemoriesViaBridge()).toBeNull();
@@ -659,6 +659,22 @@ describe('aiAgentBridge', () => {
         status: 'rejected',
         message: '已取消',
       };
+      const refreshResult: AgentRefreshPendingResult = {
+        ok: true,
+        runId: 'run-1',
+        status: 'refreshed',
+        message: '已刷新最新版本',
+        pendingRun: {
+          runId: 'run-1',
+          sessionId: 'session-1',
+          assistantMessageId: 'msg-1',
+          status: 'awaiting_approval',
+          pendingActions: [],
+          expiresAt: '2026-12-12T08:00:00.000Z',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      };
       const pendingList: AgentPendingRunSummary[] = [
         {
           runId: 'run-1',
@@ -700,6 +716,7 @@ describe('aiAgentBridge', () => {
       const mocks = {
         aiAgentResume: vi.fn().mockResolvedValue(resumeResult),
         aiAgentReject: vi.fn().mockResolvedValue(rejectResult),
+        aiAgentRefreshPending: vi.fn().mockResolvedValue(refreshResult),
         aiAgentListPending: vi.fn().mockResolvedValue(pendingList),
         aiMemoryGetSnapshot: vi.fn().mockResolvedValue(snapshot),
         aiProfileUpsert: vi.fn().mockResolvedValue(profileRes),
@@ -713,6 +730,7 @@ describe('aiAgentBridge', () => {
 
       expect(await resumeAgentRun({ runId: 'run-1', providerPreset: 'openai' })).toBe(resumeResult);
       expect(await rejectAgentRun({ runId: 'run-1', reason: '取消' })).toBe(rejectResult);
+      expect(await refreshPendingAgentRun({ runId: 'run-1' })).toBe(refreshResult);
       expect(await listPendingAgentRuns('session-1')).toBe(pendingList);
       expect(await getMemoryCenterSnapshot({ limit: 20 })).toBe(snapshot);
       expect(
@@ -731,6 +749,7 @@ describe('aiAgentBridge', () => {
       expect(await forgetMemoryItemViaBridge({ id: 'm1', reason: '过时' })).toBe(memForgetRes);
       expect(await consolidateMemoriesViaBridge({ lookbackDays: 7 })).toBe(consolidateRes);
 
+      expect(mocks.aiAgentRefreshPending).toHaveBeenCalledWith({ runId: 'run-1' });
       expect(mocks.aiAgentListPending).toHaveBeenCalledWith('session-1');
       expect(mocks.aiMemoryGetSnapshot).toHaveBeenCalledWith({ limit: 20 });
       expect(mocks.aiMemoryConsolidate).toHaveBeenCalledWith({ lookbackDays: 7 });

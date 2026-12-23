@@ -245,16 +245,8 @@ vi.mock('./ai/webSearch', () => ({
   setupAIWebSearch: setupAIWebSearchMock,
 }));
 
-vi.mock('./ai/coach', () => ({
-  setupAICoach: vi.fn(),
-}));
-
 vi.mock('./ai/modelDiscovery', () => ({
   setupAIModelDiscovery: vi.fn(),
-}));
-
-vi.mock('./ai/parseInput', () => ({
-  setupAIInputParsing: vi.fn(),
 }));
 
 vi.mock('./ai/providerValidation', () => ({

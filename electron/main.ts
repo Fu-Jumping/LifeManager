@@ -9,10 +9,7 @@ import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
 import { cancelAllAIRuns, setupAIRunCancellation } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
-import { setupAICoach } from './ai/coach';
-import { setupAIFreeformChat } from './ai/freeformChat';
-import { setupAIRecallAnswer } from './ai/recallAnswer';
-import { generateReflectionLetterWithAI, setupAIReflection } from './ai/reflection';
+import { generateReflectionLetterWithAI } from './ai/reflection';
 import {
   setExternalWriteLeaseGuard as setAIAgentExternalWriteLeaseGuard,
   setupAIAgent,
@@ -23,7 +20,6 @@ import {
   setupAIMemory,
 } from './ai/memoryIpc';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
-import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
 import { createBackupService } from './backup/backupService';
 import {
@@ -1591,11 +1587,6 @@ if (acquiredSingleInstanceLock) {
   setupAIWebSearch();
   setupAIModelDiscovery();
   setupAIProviderValidation();
-  setupAIInputParsing();
-  setupAICoach();
-  setupAIFreeformChat();
-  setupAIRecallAnswer();
-  setupAIReflection();
   setupAIMemory();
   app.setAppUserModelId('com.lifemanager.app');
 

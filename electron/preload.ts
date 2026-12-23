@@ -8,18 +8,6 @@ import type {
   AISecretValueSnapshot,
 } from '../src/shared/ai/providerTypes';
 import type {
-  AIAssistantCoachInput,
-  AIAssistantCoachResponse,
-  AIAssistantParseInput,
-  AIAssistantParseResult,
-  AIFreeformChatInput,
-  AIFreeformChatResponse,
-  AIRecallAnswerInput,
-  AIRecallAnswerResponse,
-  AIReflectionLetterInput,
-  AIReflectionLetterResponse,
-} from '../src/types/ai';
-import type {
   BackupExportResult,
   BackupInspectionResult,
   BackupRendererPrefs,
@@ -43,7 +31,15 @@ import type {
 } from '../src/shared/focusSessionTypes';
 import type { AIChatStreamEvent } from '../src/types/aiStream';
 import type {
+  ElectronAPI,
+  ElectronUpdateInfo,
+  JournalLibraryAPI,
+  NotesAPI,
+} from '../src/types/electronApi';
+import type {
   AgentPendingRunSummary,
+  AgentRefreshPendingInput,
+  AgentRefreshPendingResult,
   AgentRejectInput,
   AgentRejectResult,
   AgentResumeInput,
@@ -172,14 +168,14 @@ if (isNotesExportPreload) {
   });
 } else {
 
-contextBridge.exposeInMainWorld('electronAPI', {
+const mainElectronAPI: ElectronAPI = {
   getStartupThemeSnapshot: (): StartupThemeSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
   getStartupSnapshot: (): StartupSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-snapshot'),
   dbRead: () => ipcRenderer.invoke('db:read'),
-  dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
-  dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
+  dbWrite: (data: Partial<DBData>) => ipcRenderer.invoke('db:write', data),
+  dbUpdate: (key: keyof DBData, value: unknown) => ipcRenderer.invoke('db:update', key, value),
   dbChatRead: <T extends ChatCollectionReadRequest>(
     request: T,
   ): Promise<ChatCollectionReadResult<T>> =>
@@ -203,7 +199,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('power:resume', listener);
     return () => ipcRenderer.removeListener('power:resume', listener);
   },
-  dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
+  dbReplaceAll: (snapshot: Partial<DBData>) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
   backupExportPackage: (options?: {
     defaultDir?: string;
@@ -234,37 +230,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     input: AIModelDiscoveryInput,
   ): Promise<AIModelDiscoveryResult> =>
     ipcRenderer.invoke('ai:list-models', input),
-  aiParseInput: (
-    input: AIAssistantParseInput,
-    runId?: string,
-  ): Promise<AIAssistantParseResult> =>
-    ipcRenderer.invoke('ai:parse-input', input, runId),
-  aiCoach: (
-    input: AIAssistantCoachInput,
-    runId?: string,
-  ): Promise<AIAssistantCoachResponse> =>
-    ipcRenderer.invoke('ai:coach', input, runId),
-  aiFreeformChat: (
-    input: AIFreeformChatInput,
-    runId?: string,
-  ): Promise<AIFreeformChatResponse> =>
-    ipcRenderer.invoke('ai:freeform-chat', input, runId),
-  aiRecallAnswer: (
-    input: AIRecallAnswerInput,
-    runId?: string,
-  ): Promise<AIRecallAnswerResponse> =>
-    ipcRenderer.invoke('ai:recall-answer', input, runId),
-  aiGenerateReflectionLetter: (
-    input: AIReflectionLetterInput,
-    runId?: string,
-  ): Promise<AIReflectionLetterResponse> =>
-    ipcRenderer.invoke('ai:generate-reflection-letter', input, runId),
   aiAgentRun: (input: AgentRunInput): Promise<AgentRunResult> =>
     ipcRenderer.invoke('ai:agent-run', input),
   aiAgentResume: (input: AgentResumeInput): Promise<AgentRunResult> =>
     ipcRenderer.invoke('ai:agent-resume', input),
   aiAgentReject: (input: AgentRejectInput): Promise<AgentRejectResult> =>
     ipcRenderer.invoke('ai:agent-reject', input),
+  aiAgentRefreshPending: (
+    input: AgentRefreshPendingInput,
+  ): Promise<AgentRefreshPendingResult> =>
+    ipcRenderer.invoke('ai:agent-refresh-pending', input),
   aiAgentListPending: (sessionId?: string): Promise<AgentPendingRunSummary[]> =>
     ipcRenderer.invoke('ai:agent-pending-list', sessionId),
   aiAgentUndo: (input: AgentUndoInput): Promise<AgentUndoResult> =>
@@ -297,10 +272,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('ai:stream-delta', listener);
     return () => ipcRenderer.removeListener('ai:stream-delta', listener);
   },
-  aiWebSearch: (
-    input: { query: string; runId?: string },
-    runId?: string,
-  ) => ipcRenderer.invoke('ai:web-search', input, runId),
   aiWebSearchReadConfig: (): Promise<AIWebSearchConfig | null> =>
     ipcRenderer.invoke('ai:web-search-config:read'),
   aiWebSearchSaveConfig: (config: AIWebSearchConfig): Promise<AIWebSearchConfig | null> =>
@@ -473,13 +444,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Auto Updater
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstall: () => ipcRenderer.invoke('update:quit-and-install'),
-  onUpdateAvailable: (callback: (info: any) => void) => {
-    const listener = (_event: unknown, info: any) => callback(info);
+  onUpdateAvailable: (callback: (info: ElectronUpdateInfo) => void) => {
+    const listener = (_event: unknown, info: ElectronUpdateInfo) => callback(info);
     ipcRenderer.on('update-available', listener);
     return () => ipcRenderer.removeListener('update-available', listener);
   },
-  onUpdateDownloaded: (callback: (info: any) => void) => {
-    const listener = (_event: unknown, info: any) => callback(info);
+  onUpdateDownloaded: (callback: (info: ElectronUpdateInfo) => void) => {
+    const listener = (_event: unknown, info: ElectronUpdateInfo) => callback(info);
     ipcRenderer.on('update-downloaded', listener);
     return () => ipcRenderer.removeListener('update-downloaded', listener);
   },
@@ -493,15 +464,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('download-progress', listener);
     return () => ipcRenderer.removeListener('download-progress', listener);
   },
-  onUpdateNotAvailable: (callback: (info: any) => void) => {
-    const listener = (_event: unknown, info: any) => callback(info);
+  onUpdateNotAvailable: (callback: (info: ElectronUpdateInfo) => void) => {
+    const listener = (_event: unknown, info: ElectronUpdateInfo) => callback(info);
     ipcRenderer.on('update-not-available', listener);
     return () => ipcRenderer.removeListener('update-not-available', listener);
   },
-});
+};
+
+contextBridge.exposeInMainWorld('electronAPI', mainElectronAPI);
 
 // Notes lives in a local filesystem workspace and is intentionally outside the sync contract.
-contextBridge.exposeInMainWorld('notesAPI', {
+const mainNotesAPI: NotesAPI = {
   readDir: () => ipcRenderer.invoke('notes:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
   writeFile: (path: string, content: string) => ipcRenderer.invoke('notes:write-file', path, content),
@@ -523,10 +496,12 @@ contextBridge.exposeInMainWorld('notesAPI', {
     ipcRenderer.on('notes:changed', listener);
     return () => ipcRenderer.removeListener('notes:changed', listener);
   },
-});
+};
+
+contextBridge.exposeInMainWorld('notesAPI', mainNotesAPI);
 
 // JournalLibrary is a local mirror bridge around lowdb journals, not a separate sync source.
-contextBridge.exposeInMainWorld('journalLibraryAPI', {
+const mainJournalLibraryAPI: JournalLibraryAPI = {
   readDir: () => ipcRenderer.invoke('journal-library:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('journal-library:read-file', path),
   writeFile: (path: string, content: string) => ipcRenderer.invoke('journal-library:write-file', path, content),
@@ -552,6 +527,8 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
     ipcRenderer.on('journal-library:changed', listener);
     return () => ipcRenderer.removeListener('journal-library:changed', listener);
   },
-});
+};
+
+contextBridge.exposeInMainWorld('journalLibraryAPI', mainJournalLibraryAPI);
 
 }

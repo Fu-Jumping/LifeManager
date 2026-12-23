@@ -13,8 +13,6 @@ import { getTaskDateRangeViews } from '../services/recurringTaskRangeSummary';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { buildFocusLogDraftFromForm, isFocusLogCrossMidnight } from './focusLogForm';
 import { isHabitDueOnDate } from './habitSchedule';
-import { summarizeRecordDensity } from '../services/recordDensity';
-import { addDays } from '../shared/ai/datePhraseLexicon';
 import { isWeeklyReflectionDue } from '../services/weeklyReflectionSchedule';
 import { resolveCalendarReflectionAnchor, resolveReflectionWindow } from '../services/reflectionWindow';
 import type { DBData, Habit, SleepRecord, Task } from '../types';
@@ -201,7 +199,7 @@ describe('round3 Slice D: domain math, recurring tasks & boundary dates', () => 
     })).toThrow('开始时间与结束时间不能相同');
   });
 
-  it('Q-11 & Q-12 & Q-15: habit pure date, recordDensity guards, addDays non-finite, weekly reflection invalid date & dayStartHour', () => {
+  it('Q-11 & Q-15: habit pure date, weekly reflection invalid date & dayStartHour', () => {
     const habit: Habit = {
       id: 'h1',
       title: 'Stretch',
@@ -214,23 +212,6 @@ describe('round3 Slice D: domain math, recurring tasks & boundary dates', () => 
     };
     expect(isHabitDueOnDate(habit, '2026-05-10', 6)).toBe(true);
     expect(isHabitDueOnDate({ ...habit, createdAt: '2026-02-30' }, '2026-05-10', 0)).toBe(false);
-
-    expect(addDays('2026-05-10', Number.NaN)).toBeNull();
-    const density = summarizeRecordDensity(
-      {
-        habitRecords: [
-          { id: 'hr1', habitId: 'h1', date: '2026-05-10', value: 1, completed: true, createdAt: '2026-05-10', updatedAt: '2026-05-10' },
-        ],
-        sleepRecords: [],
-        dietRecords: [],
-        waterRecords: [],
-        focusLogs: [],
-        journals: {},
-      },
-      { activeDate: '2026-05-10', lookbackDays: Number.NaN, topN: Number.POSITIVE_INFINITY },
-    );
-    expect(density.totalRecords).toBe(1);
-    expect(density.topDays).toHaveLength(1);
 
     // Invalid lastPromptedDate must not permanently silence weekly reflection
     expect(

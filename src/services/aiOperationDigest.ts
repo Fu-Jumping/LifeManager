@@ -1,4 +1,4 @@
-import { AI_ACTION_REGISTRY } from '../shared/ai/actionRegistry';
+import { formatToolDisplayName } from '../shared/ai/userFacingCopy';
 import { formatLocalDateFromIso } from '../utils/logicalDate';
 import type {
   AIReflectionOperationDigest,
@@ -26,7 +26,7 @@ const isWithinWeek = (
 };
 
 const resolveCommandLabel = (commandName: string): string =>
-  AI_ACTION_REGISTRY[commandName]?.label ?? commandName;
+  formatToolDisplayName(commandName);
 
 export const buildAIOperationDigest = (
   snapshot: Pick<DBData, 'aiActionExecutions'>,

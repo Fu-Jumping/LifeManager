@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { AIActionExecution } from '../types/ai';
+import { containsTechnicalCopyLeak } from '../shared/ai/userFacingCopy';
 import { buildAIOperationDigest } from './aiOperationDigest';
 
 const WEEK_START = '2026-03-09';
@@ -38,7 +39,7 @@ describe('ai operation digest', () => {
     );
 
     expect(digest.summary).toBe('本周 AI 共执行 2 项操作（自动 1 项 / 需确认 1 项）');
-    expect(digest.items.map((item) => item.commandLabel)).toEqual(['新建任务', '记录饮水']);
+    expect(digest.items.map((item) => item.commandLabel)).toEqual(['创建待办任务', '记录饮水']);
     expect(digest.items.every((item) => item.undone === false)).toBe(true);
   });
 
@@ -110,7 +111,63 @@ describe('ai operation digest', () => {
     ]);
   });
 
-  it('falls back to the raw command name when the registry has no label', () => {
+  it('BUG-06a: formats modern agent tool names in Chinese without leaking raw English identifiers', () => {
+    const digest = buildAIOperationDigest(
+      {
+        aiActionExecutions: [
+          createExecution({
+            id: 'exec-progress',
+            executedAt: '2026-03-10T09:00:00.000Z',
+            commandName: 'progress.log',
+            resultSummary: '已更新项目进度',
+          }),
+          createExecution({
+            id: 'exec-sleep',
+            executedAt: '2026-03-10T10:00:00.000Z',
+            commandName: 'sleep.upsert',
+            resultSummary: '已记录睡眠',
+          }),
+          createExecution({
+            id: 'exec-note',
+            executedAt: '2026-03-10T11:00:00.000Z',
+            commandName: 'notes.create_note',
+            resultSummary: '已新建笔记',
+          }),
+          createExecution({
+            id: 'exec-memory',
+            executedAt: '2026-03-10T12:00:00.000Z',
+            commandName: 'memory.save_fact',
+            resultSummary: '已记下偏好',
+          }),
+          createExecution({
+            id: 'exec-notes-rename',
+            executedAt: '2026-03-10T13:00:00.000Z',
+            commandName: 'notes.rename',
+            resultSummary: '已重命名笔记',
+          }),
+          createExecution({
+            id: 'exec-settings',
+            executedAt: '2026-03-10T14:00:00.000Z',
+            commandName: 'settings.update_public',
+            resultSummary: '已更新设置',
+          }),
+        ],
+      },
+      { weekStart: WEEK_START, weekEnd: WEEK_END },
+    );
+
+    expect(digest.items.map((item) => item.commandLabel)).toEqual([
+      '记录项目进度',
+      '记录睡眠',
+      '准备新建笔记',
+      '记下个人信息',
+      '重命名笔记或文件夹',
+      '更新应用公开设置',
+    ]);
+    expect(digest.items.every((item) => !containsTechnicalCopyLeak(item.commandLabel))).toBe(true);
+  });
+
+  it('falls back to a safe Chinese label when a command name is unknown', () => {
     const digest = buildAIOperationDigest(
       {
         aiActionExecutions: [
@@ -120,7 +177,8 @@ describe('ai operation digest', () => {
       { weekStart: WEEK_START, weekEnd: WEEK_END },
     );
 
-    expect(digest.items[0].commandLabel).toBe('legacy.customCommand');
+    expect(digest.items[0].commandLabel).toBe('相关操作');
+    expect(containsTechnicalCopyLeak(digest.items[0].commandLabel)).toBe(false);
   });
 
   it('returns the empty digest when the snapshot has no execution collection', () => {

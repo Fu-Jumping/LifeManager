@@ -1,0 +1,394 @@
+// src/types/electronApi.ts
+// 桌面端 Electron 预加载桥接与渲染进程全局声明的唯一类型真源。
+// 注意：严禁从 electron/* 导入任何类型，确保渲染进程与主进程双向编译干净解耦。
+
+import type {
+  DBData,
+  DailyJournal,
+  FocusFloatingDebugSnapshot,
+  FocusFloatingDisplaySettings,
+  FocusFloatingWindowDelta,
+  FocusFloatingWindowResizeDelta,
+  StartupSnapshot,
+  StartupThemeSnapshot,
+} from './index';
+import type {
+  BackupExportResult,
+  BackupInspectionResult,
+  BackupRendererPrefs,
+  BackupRestoreResult,
+} from './backup';
+import type {
+  AIModelDiscoveryInput,
+  AIModelDiscoveryResult,
+  AIConnectionValidationInput,
+  AIConnectionValidationResult,
+  AISecretStatus,
+  AISecretValueSnapshot,
+} from '../shared/ai/providerTypes';
+import type {
+  AgentPendingRunSummary,
+  AgentRefreshPendingInput,
+  AgentRefreshPendingResult,
+  AgentRejectInput,
+  AgentRejectResult,
+  AgentResumeInput,
+  AgentRunInput,
+  AgentRunResult,
+  AgentUndoInput,
+  AgentUndoResult,
+} from './aiAgent';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemForgetRequest,
+  MemoryItemMutationResult,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldMutationResult,
+  ProfileFieldUpsertRequest,
+  ProfileProposalResolveResultView,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from './aiMemory';
+import type {
+  AIChatStreamEvent,
+  AIWebSearchSettingsConfig,
+} from './aiStream';
+import type {
+  FocusSessionMode,
+  FocusSessionSelection,
+  FocusSessionSnapshot,
+  FocusSessionStartInput,
+  FocusSessionStopOptions,
+} from '../shared/focusSessionTypes';
+import type {
+  ChatCollectionMutateResult,
+  ChatCollectionMutation,
+  ChatCollectionReadRequest,
+  ChatCollectionReadResult,
+} from '../shared/ai/chatCollections';
+import type {
+  BatchUndoRecord,
+  BridgeClientPolicy,
+  BridgeScope,
+  DirtyRendererStateReport,
+  ExternalAgentLeaseState,
+  ExternalBridgeStatusSnapshot,
+  ExternalClientId,
+  FocusDeferralItem,
+  GeneratedClientConfigSnippet,
+  McpToolDomainGroup,
+} from '../shared/externalAgentTypes';
+
+export interface FileNode {
+  key: string;
+  title: string;
+  isLeaf: boolean;
+  children?: FileNode[];
+  type: 'file' | 'directory';
+  mtimeMs?: number;
+}
+
+export interface NoteSearchResult {
+  path: string;
+  title: string;
+  relativePath: string;
+  matchType: 'title' | 'content';
+  excerpt: string;
+}
+
+export interface NoteMetaEntry {
+  tags: string[];
+  starred?: boolean;
+}
+
+export interface NotesLibraryMeta {
+  version: 1;
+  docs: Record<string, NoteMetaEntry>;
+}
+
+export interface NotesAPI {
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  create: (path: string, type: 'file' | 'directory') => Promise<{ success: boolean; error?: string; code?: string }>;
+  rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  delete: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  move: (sourcePath: string, targetPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  importMarkdown: (sourcePath: string, targetDir?: string) => Promise<{ success: boolean; importedPath?: string; error?: string; code?: string }>;
+  getRoot: () => Promise<string>;
+  setRoot: (path: string) => Promise<{ success: boolean; rootPath?: string; error?: string; code?: string }>;
+  exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
+  search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
+  readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; error?: string; code?: string }>;
+  writeMeta: (meta: NotesLibraryMeta) => Promise<{ success: boolean; error?: string; code?: string }>;
+  onChanged?: (callback: () => void) => (() => void);
+}
+
+export interface FocusSessionIdlePreview {
+  mode?: FocusSessionMode;
+  customMinutes?: number;
+  initialTimeSeconds?: number;
+  remainingSeconds?: number;
+  selection?: FocusSessionSelection;
+}
+
+export interface JournalUpsertPayload {
+  date: string;
+  lifeLog: string;
+  showInLibrary?: boolean;
+  mood?: string;
+  starred?: boolean;
+  createIfMissing?: boolean;
+}
+
+export interface JournalMetaEntry {
+  mood?: string;
+  starred?: boolean;
+  updatedAt?: string;
+}
+
+export interface JournalLibraryAPI {
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; todayDate?: string; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; updatedAt?: string; error?: string; code?: string }>;
+  search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
+  getRoot: () => Promise<string>;
+  openRoot: () => Promise<{ success: boolean; error?: string; code?: string }>;
+  openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  upsertEntry: (payload: JournalUpsertPayload) => Promise<{
+    success: boolean;
+    journal?: DailyJournal;
+    filePath?: string;
+    journals?: Record<string, DailyJournal>;
+    error?: string;
+    code?: string;
+  }>;
+  getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
+  updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
+  onChanged?: (callback: () => void) => (() => void);
+}
+
+export interface ExternalAgentClientConfigOptions {
+  clientId: ExternalClientId;
+  transport?: 'stdio' | 'http';
+  scopePreset?: BridgeScope;
+  group?: McpToolDomainGroup;
+  bridgeUrl?: string;
+  bearerToken?: string;
+}
+
+export interface ExternalAgentForceAbortResult {
+  ok: boolean;
+  restored: boolean;
+  batchId?: string | null;
+  errorMessage?: string;
+}
+
+export interface ExternalAgentBatchOperationResult {
+  ok: boolean;
+  batchId: string;
+  record?: BatchUndoRecord;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface ExternalAgentApproveDeferredWriteResult extends ExternalAgentBatchOperationResult {
+  leaseState?: ExternalAgentLeaseState;
+}
+
+export interface ExternalAgentFlushFocusTrayResult {
+  flushedCount: number;
+  failedCount: number;
+  remainingItems: FocusDeferralItem[];
+  errors: Array<{ itemId: string; error: string }>;
+}
+
+export interface ElectronUpdateInfo {
+  version?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * 主窗口暴露的完整 `window.electronAPI` 强类型契约（唯一真源）。
+ */
+export interface ElectronAPI {
+  dbRead: () => Promise<DBData>;
+  dbWrite: (data: Partial<DBData>) => Promise<DBData>;
+  dbUpdate: (key: keyof DBData, value: unknown) => Promise<DBData>;
+  dbChatRead?: <T extends ChatCollectionReadRequest>(
+    request: T,
+  ) => Promise<ChatCollectionReadResult<T>>;
+  dbChatMutate?: (
+    mutation: ChatCollectionMutation,
+  ) => Promise<ChatCollectionMutateResult>;
+  dbSubscribeUpdated?: (
+    callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
+  ) => (() => void);
+  onPowerResume?: (callback: () => void) => (() => void);
+  dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
+  dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
+  backupExportPackage?: (options?: {
+    defaultDir?: string;
+    rendererPrefs?: BackupRendererPrefs;
+  }) => Promise<BackupExportResult>;
+  backupExportJson?: (options?: { defaultDir?: string }) => Promise<BackupExportResult>;
+  backupPickAndInspect?: () => Promise<BackupInspectionResult | null>;
+  backupRestorePackage?: (payload: { filePath: string }) => Promise<BackupRestoreResult>;
+
+  // AI 密钥与模型连接
+  aiSecretReadStatus?: () => Promise<AISecretStatus>;
+  aiSecretRead?: () => Promise<AISecretValueSnapshot>;
+  aiSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
+  aiSecretClear?: () => Promise<AISecretStatus>;
+  aiSearchSecretReadStatus?: () => Promise<AISecretStatus>;
+  aiSearchSecretRead?: () => Promise<AISecretValueSnapshot>;
+  aiSearchSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
+  aiSearchSecretClear?: () => Promise<AISecretStatus>;
+  aiValidateConnection?: (
+    input: AIConnectionValidationInput,
+  ) => Promise<AIConnectionValidationResult>;
+  aiListModels?: (
+    input: AIModelDiscoveryInput,
+  ) => Promise<AIModelDiscoveryResult>;
+
+  // 现代 AI Agent 运行时、流式与记忆中心通道
+  aiAgentRun?: (input: AgentRunInput) => Promise<AgentRunResult>;
+  aiAgentResume?: (input: AgentResumeInput) => Promise<AgentRunResult>;
+  aiAgentReject?: (input: AgentRejectInput) => Promise<AgentRejectResult>;
+  aiAgentRefreshPending?: (input: AgentRefreshPendingInput) => Promise<AgentRefreshPendingResult>;
+  aiAgentListPending?: (sessionId?: string) => Promise<AgentPendingRunSummary[]>;
+  aiAgentUndo?: (input: AgentUndoInput) => Promise<AgentUndoResult>;
+  aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
+  aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;
+  aiProfileSetLock?: (req: ProfileSetLockRequest) => Promise<ProfileFieldMutationResult>;
+  aiProfileResolveProposal?: (
+    req: ProfileResolveProposalRequest,
+  ) => Promise<ProfileProposalResolveResultView>;
+  aiMemoryUpdate?: (req: MemoryItemUpdateRequest) => Promise<MemoryItemMutationResult>;
+  aiMemoryForget?: (req: MemoryItemForgetRequest) => Promise<MemoryForgetResult>;
+  aiMemoryConsolidate?: (req?: MemoryConsolidateRequest) => Promise<MemoryConsolidationResult>;
+  aiCancelRun?: (runId: string) => Promise<boolean>;
+  aiStreamSubscribe?: (
+    runId: string,
+    callback: (event: AIChatStreamEvent) => void,
+  ) => (() => void);
+  aiWebSearchReadConfig?: () => Promise<AIWebSearchSettingsConfig | null>;
+  aiWebSearchSaveConfig?: (
+    config: AIWebSearchSettingsConfig,
+  ) => Promise<AIWebSearchSettingsConfig | null>;
+
+  // 应用启动与系统能力
+  getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
+  getStartupSnapshot?: () => StartupSnapshot | null;
+  getAppVersion?: () => Promise<string>;
+  selectDirectory?: (opts?: { defaultPath?: string; title?: string }) => Promise<{
+    canceled: boolean;
+    dirPath: string | null;
+    filePaths: string[];
+    baseDir: string | null;
+  }>;
+  selectMedia?: (opts: {
+    kind?: 'background' | 'audio';
+    mode?: 'files' | 'folder';
+    defaultPath?: string;
+  }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
+  authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;
+  saveImage?: (
+    data: string,
+    fileName: string,
+    defaultPath?: string,
+  ) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;
+  getPathForFile: (file: File) => string;
+
+  // 窗口控制
+  minimize: () => void;
+  toggleMaximize: () => void;
+  setWindowFullscreen?: (enabled: boolean) => Promise<boolean>;
+  close: () => void;
+
+  // 专注会话与悬浮窗
+  focusSessionGetSnapshot?: () => Promise<FocusSessionSnapshot | null>;
+  focusSessionSetIdlePreview?: (preview: FocusSessionIdlePreview) => Promise<FocusSessionSnapshot | null>;
+  focusSessionSubscribe?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  focusSessionOnCompleted?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  focusSessionOnPhaseChanged?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
+  focusSessionPause?: () => Promise<FocusSessionSnapshot>;
+  focusSessionResume?: () => Promise<FocusSessionSnapshot>;
+  focusSessionStop?: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  focusFloatingShow?: () => Promise<boolean>;
+  focusFloatingHide?: () => Promise<boolean>;
+  focusFloatingToggle?: () => Promise<boolean>;
+  focusFloatingRevealMain?: () => Promise<boolean>;
+  focusFloatingGetDisplaySettings?: () => Promise<FocusFloatingDisplaySettings>;
+  focusFloatingGetDebugSnapshot?: () => Promise<FocusFloatingDebugSnapshot>;
+  focusFloatingUpdateDisplaySettings?: (
+    patch: Partial<FocusFloatingDisplaySettings>,
+  ) => Promise<FocusFloatingDisplaySettings>;
+  focusFloatingMoveByDelta?: (delta: FocusFloatingWindowDelta) => Promise<boolean>;
+  focusFloatingResizeByDelta?: (delta: FocusFloatingWindowResizeDelta) => Promise<boolean>;
+  focusFloatingSubscribeDisplaySettings?: (
+    callback: (settings: FocusFloatingDisplaySettings) => void,
+  ) => (() => void);
+  syncFocusReminderState?: (payload: {
+    enabled: boolean;
+    intervalMinutes: number;
+    isRunning: boolean;
+    startedAtMs: number | null;
+    elapsedMs: number;
+    pageVisible: boolean;
+  }) => void;
+  onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
+  getZoomFactor?: () => Promise<number>;
+  setZoomFactor?: (factor: number, options?: { silent?: boolean }) => Promise<number>;
+  onZoomChanged?: (
+    callback: (payload: { factor: number; percent: number; silent?: boolean }) => void,
+  ) => (() => void) | void;
+  onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
+
+  // 外部代理桥接
+  externalAgentGetStatus?: () => Promise<ExternalBridgeStatusSnapshot>;
+  externalAgentGetLeaseState?: () => Promise<ExternalAgentLeaseState>;
+  externalAgentForceAbortLease?: () => Promise<ExternalAgentForceAbortResult>;
+  externalAgentReportDirtyState?: (report: DirtyRendererStateReport) => Promise<void>;
+  externalAgentApproveDeferredWrite?: (
+    approve: boolean,
+  ) => Promise<ExternalAgentApproveDeferredWriteResult>;
+  externalAgentGenerateClientConfig?: (
+    options: ExternalAgentClientConfigOptions,
+  ) => Promise<GeneratedClientConfigSnippet>;
+  externalAgentListAuditBatches?: (limit?: number) => Promise<BatchUndoRecord[]>;
+  externalAgentUndoBatch?: (batchId: string) => Promise<ExternalAgentBatchOperationResult>;
+  externalAgentUpdateClientPolicy?: (
+    clientId: ExternalClientId,
+    patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+  ) => Promise<BridgeClientPolicy>;
+  externalAgentFlushFocusTray?: () => Promise<ExternalAgentFlushFocusTrayResult>;
+  externalAgentSubscribeLeaseState?: (
+    listener: (state: ExternalAgentLeaseState) => void,
+  ) => (() => void);
+  externalAgentSubscribeHubUpdated?: (listener: () => void) => (() => void);
+
+  // 自动更新
+  checkForUpdates: () => Promise<unknown>;
+  quitAndInstall: () => Promise<void>;
+  onUpdateAvailable: (callback: (info: ElectronUpdateInfo) => void) => (() => void);
+  onUpdateNotAvailable?: (callback: (info: ElectronUpdateInfo) => void) => (() => void);
+  onUpdateDownloaded: (callback: (info: ElectronUpdateInfo) => void) => (() => void);
+  onUpdateError: (callback: (err: string) => void) => (() => void);
+  onDownloadProgress?: (
+    callback: (progress: {
+      percent: number;
+      bytesPerSecond: number;
+      total: number;
+      transferred: number;
+    }) => void,
+  ) => (() => void);
+}

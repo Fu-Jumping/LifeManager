@@ -187,6 +187,19 @@ export interface AgentRejectResult {
   message: string;
 }
 
+export interface AgentRefreshPendingInput {
+  runId: string;
+  nowIso?: string;
+}
+
+export interface AgentRefreshPendingResult {
+  ok: boolean;
+  runId: string;
+  status: 'refreshed' | 'not_found' | 'status_mismatch' | 'expired' | 'error';
+  message: string;
+  pendingRun?: AgentPendingRunSummary;
+}
+
 export interface AgentPendingRunSummary {
   runId: string;
   sessionId: string;

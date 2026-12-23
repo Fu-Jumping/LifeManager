@@ -1,7 +1,3 @@
-import {
-  applyAgentStreamWorkbenchEvent,
-  createInitialWorkbenchState,
-} from '../components/AIAssistant/workbenchSync';
 import type {
   AIAssistantClarificationQuestion,
   AIChatBlock,
@@ -12,6 +8,8 @@ import type {
 } from '../types/ai';
 import type {
   AgentPendingRunSummary,
+  AgentRefreshPendingInput,
+  AgentRefreshPendingResult,
   AgentRejectInput,
   AgentRejectResult,
   AgentResumeInput,
@@ -21,6 +19,7 @@ import type {
   AgentUndoInput,
   AgentUndoResult,
 } from '../types/aiAgent';
+import type { ElectronAPI } from '../types/electronApi';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryConsolidateRequest,
@@ -37,12 +36,6 @@ import type {
   ProfileSetLockRequest,
 } from '../types/aiMemory';
 import type { AIChatStreamEvent } from '../types/aiStream';
-import { getElectronAPIWithAIStream } from '../types/aiStream';
-import type {
-  AgentWorkbenchArtifact,
-  AgentWorkbenchStateDelta,
-  AgentWorkbenchStateSnapshot,
-} from '../types/aiWorkbench';
 import {
   formatSkillLoadingStatus,
   formatToolProgressStatus,
@@ -50,22 +43,6 @@ import {
 } from '../shared/ai/userFacingCopy';
 
 const DEFAULT_PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
-
-const VALID_WORKBENCH_ARTIFACT_KINDS = new Set<AgentWorkbenchArtifact['kind']>([
-  'note-draft',
-  'brain-dump-triage',
-  'energy-schedule',
-  'pattern-chart',
-  'source-comparison',
-]);
-
-const DELTA_WRAPPER_KEYS = new Set([
-  'revision',
-  'artifactId',
-  'kind',
-  'summary',
-  'updatedAt',
-]);
 
 const TOOL_STATUS_MAP: Record<AgentToolTraceItem['status'], AIToolCallTrace['status']> = {
   succeeded: 'succeeded',
@@ -104,8 +81,12 @@ export interface RunAgentTurnThroughBridgeParams {
   userText: string;
   userMessageId?: string;
   quickMode?: AIChatMessageQuickMode;
-  onWorkbenchSnapshot?: (snapshot: AgentWorkbenchStateSnapshot) => void;
-  onWorkbenchDelta?: (delta: AgentWorkbenchStateDelta) => void;
+  onSkillLoaded?: (skillName: string) => void;
+}
+
+export interface ResumeAgentRunThroughBridgeParams {
+  input: AgentResumeInput;
+  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta'>;
   onSkillLoaded?: (skillName: string) => void;
 }
 
@@ -113,6 +94,9 @@ export interface BridgeAgentTurnOutput extends MappedAgentChatTurn {
   result: AgentRunResult;
   cancelled?: boolean;
 }
+
+const getElectronApi = (): ElectronAPI | null =>
+  typeof window !== 'undefined' && window.electronAPI ? window.electronAPI : null;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -166,10 +150,10 @@ const extractSkillNameFromPayload = (payload: string): string | null => {
   return trimmed;
 };
 
-const extractToolNameFromPayload = (payload: string): string | null => {
+const extractToolNameFromPayload = (payload: string): string => {
   const trimmed = typeof payload === 'string' ? payload.trim() : '';
   if (!trimmed) {
-    return null;
+    return '';
   }
   const parsed = safeParseJson(trimmed);
   if (isPlainRecord(parsed)) {
@@ -179,66 +163,59 @@ const extractToolNameFromPayload = (payload: string): string | null => {
     if (typeof parsed.name === 'string' && parsed.name.trim()) {
       return parsed.name.trim();
     }
-    return null;
   }
-  if (typeof parsed === 'string' && parsed.trim()) {
+  if (typeof parsed === 'string') {
     return parsed.trim();
-  }
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return null;
   }
   return trimmed;
 };
 
-const parseWorkbenchDeltaPayload = (
-  event: AIChatStreamEvent,
-  currentState: AgentWorkbenchStateSnapshot,
-): AgentWorkbenchStateDelta | null => {
-  const parsed = safeParseJson(event.payload);
-  if (!isPlainRecord(parsed)) {
-    return null;
+const subscribeAgentRunStream = (
+  api: ElectronAPI,
+  runId: string,
+  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta'>,
+  onSkillLoaded?: (skillName: string) => void,
+): (() => void) | undefined => {
+  if (typeof api.aiStreamSubscribe !== 'function') {
+    return undefined;
   }
-
-  const rawKind = typeof parsed.kind === 'string' && VALID_WORKBENCH_ARTIFACT_KINDS.has(parsed.kind as AgentWorkbenchArtifact['kind'])
-    ? (parsed.kind as AgentWorkbenchArtifact['kind'])
-    : currentState.artifact?.kind;
-  if (!rawKind) {
-    return null;
-  }
-
-  const artifactId = typeof parsed.artifactId === 'string' && parsed.artifactId.trim()
-    ? parsed.artifactId.trim()
-    : (currentState.artifact?.id ?? '');
-
-  let changes: Record<string, unknown>;
-  if (isPlainRecord(parsed.changes)) {
-    changes = parsed.changes;
-  } else {
-    const derived: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (!DELTA_WRAPPER_KEYS.has(key)) {
-        derived[key] = value;
-      }
+  return api.aiStreamSubscribe(runId, (event) => {
+    if (streamHandle?.isCancelled?.()) {
+      return;
     }
-    changes = derived;
-  }
-
-  const revision = typeof parsed.revision === 'number' && Number.isFinite(parsed.revision) && parsed.revision >= 0
-    ? parsed.revision
-    : currentState.revision + 1;
-  const summary = typeof parsed.summary === 'string' ? parsed.summary : '';
-  const updatedAt = typeof parsed.updatedAt === 'string' && parsed.updatedAt
-    ? parsed.updatedAt
-    : (event.at || '');
-
-  return {
-    revision,
-    artifactId,
-    kind: rawKind,
-    changes,
-    summary,
-    updatedAt,
-  };
+    if (
+      event.kind === 'text-delta'
+      || event.kind === 'reasoning-delta'
+      || event.kind === 'status'
+      || event.kind === 'reset'
+      || event.kind === 'replace-final-reply'
+    ) {
+      streamHandle?.onDelta?.(event);
+      return;
+    }
+    if (event.kind === 'skill-loaded') {
+      const skillName = extractSkillNameFromPayload(event.payload);
+      if (skillName) {
+        onSkillLoaded?.(skillName);
+        streamHandle?.onDelta?.({
+          runId: event.runId || runId,
+          kind: 'status',
+          payload: formatSkillLoadingStatus(skillName),
+          at: event.at,
+        });
+      }
+      return;
+    }
+    if (event.kind === 'tool-call-start') {
+      const toolName = extractToolNameFromPayload(event.payload);
+      streamHandle?.onDelta?.({
+        runId: event.runId || runId,
+        kind: 'status',
+        payload: formatToolProgressStatus(toolName),
+        at: event.at,
+      });
+    }
+  });
 };
 
 const mapToolTraceToChatTrace = (
@@ -313,16 +290,16 @@ const createUnavailableAgentRunResult = (runId = ''): AgentRunResult => ({
 });
 
 /**
- * 判断主进程统一 Agent 运行时桥接是否可用（缺失时安全降级回旧编排器）。
+ * 判断主进程统一 Agent 运行时桥接是否可用。
  */
 export const isAgentRuntimeAvailable = (): boolean =>
-  Boolean(typeof getElectronAPIWithAIStream()?.aiAgentRun === 'function');
+  typeof getElectronApi()?.aiAgentRun === 'function';
 
 /**
  * 判断主进程记忆中心与画像 IPC 桥接是否可用。
  */
 export const isMemoryCenterAvailable = (): boolean =>
-  Boolean(typeof getElectronAPIWithAIStream()?.aiMemoryGetSnapshot === 'function');
+  typeof getElectronApi()?.aiMemoryGetSnapshot === 'function';
 
 /**
  * 将主进程 AgentRunResult 映射为聊天渲染层可直接落库与渲染的消息回合结果。
@@ -441,7 +418,7 @@ export const mapAgentRunResultToChatTurn = (
 export const runAgentTurnThroughBridge = async (
   params: RunAgentTurnThroughBridgeParams,
 ): Promise<BridgeAgentTurnOutput> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiAgentRun !== 'function') {
     throw new Error('当前环境暂不支持 AI 助手对话功能');
   }
@@ -454,66 +431,7 @@ export const runAgentTurnThroughBridge = async (
     || createBridgeId('ai-chat');
   const userMessageId = params.userMessageId?.trim() || createBridgeId('ai-chat-user');
 
-  let workbenchState = createInitialWorkbenchState();
-
-  const unsubscribe = typeof api.aiStreamSubscribe === 'function'
-    ? api.aiStreamSubscribe(runId, (event) => {
-        if (params.streamHandle?.isCancelled?.()) {
-          return;
-        }
-        if (
-          event.kind === 'text-delta'
-          || event.kind === 'reasoning-delta'
-          || event.kind === 'status'
-          || event.kind === 'reset'
-          || event.kind === 'replace-final-reply'
-        ) {
-          params.streamHandle?.onDelta?.(event);
-          return;
-        }
-        if (event.kind === 'skill-loaded') {
-          const skillName = extractSkillNameFromPayload(event.payload);
-          if (skillName) {
-            params.onSkillLoaded?.(skillName);
-            params.streamHandle?.onDelta?.({
-              runId: event.runId || runId,
-              kind: 'status',
-              payload: formatSkillLoadingStatus(skillName),
-              at: event.at,
-            });
-          }
-          return;
-        }
-        if (event.kind === 'tool-call-start') {
-          const toolName = extractToolNameFromPayload(event.payload);
-          params.streamHandle?.onDelta?.({
-            runId: event.runId || runId,
-            kind: 'status',
-            payload: formatToolProgressStatus(toolName),
-            at: event.at,
-          });
-          return;
-        }
-        if (event.kind === 'ui-state-snapshot' || event.kind === 'ui-artifact-open') {
-          const nextState = applyAgentStreamWorkbenchEvent(workbenchState, event);
-          if (nextState !== workbenchState) {
-            workbenchState = nextState;
-            params.onWorkbenchSnapshot?.(nextState);
-          }
-          return;
-        }
-        if (event.kind === 'ui-state-delta') {
-          const delta = parseWorkbenchDeltaPayload(event, workbenchState);
-          const nextState = applyAgentStreamWorkbenchEvent(workbenchState, event);
-          if (nextState !== workbenchState) {
-            workbenchState = nextState;
-          }
-          if (delta) {
-            params.onWorkbenchDelta?.(delta);
-          }
-        }
-      })
-    : undefined;
+  const unsubscribe = subscribeAgentRunStream(api, runId, params.streamHandle, params.onSkillLoaded);
 
   let result: AgentRunResult;
   try {
@@ -545,16 +463,50 @@ export const runAgentTurnThroughBridge = async (
   };
 };
 
-export const resumeAgentRun = async (input: AgentResumeInput): Promise<AgentRunResult> => {
-  const api = getElectronAPIWithAIStream();
+/**
+ * 经由 IPC 流式桥接恢复执行已审批的 Agent 运行，期间同步订阅流式进度与回复增量。
+ */
+export const resumeAgentRunThroughBridge = async (
+  params: ResumeAgentRunThroughBridgeParams,
+): Promise<AgentRunResult> => {
+  const api = getElectronApi();
   if (!api || typeof api.aiAgentResume !== 'function') {
-    return createUnavailableAgentRunResult(input.runId);
+    return createUnavailableAgentRunResult(params.input.runId);
   }
-  return api.aiAgentResume(input);
+  const unsubscribe = subscribeAgentRunStream(
+    api,
+    params.input.runId,
+    params.streamHandle,
+    params.onSkillLoaded,
+  );
+  try {
+    return await api.aiAgentResume(params.input);
+  } finally {
+    unsubscribe?.();
+  }
+};
+
+export const resumeAgentRun = async (input: AgentResumeInput): Promise<AgentRunResult> =>
+  resumeAgentRunThroughBridge({ input });
+
+export const cancelAgentRun = async (runId: string): Promise<boolean> => {
+  const normalized = runId.trim();
+  if (!normalized) {
+    return false;
+  }
+  const api = getElectronApi();
+  if (!api || typeof api.aiCancelRun !== 'function') {
+    return false;
+  }
+  try {
+    return await api.aiCancelRun(normalized);
+  } catch {
+    return false;
+  }
 };
 
 export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiAgentReject !== 'function') {
     return {
       ok: false,
@@ -566,10 +518,25 @@ export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentReje
   return api.aiAgentReject(input);
 };
 
+export const refreshPendingAgentRun = async (
+  input: AgentRefreshPendingInput,
+): Promise<AgentRefreshPendingResult> => {
+  const api = getElectronApi();
+  if (!api || typeof api.aiAgentRefreshPending !== 'function') {
+    return {
+      ok: false,
+      runId: input.runId,
+      status: 'not_found',
+      message: '当前环境暂不支持刷新待确认操作',
+    };
+  }
+  return api.aiAgentRefreshPending(input);
+};
+
 export const listPendingAgentRuns = async (
   sessionId?: string,
 ): Promise<AgentPendingRunSummary[]> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiAgentListPending !== 'function') {
     return [];
   }
@@ -579,7 +546,7 @@ export const listPendingAgentRuns = async (
 export const undoAgentActionViaBridge = async (
   input: AgentUndoInput,
 ): Promise<AgentUndoResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiAgentUndo !== 'function') {
     return {
       ok: false,
@@ -592,7 +559,7 @@ export const undoAgentActionViaBridge = async (
 export const getMemoryCenterSnapshot = async (
   query?: MemorySnapshotQueryInput,
 ): Promise<AgentMemoryCenterSnapshot | null> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiMemoryGetSnapshot !== 'function') {
     return null;
   }
@@ -602,7 +569,7 @@ export const getMemoryCenterSnapshot = async (
 export const upsertProfileFieldViaBridge = async (
   req: ProfileFieldUpsertRequest,
 ): Promise<ProfileFieldMutationResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiProfileUpsert !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
@@ -612,7 +579,7 @@ export const upsertProfileFieldViaBridge = async (
 export const setProfileLockViaBridge = async (
   req: ProfileSetLockRequest,
 ): Promise<ProfileFieldMutationResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiProfileSetLock !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
@@ -622,7 +589,7 @@ export const setProfileLockViaBridge = async (
 export const resolveProfileProposalViaBridge = async (
   req: ProfileResolveProposalRequest,
 ): Promise<ProfileProposalResolveResultView> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiProfileResolveProposal !== 'function') {
     return {
       ok: false,
@@ -638,7 +605,7 @@ export const resolveProfileProposalViaBridge = async (
 export const updateMemoryItemViaBridge = async (
   req: MemoryItemUpdateRequest,
 ): Promise<MemoryItemMutationResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiMemoryUpdate !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
@@ -648,7 +615,7 @@ export const updateMemoryItemViaBridge = async (
 export const forgetMemoryItemViaBridge = async (
   req: MemoryItemForgetRequest,
 ): Promise<MemoryForgetResult> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiMemoryForget !== 'function') {
     return { ok: false, forgotten: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
@@ -658,7 +625,7 @@ export const forgetMemoryItemViaBridge = async (
 export const consolidateMemoriesViaBridge = async (
   req?: MemoryConsolidateRequest,
 ): Promise<MemoryConsolidationResult | null> => {
-  const api = getElectronAPIWithAIStream();
+  const api = getElectronApi();
   if (!api || typeof api.aiMemoryConsolidate !== 'function') {
     return null;
   }
