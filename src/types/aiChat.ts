@@ -598,6 +598,9 @@ export interface AIActionProposal {
 export interface AIActionExecution {
   id: string;
   proposalId: string;
+  sessionId?: string;
+  messageId?: string;
+  runId?: string;
   executedAt: string;
   executor: 'auto' | 'user-confirmed';
   commandName: string;

@@ -73,6 +73,7 @@ export interface AgentBridgeStreamHandle {
   assistantMessageId: string;
   isCancelled: () => boolean;
   onDelta?: (event: AIChatStreamEvent) => void;
+  onSubscribeReady?: (unsubscribe: () => void) => void;
 }
 
 export interface RunAgentTurnThroughBridgeParams {
@@ -86,7 +87,7 @@ export interface RunAgentTurnThroughBridgeParams {
 
 export interface ResumeAgentRunThroughBridgeParams {
   input: AgentResumeInput;
-  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta'>;
+  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta' | 'onSubscribeReady'>;
   onSkillLoaded?: (skillName: string) => void;
 }
 
@@ -173,14 +174,15 @@ const extractToolNameFromPayload = (payload: string): string => {
 const subscribeAgentRunStream = (
   api: ElectronAPI,
   runId: string,
-  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta'>,
+  streamHandle?: Pick<AgentBridgeStreamHandle, 'isCancelled' | 'onDelta' | 'onSubscribeReady'>,
   onSkillLoaded?: (skillName: string) => void,
 ): (() => void) | undefined => {
   if (typeof api.aiStreamSubscribe !== 'function') {
     return undefined;
   }
-  return api.aiStreamSubscribe(runId, (event) => {
-    if (streamHandle?.isCancelled?.()) {
+  let unsubscribed = false;
+  const rawUnsub = api.aiStreamSubscribe(runId, (event) => {
+    if (unsubscribed || streamHandle?.isCancelled?.()) {
       return;
     }
     if (
@@ -214,8 +216,24 @@ const subscribeAgentRunStream = (
         payload: formatToolProgressStatus(toolName),
         at: event.at,
       });
+      return;
+    }
+    if (event.kind === 'tool-call-result') {
+      streamHandle?.onDelta?.({
+        runId: event.runId || runId,
+        kind: 'status',
+        payload: '正在整理结果…',
+        at: event.at,
+      });
     }
   });
+  const safeUnsub = () => {
+    if (unsubscribed) return;
+    unsubscribed = true;
+    rawUnsub?.();
+  };
+  streamHandle?.onSubscribeReady?.(safeUnsub);
+  return safeUnsub;
 };
 
 const mapToolTraceToChatTrace = (

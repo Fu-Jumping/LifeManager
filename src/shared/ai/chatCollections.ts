@@ -259,13 +259,29 @@ export const pruneUnreachableProposalsAndExecutions = (input: {
     };
   }
 
+  const droppedProposalIds = new Set(
+    dedupedProposals
+      .filter((proposal) => input.droppedMessageIds.has(proposal.messageId) && proposal.status !== 'pending')
+      .map((proposal) => proposal.id),
+  );
   const nextProposals = dedupedProposals.filter(
-    (proposal) => !(input.droppedMessageIds.has(proposal.messageId) && proposal.status !== 'pending'),
+    (proposal) => !droppedProposalIds.has(proposal.id),
   );
   const remainingProposalIds = new Set(nextProposals.map((proposal) => proposal.id));
-  const nextExecutions = dedupedExecutions.filter((execution) =>
-    remainingProposalIds.has(execution.proposalId),
-  );
+  const nextExecutions = dedupedExecutions.filter((execution) => {
+    if (droppedProposalIds.has(execution.proposalId)) {
+      return false;
+    }
+    if (execution.messageId && input.droppedMessageIds.has(execution.messageId)) {
+      return false;
+    }
+    // Agent 工具直写产生的执行记录（agent-call:* 或显式绑定 sessionId）没有旧式 proposal 行，
+    // 不能在消息达 200 条裁剪时被误判为孤儿而全部清空。
+    if (execution.sessionId || execution.proposalId.startsWith('agent-call:')) {
+      return true;
+    }
+    return remainingProposalIds.has(execution.proposalId);
+  });
 
   return {
     proposals: nextProposals,
@@ -343,10 +359,20 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
     }
     case 'executions': {
       const sessionId = requireNonEmptyString(request.sessionId, 'sessionId');
+      const visibleMessageIds = readSessionVisibleMessageIds(messages, sessionId);
       const sessionProposals = selectSessionProposals(proposals, messages, sessionId);
       const proposalIds = new Set(sessionProposals.map((proposal) => proposal.id));
       return cloneChatValue(
-        executions.filter((execution) => !execution.clearedAt && proposalIds.has(execution.proposalId)),
+        executions.filter((execution) => (
+          !execution.clearedAt
+          && (
+            proposalIds.has(execution.proposalId)
+            || (
+              execution.sessionId === sessionId
+              && (!execution.messageId || visibleMessageIds.has(execution.messageId))
+            )
+          )
+        )),
       ) as ChatCollectionReadResult<T>;
     }
     case 'allExecutions':
@@ -493,7 +519,8 @@ export const applyChatCollectionMutation = (
           .map((proposal) => proposal.id),
       );
       nextExecutions = dedupedExecutions.map((execution) => (
-        clearedProposalIds.has(execution.proposalId) && !execution.clearedAt
+        (clearedProposalIds.has(execution.proposalId) || execution.sessionId === sessionId)
+        && !execution.clearedAt
           ? {
               ...execution,
               clearedAt,

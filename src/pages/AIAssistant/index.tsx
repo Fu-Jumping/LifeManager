@@ -276,12 +276,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     );
   }, [sessionStore]);
 
+  const isExecutionPersisted = useCallback((executionId: string) => {
+    const snap = sessionStore.getSnapshot();
+    return snap.state.persistedExecutions.some((item) => item.id === executionId);
+  }, [sessionStore]);
+
   // Store 2: 待审批共享草稿 / OCC 冲突真刷新 / 多写撤销栈 / 强制撤销冲突弹窗
   const approvalStore = useAgentApprovalAndUndo({
     activeSessionId: sessionStore.chatSession.id,
     incognito: sessionStore.incognito,
     isSurfaceActive,
     findExecutionById,
+    isExecutionPersisted,
     onExecutionUndone: sessionStore.upsertExecution,
     onWriteFeedback: handleWriteFeedback,
     onMemoryChanged: memoryCenter.refreshMemory,
@@ -523,7 +529,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         onCloseInspector={sessionStore.closeInspector}
         composerPopoverOpen={chrome.composerPopoverOpen}
         inspectorOpen={sessionStore.inspectorOpen}
-        isEmpty={sessionStore.messages.length === 0}
+        isEmpty={sessionStore.messages.length === 0 && !sessionStore.incognitoPinStreamLayout}
         sessionKey={sessionStore.chatSession.id}
         latestUserMessageId={latestUserMessageId}
         sidebar={!isDrawerSurface ? (
@@ -716,21 +722,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
             onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
             busyAgentRunIds={approvalStore.busyRunIds}
+            chatBusy={turnRunner.chatBusy}
             onApproveAgentRun={turnRunner.handleApproveAgentRun}
             onRejectAgentRun={approvalStore.handleRejectAgentRun}
             agentConflictByRunId={approvalStore.conflictByRunId}
             onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
-            memorySnapshot={memoryCenter.memorySnapshot}
-            memoryLoading={memoryCenter.memoryLoading}
-            incognito={sessionStore.incognito}
-            onRefreshMemory={memoryCenter.refreshMemory}
-            onConsolidateMemory={memoryCenter.consolidateMemory}
-            consolidatingMemory={memoryCenter.consolidatingMemory}
-            onResolveProfileProposal={memoryCenter.resolveProfileProposal}
-            onUpsertProfileField={memoryCenter.upsertProfileField}
-            onSetProfileLock={memoryCenter.setProfileLock}
-            onUpdateMemoryItem={memoryCenter.updateMemoryItem}
-            onForgetMemoryItem={memoryCenter.forgetMemoryItem}
           />
         )}
         composer={(
@@ -824,11 +820,27 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           </>
         )}
       >
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '8px 0' }}>
-          <FigmaIcon name="warning" size={20} style={{ flexShrink: 0, marginTop: 2 }} />
-          <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--lm-paper-text)' }}>
-            {approvalStore.pendingUndoConflict?.message ?? '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。'}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '8px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+            <FigmaIcon name="warning" size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--lm-paper-text)' }}>
+              {approvalStore.pendingUndoConflict?.message ?? '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。'}
+            </div>
           </div>
+          {approvalStore.pendingUndoConflict?.errorMessage ? (
+            <div
+              role="alert"
+              data-testid="ai-undo-conflict-modal-error"
+              style={{
+                fontSize: 13,
+                lineHeight: 1.5,
+                color: 'var(--awb-danger, #dc2626)',
+                paddingLeft: 32,
+              }}
+            >
+              {approvalStore.pendingUndoConflict.errorMessage}
+            </div>
+          ) : null}
         </div>
       </PaperModal>
     </div>

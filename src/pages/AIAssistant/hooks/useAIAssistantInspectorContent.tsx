@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   DSAlertCompat as Alert,
   DSButtonCompat as Button,
@@ -68,21 +68,30 @@ export function useAIAssistantInspectorContent({
     error: null,
   });
 
+  const searchSeqRef = useRef(0);
+
   const handleEvidenceSearch = useCallback(async () => {
     const trimmed = evidenceSearch.query.trim();
+    const seq = ++searchSeqRef.current;
     if (!trimmed) {
-      setEvidenceSearch((current) => ({ ...current, result: null, error: null }));
+      setEvidenceSearch((current) => ({ ...current, result: null, error: null, searching: false }));
       return;
     }
     setEvidenceSearch((current) => ({ ...current, searching: true, error: null }));
     try {
       const snapshot = await getDB();
+      if (seq !== searchSeqRef.current) {
+        return;
+      }
       setEvidenceSearch((current) => ({
         ...current,
         searching: false,
         result: searchLocalEvidence(snapshot, trimmed),
       }));
     } catch (error) {
+      if (seq !== searchSeqRef.current) {
+        return;
+      }
       setEvidenceSearch((current) => ({
         ...current,
         searching: false,
@@ -92,6 +101,7 @@ export function useAIAssistantInspectorContent({
   }, [evidenceSearch.query]);
 
   const resetEvidenceSearch = useCallback(() => {
+    searchSeqRef.current += 1;
     setEvidenceSearch({ query: '', result: null, searching: false, error: null });
   }, []);
 
@@ -237,7 +247,7 @@ export function useAIAssistantInspectorContent({
       return;
     }
     const targetTab = chatInspectorSelection?.tab
-      ?? (pendingAgentRunCount > 0 ? 'actions' : 'candidates');
+      ?? (pendingAgentRunCount > 0 ? 'actions' : 'history');
     handleInspectorTabSelect(targetTab);
   }, [
     chatCloseInspector,

@@ -104,14 +104,17 @@ export const ModelSelect = ({
   );
 
   const currentIndex = filteredOptions.findIndex((option) => option.id === model);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) {
       return;
     }
-    // 打开时高亮当前模型（不在过滤结果中则回落第一项）。
+    // 仅在刚打开时高亮当前模型（不在过滤结果中则回落第一项），避免列表刷新打断键盘导航。
     setHighlightIndex(currentIndex >= 0 ? currentIndex : 0);
-  }, [open]);
+  }, [currentIndex, open]);
 
   useEffect(() => {
     if (!open) {

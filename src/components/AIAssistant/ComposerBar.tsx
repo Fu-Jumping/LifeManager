@@ -412,6 +412,7 @@ export const ComposerBar = memo(function ComposerBar({
               className="aiwb-active-flag aiwb-active-flag--warn"
               data-testid="ai-composer-flag-incognito"
               aria-label="关闭无痕模式"
+              disabled={busy}
               onClick={onToggleIncognito}
             >
               <EyeOffIcon size={12} strokeWidth={2.1} />
@@ -474,6 +475,7 @@ export const ComposerBar = memo(function ComposerBar({
                     aria-pressed={Boolean(incognito)}
                     data-on={incognito || undefined}
                     data-testid="ai-composer-incognito-toggle"
+                    disabled={busy}
                     onClick={onToggleIncognito}
                   >
                     <span className="aiwb-composer-menu__lead">

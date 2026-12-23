@@ -41,7 +41,6 @@ import type {
   AIAssistantDietRecordSourceState,
   AIAssistantEntryContext,
   AIAssistantLaunchRequest,
-  AIAssistantSurfaceMode,
   AIAssistantTaskManagerSourceState,
   AIAssistantCalendarSourceState,
 } from './types/ai';
@@ -553,7 +552,6 @@ const AppInner: React.FC = () => {
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
-  const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
@@ -1102,7 +1100,6 @@ const AppInner: React.FC = () => {
       if (!aiAssistantEntry) {
         setAiAssistantEntry(buildAutomaticAIAssistantEntry());
       }
-      setAiSurfaceMode('workbench');
       setIsAIDrawerOpen(false);
       // 进入 AI 工作台时自动收窄主导航为图标轨，把横向空间让给对话主舞台
       if (currentKey !== '11' && !collapsed) {
@@ -1119,7 +1116,6 @@ const AppInner: React.FC = () => {
 
   const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
     setAiAssistantEntry(createAIAssistantEntryContext(request));
-    setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
   };
 
@@ -1309,12 +1305,11 @@ const AppInner: React.FC = () => {
   };
 
   const handleOpenGlobalAIDrawer = () => {
-    if (isAIDrawerOpen && aiSurfaceMode === 'drawer') {
+    if (isAIDrawerOpen) {
       return;
     }
     const nextEntry = ensureAIAssistantEntry();
     setAiAssistantEntry(nextEntry);
-    setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
   };
 
@@ -1411,9 +1406,7 @@ const AppInner: React.FC = () => {
       contextSummary: '来自周复盘定时提醒：今天是设定的复盘日。',
       activeDate,
     }));
-    setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
-    dispatchAISurfaceSync();
   };
 
   const handleStatisticsInitialCategoryConsumed = useCallback(() => {
@@ -1575,7 +1568,7 @@ const AppInner: React.FC = () => {
     if (pageKey === '11') {
       return (
         <AIAssistantPage
-          surfaceMode={aiSurfaceMode}
+          surfaceMode="workbench"
           isSurfaceActive={!isAIDrawerOpen}
           entryContext={aiAssistantEntry}
           onOpenSettings={() => openUserOptions('ai')}

@@ -48,8 +48,9 @@ export const useAIChatModelOptions = (
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
-  // refresh 递增会让 effect 重跑并跳过缓存。
+  // refresh 递增会让 effect 重跑并仅在本次跳过缓存，不永久污染后续切换。
   const [refreshTick, setRefreshTick] = useState(0);
+  const consumedRefreshTickRef = useRef(0);
   const serviceRef = useRef<AIModelDiscoveryService>(deps.service ?? aiModelDiscoveryService);
   const nowRef = useRef(deps.now ?? Date.now);
 
@@ -67,8 +68,10 @@ export const useAIChatModelOptions = (
     }
 
     const cached = cacheStore.get(cacheKey);
-    // refreshTick > 0 表示用户显式要求重拉，跳过缓存。
-    if (!refreshTick && cached && isAIModelOptionsCacheFresh(cached.cachedAt, nowRef.current())) {
+    const forceRefresh = refreshTick !== consumedRefreshTickRef.current;
+    consumedRefreshTickRef.current = refreshTick;
+    // 仅在本次用户显式点击刷新时跳过缓存；后续切换 preset/baseUrl 仍正常命中缓存。
+    if (!forceRefresh && cached && isAIModelOptionsCacheFresh(cached.cachedAt, nowRef.current())) {
       setModels(cached.models);
       setLoading(false);
       setError(null);

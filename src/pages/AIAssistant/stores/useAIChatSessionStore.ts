@@ -114,6 +114,7 @@ interface SessionStoreState {
   inspectorSelection: AIInspectorSelection | null;
   composerFocusSignal: number;
   incognito: boolean;
+  incognitoPinStreamLayout: boolean;
   workingEntryContext: AIAssistantEntryContext | null;
   resolvedActiveDate: string;
   reflectionLetters: ReflectionLetter[];
@@ -163,8 +164,8 @@ type SessionStoreAction =
       chatReplyLength?: AIReplyLength;
       chatToolState?: AIAssistantDefaultToolState;
     }
-  | { type: 'ENTER_INCOGNITO' }
-  | { type: 'EXIT_INCOGNITO'; restoredComposerText: string };
+  | { type: 'ENTER_INCOGNITO'; incognitoSession: AIChatSession }
+  | { type: 'EXIT_INCOGNITO'; restoredSession: AIChatSession | null; restoredComposerText: string };
 
 const sessionStoreReducer = (
   state: SessionStoreState,
@@ -325,18 +326,27 @@ const sessionStoreReducer = (
       return {
         ...state,
         incognito: true,
+        incognitoPinStreamLayout: state.messages.length > 0,
+        activeSession: action.incognitoSession,
+        messages: [],
+        executions: [],
+        clarifications: [],
         composerText: '',
         activeQuickMode: null,
+        inspectorSelection: null,
       };
     case 'EXIT_INCOGNITO':
       return {
         ...state,
         incognito: false,
+        incognitoPinStreamLayout: false,
+        activeSession: action.restoredSession,
         messages: [],
         executions: [],
         clarifications: [],
         composerText: action.restoredComposerText,
         activeQuickMode: null,
+        inspectorSelection: null,
       };
   }
 };
@@ -371,6 +381,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         : (restoredDraft?.chatInspectorSelection ?? null),
       composerFocusSignal: 0,
       incognito: false,
+      incognitoPinStreamLayout: false,
       workingEntryContext: initialWorkingEntry,
       resolvedActiveDate: resolveWellnessActiveDate(
         activeEntry?.activeDate,
@@ -483,6 +494,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     syncTriggeredThisTurn: false,
     appliedEntryRequestId: null as string | null,
     draftScopeKey: getLocalAIAssistantDraftScopeKey(options.entryContext),
+    preIncognitoSession: null as AIChatSession | null,
   });
 
   const markSyncTriggeredThisTurn = useCallback(() => {
@@ -880,6 +892,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             aiChatRepository.readAllExecutions().catch(() => [] as AIActionExecution[]),
           ]);
           if (cancelled || seq !== lc.sessionLoadSeq || isTurnBusy()) {
+            if (!cancelled && isTurnBusy() && lc.hasHydratedScope === currentScopeKey) {
+              lc.hasHydratedScope = null;
+            }
             return;
           }
           const hasExplicitEntryIntent = Boolean(
@@ -916,6 +931,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
               : Promise.resolve([] as AgentPendingRunSummary[]),
           ]);
           if (cancelled || seq !== lc.sessionLoadSeq || isTurnBusy()) {
+            if (!cancelled && isTurnBusy() && lc.hasHydratedScope === currentScopeKey) {
+              lc.hasHydratedScope = null;
+            }
             return;
           }
 
@@ -1280,6 +1298,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
    */
   const handleToggleIncognito = useCallback(() => {
     const cur = latestRef.current;
+    if (isTurnBusy()) {
+      return;
+    }
+    const lc = lifecycleRef.current;
     if (cur.state.incognito) {
       cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
@@ -1287,15 +1309,25 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       const restoredComposerText = preservedDraft?.chatComposerText?.trim()
         ? preservedDraft.chatComposerText
         : '';
-      dispatch({ type: 'EXIT_INCOGNITO', restoredComposerText });
+      const restoredSession = lc.preIncognitoSession;
+      lc.preIncognitoSession = null;
+      dispatch({ type: 'EXIT_INCOGNITO', restoredSession, restoredComposerText });
       queueMicrotask(() => {
         void syncCurrentSurfaceSession();
       });
     } else {
-      cur.options.bridgeCallbacksRef?.current?.setPendingRuns([]);
-      dispatch({ type: 'ENTER_INCOGNITO' });
+      lc.preIncognitoSession = cur.state.activeSession;
+      cur.options.bridgeCallbacksRef?.current?.resetTransientState();
+      const incognitoSession = createTransientAIChatSession({
+        id: `incognito:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+        topicKey: cur.chatTopicKey,
+        activeDate: cur.effectiveActiveDate,
+        runtimeSettings: cur.chatRuntimeSettings,
+        toolState: cur.state.chatToolState,
+      });
+      dispatch({ type: 'ENTER_INCOGNITO', incognitoSession });
     }
-  }, [syncCurrentSurfaceSession]);
+  }, [isTurnBusy, syncCurrentSurfaceSession]);
 
   const setComposerText = useCallback((value: string) => {
     dispatch({ type: 'SET_COMPOSER_TEXT', value });
@@ -1473,6 +1505,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     inspectorSelection: state.inspectorSelection,
     composerFocusSignal: state.composerFocusSignal,
     incognito: state.incognito,
+    incognitoPinStreamLayout: state.incognitoPinStreamLayout,
     activeEntryContext,
     effectiveActiveDate,
     reflectionLetters: state.reflectionLetters,

@@ -17,14 +17,6 @@ import {
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
-import type {
-  AgentMemoryCenterSnapshot,
-  MemoryItemForgetRequest,
-  MemoryItemUpdateRequest,
-  ProfileFieldUpsertRequest,
-  ProfileResolveProposalRequest,
-  ProfileSetLockRequest,
-} from '../../types/aiMemory';
 import type { AIAssistantCitation } from '../../types/ai';
 import type { ReactNode } from 'react';
 
@@ -54,21 +46,11 @@ export interface InspectorPanelProps {
     nextEditedValues: AgentPendingApprovalEditedValues,
   ) => void;
   busyAgentRunIds?: ReadonlySet<string>;
+  chatBusy?: boolean;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   agentConflictByRunId?: Record<string, string>;
   onRefreshAgentConflict?: (runId: string) => void;
-  memorySnapshot?: AgentMemoryCenterSnapshot | null;
-  memoryLoading?: boolean;
-  incognito?: boolean;
-  onRefreshMemory?: () => void | Promise<void>;
-  onConsolidateMemory?: () => void | Promise<void>;
-  consolidatingMemory?: boolean;
-  onResolveProfileProposal?: (req: ProfileResolveProposalRequest) => boolean | void | Promise<boolean | void>;
-  onUpsertProfileField?: (req: ProfileFieldUpsertRequest) => boolean | void | Promise<boolean | void>;
-  onSetProfileLock?: (req: ProfileSetLockRequest) => boolean | void | Promise<boolean | void>;
-  onUpdateMemoryItem?: (req: MemoryItemUpdateRequest) => boolean | void | Promise<boolean | void>;
-  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => boolean | void | Promise<boolean | void>;
 }
 
 const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
@@ -110,6 +92,7 @@ export const InspectorPanel = memo(function InspectorPanel({
   onPendingApprovalSelectionChange,
   onPendingApprovalEditsChange,
   busyAgentRunIds,
+  chatBusy = false,
   onApproveAgentRun,
   onRejectAgentRun,
   agentConflictByRunId,
@@ -198,7 +181,7 @@ export const InspectorPanel = memo(function InspectorPanel({
             editedValuesByToolCallId={pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
             onSelectedToolCallIdsChange={onPendingApprovalSelectionChange}
             onEditedValuesChange={onPendingApprovalEditsChange}
-            busy={busyAgentRunIds?.has(run.runId)}
+            busy={Boolean(chatBusy || busyAgentRunIds?.has(run.runId))}
             conflictMessage={agentConflictByRunId?.[run.runId]}
             onApprove={onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
             onReject={onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}

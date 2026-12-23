@@ -33,6 +33,7 @@ export interface PendingUndoConflictState {
   toolName: string;
   summary?: string;
   message: string;
+  errorMessage?: string | null;
   busy: boolean;
 }
 
@@ -41,6 +42,7 @@ export interface UseAgentApprovalAndUndoOptions {
   incognito: boolean;
   isSurfaceActive: boolean;
   findExecutionById: (executionId: string) => AIActionExecution | undefined;
+  isExecutionPersisted?: (executionId: string) => boolean;
   onExecutionUndone: (execution: AIActionExecution, persisted: boolean) => void;
   onWriteFeedback: (feedback: { type: 'success' | 'error'; text: string } | null) => void;
   onMemoryChanged?: () => void;
@@ -69,7 +71,7 @@ type ApprovalAndUndoAction =
   | { type: 'ENQUEUE_UNDO_ACTIONS'; actions: AIAssistantUndoableAgentAction[] }
   | { type: 'REMOVE_UNDO_ACTION'; executionId: string }
   | { type: 'SET_UNDO_CONFLICT'; conflict: PendingUndoConflictState | null }
-  | { type: 'SET_UNDO_CONFLICT_BUSY'; busy: boolean }
+  | { type: 'SET_UNDO_CONFLICT_BUSY'; busy: boolean; errorMessage?: string | null }
   | { type: 'SET_RUN_BUSY'; runId: string; busy: boolean }
   | { type: 'SET_EXECUTION_BUSY'; executionId: string; busy: boolean }
   | { type: 'RESET_TRANSIENT' };
@@ -204,7 +206,14 @@ const approvalAndUndoReducer = (
       return { ...state, pendingUndoConflict: action.conflict };
     case 'SET_UNDO_CONFLICT_BUSY':
       return state.pendingUndoConflict
-        ? { ...state, pendingUndoConflict: { ...state.pendingUndoConflict, busy: action.busy } }
+        ? {
+            ...state,
+            pendingUndoConflict: {
+              ...state.pendingUndoConflict,
+              busy: action.busy,
+              ...('errorMessage' in action ? { errorMessage: action.errorMessage } : {}),
+            },
+          }
         : state;
     case 'SET_RUN_BUSY': {
       const next = new Set(state.busyRunIds);
@@ -256,22 +265,28 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     inFlightRunIds: new Set<string>(),
     inFlightExecutionIds: new Set<string>(),
     incognitoPendingRunIds: new Set<string>(),
+    pendingLoadSeq: 0,
   });
 
-  // 活跃会话变更时拉取待审批动作（非活跃态与无痕态跳过）。
+  // 活跃会话变更时拉取待审批动作（无痕态保留当前内存审批单，绝不因切换页面被误清空）。
   useEffect(() => {
     if (!options.isSurfaceActive || !isAgentRuntimeAvailable() || options.incognito) {
-      if (options.incognito) {
-        dispatch({ type: 'SET_PENDING_RUNS', runs: [] });
-      }
       return undefined;
     }
+    const targetSessionId = options.activeSessionId;
+    const seq = ++locksRef.current.pendingLoadSeq;
     let cancelled = false;
-    void listPendingAgentRuns(options.activeSessionId)
+    void listPendingAgentRuns(targetSessionId)
       .then((runs) => {
-        if (!cancelled) {
-          dispatch({ type: 'SET_PENDING_RUNS', runs });
+        if (
+          cancelled
+          || seq !== locksRef.current.pendingLoadSeq
+          || latestRef.current.options.incognito
+          || latestRef.current.options.activeSessionId !== targetSessionId
+        ) {
+          return;
         }
+        dispatch({ type: 'SET_PENDING_RUNS', runs });
       })
       .catch(() => undefined);
     return () => {
@@ -515,7 +530,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      const persist = !latestRef.current.options.incognito;
+      const persist = latestRef.current.options.isExecutionPersisted
+        ? latestRef.current.options.isExecutionPersisted(executionId)
+        : !latestRef.current.options.incognito;
       if (persist) {
         await aiChatRepository.saveExecution(undone);
       }
@@ -525,6 +542,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         type: 'success',
         text: undoRes.message || '已撤销该动作',
       });
+      if (persist) {
+        latestRef.current.options.onMemoryChanged?.();
+      }
     } catch (error) {
       latestRef.current.options.onWriteFeedback({
         type: 'error',
@@ -558,7 +578,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireExecutionLock(target.executionId)) {
       return;
     }
-    dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: true });
+    dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: true, errorMessage: null });
     try {
       const undoRes = await undoAgentActionViaBridge({
         undoToken: target.undoToken,
@@ -574,7 +594,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      const persist = !latestRef.current.options.incognito;
+      const persist = latestRef.current.options.isExecutionPersisted
+        ? latestRef.current.options.isExecutionPersisted(target.executionId)
+        : !latestRef.current.options.incognito;
       if (persist) {
         await aiChatRepository.saveExecution(undone);
       }
@@ -589,10 +611,11 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         latestRef.current.options.onMemoryChanged?.();
       }
     } catch (error) {
-      dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: false });
+      const errText = toUserFriendlyErrorMessage(error, '撤销失败');
+      dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: false, errorMessage: errText });
       latestRef.current.options.onWriteFeedback({
         type: 'error',
-        text: toUserFriendlyErrorMessage(error, '撤销失败'),
+        text: errText,
       });
     } finally {
       releaseExecutionLock(target.executionId);

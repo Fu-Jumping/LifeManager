@@ -20,16 +20,24 @@ export type AgentPendingApprovalEditableFieldKey =
   | 'title'
   | 'name'
   | 'planDate'
+  | 'startDate'
+  | 'endDate'
   | 'dueDate'
   | 'date'
   | 'startTime'
   | 'endTime'
   | 'bedTime'
   | 'wakeTime'
+  | 'time'
+  | 'estimatedTime'
   | 'estimatedMinutes'
+  | 'duration'
   | 'amount'
+  | 'calories'
+  | 'cost'
   | 'description'
   | 'note'
+  | 'memo'
   | 'content';
 
 export type AgentPendingApprovalEditedValues = Record<
@@ -76,25 +84,60 @@ interface EditableFieldSpec extends EditableFieldSchemaEntry {
   initialValue: string;
   valueType: 'string' | 'number';
   nestedInChanges: boolean;
+  readOnly: boolean;
 }
+
+/** 日期主键类工具：后端禁止在审批恢复时偷换日期实体主键，前端对应日期字段锁定为只读展示。 */
+const DATE_KEYED_LOCKED_TOOLS = new Set([
+  'journal.appendDailySummary',
+  'journal.replaceDay',
+  'journal.update_meta',
+  'sleep.upsert',
+  'sleep.softDelete',
+  'water.setAmount',
+  'water.set_goal',
+  'water.softDeleteIntake',
+  'water.restore_intake',
+  'weeklyReview.append',
+  'weeklyReview.replace',
+  'weeklyReview.softDelete',
+]);
 
 /** Schema 驱动的可编辑字段定义：按字段出现顺序声明，工具草稿 args 或 args.changes 命中即自动渲染编辑控件。 */
 const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'title', label: '标题', control: 'text' },
   { field: 'name', label: '名称', control: 'text' },
   { field: 'planDate', label: '计划日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'startDate', label: '开始日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'endDate', label: '结束日期', control: 'text', placeholder: '日期，如 2026-05-17' },
   { field: 'dueDate', label: '截止日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'date', label: '日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'startTime', label: '开始时间', control: 'text', placeholder: '时间，如 09:00' },
   { field: 'endTime', label: '结束时间', control: 'text', placeholder: '时间，如 10:30' },
   { field: 'bedTime', label: '入睡时间', control: 'text', placeholder: '时间，如 23:30' },
   { field: 'wakeTime', label: '起床时间', control: 'text', placeholder: '时间，如 07:30' },
+  { field: 'time', label: '时间', control: 'text', placeholder: '时间，如 12:30' },
+  { field: 'estimatedTime', label: '预计时长（分钟）', control: 'number', placeholder: '例如 45' },
   { field: 'estimatedMinutes', label: '预计时长（分钟）', control: 'number', placeholder: '例如 45' },
+  { field: 'duration', label: '时长（分钟）', control: 'number', placeholder: '例如 30' },
   { field: 'amount', label: '数量 / 毫升', control: 'number', placeholder: '例如 300' },
+  { field: 'calories', label: '热量（千卡）', control: 'number', placeholder: '例如 450' },
+  { field: 'cost', label: '花费（元）', control: 'number', placeholder: '例如 25' },
   { field: 'description', label: '说明', control: 'textarea' },
   { field: 'note', label: '备注', control: 'textarea' },
+  { field: 'memo', label: '备注', control: 'textarea' },
   { field: 'content', label: '内容', control: 'textarea' },
 ];
+
+const isFieldIdentityLockedForTool = (toolName: string, field: EditableFieldKey): boolean => {
+  if (field === 'date' && DATE_KEYED_LOCKED_TOOLS.has(toolName)) {
+    return true;
+  }
+  if ((field === 'startDate' || field === 'endDate') && toolName.startsWith('weeklyReview.')) {
+    return true;
+  }
+  return false;
+};
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -113,17 +156,22 @@ const readEditableFieldValue = (
   return null;
 };
 
-const extractEditableFields = (args: Record<string, unknown>): EditableFieldSpec[] => {
+const extractEditableFields = (
+  toolName: string,
+  args: Record<string, unknown>,
+): EditableFieldSpec[] => {
   const fields: EditableFieldSpec[] = [];
   const nestedChanges = isPlainRecord(args.changes) ? args.changes : null;
 
   for (const entry of EDITABLE_FIELD_SCHEMA) {
+    const readOnly = isFieldIdentityLockedForTool(toolName, entry.field);
     const topMatch = readEditableFieldValue(args, entry);
     if (topMatch) {
       fields.push({
         ...entry,
         ...topMatch,
         nestedInChanges: false,
+        readOnly,
       });
       continue;
     }
@@ -134,6 +182,7 @@ const extractEditableFields = (args: Record<string, unknown>): EditableFieldSpec
           ...entry,
           ...nestedMatch,
           nestedInChanges: true,
+          readOnly,
         });
       }
     }
@@ -142,17 +191,36 @@ const extractEditableFields = (args: Record<string, unknown>): EditableFieldSpec
   return fields;
 };
 
-const serializeEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): unknown => {
+const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): string | null => {
+  if (spec.readOnly) {
+    return null;
+  }
   if (spec.valueType === 'number') {
     const trimmed = rawValue.trim();
-    if (trimmed.length > 0) {
-      const numeric = Number(trimmed);
-      if (Number.isFinite(numeric)) {
-        return numeric;
-      }
+    if (!trimmed) {
+      return `请输入有效的${spec.label}`;
+    }
+    const numeric = Number(trimmed);
+    if (!Number.isFinite(numeric) || numeric < 0) {
+      return `${spec.label}必须是非负数字`;
     }
   }
-  return rawValue;
+  return null;
+};
+
+const serializeEditedFieldValue = (
+  spec: EditableFieldSpec,
+  rawValue: string,
+): { ok: true; value: unknown } | { ok: false } => {
+  if (spec.valueType === 'number') {
+    const trimmed = rawValue.trim();
+    const numeric = Number(trimmed);
+    if (!trimmed || !Number.isFinite(numeric) || numeric < 0) {
+      return { ok: false };
+    }
+    return { ok: true, value: numeric };
+  }
+  return { ok: true, value: rawValue };
 };
 
 const buildActionSignature = (pendingRun: AgentPendingRunSummary): string =>
@@ -205,14 +273,33 @@ export const AgentPendingApprovalCard = ({
   const editableFieldsByToolCallId = useMemo(() => {
     const map = new Map<string, EditableFieldSpec[]>();
     for (const draft of pendingRun.pendingActions) {
-      map.set(draft.toolCallId, extractEditableFields(draft.args));
+      map.set(draft.toolCallId, extractEditableFields(draft.toolName, draft.args));
     }
     return map;
   }, [pendingRun.pendingActions]);
 
   const selectedSet = useMemo(() => new Set(selectedToolCallIds), [selectedToolCallIds]);
+  const validationErrorsByFieldKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const draft of pendingRun.pendingActions) {
+      if (!selectedSet.has(draft.toolCallId)) {
+        continue;
+      }
+      const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
+      const edited = editedValuesByToolCallId[draft.toolCallId];
+      for (const spec of specs) {
+        const currentValue = edited?.[spec.field] ?? spec.initialValue;
+        const err = validateEditedFieldValue(spec, currentValue);
+        if (err) {
+          map.set(`${draft.toolCallId}:${spec.field}`, err);
+        }
+      }
+    }
+    return map;
+  }, [editableFieldsByToolCallId, editedValuesByToolCallId, pendingRun.pendingActions, selectedSet]);
+
   const hasConflict = Boolean(conflictMessage && conflictMessage.trim().length > 0);
-  const canApprove = !busy && selectedToolCallIds.length > 0;
+  const canApprove = !busy && selectedToolCallIds.length > 0 && validationErrorsByFieldKey.size === 0;
   const isInlineSummary = presentation === 'inline-summary';
   const totalActions = pendingRun.pendingActions.length;
   const approveButtonLabel = isInlineSummary && totalActions > 1
@@ -282,13 +369,19 @@ export const AgentPendingApprovalCard = ({
       const nestedDiff: Record<string, unknown> = {};
 
       for (const spec of specs) {
+        if (spec.readOnly) {
+          continue;
+        }
         const nextVal = edited[spec.field];
         if (nextVal !== undefined && nextVal !== spec.initialValue) {
           const serialized = serializeEditedFieldValue(spec, nextVal);
+          if (!serialized.ok) {
+            return;
+          }
           if (spec.nestedInChanges) {
-            nestedDiff[spec.field] = serialized;
+            nestedDiff[spec.field] = serialized.value;
           } else {
-            topLevelDiff[spec.field] = serialized;
+            topLevelDiff[spec.field] = serialized.value;
           }
         }
       }
@@ -357,6 +450,8 @@ export const AgentPendingApprovalCard = ({
             {specs.map((spec) => {
               const inputId = `${instanceId}-${draft.toolCallId}-${spec.field}`;
               const currentValue = edited?.[spec.field] ?? spec.initialValue;
+              const fieldError = validationErrorsByFieldKey.get(`${draft.toolCallId}:${spec.field}`);
+              const fieldDisabled = busy || spec.readOnly;
               return (
                 <div
                   key={spec.field}
@@ -370,14 +465,14 @@ export const AgentPendingApprovalCard = ({
                       color: 'var(--awb-text-muted)',
                     }}
                   >
-                    {spec.label}
+                    {spec.readOnly ? `${spec.label}（不可更改）` : spec.label}
                   </label>
                   {spec.control === 'textarea' ? (
                     <DSTextarea
                       id={inputId}
                       size="sm"
                       rows={3}
-                      disabled={busy}
+                      disabled={fieldDisabled}
                       value={currentValue}
                       onChange={(event) =>
                         updateFieldValue(draft.toolCallId, spec.field, event.target.value)
@@ -387,8 +482,8 @@ export const AgentPendingApprovalCard = ({
                     <DSInput
                       id={inputId}
                       size="sm"
-                      disabled={busy}
-                      inputMode={spec.control === 'number' ? 'numeric' : undefined}
+                      disabled={fieldDisabled}
+                      inputMode={spec.control === 'number' ? 'decimal' : undefined}
                       value={currentValue}
                       placeholder={spec.placeholder}
                       onChange={(event) =>
@@ -396,6 +491,15 @@ export const AgentPendingApprovalCard = ({
                       }
                     />
                   )}
+                  {fieldError ? (
+                    <span
+                      role="alert"
+                      data-testid={`ai-agent-field-error-${draft.toolCallId}-${spec.field}`}
+                      style={{ fontSize: 12, color: 'var(--awb-danger, #dc2626)' }}
+                    >
+                      {fieldError}
+                    </span>
+                  ) : null}
                 </div>
               );
             })}

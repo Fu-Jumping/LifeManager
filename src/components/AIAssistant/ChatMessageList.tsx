@@ -928,7 +928,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             {renderBlock(block, message, shared)}
           </div>
         ))}
-        {message.status === 'streaming' && !(message.text ?? '').trim() ? (
+        {message.status === 'streaming' && (!(message.text ?? '').trim() || Boolean(message.streamStatus)) ? (
           <div className="aiwb-pending" role="status" data-testid="ai-chat-streaming-empty">
             <span className="aiwb-pending__dots" aria-hidden="true">
               <span />
@@ -1014,7 +1014,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
                 onEditedValuesChange={shared.onPendingApprovalEditsChange}
                 onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
-                busy={shared.busyAgentRunIds?.has(run.runId)}
+                busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
                 conflictMessage={conflictByRunId?.[run.runId]}
                 onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
                 onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
@@ -1160,6 +1160,22 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     return -1;
   }, [props.messages]);
 
+  const orphanedPendingRuns = useMemo(() => {
+    if (pendingRunsByMessageId.size === 0) {
+      return [] as AgentPendingRunSummary[];
+    }
+    const assistantMsgIds = new Set(
+      props.messages.filter((m) => m.role === 'assistant').map((m) => m.id),
+    );
+    const orphans: AgentPendingRunSummary[] = [];
+    for (const [messageId, runs] of pendingRunsByMessageId.entries()) {
+      if (!assistantMsgIds.has(messageId)) {
+        orphans.push(...runs);
+      }
+    }
+    return orphans;
+  }, [pendingRunsByMessageId, props.messages]);
+
   return (
     <div className="aiwb-thread">
       {props.messages.map((message, index) => {
@@ -1206,6 +1222,27 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
         </Fragment>
         );
       })}
+      {orphanedPendingRuns.length > 0 ? (
+        <div className="aiwb-card-stack" data-testid="ai-orphaned-pending-runs">
+          {orphanedPendingRuns.map((run) => (
+            <AgentPendingApprovalCard
+              key={run.runId}
+              pendingRun={run}
+              presentation="inline-summary"
+              selectedToolCallIds={props.pendingApprovalDraftByRunId?.[run.runId]?.selectedToolCallIds}
+              editedValuesByToolCallId={props.pendingApprovalDraftByRunId?.[run.runId]?.editedValuesByToolCallId}
+              onSelectedToolCallIdsChange={shared.onPendingApprovalSelectionChange}
+              onEditedValuesChange={shared.onPendingApprovalEditsChange}
+              onOpenInInspector={() => shared.onInspect({ tab: 'actions' })}
+              busy={Boolean(shared.busy || shared.busyAgentRunIds?.has(run.runId))}
+              conflictMessage={props.agentConflictByRunId?.[run.runId]}
+              onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
+              onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
+              onRefreshOnConflict={shared.onRefreshAgentConflict}
+            />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 });
