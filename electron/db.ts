@@ -455,15 +455,18 @@ export const setDbLifecycleHooks = (hooks: DbLifecycleHooks): void => {
 export const clearV2Tables = (sqliteDb: Database.Database): void => {
   const prevForeignKeys = Boolean(sqliteDb.pragma('foreign_keys', { simple: true }));
   const deleteOrder = [
-    'memory_provenance',
-    'memory_items',
-    'memory_audit_log',
-    'user_profile_fields',
-    'profile_revision_proposals',
-    'agent_pending_runs',
-  ].filter((name) =>
-    (V2_ENTITY_TABLE_NAMES as readonly string[]).includes(name),
-  );
+    ...[
+      'memory_provenance',
+      'memory_items',
+      'memory_audit_log',
+      'user_profile_fields',
+      'profile_revision_proposals',
+      'agent_pending_runs',
+    ].filter((name) =>
+      (V2_ENTITY_TABLE_NAMES as readonly string[]).includes(name),
+    ),
+    'agent_committed_idempotency',
+  ];
   const existingTables = new Set(
     (
       sqliteDb
@@ -601,7 +604,7 @@ export const updateMainDBUiZoomFactor = async (
     });
     await db.write();
     const persistedSettings = db.data.settings ? cloneDBValue(db.data.settings) : null;
-    broadcastDBUpdated(null, 'settings', persistedSettings);
+    broadcastDBUpdated(null, 'settings', persistedSettings ?? undefined);
     return persistedSettings;
   });
 

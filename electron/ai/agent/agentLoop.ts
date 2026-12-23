@@ -12,6 +12,7 @@ import type {
 import type { AgentMessage } from '../agentToolTypes';
 import { createProviderRegistry } from '../providerRegistry';
 import { AI_RUN_CANCELLED_MESSAGE, withRunCancellation } from '../runCancellation';
+import { clearAIStreamSettledRun } from '../streamBridge';
 import { analyzeTier0Perception } from './tier0Perception';
 import {
   buildCancelledRunResult,
@@ -155,6 +156,7 @@ export const runAgentLoop = async (
 
   const budgetMs = deps.budgetMs ?? DEFAULT_AGENT_BUDGET_MS;
   const staticSystemPrompt = deps.systemPrompt ?? DEFAULT_AGENT_SYSTEM_PROMPT;
+  clearAIStreamSettledRun(runId);
   const emitDelta = createDeltaEmitter(runId, deps.onStreamDelta);
 
   return withRunCancellation(runId, async (registrySignal) => {

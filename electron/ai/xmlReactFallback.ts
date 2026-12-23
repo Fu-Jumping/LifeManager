@@ -750,9 +750,14 @@ const couldBeClosingFencePrefix = (
   return /^[ \t]*\r?$/.test(prefix.slice(idx));
 };
 
-const computeFencedCodeRanges = (text: string): CodeFenceRange[] => {
+const TOOL_FENCE_WRAPPER_LANGS = new Set(['', 'xml', 'json', 'dsml', 'kimi']);
+
+const computeFencedCodeRanges = (
+  text: string,
+  options?: { excludeWrapperLangs?: boolean },
+): CodeFenceRange[] => {
   const ranges: CodeFenceRange[] = [];
-  let openFence: { char: '`' | '~'; len: number; start: number } | null = null;
+  let openFence: { char: '`' | '~'; len: number; start: number; isWrapperLang: boolean } | null = null;
   let lineStart = 0;
 
   while (lineStart <= text.length) {
@@ -767,14 +772,22 @@ const computeFencedCodeRanges = (text: string): CodeFenceRange[] => {
         const info = match[2] ?? '';
         const fenceChar = marker[0] as '`' | '~';
         if (fenceChar === '~' || !info.includes('`')) {
-          openFence = { char: fenceChar, len: marker.length, start: lineStart };
+          const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+          openFence = {
+            char: fenceChar,
+            len: marker.length,
+            start: lineStart,
+            isWrapperLang: TOOL_FENCE_WRAPPER_LANGS.has(lang),
+          };
         }
       }
     } else if (isClosingFenceLine(lineText, openFence.char, openFence.len)) {
-      ranges.push({
-        start: openFence.start,
-        end: nlIdx >= 0 ? nlIdx + 1 : text.length,
-      });
+      if (!options?.excludeWrapperLangs || !openFence.isWrapperLang) {
+        ranges.push({
+          start: openFence.start,
+          end: nlIdx >= 0 ? nlIdx + 1 : text.length,
+        });
+      }
       openFence = null;
     }
 
@@ -784,7 +797,7 @@ const computeFencedCodeRanges = (text: string): CodeFenceRange[] => {
     lineStart = nlIdx + 1;
   }
 
-  if (openFence) {
+  if (openFence && (!options?.excludeWrapperLangs || !openFence.isWrapperLang)) {
     ranges.push({ start: openFence.start, end: text.length });
   }
 
@@ -946,49 +959,65 @@ export const parseXmlToolCalls = (
   const toolCalls: AgentToolCall[] = [];
   let visibleIndex = 0;
   let visibleText = '';
+  const xmlCodeRanges = computeFencedCodeRanges(text, { excludeWrapperLangs: true });
 
   TOOL_CALL_BLOCK_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null = TOOL_CALL_BLOCK_REGEX.exec(text);
   while (match !== null) {
-    visibleText += text.slice(visibleIndex, match.index);
-    const inner = match[1] ?? match[2] ?? '';
-    toolCalls.push(parseSingleXmlToolCallBlock(inner, toolCalls.length));
-    visibleIndex = match.index + match[0].length;
+    // 跳过普通编程语言/Markdown 示例代码块内的 <tool_call>（保留 ```xml/```json/裸 ``` 包裹块）
+    if (!isIndexInsideCodeFence(xmlCodeRanges, match.index)) {
+      visibleText += text.slice(visibleIndex, match.index);
+      const inner = match[1] ?? match[2] ?? '';
+      toolCalls.push(parseSingleXmlToolCallBlock(inner, toolCalls.length));
+      visibleIndex = match.index + match[0].length;
+    }
     match = TOOL_CALL_BLOCK_REGEX.exec(text);
   }
   visibleText += text.slice(visibleIndex);
 
   let afterDsmlVisible = '';
   let dsmlVisibleIndex = 0;
+  const dsmlCodeRanges = computeFencedCodeRanges(visibleText, { excludeWrapperLangs: true });
   DSML_CALLS_BLOCK_REGEX.lastIndex = 0;
   let dsmlMatch: RegExpExecArray | null = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
   while (dsmlMatch !== null) {
-    afterDsmlVisible += visibleText.slice(dsmlVisibleIndex, dsmlMatch.index);
-    const inner = dsmlMatch[1] ?? dsmlMatch[2] ?? '';
-    parseDsmlInvokesFromContent(inner, toolCalls);
-    dsmlVisibleIndex = dsmlMatch.index + dsmlMatch[0].length;
+    if (!isIndexInsideCodeFence(dsmlCodeRanges, dsmlMatch.index)) {
+      afterDsmlVisible += visibleText.slice(dsmlVisibleIndex, dsmlMatch.index);
+      const inner = dsmlMatch[1] ?? dsmlMatch[2] ?? '';
+      parseDsmlInvokesFromContent(inner, toolCalls);
+      dsmlVisibleIndex = dsmlMatch.index + dsmlMatch[0].length;
+    }
     dsmlMatch = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
   }
   afterDsmlVisible += visibleText.slice(dsmlVisibleIndex);
 
-  if (DSML_OPEN_TAG_REGEX.test(afterDsmlVisible)) {
+  const afterDsmlCodeRanges = computeFencedCodeRanges(afterDsmlVisible, { excludeWrapperLangs: true });
+  const strayDsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(afterDsmlVisible);
+  if (strayDsmlOpenMatch && !isIndexInsideCodeFence(afterDsmlCodeRanges, strayDsmlOpenMatch.index)) {
     parseDsmlInvokesFromContent(afterDsmlVisible, toolCalls);
   }
 
   let afterKimiVisible = '';
   let kimiVisibleIndex = 0;
+  const kimiCodeRanges = computeFencedCodeRanges(afterDsmlVisible, { excludeWrapperLangs: true });
   KIMI_CALLS_BLOCK_REGEX.lastIndex = 0;
   let kimiMatch: RegExpExecArray | null = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
   while (kimiMatch !== null) {
-    afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex, kimiMatch.index);
-    const inner = kimiMatch[1] ?? kimiMatch[2] ?? '';
-    parseKimiInvokesFromContent(inner, toolCalls);
-    kimiVisibleIndex = kimiMatch.index + kimiMatch[0].length;
+    if (!isIndexInsideCodeFence(kimiCodeRanges, kimiMatch.index)) {
+      afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex, kimiMatch.index);
+      const inner = kimiMatch[1] ?? kimiMatch[2] ?? '';
+      parseKimiInvokesFromContent(inner, toolCalls);
+      kimiVisibleIndex = kimiMatch.index + kimiMatch[0].length;
+    }
     kimiMatch = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
   }
   afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex);
 
-  if (KIMI_SECTION_OPEN_REGEX.test(afterKimiVisible) || KIMI_CALL_OPEN_REGEX.test(afterKimiVisible)) {
+  const afterKimiCodeRanges = computeFencedCodeRanges(afterKimiVisible, { excludeWrapperLangs: true });
+  const strayKimiMatch =
+    KIMI_SECTION_OPEN_REGEX.exec(afterKimiVisible)
+    ?? KIMI_CALL_OPEN_REGEX.exec(afterKimiVisible);
+  if (strayKimiMatch && !isIndexInsideCodeFence(afterKimiCodeRanges, strayKimiMatch.index)) {
     parseKimiInvokesFromContent(afterKimiVisible, toolCalls);
   }
 
@@ -1028,7 +1057,7 @@ export interface XmlToolTagStreamFilterOptions {
   onOrphanThinkClose?: () => void;
 }
 
-const TOOL_FENCE_WRAPPER_LANGS = new Set(['', 'xml', 'json', 'dsml', 'kimi']);
+// 复用模块顶部共享的 TOOL_FENCE_WRAPPER_LANGS 常量，确保批量解析与流式围栏策略同源。
 const MAX_PENDING_FENCE_LOOKAHEAD = 128;
 
 /**
@@ -1502,14 +1531,15 @@ export const createXmlToolTagStreamFilter = (
           continue;
         }
         buffer = '';
-        if (isFlush && inCodeFence.lineBuf) {
-          const tail = inCodeFence.lineBuf;
+        const fence = inCodeFence;
+        if (isFlush && fence && fence.lineBuf) {
+          const tail = fence.lineBuf;
           const closesFence = isClosingFenceLine(
             tail.replace(/\r$/, ''),
-            inCodeFence.char,
-            inCodeFence.len,
+            fence.char,
+            fence.len,
           );
-          inCodeFence.lineBuf = '';
+          fence.lineBuf = '';
           if (closesFence) {
             inCodeFence = null;
           }
@@ -1595,11 +1625,26 @@ export const createXmlToolTagStreamFilter = (
             continue;
           }
         } else if (activeMarkupKind === 'dsml-calls') {
-          const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
-          if (closeMatch) {
-            buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
-            activeMarkupKind = null;
-            continue;
+          if (insideDsmlParameter) {
+            const paramCloseMatch = DSML_PARAMETER_CLOSE_SINGLE_REGEX.exec(buffer);
+            if (paramCloseMatch) {
+              buffer = buffer.slice(paramCloseMatch.index + paramCloseMatch[0].length);
+              insideDsmlParameter = false;
+              continue;
+            }
+          } else {
+            const paramOpenMatch = DSML_PARAMETER_OPEN_SINGLE_REGEX.exec(buffer);
+            const closeMatch = DSML_CALLS_CLOSE_TAG_REGEX.exec(buffer);
+            if (paramOpenMatch && (!closeMatch || paramOpenMatch.index < closeMatch.index)) {
+              buffer = buffer.slice(paramOpenMatch.index + paramOpenMatch[0].length);
+              insideDsmlParameter = true;
+              continue;
+            }
+            if (closeMatch) {
+              buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+              activeMarkupKind = null;
+              continue;
+            }
           }
         } else if (activeMarkupKind === 'dsml-invoke') {
           if (insideDsmlParameter) {

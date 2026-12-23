@@ -785,19 +785,21 @@ export const createJournalWriteTools = (
         (l) => !l.deletedAt && l.weekStart === weekStart,
       );
 
-      if (!hasFullDirectPayload && preExisting && !approved) {
+      if (!hasFullDirectPayload && !approved && (preExisting || ctx.isProactiveSuggestion === true)) {
         return {
           ok: true,
           plan: {
-            versionRefs: [{ collection: 'reflectionLetters', entityId: preExisting.id }],
+            versionRefs: preExisting ? [{ collection: 'reflectionLetters', entityId: preExisting.id }] : [],
             targetCount: 1,
-            overwritesExisting: true,
-            label: '重新生成并覆盖每周回顾信',
-            summary: `重新生成并覆盖 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
+            overwritesExisting: Boolean(preExisting),
+            label: preExisting ? '重新生成并覆盖每周回顾信' : '生成每周回顾信',
+            summary: preExisting
+              ? `重新生成并覆盖 ${weekStart} ~ ${weekEnd} 的每周回顾信`
+              : `生成并保存 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
             mutate: () => ({
               changedKeys: [],
-              data: { letter: preExisting },
-              summary: `待确认覆盖 ${weekStart} ~ ${weekEnd} 每周回顾信`,
+              data: { letter: preExisting ?? null },
+              summary: `待确认生成 ${weekStart} ~ ${weekEnd} 每周回顾信`,
               mutatedCollections: [],
             }),
           },
@@ -986,7 +988,7 @@ export const createJournalWriteTools = (
         rewrite: '改写',
       };
       const statusLabels: Record<ReflectionLetterActionStatus, string> = {
-        pending: '待决定',
+        suggested: '待决定',
         confirmed: '已确认',
         rejected: '已婉拒',
         rewritten: '已改写',
@@ -1039,7 +1041,7 @@ export const createJournalWriteTools = (
                 timeSpent: 0,
                 createdAt: writeNowIso,
                 updatedAt: writeNowIso,
-                deletedAt: null,
+                deletedAt: undefined,
               };
               draft.tasks = [...(draft.tasks ?? []), newTask];
               changedKeys.push('tasks');

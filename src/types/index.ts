@@ -96,7 +96,7 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   color?: string;
-  deletedAt?: string;
+  deletedAt?: string | null;
   archived?: boolean;
 }
 
@@ -234,6 +234,8 @@ export interface CourseException {
   id: string;
   courseId: string;
   originalDate: string;
+  originalStartTime?: string;
+  newDate?: string;
   type: 'cancel' | 'modify' | 'note';
   newStartTime?: string;
   newEndTime?: string;

@@ -1102,6 +1102,14 @@ export const createAgentMemoryRepository = (
       const nextSegmented = segmentForFtsIndex(`${nextTitle}\n${nextContent}`);
       const nextTagsText = segmentForFtsIndex(nextTags.join(' '));
 
+      const nextStatus = patch.status ?? existing.status;
+      const nextInvalidAt =
+        nextStatus === 'active'
+          ? null
+          : nextStatus === 'invalidated'
+            ? (existing.invalidAt ?? nowIso)
+            : existing.invalidAt;
+
       db.prepare(`
         UPDATE "memory_items"
         SET
@@ -1113,6 +1121,7 @@ export const createAgentMemoryRepository = (
           tags_json = ?,
           valid_from = ?,
           valid_to = ?,
+          invalid_at = ?,
           status = ?,
           importance = ?,
           confidence = ?,
@@ -1132,7 +1141,8 @@ export const createAgentMemoryRepository = (
         JSON.stringify(nextTags),
         patch.validFrom ?? existing.validFrom,
         patch.validTo !== undefined ? patch.validTo : existing.validTo,
-        patch.status ?? existing.status,
+        nextInvalidAt,
+        nextStatus,
         patch.importance !== undefined
           ? clampImportance(patch.importance, existing.importance)
           : existing.importance,
@@ -1150,9 +1160,8 @@ export const createAgentMemoryRepository = (
         id,
       );
 
-      const nextStatus = patch.status ?? existing.status;
       db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
-      if (nextStatus !== 'invalidated' && existing.deletedAt === null) {
+      if (nextStatus === 'active' && existing.deletedAt === null) {
         db.prepare(
           'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
         ).run(id, nextSegmented, nextTagsText);

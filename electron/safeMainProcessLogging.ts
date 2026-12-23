@@ -13,7 +13,7 @@ const readErrorField = (error: unknown, key: 'code' | 'message'): string => {
     return '';
   }
 
-  const value = error[key];
+  const value = (error as Record<string, unknown>)[key];
   return typeof value === 'string' ? value : '';
 };
 

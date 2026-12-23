@@ -421,38 +421,135 @@ export const createBatchUndoManager = (
           throw new Error('数据库写入器当前不可用，无法执行撤销');
         });
 
-      for (const entry of entriesWithTokens) {
-        const undoRes = await executeAgentUndoToken(
-          {
-            undoToken: entry.undoToken!,
-            summary: entry.summary,
-            force: true,
-          },
-          {
-            mutateDB: safeMutateDB,
-            memoryRepo,
-            getNotesRoot: deps.getNotesRoot,
-            ftsRepo,
-            now,
-          },
-        );
-        if (!undoRes.ok) {
-          return {
-            ok: false,
-            batchId,
-            errorCode: 'TOKEN_UNDO_FAILED',
-            errorMessage: undoRes.message,
-          };
-        }
-      }
+      const effectiveForce = mode === 'rollback' ? true : (options?.force ?? true);
+      const dbEntries = entriesWithTokens.filter((entry) => {
+        const domain = parseUndoTokenDomain(entry.undoToken!);
+        return domain !== 'memoryItems' && domain !== 'notes';
+      });
+      const nonDbEntries = entriesWithTokens.filter((entry) => {
+        const domain = parseUndoTokenDomain(entry.undoToken!);
+        return domain === 'memoryItems' || domain === 'notes';
+      });
 
-      const dbData = deps.getDBData?.();
-      if (dbData) {
-        if (deps.getJournalRoot && deps.reconcileJournalMirror) {
-          const journalRoot = path.resolve(await deps.getJournalRoot());
-          await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
+      let anyDbCommitted = false;
+      try {
+        // 先将所有 DB 域撤销在内存副本上原子预演并校验指纹，全部通过后再经单次 mutateDB 原子落盘，避免半撤销污染。
+        if (dbEntries.length > 0 && deps.getDBData && deps.mutateDB) {
+          const stagedDraft = structuredClone(deps.getDBData());
+          const stagedChangedKeys = new Set<keyof DBData>();
+          const stagedMutateDB: NonNullable<BatchUndoManagerDeps['mutateDB']> = async (mutator) => {
+            const { changedKeys, result } = mutator(stagedDraft);
+            for (const key of changedKeys) {
+              stagedChangedKeys.add(key);
+            }
+            return result;
+          };
+
+          for (const entry of dbEntries) {
+            const undoRes = await executeAgentUndoToken(
+              {
+                undoToken: entry.undoToken!,
+                summary: entry.summary,
+                force: effectiveForce,
+              },
+              {
+                mutateDB: stagedMutateDB,
+                memoryRepo,
+                getNotesRoot: deps.getNotesRoot,
+                ftsRepo,
+                now,
+              },
+            );
+            if (!undoRes.ok) {
+              return {
+                ok: false,
+                batchId,
+                ...(undoRes.conflict ? { conflict: true } : {}),
+                errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+                errorMessage: undoRes.message,
+              };
+            }
+          }
+
+          if (stagedChangedKeys.size > 0) {
+            const changedKeyList = Array.from(stagedChangedKeys);
+            await deps.mutateDB((draft) => {
+              for (const key of changedKeyList) {
+                (draft as unknown as Record<string, unknown>)[key] = (
+                  stagedDraft as unknown as Record<string, unknown>
+                )[key];
+              }
+              return { changedKeys: changedKeyList, result: undefined };
+            });
+            anyDbCommitted = true;
+          }
+        } else {
+          for (const entry of dbEntries) {
+            const undoRes = await executeAgentUndoToken(
+              {
+                undoToken: entry.undoToken!,
+                summary: entry.summary,
+                force: effectiveForce,
+              },
+              {
+                mutateDB: safeMutateDB,
+                memoryRepo,
+                getNotesRoot: deps.getNotesRoot,
+                ftsRepo,
+                now,
+              },
+            );
+            if (!undoRes.ok) {
+              return {
+                ok: false,
+                batchId,
+                ...(undoRes.conflict ? { conflict: true } : {}),
+                errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+                errorMessage: undoRes.message,
+              };
+            }
+            anyDbCommitted = true;
+          }
         }
-        resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
+
+        for (const entry of nonDbEntries) {
+          const undoRes = await executeAgentUndoToken(
+            {
+              undoToken: entry.undoToken!,
+              summary: entry.summary,
+              force: effectiveForce,
+            },
+            {
+              mutateDB: safeMutateDB,
+              memoryRepo,
+              getNotesRoot: deps.getNotesRoot,
+              ftsRepo,
+              now,
+            },
+          );
+          if (!undoRes.ok) {
+            return {
+              ok: false,
+              batchId,
+              ...(undoRes.conflict ? { conflict: true } : {}),
+              errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+              errorMessage: undoRes.message,
+            };
+          }
+        }
+      } finally {
+        const dbData = anyDbCommitted ? deps.getDBData?.() : undefined;
+        if (dbData) {
+          if (deps.getJournalRoot && deps.reconcileJournalMirror) {
+            const journalRoot = path.resolve(await deps.getJournalRoot());
+            await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {}).catch(() => {});
+          }
+          try {
+            resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
+          } catch {
+            // Keep original error if any
+          }
+        }
       }
     }
 

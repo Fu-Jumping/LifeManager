@@ -27,6 +27,7 @@ import {
   normalizeFoodSourceTags,
   resolveDefaultDate,
   VALID_DIET_FEELINGS,
+  VALID_FOOD_SOURCES,
   VALID_MEAL_TYPES,
 } from '../sharedToolUtils';
 import type { AgentRegisteredTool } from '../toolContract';
@@ -49,7 +50,7 @@ export const createWellnessWriteTools = (
       date: { type: 'string' },
       time: { type: 'string' },
       type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
-      tags: { type: 'array', items: { type: 'string' } },
+      tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
       feeling: { type: 'string', enum: [...VALID_DIET_FEELINGS] },
       cost: { type: 'number' },
       calories: { type: 'number' },
@@ -220,7 +221,7 @@ export const createWellnessWriteTools = (
       date: { type: 'string' },
       time: { type: 'string' },
       type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
-      tags: { type: 'array', items: { type: 'string' } },
+      tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
       feeling: { type: ['string', 'null'] },
       cost: { type: ['number', 'null'] },
       calories: { type: ['number', 'null'] },
@@ -460,7 +461,7 @@ export const createWellnessWriteTools = (
       id: { type: 'string' },
       name: { type: 'string' },
       icons: { type: 'array', items: { type: 'string' } },
-      tags: { type: 'array', items: { type: 'string' } },
+      tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
       feeling: { type: 'string', enum: [...VALID_DIET_FEELINGS] },
       lastUsedAt: { type: ['string', 'null'] },
     }),
@@ -891,7 +892,7 @@ export const createWellnessWriteTools = (
             const res = setWaterGoalOnRecords(
               current,
               { date, goal },
-              { defaultGoal, nowIso: writeNowIso, createId: makeId },
+              { defaultGoal, nowIso: writeNowIso },
             );
             draft.waterRecords = res.records;
             const changedKeys: Array<keyof DBData> = ['waterRecords'];

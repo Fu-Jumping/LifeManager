@@ -52,6 +52,7 @@ export interface AIStreamTargetWindow {
 
 export interface AIStreamBridge {
   send: (runId: string, input: AIStreamBridgeSendInput) => void;
+  clearSettledRun: (runId: string) => void;
 }
 
 export interface AIStreamBridgeDeps {
@@ -77,6 +78,12 @@ export const createAIStreamBridge = (deps: AIStreamBridgeDeps = {}): AIStreamBri
   };
 
   return {
+    clearSettledRun: (runId: string) => {
+      const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+      if (normalizedRunId) {
+        settledRunIds.delete(normalizedRunId);
+      }
+    },
     send: (runId, input) => {
       const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
       if (!normalizedRunId) {
@@ -146,6 +153,11 @@ export const getAIStreamBridge = (): AIStreamBridge | null => defaultBridge;
 /** 模块级便捷入口：未装配时为安全 no-op（尽力推送语义）。 */
 export const sendAIStreamDelta = (runId: string, input: AIStreamBridgeSendInput): void => {
   defaultBridge?.send(runId, input);
+};
+
+/** 在同 runId 重启/审批恢复（如版本冲突刷新后重试）前清理已结算标记，避免后续正文被永久吞掉。 */
+export const clearAIStreamSettledRun = (runId: string): void => {
+  defaultBridge?.clearSettledRun(runId);
 };
 
 export const resetAIStreamBridgeForTests = (): void => {

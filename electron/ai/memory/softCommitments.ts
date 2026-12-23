@@ -599,6 +599,7 @@ export const listSoftCommitmentSummaries = (input: {
     includeInvalidated: false,
     includeExcluded: false,
     ...(input.includeLocalOnly !== undefined ? { includeLocalOnly: input.includeLocalOnly } : {}),
+    touchLastAccessed: false,
     limit: SEARCH_POOL_LIMIT,
     nowIso: input.nowIso,
   });

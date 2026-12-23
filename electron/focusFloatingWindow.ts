@@ -44,9 +44,9 @@ interface Bounds {
 interface ScreenLike {
   getAllDisplays: () => Array<Pick<Display, 'bounds' | 'workArea'>>;
   getPrimaryDisplay: () => Pick<Display, 'bounds' | 'workArea'>;
-  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
-  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
-  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  on?(event: 'display-removed' | 'display-metrics-changed', listener: (...args: unknown[]) => void): unknown;
+  off?(event: 'display-removed' | 'display-metrics-changed', listener: (...args: unknown[]) => void): unknown;
+  removeListener?(event: 'display-removed' | 'display-metrics-changed', listener: (...args: unknown[]) => void): unknown;
 }
 
 const safeWebContentsSend = (
@@ -69,9 +69,7 @@ interface StoreLike {
   set: (key: string, value: unknown) => void;
 }
 
-interface BrowserWindowLike extends ElectronBrowserWindow {
-  setSkipTaskbar?: (skip: boolean) => void;
-}
+type BrowserWindowLike = ElectronBrowserWindow;
 
 type BrowserWindowCtor = new (options: BrowserWindowConstructorOptions) => BrowserWindowLike;
 
@@ -327,7 +325,7 @@ export const createFocusFloatingWindowManager = ({
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
   let isMainFullscreen = false;
-  let creatingWindowPromise: Promise<FocusFloatingBrowserWindow | null> | null = null;
+  let creatingWindowPromise: Promise<ElectronBrowserWindow | null> | null = null;
   let toggleQueue: Promise<unknown> = Promise.resolve();
   let pendingProgrammaticResize: { bounds: Bounds; expiresAtMs: number } | null = null;
   let nativeResizeCommitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -683,7 +681,7 @@ export const createFocusFloatingWindowManager = ({
 
   let disposed = false;
 
-  const createWindow = async (): Promise<FocusFloatingBrowserWindow | null> => {
+  const createWindow = async (): Promise<ElectronBrowserWindow | null> => {
     if (disposed) {
       return null;
     }
@@ -691,7 +689,7 @@ export const createFocusFloatingWindowManager = ({
       return creatingWindowPromise;
     }
 
-    const createTask = (async (): Promise<FocusFloatingBrowserWindow | null> => {
+    const createTask = (async (): Promise<ElectronBrowserWindow | null> => {
       const initialBounds = getInitialBounds();
       const size = getCurrentSize();
       const win = new BrowserWindowCtor({

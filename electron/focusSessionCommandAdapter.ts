@@ -289,14 +289,13 @@ export const createMainProcessFocusSessionCommands = (
           const singleSeg = sortedSegments.length === 1 ? sortedSegments[0] : undefined;
           logsToInsert.push(
             ...materializeFocusLogs(
-              singleSeg
-                ? { ...baseLog, startAtMs: singleSeg.startMs, endAtMs: singleSeg.endMs }
-                : baseLog,
+              baseLog,
               nowIso,
               createId,
               {
                 dayStartHour,
                 dateKind: 'physical',
+                ...(singleSeg ? { startAtMs: singleSeg.startMs, endAtMs: singleSeg.endMs } : {}),
               },
             ),
           );
@@ -325,14 +324,14 @@ export const createMainProcessFocusSessionCommands = (
                     startTime: dayjs(slice.startMs).format('HH:mm'),
                     endTime: dayjs(slice.endMs).format('HH:mm'),
                     duration: slice.minutes,
-                    startAtMs: slice.startMs,
-                    endAtMs: slice.endMs,
                   },
                   nowIso,
                   createId,
                   {
                     dayStartHour,
                     dateKind: 'physical',
+                    startAtMs: slice.startMs,
+                    endAtMs: slice.endMs,
                   },
                 ),
               );
@@ -346,11 +345,11 @@ export const createMainProcessFocusSessionCommands = (
       });
     },
     replaceFocusSession: async (recordId, log, writeOptions) => {
-      await runMainProcessMutation((draft) => {
+      return runMainProcessMutation((draft) => {
         const previousLogs = draft.focusLogs ?? [];
         const existingRecord = previousLogs.find((item) => item.id === recordId && !item.deletedAt);
         if (!existingRecord) {
-          return { changedKeys: [], result: undefined };
+          return { changedKeys: [], result: { changed: false } };
         }
         const nowIso = now();
         const dayStartHour = normalizeDayStartHour(
@@ -380,7 +379,11 @@ export const createMainProcessFocusSessionCommands = (
           existingRecord.sessionId,
         );
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
-        return applyDraftToDB(draft, mutation);
+        const applied = applyDraftToDB(draft, mutation);
+        return {
+          changedKeys: applied.changedKeys,
+          result: { changed: applied.changedKeys.length > 0 },
+        };
       });
     },
     deleteFocusSession: async (recordId) => {

@@ -487,9 +487,9 @@ export const createSleepWriteTools = (
         if (item.quality !== undefined && item.quality !== null) {
           const parsedQuality = Number(item.quality);
           if (!Number.isFinite(parsedQuality)) {
-            return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字' };
+            return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字（或 20–100 百分制评分）' };
           }
-          quality = clampIntRange(parsedQuality, 1, 5) as SleepQuality;
+          quality = normalizeSleepQualityInput(parsedQuality).quality;
         }
         const tags = Array.isArray(item.tags)
           ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
@@ -547,16 +547,22 @@ export const createSleepWriteTools = (
         if (!rec.deletedAt) existingByDate.set(rec.date, rec);
       }
       const versionRefs: ExpectedVersionRef[] = [];
+      let hasExistingOverwrite = false;
       for (const item of items) {
         const hit = existingByDate.get(item.date);
-        if (hit) versionRefs.push({ collection: 'sleepRecords', entityId: hit.id });
+        if (hit) {
+          hasExistingOverwrite = true;
+          versionRefs.push({ collection: 'sleepRecords', entityId: hit.id, date: item.date });
+        } else {
+          versionRefs.push({ collection: 'sleepRecords', entityId: item.date, date: item.date });
+        }
       }
       return {
         ok: true,
         plan: {
           versionRefs,
           targetCount: items.length,
-          overwritesExisting: versionRefs.length > 0,
+          overwritesExisting: hasExistingOverwrite,
           label: '批量保存睡眠记录',
           summary: `批量保存 ${items.length} 条睡眠记录`,
           mutate: (draft, writeNowIso, makeId) => {

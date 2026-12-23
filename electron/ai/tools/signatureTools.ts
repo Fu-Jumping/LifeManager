@@ -1,5 +1,4 @@
 import type {
-  CourseException,
   DBData,
   DietRecord,
   FocusLog,
@@ -12,7 +11,7 @@ import type {
   AgentToolValidationResult,
 } from './toolContract';
 import { resolveLogicalTodayDate } from './readTools';
-import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
+import { getIsoWeekdayForRead, resolveScheduledCoursesForDate } from './sharedCourseSchedule';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { resolveTasksForDate } from '../../../src/services/recurringTasks';
 import { isProjectTask, shouldShowProjectInDailySummary } from '../../../src/services/projectRules';
@@ -476,7 +475,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
       const startDate = (args.startDate as string | undefined)
-        ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
+        ?? resolveLogicalTodayDate(ctx.nowIso, deps.now?.(), snapshot.settings?.schedule?.dayStartHour);
       const rawEndDate = (args.endDate as string | undefined) ?? addDays(startDate, 6);
       if (rawEndDate < startDate) {
         return {
@@ -492,20 +491,6 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       const clampedToMaxRange = rawEndDate > maxEndDate;
 
       const activeSemester = selectActiveSemester(snapshot.semesters ?? []);
-      const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-
-      const activeCourses = (snapshot.courses ?? []).filter((course) =>
-        isCourseVisibleInSemester(course, activeSemester, snapshot.semesters ?? []),
-      );
-
-      const activeExceptions = (snapshot.courseExceptions ?? []).filter((ex) => isNotDeleted(ex));
-      const exceptionsByDateAndCourse = new Map<string, CourseException[]>();
-      for (const ex of activeExceptions) {
-        const key = `${ex.originalDate}::${ex.courseId}`;
-        const list = exceptionsByDateAndCourse.get(key) ?? [];
-        list.push(ex);
-        exceptionsByDateAndCourse.set(key, list);
-      }
 
       const activeTasks = (snapshot.tasks ?? []).filter((task) => {
         if (!isNotDeleted(task) || task.dateMode === 'recurring') return false;
@@ -514,6 +499,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       });
 
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       const sleepContext = deriveSleepEnergyContext(snapshot.sleepRecords ?? [], startDate);
       const { peakHours, peakHourDetails } = extractPeakFocusHours(snapshot.focusLogs ?? []);
       const recommendedFocusCapMinutes = sleepContext.recommendedFocusCapMinutes;
@@ -525,16 +511,6 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           : deriveSleepEnergyContext(snapshot.sleepRecords ?? [], date);
         const effectiveDaySleep = daySleepCtx.sampleDays > 0 ? daySleepCtx : sleepContext;
         const dayFocusCapMinutes = effectiveDaySleep.recommendedFocusCapMinutes;
-        const isoWeekday = getIsoWeekday(date);
-        const weekNumber = activeSemester
-          ? resolveSemesterWeekNumber(activeSemester.startDate, date, startOfWeek)
-          : null;
-
-        const isWithinSemester = activeSemester === null
-          || (weekNumber !== null
-            && weekNumber >= 1
-            && (activeSemester.totalWeeks <= 0 || weekNumber <= activeSemester.totalWeeks));
-
         let courseMinutes = 0;
         const courseNamesSet = new Set<string>();
         const cancelledCourseNamesSet = new Set<string>();
@@ -547,58 +523,34 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           modified: boolean;
         }> = [];
 
-        if (isWithinSemester) {
-          for (const course of activeCourses) {
-            const exceptions = exceptionsByDateAndCourse.get(`${date}::${course.id}`) ?? [];
-            const isCancelled = exceptions.some((ex) => ex.type === 'cancel');
-            const modifyException = [...exceptions].reverse().find((ex) => ex.type === 'modify');
-
-            for (const slot of course.schedule ?? []) {
-              const weekdayMatches = slot.dayOfWeek === isoWeekday
-                || (isoWeekday === 7 && slot.dayOfWeek === 0);
-              if (!weekdayMatches) {
-                continue;
-              }
-
-              if (weekNumber !== null) {
-                if (weekNumber < slot.startWeek || weekNumber > slot.endWeek) {
-                  continue;
-                }
-                if (slot.weekType === 'odd' && weekNumber % 2 === 0) {
-                  continue;
-                }
-                if (slot.weekType === 'even' && weekNumber % 2 !== 0) {
-                  continue;
-                }
-              } else if (slot.weekType !== 'all') {
-                continue;
-              }
-
-              if (isCancelled) {
-                cancelledCourseNamesSet.add(course.name);
-                continue;
-              }
-
-              const startTime = modifyException?.newStartTime ?? slot.startTime;
-              const endTime = modifyException?.newEndTime ?? slot.endTime;
-              const startMins = parseTimeToMinutes(startTime);
-              const endMins = parseTimeToMinutes(endTime);
-              const slotMinutes = startMins !== null && endMins !== null
-                ? Math.max(0, endMins - startMins)
-                : 0;
-
-              courseMinutes += slotMinutes;
-              courseNamesSet.add(course.name);
-              courseSlots.push({
-                courseId: course.id,
-                name: course.name,
-                startTime,
-                endTime,
-                minutes: slotMinutes,
-                modified: Boolean(modifyException),
-              });
-            }
+        // 复用统一课表解析真源：精确处理多时段 originalStartTime 与跨日 newDate 调课。
+        const isoWeekday = getIsoWeekdayForRead(date);
+        const weekNumber = activeSemester
+          ? resolveSemesterWeekNumber(activeSemester.startDate, date, startOfWeek)
+          : null;
+        const resolvedDailyCourses = resolveScheduledCoursesForDate(snapshot, date, {
+          semesterOverride: activeSemester,
+        });
+        for (const item of resolvedDailyCourses) {
+          if (item.cancelled) {
+            cancelledCourseNamesSet.add(item.name);
+            continue;
           }
+          const startMins = parseTimeToMinutes(item.startTime);
+          const endMins = parseTimeToMinutes(item.endTime);
+          const slotMinutes = startMins !== null && endMins !== null
+            ? Math.max(0, endMins - startMins)
+            : 0;
+          courseMinutes += slotMinutes;
+          courseNamesSet.add(item.name);
+          courseSlots.push({
+            courseId: item.courseId,
+            name: item.name,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            minutes: slotMinutes,
+            modified: item.modified,
+          });
         }
 
         let plannedTaskMinutes = 0;

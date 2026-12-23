@@ -44,6 +44,8 @@ export interface AgentPendingActionDraft {
   args: Record<string, unknown>;
   expectedVersions: AgentExpectedVersion[];
   idempotencyKey: string;
+  /** 可选自定义乐观锁令牌（如笔记目录/元信息/回收站快照），随断点持久化以支持跨重启校验。 */
+  customOccToken?: string;
 }
 
 export interface AgentToolTraceItem {

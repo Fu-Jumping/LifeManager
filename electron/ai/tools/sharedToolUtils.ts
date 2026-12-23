@@ -303,6 +303,38 @@ export const appendTextBlock = (existingText: string | undefined, appendText: st
   return `${existing}\n\n${incoming}`;
 };
 
+const FOOD_SOURCE_ZH_ALIASES: Readonly<Record<string, FoodSource>> = {
+  食堂: 'canteen',
+  外卖: 'takeout',
+  自制: 'homemade',
+  自己做: 'homemade',
+  家常: 'homemade',
+  下馆子: 'restaurant',
+  餐厅: 'restaurant',
+  堂食: 'restaurant',
+  水果: 'fruit',
+  零食: 'snack',
+  加餐: 'snack',
+  饮料: 'drink',
+  饮品: 'drink',
+  其他: 'other',
+  健康: 'healthy',
+  不健康: 'unhealthy',
+  高蛋白: 'high-protein',
+  低碳: 'low-carb',
+  低碳水: 'low-carb',
+  素食: 'vegan',
+  纯素: 'vegan',
+  辣: 'spicy',
+  微辣: 'spicy',
+  甜: 'sweet',
+  甜食: 'sweet',
+  咸: 'salty',
+  油腻: 'greasy',
+  清淡: 'light',
+  少油: 'light',
+};
+
 export const normalizeFoodSourceTags = (
   rawTags: unknown,
   toolName: string,
@@ -315,12 +347,15 @@ export const normalizeFoodSourceTags = (
   for (const raw of rawTags) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    if (!VALID_FOOD_SOURCE_SET.has(trimmed)) {
+    const mapped = VALID_FOOD_SOURCE_SET.has(trimmed)
+      ? (trimmed as FoodSource)
+      : FOOD_SOURCE_ZH_ALIASES[trimmed] ?? FOOD_SOURCE_ZH_ALIASES[trimmed.toLowerCase()];
+    if (!mapped) {
       invalid.push(trimmed);
       continue;
     }
-    if (!normalized.includes(trimmed as FoodSource)) {
-      normalized.push(trimmed as FoodSource);
+    if (!normalized.includes(mapped)) {
+      normalized.push(mapped);
     }
   }
   if (invalid.length > 0) {
@@ -476,7 +511,7 @@ export const buildOccurrenceRecordFromChanges = (
     occurrenceDate,
     createdAt: existingRecord?.createdAt ?? nowIso,
     updatedAt: nowIso,
-    deletedAt: null,
+    deletedAt: undefined,
   };
   if (typeof changes.planDate === 'string') {
     if (changes.planDate !== occurrenceDate) {

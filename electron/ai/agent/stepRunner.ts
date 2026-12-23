@@ -29,6 +29,7 @@ import {
   hasExplicitWriteRequest,
   hasFreshLocalStoreLookupQuery,
   isClarificationOrRefusalReply,
+  isReadOnlyVerificationQuery,
   stripProviderSafetyTags,
 } from './responseGuards';
 import {
@@ -72,20 +73,24 @@ const cancelFromState = (
   emitDelta: DeltaEmitter,
   step: number,
   surface = state.lastSurface,
+  committedMutations = false,
 ): AgentRunResult => {
   emitDelta('error', AI_RUN_CANCELLED_MESSAGE, step);
-  return buildCancelledRunResult({
-    runId: state.runId,
-    sessionId: state.sessionId,
-    assistantMessageId: state.assistantMessageId,
-    route: state.route,
-    emotionLevel: state.emotionLevel,
-    circadianWindow: state.circadianWindow,
-    surface,
-    reasoning: state.lastReasoning,
-    toolTrace: state.toolTrace,
-    usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
-  });
+  return {
+    ...buildCancelledRunResult({
+      runId: state.runId,
+      sessionId: state.sessionId,
+      assistantMessageId: state.assistantMessageId,
+      route: state.route,
+      emotionLevel: state.emotionLevel,
+      circadianWindow: state.circadianWindow,
+      surface,
+      reasoning: state.lastReasoning,
+      toolTrace: state.toolTrace,
+      usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
+    }),
+    ...(committedMutations ? { committedMutations: true } : {}),
+  };
 };
 
 const errorFromCaughtStep = (
@@ -95,30 +100,44 @@ const errorFromCaughtStep = (
   emitDelta: DeltaEmitter,
   step: number,
   usageOverride?: AgentUsageSummary,
+  committedMutations = false,
 ): AgentRunResult => {
   const normalizedError = normalizeProviderError(error, effectiveSignal);
   const capturedReasoning = readErrorReasoning(error) || state.lastReasoning;
-  emitDelta('error', normalizedError.message, step);
+  const shouldReassureNoWrites =
+    !committedMutations
+    && (normalizedError.code === 'server-error'
+      || normalizedError.code === 'network'
+      || normalizedError.code === 'timeout'
+      || normalizedError.code === 'rate-limit')
+    && !normalizedError.message.includes('未改动任何数据');
+  const displayMessage = shouldReassureNoWrites
+    ? `${normalizedError.message.replace(/[。！!]?$/u, '')}，本次未改动任何数据，可放心重试。`
+    : normalizedError.message;
+  emitDelta('error', displayMessage, step);
   const runError: AgentRunError = {
     code: normalizedError.code,
-    message: normalizedError.message,
+    message: displayMessage,
     retryable: normalizedError.retryable,
     ...(normalizedError.statusCode !== undefined ? { statusCode: normalizedError.statusCode } : {}),
   };
-  return buildErrorRunResult({
-    runId: state.runId,
-    sessionId: state.sessionId,
-    assistantMessageId: state.assistantMessageId,
-    route: state.route,
-    emotionLevel: state.emotionLevel,
-    circadianWindow: state.circadianWindow,
-    surface: normalizedError.surface ?? state.lastSurface,
-    reasoning: capturedReasoning,
-    toolTrace: state.toolTrace,
-    usageSummary: finalizeUsageSummary(usageOverride ?? state.usageSummary, state.startedAtMs),
-    status: normalizedError.code === 'cancelled' ? 'cancelled' : 'error',
-    error: runError,
-  });
+  return {
+    ...buildErrorRunResult({
+      runId: state.runId,
+      sessionId: state.sessionId,
+      assistantMessageId: state.assistantMessageId,
+      route: state.route,
+      emotionLevel: state.emotionLevel,
+      circadianWindow: state.circadianWindow,
+      surface: normalizedError.surface ?? state.lastSurface,
+      reasoning: capturedReasoning,
+      toolTrace: state.toolTrace,
+      usageSummary: finalizeUsageSummary(usageOverride ?? state.usageSummary, state.startedAtMs, state.baseDurationMs),
+      status: normalizedError.code === 'cancelled' ? 'cancelled' : 'error',
+      error: runError,
+    }),
+    ...(committedMutations ? { committedMutations: true } : {}),
+  };
 };
 
 const syncStepVisibleText = (
@@ -154,10 +173,13 @@ const runSingleModelStep = async (params: {
   let stepStreamedText = false;
   let stepStreamedReasoning = false;
   let stepStreamedVisibleText = '';
-  const safetyTagFilter = createProviderSafetyTagStreamFilter();
-  const stylePolisher = state.emotionLevel === 'crisis'
-    ? createSecretRedactionStreamFilter()
-    : createAssistantReplyStreamPolisher();
+  const createPolisher = () =>
+    state.emotionLevel === 'crisis'
+      ? createSecretRedactionStreamFilter()
+      : createAssistantReplyStreamPolisher();
+  // 使用轻量 <ds_safety> 专用流过滤（兼容自定义/测试适配器直推增量），避免叠加第二层 2000 行 XML 状态机。
+  let safetyTagFilter = createProviderSafetyTagStreamFilter();
+  let stylePolisher = createPolisher();
 
   const stepResult = await adapter.runAgentStep!({
     providerPreset: state.providerPreset,
@@ -189,6 +211,9 @@ const runSingleModelStep = async (params: {
         }
       },
       onOrphanThinkClose: () => {
+        // 丢弃孤立 </think> 之前的思考独白时，同步重建 safetyTagFilter 与 stylePolisher 清空全部残留缓冲。
+        safetyTagFilter = createProviderSafetyTagStreamFilter();
+        stylePolisher = createPolisher();
         if (stepStreamedVisibleText.length > 0) {
           stepStreamedVisibleText = '';
           emitDelta('replace-final-reply', '', step);
@@ -374,7 +399,7 @@ const buildCompletedLoopResult = (
   replyText,
   ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
   toolTrace: state.toolTrace,
-  usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
+  usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
   diagnostics: buildRunDiagnostics(state, fallbackReason),
   error: null,
 });
@@ -403,28 +428,37 @@ export const executeAgentSteps = async (
     }
 
     if (effectiveSignal?.aborted) {
-      return cancelFromState(state, emitDelta, step);
+      return cancelFromState(
+        state,
+        emitDelta,
+        step,
+        state.lastSurface,
+        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+      );
     }
 
     const elapsedMs = Date.now() - state.startedAtMs;
     if (state.budgetMs <= 0 || (step > state.startStep && elapsedMs >= state.budgetMs)) {
       const budgetMessage = '本次处理耗时较长，已自动停止，先为你整理目前查到的情况。';
       emitDelta('error', budgetMessage, step);
-      return buildErrorRunResult({
-        runId: state.runId,
-        sessionId: state.sessionId,
-        assistantMessageId: state.assistantMessageId,
-        route: state.route,
-        emotionLevel: state.emotionLevel,
-        circadianWindow: state.circadianWindow,
-        surface: state.lastSurface,
-        reasoning: state.lastReasoning,
-        replyText: buildFallbackSummary(state.toolTrace, 'stopped_early'),
-        toolTrace: state.toolTrace,
-        usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
-        diagnostics: buildRunDiagnostics(state, 'stopped_early'),
-        error: { code: 'budget_exceeded', message: budgetMessage, retryable: true },
-      });
+      return {
+        ...buildErrorRunResult({
+          runId: state.runId,
+          sessionId: state.sessionId,
+          assistantMessageId: state.assistantMessageId,
+          route: state.route,
+          emotionLevel: state.emotionLevel,
+          circadianWindow: state.circadianWindow,
+          surface: state.lastSurface,
+          reasoning: state.lastReasoning,
+          replyText: buildFallbackSummary(state.toolTrace, 'stopped_early'),
+          toolTrace: state.toolTrace,
+          usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
+          diagnostics: buildRunDiagnostics(state, 'stopped_early'),
+          error: { code: 'budget_exceeded', message: budgetMessage, retryable: true },
+        }),
+        ...(hasExecutedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+      };
     }
 
     const isSoftLanding = state.forceFinalAnswer || (effectiveMaxSteps >= 2 && step === effectiveMaxSteps - 1);
@@ -488,11 +522,25 @@ export const executeAgentSteps = async (
         emitDelta,
       });
     } catch (error) {
-      return errorFromCaughtStep(state, error, effectiveSignal, emitDelta, step);
+      return errorFromCaughtStep(
+        state,
+        error,
+        effectiveSignal,
+        emitDelta,
+        step,
+        undefined,
+        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+      );
     }
 
     if (effectiveSignal?.aborted) {
-      return cancelFromState(state, emitDelta, step);
+      return cancelFromState(
+        state,
+        emitDelta,
+        step,
+        state.lastSurface,
+        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+      );
     }
 
     const { stepResult, stepStreamedText, stepStreamedReasoning, stepStreamedVisibleText } = stepOutcome;
@@ -511,16 +559,24 @@ export const executeAgentSteps = async (
         ? redactSensitiveTokensOnly(rawSanitizedStepText)
         : polishAssistantReplyStyle(rawSanitizedStepText);
 
+      const executedDataRead = hasExecutedDataReadTool(state.toolTrace, deps.toolBus);
+      const isReadOnlyVerification = executedDataRead && isReadOnlyVerificationQuery(state.userInput);
       const isUnverifiedFakeSave =
         !state.incognito
+        && !isReadOnlyVerification
         && state.emotionLevel !== 'crisis'
         && state.emotionLevel !== 'distressed'
         && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
         && hasExplicitWriteRequest(state.userInput)
         && detectUnverifiedWriteClaim(sanitizedStepText);
-      if (isUnverifiedFakeSave && !isSoftLanding && state.fakeWriteRepairCount < 1 && step < effectiveMaxSteps) {
+      if (isUnverifiedFakeSave && !isSoftLanding && state.fakeWriteRepairCount < 1) {
         state.fakeWriteRepairCount += 1;
-        state.messages = [...state.messages, { role: 'assistant', content: sanitizedStepText }, { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION }];
+        // 避免修复步撞上 isSoftLanding（toolChoice='none'）或 maxSteps=1 直接退出；
+        // 且不把假声称正文拼成 assistant 历史，防止推理模型自我锚定。
+        if (effectiveMaxSteps <= step + 2) {
+          effectiveMaxSteps = step + 3;
+        }
+        state.messages = [...state.messages, { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION }];
         state.streamedVisibleText = '';
         emitDelta('reset', '', step);
         continue;
@@ -537,11 +593,14 @@ export const executeAgentSteps = async (
         && hasAvailableDataTool
         && state.emotionLevel !== 'crisis'
         && state.emotionLevel !== 'distressed'
-        && !hasExecutedDataReadTool(state.toolTrace, deps.toolBus)
+        && !executedDataRead
         && ((hasExplicitPersonalLookupRequest(state.userInput) && detectUnverifiedReadClaim(sanitizedStepText)) || requiresMandatoryMultiTurnRead);
-      if (isUnverifiedFakeRead && !isSoftLanding && state.fakeReadRepairCount < 1 && step < effectiveMaxSteps) {
+      if (isUnverifiedFakeRead && !isSoftLanding && state.fakeReadRepairCount < 1) {
         state.fakeReadRepairCount += 1;
-        state.messages = [...state.messages, { role: 'assistant', content: sanitizedStepText }, { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION }];
+        if (effectiveMaxSteps <= step + 2) {
+          effectiveMaxSteps = step + 3;
+        }
+        state.messages = [...state.messages, { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION }];
         state.streamedVisibleText = '';
         emitDelta('reset', '', step);
         continue;
@@ -568,14 +627,19 @@ export const executeAgentSteps = async (
           : isSoftLanding || step >= effectiveMaxSteps - 1
             ? 'step_limit'
             : 'empty_response';
-      const replyText = sanitizedStepText.trim() ? sanitizedStepText : buildFallbackSummary(state.toolTrace, fallbackReason);
+      // 若经历一次防伪造写入修复后仍坚持声称“已保存/已发出确认卡”而实际 0 写入，附加显式核验纠偏防止误导用户。
+      const guardedStepText =
+        isUnverifiedFakeSave && state.fakeWriteRepairCount >= 1 && sanitizedStepText.trim()
+          ? `${sanitizedStepText.trim()}\n\n【核验提示】刚才这一步尚未真正执行数据保存，也未生成待确认卡片；如果你希望现在落库或发起确认卡，请再告诉我一次，我立刻为你处理。`
+          : sanitizedStepText;
+      const replyText = guardedStepText.trim() ? guardedStepText : buildFallbackSummary(state.toolTrace, fallbackReason);
 
       if (!stepStreamedReasoning && currentStepReasoning && !stepStreamedText) {
         emitDelta('reasoning-delta', currentStepReasoning, step);
       }
       syncStepVisibleText(stepStreamedVisibleText, replyText, step, emitDelta);
       emitDelta('done', '', step);
-      return buildCompletedLoopResult(state, replyText, sanitizedStepText.trim() ? null : fallbackReason);
+      return buildCompletedLoopResult(state, replyText, guardedStepText.trim() ? null : fallbackReason);
     }
 
     const normalizedToolCalls = normalizeBatchToolCalls(stepResult.toolCalls, state.toolTrace, step);
@@ -598,21 +662,53 @@ export const executeAgentSteps = async (
     });
 
     if (batchResult.aborted || effectiveSignal?.aborted) {
-      return cancelFromState(state, emitDelta, step);
+      return cancelFromState(
+        state,
+        emitDelta,
+        step,
+        state.lastSurface,
+        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+      );
     }
 
     if (batchResult.pendingActions.length > 0) {
       const alreadyExecutedToolMessages = normalizedToolCalls
         .map((_call, idx) => batchResult.toolMessageByIndex.get(idx))
         .filter((msg): msg is Extract<AgentMessage, { role: 'tool' }> => Boolean(msg));
-      const checkpointState = persistAwaitingApprovalCheckpoint({
-        state,
-        deps,
-        step,
-        assistantMessage,
-        alreadyExecutedToolMessages,
-        pendingActions: batchResult.pendingActions,
-      });
+      let checkpointState;
+      try {
+        checkpointState = persistAwaitingApprovalCheckpoint({
+          state,
+          deps,
+          step,
+          assistantMessage,
+          alreadyExecutedToolMessages,
+          pendingActions: batchResult.pendingActions,
+        });
+      } catch (persistError) {
+        const message =
+          persistError instanceof Error && persistError.message.trim()
+            ? persistError.message.trim()
+            : '保存待确认操作断点失败，请重试。';
+        emitDelta('error', message, step);
+        return {
+          ...buildErrorRunResult({
+            runId: state.runId,
+            sessionId: state.sessionId,
+            assistantMessageId: state.assistantMessageId,
+            route: state.route,
+            emotionLevel: state.emotionLevel,
+            circadianWindow: state.circadianWindow,
+            surface: state.lastSurface,
+            reasoning: state.lastReasoning,
+            toolTrace: state.toolTrace,
+            usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
+            diagnostics: buildRunDiagnostics(state, null),
+            error: { code: 'checkpoint_persist_failed', message, retryable: true },
+          }),
+          ...(hasExecutedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+        };
+      }
 
       emitDelta('proposal-created', JSON.stringify({ runId: state.runId, pendingActions: batchResult.pendingActions }), step);
 
@@ -623,9 +719,7 @@ export const executeAgentSteps = async (
       const replyText = sanitizedAwaitingText.trim().length > 0
         ? sanitizedAwaitingText
         : redactSensitiveTokensOnly(buildAwaitingApprovalFallbackText(state.toolTrace, batchResult.pendingActions));
-      if (stepStreamedVisibleText.length > 0 && stepStreamedVisibleText !== replyText) {
-        emitDelta('replace-final-reply', replyText, step);
-      }
+      syncStepVisibleText(stepStreamedVisibleText, replyText, step, emitDelta);
 
       return {
         ok: true,
@@ -661,6 +755,12 @@ export const executeAgentSteps = async (
       syncStepVisibleText(stepStreamedVisibleText, fallbackText, step, emitDelta);
       emitDelta('done', '', step);
       return buildCompletedLoopResult(state, fallbackText, sanitizedOneStepText.trim() ? null : oneStepReason);
+    }
+
+    // 若本工具调用步推送过过渡正文，在进入下一步前清空气泡预览，防止与下一步终稿无分隔黏连拼接。
+    if (stepStreamedVisibleText.length > 0) {
+      state.streamedVisibleText = '';
+      emitDelta('replace-final-reply', '', step);
     }
   }
 

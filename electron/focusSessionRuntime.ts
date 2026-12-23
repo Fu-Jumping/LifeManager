@@ -589,7 +589,8 @@ export const createFocusSessionRuntime = ({
       inFlightCompletionPromise = persistPromise;
       await persistPromise;
 
-      if (generation !== sessionGeneration || userActionDuringCompletion === 'stop') {
+      const actionDuringCompletion = userActionDuringCompletion as 'none' | 'pause' | 'stop';
+      if (generation !== sessionGeneration || actionDuringCompletion === 'stop') {
         return;
       }
 
@@ -598,7 +599,7 @@ export const createFocusSessionRuntime = ({
       }
       // FOC-06: 落库途中若用户点了暂停（或落库失败），进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
       const autoStartNext =
-        persistError || userActionDuringCompletion === 'pause' ? false : config.autoStartNext;
+        persistError || actionDuringCompletion === 'pause' ? false : config.autoStartNext;
       userActionDuringCompletion = 'none';
       enterPhase(nextCycle, autoStartNext);
       return;

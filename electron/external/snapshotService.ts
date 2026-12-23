@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
@@ -254,6 +255,16 @@ const collectNoteFilesForSnapshot = async (
           } catch {
             // note-meta.json not present
           }
+          // 同步纳入 .lifemanager/trash/ 回收站文件，确保 notes.soft_delete / notes.restore 整批可逆。
+          const trashDir = path.join(fullPath, 'trash');
+          try {
+            const trashStat = await fs.lstat(trashDir);
+            if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
+              await walk(trashDir);
+            }
+          } catch {
+            // trash dir not present
+          }
           continue;
         }
         if (name.startsWith('.')) continue;
@@ -307,6 +318,15 @@ const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
           const metaPath = path.join(fullPath, NOTES_META_FILE);
           if (await pathExists(metaPath)) {
             await fs.unlink(metaPath);
+          }
+          const trashDir = path.join(fullPath, 'trash');
+          try {
+            const trashStat = await fs.lstat(trashDir);
+            if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
+              await walkClean(trashDir, false);
+            }
+          } catch {
+            // trash dir not present
           }
           const remainingMeta = await fs.readdir(fullPath);
           if (remainingMeta.length === 0) {
@@ -465,13 +485,16 @@ const restoreV2TablesFromSqliteBackup = (
   const backupDb = new Database(backupPath, { readonly: true });
   try {
     const deleteOrder = [
-      'memory_provenance',
-      'memory_items',
-      'memory_audit_log',
-      'user_profile_fields',
-      'profile_revision_proposals',
-      'agent_pending_runs',
-    ].filter((name) => V2_ENTITY_TABLE_NAMES.includes(name as (typeof V2_ENTITY_TABLE_NAMES)[number]));
+      ...[
+        'memory_provenance',
+        'memory_items',
+        'memory_audit_log',
+        'user_profile_fields',
+        'profile_revision_proposals',
+        'agent_pending_runs',
+      ].filter((name) => V2_ENTITY_TABLE_NAMES.includes(name as (typeof V2_ENTITY_TABLE_NAMES)[number])),
+      'agent_committed_idempotency',
+    ];
 
     const prevForeignKeys = Boolean(liveDb.pragma('foreign_keys', { simple: true }));
     const restoreTx = liveDb.transaction(() => {
@@ -546,7 +569,7 @@ const buildNoteFtsInputs = async (notesRoot: string): Promise<FtsNoteIndexInput[
   const inputs: FtsNoteIndexInput[] = [];
 
   for (const relPosix of files) {
-    if (!relPosix.toLowerCase().endsWith('.md')) continue;
+    if (relPosix.startsWith(`${NOTES_META_DIR}/`) || !relPosix.toLowerCase().endsWith('.md')) continue;
     const fullPath = path.join(notesRoot, ...relPosix.split('/'));
     const content = await fs.readFile(fullPath, 'utf-8');
     const metaEntry = meta.docs[relPosix] ?? meta.docs[relPosix.replace(/\//g, path.sep)];
@@ -632,7 +655,7 @@ export const createExternalSnapshotService = (
     let hasSqliteBackup = false;
     let hasJsonSnapshot = false;
     let hasNotesSnapshot = false;
-    let hasJournalsBackup = false;
+    const hasJournalsBackup = false;
 
     const captureDbState = async () => {
       const sqliteDb = deps.getSqliteDatabase?.() ?? null;
@@ -686,16 +709,8 @@ export const createExternalSnapshotService = (
       hasNotesSnapshot = true;
     }
 
-    if (deps.getJournalRoot) {
-      const journalRoot = path.resolve(await deps.getJournalRoot());
-      if (await pathExists(journalRoot)) {
-        const journalsBackupDir = path.join(snapshotDir, 'journals');
-        await fs.mkdir(journalsBackupDir, { recursive: true });
-        await fs.cp(journalRoot, journalsBackupDir, { recursive: true });
-        hasJournalsBackup = true;
-      }
-    }
-
+    // 日记库目录（journals）始终是数据库 journals 字段的文件化镜像，恢复时由 reconcileJournalMirror 重建，
+    // 不再重复整目录拷贝旧镜像以节省磁盘与 IO。
     const manifest: SnapshotManifest = {
       batchId: safeBatchId,
       clientId: input.clientId,
@@ -934,103 +949,155 @@ export const createExternalSnapshotService = (
     let reconciledJournals = false;
     let syncedFts = false;
 
-    if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
-      if (deps.swapMainSqliteFile) {
-        await deps.swapMainSqliteFile(sqliteBackupPath);
-        restoredDb = true;
-      } else {
-        if (preParsedDb && deps.setDBData) {
-          await deps.setDBData(preParsedDb);
-          restoredDb = true;
-        }
-        const liveSqlite = deps.getSqliteDatabase?.() ?? null;
-        if (liveSqlite && liveSqlite.open) {
-          restoreV2TablesFromSqliteBackup(liveSqlite, sqliteBackupPath);
-          restoredDb = true;
-        }
+    // 若本次同时恢复 DB 与 Notes，先保存 DB 恢复前临时备份；一旦 Notes 恢复失败可完整回退 DB，避免半恢复状态。
+    let preRestoreSqlitePath: string | null = null;
+    let preRestoreDbData: DBData | null = null;
+    const willRestoreNotes = Boolean(validatedNotesPairs && resolvedNotesRoot);
+    const willRestoreDb = Boolean(
+      (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath)))
+      || (preParsedDb && deps.setDBData),
+    );
+    if (willRestoreNotes && willRestoreDb) {
+      const liveSqlite = deps.getSqliteDatabase?.() ?? null;
+      if (liveSqlite && liveSqlite.open) {
+        preRestoreSqlitePath = path.join(
+          os.tmpdir(),
+          `lm-pre-restore-${safeBatchId}-${Date.now()}.db`,
+        );
+        await liveSqlite.backup(preRestoreSqlitePath);
       }
-    } else if (preParsedDb && deps.setDBData) {
-      await deps.setDBData(preParsedDb);
-      restoredDb = true;
+      if (deps.getDBData) {
+        preRestoreDbData = structuredClone(deps.getDBData());
+      }
     }
 
-    if (validatedNotesPairs && resolvedNotesRoot) {
-      const notesRoot = resolvedNotesRoot;
-      const validatedPairs = validatedNotesPairs;
-      const rollbackDir = `${notesRoot}.lm-restore-rollback-${Date.now()}`;
-      let backedUpExistingNotes = false;
-      const existingSnapshot = await collectNoteFilesForSnapshot(notesRoot).catch(() => ({
-        files: [] as string[],
-        hasNoteMeta: false,
-      }));
+    const rollbackDbOnNotesFailure = async (): Promise<void> => {
+      if (!restoredDb) return;
       try {
-        if (existingSnapshot.files.length > 0 || existingSnapshot.hasNoteMeta) {
-          await fs.mkdir(rollbackDir, { recursive: true });
-          for (const relPosix of existingSnapshot.files) {
-            const src = path.join(notesRoot, ...relPosix.split('/'));
-            const dest = path.join(rollbackDir, ...relPosix.split('/'));
-            await fs.mkdir(path.dirname(dest), { recursive: true });
-            await fs.copyFile(src, dest);
-          }
-          if (existingSnapshot.hasNoteMeta) {
-            const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-            const metaDest = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
-            if (await pathExists(metaSrc)) {
-              await fs.mkdir(path.dirname(metaDest), { recursive: true });
-              await fs.copyFile(metaSrc, metaDest);
+        if (preRestoreSqlitePath && (await pathExists(preRestoreSqlitePath))) {
+          if (deps.swapMainSqliteFile) {
+            await deps.swapMainSqliteFile(preRestoreSqlitePath);
+          } else {
+            if (preRestoreDbData && deps.setDBData) {
+              await deps.setDBData(preRestoreDbData);
+            }
+            const liveSqlite = deps.getSqliteDatabase?.() ?? null;
+            if (liveSqlite && liveSqlite.open) {
+              restoreV2TablesFromSqliteBackup(liveSqlite, preRestoreSqlitePath);
             }
           }
-          backedUpExistingNotes = true;
+        } else if (preRestoreDbData && deps.setDBData) {
+          await deps.setDBData(preRestoreDbData);
         }
+      } catch {
+        // Preserve original notes restore failure
+      }
+    };
 
-        await fs.mkdir(notesRoot, { recursive: true });
-        await cleanNotesDirectory(notesRoot);
-
-        for (const { src, dest } of validatedPairs) {
-          if (await pathExists(src)) {
-            const content = await fs.readFile(src);
-            await atomicWriteFile(dest, content);
+    try {
+      if (manifest.hasSqliteBackup && (await pathExists(sqliteBackupPath))) {
+        if (deps.swapMainSqliteFile) {
+          await deps.swapMainSqliteFile(sqliteBackupPath);
+          restoredDb = true;
+        } else {
+          if (preParsedDb && deps.setDBData) {
+            await deps.setDBData(preParsedDb);
+            restoredDb = true;
+          }
+          const liveSqlite = deps.getSqliteDatabase?.() ?? null;
+          if (liveSqlite && liveSqlite.open) {
+            restoreV2TablesFromSqliteBackup(liveSqlite, sqliteBackupPath);
+            restoredDb = true;
           }
         }
+      } else if (preParsedDb && deps.setDBData) {
+        await deps.setDBData(preParsedDb);
+        restoredDb = true;
+      }
 
-        if (notesManifest?.hasNoteMeta) {
-          const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
-          const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-          if (await pathExists(metaSrc)) {
-            const metaContent = await fs.readFile(metaSrc);
-            await atomicWriteFile(metaDest, metaContent);
-          }
-        }
-        restoredNotes = true;
-      } catch (noteErr) {
-        if (backedUpExistingNotes) {
-          try {
-            await cleanNotesDirectory(notesRoot);
+      if (validatedNotesPairs && resolvedNotesRoot) {
+        const notesRoot = resolvedNotesRoot;
+        const validatedPairs = validatedNotesPairs;
+        const rollbackDir = `${notesRoot}.lm-restore-rollback-${Date.now()}`;
+        let backedUpExistingNotes = false;
+        const existingSnapshot = await collectNoteFilesForSnapshot(notesRoot).catch(() => ({
+          files: [] as string[],
+          hasNoteMeta: false,
+        }));
+        try {
+          if (existingSnapshot.files.length > 0 || existingSnapshot.hasNoteMeta) {
+            await fs.mkdir(rollbackDir, { recursive: true });
             for (const relPosix of existingSnapshot.files) {
-              const src = path.join(rollbackDir, ...relPosix.split('/'));
-              const dest = path.join(notesRoot, ...relPosix.split('/'));
-              if (await pathExists(src)) {
-                await fs.mkdir(path.dirname(dest), { recursive: true });
-                await atomicWriteFile(dest, await fs.readFile(src));
-              }
+              const src = path.join(notesRoot, ...relPosix.split('/'));
+              const dest = path.join(rollbackDir, ...relPosix.split('/'));
+              await fs.mkdir(path.dirname(dest), { recursive: true });
+              await fs.copyFile(src, dest);
             }
             if (existingSnapshot.hasNoteMeta) {
-              const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
-              const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+              const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+              const metaDest = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
               if (await pathExists(metaSrc)) {
                 await fs.mkdir(path.dirname(metaDest), { recursive: true });
-                await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
+                await fs.copyFile(metaSrc, metaDest);
               }
             }
-          } catch {
-            // Preserve original error.
+            backedUpExistingNotes = true;
+          }
+
+          await fs.mkdir(notesRoot, { recursive: true });
+          await cleanNotesDirectory(notesRoot);
+
+          for (const { src, dest } of validatedPairs) {
+            if (await pathExists(src)) {
+              const content = await fs.readFile(src);
+              await atomicWriteFile(dest, content);
+            }
+          }
+
+          if (notesManifest?.hasNoteMeta) {
+            const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
+            const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+            if (await pathExists(metaSrc)) {
+              const metaContent = await fs.readFile(metaSrc);
+              await atomicWriteFile(metaDest, metaContent);
+            }
+          }
+          restoredNotes = true;
+        } catch (noteErr) {
+          if (backedUpExistingNotes) {
+            try {
+              await cleanNotesDirectory(notesRoot);
+              for (const relPosix of existingSnapshot.files) {
+                const src = path.join(rollbackDir, ...relPosix.split('/'));
+                const dest = path.join(notesRoot, ...relPosix.split('/'));
+                if (await pathExists(src)) {
+                  await fs.mkdir(path.dirname(dest), { recursive: true });
+                  await atomicWriteFile(dest, await fs.readFile(src));
+                }
+              }
+              if (existingSnapshot.hasNoteMeta) {
+                const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
+                const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+                if (await pathExists(metaSrc)) {
+                  await fs.mkdir(path.dirname(metaDest), { recursive: true });
+                  await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
+                }
+              }
+            } catch {
+              // Preserve original error.
+            }
+          }
+          await rollbackDbOnNotesFailure();
+          throw noteErr;
+        } finally {
+          if (backedUpExistingNotes) {
+            await fs.rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
           }
         }
-        throw noteErr;
-      } finally {
-        if (backedUpExistingNotes) {
-          await fs.rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
-        }
+      }
+    } finally {
+      if (preRestoreSqlitePath) {
+        await fs.rm(preRestoreSqlitePath, { force: true }).catch(() => undefined);
       }
     }
 

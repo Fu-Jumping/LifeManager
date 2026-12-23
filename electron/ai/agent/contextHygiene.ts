@@ -1,5 +1,6 @@
 import { truncateUtf16Safe } from '../../../src/shared/textTruncate';
 import type { AgentMessage, AgentToolCall, AgentToolDefinition } from '../agentToolTypes';
+import { freezeToolDefinitions } from '../toolSchemaFreeze';
 
 export interface PruneToolObservationsOptions {
   keepRecentToolResults?: number;
@@ -148,7 +149,9 @@ export const estimatePrefixOverheadTokens = (
     total += 4 + estimateTextTokens(systemPrompt);
   }
   if (Array.isArray(tools) && tools.length > 0) {
-    total += estimateTextTokens(JSON.stringify(tools));
+    // 复用 WeakMap 缓存的 serializedToolsJson，避免每步重复 JSON.stringify 全量工具 Schema。
+    const serialized = freezeToolDefinitions(tools, { preserveOrder: true }).serializedToolsJson;
+    total += estimateTextTokens(serialized);
   }
   return Math.ceil(total);
 };
@@ -290,7 +293,10 @@ const groupIntoAtomicUnits = (messages: readonly AgentMessage[]): AgentMessage[]
   return units;
 };
 
-const truncateSnippet = (text: string, maxChars: number): string => {
+const truncateSnippet = (text: string | undefined | null, maxChars: number): string => {
+  if (typeof text !== 'string' || !text) {
+    return '';
+  }
   const cleaned = text
     .replace(/\[动态运行上下文\][\s\S]*$/u, '')
     .replace(/\s+/g, ' ')
@@ -378,6 +384,11 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
             facts.push(item);
           }
         }
+        for (const item of extractSectionBullets(msg.content, '【已执行或待确认动作】')) {
+          if (item !== '早期轮次未执行外部工具动作' && !actions.includes(item) && actions.length < 6) {
+            actions.push(item);
+          }
+        }
         continue;
       }
 
@@ -428,6 +439,8 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
     PRIOR_DIGEST_PREFIX,
     '【当前目标】',
     ...goalItems.map((item) => `- ${item}`),
+    '【已执行或待确认动作】',
+    ...(actions.length > 0 ? actions.map((item) => `- ${item}`) : ['- 早期轮次未执行外部工具动作']),
     ...(keyConstraintsAndNumbers.length > 0
       ? [
           '【前序约定与关键数字/约束】',
@@ -436,19 +449,56 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
       : []),
     '【已查明事实】',
     ...(facts.length > 0 ? facts.map((item) => `- ${item}`) : ['- 暂无额外工具或文本事实记录']),
-    '【已执行或待确认动作】',
-    ...(actions.length > 0 ? actions.map((item) => `- ${item}`) : ['- 早期轮次未执行外部工具动作']),
     '【待办下一步】',
     `- ${nextStepHint}`,
   ].join('\n');
 };
 
-/**
- * 对话历史压缩：结合真实模型窗口与 systemPrompt + tools 前缀开销动态计算预算，
- * 达到高水位 triggerRatio 时按安全边界（永不拆散 assistant.toolCalls 与后续 tool 消息）
- * 一次性分期压缩至目标低水位 targetRatio（并至少保留 keepTailTurns 个尾部原子单元），
- * 减少频繁改写对 KV Prefix Cache 的抖动。
- */
+const mergeAdjacentUserMessages = (messages: readonly AgentMessage[]): AgentMessage[] => {
+  const merged: AgentMessage[] = [];
+  for (const msg of messages) {
+    const prev = merged[merged.length - 1];
+    if (msg.role === 'user' && prev?.role === 'user') {
+      merged[merged.length - 1] = {
+        role: 'user',
+        content: prev.content && msg.content
+          ? `${prev.content}\n\n${msg.content}`
+          : (prev.content || msg.content),
+      };
+      continue;
+    }
+    merged.push(msg);
+  }
+  return merged;
+};
+
+const trimMessagesToFitBudget = (
+  body: readonly AgentMessage[],
+  availableBodyTokens: number,
+): { messages: AgentMessage[]; trimmedAny: boolean } => {
+  const perMessageCap = Math.max(
+    1000,
+    Math.floor((Math.max(200, availableBodyTokens) * 3) / Math.max(1, body.length)),
+  );
+  let trimmedAny = false;
+  const trimmedBody = body.map((msg, idx) => {
+    const isLatestAssistant = idx === body.length - 1;
+    const stripReasoning = msg.role === 'assistant' && !isLatestAssistant && Boolean(msg.reasoningContent);
+    if (stripReasoning) {
+      trimmedAny = true;
+    }
+    const cloned = cloneAgentMessage(msg, { stripReasoning });
+    if ((cloned.role === 'tool' || cloned.role === 'user' || cloned.role === 'assistant') && cloned.content.length > perMessageCap) {
+      trimmedAny = true;
+      return {
+        ...cloned,
+        content: truncateUtf16Safe(cloned.content, perMessageCap, '\n…[内容过长已截断]'),
+      };
+    }
+    return cloned;
+  });
+  return { messages: trimmedBody, trimmedAny };
+};
 export const compactConversationHistory = (
   messages: readonly AgentMessage[],
   options: CompactConversationHistoryOptions = {},
@@ -498,23 +548,12 @@ export const compactConversationHistory = (
   const atomicUnits = groupIntoAtomicUnits(conversationBody);
 
   if (atomicUnits.length <= keepTailTurns) {
-    // 轮次虽少但总长度已超预算时，仍对超长单条文本/工具输出执行安全裁剪，防止挤爆上下文窗口。
+    // 轮次虽少但总长度已超预算时，仍对超长单条文本/工具输出与历史思考执行安全裁剪，防止挤爆上下文窗口。
     const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - prefixOverheadTokens);
-    const perMessageCap = Math.max(
-      1000,
-      Math.floor((availableBodyTokens * 3) / Math.max(1, conversationBody.length)),
+    const { messages: trimmedBody, trimmedAny } = trimMessagesToFitBudget(
+      conversationBody,
+      availableBodyTokens,
     );
-    let trimmedAny = false;
-    const trimmedBody = conversationBody.map((msg) => {
-      if ((msg.role === 'tool' || msg.role === 'user' || msg.role === 'assistant') && msg.content.length > perMessageCap) {
-        trimmedAny = true;
-        return {
-          ...cloneAgentMessage(msg),
-          content: truncateUtf16Safe(msg.content, perMessageCap, '\n…[内容过长已截断]'),
-        };
-      }
-      return cloneAgentMessage(msg);
-    });
     if (!trimmedAny) {
       return {
         messages: messages.map((msg) => cloneAgentMessage(msg)),
@@ -564,11 +603,21 @@ export const compactConversationHistory = (
     content: summarizeOlderMessagesDigest(olderMessages),
   };
 
+  let compactedBody: AgentMessage[] = mergeAdjacentUserMessages([
+    digestMessage,
+    ...tailMessages.map((msg) => cloneAgentMessage(msg)),
+  ]);
+
+  const leadingTokens = prefixOverheadTokens + estimateConversationTokens(leadingSystems);
+  if (leadingTokens + estimateConversationTokens(compactedBody) > effectiveMaxTokens) {
+    const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - leadingTokens);
+    compactedBody = trimMessagesToFitBudget(compactedBody, availableBodyTokens).messages;
+  }
+
   return {
     messages: [
       ...leadingSystems.map((msg) => cloneAgentMessage(msg)),
-      digestMessage,
-      ...tailMessages.map((msg) => cloneAgentMessage(msg)),
+      ...compactedBody,
     ],
     compacted: true,
   };

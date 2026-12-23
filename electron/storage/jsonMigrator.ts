@@ -293,7 +293,7 @@ export const migrateJsonToSqlite = async (
     // 步骤 4 —— 建库并以单事务写入 raw（规范化由 setupDB 加载后的 diff 重写统一执行）
     shouldCleanupPartialSqliteOnError = true;
     store = SqliteStore.open(sqlitePath);
-    store.data = source as DBData;
+    store.data = source as unknown as DBData;
     await store.write();
 
     // 步骤 5 —— 双层校验：(a) 内存比对；(b) 重连只读读回比对

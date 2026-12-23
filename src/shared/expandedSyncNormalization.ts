@@ -143,6 +143,8 @@ const normalizeCourseException = (
     id: exception.id ?? '',
     courseId: exception.courseId ?? '',
     originalDate: exception.originalDate ?? '1970-01-01',
+    originalStartTime: exception.originalStartTime,
+    newDate: exception.newDate,
     type: exception.type ?? 'note',
     newStartTime: exception.newStartTime,
     newEndTime: exception.newEndTime,

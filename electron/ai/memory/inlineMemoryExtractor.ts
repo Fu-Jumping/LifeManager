@@ -770,6 +770,7 @@ const findConflictingActiveMemories = (
     includeInvalidated: false,
     includeExcluded: false,
     includeLocalOnly: false,
+    touchLastAccessed: false,
     limit: 30,
     nowIso,
   });
@@ -780,6 +781,7 @@ const findConflictingActiveMemories = (
         includeInvalidated: false,
         includeExcluded: false,
         includeLocalOnly: false,
+        touchLastAccessed: false,
         limit: 20,
         nowIso,
       })

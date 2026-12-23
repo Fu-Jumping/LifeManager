@@ -21,9 +21,11 @@ import type {
 import { attachPostWriteCheckToUndoToken } from './agentUndo';
 import type {
   AgentRegisteredTool,
+  AgentToolContext,
   AgentToolExecutionOutcome,
   AgentToolValidationResult,
 } from './toolContract';
+import { formatToolDisplayName } from '../../../src/shared/ai/userFacingCopy';
 import { serializeTypedUndoToken } from './undoTypes';
 
 export interface FocusControlToolsDeps {
@@ -108,6 +110,29 @@ const runtimeUnavailable = (): Extract<AgentToolExecutionOutcome, { kind: 'block
   recoverable: true,
 });
 
+const guardFocusToolContext = (
+  toolName: string,
+  ctx: AgentToolContext,
+): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null => {
+  if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(toolName)) {
+    return {
+      kind: 'blocked',
+      code: 'tool_not_allowed',
+      message: `当前对话状态下暂不允许执行「${formatToolDisplayName(toolName)}」。`,
+      recoverable: false,
+    };
+  }
+  if (ctx.signal?.aborted) {
+    return {
+      kind: 'blocked',
+      code: 'error',
+      message: '当前运行已取消，未执行操作。',
+      recoverable: false,
+    };
+  }
+  return null;
+};
+
 export const createFocusControlTools = (
   deps: FocusControlToolsDeps,
 ): AgentRegisteredTool[] => {
@@ -180,7 +205,9 @@ export const createFocusControlTools = (
       };
       return { ok: true, normalized: normalized as unknown as Record<string, unknown> };
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.start', ctx);
+      if (guardErr) return guardErr;
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
@@ -194,11 +221,41 @@ export const createFocusControlTools = (
         };
       }
       const input = args as unknown as FocusSessionStartInput;
+      if (deps.getSnapshot) {
+        const snap = deps.getSnapshot();
+        const selection = input.selection;
+        if (selection.type === 'task') {
+          const exists = (snap.tasks ?? []).some(
+            (t) => t.id === selection.taskId && !t.deletedAt,
+          );
+          if (!exists) {
+            return {
+              kind: 'blocked',
+              code: 'not_found',
+              message: `未找到要绑定专注的任务：${selection.taskId}`,
+              recoverable: true,
+            };
+          }
+        } else if (selection.type === 'habit') {
+          const exists = (snap.habits ?? []).some(
+            (h) => h.id === selection.habitId && !h.deletedAt && !h.archived,
+          );
+          if (!exists) {
+            return {
+              kind: 'blocked',
+              code: 'not_found',
+              message: `未找到要绑定专注的习惯：${selection.habitId}`,
+              recoverable: true,
+            };
+          }
+        }
+      }
       const snapshot = await deps.focusRuntime.start(input);
       return {
         kind: 'ok',
         data: { snapshot },
         summary: `已启动${input.mode === 'pomodoro' ? '番茄钟' : input.mode === 'stopwatch' ? '正计时' : '自定义'}专注「${input.selection.label}」。`,
+        mutatedCollections: ['focusSession'],
       };
     },
   };
@@ -212,7 +269,9 @@ export const createFocusControlTools = (
     riskTier: 'tier_a',
     readOnly: false,
     validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
-    execute: async () => {
+    execute: async (_args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.pause', ctx);
+      if (guardErr) return guardErr;
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
@@ -230,6 +289,7 @@ export const createFocusControlTools = (
         kind: 'ok',
         data: { snapshot },
         summary: `已暂停当前专注计时（${snapshot.displayTime}）。`,
+        mutatedCollections: ['focusSession'],
       };
     },
   };
@@ -243,7 +303,9 @@ export const createFocusControlTools = (
     riskTier: 'tier_a',
     readOnly: false,
     validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
-    execute: async () => {
+    execute: async (_args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.resume', ctx);
+      if (guardErr) return guardErr;
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
@@ -261,6 +323,7 @@ export const createFocusControlTools = (
         kind: 'ok',
         data: { snapshot },
         summary: `已恢复专注计时（${snapshot.displayTime}）。`,
+        mutatedCollections: ['focusSession'],
       };
     },
   };
@@ -268,12 +331,12 @@ export const createFocusControlTools = (
   const focusStopTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.stop',
-      description: '停止实时专注计时器。',
+      description: '停止实时专注计时器（不足 1 分钟时默认不保存虚假记录）。',
       parameters: {
         type: 'object',
         properties: {
-          save: { type: 'boolean' },
-          completed: { type: 'boolean' },
+          save: { type: 'boolean', description: '是否保存专注记录（默认 true，需至少专注满 1 分钟）' },
+          completed: { type: 'boolean', description: '仅在完整跑完整个目标时长时传 true；中途停止或不足 1 分钟请传 false' },
         },
       },
     },
@@ -294,7 +357,9 @@ export const createFocusControlTools = (
         },
       };
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.stop', ctx);
+      if (guardErr) return guardErr;
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
@@ -308,20 +373,32 @@ export const createFocusControlTools = (
         };
       }
       const save = args.save !== false;
-      const completed = args.completed === true;
+      const requestedCompleted = args.completed === true;
+      // 防止模型在刚启动（0 秒/不足 1 分钟）时误传 completed:true 伪造 1 分钟专注记录。
+      const liveElapsedSeconds = Math.max(0, Math.floor((current.elapsedMs ?? 0) / 1000));
+      const effectiveCompleted = requestedCompleted && liveElapsedSeconds >= 60;
       const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
-      const snapshot = await deps.focusRuntime.stop({ save, completed });
+      const snapshot = await deps.focusRuntime.stop({ save, completed: effectiveCompleted });
       const actuallySaved = snapshot.lastStopSaved === true;
+      const finalElapsedSeconds = Math.max(
+        liveElapsedSeconds,
+        Math.floor((snapshot.lastStoppedElapsedMs ?? snapshot.elapsedMs ?? 0) / 1000),
+      );
+      let persistedDurationMinutes = 0;
 
       let undoToken: string | undefined;
-      let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs'] : undefined;
+      let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs', 'focusSession'] : ['focusSession'];
 
       if (actuallySaved && beforeSnapshot && deps.getSnapshot) {
         const afterSnapshot = deps.getSnapshot();
         const beforeFocusIds = new Set((beforeSnapshot.focusLogs ?? []).map((item) => item.id));
-        const createdIds = (afterSnapshot.focusLogs ?? [])
-          .filter((item) => !beforeFocusIds.has(item.id))
-          .map((item) => item.id);
+        const createdLogs = (afterSnapshot.focusLogs ?? [])
+          .filter((item) => !beforeFocusIds.has(item.id));
+        const createdIds = createdLogs.map((item) => item.id);
+        persistedDurationMinutes = createdLogs.reduce(
+          (sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0),
+          0,
+        );
 
         if (createdIds.length > 0) {
           const afterTasksById = new Map((afterSnapshot.tasks ?? []).map((task) => [task.id, task]));
@@ -399,11 +476,17 @@ export const createFocusControlTools = (
 
       return {
         kind: 'ok',
-        data: { snapshot, saved: actuallySaved, completed },
+        data: {
+          snapshot,
+          saved: actuallySaved,
+          completed: effectiveCompleted,
+          elapsedSeconds: finalElapsedSeconds,
+          persistedDurationMinutes,
+        },
         summary: actuallySaved
-          ? '已停止专注计时并保存记录。'
+          ? `已停止专注计时并保存 ${persistedDurationMinutes || Math.max(1, Math.floor(finalElapsedSeconds / 60))} 分钟专注记录（实际计时 ${finalElapsedSeconds} 秒）。`
           : save
-            ? '已停止专注计时（未保存记录）。'
+            ? `已停止专注计时（实际计时仅 ${finalElapsedSeconds} 秒，不足 1 分钟，未保存记录）。`
             : '已停止并重置专注计时（未保存记录）。',
         ...(undoToken ? { undoToken } : {}),
         ...(mutatedCollections ? { mutatedCollections } : {}),
@@ -473,7 +556,9 @@ export const createFocusControlTools = (
       }
       return { ok: true, normalized: preview as Record<string, unknown> };
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.set_idle_preview', ctx);
+      if (guardErr) return guardErr;
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
@@ -482,6 +567,7 @@ export const createFocusControlTools = (
         kind: 'ok',
         data: { snapshot },
         summary: '已更新专注计时器空闲预览设置。',
+        mutatedCollections: ['focusSession'],
       };
     },
   };
@@ -559,7 +645,9 @@ export const createFocusControlTools = (
         },
       };
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      const guardErr = guardFocusToolContext('focus.floating_control', ctx);
+      if (guardErr) return guardErr;
       const action = args.action as
         | 'show'
         | 'hide'

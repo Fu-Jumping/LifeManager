@@ -2,6 +2,7 @@
 name: planning-and-study
 category: planning
 composability: primary
+forbid-with-emotion: distressed crisis
 description: "结合课表精力排期调期、长期项目里程碑、专注陪跑与学业备考拆解。[不触发] 纯崩溃倾诉或纯日记回顾。"
 ---
 

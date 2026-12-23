@@ -3,6 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
+  assertNoSymlinkSegments,
+  assertRealRelativePathSafe,
+} from './notes/notesSecurity';
+import {
   assertValidMoveTarget,
   cleanupNotesMetaOnDelete,
   isMarkdownFileName,
@@ -267,14 +271,19 @@ export const resolveSafeNotesTarget = async (
     return { ok: false, outcome: pathDenied('仅允许操作 .md 后缀的 Markdown 笔记文件') };
   }
 
-  // 符号链接逃逸检查：若根目录与目标祖先存在，确认 realpath 仍在 realRoot 内
+  // 符号链接与同根隐藏目录（如 .lifemanager/）逃逸检查：逐段 lstat + realpath 相对段二次校验
+  const symlinkCheck = await assertNoSymlinkSegments(resolvedRoot, candidatePath);
+  if (!symlinkCheck.ok) {
+    return { ok: false, outcome: pathDenied(symlinkCheck.reason) };
+  }
   if (await pathExists(resolvedRoot)) {
     const realRoot = await fs.realpath(resolvedRoot);
     const deepestAncestor = await resolveDeepestExistingAncestor(candidatePath);
     if (deepestAncestor) {
       const realAncestor = await fs.realpath(deepestAncestor);
-      if (!isWithinResolvedRoot(realAncestor, realRoot)) {
-        return { ok: false, outcome: pathDenied('检测到符号链接越界，已拒绝访问') };
+      const realCheck = assertRealRelativePathSafe(realRoot, realAncestor);
+      if (!realCheck.ok) {
+        return { ok: false, outcome: pathDenied(realCheck.reason) };
       }
     }
   }
@@ -2103,18 +2112,27 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
         }
 
+        const isCaseOnlyRename =
+          sourceResolved.relativePath.toLowerCase() === targetResolved.relativePath.toLowerCase()
+          && sourceResolved.relativePath !== targetResolved.relativePath;
+        let autoCreateTargetParent = false;
+
         try {
           await assertValidMoveTarget(sourceResolved.resolvedPath, targetResolved.resolvedPath);
         } catch (error) {
           const code = (error as { code?: string })?.code;
           const msg = error instanceof Error ? error.message : '移动或重命名目标不合法';
-          if (code === 'TARGET_ALREADY_EXISTS') {
+          if (code === 'TARGET_ALREADY_EXISTS' && isCaseOnlyRename) {
+            // Windows / macOS 大小写不敏感文件系统上的仅大小写改名合法放行，落盘时走两步临时名迁移。
+          } else if (code === 'TARGET_PARENT_MISSING' && toolName === 'notes.move') {
+            autoCreateTargetParent = true;
+          } else if (code === 'TARGET_ALREADY_EXISTS') {
             return { ok: false, outcome: { kind: 'blocked', code: 'version_conflict', message: msg, recoverable: true } };
-          }
-          if (code === 'TARGET_PARENT_MISSING') {
+          } else if (code === 'TARGET_PARENT_MISSING') {
             return { ok: false, outcome: { kind: 'blocked', code: 'not_found', message: msg, recoverable: true } };
+          } else {
+            return { ok: false, outcome: { kind: 'blocked', code: 'invalid_args', message: msg, recoverable: true } };
           }
-          return { ok: false, outcome: { kind: 'blocked', code: 'invalid_args', message: msg, recoverable: true } };
         }
 
         const realRoot = await fs.realpath(sourceResolved.rootPath);
@@ -2133,15 +2151,17 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             notePath: file.relativePath,
             expectedContentHash: file.contentHash,
           })),
-          {
-            collection: 'notes' as const,
-            entityId: targetResolved.relativePath,
-            notePath: targetResolved.relativePath,
-            expectedContentHash: null,
-          },
+          ...(!isCaseOnlyRename
+            ? [{
+                collection: 'notes' as const,
+                entityId: targetResolved.relativePath,
+                notePath: targetResolved.relativePath,
+                expectedContentHash: null,
+              }]
+            : []),
         ];
         const srcFp = await computePathTreeFingerprint(sourceResolved.resolvedPath, sourceResolved.rootPath);
-        const dstExists = await pathExists(targetResolved.resolvedPath);
+        const dstExists = isCaseOnlyRename ? false : await pathExists(targetResolved.resolvedPath);
         const customOccToken = computeSha256(JSON.stringify({ srcFp, dstExists }));
 
         return {
@@ -2156,7 +2176,31 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             expectedVersions,
             customOccToken,
             execute: async () => {
-              await fs.rename(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+              if (autoCreateTargetParent) {
+                const targetParent = path.dirname(targetResolved.resolvedPath);
+                await fs.mkdir(targetParent, { recursive: true });
+                const parentSymlinkCheck = await assertNoSymlinkSegments(sourceResolved.rootPath, targetParent);
+                if (!parentSymlinkCheck.ok) {
+                  return pathDenied(parentSymlinkCheck.reason);
+                }
+                const realParent = await fs.realpath(targetParent);
+                const parentRealCheck = assertRealRelativePathSafe(realRoot, realParent);
+                if (!parentRealCheck.ok) {
+                  return pathDenied(parentRealCheck.reason);
+                }
+              }
+              if (isCaseOnlyRename) {
+                const tempTarget = `${targetResolved.resolvedPath}.lm-case-rename-${randomUUID().slice(0, 8)}`;
+                await fs.rename(sourceResolved.resolvedPath, tempTarget);
+                try {
+                  await fs.rename(tempTarget, targetResolved.resolvedPath);
+                } catch (renameErr) {
+                  await fs.rename(tempTarget, sourceResolved.resolvedPath).catch(() => undefined);
+                  throw renameErr;
+                }
+              } else {
+                await fs.rename(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+              }
               await migrateNotesMetaOnPathChange(
                 sourceResolved.rootPath,
                 sourceResolved.resolvedPath,
@@ -2629,7 +2673,18 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               ],
               customOccToken,
               execute: async () => {
-                await fs.mkdir(path.dirname(targetResolved.resolvedPath), { recursive: true });
+                const targetParent = path.dirname(targetResolved.resolvedPath);
+                await fs.mkdir(targetParent, { recursive: true });
+                const restoreRealRoot = await fs.realpath(targetResolved.rootPath);
+                const parentSymlinkCheck = await assertNoSymlinkSegments(targetResolved.rootPath, targetParent);
+                if (!parentSymlinkCheck.ok) {
+                  return pathDenied(parentSymlinkCheck.reason);
+                }
+                const realParent = await fs.realpath(targetParent);
+                const parentRealCheck = assertRealRelativePathSafe(restoreRealRoot, realParent);
+                if (!parentRealCheck.ok) {
+                  return pathDenied(parentRealCheck.reason);
+                }
                 await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
 
                 const currentMeta = await readNotesMetaFromRoot(targetResolved.rootPath);

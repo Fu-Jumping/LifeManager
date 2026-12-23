@@ -1212,7 +1212,10 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     }
 
     const payload = parseJsonPayload(event.data, 'chat-completions');
-    if (event.event === 'error') {
+    if (
+      event.event === 'error'
+      || (isPlainObject(payload) && isPlainObject(payload.error) && !Array.isArray(payload.choices))
+    ) {
       throw new ProviderValidationHttpError(
         200,
         extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
@@ -1466,7 +1469,11 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     const payload = parseJsonPayload(event.data, 'responses');
     const effectiveEventName = resolveResponsesEventName(event.event, payload);
 
-    if (effectiveEventName === 'error' || effectiveEventName === 'response.failed') {
+    if (
+      effectiveEventName === 'error'
+      || effectiveEventName === 'response.failed'
+      || (isPlainObject(payload) && isPlainObject(payload.error) && (!effectiveEventName || effectiveEventName === 'message'))
+    ) {
       throw new ProviderValidationHttpError(
         200,
         extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
@@ -1479,7 +1486,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       this.usage = eventUsage;
     }
 
-    if (effectiveEventName === 'response.completed') {
+    if (effectiveEventName === 'response.completed' || effectiveEventName === 'response.incomplete') {
       this.completedPayload = payload;
       return;
     }

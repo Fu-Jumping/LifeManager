@@ -689,6 +689,7 @@ export const consolidateOfflineMemories = (
     includeInvalidated: false,
     includeExcluded: false,
     memoryTypes: ['semantic'],
+    touchLastAccessed: false,
     limit: 100,
     nowIso,
   });
@@ -796,6 +797,7 @@ export const consolidateOfflineMemories = (
           includeInvalidated: false,
           includeExcluded: false,
           includeLocalOnly: false,
+          touchLastAccessed: false,
           limit: 100,
           nowIso,
         });

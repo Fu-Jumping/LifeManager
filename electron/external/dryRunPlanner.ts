@@ -345,6 +345,7 @@ const collectTextFilesRecursive = async (
   rootDir: string,
   currentDir: string,
   out: Map<string, string>,
+  dirs?: Set<string>,
 ): Promise<void> => {
   let entries;
   try {
@@ -362,7 +363,10 @@ const collectTextFilesRecursive = async (
       continue;
     }
     if (entry.isDirectory()) {
-      await collectTextFilesRecursive(rootDir, fullPath, out);
+      if (dirs && !entry.name.startsWith('.')) {
+        dirs.add(toPosixRel(rootDir, fullPath));
+      }
+      await collectTextFilesRecursive(rootDir, fullPath, out, dirs);
       continue;
     }
     if (entry.isFile()) {
@@ -418,6 +422,8 @@ const copyDirectorySafely = async (srcDir: string, destDir: string): Promise<voi
 const diffNotesFiles = (
   beforeFiles: Map<string, string>,
   afterFiles: Map<string, string>,
+  beforeDirs?: Set<string>,
+  afterDirs?: Set<string>,
 ): { affectedPaths: string[]; diffs: DryRunFieldDiff[] } => {
   const diffs: DryRunFieldDiff[] = [];
   const affectedPaths: string[] = [];
@@ -459,6 +465,25 @@ const diffNotesFiles = (
         changeType: 'modified',
         before: beforeContent,
         after: afterContent,
+      });
+    }
+  }
+
+  if (beforeDirs && afterDirs) {
+    const allDirs = Array.from(new Set([...beforeDirs, ...afterDirs])).sort();
+    for (const dirPath of allDirs) {
+      const existedBefore = beforeDirs.has(dirPath);
+      const existsAfter = afterDirs.has(dirPath);
+      if (existedBefore === existsAfter) continue;
+      affectedPaths.push(dirPath);
+      diffs.push({
+        target: `notes:${dirPath}/`,
+        collection: 'notes',
+        path: dirPath,
+        field: 'directory',
+        changeType: existsAfter ? 'added' : 'removed',
+        before: existedBefore ? dirPath : null,
+        after: existsAfter ? dirPath : null,
       });
     }
   }
@@ -652,6 +677,7 @@ export const runDryRunPreview = async (
   let sandboxFocusRuntime: FocusSessionRuntime | null = null;
   let beforeMemorySnapshot: SandboxMemorySnapshot | null = null;
   const beforeFiles = new Map<string, string>();
+  const beforeDirs = new Set<string>();
   const needsNotesSandbox = input.toolName.startsWith('notes.');
 
   try {
@@ -660,7 +686,7 @@ export const runDryRunPreview = async (
       const realNotesRoot = input.getNotesRoot ? await input.getNotesRoot() : null;
       if (typeof realNotesRoot === 'string' && realNotesRoot.trim()) {
         await copyDirectorySafely(realNotesRoot.trim(), sandboxNotesRoot);
-        await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, beforeFiles);
+        await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, beforeFiles, beforeDirs);
       }
     }
 
@@ -701,8 +727,8 @@ export const runDryRunPreview = async (
         },
         now: () => fixedNowMs,
         monotonicNow: () => fixedNowMs,
-        setInterval: (() => 0 as unknown as ReturnType<typeof setInterval>) as typeof setInterval,
-        clearInterval: (() => undefined) as typeof clearInterval,
+        setInterval: (() => 0) as unknown as typeof setInterval,
+        clearInterval: (() => undefined) as unknown as typeof clearInterval,
       });
     }
 
@@ -787,10 +813,11 @@ export const runDryRunPreview = async (
         ? diffSandboxMemorySnapshots(beforeMemorySnapshot, readSandboxMemorySnapshot(sandboxMemoryDb))
         : { affectedCollections: [] as string[], diffs: [] as DryRunFieldDiff[] };
     const afterFiles = new Map<string, string>();
+    const afterDirs = new Set<string>();
     if (sandboxNotesRoot) {
-      await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, afterFiles);
+      await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, afterFiles, afterDirs);
     }
-    const notesDiff = diffNotesFiles(beforeFiles, afterFiles);
+    const notesDiff = diffNotesFiles(beforeFiles, afterFiles, beforeDirs, afterDirs);
 
     const affectedCollections = Array.from(
       new Set([

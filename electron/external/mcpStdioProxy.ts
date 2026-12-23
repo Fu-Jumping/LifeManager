@@ -549,8 +549,9 @@ export const ensureBridgeOnline = async (
         return candidate;
       }
       if (exitedBeforeReady) {
-        const reason = spawnError
-          ? `拉起进程失败: ${spawnError.message}`
+        const capturedSpawnError = spawnError as Error | null;
+        const reason = capturedSpawnError
+          ? `拉起进程失败: ${capturedSpawnError.message}`
           : `后台进程提前退出（code=${String(earlyExitCode)}, signal=${String(earlyExitSignal)}）`;
         await writeCooldown(cooldownPath, launchCooldownMs, reason);
         throw new Error(`${reason}，发现文件：${discoveryPath}`);

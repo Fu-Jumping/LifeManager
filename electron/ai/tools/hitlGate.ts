@@ -217,7 +217,7 @@ const lookupCollectionVersion = (
 
   if (collection === 'countdowns') {
     const countdowns: readonly Countdown[] = snapshot.countdowns ?? [];
-    const match = countdowns.find((item) => item.id === entityId);
+    const match = countdowns.find((item) => item.id === entityId && isActiveEntity(item as VersionedEntityLike));
     if (!match) {
       return { exists: false, version: null };
     }
@@ -418,12 +418,19 @@ export const verifyExpectedVersions = async (
     }
 
     if (expectedVersion.collection === 'memoryItems') {
+      const expectedUpdatedAt = expectedVersion.expectedUpdatedAt ?? null;
+      const expectedHash = expectedVersion.expectedContentHash;
       if (!input.readMemoryVersion) {
+        conflicts.push({
+          collection: expectedVersion.collection,
+          entityId: expectedVersion.entityId,
+          expected: expectedHash ?? expectedUpdatedAt,
+          actual: null,
+          reason: 'memory_reader_unavailable',
+        });
         continue;
       }
       const liveMemory = input.readMemoryVersion(expectedVersion.entityId);
-      const expectedUpdatedAt = expectedVersion.expectedUpdatedAt ?? null;
-      const expectedHash = expectedVersion.expectedContentHash;
 
       if (expectedUpdatedAt === null && (expectedHash === undefined || expectedHash === null)) {
         if (liveMemory !== null) {

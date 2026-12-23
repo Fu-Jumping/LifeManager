@@ -70,8 +70,14 @@ export interface BridgeBeginBatchRequest {
   summary?: string;
 }
 
+export interface BridgeCommitBatchOptions {
+  clientId?: ExternalClientId | string;
+}
+
 export interface BridgeUndoBatchOptions {
   force?: boolean;
+  clientId?: ExternalClientId | string;
+  scope?: BridgeScope;
 }
 
 export interface BridgeBatchOperationResult {
@@ -88,7 +94,10 @@ export interface ExternalBridgeExecutor {
   readonly handlesAutoBatch?: boolean;
   executeTool: (request: BridgeExecuteToolRequest) => Promise<BridgeExecuteToolResponse>;
   beginBatch: (request: BridgeBeginBatchRequest) => Promise<BridgeBatchOperationResult>;
-  commitBatch: (batchId: string) => Promise<BridgeBatchOperationResult>;
+  commitBatch: (
+    batchId: string,
+    options?: BridgeCommitBatchOptions,
+  ) => Promise<BridgeBatchOperationResult>;
   undoBatch: (
     batchId: string,
     options?: BridgeUndoBatchOptions,

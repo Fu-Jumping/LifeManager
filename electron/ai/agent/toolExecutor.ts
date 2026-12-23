@@ -207,6 +207,7 @@ const executeSingleToolCall = async (params: {
 
   if (outcome.kind === 'needs_approval') {
     if (resumed) {
+      const blockedText = '确认状态核对未通过，本次操作未保存，请重新试一次。';
       upsertToolTraceItem(toolTrace, {
         toolCallId,
         toolName,
@@ -215,9 +216,16 @@ const executeSingleToolCall = async (params: {
         status: 'blocked',
         argumentSummary,
         errorCode: 'unexpected_needs_approval',
-        errorMessage: '确认状态核对未通过，本次操作未保存，请重新试一次。',
+        errorMessage: blockedText,
         durationMs,
       });
+      emitDelta('tool-call-result', JSON.stringify({
+        toolCallId,
+        toolName,
+        status: 'blocked',
+        code: 'unexpected_needs_approval',
+        error: blockedText,
+      }), step);
       return {
         kind: 'blocked',
         outcome,
@@ -228,7 +236,7 @@ const executeSingleToolCall = async (params: {
           '确认状态核对未通过，本次操作未保存。',
           false,
         ),
-        userFacingError: '确认状态核对未通过，本次操作未保存，请重新试一次。',
+        userFacingError: blockedText,
       };
     }
 
@@ -371,7 +379,10 @@ export const executeToolCallBatch = async (params: {
     ...(state.incognito ? { incognito: true } : {}),
   };
 
-  const executePreparedCall = async (item: PreparedBatchCall): Promise<void> => {
+  const executePreparedCall = async (
+    item: PreparedBatchCall,
+    options?: { skipStagnationTracking?: boolean },
+  ): Promise<void> => {
     if (aborted || effectiveSignal?.aborted) {
       aborted = true;
       return;
@@ -436,11 +447,34 @@ export const executeToolCallBatch = async (params: {
     }
 
     if (state.forceFinalAnswer) {
-      toolMessageByIndex.set(callIndex, formatBlockedToolMessage(call.id, call.name, 'loop_stopped', '已达到本轮操作次数限制，未继续执行下一步。', false));
+      const stopMsg = '已达到本轮操作次数限制，未继续执行下一步。';
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: effectiveRiskTier,
+        status: 'blocked',
+        argumentSummary,
+        errorCode: 'loop_stopped',
+        errorMessage: stopMsg,
+        durationMs: 0,
+      });
+      emitDelta('tool-call-result', JSON.stringify({
+        toolCallId: call.id,
+        toolName: call.name,
+        status: 'blocked',
+        code: 'loop_stopped',
+        error: stopMsg,
+      }), step);
+      toolMessageByIndex.set(callIndex, formatBlockedToolMessage(call.id, call.name, 'loop_stopped', stopMsg, false));
       return;
     }
 
-    if (isConsecutiveRepeatStagnation(state.recentCallSignatures, signature) || isPingPongStagnation(state.recentCallSignatures, signature)) {
+    if (
+      !options?.skipStagnationTracking
+      && (isConsecutiveRepeatStagnation(state.recentCallSignatures, signature)
+        || isPingPongStagnation(state.recentCallSignatures, signature))
+    ) {
       state.forceFinalAnswer = true;
       state.recentCallSignatures.push(signature);
       upsertToolTraceItem(state.toolTrace, {
@@ -461,7 +495,9 @@ export const executeToolCallBatch = async (params: {
       return;
     }
 
-    state.recentCallSignatures.push(signature);
+    if (!options?.skipStagnationTracking) {
+      state.recentCallSignatures.push(signature);
+    }
 
     if (registeredTool.readOnly === true && state.readCache.has(signature)) {
       const cached = state.readCache.get(signature)!;
@@ -566,10 +602,12 @@ export const executeToolCallBatch = async (params: {
         uniqueReads.push(item);
       }
     }
-    await runWithConcurrencyLimit(uniqueReads, READ_ONLY_CONCURRENCY_LIMIT, executePreparedCall);
+    await runWithConcurrencyLimit(uniqueReads, READ_ONLY_CONCURRENCY_LIMIT, (item) =>
+      executePreparedCall(item));
     if (!aborted) {
       for (const item of duplicateReads) {
-        await executePreparedCall(item);
+        // 同批内去重的重复读直接命中本批结果，不重复累计停滞签名，避免误杀同批合法写入。
+        await executePreparedCall(item, { skipStagnationTracking: true });
         if (aborted) break;
       }
     }
@@ -667,6 +705,7 @@ export const executeApprovedPendingDrafts = async (params: {
         currentToolCallId: draft.toolCallId,
         ...(Array.isArray(draft.expectedVersions) ? { expectedVersions: draft.expectedVersions } : {}),
         ...(draft.idempotencyKey ? { idempotencyKey: draft.idempotencyKey } : {}),
+        ...(draft.customOccToken !== undefined ? { customOccToken: draft.customOccToken } : {}),
       },
       toolTrace: workingTrace,
       deps,

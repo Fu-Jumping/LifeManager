@@ -227,6 +227,8 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'SCOPE_INSUFFICIENT':
     case 'GROUP_FORBIDDEN':
     case 'TOOL_FORBIDDEN':
+    case 'CLIENT_MISMATCH':
+    case 'CLIENT_DISABLED':
     case 'tool_not_allowed':
     case 'path_denied':
     case 'permission_denied':
@@ -612,7 +614,13 @@ export function createExternalBridgeServer(
       }
 
       deps.onActivity?.({ method, path: pathname, clientId: resolvedAuth.clientId });
-      const result = await deps.executor.commitBatch(batchId);
+      const commitClientId =
+        resolvedAuth.tokenType === 'master' && resolvedAuth.clientId === 'external'
+          ? 'master'
+          : resolvedAuth.clientId;
+      const result = await deps.executor.commitBatch(batchId, {
+        clientId: commitClientId,
+      });
       sendJson(
         res,
         result.ok ? 200 : mapExecutorErrorStatus(result.errorCode),
@@ -660,10 +668,15 @@ export function createExternalBridgeServer(
       }
 
       deps.onActivity?.({ method, path: pathname, clientId: resolvedAuth.clientId });
-      const result =
-        body.force === true
-          ? await deps.executor.undoBatch(batchId, { force: true })
-          : await deps.executor.undoBatch(batchId);
+      const undoClientId =
+        resolvedAuth.tokenType === 'master' && resolvedAuth.clientId === 'external'
+          ? 'master'
+          : resolvedAuth.clientId;
+      const result = await deps.executor.undoBatch(batchId, {
+        ...(body.force === true ? { force: true } : {}),
+        clientId: undoClientId,
+        scope: effectiveScope,
+      });
       sendJson(
         res,
         result.ok ? 200 : mapExecutorErrorStatus(result.errorCode),

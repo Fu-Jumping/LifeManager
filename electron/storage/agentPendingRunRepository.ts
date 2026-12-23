@@ -92,6 +92,10 @@ const mapPendingRunRow = (row: RawPendingRunRow): AgentPendingRun => ({
 
 export interface AgentPendingRunRepository {
   savePendingRun: (input: SavePendingRunInput) => AgentPendingRun;
+  compareAndUpdatePendingRun?: (
+    input: SavePendingRunInput,
+    expectedUpdatedAt: string,
+  ) => TransitionRunStatusResult;
   getPendingRun: (runId: string) => AgentPendingRun | null;
   listAwaitingRuns: (sessionId?: string) => AgentPendingRun[];
   transitionRunStatus: (
@@ -137,6 +141,15 @@ export const createAgentPendingRunRepository = (
     UPDATE "agent_pending_runs"
     SET status = ?, updated_at = ?
     WHERE run_id = ? AND status = ?
+  `);
+  const compareAndUpdateStmt = db.prepare(`
+    UPDATE "agent_pending_runs"
+    SET state_json = ?,
+        expected_versions_json = ?,
+        idempotency_key = ?,
+        expires_at = ?,
+        updated_at = ?
+    WHERE run_id = ? AND status = 'awaiting_approval' AND updated_at = ?
   `);
   const expireStmt = db.prepare(`
     UPDATE "agent_pending_runs"
@@ -232,8 +245,50 @@ export const createAgentPendingRunRepository = (
     return hasIdempotencyStmt.get(idempotencyKey.trim()) !== undefined;
   };
 
+  const compareAndUpdatePendingRun = (
+    input: SavePendingRunInput,
+    expectedUpdatedAt: string,
+  ): TransitionRunStatusResult => {
+    const normalizedExpectedUpdatedAt = normalizeUtcIso(expectedUpdatedAt);
+    const createdAt = normalizeUtcIso(input.createdAt ?? new Date().toISOString());
+    const updatedAt = normalizeUtcIso(input.updatedAt ?? new Date().toISOString());
+    const expiresAt = normalizeUtcIso(input.expiresAt ?? computeDefaultExpiresAt(createdAt));
+    const serializedState =
+      typeof input.stateJson === 'string' ? input.stateJson : JSON.stringify(input.stateJson);
+    const expectedVersionsJson = JSON.stringify(input.expectedVersions ?? []);
+    const idempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
+        ? input.idempotencyKey.trim()
+        : null;
+
+    const execute = db.transaction((): TransitionRunStatusResult => {
+      const result = compareAndUpdateStmt.run(
+        serializedState,
+        expectedVersionsJson,
+        idempotencyKey,
+        expiresAt,
+        updatedAt,
+        input.runId,
+        normalizedExpectedUpdatedAt,
+      );
+      const current = getPendingRun(input.runId);
+      if (result.changes === 1) {
+        return { ok: true, transitioned: true, run: current };
+      }
+      return {
+        ok: false,
+        transitioned: false,
+        reason: current === null ? 'not_found' : 'status_mismatch',
+        run: current,
+      };
+    });
+
+    return execute();
+  };
+
   return {
     savePendingRun,
+    compareAndUpdatePendingRun,
     getPendingRun,
     listAwaitingRuns,
     transitionRunStatus,

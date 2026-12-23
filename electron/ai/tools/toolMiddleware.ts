@@ -676,7 +676,8 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
         )
         : undefined;
       const storedCustomOccToken = approved
-        ? (pendingCustomTokenByKey.get(idempotencyKey)
+        ? (ctx.customOccToken
+          ?? pendingCustomTokenByKey.get(idempotencyKey)
           ?? (runCallKey ? pendingCustomTokenByRunCall.get(runCallKey) : undefined))
         : undefined;
 
@@ -753,6 +754,7 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
           args: plan.draftArgs,
           expectedVersions: plan.expectedVersions,
           idempotencyKey,
+          ...(plan.customOccToken !== undefined ? { customOccToken: plan.customOccToken } : {}),
         };
         return { kind: 'needs_approval', draft };
       }

@@ -38,6 +38,12 @@ export interface SkillToolsDeps {
     runId: string,
     ctx: AgentToolContext,
   ) => boolean;
+  /** 同会话前序近期轮次是否已加载过同一技能正文（避免多轮重复灌入 4KB 全文）。 */
+  wasSkillBodyInjectedInSession?: (
+    runId: string,
+    skillName: string,
+    ctx: AgentToolContext,
+  ) => boolean;
 }
 
 const blocked = (
@@ -147,9 +153,17 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
         return blocked(blockCode, activation.message, false);
       }
 
+      const alreadyInSession =
+        !activation.alreadyActive
+        && deps.wasSkillBodyInjectedInSession?.(ctx.runId, loaded.summary.name, ctx) === true;
+
       if (!activation.alreadyActive) {
         deps.onSkillLoaded?.(ctx.runId, loaded.summary, loaded.body);
       }
+
+      const returnedBody = alreadyInSession
+        ? `（本会话前序轮次已加载过「${formatSkillDisplayName(loaded.summary.name)}」完整规程，本轮已继续保持激活，请直接按已掌握规程执行；如需查阅模板可调用 skills.read_reference。）`
+        : loaded.body;
 
       return {
         kind: 'ok',
@@ -157,13 +171,14 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
           name: loaded.summary.name,
           category: loaded.summary.category,
           composability: loaded.summary.composability,
-          body: loaded.body,
+          body: returnedBody,
+          ...(alreadyInSession ? { deduplicatedFromSessionHistory: true } : {}),
           references: loaded.summary.references,
           effectiveAllowedTools: activation.effectiveAllowedTools,
           alreadyActive: activation.alreadyActive,
         },
-        summary: activation.alreadyActive
-          ? `已开启「${formatSkillDisplayName(loaded.summary.name)}」引导方式。`
+        summary: activation.alreadyActive || alreadyInSession
+          ? `已延续「${formatSkillDisplayName(loaded.summary.name)}」引导方式。`
           : `已准备「${formatSkillDisplayName(loaded.summary.name)}」引导方式。`,
       };
     },

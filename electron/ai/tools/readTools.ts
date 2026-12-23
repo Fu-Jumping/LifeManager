@@ -1,5 +1,8 @@
-import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
+import {
+  resolveScheduledCoursesForDate,
+  selectActiveSemesterForRead,
+} from './sharedCourseSchedule';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -37,7 +40,6 @@ import {
   formatLogicalDate,
   normalizeDayStartHour,
 } from '../../../src/utils/logicalDate';
-import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import {
   resolveTasksForDate,
   resolveTasksForDateRange,
@@ -112,6 +114,7 @@ const QUERYABLE_COLLECTIONS = [
   'focusLogs',
   'sleepRecords',
   'dietRecords',
+  'dietFavorites',
   'waterRecords',
   'countdowns',
   'courses',
@@ -384,126 +387,12 @@ const matchesDateRange = (
       if (end && createdDate > end) return false;
       return true;
     }
-    case 'courses': {
-      // 课程实际匹配由 records.query 中的课程排课展开完成；此处保留全量放行兜底。
+    case 'courses':
+    case 'dietFavorites': {
+      // 课程由 records.query 排课展开过滤；常吃收藏为长期收藏库，不受日期范围裁切。
       return true;
     }
   }
-};
-
-interface ResolvedDailyCourseItem {
-  courseId: string;
-  name: string;
-  teacher: string | null;
-  startTime: string;
-  endTime: string;
-  location: string | null;
-  modified: boolean;
-  cancelled: boolean;
-  exceptionId: string | null;
-  exceptionNote: string | null;
-  courseNote: string | null;
-  linkedTaskIds: string[];
-}
-
-const selectActiveSemesterForRead = (semesters: readonly Semester[]): Semester | null => {
-  const active = semesters.filter((sem) => isNotDeleted(sem) && isValidIsoDate(sem.startDate));
-  if (active.length === 0) {
-    return null;
-  }
-  const current = active.filter((sem) => sem.isCurrent);
-  const pool = current.length > 0 ? current : active;
-  return [...pool].sort((left, right) => {
-    const dateCmp = right.startDate.localeCompare(left.startDate);
-    if (dateCmp !== 0) return dateCmp;
-    return String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? ''));
-  })[0]!;
-};
-
-const getIsoWeekdayForRead = (isoDate: string): number => {
-  const [year, month, day] = isoDate.split('-').map(Number);
-  const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-  return dow === 0 ? 7 : dow;
-};
-
-const resolveScheduledCoursesForDate = (
-  snapshot: DBData,
-  isoDate: string,
-  options?: { semesterOverride?: Semester | null },
-): ResolvedDailyCourseItem[] => {
-  const activeSemester = options?.semesterOverride !== undefined
-    ? options.semesterOverride
-    : selectActiveSemesterForRead(snapshot.semesters ?? []);
-  const isoWeekday = getIsoWeekdayForRead(isoDate);
-  const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-  const weekNumber = activeSemester
-    ? resolveSemesterWeekNumber(activeSemester.startDate, isoDate, startOfWeek)
-    : null;
-
-  const isWithinSemester = activeSemester === null
-    || (weekNumber !== null
-      && weekNumber >= 1
-      && (activeSemester.totalWeeks <= 0 || weekNumber <= activeSemester.totalWeeks));
-
-  if (!isWithinSemester) {
-    return [];
-  }
-
-  const activeCourses = (snapshot.courses ?? []).filter((course) =>
-    isCourseVisibleInSemester(course, activeSemester, snapshot.semesters ?? []),
-  );
-
-  const activeExceptions = (snapshot.courseExceptions ?? []).filter((ex) => isNotDeleted(ex));
-  const items: ResolvedDailyCourseItem[] = [];
-
-  for (const course of activeCourses) {
-    const courseExs = activeExceptions.filter(
-      (ex) => ex.courseId === course.id && ex.originalDate === isoDate,
-    );
-    const isCancelled = courseExs.some((ex) => ex.type === 'cancel');
-    const modifyEx = [...courseExs].reverse().find((ex) => ex.type === 'modify');
-    const noteEx = [...courseExs].reverse().find((ex) => ex.type === 'note');
-
-    for (const slot of course.schedule ?? []) {
-      const weekdayMatches = slot.dayOfWeek === isoWeekday
-        || (isoWeekday === 7 && slot.dayOfWeek === 0);
-      if (!weekdayMatches) {
-        continue;
-      }
-
-      if (weekNumber !== null) {
-        if (weekNumber < slot.startWeek || weekNumber > slot.endWeek) {
-          continue;
-        }
-        if (slot.weekType === 'odd' && weekNumber % 2 === 0) {
-          continue;
-        }
-        if (slot.weekType === 'even' && weekNumber % 2 !== 0) {
-          continue;
-        }
-      } else if (slot.weekType !== 'all') {
-        continue;
-      }
-
-      const cancelEx = [...courseExs].reverse().find((ex) => ex.type === 'cancel');
-      items.push({
-        courseId: course.id,
-        name: course.name,
-        teacher: course.teacher ?? null,
-        startTime: modifyEx?.newStartTime ?? slot.startTime,
-        endTime: modifyEx?.newEndTime ?? slot.endTime,
-        location: modifyEx?.newLocation ?? slot.location ?? course.defaultLocation ?? null,
-        modified: Boolean(modifyEx),
-        cancelled: isCancelled,
-        exceptionId: cancelEx?.id ?? modifyEx?.id ?? noteEx?.id ?? null,
-        exceptionNote: modifyEx?.note ?? noteEx?.note ?? cancelEx?.reason ?? null,
-        courseNote: course.note ?? null,
-        linkedTaskIds: Array.isArray(course.linkedTaskIds) ? [...course.linkedTaskIds] : [],
-      });
-    }
-  }
-
-  return items.sort((left, right) => left.startTime.localeCompare(right.startTime));
 };
 
 const courseMatchesDateSpan = (
@@ -527,7 +416,7 @@ const courseMatchesDateSpan = (
     (sem) => isNotDeleted(sem) && sem.id === course.semesterId && isValidIsoDate(sem.startDate),
   );
   const semesterOverride = courseSemester ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
-  const spanDays = Math.min(62, Math.max(0, diffDays(start, end)) + 1);
+  const spanDays = Math.min(62, Math.max(0, diffDays(start, end) ?? 0) + 1);
   for (let offset = 0; offset < spanDays; offset += 1) {
     const checkDate = addDays(start, offset);
     const scheduled = resolveScheduledCoursesForDate(snapshot, checkDate, { semesterOverride });
@@ -575,9 +464,11 @@ const matchesStatusFilter = (
 
 const TASK_SCENE_ZH_ALIASES: Record<string, string> = {
   study: '学习',
-  work: '工作',
   life: '生活',
-  health: '健康',
+  internship: '实习 工作',
+  club: '社团 组织',
+  self_growth: '自我成长 健身 健康',
+  finance: '财务 理财',
 };
 
 const collectSearchableText = (
@@ -607,6 +498,8 @@ const collectSearchableText = (
       return pick(item.memo, item.tags);
     case 'dietRecords':
       return pick(item.name, item.type, item.feeling, item.tags);
+    case 'dietFavorites':
+      return pick(item.name, item.tags);
     case 'waterRecords':
       return pick(item.date);
     case 'countdowns':
@@ -661,6 +554,7 @@ const getPrimaryDateKey = (
       return typeof item.originalDate === 'string' ? item.originalDate : '';
     case 'habits':
     case 'courses':
+    case 'dietFavorites':
       return typeof item.createdAt === 'string'
         ? formatLocalDateFromIso(item.createdAt, dayStartHour)
         : '';
@@ -713,16 +607,16 @@ const normalizeReadableProgressConfig = (
     typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) && rawCurrent >= 0
       ? rawCurrent
       : 0;
-  const fallbackMinutes =
+  // 非天单位的计时型项目以 task.timeSpent 为权威分钟真源，避免仅更新 timeSpent 后读到陈旧 currentCount。
+  const effectiveMinutes =
     isTimeNonDay
-    && normalizedRawCurrent === 0
     && typeof taskTimeSpent === 'number'
     && Number.isFinite(taskTimeSpent)
-    && taskTimeSpent > 0
+    && taskTimeSpent >= 0
       ? taskTimeSpent
       : normalizedRawCurrent;
   const currentCount = isTimeNonDay
-    ? fromMinutes(fallbackMinutes, progressConfig.unit)
+    ? fromMinutes(effectiveMinutes, progressConfig.unit)
     : normalizedRawCurrent;
   const rawTotal = progressConfig.total;
   const legacyTarget = (progressConfig as unknown as { targetCount?: unknown }).targetCount;
@@ -738,7 +632,7 @@ const normalizeReadableProgressConfig = (
     currentCount,
     ...(isTimeNonDay
       ? {
-          currentMinutes: Math.round(fallbackMinutes),
+          currentMinutes: Math.round(effectiveMinutes),
           totalMinutes: toMinutes(total, progressConfig.unit),
         }
       : {}),
@@ -1557,7 +1451,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
       const date = (args.date as string | undefined)
-        ?? resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
+        ?? resolveLogicalTodayDate(ctx.nowIso, deps.now?.(), snapshot.settings?.schedule?.dayStartHour);
 
       const allTasks = (snapshot.tasks ?? []).filter((task) => isNotDeleted(task));
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
@@ -2345,15 +2239,22 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
   const isPrivateAuditEntry = (
     memoryRepo: AgentMemoryRepository,
-    entry: { targetTable: string; targetId: string; beforeJson: string | null; afterJson: string | null },
+    entry: { targetTable: string; targetId: string; action?: string; beforeJson: string | null; afterJson: string | null },
+    redactedTargetIds?: ReadonlySet<string>,
   ): boolean => {
+    if (redactedTargetIds?.has(`${entry.targetTable}:${entry.targetId}`)) {
+      return true;
+    }
+    if (entry.action === 'hard_delete' || entry.action === 'forget') {
+      return true;
+    }
     const rawBlobs = `${entry.beforeJson ?? ''}\n${entry.afterJson ?? ''}`;
     if (rawBlobs.includes('"local_only"') || rawBlobs.includes('"excluded_from_ai"')) {
       return true;
     }
     if (entry.targetTable === 'memory_items') {
-      const item = memoryRepo.getMemoryItem(entry.targetId);
-      if (item && (item.privacyLevel === 'local_only' || item.privacyLevel === 'excluded_from_ai')) {
+      const item = memoryRepo.getMemoryItem(entry.targetId, { includeDeleted: true });
+      if (!item || item.privacyLevel === 'local_only' || item.privacyLevel === 'excluded_from_ai') {
         return true;
       }
     }
@@ -2459,8 +2360,21 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         targetId: args.targetId as string | undefined,
         limit: Math.min(500, limit * 3),
       });
+      // 若同一目标存在任意私密/硬删除历史记录，统一隐藏该目标全部审计明文，杜绝通过早期条目倒推隐私。
+      const redactedTargetIds = new Set<string>();
+      for (const entry of rawLogs) {
+        const rawBlobs = `${entry.beforeJson ?? ''}\n${entry.afterJson ?? ''}`;
+        if (
+          entry.action === 'hard_delete'
+          || entry.action === 'forget'
+          || rawBlobs.includes('"local_only"')
+          || rawBlobs.includes('"excluded_from_ai"')
+        ) {
+          redactedTargetIds.add(`${entry.targetTable}:${entry.targetId}`);
+        }
+      }
       const visibleLogs = rawLogs
-        .filter((entry) => !isPrivateAuditEntry(memoryRepo, entry))
+        .filter((entry) => !isPrivateAuditEntry(memoryRepo, entry, redactedTargetIds))
         .slice(0, limit);
 
       return {

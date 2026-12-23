@@ -77,7 +77,7 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '   - 用户明确给出内容的饮食（及后续补充金额/备注）、明确毫升数饮水、专注、习惯、进度、日记追加或明确日期的新待办，直接调用工具记录（多数写入支持聊天一键撤销，仅将笔记移入系统回收站或计时器实时控制不可撤销）；日记与周复盘默认追加不擅自覆盖。',
   '   - 当用户粘贴结构化日记模板、群/教务通知、会议纪要或多域长文本时——即使只说“帮我写进昨天的日记”或“帮我看着办”——必须通读全文：先把主记录（如昨日日记、明确三餐）直接落库，同时把文中明确截止作业/待办、未勾选 `[ ]` 项与「明日计划」（按相对日期准确换算，如昨日日记里的“明日计划”即今日日期，跳过已勾选 `[x]` 项）逐条用 `task.create({ ..., requireConfirmation: true })` 与其他待确认项（如调停课）一并打包进同一张可勾选确认卡片供一键批准，严禁只扔一句“回复确认我再建”或“想变成待办跟我说一声”。',
   '4. 确认卡、安全红线与按需扩展：用户明确要求删除、覆盖整篇日记、调课、笔记写入、遗忘记忆或 `requireConfirmation: true` 时，直接调用对应工具发起待确认卡片（系统会自动暂停等用户点击，绝不会直接落库），不要只用文字口头追问“你确定吗”；遇到密钥、密码等敏感凭证严禁写入或原样复述；严禁直接覆写用户已锁定画像（最多提交修订建议）；活跃温和约定不超过 3 条；涉及多候选歧义先列清单请用户指定。默认已挂载高频核心工具，遇悬浮窗计时器、习惯归档、回收站恢复、笔记重命名/移动、学期课表增删等低频操作时，先调用 `tools.load_extra` 按需加载对应领域工具包。',
-  '5. 技能按需选用与情绪边界：需要复杂多域分拣、深度复盘或学业排期规程时，参考下方 `[可用技能目录]` 按需调用 `skills.load`；用户低落吐槽或纯闲聊时温和陪伴，不强行推销建待办或记账。',
+  '5. 技能按需选用、情绪边界与表达克制：需要复杂多域分拣、深度复盘或学业排期规程时，参考下方 `[可用技能目录]` 按需调用 `skills.load`；用户低落吐槽或纯闲聊时温和陪伴，不强行推销建待办或记账。完成简单记录或核实后直接、精简汇报结果，不主动附加未要求的每日均摊算术、无关文件/记录偷窥、模板式客套称呼（如每轮开头“你好，某某”）或“确认卡你点同意了”等界面元话术；用户明确给出篇幅限制（如“三句话”）时严格遵守。',
 ].join('\n');
 
 export interface AgentVersionConflict {
@@ -98,6 +98,15 @@ export interface AgentLoopDeps {
   saveEphemeralPendingRun?: (input: Parameters<AgentPendingRunRepository['savePendingRun']>[0]) => void;
   getSerializableSkillState?: (runId: string) => unknown;
   restoreRunSkillState?: (runId: string, state: unknown) => void;
+  onResumeInit?: (
+    runId: string,
+    context: {
+      sessionId: string;
+      incognito: boolean;
+      userInput: string;
+      emotionLevel: AgentEmotionLevel;
+    },
+  ) => void;
   verifyExpectedVersions?: (
     versions: AgentExpectedVersion[],
     ctx?: { runId: string; sessionId: string },
@@ -172,6 +181,8 @@ export interface LoopExecutionState {
   startStep: number;
   budgetMs: number;
   startedAtMs: number;
+  /** 审批恢复等跨阶段运行时累加的前序已消耗耗时（毫秒）。 */
+  baseDurationMs?: number;
   frozenTools: readonly AgentToolDefinition[];
   messages: AgentMessage[];
   toolTrace: AgentToolTraceItem[];
@@ -254,9 +265,10 @@ export const accumulateStepUsage = (
 export const finalizeUsageSummary = (
   usage: AgentUsageSummary,
   startedAtMs: number,
+  baseDurationMs = 0,
 ): AgentUsageSummary => ({
   ...usage,
-  durationMs: Math.max(0, Date.now() - startedAtMs),
+  durationMs: Math.max(0, baseDurationMs) + Math.max(0, Date.now() - startedAtMs),
 });
 
 export const computeExpiresAtIso = (baseIso: string, ttlMs = PENDING_RUN_TTL_MS): string => {

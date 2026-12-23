@@ -12,7 +12,12 @@ import type {
 } from '../../../src/types/aiAgent';
 import type { AgentMessage } from '../agentToolTypes';
 import { createProviderRegistry } from '../providerRegistry';
-import { AI_RUN_CANCELLED_MESSAGE, withRunCancellation } from '../runCancellation';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  clearAIRunCancellationTombstone,
+  withRunCancellation,
+} from '../runCancellation';
+import { clearAIStreamSettledRun } from '../streamBridge';
 import type { AgentToolContext } from '../tools/toolContract';
 import type {
   AgentPendingRun,
@@ -158,9 +163,6 @@ export const resumeAgentLoop = async (
   }
 
   const { existing: existingRun, checkpoint } = lifecycle;
-  if (checkpoint?.activeSkillState !== undefined && deps.restoreRunSkillState) {
-    deps.restoreRunSkillState(runId, checkpoint.activeSkillState);
-  }
   const sessionId = checkpoint?.inputContext.sessionId ?? existingRun.sessionId;
   const assistantMessageId = checkpoint?.inputContext.assistantMessageId ?? existingRun.assistantMessageId;
   const route = checkpoint?.inputContext.route ?? 'agent_loop';
@@ -240,7 +242,9 @@ export const resumeAgentLoop = async (
     });
   }
 
+  clearAIStreamSettledRun(runId);
   const emitDelta = createDeltaEmitter(runId, deps.onStreamDelta);
+  const priorDurationMs = checkpoint.usageSummary.durationMs ?? 0;
 
   if (deps.verifyExpectedVersions && approvedDrafts.length > 0) {
     const draftVersions = mergeExpectedVersions(approvedDrafts);
@@ -254,21 +258,33 @@ export const resumeAgentLoop = async (
         versionCheck = await deps.verifyExpectedVersions(versionsToVerify, { runId, sessionId });
       } catch (verifyError) {
         deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
+        clearAIRunCancellationTombstone(runId);
         throw verifyError;
       }
       if (!versionCheck.ok) {
         deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
+        clearAIRunCancellationTombstone(runId);
         const conflictMessage = formatVersionConflictMessage(versionCheck.conflicts);
         emitDelta('error', conflictMessage, checkpoint.step);
         return buildErrorRunResult({
           runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
           replyText: conflictMessage,
           toolTrace: checkpoint.toolTrace,
-          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs),
+          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
           error: { code: 'version_conflict', message: conflictMessage, retryable: false },
         });
       }
     }
+  }
+
+  deps.onResumeInit?.(runId, {
+    sessionId,
+    incognito: checkpoint.inputContext.incognito === true,
+    userInput: checkpoint.inputContext.input,
+    emotionLevel,
+  });
+  if (checkpoint.activeSkillState !== undefined && deps.restoreRunSkillState) {
+    deps.restoreRunSkillState(runId, checkpoint.activeSkillState);
   }
 
   const budgetMs = deps.budgetMs ?? DEFAULT_AGENT_BUDGET_MS;
@@ -279,11 +295,14 @@ export const resumeAgentLoop = async (
     try {
       const effectiveSignal = linked.signal;
       if (effectiveSignal?.aborted) {
+        // 尚未执行任何写操作前被取消：安全回退为 awaiting_approval，避免卡片永久报废。
+        deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
+        clearAIRunCancellationTombstone(runId);
         emitDelta('error', AI_RUN_CANCELLED_MESSAGE, checkpoint.step);
         return buildCancelledRunResult({
           runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
           toolTrace: checkpoint.toolTrace,
-          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs),
+          usageSummary: finalizeUsageSummary(checkpoint.usageSummary, startedAtMs, priorDurationMs),
         });
       }
 
@@ -331,12 +350,19 @@ export const resumeAgentLoop = async (
       });
 
       if (draftExec.cancelled) {
+        if (!draftExec.anyWriteSucceeded && draftExec.toolResultByCallId.size === 0) {
+          deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
+          clearAIRunCancellationTombstone(runId);
+        }
         emitDelta('error', AI_RUN_CANCELLED_MESSAGE, checkpoint.step);
-        return buildCancelledRunResult({
-          runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
-          toolTrace: workingTrace,
-          usageSummary: finalizeUsageSummary(workingUsage, startedAtMs),
-        });
+        return {
+          ...buildCancelledRunResult({
+            runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
+            toolTrace: workingTrace,
+            usageSummary: finalizeUsageSummary(workingUsage, startedAtMs, priorDurationMs),
+          }),
+          ...(draftExec.anyWriteSucceeded ? { committedMutations: true } : {}),
+        };
       }
 
       const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
@@ -419,6 +445,7 @@ export const resumeAgentLoop = async (
           startStep: checkpoint.step + 1,
           budgetMs,
           startedAtMs,
+          baseDurationMs: priorDurationMs,
           frozenTools,
           messages: resumedMessages,
           toolTrace: workingTrace,
@@ -596,18 +623,49 @@ export const refreshPendingAgentRun = async (
     };
   }
 
-  const saved = deps.pendingRunRepo!.savePendingRun({
+  const updateInput = {
     runId: latest.runId,
     sessionId: latest.sessionId,
     assistantMessageId: latest.assistantMessageId,
     stateJson: JSON.stringify({ ...checkpoint, pendingActions: refreshedPendingActions }),
     expectedVersions: nextMergedVersions,
     idempotencyKey: latest.idempotencyKey,
-    status: 'awaiting_approval',
+    status: 'awaiting_approval' as const,
     expiresAt: latest.expiresAt,
     createdAt: latest.createdAt,
     updatedAt: nowIso,
-  });
+  };
+
+  let saved: AgentPendingRun;
+  if (typeof deps.pendingRunRepo!.compareAndUpdatePendingRun === 'function') {
+    const cas = deps.pendingRunRepo!.compareAndUpdatePendingRun(updateInput, existing.updatedAt);
+    if (!cas.transitioned || !cas.run) {
+      return {
+        ok: false,
+        runId,
+        status: cas.reason === 'not_found'
+          ? 'not_found'
+          : cas.run?.status === 'expired'
+            ? 'expired'
+            : 'status_mismatch',
+        message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
+      };
+    }
+    saved = cas.run;
+  } else {
+    if (latest.updatedAt !== existing.updatedAt) {
+      return {
+        ok: false,
+        runId,
+        status: 'status_mismatch',
+        message: '这项待确认操作在刷新期间已发生变化，请以最新展示的操作卡片为准。',
+      };
+    }
+    saved = deps.pendingRunRepo!.savePendingRun(updateInput);
+  }
+
+  clearAIStreamSettledRun(runId);
+  clearAIRunCancellationTombstone(runId);
 
   const pendingRun: AgentPendingRunSummary = {
     runId: saved.runId,

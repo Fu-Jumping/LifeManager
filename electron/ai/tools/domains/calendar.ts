@@ -468,11 +468,23 @@ export const createCalendarWriteTools = (
       const date = args.date as string;
       const action = args.action as CourseException['type'];
       const actionLabel = COURSE_EXCEPTION_ACTION_LABELS[action] ?? '课程调整';
+      const existingException = (snapshot.courseExceptions ?? []).find(
+        (item) =>
+          !item.deletedAt
+          && item.courseId === course.id
+          && item.originalDate === date
+          && item.type === action,
+      );
 
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'courses', entityId: course.id }],
+          versionRefs: [
+            { collection: 'courses', entityId: course.id },
+            ...(existingException
+              ? [{ collection: 'courseExceptions' as const, entityId: existingException.id }]
+              : []),
+          ],
           targetCount: 1,
           label: '设置调课或停课',
           summary: `为课程「${course.name}」在 ${date} 登记${actionLabel}`,
@@ -558,11 +570,11 @@ export const createCalendarWriteTools = (
 
   const semesterUpsertTool = buildWriteTool({
     name: 'semester.upsert',
-    description: '新建或更新学期配置',
+    description: '新建或更新学期配置（新建时无需提供已有编号）',
     label: '配置学期',
     defaultRiskTier: 'tier_b',
     parameters: buildObjectSchema(['name', 'startDate', 'totalWeeks'], {
-      semesterId: { type: 'string' },
+      semesterId: { type: 'string', description: '仅更新已有学期时传真实 ID，新建时必须省略' },
       name: { type: 'string' },
       startDate: { type: 'string' },
       totalWeeks: { type: 'number' },
@@ -621,30 +633,33 @@ export const createCalendarWriteTools = (
       return {
         ok: true,
         plan: {
-          versionRefs: existing ? [{ collection: 'semesters', entityId: existing.id }] : [],
+          versionRefs: existing ? [{ collection: 'semesters' as const, entityId: existing.id }] : [],
           targetCount: 1,
           label: existing ? '更新学期' : '新建学期',
           summary: `${existing ? '更新' : '创建'}学期「${args.name as string}」`,
           mutate: (draft, nowIso, makeId) => {
             const list = draft.semesters ?? [];
+            const liveExisting = existing
+              ? list.find((s) => s.id === existing.id && !s.deletedAt)
+              : undefined;
             const isCurrent = args.isCurrent !== undefined
               ? args.isCurrent === true
-              : (existing ? existing.isCurrent : true);
-            const targetId = existing?.id ?? makeId();
+              : (liveExisting ? liveExisting.isCurrent : true);
+            const targetId = liveExisting?.id ?? makeId();
             const semester: Semester = {
               id: targetId,
               name: args.name as string,
               startDate: args.startDate as string,
               totalWeeks: args.totalWeeks as number,
               isCurrent,
-              createdAt: existing?.createdAt ?? nowIso,
+              createdAt: liveExisting?.createdAt ?? nowIso,
               updatedAt: nowIso,
               deletedAt: null,
             };
 
             const previousSemesters: Semester[] = [];
-            if (existing) {
-              previousSemesters.push(structuredClone(existing));
+            if (liveExisting) {
+              previousSemesters.push(structuredClone(liveExisting));
             }
             const nextSemesters = list.map((item) => {
               if (item.id === targetId) {
@@ -656,7 +671,7 @@ export const createCalendarWriteTools = (
               }
               return item;
             });
-            if (!existing) {
+            if (!liveExisting) {
               nextSemesters.push(semester);
             }
             draft.semesters = nextSemesters;
@@ -723,11 +738,11 @@ export const createCalendarWriteTools = (
 
   const countdownUpsertTool = buildWriteTool({
     name: 'countdown.upsert',
-    description: '新建或更新倒计时',
+    description: '新建或更新倒计时（新建时无需提供已有编号）',
     label: '新建/更新倒计时',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['title', 'targetDate'], {
-      countdownId: { type: 'string' },
+      countdownId: { type: 'string', description: '仅更新已有倒计时时传真实 ID，新建时必须省略' },
       title: { type: 'string' },
       targetDate: { type: 'string' },
       isAllDay: { type: 'boolean' },
@@ -789,7 +804,7 @@ export const createCalendarWriteTools = (
       const countdowns = snapshot.countdowns ?? [];
       let existing: Countdown | undefined;
       if (args.countdownId) {
-        existing = countdowns.find((c) => c.id === args.countdownId);
+        existing = countdowns.find((c) => c.id === args.countdownId && !(c as { deletedAt?: string | null }).deletedAt);
         if (!existing) {
           return {
             ok: false,
@@ -801,7 +816,9 @@ export const createCalendarWriteTools = (
           };
         }
       } else {
-        existing = countdowns.find((c) => c.title.trim() === (args.title as string));
+        existing = countdowns.find(
+          (c) => !(c as { deletedAt?: string | null }).deletedAt && c.title.trim() === (args.title as string),
+        );
       }
 
       return {

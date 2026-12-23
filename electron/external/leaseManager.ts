@@ -124,6 +124,7 @@ export interface ForceAbortResult {
 }
 
 export interface ExternalAgentLeaseManager extends ExternalBridgeExecutor {
+  getLeaseState: () => ExternalAgentLeaseState;
   assertCanHumanEdit: ExternalWriteLeaseGuard;
   isWriteLeaseActive: () => boolean;
   checkCleanSlate: () => Promise<CleanSlateCheckResult>;
@@ -724,6 +725,7 @@ export const createExternalAgentLeaseManager = (
 
   const commitBatchInternal = async (
     batchId: string,
+    options?: { clientId?: ExternalClientId | string },
   ): Promise<BridgeBatchOperationResult> => {
     if (leaseState.mode !== 'active_write_lease' || leaseState.batchId !== batchId) {
       return {
@@ -731,6 +733,19 @@ export const createExternalAgentLeaseManager = (
         batchId,
         errorCode: 'LEASE_NOT_ACTIVE',
         errorMessage: `当前没有与批次 ${batchId} 匹配的活跃写租约`,
+      };
+    }
+    if (
+      options?.clientId
+      && options.clientId !== 'master'
+      && leaseState.clientId
+      && leaseState.clientId !== options.clientId
+    ) {
+      return {
+        ok: false,
+        batchId,
+        errorCode: 'CLIENT_MISMATCH',
+        errorMessage: `客户端「${options.clientId}」无权提交由「${leaseState.clientId}」开启的写入批次`,
       };
     }
 
@@ -762,8 +777,11 @@ export const createExternalAgentLeaseManager = (
     }
   };
 
-  const commitBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
-    serializeTransition(() => commitBatchInternal(batchId));
+  const commitBatch = (
+    batchId: string,
+    options?: { clientId?: ExternalClientId | string },
+  ): Promise<BridgeBatchOperationResult> =>
+    serializeTransition(() => commitBatchInternal(batchId, options));
 
   const undoBatch = (
     batchId: string,
@@ -771,6 +789,14 @@ export const createExternalAgentLeaseManager = (
   ): Promise<BridgeBatchOperationResult> =>
     serializeTransition(async () => {
       await expireDeferredIfStale();
+      if (options?.scope === 'read') {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'SCOPE_INSUFFICIENT',
+          errorMessage: '只读作用域不允许撤销写入批次',
+        };
+      }
       if (deps.hasActiveInternalAgentRun?.()) {
         return {
           ok: false,
@@ -778,6 +804,35 @@ export const createExternalAgentLeaseManager = (
           errorCode: 'LEASE_BUSY',
           errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
         };
+      }
+
+      const existingRecord = await deps.batchUndoManager.getBatch(batchId);
+      if (
+        options?.clientId
+        && options.clientId !== 'master'
+        && existingRecord?.clientId
+        && existingRecord.clientId !== options.clientId
+      ) {
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'CLIENT_MISMATCH',
+          errorMessage: `客户端「${options.clientId}」无权撤销由「${existingRecord.clientId}」创建的写入批次`,
+        };
+      }
+      if (options?.scope && existingRecord) {
+        const hasR2Mutation =
+          existingRecord.entries.some((entry) => entry.riskLevel === 'R2')
+          || (existingRecord.entries.length === 0
+            && existingRecord.scope === 'write_r2_trusted_snapshot');
+        if (hasR2Mutation && options.scope !== 'write_r2_trusted_snapshot') {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'SCOPE_INSUFFICIENT',
+            errorMessage: `当前作用域「${options.scope}」不足以撤销包含 R2 高影响变更的批次`,
+          };
+        }
       }
       if (leaseState.mode === 'active_write_lease' && leaseState.batchId === batchId) {
         const abortRes = await rollbackActiveLeaseInternal('用户撤销当前未提交写批次');
@@ -1177,6 +1232,20 @@ export const createExternalAgentLeaseManager = (
             undoAvailable: false,
             errorCode: 'LEASE_NOT_ACTIVE',
             errorMessage: `批次 ${explicitBatchId} 未持有活跃写租约`,
+          };
+        }
+        if (
+          request.context.clientId !== 'master'
+          && leaseState.clientId
+          && leaseState.clientId !== request.context.clientId
+        ) {
+          return {
+            ok: false,
+            toolName: request.toolName,
+            riskLevel,
+            undoAvailable: false,
+            errorCode: 'CLIENT_MISMATCH',
+            errorMessage: `客户端「${request.context.clientId}」无权向由「${leaseState.clientId}」持有的批次写入`,
           };
         }
         touchToolActivity(explicitBatchId);

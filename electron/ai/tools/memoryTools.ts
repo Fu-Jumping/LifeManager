@@ -456,6 +456,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   },
                   summary: `已记录${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
                   undoToken,
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },
@@ -551,13 +552,24 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             return { ok: false, outcome: blockedOutcome('validation_error', importanceRes.error, true) };
           }
 
-          const existingActive = deps.memoryRepo!.searchMemories({
+          const nowMs = Date.parse(ctx.nowIso);
+          const rawActive = deps.memoryRepo!.searchMemories({
             domains: [SOFT_COMMITMENT_DOMAIN],
             includeArchived: false,
             includeInvalidated: false,
             includeExcluded: true,
+            touchLastAccessed: false,
             limit: 10,
             nowIso: ctx.nowIso,
+          });
+          // 排除已过期约定，防止过期条目占死 3 条名额导致无法新建新约定。
+          const existingActive = rawActive.filter((item) => {
+            if (!item.validTo) return true;
+            const endMs = Date.parse(item.validTo);
+            if (Number.isFinite(endMs) && Number.isFinite(nowMs)) {
+              return endMs >= nowMs;
+            }
+            return item.validTo >= ctx.nowIso;
           });
           if (existingActive.length >= MAX_ACTIVE_SOFT_COMMITMENTS) {
             return {
@@ -615,6 +627,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   },
                   summary: `已保存温和承诺「${saved.title}」（当前进行中 ${existingActive.length + 1}/${MAX_ACTIVE_SOFT_COMMITMENTS} 项）。`,
                   undoToken,
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },
@@ -832,6 +845,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                     ? `已将关于「${safeTitle}」的记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`
                     : `已将该条记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`,
                   ...(undoToken ? { undoToken } : {}),
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },
@@ -1005,6 +1019,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                     currentValue: existingField?.valueText ?? null,
                   },
                   summary: `已为你提交「${displayFieldLabel}」的更新建议${lockNote}。`,
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },
@@ -1260,6 +1275,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   },
                   summary: `已更新记忆「${updated.title}」。`,
                   undoToken,
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },
@@ -1356,6 +1372,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   kind: 'ok',
                   data: { result },
                   summary: '已完成近期记忆整理与衰减归档。',
+                  mutatedCollections: ['memoryItems'],
                 };
               },
             },

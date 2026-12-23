@@ -79,12 +79,37 @@ const DATE_KEYED_ENTITY_COLLECTIONS = new Set<string>([
 
 const DATE_KEYED_TOOL_PREFIXES = ['journal.', 'sleep.', 'water.', 'weeklyReview.'];
 
+const DATE_KEYED_ARG_KEYS = new Set<string>([
+  'date',
+  'weekStart',
+  'startDate',
+  'weekEnd',
+  'endDate',
+]);
+
+const NESTED_BATCH_ARRAY_KEYS = new Set<string>([
+  'items',
+  'records',
+  'tasks',
+  'updates',
+  'reschedules',
+]);
+
 const extractNestedItemIdentityKeys = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
   return value.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return String(item ?? '');
     const rec = item as Record<string, unknown>;
-    return String(rec.taskId ?? rec.recordId ?? rec.id ?? rec.date ?? rec.relativePath ?? '');
+    return String(
+      rec.taskId
+      ?? rec.recordId
+      ?? rec.id
+      ?? rec.date
+      ?? rec.weekStart
+      ?? rec.startDate
+      ?? rec.relativePath
+      ?? '',
+    );
   });
 };
 
@@ -102,14 +127,14 @@ export const hasForbiddenIdentityArgModification = (
       && draft.expectedVersions.some((v) => DATE_KEYED_ENTITY_COLLECTIONS.has(v.collection)));
 
   for (const [key, nextVal] of Object.entries(modifiedArgs)) {
-    const isDateIdentity = key === 'date' && locksDateKey;
+    const isDateIdentity = DATE_KEYED_ARG_KEYS.has(key) && locksDateKey;
     if (PROTECTED_IDENTITY_ARG_KEYS.has(key) || isDateIdentity) {
       if (JSON.stringify(canonicalizeJsonValue(orig[key])) !== JSON.stringify(canonicalizeJsonValue(nextVal))) {
         return true;
       }
       continue;
     }
-    if ((key === 'items' || key === 'records') && Array.isArray(orig[key])) {
+    if (NESTED_BATCH_ARRAY_KEYS.has(key) && Array.isArray(orig[key])) {
       if (JSON.stringify(extractNestedItemIdentityKeys(orig[key])) !== JSON.stringify(extractNestedItemIdentityKeys(nextVal))) {
         return true;
       }

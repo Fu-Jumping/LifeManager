@@ -24,6 +24,7 @@ export interface AIRunRegistration {
 export interface AIRunCancellationRegistry {
   registerAIRun: (runId?: string | null) => AIRunRegistration;
   cancelAIRun: (runId?: string | null) => boolean;
+  clearCancellationTombstone: (runId?: string | null) => void;
   cancelAllAIRuns: () => number;
   withRunCancellation: <T>(
     runId: string | null | undefined,
@@ -144,6 +145,14 @@ export const createAIRunCancellationRegistry = (options: {
     }
   };
 
+  const clearCancellationTombstone = (rawRunId?: string | null): void => {
+    const runId = normalizeRunId(rawRunId);
+    if (!runId) {
+      return;
+    }
+    cancelledTombstones.delete(runId);
+  };
+
   const resetForTests = () => {
     activeControllers.clear();
     cancelledTombstones.clear();
@@ -167,6 +176,7 @@ export const createAIRunCancellationRegistry = (options: {
   return {
     registerAIRun,
     cancelAIRun,
+    clearCancellationTombstone,
     cancelAllAIRuns,
     withRunCancellation,
     resetForTests,
@@ -177,6 +187,7 @@ const defaultRegistry = createAIRunCancellationRegistry();
 
 export const registerAIRun = defaultRegistry.registerAIRun;
 export const cancelAIRun = defaultRegistry.cancelAIRun;
+export const clearAIRunCancellationTombstone = defaultRegistry.clearCancellationTombstone;
 export const cancelAllAIRuns = defaultRegistry.cancelAllAIRuns;
 export const withRunCancellation = defaultRegistry.withRunCancellation;
 export const resetAIRunCancellationForTests = defaultRegistry.resetForTests;

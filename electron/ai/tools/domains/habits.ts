@@ -474,23 +474,32 @@ export const createHabitWriteTools = (
           label: '归档习惯',
           summary: `归档习惯「${target.title}」`,
           mutate: (draft, nowIso) => {
+            const list = draft.habits ?? [];
+            const idx = list.findIndex((item) => item.id === target.id && !item.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, habitId: target.id },
+                summary: `习惯已不存在或已归档：${target.title}`,
+                mutatedCollections: [],
+              };
+            }
+            const current = list[idx];
             const archivedHabit: Habit = {
-              ...target,
+              ...current,
               archived: true,
               updatedAt: nowIso,
               deletedAt: nowIso,
             };
-            draft.habits = (draft.habits ?? []).map((item) =>
-              item.id === target.id ? archivedHabit : item,
-            );
+            draft.habits = list.map((item, i) => (i === idx ? archivedHabit : item));
             return {
               changedKeys: ['habits'],
               data: { habit: archivedHabit },
-              summary: `已归档习惯「${target.title}」`,
+              summary: `已归档习惯「${current.title}」`,
               undoToken: serializeTypedUndoToken({
                 kind: 'snapshot-restore',
                 domain: 'habits',
-                previousSnapshot: target,
+                previousSnapshot: current,
               }),
               mutatedCollections: ['habits'],
             };

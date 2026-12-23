@@ -584,7 +584,13 @@ export const consumeStreamingBody = async (
   const onExternalAbort = () => {
     void reader.cancel(new ProviderRunCancelledError()).catch(() => undefined);
   };
+  const onTimeoutAbort = () => {
+    const err = new Error('timeout');
+    err.name = 'TimeoutError';
+    void reader.cancel(err).catch(() => undefined);
+  };
   deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  deps.timeout.signal.addEventListener('abort', onTimeoutAbort, { once: true });
 
   let totalBytes = 0;
   let completed = false;
@@ -628,6 +634,7 @@ export const consumeStreamingBody = async (
       void reader.cancel().catch(() => undefined);
     }
     deps.externalSignal?.removeEventListener('abort', onExternalAbort);
+    deps.timeout.signal.removeEventListener('abort', onTimeoutAbort);
     deps.timeout.dispose();
   }
 };

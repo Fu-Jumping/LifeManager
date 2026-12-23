@@ -336,10 +336,15 @@ export const inferReadToolCollections = (
   if (tool?.readCollections && tool.readCollections.length > 0) return tool.readCollections;
   if (toolName === 'web.search') return ['web'];
   if (toolName.startsWith('notes.')) return ['notes'];
-  if (toolName.startsWith('memory.') || toolName.startsWith('profile.')) return ['memory'];
+  if (toolName.startsWith('memory.') || toolName.startsWith('profile.')) {
+    return ['memoryItems', 'memory'];
+  }
   if (toolName.startsWith('focus.')) return ['focusLogs', 'focusSession'];
   if (toolName === 'records.query' && typeof args.collection === 'string' && args.collection.trim()) {
-    return [args.collection.trim()];
+    const col = args.collection.trim();
+    if (col === 'tasks') return ['tasks', 'taskOccurrences'];
+    if (col === 'courses') return ['courses', 'courseExceptions', 'semesters'];
+    return [col];
   }
   if (toolName.startsWith('journal.')) return ['journals'];
   return ['*'];

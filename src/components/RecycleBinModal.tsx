@@ -293,7 +293,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         {dayjs(item.deletedAt).fromNow()}
                       </DSTag>
                       {(() => {
-                        const expiryLabel = getRemainingDaysLabel(item.deletedAt);
+                        const expiryLabel = getRemainingDaysLabel(item.deletedAt ?? undefined);
                         return (
                           <DSTag size="sm" color={expiryLabel === '已过期' ? 'red' : 'yellow'}>
                             {expiryLabel}

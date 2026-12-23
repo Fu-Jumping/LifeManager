@@ -902,7 +902,8 @@ const recomputeAllowedToolsFromCatalog = (
       if (recomputed === null) {
         recomputed = declaredSet;
       } else {
-        recomputed = new Set([...recomputed].filter((tool) => declaredSet.has(tool)));
+        const prevAllowed: Set<string> = recomputed;
+        recomputed = new Set([...prevAllowed].filter((tool) => declaredSet.has(tool)));
       }
     }
   }

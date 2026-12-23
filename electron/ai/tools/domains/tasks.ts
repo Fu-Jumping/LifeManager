@@ -18,6 +18,7 @@ import {
 import type {
   DateMode,
   DBData,
+  ProgressRecord,
   ProjectKind,
   Task,
   TaskQuadrant,
@@ -307,8 +308,8 @@ export const createTaskWriteTools = (
           ? ` ${args.startTime}-${args.endTime}`
           : '';
       const draftSummary = dateHint
-        ? `新建任务「${title}」（${dateHint}${timeHint}）`
-        : `新建任务「${title}」`;
+        ? `「${title}」（${dateHint}${timeHint}）`
+        : `「${title}」`;
 
       return {
         ok: true,
@@ -857,6 +858,14 @@ export const createTaskWriteTools = (
           summary: `将任务「${target.title}」移入回收站`,
           mutate: (draft, nowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, taskId },
+                summary: `任务已不存在或已被删除：${taskId}`,
+                mutatedCollections: [],
+              };
+            }
             const current = draft.tasks[idx];
             const deletedTask: Task = {
               ...current,
@@ -925,13 +934,14 @@ export const createTaskWriteTools = (
               };
             }
             const prev = draft.tasks[idx];
-            const prevProgressRecords = (draft.progressRecords ?? []).map((record) => ({ ...record }));
             let restored: Task = {
               ...prev,
               deletedAt: null,
               updatedAt: writeNowIso,
             };
             const changedKeys: Array<keyof DBData> = ['tasks'];
+            let createdProgressIds: string[] = [];
+            let previousTaskProgressRecords: ProgressRecord[] = [];
             const focusLogs = Array.isArray(draft.focusLogs) ? draft.focusLogs : [];
             const focusDuration = focusLogs
               .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
@@ -948,11 +958,13 @@ export const createTaskWriteTools = (
                   .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
                   .map((log) => log.date),
               );
-              const existingFocusMap = new Map(
-                existing
-                  .filter((record) => record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day')
-                  .map((record) => [record.id, record]),
+              const existingFocusRecords = existing.filter(
+                (record) => record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day',
               );
+              const existingFocusMap = new Map(
+                existingFocusRecords.map((record) => [record.id, record]),
+              );
+              previousTaskProgressRecords = existingFocusRecords.map((record) => ({ ...record }));
               const rebuilt = [...dates].sort().map((date) => {
                 const id = `${prev.id}:${date}:focus-day`;
                 const prevRec = existingFocusMap.get(id);
@@ -969,6 +981,9 @@ export const createTaskWriteTools = (
                   ...(prevRec?.deletedAt ? { deletedAt: prevRec.deletedAt } : {}),
                 };
               });
+              createdProgressIds = rebuilt
+                .filter((record) => !existingFocusMap.has(record.id))
+                .map((record) => record.id);
               const others = existing.filter(
                 (record) => !(record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day'),
               );
@@ -1002,14 +1017,17 @@ export const createTaskWriteTools = (
                 domain: 'tasks',
                 entityId: prev.id,
                 previousFields: {
-                  deletedAt: prev.deletedAt ?? null,
+                  deletedAt: prev.deletedAt ?? undefined,
                   timeSpent: prev.timeSpent,
                   status: prev.status,
                   ...(prev.progressConfig ? { progressConfig: prev.progressConfig } : {}),
                   ...(prev.projectMeta ? { projectMeta: prev.projectMeta } : {}),
                 },
                 previousUpdatedAt: prev.updatedAt,
-                ...(changedKeys.includes('progressRecords') ? { previousProgressRecords: prevProgressRecords } : {}),
+                ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+                ...(changedKeys.includes('progressRecords') && previousTaskProgressRecords.length > 0
+                  ? { previousProgressRecords: previousTaskProgressRecords }
+                  : {}),
               }),
               mutatedCollections: changedKeys,
             };

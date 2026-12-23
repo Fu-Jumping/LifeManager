@@ -1,6 +1,7 @@
 // electron/main.ts
 import * as electron from 'electron';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
+import type { DBData } from '../src/types';
 import dayjs from 'dayjs';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
@@ -11,6 +12,7 @@ import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { generateReflectionLetterWithAI } from './ai/reflection';
 import {
+  getSharedAIAgentService,
   setExternalWriteLeaseGuard as setAIAgentExternalWriteLeaseGuard,
   setupAIAgent,
   type AIAgentService,
@@ -53,6 +55,8 @@ import {
   syncAllNotesFtsBestEffort,
 } from './notes';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
+import { createAgentMemoryRepository } from './storage/agentMemoryRepository';
+import { consolidateOfflineMemories } from './ai/memory/sleepTimeConsolidator';
 import { mergeSettings, mergeSettingsPatch } from '../src/shared/settings';
 import { createExternalAuditStore } from './external/auditStore';
 import { atomicWriteFileSafe } from './external/atomicFile';
@@ -199,6 +203,8 @@ if (UPDATES_ENABLED) {
 
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
+const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
+const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
 
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
@@ -229,6 +235,7 @@ let externalShutdownDrainInFlight = false;
 let lastFocusCompletionNotificationKey: string | null = null;
 let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
+let memoryConsolidationTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const safeWebContentsSend = (
@@ -906,7 +913,7 @@ function createWindow () {
       ['update-downloaded', onUpdateDownloaded],
     );
     for (const [eventName, listener] of autoUpdaterHandlers) {
-      autoUpdater.on(eventName, listener);
+      autoUpdater.on(eventName as Parameters<typeof autoUpdater.on>[0], listener);
     }
   }
 
@@ -936,7 +943,10 @@ function createWindow () {
     cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
     for (const [eventName, listener] of autoUpdaterHandlers) {
-      autoUpdater.removeListener(eventName, listener);
+      autoUpdater.removeListener(
+        eventName as Parameters<typeof autoUpdater.removeListener>[0],
+        listener,
+      );
     }
     if (mainWindow === win) {
       mainWindow = null;
@@ -1015,7 +1025,6 @@ const buildAIAgentService = (): AIAgentService | null => {
           providerPreset: aiSettings?.providerPreset ?? 'openai',
           baseUrl: aiSettings?.baseUrl,
           model: aiSettings?.model,
-          reasoningEffort: aiSettings?.reasoningEffort,
           currentDate,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
           weekPack,
@@ -1334,9 +1343,11 @@ const setupExternalAgentRuntime = () => {
       resetNotesFtsInitialized();
       cachedSqliteDb = null;
       cachedFtsRepo = null;
+      getSharedAIAgentService()?.resetAfterDatabaseChange();
     },
     onDatabaseCleared: () => {
       resetNotesFtsInitialized();
+      getSharedAIAgentService()?.resetAfterDatabaseChange();
     },
   });
 
@@ -1399,6 +1410,8 @@ const setupExternalAgentRuntime = () => {
       }
       return {
         readOnly: tool.readOnly || tool.riskTier === 'read',
+        riskTier: tool.riskTier,
+        internalOnly: tool.internalOnly === true,
       };
     },
     executeDryRun: (request) =>
@@ -1407,6 +1420,8 @@ const setupExternalAgentRuntime = () => {
         args: request.args,
         getSnapshot: () => getMainDB().data,
         getNotesRoot,
+        getSqliteDatabase: getMainSqliteDatabase,
+        getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
         nowIso: request.context.nowIso,
         activeViewContext: request.context.activeViewContext,
       }),
@@ -1843,7 +1858,10 @@ if (acquiredSingleInstanceLock) {
       getAppVersion: () => app.getVersion(),
       getSqliteDatabase: getMainSqliteDatabase,
       getLegacySnapshot: () => getMainDB().data,
-      normalizeSnapshot: normalizeImportedDBSnapshot,
+      normalizeSnapshot: (raw) =>
+        normalizeImportedDBSnapshot(
+          (raw && typeof raw === 'object' ? raw : {}) as Partial<DBData>,
+        ),
       swapMainSqliteFile,
       withDBLock: runWithMainDBWriteLock,
       replaceAllLegacySnapshot: async (snapshot) => {
@@ -2055,6 +2073,18 @@ if (acquiredSingleInstanceLock) {
           if (!inspectedBackupPaths.has(key)) {
             throw new Error('请先通过文件选择器检查并确认该备份包后再执行恢复');
           }
+          // 切库恢复前先取消在途 AI 运行并短暂等待排空，避免旧 SQLite 句柄被关闭后触发异常。
+          const sharedAgent = getSharedAIAgentService();
+          if (sharedAgent?.hasActiveRun()) {
+            cancelAllAIRuns();
+            const deadline = Date.now() + 2_000;
+            while (sharedAgent.hasActiveRun() && Date.now() < deadline) {
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            if (sharedAgent.hasActiveRun()) {
+              throw new Error('AI 助手仍有任务正在收尾，请稍等几秒后再执行备份恢复');
+            }
+          }
           return backupService.restoreBackupFile(filePath);
         });
       },
@@ -2217,7 +2247,7 @@ if (acquiredSingleInstanceLock) {
 
             const jpegBuf = await thumbnailPromise;
             if (jpegBuf) {
-              return new Response(jpegBuf, {
+              return new Response(new Uint8Array(jpegBuf), {
                 status: 200,
                 headers: withCorsHeaders({
                   'Content-Type': 'image/jpeg',
@@ -2304,6 +2334,50 @@ if (acquiredSingleInstanceLock) {
     pendingRevealGuiFromSecondInstance = false;
     pendingPromoteToGuiFromSecondInstance = false;
     revealMainWindow();
+  }
+
+  // 每日空闲记忆沉淀调度器（按逻辑日节流，每天至多触发一次，仅在无写入/备份/对话占用时静默执行）
+  if (!process.env.VITEST && !isHeadlessBridgeMode) {
+    if (memoryConsolidationTimer) {
+      clearTimeout(memoryConsolidationTimer);
+    }
+    memoryConsolidationTimer = setTimeout(() => {
+      memoryConsolidationTimer = null;
+      if (
+        isAppQuitting
+        || leaseManager?.isWriteLeaseActive()
+        || agentService?.hasActiveRun()
+      ) {
+        return;
+      }
+      void runWithMainDBWriteLock(async () => {
+        if (isAppQuitting || leaseManager?.isWriteLeaseActive() || agentService?.hasActiveRun()) {
+          return;
+        }
+        const sqliteDb = getMainSqliteDatabase();
+        if (!sqliteDb || !sqliteDb.open) {
+          return;
+        }
+        const snapshot = getMainDB().data;
+        const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+        const nowIso = new Date().toISOString();
+        const logicalToday = formatLogicalDate(new Date(nowIso), dayStartHour);
+        const lastDate = store.get(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
+        if (typeof lastDate === 'string' && lastDate === logicalToday) {
+          return;
+        }
+        const memoryRepo = createAgentMemoryRepository(sqliteDb);
+        consolidateOfflineMemories({
+          dbData: snapshot,
+          memoryRepo,
+          nowIso,
+        });
+        store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
+      }).catch((err) => {
+        console.warn('[MemoryConsolidation] Idle daily consolidation skipped:', err);
+      });
+    }, MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
+    memoryConsolidationTimer.unref?.();
   }
 
   // Check for updates on startup
@@ -2430,6 +2504,10 @@ app.on('before-quit', (event) => {
   }
 
   isAppQuitting = true;
+  if (memoryConsolidationTimer) {
+    clearTimeout(memoryConsolidationTimer);
+    memoryConsolidationTimer = null;
+  }
   cancelAllAIRuns();
   if (uiZoomPersistTimer) {
     clearTimeout(uiZoomPersistTimer);

@@ -29,7 +29,7 @@ export const createProgressWriteTools = (
 
   const progressLogTool = buildWriteTool({
     name: 'progress.log',
-    description: '记录任务/项目进度（支持按 taskId 或唯一 taskTitle 定位）',
+    description: '记录任务或项目进度（支持按任务编号或唯一标题定位）',
     label: '记录进度',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['value'], {
@@ -263,7 +263,7 @@ export const createProgressWriteTools = (
                 kind: 'snapshot-restore',
                 domain: 'progressRecords',
                 recordId: record.id,
-                previousSnapshot: currentTask,
+                previousTask: currentTask,
               }),
               mutatedCollections: ['progressRecords', 'tasks'],
             };
@@ -275,11 +275,12 @@ export const createProgressWriteTools = (
 
   const taskProgressSetStatusTool = buildWriteTool({
     name: 'taskProgress.set_status',
-    description: '手动设置项目进度任务状态',
+    description: '手动设置项目进度任务状态（支持按任务编号或标题定位）',
     label: '调整项目任务状态',
     defaultRiskTier: 'tier_a',
-    parameters: buildObjectSchema(['taskId', 'status'], {
+    parameters: buildObjectSchema(['status'], {
       taskId: { type: 'string' },
+      taskTitle: { type: 'string' },
       status: {
         type: 'string',
         enum: ['not_started', 'in_progress', 'paused', 'completed'],
@@ -287,8 +288,8 @@ export const createProgressWriteTools = (
       date: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.taskId)) {
-        return { ok: false, error: 'taskProgress.set_status 缺少有效 taskId' };
+      if (!isNonEmptyString(args.taskId) && !isNonEmptyString(args.taskTitle)) {
+        return { ok: false, error: 'taskProgress.set_status 需要提供有效 taskId 或 taskTitle' };
       }
       if (!['not_started', 'in_progress', 'paused', 'completed'].includes(String(args.status))) {
         return { ok: false, error: 'status 必须是 not_started、in_progress、paused 或 completed' };
@@ -299,19 +300,46 @@ export const createProgressWriteTools = (
       return {
         ok: true,
         normalized: {
-          taskId: args.taskId.trim(),
+          ...(isNonEmptyString(args.taskId) ? { taskId: args.taskId.trim() } : {}),
+          ...(isNonEmptyString(args.taskTitle) ? { taskTitle: args.taskTitle.trim() } : {}),
           status: args.status,
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
         },
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
-      const taskId = args.taskId as string;
-      const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
-      if (!target || !isProjectTask(target)) {
+      const activeProjects = (snapshot.tasks ?? []).filter((t) => !t.deletedAt && isProjectTask(t));
+      let target: Task | undefined;
+      if (isNonEmptyString(args.taskId)) {
+        const needle = args.taskId.trim();
+        target = activeProjects.find((t) => t.id === needle);
+      }
+      if (!target && isNonEmptyString(args.taskTitle)) {
+        const titleNeedle = args.taskTitle.trim().toLowerCase();
+        const exact = activeProjects.filter((t) => t.title.trim().toLowerCase() === titleNeedle);
+        const partial = exact.length > 0
+          ? exact
+          : activeProjects.filter((t) => t.title.trim().toLowerCase().includes(titleNeedle));
+        if (partial.length > 1) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              `找到多个匹配的项目任务（${partial.map((t) => `「${t.title}」`).join('、')}），请提供更精确的标题或 taskId。`,
+              true,
+            ),
+          };
+        }
+        target = partial[0];
+      }
+      if (!target) {
         return {
           ok: false,
-          outcome: blockedOutcome('not_found', `未找到可用项目进度任务：${taskId}`, true),
+          outcome: blockedOutcome(
+            'not_found',
+            `未找到可用项目进度任务：${String(args.taskId ?? args.taskTitle ?? '')}`,
+            true,
+          ),
         };
       }
       const effectiveDate = (args.date as string | undefined)
@@ -417,16 +445,30 @@ export const createProgressWriteTools = (
           outcome: blockedOutcome('not_found', `未找到可删除的进度记录：${recordId}`, true),
         };
       }
+      const ownerSnapshot = (snapshot.tasks ?? []).find(
+        (item) => item.id === target.taskId && !item.deletedAt && isProjectTask(item),
+      );
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'progressRecords', entityId: target.id }],
+          versionRefs: [
+            { collection: 'progressRecords', entityId: target.id },
+            ...(ownerSnapshot ? [{ collection: 'tasks' as const, entityId: ownerSnapshot.id }] : []),
+          ],
           targetCount: 1,
           label: '删除项目进度记录',
           summary: `删除 ${target.date} 的项目进度记录`,
           mutate: (draft, writeNowIso) => {
             const list = draft.progressRecords ?? [];
             const idx = list.findIndex((r) => r.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, recordId: target.id },
+                summary: `项目进度记录已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
             const prev = list[idx];
             const deleted: ProgressRecord = {
               ...prev,
@@ -449,9 +491,14 @@ export const createProgressWriteTools = (
                   .filter((log) => !log.deletedAt && log.taskId === owner.id)
                   .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
                 const manualMinutes = sumTaskProgress(owner.id, draft.progressRecords, 'minute');
+                const recomputedMinutes = Math.max(0, focusMinutes + manualMinutes);
                 nextOwner = {
                   ...owner,
-                  timeSpent: Math.max(0, focusMinutes + manualMinutes),
+                  timeSpent: recomputedMinutes,
+                  progressConfig: {
+                    ...owner.progressConfig,
+                    currentCount: recomputedMinutes,
+                  },
                   updatedAt: writeNowIso,
                 };
               } else {

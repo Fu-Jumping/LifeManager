@@ -111,6 +111,29 @@ const normalizeGroup = (raw: unknown, fallback: McpToolDomainGroup): McpToolDoma
   return VALID_DOMAIN_GROUPS.has(trimmed) ? trimmed : null;
 };
 
+const BRIDGE_SCOPE_RANK: Record<BridgeScope, number> = {
+  read: 0,
+  write_r1: 1,
+  write_r2_trusted_snapshot: 2,
+};
+
+const intersectBridgeScope = (left: BridgeScope, right: BridgeScope): BridgeScope =>
+  BRIDGE_SCOPE_RANK[left] <= BRIDGE_SCOPE_RANK[right] ? left : right;
+
+const intersectAllowedGroups = (
+  left?: readonly McpToolDomainGroup[],
+  right?: readonly McpToolDomainGroup[],
+): readonly McpToolDomainGroup[] | undefined => {
+  if (left === undefined || left.includes('all')) {
+    return right;
+  }
+  if (right === undefined || right.includes('all')) {
+    return left;
+  }
+  const rightSet = new Set(right);
+  return left.filter((group) => rightSet.has(group));
+};
+
 const normalizeScope = (raw: unknown, fallback: BridgeScope): BridgeScope => {
   if (typeof raw === 'string' && VALID_SCOPES.has(raw.trim() as BridgeScope)) {
     return raw.trim() as BridgeScope;
@@ -565,27 +588,26 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const sessionId = createSessionId();
         const clientInfo = isPlainRecord(params.clientInfo) ? params.clientInfo : {};
         const resolvedClientId = normalizeClientId(clientInfo.name, context.clientId);
+        const effectiveClientId = context.clientId === 'master' ? resolvedClientId : context.clientId;
         let sessionScope = context.scope;
         if (
-          context.clientId === 'master'
-          && typeof deps.resolveClientPolicy === 'function'
-          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(resolvedClientId)
+          typeof deps.resolveClientPolicy === 'function'
+          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(effectiveClientId)
         ) {
-          const policy = deps.resolveClientPolicy(resolvedClientId as ExternalClientId);
+          const policy = deps.resolveClientPolicy(effectiveClientId as ExternalClientId);
           if (policy && !policy.enabled) {
             return {
-              response: jsonRpcError(rpcId, -32003, `客户端 ${resolvedClientId} 已被禁用`),
+              response: jsonRpcError(rpcId, -32003, `客户端 ${effectiveClientId} 已被禁用`),
             };
           }
           if (policy) {
-            const rank: Record<BridgeScope, number> = { read: 0, write_r1: 1, write_r2_trusted_snapshot: 2 };
-            sessionScope = rank[policy.scope] < rank[sessionScope] ? policy.scope : sessionScope;
+            sessionScope = intersectBridgeScope(sessionScope, policy.scope);
           }
         }
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
-          clientId: context.clientId === 'master' ? resolvedClientId : context.clientId,
+          clientId: effectiveClientId,
           principalClientId: context.clientId,
           scope: sessionScope,
           initialized: false,
@@ -681,8 +703,39 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const args = (rawArgs ?? {}) as Record<string, unknown>;
         const meta = isPlainRecord(params._meta) ? params._meta : {};
         const activeClientId = context.session?.clientId ?? context.clientId;
-        // 实时应用本次请求最新作用域并同步刷新会话缓存，避免协同中心降权后活跃会话仍沿用旧权限。
-        const activeScope = context.scope;
+        // 每次 tools/call 实时复核客户端启停、策略作用域交集与权限组交集，避免协同中心降权/禁用后活跃会话继续放行。
+        let activeScope = context.scope;
+        let effectiveAllowedGroups = context.allowedGroups;
+        if (
+          typeof deps.resolveClientPolicy === 'function'
+          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(activeClientId)
+        ) {
+          const policy = deps.resolveClientPolicy(activeClientId as ExternalClientId);
+          if (policy && !policy.enabled) {
+            const disabledPayload = {
+              ok: false,
+              toolName: rawToolName,
+              mcpToolName: rawToolName,
+              undoAvailable: false,
+              errorCode: 'CLIENT_DISABLED',
+              errorMessage: `客户端「${activeClientId}」已被禁用`,
+            };
+            return {
+              response: jsonRpcSuccess(rpcId, {
+                content: [{ type: 'text', text: JSON.stringify(disabledPayload, null, 2) }],
+                structuredContent: disabledPayload,
+                isError: true,
+              }),
+            };
+          }
+          if (policy) {
+            activeScope = intersectBridgeScope(activeScope, policy.scope);
+            effectiveAllowedGroups = intersectAllowedGroups(
+              effectiveAllowedGroups,
+              policy.allowedGroups,
+            );
+          }
+        }
         if (context.session) {
           context.session.scope = activeScope;
         }
@@ -757,10 +810,12 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
           const batchResult =
             rawToolName === 'batch_commit'
-              ? await deps.executor.commitBatch(targetBatchId)
-              : args.force === true
-                ? await deps.executor.undoBatch(targetBatchId, { force: true })
-                : await deps.executor.undoBatch(targetBatchId);
+              ? await deps.executor.commitBatch(targetBatchId, { clientId: activeClientId })
+              : await deps.executor.undoBatch(targetBatchId, {
+                  ...(args.force === true ? { force: true } : {}),
+                  clientId: activeClientId,
+                  scope: activeScope,
+                });
           const batchPayload = {
             ok: batchResult.ok,
             toolName: rawToolName,
@@ -855,7 +910,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
 
-        if (!isToolAllowedByGroups(toolName, context.allowedGroups)) {
+        if (!isToolAllowedByGroups(toolName, effectiveAllowedGroups)) {
           const groupPayload = {
             ok: false,
             toolName,
@@ -938,8 +993,8 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               clientId: activeClientId,
               scope: activeScope,
               group: activeGroup,
-              ...(context.allowedGroups !== undefined
-                ? { allowedGroups: context.allowedGroups }
+              ...(effectiveAllowedGroups !== undefined
+                ? { allowedGroups: effectiveAllowedGroups }
                 : {}),
               dryRun,
               ...(activeBatchId ? { batchId: activeBatchId } : {}),
@@ -1257,6 +1312,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         sendJsonResponse(res, 403, jsonRpcError(null, -32003, '无权复用其他客户端的 MCP 会话'));
         return;
       }
+      existingSession.lastActiveAtMs = Date.now();
     }
 
     const messages = Array.isArray(parsed) ? parsed : [parsed];
@@ -1271,12 +1327,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
     const responses: unknown[] = [];
     let createdSessionId: string | undefined;
+    let activeSession = existingSession;
 
     for (const item of messages) {
       const outcome = await handleSingleMessage(
         isPlainRecord(item) ? (item as JsonRpcRequest) : {},
         {
-          session: existingSession,
+          session: activeSession,
           queryGroup,
           hasExplicitQueryGroup,
           clientId,
@@ -1286,6 +1343,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       );
       if (outcome.newSessionId) {
         createdSessionId = outcome.newSessionId;
+        activeSession = sessions.get(outcome.newSessionId) ?? activeSession;
       }
       if (outcome.response !== null) {
         responses.push(outcome.response);

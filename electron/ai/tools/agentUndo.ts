@@ -352,6 +352,7 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     const progressIds = new Set<string>();
     addNonEmptyId(progressIds, token.createdProgressRecordId);
     addNonEmptyIds(progressIds, token.createdProgressIds);
+    addRecordIds(progressIds, token.previousProgressRecords, ['id']);
 
     const entities = buildEntitiesList(draft, [
       { collection: 'tasks', ids: taskIds },
@@ -387,13 +388,24 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     addNonEmptyId(progressIds, token.createdId);
     addNonEmptyId(progressIds, token.entityId);
     addNonEmptyIds(progressIds, token.createdIds);
-    addRecordId(progressIds, token.previousSnapshot);
+    // 兼容历史 progress.log 将父任务放在 previousSnapshot 的旧令牌，避免错把父任务 ID 当成进度记录 ID。
+    const isLegacyTaskSnapshot =
+      kind === 'snapshot-restore'
+      && isPlainRecord(token.previousSnapshot)
+      && typeof token.recordId === 'string'
+      && token.previousSnapshot.id !== token.recordId;
+    if (!isLegacyTaskSnapshot) {
+      addRecordId(progressIds, token.previousSnapshot);
+    }
     addRecordId(progressIds, token.previousRecord);
     addRecordIds(progressIds, token.previousSnapshots, ['id']);
     addRecordIds(progressIds, token.previousRecords, ['id']);
 
     const taskIds = new Set<string>();
     addRecordId(taskIds, token.previousTask);
+    if (isLegacyTaskSnapshot) {
+      addRecordId(taskIds, token.previousSnapshot);
+    }
 
     const entities = buildEntitiesList(draft, [
       { collection: 'progressRecords', ids: progressIds },
@@ -773,8 +785,27 @@ const undoTasks = (
       return { ok: false, changedKeys: [], message: '找不到原来的那条待办任务，可能已经被清理了' };
     }
     const changedKeys: Array<keyof DBData> = ['tasks'];
-    if (Array.isArray(token.previousProgressRecords)) {
-      draft.progressRecords = token.previousProgressRecords as ProgressRecord[];
+    // 增量回滚目标任务关联进度（仅移除本次新建项并按 ID 恢复旧快照），严禁全表覆盖误删其他任务进度！
+    const createdProgressIds = new Set<string>();
+    if (typeof token.createdProgressRecordId === 'string' && token.createdProgressRecordId) {
+      createdProgressIds.add(token.createdProgressRecordId);
+    }
+    if (Array.isArray(token.createdProgressIds)) {
+      for (const id of token.createdProgressIds) {
+        if (typeof id === 'string' && id) createdProgressIds.add(id);
+      }
+    }
+    const prevTaskProgress = Array.isArray(token.previousProgressRecords)
+      ? (token.previousProgressRecords as ProgressRecord[])
+      : [];
+    if (createdProgressIds.size > 0 || prevTaskProgress.length > 0) {
+      let nextProgress = (draft.progressRecords ?? []).filter((r) => !createdProgressIds.has(r.id));
+      for (const prevRec of prevTaskProgress) {
+        if (prevRec?.id) {
+          nextProgress = upsertEntityById(nextProgress, prevRec);
+        }
+      }
+      draft.progressRecords = nextProgress;
       changedKeys.push('progressRecords');
     }
     return { ok: true, changedKeys, message: '已恢复任务原有内容' };
@@ -824,7 +855,9 @@ const undoTasks = (
     const previousUpdatedAt = typeof token.previousUpdatedAt === 'string'
       ? token.previousUpdatedAt
       : nowIso;
-    const previousDeletedAt = (token.previousDeletedAt as string | null | undefined) ?? null;
+    const previousDeletedAt = typeof token.previousDeletedAt === 'string'
+      ? token.previousDeletedAt
+      : undefined;
     if (!entityId) {
       return { ok: false, changedKeys: [], message: '任务恢复信息不完整，暂时无法撤回删除' };
     }

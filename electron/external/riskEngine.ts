@@ -74,22 +74,34 @@ export const inferExternalTargetCount = (
   return undefined;
 };
 
+const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
+  'sleep.upsert',
+  'course.upsert',
+  'reflectionLetter.generate_or_save',
+]);
+
 /**
  * 将外部桌面客户端的工具调用分级为 R0–R3（唯一权威外部风险分类入口，严格委托 `riskPolicy.ts`）。
  *
  * 铁律：R3（tier_c 工具、敏感关键字或 hardDelete/clearAll/modifySecrets 参数标记）
  * 具有最高优先级，即使工具声明了 readOnly 也绝不可豁免。
+ * 对于可能覆写已有记录的动态 upsert 工具，外部调用若未显式证明 `overwritesExisting === false`，
+ * 一律按保守 R2 归类，防止 `write_r1` 令牌绕过覆写门禁。
  */
 export const classifyExternalRisk = (
   input: ClassifyExternalRiskInput,
 ): ExternalRiskLevel => {
   const targetCount = inferExternalTargetCount(input.args, input.targetCount);
+  const conservativeOverwrite =
+    input.overwritesExisting !== undefined
+      ? input.overwritesExisting
+      : DYNAMIC_OVERWRITE_CAPABLE_TOOLS.has(input.toolName);
   const writeTier = classifyWriteRisk({
     toolName: input.toolName,
     args: input.args,
     isProactiveSuggestion: input.isProactiveSuggestion,
     targetCount,
-    overwritesExisting: input.overwritesExisting,
+    overwritesExisting: conservativeOverwrite,
   });
 
   if (

@@ -147,7 +147,12 @@ const buildNextTaskForProgress = (
   const nextTask: Task = isTime
     ? isDayProgress
       ? { ...task, progressConfig: { ...config, currentCount: nextBase }, updatedAt: nowIso }
-      : { ...task, timeSpent: nextBase, updatedAt: nowIso }
+      : {
+          ...task,
+          timeSpent: nextBase,
+          progressConfig: { ...config, currentCount: nextBase },
+          updatedAt: nowIso,
+        }
     : { ...task, progressConfig: { ...config, currentCount: nextBase }, updatedAt: nowIso };
 
   if (isProjectTask(nextTask)) {
@@ -429,6 +434,10 @@ export const createTaskProgressCommands = (
               nextOwner = {
                 ...owner,
                 timeSpent: recomputedTime,
+                progressConfig: {
+                  ...owner.progressConfig,
+                  currentCount: recomputedTime,
+                },
                 updatedAt: nowIso,
               };
             } else {

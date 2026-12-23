@@ -51,6 +51,8 @@ export interface AgentToolContext {
   expectedVersions?: readonly AgentExpectedVersion[];
   /** 调用级幂等键（取代闭包 Map）。 */
   idempotencyKey?: string;
+  /** 审批恢复时随上下文回传的自定义乐观锁令牌（跨重启保留 Notes OCC）。 */
+  customOccToken?: string;
 }
 
 export type AgentToolExecutionOutcome =
