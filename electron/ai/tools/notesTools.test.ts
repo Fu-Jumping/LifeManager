@@ -1381,4 +1381,153 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     expect(mutateDBSpy).not.toHaveBeenCalled();
     expect(onNotesMutated).toHaveBeenCalled();
   });
+
+  it('Stage 2: enforces OCC version_conflict and content-aware duplicate_idempotency across create_dir, meta_set, directory rename/soft_delete, and restore', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        now: () => '2026-12-23T10:00:00.000Z',
+      }),
+    );
+
+    // 1. notes.create_dir OCC: directory created concurrently between draft and approve -> version_conflict
+    const dirDraft = await bus.executeToolCall(
+      { id: 'occ-dir-1', name: 'notes.create_dir', args: { relativePath: 'occ-folder' } },
+      makeContext(),
+    );
+    expect(dirDraft.kind).toBe('needs_approval');
+    if (dirDraft.kind === 'needs_approval') {
+      expect(dirDraft.draft.expectedVersions.length).toBeGreaterThan(0);
+    }
+    await fs.mkdir(path.join(rootDir, 'occ-folder'), { recursive: true });
+    const dirConflict = await bus.executeToolCall(
+      { id: 'occ-dir-1', name: 'notes.create_dir', args: { relativePath: 'occ-folder' } },
+      makeContext({ approvedToolCallIds: new Set(['occ-dir-1']) }),
+    );
+    expect(dirConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+
+    // 2. notes.meta_set OCC: metadata mutated concurrently between draft and approve -> version_conflict
+    await fs.writeFile(path.join(rootDir, 'occ-folder', 'doc.md'), '# OCC\n初始内容', 'utf8');
+    const metaDraft = await bus.executeToolCall(
+      {
+        id: 'occ-meta-1',
+        name: 'notes.meta_set',
+        args: { relativePath: 'occ-folder/doc.md', tags: ['AI标签'], starred: true },
+      },
+      makeContext(),
+    );
+    expect(metaDraft.kind).toBe('needs_approval');
+
+    // Concurrent meta change via another approved call
+    const concurrentMeta = await bus.executeToolCall(
+      {
+        id: 'occ-meta-concurrent',
+        name: 'notes.meta_set',
+        args: { relativePath: 'occ-folder/doc.md', tags: ['用户标签'], starred: false },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(concurrentMeta.kind).toBe('ok');
+
+    const metaConflict = await bus.executeToolCall(
+      {
+        id: 'occ-meta-1',
+        name: 'notes.meta_set',
+        args: { relativePath: 'occ-folder/doc.md', tags: ['AI标签'], starred: true },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-meta-1']) }),
+    );
+    expect(metaConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+
+    // Replaying exact same approved meta_set triggers duplicate_idempotency
+    const metaReplay = await bus.executeToolCall(
+      {
+        id: 'occ-meta-concurrent',
+        name: 'notes.meta_set',
+        args: { relativePath: 'occ-folder/doc.md', tags: ['用户标签'], starred: false },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(metaReplay).toMatchObject({ kind: 'blocked', code: 'duplicate_idempotency' });
+
+    // 3. Directory notes.rename OCC: file inside directory edited between draft and approve -> version_conflict
+    const renDraft = await bus.executeToolCall(
+      {
+        id: 'occ-ren-dir',
+        name: 'notes.rename',
+        args: { sourcePath: 'occ-folder', targetPath: 'occ-folder-renamed' },
+      },
+      makeContext(),
+    );
+    expect(renDraft.kind).toBe('needs_approval');
+    await fs.writeFile(path.join(rootDir, 'occ-folder', 'doc.md'), '# OCC\n用户刚改过', 'utf8');
+    const renConflict = await bus.executeToolCall(
+      {
+        id: 'occ-ren-dir',
+        name: 'notes.rename',
+        args: { sourcePath: 'occ-folder', targetPath: 'occ-folder-renamed' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-ren-dir']) }),
+    );
+    expect(renConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+
+    // 4. Directory notes.soft_delete OCC: new file added in directory between draft and approve -> version_conflict
+    const delDraft = await bus.executeToolCall(
+      {
+        id: 'occ-del-dir',
+        name: 'notes.soft_delete',
+        args: { relativePath: 'occ-folder' },
+      },
+      makeContext(),
+    );
+    expect(delDraft.kind).toBe('needs_approval');
+    await fs.writeFile(path.join(rootDir, 'occ-folder', 'extra.md'), '# 新增文件', 'utf8');
+    const delConflict = await bus.executeToolCall(
+      {
+        id: 'occ-del-dir',
+        name: 'notes.soft_delete',
+        args: { relativePath: 'occ-folder' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-del-dir']) }),
+    );
+    expect(delConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+
+    // 5. notes.restore OCC: target path concurrently recreated between draft and approve -> version_conflict
+    const actualDel = await bus.executeToolCall(
+      {
+        id: 'occ-del-file-ok',
+        name: 'notes.soft_delete',
+        args: { relativePath: 'occ-folder/extra.md' },
+      },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(actualDel.kind).toBe('ok');
+    const trashId = actualDel.kind === 'ok'
+      ? (actualDel.data as { trashId?: string }).trashId
+      : undefined;
+    expect(trashId).toBeTruthy();
+
+    const restoreDraft = await bus.executeToolCall(
+      {
+        id: 'occ-restore-1',
+        name: 'notes.restore',
+        args: { trashId },
+      },
+      makeContext(),
+    );
+    expect(restoreDraft.kind).toBe('needs_approval');
+
+    await fs.writeFile(path.join(rootDir, 'occ-folder', 'extra.md'), '# 占坑新文件', 'utf8');
+    const restoreConflict = await bus.executeToolCall(
+      {
+        id: 'occ-restore-1',
+        name: 'notes.restore',
+        args: { trashId },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-restore-1']) }),
+    );
+    expect(restoreConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
+  });
 });

@@ -26,7 +26,7 @@ export const createToolDiscoveryTools = (
   const loadExtraTool: AgentRegisteredTool = {
     definition: {
       name: 'tools.load_extra',
-      description: `按需挂载低频扩展工具包到本轮（可选领域：${DOMAIN_SUMMARY_HINT}）。`,
+      description: `按需挂载扩展工具包（${DOMAIN_SUMMARY_HINT}）。`,
       parameters: {
         type: 'object',
         properties: {
@@ -36,18 +36,14 @@ export const createToolDiscoveryTools = (
               type: 'string',
               enum: [...EXTRA_TOOL_DOMAIN_IDS],
             },
-            description: '需要加载的一个或多个扩展工具领域名称',
-          },
-          domain: {
-            type: 'string',
-            enum: [...EXTRA_TOOL_DOMAIN_IDS],
-            description: '单个扩展工具领域名称（domains 的便捷别名）',
           },
         },
       },
     },
     readOnly: true,
     riskTier: 'read',
+    internalOnly: true,
+    acceptedArgAliases: ['domain'],
     execute: async (args, ctx) => {
       const requestedRaw: string[] = [];
       if (Array.isArray(args.domains)) {

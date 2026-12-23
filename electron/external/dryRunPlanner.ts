@@ -2,21 +2,31 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import type {
   DryRunDiffSummary,
   DryRunFieldDiff,
   ExternalRiskLevel,
 } from '../../src/shared/externalAgentTypes';
+import type { FocusSessionSnapshot } from '../../src/shared/focusSessionTypes';
 import type { DBData } from '../../src/types';
 import type { AgentActiveViewContext } from '../../src/types/aiAgent';
-import { classifyWriteRisk } from '../ai/tools/hitlGate';
-import { hasExplicitTierCFlagDeep } from './riskEngine';
+import {
+  createFocusSessionRuntime,
+  type FocusSessionRuntime,
+} from '../focusSessionRuntime';
+import {
+  createAgentMemoryRepository,
+  type AgentMemoryRepository,
+} from '../storage/agentMemoryRepository';
+import { ensureSchema } from '../storage/schema';
+import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
+import { createFocusControlTools } from '../ai/tools/focusControlTools';
 import { createMemoryTools } from '../ai/tools/memoryTools';
 import { createNotesTools } from '../ai/tools/notesTools';
 import { createReadTools } from '../ai/tools/readTools';
 import { createSignatureTools } from '../ai/tools/signatureTools';
 import type {
-  AgentRegisteredTool,
   AgentToolBus,
   AgentToolContext,
   AgentToolExecutionOutcome,
@@ -30,6 +40,9 @@ export interface DryRunToolBusDeps {
     mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
   ) => Promise<T>;
   getNotesRoot: () => Promise<string> | string;
+  memoryRepo?: AgentMemoryRepository | null;
+  focusRuntime?: FocusSessionRuntime | null;
+  getLiveFocusSnapshot?: () => FocusSessionSnapshot | null;
   now: () => string;
   createId: () => string;
 }
@@ -39,6 +52,8 @@ export interface DryRunPlannerInput {
   args?: Record<string, unknown>;
   getSnapshot: () => DBData;
   getNotesRoot?: () => Promise<string | null | undefined> | string | null | undefined;
+  getSqliteDatabase?: () => Database.Database | null;
+  getLiveFocusSnapshot?: () => FocusSessionSnapshot | null;
   createToolBus?: (deps: DryRunToolBusDeps) => AgentToolBus;
   nowIso?: string;
   createId?: () => string;
@@ -451,52 +466,143 @@ const diffNotesFiles = (
   return { affectedPaths, diffs };
 };
 
-const inferTargetCount = (args: Record<string, unknown>): number | undefined => {
-  if (Array.isArray(args.items)) {
-    return args.items.length;
-  }
-  if (Array.isArray(args.taskIds)) {
-    return args.taskIds.length;
-  }
-  if (Array.isArray(args.entries)) {
-    return args.entries.length;
-  }
-  return undefined;
+const MEMORY_SANDBOX_TABLES = [
+  'user_profile_fields',
+  'profile_revision_proposals',
+  'memory_items',
+  'memory_provenance',
+  'memory_audit_log',
+] as const;
+
+const sqliteTableExists = (db: Database.Database, tableName: string): boolean => {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { cnt: number } | undefined;
+  return (row?.cnt ?? 0) > 0;
 };
 
-const resolveRiskLevel = (
-  tool: AgentRegisteredTool | undefined,
-  toolName: string,
-  args: Record<string, unknown>,
-): ExternalRiskLevel => {
-  const classified = classifyWriteRisk({
-    toolName,
-    args,
-    targetCount: inferTargetCount(args),
-  });
-  if (
-    tool?.riskTier === 'tier_c'
-    || classified === 'tier_c'
-    || hasExplicitTierCFlagDeep(args)
-  ) {
-    return 'R3';
+const createSandboxMemoryDb = (
+  sourceDb?: Database.Database | null,
+): Database.Database => {
+  const memDb = new Database(':memory:');
+  ensureSchema(memDb);
+
+  if (sourceDb && sourceDb.open) {
+    const prevForeignKeys = Boolean(memDb.pragma('foreign_keys', { simple: true }));
+    const copyTx = memDb.transaction(() => {
+      for (const table of MEMORY_SANDBOX_TABLES) {
+        if (!sqliteTableExists(sourceDb, table) || !sqliteTableExists(memDb, table)) {
+          continue;
+        }
+        const rows = sourceDb.prepare(`SELECT * FROM "${table}"`).all() as Array<
+          Record<string, unknown>
+        >;
+        if (rows.length === 0) continue;
+        const targetCols = new Set(
+          (memDb.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+            (col) => col.name,
+          ),
+        );
+        const cols = Object.keys(rows[0]!).filter((col) => targetCols.has(col));
+        if (cols.length === 0) continue;
+        const quotedCols = cols.map((col) => `"${col}"`).join(', ');
+        const placeholders = cols.map(() => '?').join(', ');
+        const insertStmt = memDb.prepare(
+          `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders})`,
+        );
+        for (const row of rows) {
+          insertStmt.run(...cols.map((col) => row[col]));
+        }
+      }
+
+      if (
+        sqliteTableExists(sourceDb, 'memory_items_fts')
+        && sqliteTableExists(memDb, 'memory_items_fts')
+      ) {
+        const ftsRows = sourceDb
+          .prepare('SELECT memory_id, segmented_text, tags_text FROM "memory_items_fts"')
+          .all() as Array<{
+            memory_id: string;
+            segmented_text: string;
+            tags_text: string;
+          }>;
+        const insertFts = memDb.prepare(
+          'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+        );
+        for (const row of ftsRows) {
+          insertFts.run(row.memory_id, row.segmented_text, row.tags_text);
+        }
+      }
+    });
+
+    memDb.pragma('foreign_keys = OFF');
+    try {
+      copyTx();
+    } finally {
+      memDb.pragma(`foreign_keys = ${prevForeignKeys ? 'ON' : 'OFF'}`);
+    }
   }
-  if (!tool) {
-    return classified === 'tier_a' ? 'R1' : 'R2';
+
+  return memDb;
+};
+
+interface SandboxMemorySnapshot {
+  memoryItems: Array<Record<string, unknown>>;
+  userProfileFields: Array<Record<string, unknown>>;
+  profileRevisionProposals: Array<Record<string, unknown>>;
+}
+
+const readSandboxMemorySnapshot = (memDb: Database.Database): SandboxMemorySnapshot => ({
+  memoryItems: memDb
+    .prepare(
+      `SELECT id, memory_type, domain, title, content, tags_json, valid_from, valid_to,
+        created_at, invalid_at, superseded_by, status, importance, confidence, evidence_count,
+        last_confirmed_at, pinned, authority, privacy_level, deleted_at
+        FROM "memory_items" ORDER BY id ASC`,
+    )
+    .all() as Array<Record<string, unknown>>,
+  userProfileFields: memDb
+    .prepare(
+      `SELECT field_key AS fieldKey, category, label, value_text, authority, confidence,
+        evidence_count, evidence_refs_json, privacy_level, updated_by, created_at, updated_at
+        FROM "user_profile_fields" ORDER BY field_key ASC`,
+    )
+    .all() as Array<Record<string, unknown>>,
+  profileRevisionProposals: memDb
+    .prepare('SELECT * FROM "profile_revision_proposals" ORDER BY id ASC')
+    .all() as Array<Record<string, unknown>>,
+});
+
+const diffSandboxMemorySnapshots = (
+  before: SandboxMemorySnapshot,
+  after: SandboxMemorySnapshot,
+): { affectedCollections: string[]; diffs: DryRunFieldDiff[] } => {
+  const affectedCollections: string[] = [];
+  const diffs: DryRunFieldDiff[] = [];
+
+  for (const collection of [
+    'memoryItems',
+    'userProfileFields',
+    'profileRevisionProposals',
+  ] as const) {
+    const colDiffs = diffArrayCollection(collection, before[collection], after[collection]);
+    if (colDiffs.length > 0) {
+      affectedCollections.push(collection);
+      diffs.push(...colDiffs);
+    }
   }
-  if (tool.readOnly || tool.riskTier === 'read') {
-    return 'R0';
-  }
-  if (classified === 'tier_b' || tool.riskTier === 'tier_b') {
-    return 'R2';
-  }
-  return 'R1';
+
+  return { affectedCollections, diffs };
 };
 
 const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
   const tools = [
     ...createReadTools({
       getSnapshot: deps.getSnapshot,
+      memoryRepo: deps.memoryRepo ?? null,
+      getLiveFocusSnapshot:
+        deps.getLiveFocusSnapshot
+        ?? (deps.focusRuntime ? () => deps.focusRuntime!.getSnapshot() : undefined),
       now: deps.now,
     }),
     ...createWriteTools({
@@ -510,7 +616,12 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
       now: deps.now,
     }),
     ...createMemoryTools({
-      memoryRepo: null,
+      memoryRepo: deps.memoryRepo ?? null,
+      getSnapshot: deps.getSnapshot,
+    }),
+    ...createFocusControlTools({
+      focusRuntime: deps.focusRuntime ?? null,
+      focusFloatingManager: null,
       getSnapshot: deps.getSnapshot,
     }),
     ...createSignatureTools({
@@ -523,7 +634,7 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
 };
 
 /**
- * 在深拷贝的内存 DBData 沙箱与临时克隆笔记目录中执行预演，返回结构化前后 Diff 且不触碰真实状态。
+ * 在深拷贝的内存 DBData 沙箱、内存记忆库、无头专注运行时与临时克隆笔记目录中执行预演，返回结构化前后 Diff 且不触碰真实状态。
  */
 export const runDryRunPreview = async (
   input: DryRunPlannerInput,
@@ -537,6 +648,9 @@ export const runDryRunPreview = async (
   let sandboxDb = cloneDbData(beforeDb);
 
   let sandboxNotesRoot: string | null = null;
+  let sandboxMemoryDb: Database.Database | null = null;
+  let sandboxFocusRuntime: FocusSessionRuntime | null = null;
+  let beforeMemorySnapshot: SandboxMemorySnapshot | null = null;
   const beforeFiles = new Map<string, string>();
   const needsNotesSandbox = input.toolName.startsWith('notes.');
 
@@ -550,18 +664,58 @@ export const runDryRunPreview = async (
       }
     }
 
+    const mutateSandboxDb = async <T>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => {
+      const draft = cloneDbData(sandboxDb);
+      const { changedKeys, result } = mutator(draft);
+      if (changedKeys.length > 0) {
+        sandboxDb = draft;
+      }
+      return result;
+    };
+
+    let sandboxMemoryRepo: AgentMemoryRepository | null = null;
+    if (!input.createToolBus) {
+      sandboxMemoryDb = createSandboxMemoryDb(input.getSqliteDatabase?.() ?? null);
+      sandboxMemoryRepo = createAgentMemoryRepository(sandboxMemoryDb);
+      beforeMemorySnapshot = readSandboxMemorySnapshot(sandboxMemoryDb);
+
+      const parsedNowMs = Date.parse(nowIso);
+      const fixedNowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+      sandboxFocusRuntime = createFocusSessionRuntime({
+        addFocusSession: async (log) => {
+          await mutateSandboxDb((draft) => {
+            draft.focusLogs = [
+              ...(draft.focusLogs ?? []),
+              {
+                ...log,
+                id: createId(),
+                createdAt: nowIso,
+                updatedAt: nowIso,
+                deletedAt: null,
+              },
+            ];
+            return { changedKeys: ['focusLogs'], result: undefined };
+          });
+        },
+        now: () => fixedNowMs,
+        monotonicNow: () => fixedNowMs,
+        setInterval: (() => 0 as unknown as ReturnType<typeof setInterval>) as typeof setInterval,
+        clearInterval: (() => undefined) as typeof clearInterval,
+      });
+    }
+
     const resolvedNotesRoot = sandboxNotesRoot ?? path.join(os.tmpdir(), 'lm-dry-run-unused');
     const busDeps: DryRunToolBusDeps = {
       getSnapshot: () => sandboxDb,
-      mutateDB: async (mutator) => {
-        const draft = cloneDbData(sandboxDb);
-        const { changedKeys, result } = mutator(draft);
-        if (changedKeys.length > 0) {
-          sandboxDb = draft;
-        }
-        return result;
-      },
+      mutateDB: mutateSandboxDb,
       getNotesRoot: () => resolvedNotesRoot,
+      memoryRepo: sandboxMemoryRepo,
+      focusRuntime: sandboxFocusRuntime,
+      getLiveFocusSnapshot:
+        input.getLiveFocusSnapshot
+        ?? (sandboxFocusRuntime ? () => sandboxFocusRuntime!.getSnapshot() : undefined),
       now: () => nowIso,
       createId,
     };
@@ -571,7 +725,13 @@ export const runDryRunPreview = async (
       : buildDefaultToolBus(busDeps);
 
     const tool = toolBus.getTool(input.toolName);
-    const riskLevel = resolveRiskLevel(tool, input.toolName, args);
+    const riskLevel = classifyExternalRisk({
+      toolName: input.toolName,
+      args,
+      readOnly: Boolean(tool && (tool.readOnly || tool.riskTier === 'read')),
+      riskTier: tool?.riskTier,
+      targetCount: inferExternalTargetCount(args),
+    });
 
     if (riskLevel === 'R3') {
       const blockedOutcome: AgentToolExecutionOutcome = {
@@ -622,6 +782,10 @@ export const runDryRunPreview = async (
     }
 
     const dbDiff = diffDbSnapshots(beforeDb, sandboxDb);
+    const memoryDiff =
+      sandboxMemoryDb && beforeMemorySnapshot
+        ? diffSandboxMemorySnapshots(beforeMemorySnapshot, readSandboxMemorySnapshot(sandboxMemoryDb))
+        : { affectedCollections: [] as string[], diffs: [] as DryRunFieldDiff[] };
     const afterFiles = new Map<string, string>();
     if (sandboxNotesRoot) {
       await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, afterFiles);
@@ -631,11 +795,12 @@ export const runDryRunPreview = async (
     const affectedCollections = Array.from(
       new Set([
         ...dbDiff.affectedCollections,
+        ...memoryDiff.affectedCollections,
         ...(notesDiff.affectedPaths.length > 0 ? ['notes'] : []),
       ]),
     ).sort();
 
-    const diffs = [...dbDiff.diffs, ...notesDiff.diffs];
+    const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...notesDiff.diffs];
     const dryRunSummary: DryRunDiffSummary = {
       dryRun: true,
       toolName: input.toolName,
@@ -654,6 +819,10 @@ export const runDryRunPreview = async (
       outcome,
     };
   } finally {
+    sandboxFocusRuntime?.dispose();
+    if (sandboxMemoryDb && sandboxMemoryDb.open) {
+      sandboxMemoryDb.close();
+    }
     if (sandboxNotesRoot) {
       await fs.rm(sandboxNotesRoot, { recursive: true, force: true }).catch(() => {});
     }
@@ -686,6 +855,9 @@ const DRY_RUN_VERB_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ['已完成', '将完成'],
   ['已批量', '将批量'],
   ['已设置', '将设置'],
+  ['已启动', '将启动'],
+  ['已暂停', '将暂停'],
+  ['已停止', '将停止'],
 ];
 
 /**

@@ -1113,8 +1113,64 @@ describe('external leaseManager', () => {
       });
       expect(resumedSingleWrite.ok).toBe(true);
 
-      const resumedUndo = await h.leaseManager.undoBatch(seedBatch.batchId);
+      // Because resumedSingleWrite mutated DB after seedBatch committed, watermark guard blocks without force
+      const conflictUndo = await h.leaseManager.undoBatch(seedBatch.batchId);
+      expect(conflictUndo).toMatchObject({
+        ok: false,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+      });
+
+      const resumedUndo = await h.leaseManager.undoBatch(seedBatch.batchId, { force: true });
       expect(resumedUndo.ok).toBe(true);
+    } finally {
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
+
+  it('enforces allowedGroups and blocks internal-only meta-tools directly in leaseManager.executeTool', async () => {
+    const h = await createLeaseHarness();
+    try {
+      expect(h.leaseManager.handlesAutoBatch).toBe(true);
+
+      const internalBlocked = await h.leaseManager.executeTool({
+        toolName: 'skills.load',
+        args: { name: 'daily-planning' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(internalBlocked).toMatchObject({
+        ok: false,
+        errorCode: 'TOOL_FORBIDDEN',
+        undoAvailable: false,
+      });
+
+      const groupBlocked = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '超出权限组' },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          allowedGroups: ['wellness'],
+        },
+      });
+      expect(groupBlocked).toMatchObject({
+        ok: false,
+        errorCode: 'GROUP_FORBIDDEN',
+        undoAvailable: false,
+      });
+      expect(h.executeToolCall).not.toHaveBeenCalled();
+
+      const groupAllowed = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '权限组内允许' },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          allowedGroups: ['core'],
+        },
+      });
+      expect(groupAllowed.ok).toBe(true);
     } finally {
       h.leaseManager.dispose();
       h.store.close();

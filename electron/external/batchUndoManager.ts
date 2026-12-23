@@ -8,13 +8,18 @@ import type {
   ExternalRiskLevel,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
-import { applyAgentUndoTokenToDraft } from '../ai/tools/agentUndo';
+import { executeAgentUndoToken } from '../ai/tools/agentUndo';
+import {
+  createAgentMemoryRepository,
+  type AgentMemoryRepository,
+} from '../storage/agentMemoryRepository';
 import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
 import type { PreOpSnapshotResult } from './bridgeContract';
 import type { ExternalAuditStore } from './auditStore';
 import {
   createFtsRepoResolver,
   type ExternalSnapshotService,
+  type RestoreSnapshotOptions,
 } from './snapshotService';
 
 export interface BeginBatchInput {
@@ -40,6 +45,7 @@ export interface BatchOperationOutcome {
   ok: boolean;
   batchId: string;
   record?: BatchUndoRecord;
+  conflict?: boolean;
   errorCode?: string;
   errorMessage?: string;
 }
@@ -60,6 +66,8 @@ export interface BatchUndoManagerDeps {
   getSqliteDatabase?: () => Database.Database | null;
   getFtsRepo?: () => FtsIndexRepository | null;
   ftsRepo?: FtsIndexRepository | null;
+  getMemoryRepo?: () => AgentMemoryRepository | null;
+  memoryRepo?: AgentMemoryRepository | null;
   now?: () => string;
   onRestored?: (info: { batchId: string; mode: 'undo' | 'rollback' }) => Promise<void> | void;
 }
@@ -74,11 +82,67 @@ export interface BatchUndoManager {
     batchId: string,
     options?: { summary?: string; committedAt?: string },
   ) => Promise<BatchOperationOutcome>;
-  undoBatch: (batchId: string) => Promise<BatchOperationOutcome>;
+  undoBatch: (
+    batchId: string,
+    options?: RestoreSnapshotOptions,
+  ) => Promise<BatchOperationOutcome>;
   rollbackBatch: (batchId: string) => Promise<BatchOperationOutcome>;
   getBatch: (batchId: string) => Promise<BatchUndoRecord | null>;
   listBatches: (limit?: number) => Promise<BatchUndoRecord[]>;
 }
+
+const parseUndoTokenDomain = (rawToken: string): string | null => {
+  try {
+    const parsed = JSON.parse(rawToken) as unknown;
+    if (
+      parsed
+      && typeof parsed === 'object'
+      && !Array.isArray(parsed)
+      && typeof (parsed as Record<string, unknown>).kind === 'string'
+      && typeof (parsed as Record<string, unknown>).domain === 'string'
+    ) {
+      return (parsed as Record<string, unknown>).domain as string;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const createMemoryRepoResolver = (
+  deps: Pick<BatchUndoManagerDeps, 'getMemoryRepo' | 'memoryRepo' | 'getSqliteDatabase'>,
+): (() => AgentMemoryRepository | null) => {
+  const initialSqliteDb = deps.memoryRepo ? (deps.getSqliteDatabase?.() ?? null) : null;
+  let cachedSqliteDb: Database.Database | null = null;
+  let cachedMemoryRepo: AgentMemoryRepository | null = null;
+
+  return () => {
+    if (deps.getMemoryRepo) {
+      return deps.getMemoryRepo();
+    }
+
+    if (deps.getSqliteDatabase) {
+      const liveSqlite = deps.getSqliteDatabase() ?? null;
+      if (!liveSqlite || !liveSqlite.open) {
+        cachedSqliteDb = null;
+        cachedMemoryRepo = null;
+        return null;
+      }
+
+      if (deps.memoryRepo && liveSqlite === initialSqliteDb) {
+        return deps.memoryRepo;
+      }
+
+      if (cachedSqliteDb !== liveSqlite || !cachedMemoryRepo) {
+        cachedSqliteDb = liveSqlite;
+        cachedMemoryRepo = createAgentMemoryRepository(liveSqlite);
+      }
+      return cachedMemoryRepo;
+    }
+
+    return deps.memoryRepo ?? null;
+  };
+};
 
 const mergeUniqueStrings = (
   existing: readonly string[],
@@ -102,6 +166,7 @@ export const createBatchUndoManager = (
 ): BatchUndoManager => {
   const now = deps.now ?? (() => new Date().toISOString());
   const resolveFtsRepo = createFtsRepoResolver(deps);
+  const resolveMemoryRepo = createMemoryRepoResolver(deps);
 
   const beginBatch = async (
     input: BeginBatchInput,
@@ -233,6 +298,10 @@ export const createBatchUndoManager = (
       };
     }
 
+    if (deps.snapshotService?.recordPostBatchWatermark) {
+      await deps.snapshotService.recordPostBatchWatermark(batchId);
+    }
+
     const committedAt = options?.committedAt ?? now();
     const undoAvailable =
       record.hasFullSnapshot || record.entries.some((entry) => Boolean(entry.undoToken));
@@ -253,6 +322,7 @@ export const createBatchUndoManager = (
   const revertBatch = async (
     batchId: string,
     mode: 'undo' | 'rollback',
+    options?: RestoreSnapshotOptions,
   ): Promise<BatchOperationOutcome> => {
     const record = await deps.auditStore.getBatchRecord(batchId);
     if (!record) {
@@ -276,12 +346,16 @@ export const createBatchUndoManager = (
       deps.snapshotService ? await deps.snapshotService.hasSnapshot(batchId) : false;
 
     if (hasSnapshotFile && deps.snapshotService) {
-      const restoreRes = await deps.snapshotService.restoreSnapshot(batchId);
+      const restoreOptions = mode === 'rollback' ? { force: true } : options;
+      const restoreRes = restoreOptions
+        ? await deps.snapshotService.restoreSnapshot(batchId, restoreOptions)
+        : await deps.snapshotService.restoreSnapshot(batchId);
       if (!restoreRes.ok) {
         return {
           ok: false,
           batchId,
-          errorCode: 'SNAPSHOT_RESTORE_FAILED',
+          ...(restoreRes.conflict ? { conflict: true } : {}),
+          errorCode: restoreRes.errorCode ?? 'SNAPSHOT_RESTORE_FAILED',
           errorMessage: restoreRes.errorMessage ?? '从操作前快照恢复失败',
         };
       }
@@ -291,7 +365,7 @@ export const createBatchUndoManager = (
         .reverse()
         .filter((entry) => Boolean(entry.undoToken));
 
-      if (missingTokenEntry || entriesWithTokens.length === 0 || !deps.mutateDB) {
+      if (missingTokenEntry || entriesWithTokens.length === 0) {
         return {
           ok: false,
           batchId,
@@ -302,39 +376,74 @@ export const createBatchUndoManager = (
         };
       }
 
-      const txResult = await deps.mutateDB((draft) => {
-        const baseline = structuredClone(draft);
-        const aggregatedChanged = new Set<keyof import('../../src/types').DBData>();
-        for (const entry of entriesWithTokens) {
-          const applyRes = applyAgentUndoTokenToDraft(draft, entry.undoToken!, now(), undefined, {
-            force: true,
-          });
-          if (!applyRes.ok) {
-            for (const key of Object.keys(draft) as Array<keyof import('../../src/types').DBData>) {
-              delete draft[key];
-            }
-            Object.assign(draft, baseline);
-            return {
-              changedKeys: [],
-              result: { ok: false as const, message: applyRes.message },
-            };
-          }
-          for (const key of applyRes.changedKeys) {
-            aggregatedChanged.add(key);
-          }
+      const memoryRepo = resolveMemoryRepo();
+      const ftsRepo = resolveFtsRepo();
+
+      for (const entry of entriesWithTokens) {
+        const domain = parseUndoTokenDomain(entry.undoToken!);
+        if (!domain) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'TOKEN_UNDO_FAILED',
+            errorMessage: `批次 ${batchId} 包含格式无效的撤销令牌（${entry.toolName}），无法自动还原`,
+          };
         }
-        return {
-          changedKeys: [...aggregatedChanged],
-          result: { ok: true as const },
-        };
-      });
-      if (!txResult.ok) {
-        return {
-          ok: false,
-          batchId,
-          errorCode: 'TOKEN_UNDO_FAILED',
-          errorMessage: txResult.message,
-        };
+        if (domain === 'memoryItems' && !memoryRepo) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'UNDO_UNAVAILABLE',
+            errorMessage: `批次 ${batchId} 包含记忆撤销操作（${entry.toolName}），但记忆仓库当前不可用`,
+          };
+        }
+        if (domain === 'notes' && !deps.getNotesRoot) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'UNDO_UNAVAILABLE',
+            errorMessage: `批次 ${batchId} 包含笔记撤销操作（${entry.toolName}），但笔记根目录当前不可用`,
+          };
+        }
+        if (domain !== 'memoryItems' && domain !== 'notes' && !deps.mutateDB) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'UNDO_UNAVAILABLE',
+            errorMessage: `批次 ${batchId} 包含数据库撤销操作（${entry.toolName}），但数据库写入器当前不可用`,
+          };
+        }
+      }
+
+      const safeMutateDB: NonNullable<BatchUndoManagerDeps['mutateDB']> =
+        deps.mutateDB
+        ?? (async () => {
+          throw new Error('数据库写入器当前不可用，无法执行撤销');
+        });
+
+      for (const entry of entriesWithTokens) {
+        const undoRes = await executeAgentUndoToken(
+          {
+            undoToken: entry.undoToken!,
+            summary: entry.summary,
+            force: true,
+          },
+          {
+            mutateDB: safeMutateDB,
+            memoryRepo,
+            getNotesRoot: deps.getNotesRoot,
+            ftsRepo,
+            now,
+          },
+        );
+        if (!undoRes.ok) {
+          return {
+            ok: false,
+            batchId,
+            errorCode: 'TOKEN_UNDO_FAILED',
+            errorMessage: undoRes.message,
+          };
+        }
       }
 
       const dbData = deps.getDBData?.();
@@ -363,7 +472,8 @@ export const createBatchUndoManager = (
     };
   };
 
-  const undoBatch = (batchId: string) => revertBatch(batchId, 'undo');
+  const undoBatch = (batchId: string, options?: RestoreSnapshotOptions) =>
+    revertBatch(batchId, 'undo', options);
   const rollbackBatch = (batchId: string) => revertBatch(batchId, 'rollback');
 
   const getBatch = (batchId: string) => deps.auditStore.getBatchRecord(batchId);

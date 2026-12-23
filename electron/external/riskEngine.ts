@@ -1,11 +1,16 @@
 import type { BridgeScope, ExternalRiskLevel } from '../../src/shared/externalAgentTypes';
-import { classifyWriteRisk } from '../ai/tools/hitlGate';
+import type { AgentToolRiskTier } from '../../src/types/aiAgent';
+import {
+  classifyWriteRisk,
+  hasExplicitTierCFlagDeep as hasExplicitTierCFlagDeepCore,
+} from '../ai/tools/riskPolicy';
 import { isAllowedByBridgeScope } from './bridgeContract';
 
 export interface ClassifyExternalRiskInput {
   toolName: string;
   args?: Record<string, unknown>;
   readOnly?: boolean;
+  riskTier?: AgentToolRiskTier;
   overwritesExisting?: boolean;
   targetCount?: number;
   isProactiveSuggestion?: boolean;
@@ -34,52 +39,43 @@ export class ExternalRiskError extends Error {
   }
 }
 
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
 export const hasExplicitTierCFlagDeep = (
   value: unknown,
-  depth = 0,
-  visited = new WeakSet<object>(),
+  _depth = 0,
+  _visited = new WeakSet<object>(),
   maxDepth = 12,
-): boolean => {
-  if (depth > maxDepth || !value || typeof value !== 'object') {
-    return false;
-  }
-  if (visited.has(value)) {
-    return false;
-  }
-  visited.add(value);
+): boolean => hasExplicitTierCFlagDeepCore(value, Math.max(0, maxDepth - _depth));
 
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (hasExplicitTierCFlagDeep(item, depth + 1, visited, maxDepth)) {
-        return true;
-      }
-    }
-    return false;
+export const inferExternalTargetCount = (
+  args?: Record<string, unknown>,
+  explicitTargetCount?: number,
+): number | undefined => {
+  if (typeof explicitTargetCount === 'number') {
+    return explicitTargetCount;
   }
-
-  if (!isPlainRecord(value)) {
-    return false;
+  if (!args) {
+    return undefined;
   }
-  if (
-    value.hardDelete === true
-    || value.clearAll === true
-    || value.modifySecrets === true
-  ) {
-    return true;
+  if (typeof args.targetCount === 'number') {
+    return args.targetCount;
   }
-  for (const nested of Object.values(value)) {
-    if (nested && typeof nested === 'object' && hasExplicitTierCFlagDeep(nested, depth + 1, visited, maxDepth)) {
-      return true;
-    }
+  if (Array.isArray(args.taskIds)) {
+    return args.taskIds.length;
   }
-  return false;
+  if (Array.isArray(args.items)) {
+    return args.items.length;
+  }
+  if (Array.isArray(args.records)) {
+    return args.records.length;
+  }
+  if (Array.isArray(args.entries)) {
+    return args.entries.length;
+  }
+  return undefined;
 };
 
 /**
- * 将外部桌面客户端的工具调用分级为 R0–R3。
+ * 将外部桌面客户端的工具调用分级为 R0–R3（唯一权威外部风险分类入口，严格委托 `riskPolicy.ts`）。
  *
  * 铁律：R3（tier_c 工具、敏感关键字或 hardDelete/clearAll/modifySecrets 参数标记）
  * 具有最高优先级，即使工具声明了 readOnly 也绝不可豁免。
@@ -87,23 +83,32 @@ export const hasExplicitTierCFlagDeep = (
 export const classifyExternalRisk = (
   input: ClassifyExternalRiskInput,
 ): ExternalRiskLevel => {
+  const targetCount = inferExternalTargetCount(input.args, input.targetCount);
   const writeTier = classifyWriteRisk({
     toolName: input.toolName,
     args: input.args,
     isProactiveSuggestion: input.isProactiveSuggestion,
-    targetCount: input.targetCount,
+    targetCount,
     overwritesExisting: input.overwritesExisting,
   });
 
-  if (writeTier === 'tier_c' || hasExplicitTierCFlagDeep(input.args)) {
+  if (
+    input.riskTier === 'tier_c'
+    || writeTier === 'tier_c'
+    || hasExplicitTierCFlagDeep(input.args)
+  ) {
     return 'R3';
   }
 
-  if (input.readOnly === true) {
+  if (input.readOnly === true || input.riskTier === 'read' || writeTier === 'read') {
     return 'R0';
   }
 
-  if (writeTier === 'tier_a') {
+  if (input.riskTier === 'tier_b' || writeTier === 'tier_b') {
+    return 'R2';
+  }
+
+  if (writeTier === 'tier_a' || input.riskTier === 'tier_a') {
     return 'R1';
   }
 

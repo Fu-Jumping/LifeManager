@@ -14,6 +14,7 @@ import type {
 } from '../../src/shared/externalAgentTypes';
 import {
   isAllowedByBridgeScope,
+  isToolAllowedByGroups,
   matchToolDomainGroup,
   type ExternalBridgeExecutor,
 } from './bridgeContract';
@@ -31,100 +32,15 @@ import {
   removeBridgeDiscoveryFile,
   writeBridgeDiscoveryFile,
 } from './discovery';
-import { isR3ForbiddenToolName, resolveInternalToolName } from './toolNaming';
-import { hasExplicitTierCFlagDeep } from './riskEngine';
+import { isInternalOnlyToolName, resolveInternalToolName } from './toolNaming';
+import { classifyExternalRisk } from './riskEngine';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
-const R3_EXACT_TOOL_NAMES = new Set([
-  'records.hard_delete',
-  'tasks.hard_delete',
-  'system.clear_all',
-  'db.clear_all',
-  'settings.api_key',
-  'settings.privacy',
-]);
-
-const R0_READ_TOOL_SUFFIXES = [
-  '.list',
-  '.list_tree',
-  '.list_commitments',
-  '.get',
-  '.get_public',
-  '.get_live_snapshot',
-  '.get_energy_budget',
-  '.search',
-  '.search_fulltext',
-  '.search_history',
-  '.read',
-  '.read_range',
-  '.read_note',
-  '.search_notes',
-  '.meta_get',
-  '.audit_list',
-  '.query',
-  '.getDay',
-  '.snapshot',
-  '.load_extra',
-];
-
-const R2_EXACT_TOOL_NAMES = new Set([
-  'journal.replaceDay',
-  'journal.update_meta',
-  'weeklyReview.replace',
-  'weeklyReview.softDelete',
-  'semester.upsert',
-  'tasks.batch_reschedule',
-  'tasks.batch_update',
-  'course.setException',
-  'sleep.batch_upsert',
-  'settings.update_public',
-  'memory.consolidate',
-  'memory.update',
-]);
-
-export function defaultClassifyToolRisk(
+export const defaultClassifyToolRisk = (
   toolName: string,
   args: Record<string, unknown> = {},
-): ExternalRiskLevel {
-  const normalized = toolName.trim();
-  if (
-    R3_EXACT_TOOL_NAMES.has(normalized) ||
-    isR3ForbiddenToolName(normalized) ||
-    hasExplicitTierCFlagDeep(args) ||
-    /(hard_?delete|clear_?all|api_?key)/i.test(normalized)
-  ) {
-    return 'R3';
-  }
-
-  if (
-    normalized.startsWith('context.') ||
-    normalized.startsWith('patterns.') ||
-    normalized === 'skills.list' ||
-    normalized === 'web.search' ||
-    R0_READ_TOOL_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
-  ) {
-    return 'R0';
-  }
-
-  if (
-    normalized.startsWith('notes.') ||
-    R2_EXACT_TOOL_NAMES.has(normalized) ||
-    normalized.includes('.batch_') ||
-    normalized.includes('.replace') ||
-    normalized.includes('.restore') ||
-    normalized.includes('.soft_delete') ||
-    normalized.endsWith('.softDelete') ||
-    normalized.endsWith('.softDeleteIntake') ||
-    normalized.endsWith('.delete') ||
-    normalized.endsWith('.archive') ||
-    normalized.startsWith('reflectionLetter.')
-  ) {
-    return 'R2';
-  }
-
-  return 'R1';
-}
+): ExternalRiskLevel => classifyExternalRisk({ toolName, args });
 
 export interface BridgeMcpRequestContext {
   clientId: ExternalClientId | string;
@@ -303,31 +219,21 @@ function extractBodyContext(
     : undefined;
 }
 
-function isGroupAllowed(
-  toolName: string,
-  allowedGroups?: readonly McpToolDomainGroup[],
-): boolean {
-  if (allowedGroups === undefined || allowedGroups.includes('all')) {
-    return true;
-  }
-  if (allowedGroups.length === 0) {
-    return false;
-  }
-  return allowedGroups.some((group) => matchToolDomainGroup(toolName, group));
-}
-
 function mapExecutorErrorStatus(errorCode?: string): number {
   switch (errorCode) {
     case 'tier_c_forbidden':
     case 'R3_FORBIDDEN':
     case 'SCOPE_FORBIDDEN':
+    case 'SCOPE_INSUFFICIENT':
     case 'GROUP_FORBIDDEN':
+    case 'TOOL_FORBIDDEN':
     case 'tool_not_allowed':
     case 'path_denied':
     case 'permission_denied':
       return 403;
     case 'DIRTY_RENDERER_STATE':
     case 'LEASE_CONFLICT':
+    case 'POST_BATCH_CONFLICT':
     case 'version_conflict':
     case 'conflict':
     case 'duplicate_idempotency':
@@ -533,6 +439,18 @@ export function createExternalBridgeServer(
         bodyContext?.scope,
       );
 
+      if (isInternalOnlyToolName(toolName)) {
+        sendJson(res, 403, {
+          ok: false,
+          toolName,
+          riskLevel: 'R0',
+          undoAvailable: false,
+          errorCode: 'TOOL_FORBIDDEN',
+          errorMessage: `Tool "${toolName}" is internal-only and not exposed to external clients.`,
+        });
+        return;
+      }
+
       const riskLevel = classifyRisk(toolName, args);
       if (!isAllowedByBridgeScope(riskLevel, effectiveScope)) {
         sendJson(res, 403, {
@@ -549,7 +467,7 @@ export function createExternalBridgeServer(
         return;
       }
 
-      if (!isGroupAllowed(toolName, resolvedAuth.allowedGroups)) {
+      if (!isToolAllowedByGroups(toolName, resolvedAuth.allowedGroups)) {
         sendJson(res, 403, {
           ok: false,
           toolName,
@@ -592,6 +510,9 @@ export function createExternalBridgeServer(
           // Never allow request headers or body to escalate scope above token/policy scope.
           scope: effectiveScope,
           ...(requestedGroup ? { group: requestedGroup } : {}),
+          ...(resolvedAuth.allowedGroups !== undefined
+            ? { allowedGroups: resolvedAuth.allowedGroups }
+            : {}),
         },
       });
 
@@ -739,7 +660,10 @@ export function createExternalBridgeServer(
       }
 
       deps.onActivity?.({ method, path: pathname, clientId: resolvedAuth.clientId });
-      const result = await deps.executor.undoBatch(batchId);
+      const result =
+        body.force === true
+          ? await deps.executor.undoBatch(batchId, { force: true })
+          : await deps.executor.undoBatch(batchId);
       sendJson(
         res,
         result.ok ? 200 : mapExecutorErrorStatus(result.errorCode),

@@ -39,6 +39,16 @@ import type {
 } from '../../storage/agentMemoryRepository';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { executeNotesUndoToken } from './notesUndo';
+import {
+  parseTypedUndoToken,
+  type UndoArrayEntityDomain,
+  type UndoEntityFingerprint,
+  type UndoFingerprintCollectionKey,
+  type UndoJournalFingerprint,
+  type UndoPostWriteCheck,
+  type UndoSettingsFingerprint,
+  type UndoWaterFingerprint,
+} from './undoTypes';
 
 type MutateDBFn = <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
@@ -63,36 +73,10 @@ interface ParsedUndoToken {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const parseUndoToken = (raw: string): ParsedUndoToken | null => {
-  if (typeof raw !== 'string' || !raw.trim()) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!isPlainRecord(parsed) || typeof parsed.kind !== 'string' || typeof parsed.domain !== 'string') {
-      return null;
-    }
-    return parsed as ParsedUndoToken;
-  } catch {
-    return null;
-  }
-};
+const parseUndoToken = (raw: string): ParsedUndoToken | null =>
+  parseTypedUndoToken(raw) as unknown as ParsedUndoToken | null;
 
-type ArrayEntityKey =
-  | 'tasks'
-  | 'taskOccurrences'
-  | 'sleepRecords'
-  | 'dietRecords'
-  | 'dietFavorites'
-  | 'habits'
-  | 'habitRecords'
-  | 'focusLogs'
-  | 'weeklyReviews'
-  | 'reflectionLetters'
-  | 'courses'
-  | 'courseExceptions'
-  | 'semesters'
-  | 'countdowns';
+type ArrayEntityKey = UndoArrayEntityDomain;
 
 const SIMPLE_ARRAY_DOMAINS = new Set<ArrayEntityKey>([
   'tasks',
@@ -130,44 +114,12 @@ export interface ApplyAgentUndoOptions {
   force?: boolean;
 }
 
-type FingerprintCollectionKey = ArrayEntityKey | 'progressRecords';
-
-interface EntityFingerprint {
-  collection: FingerprintCollectionKey;
-  id: string;
-  exists: boolean;
-  updatedAt: string | null;
-  deletedAt: string | null;
-  hash: string | null;
-}
-
-interface JournalFingerprint {
-  date: string;
-  exists: boolean;
-  updatedAt: string | null;
-  hash: string | null;
-}
-
-interface WaterFingerprint {
-  date: string;
-  exists: boolean;
-  hash: string | null;
-  defaultGoal?: number | null;
-}
-
-interface SettingsFingerprint {
-  mode: 'patch' | 'snapshot';
-  paths?: string[][];
-  hash: string;
-}
-
-interface PostWriteCheck {
-  version: 1;
-  entities?: EntityFingerprint[];
-  journal?: JournalFingerprint;
-  water?: WaterFingerprint;
-  settings?: SettingsFingerprint;
-}
+type FingerprintCollectionKey = UndoFingerprintCollectionKey;
+type EntityFingerprint = UndoEntityFingerprint;
+type JournalFingerprint = UndoJournalFingerprint;
+type WaterFingerprint = UndoWaterFingerprint;
+type SettingsFingerprint = UndoSettingsFingerprint;
+type PostWriteCheck = UndoPostWriteCheck;
 
 const FORBIDDEN_SETTING_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -386,10 +338,12 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     addNonEmptyId(taskIds, token.entityId);
     addNonEmptyId(taskIds, token.createdId);
     addNonEmptyIds(taskIds, token.createdIds);
+    addRecordId(taskIds, token.previousSnapshot);
+    addRecordIds(taskIds, token.previousSnapshots, ['id']);
     addRecordId(taskIds, token.previousTask);
     addRecordIds(taskIds, token.previousTasks, ['id']);
-    addRecordIds(taskIds, token.items, ['taskId', 'id']);
-    addRecordIds(taskIds, token.previousEntries, ['taskId', 'id']);
+    addRecordIds(taskIds, token.items, ['taskId', 'entityId', 'id']);
+    addRecordIds(taskIds, token.previousEntries, ['taskId', 'entityId', 'id']);
 
     const occIds = new Set<string>();
     addNonEmptyIds(occIds, token.createdTaskOccurrenceIds);
@@ -433,7 +387,9 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     addNonEmptyId(progressIds, token.createdId);
     addNonEmptyId(progressIds, token.entityId);
     addNonEmptyIds(progressIds, token.createdIds);
+    addRecordId(progressIds, token.previousSnapshot);
     addRecordId(progressIds, token.previousRecord);
+    addRecordIds(progressIds, token.previousSnapshots, ['id']);
     addRecordIds(progressIds, token.previousRecords, ['id']);
 
     const taskIds = new Set<string>();
@@ -451,6 +407,7 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     addNonEmptyId(focusIds, token.entityId);
     addNonEmptyId(focusIds, token.createdId);
     addNonEmptyIds(focusIds, token.createdIds);
+    addRecordId(focusIds, token.previousSnapshot);
     addRecordId(focusIds, token.previousRecord);
     addRecordIds(focusIds, token.previousLogs, ['id']);
 
@@ -505,6 +462,8 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     addNonEmptyId(ids, token.entityId);
     addNonEmptyId(ids, token.createdId);
     addNonEmptyIds(ids, token.createdIds);
+    addRecordId(ids, token.previousSnapshot);
+    addRecordIds(ids, token.previousSnapshots, ['id']);
     addRecordId(ids, token.previousRecord);
     addRecordId(ids, token.previousHabit);
     addRecordId(ids, token.previousReview);
@@ -710,7 +669,9 @@ const undoWaterRecords = (
     if (!date) {
       return { ok: false, changedKeys: [], message: '饮水撤销信息缺少日期，暂时无法恢复' };
     }
-    const previousRecord = token.previousRecord as DailyWater | null | undefined;
+    const previousRecord = (
+      token.previousSnapshot !== undefined ? token.previousSnapshot : (token.previousWater ?? token.previousRecord)
+    ) as DailyWater | null | undefined;
     if (previousRecord) {
       draft.waterRecords = upsertEntityById(currentRecords, previousRecord);
     } else {
@@ -820,7 +781,11 @@ const undoTasks = (
   }
 
   if (token.kind === 'batch-snapshot-restore') {
-    const previousTasks = Array.isArray(token.previousTasks) ? (token.previousTasks as Task[]) : [];
+    const previousTasks = Array.isArray(token.previousSnapshots)
+      ? (token.previousSnapshots as Task[])
+      : Array.isArray(token.previousTasks)
+        ? (token.previousTasks as Task[])
+        : [];
     const changedKeys: Array<keyof DBData> = [];
     if (previousTasks.length > 0) {
       let nextTasks = currentTasks;
@@ -844,7 +809,7 @@ const undoTasks = (
   }
 
   if (token.kind === 'snapshot-restore') {
-    const previousTask = token.previousTask as Task | undefined;
+    const previousTask = (token.previousSnapshot ?? token.previousTask) as Task | undefined;
     if (!previousTask?.id) {
       return { ok: false, changedKeys: [], message: '任务快照信息不完整，暂时无法恢复' };
     }
@@ -882,8 +847,15 @@ const undoTasks = (
     const items = Array.isArray(token.items) ? token.items : [];
     const byId = new Map<string, Record<string, unknown>>();
     for (const item of items) {
-      if (isPlainRecord(item) && typeof item.taskId === 'string') {
-        byId.set(item.taskId, item);
+      if (isPlainRecord(item)) {
+        const key = typeof item.taskId === 'string'
+          ? item.taskId
+          : typeof item.entityId === 'string'
+            ? item.entityId
+            : '';
+        if (key) {
+          byId.set(key, item);
+        }
       }
     }
     const changedKeys: Array<keyof DBData> = [];
@@ -893,7 +865,11 @@ const undoTasks = (
         const snap = byId.get(task.id);
         if (!snap) return task;
         restoredCount += 1;
-        const updatedAt = typeof snap.updatedAt === 'string' ? snap.updatedAt : nowIso;
+        const updatedAt = typeof snap.updatedAt === 'string'
+          ? snap.updatedAt
+          : typeof snap.previousUpdatedAt === 'string'
+            ? snap.previousUpdatedAt
+            : nowIso;
         if (isPlainRecord(snap.previousFields)) {
           return {
             ...task,
@@ -903,10 +879,10 @@ const undoTasks = (
         }
         return {
           ...task,
-          planDate: snap.planDate as string | undefined,
+          planDate: (snap.planDate !== undefined ? snap.planDate : snap.previousPlanDate) as string | undefined,
           startDate: snap.startDate as string | undefined,
-          startTime: snap.startTime as string | undefined,
-          endTime: snap.endTime as string | undefined,
+          startTime: (snap.startTime !== undefined ? snap.startTime : snap.previousStartTime) as string | undefined,
+          endTime: (snap.endTime !== undefined ? snap.endTime : snap.previousEndTime) as string | undefined,
           updatedAt,
         };
       });
@@ -945,8 +921,9 @@ const undoJournals = (
       draft.journals = currentJournals;
       return { ok: true, changedKeys: ['journals'], message: `已撤销新建 ${date} 日记` };
     }
-    if (token.previousJournal && typeof token.previousJournal === 'object') {
-      currentJournals[date] = token.previousJournal as DailyJournal;
+    const prevJournalObj = token.previousSnapshot ?? token.previousJournal;
+    if (prevJournalObj && typeof prevJournalObj === 'object') {
+      currentJournals[date] = prevJournalObj as DailyJournal;
       draft.journals = currentJournals;
       return { ok: true, changedKeys: ['journals'], message: `已恢复 ${date} 日记原有内容` };
     }
@@ -971,7 +948,9 @@ const undoJournals = (
   }
 
   if (token.kind === 'snapshot-restore') {
-    const previousJournal = token.previousJournal as DailyJournal | undefined;
+    const previousJournal = (
+      token.previousSnapshot !== undefined ? token.previousSnapshot : token.previousJournal
+    ) as DailyJournal | null | undefined;
     if (previousJournal) {
       currentJournals[date] = previousJournal;
     } else {
@@ -1072,7 +1051,9 @@ export const applyAgentUndoTokenToDraft = (
   }
 
   if (domain === 'settings' && kind === 'snapshot-restore') {
-    const previousSettings = parsed.previousSettings as AppSettings | null | undefined;
+    const previousSettings = (
+      parsed.previousSnapshot !== undefined ? parsed.previousSnapshot : parsed.previousSettings
+    ) as AppSettings | null | undefined;
     if (previousSettings) {
       draft.settings = previousSettings;
     } else {
@@ -1086,7 +1067,7 @@ export const applyAgentUndoTokenToDraft = (
   }
 
   if (domain === 'progressRecords' && kind === 'restore-soft-delete') {
-    const prev = parsed.previousRecord as ProgressRecord | undefined;
+    const prev = (parsed.previousSnapshot ?? parsed.previousRecord) as ProgressRecord | undefined;
     if (!prev?.id) {
       return { ok: false, changedKeys: [], message: '项目进度恢复信息不完整，暂时无法恢复' };
     }
@@ -1102,7 +1083,7 @@ export const applyAgentUndoTokenToDraft = (
 
   if (domain === 'progressRecords' && kind === 'snapshot-restore') {
     const recordId = typeof parsed.recordId === 'string' ? parsed.recordId : '';
-    const previousTask = parsed.previousTask as Task | undefined;
+    const previousTask = (parsed.previousSnapshot ?? parsed.previousTask) as Task | undefined;
     if (!recordId || !previousTask?.id) {
       return { ok: false, changedKeys: [], message: '项目进度撤销信息不完整，暂时无法撤销' };
     }
@@ -1211,7 +1192,7 @@ export const applyAgentUndoTokenToDraft = (
 
     if (collectionKey === 'focusLogs' && (kind === 'restore-soft-delete' || kind === 'snapshot-restore')) {
       const previousLogs = Array.isArray(parsed.previousLogs) ? (parsed.previousLogs as FocusLog[]) : [];
-      const previousRecord = parsed.previousRecord as FocusLog | undefined;
+      const previousRecord = (parsed.previousSnapshot ?? parsed.previousRecord) as FocusLog | undefined;
       const logsToRestore = previousLogs.length > 0 ? previousLogs : previousRecord?.id ? [previousRecord] : [];
       if (logsToRestore.length === 0) {
         return { ok: false, changedKeys: [], message: '专注记录恢复信息为空，暂时无法恢复' };
@@ -1265,7 +1246,11 @@ export const applyAgentUndoTokenToDraft = (
     }
 
     if (collectionKey === 'sleepRecords' && kind === 'batch-snapshot-restore') {
-      const previousRecords = Array.isArray(parsed.previousRecords) ? (parsed.previousRecords as SleepRecord[]) : [];
+      const previousRecords = Array.isArray(parsed.previousSnapshots)
+        ? (parsed.previousSnapshots as SleepRecord[])
+        : Array.isArray(parsed.previousRecords)
+          ? (parsed.previousRecords as SleepRecord[])
+          : [];
       const createdIds = new Set(
         Array.isArray(parsed.createdIds)
           ? parsed.createdIds.filter((id): id is string => typeof id === 'string')
@@ -1293,7 +1278,7 @@ export const applyAgentUndoTokenToDraft = (
     }
 
     if (collectionKey === 'reflectionLetters' && kind === 'snapshot-restore') {
-      const prevLetter = parsed.previousRecord as ReflectionLetter | undefined;
+      const prevLetter = (parsed.previousSnapshot ?? parsed.previousRecord) as ReflectionLetter | undefined;
       if (!prevLetter?.id) {
         return { ok: false, changedKeys: [], message: '缺少回顾信恢复信息，暂时无法恢复' };
       }
@@ -1308,7 +1293,7 @@ export const applyAgentUndoTokenToDraft = (
 
     if (kind === 'snapshot-restore' || kind === 'restore-soft-delete') {
       const propName = SNAPSHOT_FIELD_BY_DOMAIN[collectionKey] ?? 'previousRecord';
-      const snapshot = (parsed[propName] ?? parsed.previousRecord) as
+      const snapshot = (parsed.previousSnapshot ?? parsed[propName] ?? parsed.previousRecord) as
         | SleepRecord
         | DietRecord
         | DietFavorite

@@ -46,6 +46,7 @@ import {
   isProjectTask,
   shouldShowProjectInDailySummary,
 } from '../../../src/services/projectRules';
+import { fromMinutes, toMinutes } from '../../../src/utils/progressTime';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
@@ -697,16 +698,32 @@ const getDurationValue = (
 
 const normalizeReadableProgressConfig = (
   progressConfig: NonNullable<Task['progressConfig']>,
+  taskTimeSpent?: number,
 ): {
   type: 'time' | 'count';
   total: number;
   unit: string;
   currentCount: number;
+  currentMinutes?: number;
+  totalMinutes?: number;
 } => {
+  const isTimeNonDay = progressConfig.type === 'time' && progressConfig.unit !== '天';
   const rawCurrent = progressConfig.currentCount;
-  const currentCount = typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) && rawCurrent >= 0
-    ? rawCurrent
-    : 0;
+  const normalizedRawCurrent =
+    typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) && rawCurrent >= 0
+      ? rawCurrent
+      : 0;
+  const fallbackMinutes =
+    isTimeNonDay
+    && normalizedRawCurrent === 0
+    && typeof taskTimeSpent === 'number'
+    && Number.isFinite(taskTimeSpent)
+    && taskTimeSpent > 0
+      ? taskTimeSpent
+      : normalizedRawCurrent;
+  const currentCount = isTimeNonDay
+    ? fromMinutes(fallbackMinutes, progressConfig.unit)
+    : normalizedRawCurrent;
   const rawTotal = progressConfig.total;
   const legacyTarget = (progressConfig as unknown as { targetCount?: unknown }).targetCount;
   const total = typeof rawTotal === 'number' && Number.isFinite(rawTotal) && rawTotal > 0
@@ -719,6 +736,12 @@ const normalizeReadableProgressConfig = (
     total,
     unit: progressConfig.unit,
     currentCount,
+    ...(isTimeNonDay
+      ? {
+          currentMinutes: Math.round(fallbackMinutes),
+          totalMinutes: toMinutes(total, progressConfig.unit),
+        }
+      : {}),
   };
 };
 
@@ -739,7 +762,7 @@ const compactCollectionItem = (
       ...(includeDeleted ? { deletedAt: deletedAt ?? null } : {}),
       ...(progressConfig
         ? {
-            progressSummary: normalizeReadableProgressConfig(progressConfig),
+            progressSummary: normalizeReadableProgressConfig(progressConfig, task.timeSpent),
           }
         : {}),
     };
@@ -1072,56 +1095,27 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const recordsQueryTool: AgentRegisteredTool = {
     definition: {
       name: 'records.query',
-      description: '按集合、日期范围、状态、关键词、排序和聚合方式查询 LifeManager 本地记录（默认排除软删除记录，传 includeDeleted=true 可查回收站待恢复记录）。',
+      description: '查询或聚合本地记录（includeDeleted=true 可查回收站）。',
       parameters: {
         type: 'object',
         required: ['collection'],
         properties: {
-          collection: {
-            type: 'string',
-            enum: [...QUERYABLE_COLLECTIONS],
-            description: '目标数据集合名称',
-          },
+          collection: { type: 'string', enum: [...QUERYABLE_COLLECTIONS] },
           dateRange: {
             type: 'object',
-            description: '日期闭区间筛选（YYYY-MM-DD）',
             properties: {
               start: { type: 'string' },
               end: { type: 'string' },
             },
           },
-          status: {
-            type: 'string',
-            description: '可选状态过滤（如 todo/completed/archived/cancel/modify/current/deleted）',
-          },
-          keyword: {
-            type: 'string',
-            description: '可选关键词过滤（不区分大小写）',
-          },
-          includeDeleted: {
-            type: 'boolean',
-            description: '是否包含回收站中已软删除的记录（默认 false；设为 true 可查出已删任务/专注/饮水明细 ID 供恢复）',
-          },
-          sortBy: {
-            type: 'string',
-            enum: ['date', 'updatedAt', 'createdAt', 'duration'],
-          },
-          sortOrder: {
-            type: 'string',
-            enum: ['asc', 'desc'],
-          },
-          limit: {
-            type: 'number',
-            description: '返回条数上限（默认 20，范围 1..100）',
-          },
-          offset: {
-            type: 'number',
-            description: '分页偏移量（默认 0）',
-          },
-          aggregate: {
-            type: 'string',
-            enum: ['none', 'count', 'sumDuration', 'avgQuality', 'groupByStatus'],
-          },
+          status: { type: 'string' },
+          keyword: { type: 'string' },
+          includeDeleted: { type: 'boolean' },
+          sortBy: { type: 'string', enum: ['date', 'updatedAt', 'createdAt', 'duration'] },
+          sortOrder: { type: 'string', enum: ['asc', 'desc'] },
+          limit: { type: 'number' },
+          offset: { type: 'number' },
+          aggregate: { type: 'string', enum: ['none', 'count', 'sumDuration', 'avgQuality', 'groupByStatus'] },
         },
       },
     },
@@ -1226,7 +1220,13 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             ]
           : rawList
               .filter((entry): entry is Record<string, unknown> => (
-                Boolean(entry) && typeof entry === 'object' && (includeDeleted || isNotDeleted(entry))
+                Boolean(entry)
+                && typeof entry === 'object'
+                && (
+                  includeDeleted
+                  || isNotDeleted(entry)
+                  || (collection === 'habits' && status === 'archived' && (entry as Record<string, unknown>).archived === true)
+                )
               ))
               .filter((item) => (
                 collection === 'courses'
@@ -1285,15 +1285,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const recordsSearchFulltextTool: AgentRegisteredTool = {
     definition: {
       name: 'records.search_fulltext',
-      description: '对日记、任务、周复盘和一周回顾信进行全文检索（优先全文索引，不可用时自动切换关键词匹配）。',
+      description: '全文检索日记、任务、周复盘与回顾信。',
       parameters: {
         type: 'object',
         required: ['query'],
         properties: {
-          query: {
-            type: 'string',
-            description: '非空检索关键词',
-          },
+          query: { type: 'string' },
           sourceTypes: {
             type: 'array',
             items: {
@@ -1303,10 +1300,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           },
           startDate: { type: 'string' },
           endDate: { type: 'string' },
-          limit: {
-            type: 'number',
-            description: '返回上限（1..50，默认 20）',
-          },
+          limit: { type: 'number' },
         },
       },
     },
@@ -1416,28 +1410,16 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const journalReadRangeTool: AgentRegisteredTool = {
     definition: {
       name: 'journal.read_range',
-      description: '读取指定日期范围内的日记；支持精简摘要列表模式与完整正文模式。',
+      description: '读取日期范围内的日记（摘要或正文）。',
       parameters: {
         type: 'object',
         properties: {
           startDate: { type: 'string' },
           endDate: { type: 'string' },
-          mode: {
-            type: 'string',
-            enum: ['summary_list', 'full_entries'],
-          },
-          sortOrder: {
-            type: 'string',
-            enum: ['asc', 'desc'],
-          },
-          limit: {
-            type: 'number',
-            description: '返回条数上限（默认 20，最大 60）',
-          },
-          offset: {
-            type: 'number',
-            description: '分页偏移量（默认 0）',
-          },
+          mode: { type: 'string', enum: ['summary_list', 'full_entries'] },
+          sortOrder: { type: 'string', enum: ['asc', 'desc'] },
+          limit: { type: 'number' },
+          offset: { type: 'number' },
         },
       },
     },
@@ -1551,14 +1533,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const dailySnapshotTool: AgentRegisteredTool = {
     definition: {
       name: 'context.get_daily_snapshot',
-      description: '获取指定日期（默认今天）的任务、当日排课、睡眠、饮食、饮水、习惯打卡、专注、日记及未来30天倒计时综合概览。',
+      description: '获取指定日期的任务、课表、睡眠、饮食、饮水、习惯、专注、日记及倒计时概览。',
       parameters: {
         type: 'object',
         properties: {
-          date: {
-            type: 'string',
-            description: '目标日期 YYYY-MM-DD，默认当天',
-          },
+          date: { type: 'string' },
         },
       },
     },
@@ -1733,7 +1712,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               ...(task.projectMeta ? { projectMeta: task.projectMeta } : {}),
               ...(task.progressConfig
                 ? {
-                    progressConfig: normalizeReadableProgressConfig(task.progressConfig),
+                    progressConfig: normalizeReadableProgressConfig(task.progressConfig, task.timeSpent),
                   }
                 : {}),
             })),
@@ -1833,26 +1812,17 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const memorySearchTool: AgentRegisteredTool = {
     definition: {
       name: 'memory.search',
-      description: '检索长期记忆仓库（自动排除用户设为不对助手公开与仅本机保留的记忆项）。',
+      description: '检索长期记忆仓库。',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
-          domains: {
-            type: 'array',
-            items: { type: 'string' },
-          },
+          domains: { type: 'array', items: { type: 'string' } },
           memoryTypes: {
             type: 'array',
-            items: {
-              type: 'string',
-              enum: ['episodic', 'semantic', 'procedural'],
-            },
+            items: { type: 'string', enum: ['episodic', 'semantic', 'procedural'] },
           },
-          limit: {
-            type: 'number',
-            description: '返回上限（1..50，默认 20）',
-          },
+          limit: { type: 'number' },
         },
       },
     },
@@ -1946,14 +1916,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const profileGetTool: AgentRegisteredTool = {
     definition: {
       name: 'profile.get',
-      description: '读取用户结构化画像字段（自动排除用户设为不对助手公开与仅本机保留的字段）。',
+      description: '读取用户结构化画像字段。',
       parameters: {
         type: 'object',
         properties: {
-          category: {
-            type: 'string',
-            description: '可选画像分类过滤',
-          },
+          category: { type: 'string' },
         },
       },
     },
@@ -2017,15 +1984,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const webSearchTool: AgentRegisteredTool = {
     definition: {
       name: 'web.search',
-      description: '执行公开互联网搜索（严禁将本地文件路径、密钥或用户原始隐私记录拼入检索词）。',
+      description: '执行公开互联网搜索（禁传隐私或本地路径）。',
       parameters: {
         type: 'object',
         required: ['query'],
         properties: {
-          query: {
-            type: 'string',
-            description: '简短的公开检索关键词',
-          },
+          query: { type: 'string' },
         },
       },
     },
@@ -2098,17 +2062,13 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const reflectionLettersListTool: AgentRegisteredTool = {
     definition: {
       name: 'reflectionLetters.list',
-      description: '列出每周回顾信，自动过滤已软删除记录。',
+      description: '列出每周回顾信。',
       parameters: {
         type: 'object',
         properties: {
-          weekStart: { type: 'string', description: '可选周起始日期（YYYY-MM-DD）' },
-          actionStatus: {
-            type: 'string',
-            enum: ['suggested', 'confirmed', 'rejected', 'rewritten'],
-            description: '可选行动建议状态过滤',
-          },
-          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+          weekStart: { type: 'string' },
+          actionStatus: { type: 'string', enum: ['suggested', 'confirmed', 'rejected', 'rewritten'] },
+          limit: { type: 'number' },
         },
       },
     },
@@ -2164,12 +2124,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const dietFavoritesListTool: AgentRegisteredTool = {
     definition: {
       name: 'dietFavorites.list',
-      description: '列出饮食常吃收藏项，支持关键词筛选，自动过滤已软删除项。',
+      description: '列出饮食常吃收藏项。',
       parameters: {
         type: 'object',
         properties: {
-          search: { type: 'string', description: '可选名称或标签筛选词' },
-          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+          search: { type: 'string' },
+          limit: { type: 'number' },
         },
       },
     },
@@ -2222,7 +2182,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const settingsGetPublicTool: AgentRegisteredTool = {
     definition: {
       name: 'settings.get_public',
-      description: '读取公开的非敏感应用设置白名单投影（严格排除 API 密钥、服务端地址及本机笔记/导出路径）。',
+      description: '读取公开非敏感应用设置。',
       parameters: {
         type: 'object',
         properties: {},
@@ -2248,7 +2208,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const focusGetLiveSnapshotTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.get_live_snapshot',
-      description: '读取当前实时专注计时器运行态快照（运行状态、模式、剩余秒数、绑定目标等）。',
+      description: '读取实时专注计时器运行态快照。',
       parameters: {
         type: 'object',
         properties: {},
@@ -2284,24 +2244,23 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const taskOccurrencesListTool: AgentRegisteredTool = {
     definition: {
       name: 'taskOccurrences.list',
-      description: '查询周期任务的单日实例覆盖记录，支持按任务 ID、日期范围与状态过滤。',
+      description: '查询周期任务单日实例覆盖记录。',
       parameters: {
         type: 'object',
         properties: {
-          taskId: { type: 'string', description: '可选父任务 ID' },
+          taskId: { type: 'string' },
           dateRange: {
             type: 'object',
             properties: {
-              start: { type: 'string', description: '起始日期 YYYY-MM-DD' },
-              end: { type: 'string', description: '结束日期 YYYY-MM-DD' },
+              start: { type: 'string' },
+              end: { type: 'string' },
             },
           },
           status: {
             type: 'string',
             enum: ['todo', 'in_progress', 'completed', 'blocked', 'in_review', 'archived', 'skipped'],
-            description: '可选实例状态过滤',
           },
-          limit: { type: 'number', description: '返回条数上限（1..500，默认 100）' },
+          limit: { type: 'number' },
         },
       },
     },
@@ -2431,17 +2390,16 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const memoryAuditListTool: AgentRegisteredTool = {
     definition: {
       name: 'memory.audit_list',
-      description: '读取长期记忆与用户画像的变更记录（自动过滤设为仅本地与禁止读取的隐私项）。',
+      description: '读取记忆与画像变更记录。',
       parameters: {
         type: 'object',
         properties: {
           targetTable: {
             type: 'string',
             enum: ['memory_items', 'user_profile', 'profile_revision_proposals'],
-            description: '可选目标表过滤',
           },
-          targetId: { type: 'string', description: '可选目标记录 ID 或画像键名' },
-          limit: { type: 'number', description: '返回条数上限（1..200，默认 50）' },
+          targetId: { type: 'string' },
+          limit: { type: 'number' },
         },
       },
     },
@@ -2540,13 +2498,13 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const chatSearchHistoryTool: AgentRegisteredTool = {
     definition: {
       name: 'chat.search_history',
-      description: '检索历史 AI 对话消息记录（自动排除已清空、软删除及标记不纳入上下文的消息）。',
+      description: '检索历史 AI 对话消息。',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '可选搜索关键词' },
-          sessionId: { type: 'string', description: '可选限定会话 ID' },
-          limit: { type: 'number', description: '返回条数上限（1..100，默认 20）' },
+          query: { type: 'string' },
+          sessionId: { type: 'string' },
+          limit: { type: 'number' },
         },
       },
     },

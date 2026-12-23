@@ -396,6 +396,21 @@ describe('hitlGate', () => {
         }),
       ).toBe('tier_c');
     });
+
+    it('detects nested Tier C flags via deep traversal up to depth 12 (BUG-03c)', () => {
+      expect(
+        classifyWriteRisk({
+          toolName: 'settings.update_public',
+          args: { patch: { focus: { clearAll: true } } },
+        }),
+      ).toBe('tier_c');
+      expect(
+        classifyWriteRisk({
+          toolName: 'tasks.batch_update',
+          args: { updates: [{ taskId: 'task-1', changes: { hardDelete: true } }] },
+        }),
+      ).toBe('tier_c');
+    });
   });
 
   describe('splitMixedRiskSettingsPatch', () => {

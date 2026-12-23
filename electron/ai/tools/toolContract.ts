@@ -1,11 +1,21 @@
 import type {
   AgentActiveViewContext,
+  AgentExpectedVersion,
   AgentPendingActionDraft,
   AgentToolRiskTier,
 } from '../../../src/types/aiAgent';
 import type { AgentToolDefinition } from '../agentToolTypes';
 
 export type { AgentToolDefinition };
+
+export type AgentToolOperationKind =
+  | 'read'
+  | 'create'
+  | 'update'
+  | 'soft_delete'
+  | 'overwrite'
+  | 'batch'
+  | 'control';
 
 export type AgentToolBlockedCode =
   | 'tier_c_forbidden'
@@ -37,6 +47,10 @@ export interface AgentToolContext {
   bypassHitlWithSnapshot?: boolean;
   externalClientId?: string;
   externalBatchId?: string;
+  /** 审批恢复或并发保护时随上下文传入的乐观锁版本清单（取代闭包 Map）。 */
+  expectedVersions?: readonly AgentExpectedVersion[];
+  /** 调用级幂等键（取代闭包 Map）。 */
+  idempotencyKey?: string;
 }
 
 export type AgentToolExecutionOutcome =
@@ -72,6 +86,12 @@ export interface AgentRegisteredTool {
   definition: AgentToolDefinition;
   riskTier: AgentToolRiskTier;
   readOnly: boolean;
+  /** 仅内部内置助手使用的元工具（例如 skills.* / tools.load_extra），外部 MCP 必须屏蔽。 */
+  internalOnly?: boolean;
+  /** 声明式操作类型，供单一权威风险引擎与读缓存精细失效复用。 */
+  operation?: AgentToolOperationKind;
+  /** 本工具读取的集合域，供写后精细失效只读缓存使用。 */
+  readCollections?: readonly string[];
   /** 仅用于向后兼容的合法参数别名（不暴露在精简 Schema 中，但在注册表未知参数校验中放行）。 */
   acceptedArgAliases?: readonly string[];
   validateArgs?: (args: Record<string, unknown>) => AgentToolValidationResult;
@@ -81,8 +101,16 @@ export interface AgentRegisteredTool {
   ) => Promise<AgentToolExecutionOutcome>;
 }
 
+export interface AgentToolListOptions {
+  /** 为 true 时过滤掉 `internalOnly === true` 的内部元工具（供外部 MCP `tools/list` 使用）。 */
+  excludeInternal?: boolean;
+}
+
 export interface AgentToolBus {
-  listDefinitions: (allowedTools?: ReadonlySet<string>) => AgentToolDefinition[];
+  listDefinitions: (
+    allowedTools?: ReadonlySet<string>,
+    options?: AgentToolListOptions,
+  ) => AgentToolDefinition[];
   getTool: (name: string) => AgentRegisteredTool | undefined;
   executeToolCall: (
     call: { id: string; name: string; args: Record<string, unknown> },

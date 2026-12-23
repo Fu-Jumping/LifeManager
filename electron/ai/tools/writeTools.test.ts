@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../../src/types';
+import { createHabitCommands } from '../../../src/commands/habits';
+import { migrateLegacyTaskLogsToRecords } from '../../../src/services/progressRecords';
 import { resolveTasksForDateRange } from '../../../src/services/recurringTasks';
 import { mergeSettings } from '../../../src/shared/settings';
 import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
@@ -594,7 +596,7 @@ describe('writeTools', () => {
       }
       const updatedProject = getDb().tasks.find((t) => t.id === 'task-progress-1');
       expect(updatedProject?.progressConfig?.currentCount).toBe(35);
-      expect(updatedProject?.progressConfig?.logs).toHaveLength(1);
+      expect(updatedProject?.progressConfig?.logs ?? []).toHaveLength(0);
       expect(getDb().progressRecords).toHaveLength(1);
     });
 
@@ -953,6 +955,7 @@ describe('writeTools', () => {
 
       await approveAndRun('habit.archive', { habitId: 'habit-1' }, 'c-harch');
       expect(getDb().habits[0].archived).toBe(true);
+      expect(getDb().habits[0].deletedAt).toBe(NOW_ISO);
 
       await approveAndRun('focusLog.delete', { recordId: 'focus-1' }, 'c-fdel');
       expect(getDb().focusLogs[0].deletedAt).toBe(NOW_ISO);
@@ -2244,7 +2247,8 @@ describe('writeTools', () => {
       const retargeted = getDb().tasks.find((t) => t.id === 'task-range-exam');
       expect(retargeted?.progressConfig?.total).toBe(10);
       expect(retargeted?.progressConfig?.currentCount).toBe(3);
-      expect(retargeted?.progressConfig?.logs).toHaveLength(1);
+      expect(retargeted?.progressConfig?.logs ?? []).toHaveLength(0);
+      expect(getDb().progressRecords.filter((r) => r.taskId === 'task-range-exam')).toHaveLength(1);
 
       // 3. 切回普通 single 模式时自动清理 progressConfig 与 projectMeta
       const revertToSingle = await updateTool.execute(
@@ -3039,6 +3043,309 @@ describe('writeTools', () => {
       );
       expect(clearCal.kind).toBe('ok');
       expect(getDb().dietRecords.find((r) => r.id === created!.id)?.calories).toBeUndefined();
+    });
+
+    it('BUG-02: hourly progress.log does not write deprecated progressConfig.logs (zero 60x inflation after migrateLegacyTaskLogsToRecords) and aligns habit.archive with archiveHabit', async () => {
+      const { getTool, getDb } = setupHarness();
+
+      // 1. Hourly progress project: log 2 hours -> 120 minutes in ProgressRecord, zero legacy logs
+      const createdHours = await getTool('task.create').execute(
+        {
+          title: '算法刷题冲刺',
+          dateMode: 'progress',
+          startDate: '2026-12-11',
+          progressConfig: { type: 'time', total: 20, unit: '小时' },
+        },
+        createCtx({ currentToolCallId: 'bug02-create-hours' }),
+      );
+      expect(createdHours.kind).toBe('ok');
+      const hoursTaskId = createdHours.kind === 'ok'
+        ? (createdHours.data as { task: { id: string } }).task.id
+        : '';
+
+      const logHours = await getTool('progress.log').execute(
+        { taskId: hoursTaskId, value: 2, date: '2026-12-11', note: '完成两小时图论训练' },
+        createCtx({ currentToolCallId: 'bug02-log-hours' }),
+      );
+      expect(logHours.kind).toBe('ok');
+
+      const dbBeforeMigrate = getDb();
+      const loggedTask = dbBeforeMigrate.tasks.find((t) => t.id === hoursTaskId);
+      expect(loggedTask?.timeSpent).toBe(120);
+      expect(loggedTask?.progressConfig?.currentCount).toBe(120);
+      expect(loggedTask?.progressConfig?.logs ?? []).toHaveLength(0);
+      const taskRecordsBefore = dbBeforeMigrate.progressRecords.filter((r) => r.taskId === hoursTaskId);
+      expect(taskRecordsBefore).toHaveLength(1);
+      expect(taskRecordsBefore[0]?.delta).toBe(120);
+      expect(taskRecordsBefore[0]?.unitType).toBe('minute');
+
+      // Run frontend legacy migration: must be a pure no-op (zero duplicates, zero 60x inflation)
+      const migratedDb = migrateLegacyTaskLogsToRecords(dbBeforeMigrate);
+      expect(migratedDb).toBe(dbBeforeMigrate);
+      const taskRecordsAfter = migratedDb.progressRecords.filter((r) => r.taskId === hoursTaskId);
+      expect(taskRecordsAfter).toHaveLength(1);
+      expect(taskRecordsAfter.reduce((sum, r) => sum + r.delta, 0)).toBe(120);
+
+      // 2. habit.archive matches src/commands/habits.ts archiveHabit archived & deletedAt semantics
+      const initialHabit = structuredClone(getDb().habits[0]);
+      const habitCommands = createHabitCommands({
+        habitRepository: {
+          readHabits: async () => [structuredClone(initialHabit)],
+          writeHabits: async (habits) => habits,
+          readHabitRecords: async () => [],
+          writeHabitRecords: async (records) => records,
+        },
+      });
+      const frontendArchive = await habitCommands.archiveHabit(initialHabit.id, NOW_ISO);
+
+      const aiArchive = await getTool('habit.archive').execute(
+        { habitId: initialHabit.id },
+        createCtx({ currentToolCallId: 'bug02-habit-archive', bypassHitlWithSnapshot: true }),
+      );
+      expect(aiArchive.kind).toBe('ok');
+      const aiArchivedHabit = getDb().habits.find((h) => h.id === initialHabit.id);
+      expect(aiArchivedHabit).toEqual(frontendArchive.habit);
+      expect(aiArchivedHabit?.archived).toBe(true);
+      expect(aiArchivedHabit?.deletedAt).toBe(NOW_ISO);
+    });
+
+    it('BUG-01: settings.ai.allowWellnessWrites=false blocks all sleep.*, diet.*, dietFavorite.*, and water.* write tools with permission_denied', async () => {
+      const { getTool, getDb, setDb, mutateSpy } = setupHarness();
+      const seeded = structuredClone(getDb());
+      seeded.settings = mergeSettings({ ai: { allowWellnessWrites: false } });
+      setDb(seeded);
+
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+      const blockedWellnessCalls: Array<[string, Record<string, unknown>]> = [
+        ['sleep.upsert', { date: '2026-12-12', bedTime: '23:00', wakeTime: '07:00' }],
+        ['sleep.softDelete', { recordId: 'sleep-existing' }],
+        ['sleep.batch_upsert', { items: [{ date: '2026-12-12', bedTime: '23:00', wakeTime: '07:00' }] }],
+        ['diet.create', { date: '2026-12-11', type: 'lunch', name: '番茄炒蛋' }],
+        ['diet.update', { recordId: 'diet-1', name: '牛肉面' }],
+        ['diet.softDelete', { recordId: 'diet-1' }],
+        ['dietFavorite.upsert', { name: '黑咖啡', defaultType: 'breakfast' }],
+        ['dietFavorite.soft_delete', { favoriteId: 'fav-1' }],
+        ['water.setAmount', { date: '2026-12-11', mode: 'add', amount: 250 }],
+        ['water.softDeleteIntake', { date: '2026-12-11', intakeId: 'intake-existing-1' }],
+        ['water.set_goal', { date: '2026-12-11', goal: 2200 }],
+        ['water.restore_intake', { date: '2026-12-11', intakeId: 'intake-existing-1' }],
+      ];
+
+      for (const [toolName, args] of blockedWellnessCalls) {
+        const res = await getTool(toolName).execute(args, bypassCtx);
+        expect(res, `${toolName} should be blocked when allowWellnessWrites=false`).toMatchObject({
+          kind: 'blocked',
+          code: 'permission_denied',
+          recoverable: false,
+        });
+      }
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      // Non-wellness write tool (task.create) remains unaffected
+      const taskRes = await getTool('task.create').execute(
+        { title: '整理健康饮食清单', planDate: '2026-12-11' },
+        createCtx({ currentToolCallId: 'bug01-task-ok' }),
+      );
+      expect(taskRes.kind).toBe('ok');
+    });
+
+    it('BUG-03c: blocks nested Tier C flags and rejects unwhitelisted nested keys in settings.update_public', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // 1. Nested Tier C flag must be rejected as tier_c_forbidden
+      const nestedTierC = await getTool('settings.update_public').execute(
+        { patch: { focus: { clearAll: true } } },
+        bypass,
+      );
+      expect(nestedTierC).toMatchObject({
+        kind: 'blocked',
+        code: 'tier_c_forbidden',
+        recoverable: false,
+      });
+
+      // 2. Unwhitelisted nested keys across all nested sections must be rejected as invalid_args
+      const unknownNestedPatches: Array<Record<string, unknown>> = [
+        { unknownSection: { foo: 1 } },
+        { general: { greetings: { midnight: '晚安' } } },
+        { focus: { arbitraryFlag: true } },
+        { focus: { sounds: { evilUrl: 'https://bad.example' } } },
+        { focus: { pomodoro: { unknownField: 9 } } },
+        { focus: { display: { injectedCss: 'red' } } },
+        { notifications: { smsAlert: true } },
+        { notifications: { dailySummary: { sound: 'chime' } } },
+        { notifications: { focusReminder: { repeatForever: true } } },
+        { dailySummary: { sections: { secretSection: true } } },
+        { ai: { weeklyReflectionSchedule: { cron: '* * * * *' } } },
+      ];
+      for (const patch of unknownNestedPatches) {
+        const res = await getTool('settings.update_public').execute({ patch }, bypass);
+        expect(res, `patch ${JSON.stringify(patch)} must be rejected`).toMatchObject({
+          kind: 'blocked',
+          code: 'invalid_args',
+        });
+      }
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      // 3. Valid whitelisted nested keys succeed cleanly
+      const validNested = await getTool('settings.update_public').execute(
+        {
+          patch: {
+            general: { greetings: { morning: '早安，今天也稳步推进' } },
+            focus: {
+              defaultDuration: 45,
+              allowManualEntry: true,
+              sounds: { enabled: false, volume: 30 },
+              pomodoro: { enabled: true, rounds: 4, shortBreakMinutes: 5 },
+              display: { clockMode: 'both', clockHourCycle: '24h', showClockSeconds: true, timeSize: 'large' },
+            },
+            notifications: {
+              dailySummary: { enabled: true, time: '21:30' },
+              focusReminder: { enabled: true, interval: 90 },
+            },
+            dailySummary: { sections: { sleep: true, diet: false } },
+            ai: { weeklyReflectionSchedule: { enabled: true, weekday: 'sunday', lastPromptedDate: '2026-12-06' } },
+          },
+        },
+        bypass,
+      );
+      expect(validNested.kind).toBe('ok');
+      expect(getDb().settings?.general.greetings?.morning).toBe('早安，今天也稳步推进');
+      expect(getDb().settings?.focus.defaultDuration).toBe(45);
+      expect(getDb().settings?.focus.sounds.volume).toBe(30);
+      expect(getDb().settings?.notifications.dailySummary.time).toBe('21:30');
+      expect(getDb().settings?.dailySummary.sections.diet).toBe(false);
+      expect(getDb().settings?.ai.weeklyReflectionSchedule).toEqual({
+        enabled: true,
+        weekday: 'sunday',
+        lastPromptedDate: '2026-12-06',
+      });
+    });
+
+    it('Stage 2: accepts acceptedArgAliases through toolRegistry for all 7 slimmed alias-bearing DB tools while rejecting unknown keys', async () => {
+      const { tools, getDb } = setupHarness();
+      const { createAgentToolRegistry } = await import('./toolRegistry');
+      const bus = createAgentToolRegistry(tools);
+      const bypass = createCtx({ bypassHitlWithSnapshot: true });
+
+      // 1. sleep.upsert aliases: bedtime + note
+      const sleepRes = await bus.executeToolCall(
+        {
+          id: 'alias-sleep',
+          name: 'sleep.upsert',
+          args: { date: '2026-12-22', bedtime: '23:15', wakeTime: '07:05', note: '睡前读了会儿书' },
+        },
+        bypass,
+      );
+      expect(sleepRes.kind).toBe('ok');
+      expect(getDb().sleepRecords.find((r) => r.date === '2026-12-22')).toMatchObject({
+        bedTime: '23:15',
+        memo: '睡前读了会儿书',
+      });
+
+      // 2. diet.create & diet.update alias: mealType
+      const dietCreateRes = await bus.executeToolCall(
+        {
+          id: 'alias-diet-create',
+          name: 'diet.create',
+          args: { date: '2026-12-22', mealType: 'dinner', name: '牛肉番茄面' },
+        },
+        bypass,
+      );
+      expect(dietCreateRes.kind).toBe('ok');
+      const createdDietId = getDb().dietRecords.find((r) => r.name === '牛肉番茄面')!.id;
+
+      const dietUpdateRes = await bus.executeToolCall(
+        {
+          id: 'alias-diet-update',
+          name: 'diet.update',
+          args: { recordId: createdDietId, mealType: 'snack' },
+        },
+        bypass,
+      );
+      expect(dietUpdateRes.kind).toBe('ok');
+      expect(getDb().dietRecords.find((r) => r.id === createdDietId)?.type).toBe('snack');
+
+      // 3. habit.update alias: target
+      const habitId = getDb().habits[0]!.id;
+      const habitRes = await bus.executeToolCall(
+        {
+          id: 'alias-habit-update',
+          name: 'habit.update',
+          args: { habitId, target: 5 },
+        },
+        bypass,
+      );
+      expect(habitRes.kind).toBe('ok');
+      expect(getDb().habits.find((h) => h.id === habitId)?.goal).toBe(5);
+
+      // 4. weeklyReview.replace & weeklyReview.append aliases: startDate + endDate
+      const reviewRes = await bus.executeToolCall(
+        {
+          id: 'alias-review',
+          name: 'weeklyReview.replace',
+          args: {
+            startDate: '2026-12-07',
+            endDate: '2026-12-13',
+            content: '稳步完成阶段重构',
+          },
+        },
+        bypass,
+      );
+      expect(reviewRes.kind).toBe('ok');
+      expect(getDb().weeklyReviews.some((r) => r.startDate === '2026-12-07' && r.endDate === '2026-12-13')).toBe(true);
+
+      // 5. course.upsert alias: location
+      const semId = getDb().semesters[0]?.id;
+      if (!semId) {
+        getDb().semesters.push({
+          id: 'sem-alias',
+          name: '2026秋',
+          startDate: '2026-09-01',
+          totalWeeks: 18,
+          isCurrent: true,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        });
+      }
+      const courseRes = await bus.executeToolCall(
+        {
+          id: 'alias-course-upsert',
+          name: 'course.upsert',
+          args: {
+            name: '编译原理',
+            location: '理教 203',
+            semesterId: getDb().semesters[0]!.id,
+            schedule: [{ dayOfWeek: 2, startTime: '10:00', endTime: '11:40', weekType: 'all', startWeek: 1, endWeek: 16 }],
+          },
+        },
+        bypass,
+      );
+      expect(courseRes.kind).toBe('ok');
+      const createdCourse = getDb().courses.find((c) => c.name === '编译原理');
+      expect(createdCourse?.defaultLocation).toBe('理教 203');
+
+      // 6. course.setException alias: type
+      const excRes = await bus.executeToolCall(
+        {
+          id: 'alias-course-exc',
+          name: 'course.setException',
+          args: { courseId: createdCourse!.id, date: '2026-12-15', type: 'note', note: '带笔记本' },
+        },
+        bypass,
+      );
+      expect(excRes.kind).toBe('ok');
+
+      // Unknown extra key is still strictly rejected by toolRegistry
+      const badUnknown = await bus.executeToolCall(
+        {
+          id: 'alias-unknown-bad',
+          name: 'sleep.upsert',
+          args: { date: '2026-12-22', bedtime: '23:00', wakeTime: '07:00', bogusField: 123 },
+        },
+        bypass,
+      );
+      expect(badUnknown).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
     });
   });
 });

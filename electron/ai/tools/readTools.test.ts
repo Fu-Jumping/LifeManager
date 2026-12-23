@@ -1787,4 +1787,82 @@ describe('readTools', () => {
       expect(calMeal?.calories).toBe(520);
     }
   });
+
+  it('converts hourly time-project currentCount from stored minutes into display hours in records.query and daily snapshot (Goal R2 W14)', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks.push({
+      id: 't-hourly-1',
+      title: '毕业设计前端重构',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      dateMode: 'progress',
+      startDate: '2026-12-22',
+      endDate: '2027-01-25',
+      planDate: '2026-12-22',
+      isDailyPlan: true,
+      estimatedTime: 1800,
+      timeSpent: 90,
+      projectMeta: { kind: 'stage', status: 'in_progress' },
+      progressConfig: {
+        type: 'time',
+        total: 30,
+        unit: '小时',
+        currentCount: 90,
+      },
+      createdAt: '2026-12-22T09:00:00+08:00',
+      updatedAt: '2026-12-22T14:30:00+08:00',
+    });
+
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: () => snapshot,
+        ftsRepo: null,
+        memoryRepo: null,
+        now: () => '2026-12-22T14:30:00+08:00',
+      }),
+    );
+
+    const queryRes = await bus.executeToolCall(
+      {
+        id: 'r2-q-hourly',
+        name: 'records.query',
+        args: { collection: 'tasks', dateRange: { start: '2026-12-22', end: '2026-12-22' } },
+      },
+      makeContext(),
+    );
+    expect(queryRes.kind).toBe('ok');
+    if (queryRes.kind === 'ok') {
+      const items = (queryRes.data as { items: Array<Record<string, unknown>> }).items;
+      const hourly = items.find((item) => item.id === 't-hourly-1');
+      expect(hourly?.progressSummary).toEqual({
+        type: 'time',
+        total: 30,
+        unit: '小时',
+        currentCount: 1.5,
+        currentMinutes: 90,
+        totalMinutes: 1800,
+      });
+    }
+
+    const snapRes = await bus.executeToolCall(
+      { id: 'r2-snap-hourly', name: 'context.get_daily_snapshot', args: { date: '2026-12-22' } },
+      makeContext(),
+    );
+    expect(snapRes.kind).toBe('ok');
+    if (snapRes.kind === 'ok') {
+      const data = snapRes.data as {
+        tasks: { planned: Array<{ id: string; progressConfig?: Record<string, unknown> }> };
+      };
+      const hourly = data.tasks.planned.find((t) => t.id === 't-hourly-1');
+      expect(hourly?.progressConfig).toEqual({
+        type: 'time',
+        total: 30,
+        unit: '小时',
+        currentCount: 1.5,
+        currentMinutes: 90,
+        totalMinutes: 1800,
+      });
+    }
+  });
 });

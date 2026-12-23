@@ -15,12 +15,18 @@ import type { DBData } from '../../src/types';
 import { createReadTools } from '../ai/tools/readTools';
 import { createAgentToolRegistry } from '../ai/tools/toolRegistry';
 import { createWriteTools } from '../ai/tools/writeTools';
+import { normalizeStoredDBSnapshot } from '../db';
 import type {
   BridgeBatchOperationResult,
   BridgeExecuteToolRequest,
   BridgeExecuteToolResponse,
   ExternalBridgeExecutor,
 } from './bridgeContract';
+import { createExternalAuditStore } from './auditStore';
+import { createBatchUndoManager } from './batchUndoManager';
+import { createFocusDeferralTray } from './focusDeferralTray';
+import { createExternalAgentLeaseManager } from './leaseManager';
+import { createExternalSnapshotService } from './snapshotService';
 import { CLI_EXIT_CODES, runCli } from './lmCli';
 import { createMcpHttpHandler } from './mcpServer';
 import { runMcpStdioProxy, ensureBridgeOnline, type SpawnFn } from './mcpStdioProxy';
@@ -1679,5 +1685,270 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       body: hugeBody,
     });
     expect(hugeRes.status).toBe(413);
+  });
+
+  it('mcpServer isolates internalOnly meta-tools from tools/list and blocks them with TOOL_FORBIDDEN on tools/call', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const internalTools = [
+      {
+        definition: {
+          name: 'skills.load',
+          description: 'internal skill load',
+          parameters: { type: 'object', properties: { name: { type: 'string' } } },
+        },
+        riskTier: 'read' as const,
+        readOnly: true,
+        internalOnly: true,
+        execute: async () => ({ kind: 'ok' as const, data: {}, summary: 'loaded' }),
+      },
+      {
+        definition: {
+          name: 'skills.read_reference',
+          description: 'internal skill ref',
+          parameters: { type: 'object', properties: {} },
+        },
+        riskTier: 'read' as const,
+        readOnly: true,
+        internalOnly: true,
+        execute: async () => ({ kind: 'ok' as const, data: {}, summary: 'ref' }),
+      },
+      {
+        definition: {
+          name: 'tools.load_extra',
+          description: 'internal extra tool loader',
+          parameters: { type: 'object', properties: {} },
+        },
+        riskTier: 'read' as const,
+        readOnly: true,
+        internalOnly: true,
+        execute: async () => ({ kind: 'ok' as const, data: {}, summary: 'extra' }),
+      },
+      {
+        definition: {
+          name: 'system.custom_internal',
+          description: 'custom internal meta tool',
+          parameters: { type: 'object', properties: {} },
+        },
+        riskTier: 'read' as const,
+        readOnly: true,
+        internalOnly: true,
+        execute: async () => ({ kind: 'ok' as const, data: {}, summary: 'custom' }),
+      },
+    ];
+    const extendedBus = createAgentToolRegistry([
+      ...createReadTools({ getSnapshot: harness.getDb, now: () => NOW_ISO }),
+      ...internalTools,
+    ]);
+
+    // Test both toolBus mode AND listToolDefinitions/getTool mode (like main.ts)
+    for (const mode of ['toolBus', 'listCallback'] as const) {
+      const mcpHandler = createMcpHttpHandler(
+        mode === 'toolBus'
+          ? {
+              executor: harness.executor,
+              toolBus: extendedBus,
+              defaultClientId: 'codex',
+              defaultScope: 'write_r2_trusted_snapshot',
+            }
+          : {
+              executor: harness.executor,
+              listToolDefinitions: () => extendedBus.listDefinitions(),
+              getTool: (name) => extendedBus.getTool(name),
+              defaultClientId: 'codex',
+              defaultScope: 'write_r2_trusted_snapshot',
+            },
+      );
+
+      const server = http.createServer(async (req, res) => {
+        await mcpHandler.handleHttpRequest(req, res);
+      });
+      activeServers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Expected numeric port');
+      }
+      const baseUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+      const listRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+      const listedNames = (
+        (await listRes.json()) as { result: { tools: Array<{ name: string }> } }
+      ).result.tools.map((t) => t.name);
+
+      expect(listedNames).toContain('records_query');
+      expect(listedNames).not.toContain('skills_load');
+      expect(listedNames).not.toContain('skills_read_reference');
+      expect(listedNames).not.toContain('tools_load_extra');
+      expect(listedNames).not.toContain('system_custom_internal');
+
+      for (const blockedName of [
+        'skills.load',
+        'skills_load',
+        'skills.read_reference',
+        'skills_read_reference',
+        'tools.load_extra',
+        'tools_load_extra',
+        'system.custom_internal',
+        'system_custom_internal',
+      ]) {
+        const callRes = await fetch(baseUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: blockedName, arguments: {} },
+          }),
+        });
+        const callJson = (await callRes.json()) as {
+          result: { isError: boolean; structuredContent: { ok: boolean; errorCode: string } };
+        };
+        expect(callJson.result.isError, `expected isError for ${blockedName} (${mode})`).toBe(true);
+        expect(callJson.result.structuredContent).toMatchObject({
+          ok: false,
+          errorCode: 'TOOL_FORBIDDEN',
+        });
+      }
+      mcpHandler.close();
+    }
+  });
+
+  it('mcpServer delegates single-step auto-batch directly to leaseManager when executor.handlesAutoBatch is true', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-mcp-lease-auto-'));
+    tempDirs.push(tmpDir);
+    let db = normalizeStoredDBSnapshot(createSeedDb());
+    let seq = 0;
+
+    const toolBus = createAgentToolRegistry([
+      ...createReadTools({ getSnapshot: () => db, now: () => NOW_ISO }),
+      ...createWriteTools({
+        getSnapshot: () => db,
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(db);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) {
+            db = normalizeStoredDBSnapshot(draft);
+          }
+          return result;
+        },
+        createId: () => `lm-auto-${++seq}`,
+        now: () => NOW_ISO,
+      }),
+    ]);
+
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => tmpDir });
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => tmpDir,
+      getDBData: () => db,
+      setDBData: async (next) => {
+        db = normalizeStoredDBSnapshot(next);
+      },
+    });
+    const batchUndoManager = createBatchUndoManager({
+      auditStore,
+      snapshotService,
+      mutateDB: async (mutator) => {
+        const draft = structuredClone(db);
+        const { changedKeys, result } = mutator(draft);
+        if (changedKeys.length > 0) {
+          db = normalizeStoredDBSnapshot(draft);
+        }
+        return result;
+      },
+      getDBData: () => db,
+    });
+    const leaseManager = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: createFocusDeferralTray({ persistFocusSession: async () => undefined }),
+      executeToolCall: (call, ctx) => toolBus.executeToolCall(call, ctx),
+      getToolMeta: (name) => {
+        const tool = toolBus.getTool(name);
+        return tool
+          ? { readOnly: tool.readOnly, riskTier: tool.riskTier, internalOnly: tool.internalOnly }
+          : undefined;
+      },
+      getDBData: () => db,
+    });
+
+    const beginSpy = vi.spyOn(leaseManager, 'beginBatch');
+    const commitSpy = vi.spyOn(leaseManager, 'commitBatch');
+    const mcpHandler = createMcpHttpHandler({
+      executor: leaseManager,
+      toolBus,
+      defaultClientId: 'codex',
+      defaultScope: 'write_r2_trusted_snapshot',
+    });
+
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res);
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected numeric port');
+    }
+    const baseUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+    try {
+      const writeRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'task_create',
+            arguments: { title: '租约器原生自动批次任务', planDate: '2026-12-18' },
+          },
+        }),
+      });
+      const writeJson = (await writeRes.json()) as {
+        result: {
+          isError?: boolean;
+          structuredContent: { ok: boolean; batchId: string; undoAvailable: boolean };
+        };
+      };
+      expect(writeJson.result.isError).not.toBe(true);
+      expect(writeJson.result.structuredContent.ok).toBe(true);
+      expect(writeJson.result.structuredContent.batchId).toBeTruthy();
+      expect(writeJson.result.structuredContent.undoAvailable).toBe(true);
+      // mcpServer must NOT double-wrap with beginBatch/commitBatch when leaseManager.handlesAutoBatch === true
+      expect(beginSpy).not.toHaveBeenCalled();
+      expect(commitSpy).not.toHaveBeenCalled();
+      expect(db.tasks.some((t) => t.title === '租约器原生自动批次任务')).toBe(true);
+
+      // batch_undo cleanly rolls back the auto-created batch
+      const undoRes = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'batch_undo',
+            arguments: { batchId: writeJson.result.structuredContent.batchId },
+          },
+        }),
+      });
+      const undoJson = (await undoRes.json()) as {
+        result: { isError?: boolean; structuredContent: { ok: boolean } };
+      };
+      expect(undoJson.result.isError).not.toBe(true);
+      expect(undoJson.result.structuredContent.ok).toBe(true);
+      expect(db.tasks.some((t) => t.title === '租约器原生自动批次任务')).toBe(false);
+    } finally {
+      mcpHandler.close();
+      leaseManager.dispose();
+    }
   });
 });

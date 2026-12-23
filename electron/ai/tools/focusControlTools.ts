@@ -24,6 +24,7 @@ import type {
   AgentToolExecutionOutcome,
   AgentToolValidationResult,
 } from './toolContract';
+import { serializeTypedUndoToken } from './undoTypes';
 
 export interface FocusControlToolsDeps {
   focusRuntime?: FocusSessionRuntime | null;
@@ -113,23 +114,22 @@ export const createFocusControlTools = (
   const focusStartTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.start',
-      description: '启动实时专注计时器（支持番茄钟、自定义倒计时与正计时，可关联任务或习惯）。',
+      description: '启动实时专注计时器（番茄钟/自定义/正计时）。',
       parameters: {
         type: 'object',
         properties: {
-          mode: {
-            type: 'string',
-            enum: ['pomodoro', 'custom', 'stopwatch'],
-            description: '计时模式，默认 pomodoro',
-          },
-          customMinutes: { type: 'number', description: '专注时长（分钟），默认 25' },
-          initialTimeSeconds: { type: 'number', description: '可选初始秒数（正计时默认 0，倒计时默认 customMinutes*60）' },
+          mode: { type: 'string', enum: ['pomodoro', 'custom', 'stopwatch'] },
+          customMinutes: { type: 'number' },
+          initialTimeSeconds: { type: 'number' },
           selection: {
             type: 'object',
-            description: '可选关联目标：{ type: "task"|"habit"|"custom", taskId?, habitId?, label }',
+            description: '关联目标：{ type: "task"|"habit"|"custom", taskId?, habitId?, label }',
           },
-          soundsEnabled: { type: 'boolean', description: '是否开启提示音，默认 false' },
-          cycle: { type: 'object', description: '可选番茄钟多轮循环配置' },
+          soundsEnabled: { type: 'boolean' },
+          cycle: {
+            type: 'object',
+            description: '可选番茄钟循环：{ enabled?, rounds?, shortBreakMinutes?, longBreakMinutes?, autoStartNext? }',
+          },
         },
       },
     },
@@ -268,12 +268,12 @@ export const createFocusControlTools = (
   const focusStopTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.stop',
-      description: '停止当前实时专注计时器，可选择是否保存专注记录以及是否标记为完成。',
+      description: '停止实时专注计时器。',
       parameters: {
         type: 'object',
         properties: {
-          save: { type: 'boolean', description: '是否将已专注时长保存为记录，默认 true' },
-          completed: { type: 'boolean', description: '是否标记为正常完成，默认 false' },
+          save: { type: 'boolean' },
+          completed: { type: 'boolean' },
         },
       },
     },
@@ -373,7 +373,7 @@ export const createFocusControlTools = (
             }
           }
 
-          const rawToken = JSON.stringify({
+          const rawToken = serializeTypedUndoToken({
             kind: 'create-rollback',
             domain: 'focusLogs',
             createdIds,
@@ -414,7 +414,7 @@ export const createFocusControlTools = (
   const focusSetIdlePreviewTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.set_idle_preview',
-      description: '在专注空闲状态下更新预览参数（计时模式、预设时长或绑定目标）。',
+      description: '更新专注空闲预览参数。',
       parameters: {
         type: 'object',
         properties: {
@@ -422,7 +422,10 @@ export const createFocusControlTools = (
           customMinutes: { type: 'number' },
           initialTimeSeconds: { type: 'number' },
           remainingSeconds: { type: 'number' },
-          selection: { type: 'object' },
+          selection: {
+            type: 'object',
+            description: '绑定目标：{ type: "task"|"habit"|"custom", taskId?, habitId?, label }（传 null 清空）',
+          },
         },
       },
     },
@@ -486,7 +489,7 @@ export const createFocusControlTools = (
   const focusFloatingControlTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.floating_control',
-      description: '控制桌面专注悬浮窗（显示、隐藏、切换、呼出主窗口、读取或更新外观设置）；无窗口模式下返回友好提示。',
+      description: '控制专注悬浮窗显示与外观设置。',
       parameters: {
         type: 'object',
         required: ['action'],
@@ -494,11 +497,10 @@ export const createFocusControlTools = (
           action: {
             type: 'string',
             enum: ['show', 'hide', 'toggle', 'reveal_main', 'get_settings', 'update_settings'],
-            description: '悬浮窗操作类型',
           },
           settingsPatch: {
             type: 'object',
-            description: '当 action=update_settings 时传入外观补丁（layoutPreset、showTargetName、width、height）',
+            description: '外观补丁：{ layoutPreset?: "compact"|"standard"|"bar", showTargetName?: boolean, width?: 120..800, height?: 48..600 }',
           },
         },
       },

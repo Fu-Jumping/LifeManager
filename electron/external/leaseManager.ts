@@ -18,6 +18,7 @@ import {
   type ExternalRiskLevel,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
+import type { AgentToolRiskTier } from '../../src/types/aiAgent';
 import type {
   AgentToolContext,
   AgentToolExecutionOutcome,
@@ -27,11 +28,13 @@ import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
 import type { ExternalAuditStore } from './auditStore';
 import type { BatchOperationOutcome, BatchUndoManager } from './batchUndoManager';
 import {
+  isToolAllowedByGroups,
   matchToolDomainGroup,
   type BridgeBatchOperationResult,
   type BridgeBeginBatchRequest,
   type BridgeExecuteToolRequest,
   type BridgeExecuteToolResponse,
+  type BridgeUndoBatchOptions,
   type ExternalBridgeExecutor,
   type ExternalWriteLeaseGuard,
 } from './bridgeContract';
@@ -41,14 +44,18 @@ import {
   assertScopeAllowsExecution,
   classifyExternalRisk,
   ExternalRiskError,
+  inferExternalTargetCount,
 } from './riskEngine';
 import {
   createFtsRepoResolver,
   type ExternalSnapshotService,
 } from './snapshotService';
+import { isInternalOnlyToolName } from './toolNaming';
 
 export interface ExternalToolMeta {
   readOnly?: boolean;
+  riskTier?: AgentToolRiskTier;
+  internalOnly?: boolean;
   overwritesExisting?: boolean;
   targetCount?: number;
 }
@@ -181,28 +188,6 @@ const buildDefaultClientPolicies = (
 
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
-
-const inferTargetCount = (
-  args: Record<string, unknown>,
-  meta?: ExternalToolMeta,
-): number | undefined => {
-  if (typeof meta?.targetCount === 'number') {
-    return meta.targetCount;
-  }
-  if (typeof args.targetCount === 'number') {
-    return args.targetCount;
-  }
-  if (Array.isArray(args.taskIds)) {
-    return args.taskIds.length;
-  }
-  if (Array.isArray(args.items)) {
-    return args.items.length;
-  }
-  if (Array.isArray(args.records)) {
-    return args.records.length;
-  }
-  return undefined;
-};
 
 export const createExternalAgentLeaseManager = (
   deps: LeaseManagerDeps,
@@ -780,7 +765,10 @@ export const createExternalAgentLeaseManager = (
   const commitBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
     serializeTransition(() => commitBatchInternal(batchId));
 
-  const undoBatch = (batchId: string): Promise<BridgeBatchOperationResult> =>
+  const undoBatch = (
+    batchId: string,
+    options?: BridgeUndoBatchOptions,
+  ): Promise<BridgeBatchOperationResult> =>
     serializeTransition(async () => {
       await expireDeferredIfStale();
       if (deps.hasActiveInternalAgentRun?.()) {
@@ -821,7 +809,9 @@ export const createExternalAgentLeaseManager = (
       emitLeaseChanged();
 
       try {
-        const undoRes = await deps.batchUndoManager.undoBatch(batchId);
+        const undoRes = options
+          ? await deps.batchUndoManager.undoBatch(batchId, options)
+          : await deps.batchUndoManager.undoBatch(batchId);
         if (undoRes.ok) {
           await deps.broadcastAllRefresh?.();
         }
@@ -940,9 +930,60 @@ export const createExternalAgentLeaseManager = (
       toolName: request.toolName,
       args: request.args,
       readOnly: meta?.readOnly,
+      riskTier: meta?.riskTier,
       overwritesExisting: meta?.overwritesExisting,
-      targetCount: inferTargetCount(request.args, meta),
+      targetCount: inferExternalTargetCount(request.args, meta?.targetCount),
     });
+
+    if (isInternalOnlyToolName(request.toolName) || meta?.internalOnly === true) {
+      const errorMessage = `工具 ${request.toolName} 仅限内置 AI 助手内部使用，不对外部智能体开放`;
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: request.context.batchId ?? null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, nowMs() - startMs),
+        errorCode: 'TOOL_FORBIDDEN',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'TOOL_FORBIDDEN',
+        errorMessage,
+      };
+    }
+
+    if (!isToolAllowedByGroups(request.toolName, request.context.allowedGroups)) {
+      const errorMessage = `客户端 ${request.context.clientId} 未获授权访问工具 ${request.toolName}`;
+      await recordAuditSafe({
+        id: createId(),
+        timestamp: now(),
+        clientId: request.context.clientId,
+        toolName: request.toolName,
+        riskLevel,
+        scope: request.context.scope,
+        batchId: request.context.batchId ?? null,
+        outcome: 'blocked',
+        summary: errorMessage,
+        durationMs: Math.max(0, nowMs() - startMs),
+        errorCode: 'GROUP_FORBIDDEN',
+      });
+      return {
+        ok: false,
+        toolName: request.toolName,
+        riskLevel,
+        undoAvailable: false,
+        errorCode: 'GROUP_FORBIDDEN',
+        errorMessage,
+      };
+    }
 
     if (request.context.group && !matchToolDomainGroup(request.toolName, request.context.group)) {
       const errorMessage = `工具 ${request.toolName} 不在允许的领域分组（${request.context.group}）内`;
@@ -1382,6 +1423,7 @@ export const createExternalAgentLeaseManager = (
   };
 
   return {
+    handlesAutoBatch: true,
     executeTool,
     beginBatch,
     commitBatch,

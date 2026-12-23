@@ -13,6 +13,9 @@ import { createExternalAuditStore } from './auditStore';
 import { createBatchUndoManager } from './batchUndoManager';
 import { createExternalSnapshotService } from './snapshotService';
 import { attachPostWriteCheckToUndoToken } from '../ai/tools/agentUndo';
+import { createMemoryTools } from '../ai/tools/memoryTools';
+import { createNotesTools } from '../ai/tools/notesTools';
+import { createWriteTools } from '../ai/tools/writeTools';
 
 const tempDirs: string[] = [];
 
@@ -680,5 +683,382 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
     expect(undoRes.ok).toBe(true);
     expect(db.tasks[0].title).toBe('初始任务：整理周计划');
     expect(db.tasks[0].updatedAt).toBe('2026-12-18T08:00:00.000Z');
+  });
+
+  it('expired-snapshot token fallback delegates to executeAgentUndoToken and restores DB + Notes + Memory cleanly', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    const ftsRepo = createFtsIndexRepository(store.getDatabase());
+    const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+    await fs.writeFile(path.join(notesRoot, 'existing.md'), '# 原笔记\n原始内容。\n', 'utf-8');
+    await writeNotesMetaToRoot(notesRoot, {
+      version: 1,
+      docs: { 'existing.md': { tags: ['旧标签'], starred: false } },
+    });
+
+    const mutateDB = async <T>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => {
+      const draft = structuredClone(store.data);
+      const { changedKeys, result } = mutator(draft);
+      if (changedKeys.length > 0) {
+        store.data = normalizeStoredDBSnapshot(draft);
+        await store.write();
+      }
+      return result;
+    };
+
+    const nowIso = '2026-12-18T11:00:00.000Z';
+    const ctx = {
+      runId: 'fallback-run',
+      sessionId: 'fallback-session',
+      nowIso,
+      userInput: 'expired fallback test',
+      bypassHitlWithSnapshot: true,
+    };
+
+    const writeTools = createWriteTools({
+      getSnapshot: () => store.data,
+      mutateDB,
+      now: () => nowIso,
+    });
+    const notesTools = createNotesTools({
+      getNotesRoot: () => notesRoot,
+      ftsRepo,
+      now: () => nowIso,
+    });
+    const memoryTools = createMemoryTools({
+      memoryRepo,
+      getSnapshot: () => store.data,
+    });
+
+    const runTool = async (
+      list: ReturnType<typeof createWriteTools>,
+      name: string,
+      args: Record<string, unknown>,
+    ) => {
+      const tool = list.find((item) => item.definition.name === name)!;
+      const validated = tool.validateArgs ? tool.validateArgs(args) : { ok: true as const, normalized: args };
+      if (!validated.ok) throw new Error(validated.error);
+      const outcome = await tool.execute(validated.normalized, ctx);
+      if (outcome.kind !== 'ok') throw new Error(`Tool ${name} failed: ${JSON.stringify(outcome)}`);
+      return outcome;
+    };
+
+    try {
+      const seedMemory = memoryRepo.addMemoryItem({
+        id: 'mem-fallback-seed',
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '原复习习惯',
+        content: '原本每天晚上复习 30 分钟。',
+      });
+
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (next) => {
+          store.data = normalizeStoredDBSnapshot(next);
+          await store.write();
+        },
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        ftsRepo,
+      });
+
+      // Pass getSqliteDatabase (without explicit memoryRepo) to verify auto-resolution from SQLite DB
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+        mutateDB,
+        getDBData: () => store.data,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        getSqliteDatabase: () => store.getDatabase(),
+        ftsRepo,
+        now: () => nowIso,
+      });
+
+      const batchId = 'batch-expired-mixed';
+      await batchUndoManager.beginBatch({
+        batchId,
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '快照过期后的 DB + Notes + Memory 混合令牌回滚',
+      });
+
+      // 1. DB mutation: task.create
+      const taskOut = await runTool(writeTools, 'task.create', {
+        title: '待通过令牌回滚的任务',
+        planDate: '2026-12-18',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'task.create',
+        riskLevel: 'R1',
+        summary: taskOut.summary,
+        undoToken: taskOut.undoToken,
+        mutatedCollections: taskOut.mutatedCollections,
+      });
+
+      // 2. Notes mutations: create_note + update_note + meta_set
+      const noteCreateOut = await runTool(notesTools, 'notes.create_note', {
+        relativePath: 'added-by-ai.md',
+        content: '# AI 新增笔记\n测试内容\n',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.create_note',
+        riskLevel: 'R2',
+        summary: noteCreateOut.summary,
+        undoToken: noteCreateOut.undoToken,
+        affectedPaths: ['added-by-ai.md'],
+      });
+
+      const noteUpdateOut = await runTool(notesTools, 'notes.update_note', {
+        relativePath: 'existing.md',
+        searchReplace: { oldText: '原始内容。', newText: '被 AI 改写的内容。' },
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.update_note',
+        riskLevel: 'R2',
+        summary: noteUpdateOut.summary,
+        undoToken: noteUpdateOut.undoToken,
+        affectedPaths: ['existing.md'],
+      });
+
+      const noteMetaOut = await runTool(notesTools, 'notes.meta_set', {
+        relativePath: 'existing.md',
+        tags: ['新标签'],
+        starred: true,
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.meta_set',
+        riskLevel: 'R2',
+        summary: noteMetaOut.summary,
+        undoToken: noteMetaOut.undoToken,
+        affectedPaths: ['existing.md'],
+      });
+
+      // 3. Memory mutations: save_fact + update
+      const memCreateOut = await runTool(memoryTools, 'memory.save_fact', {
+        domain: 'diet',
+        title: '晚间不喝浓茶',
+        content: '用户晚上 8 点后喝浓茶会影响入睡。',
+      });
+      const createdMemId = (memCreateOut.data as { memoryId: string }).memoryId;
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'memory.save_fact',
+        riskLevel: 'R1',
+        summary: memCreateOut.summary,
+        undoToken: memCreateOut.undoToken,
+      });
+
+      const memUpdateOut = await runTool(memoryTools, 'memory.update', {
+        memoryId: seedMemory.id,
+        content: '改为每天晚上复习 90 分钟。',
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'memory.update',
+        riskLevel: 'R2',
+        summary: memUpdateOut.summary,
+        undoToken: memUpdateOut.undoToken,
+      });
+
+      await batchUndoManager.commitBatch(batchId);
+
+      // Simulate snapshot expiration/pruning by removing bridge-undo snapshot folder
+      await fs.rm(snapshotService.getSnapshotDir(batchId), { recursive: true, force: true });
+      expect(await snapshotService.hasSnapshot(batchId)).toBe(false);
+
+      // Undo must fall back to executeAgentUndoToken across DB + Notes + Memory
+      const undoRes = await batchUndoManager.undoBatch(batchId);
+      expect(undoRes.ok).toBe(true);
+      expect(undoRes.record?.status).toBe('undone');
+
+      // DB restored
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['task-seed-1']);
+
+      // Notes & note-meta restored
+      await expect(fs.access(path.join(notesRoot, 'added-by-ai.md'))).rejects.toThrow();
+      expect(await fs.readFile(path.join(notesRoot, 'existing.md'), 'utf-8')).toBe(
+        '# 原笔记\n原始内容。\n',
+      );
+      const restoredMeta = await readNotesMetaFromRoot(notesRoot);
+      expect(restoredMeta.docs).toEqual({ 'existing.md': { tags: ['旧标签'] } });
+
+      // Memory restored
+      expect(memoryRepo.getMemoryItem(createdMemId)).toBeNull();
+      expect(memoryRepo.getMemoryItem(seedMemory.id)?.content).toBe('原本每天晚上复习 30 分钟。');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('post-batch watermark conflict guard blocks undo on post-commit DB or Notes manual edits unless force: true, and ignores read-only memory searches', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    const ftsRepo = createFtsIndexRepository(store.getDatabase());
+    const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+    memoryRepo.addMemoryItem({
+      id: 'mem-wm-1',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '专注偏好',
+      content: '番茄钟 25 分钟节奏最合适',
+    });
+    await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\n初始版本\n', 'utf-8');
+
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => userDataDir,
+      getSqliteDatabase: () => store.getDatabase(),
+      getDBData: () => store.data,
+      setDBData: async (next) => {
+        store.data = normalizeStoredDBSnapshot(next);
+        await store.write();
+      },
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      ftsRepo,
+    });
+    const batchUndoManager = createBatchUndoManager({
+      auditStore,
+      snapshotService,
+      getDBData: () => store.data,
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      ftsRepo,
+    });
+
+    try {
+      // Case A: Clean commit + read-only memory search (updates last_accessed_at) -> undo succeeds without force
+      await batchUndoManager.beginBatch({
+        batchId: 'wm-clean',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '干净提交测试',
+      });
+      store.data.tasks.push({
+        id: 't-wm-clean',
+        title: '临时批次任务',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await store.write();
+      await batchUndoManager.commitBatch('wm-clean');
+
+      // Read-only memory search updates last_accessed_at and MUST NOT trigger conflict
+      const searched = memoryRepo.searchMemories({ query: '番茄钟', touchLastAccessed: true });
+      expect(searched.some((item) => item.id === 'mem-wm-1')).toBe(true);
+
+      const cleanUndo = await batchUndoManager.undoBatch('wm-clean');
+      expect(cleanUndo.ok).toBe(true);
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['task-seed-1']);
+
+      // Case B: Commit -> user manually edits DB -> undo without force returns POST_BATCH_CONFLICT & preserves edits -> force: true restores
+      await batchUndoManager.beginBatch({
+        batchId: 'wm-db-drift',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'DB 漂移冲突测试',
+      });
+      store.data.tasks.push({
+        id: 't-ai-batch',
+        title: 'AI 写入任务',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await store.write();
+      await batchUndoManager.commitBatch('wm-db-drift');
+
+      // User manually edits DB after commit
+      store.data.tasks.push({
+        id: 't-manual-user',
+        title: '用户手动新增的重要任务',
+        status: 'todo',
+        quadrant: 'q1',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: true,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:05:00.000Z',
+        updatedAt: '2026-12-18T10:05:00.000Z',
+      });
+      await store.write();
+
+      const blockedDbUndo = await batchUndoManager.undoBatch('wm-db-drift');
+      expect(blockedDbUndo).toMatchObject({
+        ok: false,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+        batchId: 'wm-db-drift',
+      });
+      expect(blockedDbUndo.errorMessage).toContain('force: true');
+      // User manual edit MUST be preserved and batch stays committed/undoable
+      expect(store.data.tasks.some((t) => t.id === 't-manual-user')).toBe(true);
+      expect((await batchUndoManager.getBatch('wm-db-drift'))?.status).toBe('committed');
+
+      const forcedDbUndo = await batchUndoManager.undoBatch('wm-db-drift', { force: true });
+      expect(forcedDbUndo.ok).toBe(true);
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['task-seed-1']);
+
+      // Case C: Commit -> user manually edits Notes -> undo without force returns POST_BATCH_CONFLICT & preserves note -> force: true restores
+      await batchUndoManager.beginBatch({
+        batchId: 'wm-notes-drift',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: 'Notes 漂移冲突测试',
+      });
+      await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\nAI 修改版本\n', 'utf-8');
+      await batchUndoManager.commitBatch('wm-notes-drift');
+
+      // User manually edits notes after commit
+      await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\n用户手动补充的重要内容\n', 'utf-8');
+
+      const blockedNotesUndo = await batchUndoManager.undoBatch('wm-notes-drift');
+      expect(blockedNotesUndo).toMatchObject({
+        ok: false,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+        batchId: 'wm-notes-drift',
+      });
+      expect(await fs.readFile(path.join(notesRoot, 'work.md'), 'utf-8')).toBe(
+        '# Work\n用户手动补充的重要内容\n',
+      );
+
+      const forcedNotesUndo = await batchUndoManager.undoBatch('wm-notes-drift', { force: true });
+      expect(forcedNotesUndo.ok).toBe(true);
+      expect(await fs.readFile(path.join(notesRoot, 'work.md'), 'utf-8')).toBe('# Work\n初始版本\n');
+    } finally {
+      store.close();
+    }
   });
 });

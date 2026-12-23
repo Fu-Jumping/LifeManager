@@ -1,13 +1,14 @@
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { formatToolDisplayName, toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
-import { classifyWriteRisk } from './hitlGate';
+import { classifyWriteRisk } from './riskPolicy';
 import type {
   AgentRegisteredTool,
   AgentToolBus,
   AgentToolContext,
   AgentToolDefinition,
   AgentToolExecutionOutcome,
+  AgentToolListOptions,
 } from './toolContract';
 
 const INTERNAL_ALLOWED_ARG_KEYS = new Set<string>(['expectedVersions']);
@@ -160,10 +161,16 @@ export const createAgentToolRegistry = (
     compareLexicographical(left.definition.name, right.definition.name),
   );
 
-  const listDefinitions = (allowedTools?: ReadonlySet<string>): AgentToolDefinition[] =>
+  const listDefinitions = (
+    allowedTools?: ReadonlySet<string>,
+    options?: AgentToolListOptions,
+  ): AgentToolDefinition[] =>
     sortedTools
       .filter((tool) => {
         if (tool.riskTier === 'tier_c') {
+          return false;
+        }
+        if (options?.excludeInternal === true && tool.internalOnly === true) {
           return false;
         }
         if (allowedTools !== undefined && !allowedTools.has(tool.definition.name)) {

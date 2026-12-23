@@ -8,15 +8,16 @@ import {
   type ExternalRiskLevel,
   type McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
-import { classifyWriteRisk } from '../ai/tools/hitlGate';
-import { hasExplicitTierCFlagDeep } from './riskEngine';
+import { classifyExternalRisk, inferExternalTargetCount } from './riskEngine';
 import type { AgentRegisteredTool, AgentToolBus, AgentToolDefinition } from '../ai/tools/toolContract';
 import {
   isAllowedByBridgeScope,
+  isToolAllowedByGroups,
   matchToolDomainGroup,
   type ExternalBridgeExecutor,
 } from './bridgeContract';
 import {
+  isInternalOnlyToolName,
   isMcpBatchMetaToolName,
   resolveInternalToolName,
   toExternalMcpToolName,
@@ -85,19 +86,6 @@ export interface McpRequestOverrides {
   group?: McpToolDomainGroup;
   allowedGroups?: readonly McpToolDomainGroup[];
 }
-
-const isAllowedByAllowedGroups = (
-  toolName: string,
-  allowedGroups?: readonly McpToolDomainGroup[],
-): boolean => {
-  if (allowedGroups === undefined || allowedGroups.includes('all')) {
-    return true;
-  }
-  if (allowedGroups.length === 0) {
-    return false;
-  }
-  return allowedGroups.some((group) => matchToolDomainGroup(toolName, group));
-};
 
 export interface McpHttpHandler {
   handleHttpRequest: (
@@ -307,6 +295,10 @@ const MCP_BATCH_META_TOOL_DEFS = [
           type: 'string',
           description: '需要撤销的批次编号',
         },
+        force: {
+          type: 'boolean',
+          description: '可选：为 true 时强制覆盖提交后已发生的手动修改',
+        },
       },
       required: ['batchId'],
       additionalProperties: false,
@@ -458,16 +450,6 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
   };
 
-  const getAllToolDefinitions = (): AgentToolDefinition[] => {
-    if (deps.toolBus) {
-      return deps.toolBus.listDefinitions();
-    }
-    if (deps.listToolDefinitions) {
-      return deps.listToolDefinitions();
-    }
-    return [];
-  };
-
   const getToolByName = (name: string): AgentRegisteredTool | undefined => {
     if (deps.toolBus) {
       return deps.toolBus.getTool(name);
@@ -475,22 +457,39 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     return deps.getTool?.(name);
   };
 
-  const classifyToolRisk = (toolName: string, args: Record<string, unknown>): ExternalRiskLevel => {
+  const isInternalOnlyTool = (name: string): boolean =>
+    isInternalOnlyToolName(name) || getToolByName(name)?.internalOnly === true;
+
+  const getPublicToolDefinitions = (): AgentToolDefinition[] => {
+    const rawDefs = deps.toolBus
+      ? deps.toolBus.listDefinitions(undefined, { excludeInternal: true })
+      : deps.listToolDefinitions
+        ? deps.listToolDefinitions()
+        : [];
+    return rawDefs.filter((def) => !isInternalOnlyTool(def.name));
+  };
+
+  const getAllKnownToolNames = (): string[] => {
+    const defs = deps.toolBus
+      ? deps.toolBus.listDefinitions()
+      : deps.listToolDefinitions
+        ? deps.listToolDefinitions()
+        : [];
+    return defs.map((def) => def.name);
+  };
+
+  const classifyExternalForMcp = (
+    toolName: string,
+    args: Record<string, unknown>,
+  ): ExternalRiskLevel => {
     const tool = getToolByName(toolName);
-    const classified = classifyWriteRisk({ toolName, args });
-    if (tool?.riskTier === 'tier_c' || classified === 'tier_c' || hasExplicitTierCFlagDeep(args)) {
-      return 'R3';
-    }
-    if (tool && (tool.readOnly || tool.riskTier === 'read')) {
-      return 'R0';
-    }
-    if (classified === 'tier_b' || tool?.riskTier === 'tier_b') {
-      return 'R2';
-    }
-    if (tool?.riskTier === 'tier_a' || classified === 'tier_a') {
-      return 'R1';
-    }
-    return 'R2';
+    return classifyExternalRisk({
+      toolName,
+      args,
+      readOnly: Boolean(tool && (tool.readOnly || tool.riskTier === 'read')),
+      riskTier: tool?.riskTier,
+      targetCount: inferExternalTargetCount(args),
+    });
   };
 
   const closeSession = (sessionId: string): boolean => {
@@ -629,19 +628,19 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
 
-        const defs = getAllToolDefinitions()
+        const defs = getPublicToolDefinitions()
           .filter((def) => {
-            const riskLevel = classifyToolRisk(def.name, {});
+            const riskLevel = classifyExternalForMcp(def.name, {});
             if (riskLevel === 'R3') {
               return false;
             }
             return (
-              isAllowedByAllowedGroups(def.name, context.allowedGroups)
+              isToolAllowedByGroups(def.name, context.allowedGroups)
               && matchToolDomainGroup(def.name, requestedGroup)
             );
           })
           .map((def) => {
-            const riskLevel = classifyToolRisk(def.name, {});
+            const riskLevel = classifyExternalForMcp(def.name, {});
             const isWriteTool = riskLevel === 'R1' || riskLevel === 'R2';
             return {
               name: toExternalMcpToolName(def.name),
@@ -759,13 +758,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           const batchResult =
             rawToolName === 'batch_commit'
               ? await deps.executor.commitBatch(targetBatchId)
-              : await deps.executor.undoBatch(targetBatchId);
+              : args.force === true
+                ? await deps.executor.undoBatch(targetBatchId, { force: true })
+                : await deps.executor.undoBatch(targetBatchId);
           const batchPayload = {
             ok: batchResult.ok,
             toolName: rawToolName,
             mcpToolName: rawToolName,
             batchId: batchResult.batchId || targetBatchId,
             undoAvailable: batchResult.record?.undoAvailable ?? false,
+            ...(batchResult.conflict ? { conflict: true } : {}),
             ...(batchResult.record ? { record: batchResult.record } : {}),
             ...(batchResult.errorCode ? { errorCode: batchResult.errorCode } : {}),
             ...(batchResult.errorMessage ? { errorMessage: batchResult.errorMessage } : {}),
@@ -781,8 +783,27 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
         const toolName = resolveInternalToolName(
           rawToolName,
-          getAllToolDefinitions().map((def) => def.name),
+          getAllKnownToolNames(),
         );
+        if (isInternalOnlyTool(toolName)) {
+          const blockedPayload = {
+            ok: false,
+            toolName,
+            mcpToolName: toExternalMcpToolName(toolName),
+            riskLevel: 'R0' as ExternalRiskLevel,
+            undoAvailable: false,
+            errorCode: 'TOOL_FORBIDDEN',
+            errorMessage: `工具「${toolName}」仅限内置 AI 助手内部使用，不对外部智能体开放。`,
+          };
+          return {
+            response: jsonRpcSuccess(rpcId, {
+              content: [{ type: 'text', text: JSON.stringify(blockedPayload, null, 2) }],
+              structuredContent: blockedPayload,
+              isError: true,
+            }),
+          };
+        }
+
         const explicitBatchId =
           typeof params.batchId === 'string' && params.batchId.trim()
             ? params.batchId.trim()
@@ -795,7 +816,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           params.dryRun === true || meta.dryRun === true || args._dryRun === true;
         const cleanArgs = stripReservedControlArgs(args);
 
-        const riskLevel = classifyToolRisk(toolName, cleanArgs);
+        const riskLevel = classifyExternalForMcp(toolName, cleanArgs);
         if (riskLevel === 'R3') {
           const blockedPayload = {
             ok: false,
@@ -834,7 +855,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
 
-        if (!isAllowedByAllowedGroups(toolName, context.allowedGroups)) {
+        if (!isToolAllowedByGroups(toolName, context.allowedGroups)) {
           const groupPayload = {
             ok: false,
             toolName,
@@ -872,7 +893,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
 
-        const needsAutoBatch = !dryRun && !explicitBatchId && (riskLevel === 'R1' || riskLevel === 'R2');
+        const needsAutoBatch =
+          !dryRun
+          && !explicitBatchId
+          && deps.executor.handlesAutoBatch !== true
+          && (riskLevel === 'R1' || riskLevel === 'R2');
         let activeBatchId = explicitBatchId;
         let autoCreatedBatch = false;
 
@@ -913,6 +938,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               clientId: activeClientId,
               scope: activeScope,
               group: activeGroup,
+              ...(context.allowedGroups !== undefined
+                ? { allowedGroups: context.allowedGroups }
+                : {}),
               dryRun,
               ...(activeBatchId ? { batchId: activeBatchId } : {}),
               bypassHitlWithSnapshot: !dryRun && (riskLevel === 'R1' || riskLevel === 'R2'),
@@ -947,6 +975,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         let finalErrorCode = execRes.errorCode;
         let finalErrorMessage = execRes.errorMessage;
         let finalUndoAvailable = execRes.undoAvailable;
+        const resolvedBatchId = activeBatchId ?? execRes.batchId;
         if (autoCreatedBatch && activeBatchId) {
           if (execRes.ok) {
             const committed = await deps.executor.commitBatch(activeBatchId);
@@ -969,7 +998,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           toolName: execRes.toolName,
           mcpToolName: toExternalMcpToolName(execRes.toolName),
           riskLevel: execRes.riskLevel,
-          ...(activeBatchId ? { batchId: activeBatchId } : {}),
+          ...(resolvedBatchId ? { batchId: resolvedBatchId } : {}),
           undoAvailable: finalUndoAvailable,
           ...(execRes.undoToken ? { undoToken: execRes.undoToken } : {}),
           ...(execRes.dryRunSummary ? { dryRunSummary: execRes.dryRunSummary } : {}),

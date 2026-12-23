@@ -885,4 +885,85 @@ describe('executeAgentUndoToken', () => {
       }
     });
   });
+
+  describe('Stage 2 TypedUndoToken canonical fields & legacy persisted token backward compatibility', () => {
+    it('emits canonical previousSnapshot fields on write tools and restores legacy previous* persisted tokens cleanly', async () => {
+      const h = createHarness();
+
+      // 1. Canonical TypedUndoToken emitted by write tools uses previousSnapshot
+      const taskUpd = await h.execTool(
+        'task.updateFields',
+        { taskId: 't-1', changes: { title: '新版标题' } },
+        true,
+      );
+      expect(taskUpd.kind).toBe('ok');
+      if (taskUpd.kind !== 'ok') throw new Error('expected ok');
+      const parsedTaskToken = JSON.parse(taskUpd.undoToken!) as Record<string, unknown>;
+      expect(parsedTaskToken).toMatchObject({
+        kind: 'snapshot-restore',
+        domain: 'tasks',
+        previousSnapshot: expect.objectContaining({ id: 't-1', title: '高数错题整理' }),
+      });
+      expect(parsedTaskToken.previousTask).toBeUndefined();
+
+      const undoCanonical = await executeAgentUndoToken(
+        { undoToken: taskUpd.undoToken! },
+        { mutateDB: h.mutateDB },
+      );
+      expect(undoCanonical.ok).toBe(true);
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.title).toBe('高数错题整理');
+
+      // 2. Legacy persisted tokens (previousTask / previousJournal / previousSettings / previousWater) still undo cleanly
+      h.getDb().tasks.find((t) => t.id === 't-1')!.title = '被覆盖后的标题';
+      const legacyTaskUndo = await executeAgentUndoToken(
+        {
+          undoToken: JSON.stringify({
+            kind: 'snapshot-restore',
+            domain: 'tasks',
+            entityId: 't-1',
+            previousTask: {
+              ...h.getDb().tasks.find((t) => t.id === 't-1')!,
+              title: '旧版持久化快照标题',
+            },
+          }),
+        },
+        { mutateDB: h.mutateDB },
+      );
+      expect(legacyTaskUndo.ok).toBe(true);
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.title).toBe('旧版持久化快照标题');
+
+      h.getDb().journals['2026-12-11']!.lifeLog = '新日记内容';
+      const legacyJournalUndo = await executeAgentUndoToken(
+        {
+          undoToken: JSON.stringify({
+            kind: 'snapshot-restore',
+            domain: 'journals',
+            date: '2026-12-11',
+            previousJournal: {
+              date: '2026-12-11',
+              lifeLog: '旧版持久化日记快照',
+              mood: '平静',
+            },
+          }),
+        },
+        { mutateDB: h.mutateDB },
+      );
+      expect(legacyJournalUndo.ok).toBe(true);
+      expect(h.getDb().journals['2026-12-11']?.lifeLog).toBe('旧版持久化日记快照');
+
+      h.getDb().settings!.general.username = '临时用户名';
+      const legacySettingsUndo = await executeAgentUndoToken(
+        {
+          undoToken: JSON.stringify({
+            kind: 'snapshot-restore',
+            domain: 'settings',
+            previousSettings: mergeSettings({ general: { username: '旧版持久化用户名' } }),
+          }),
+        },
+        { mutateDB: h.mutateDB },
+      );
+      expect(legacySettingsUndo.ok).toBe(true);
+      expect(h.getDb().settings?.general.username).toBe('旧版持久化用户名');
+    });
+  });
 });

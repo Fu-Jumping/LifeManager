@@ -1,5 +1,5 @@
 import type { DBData } from '../../../src/types';
-import type { AgentPendingActionDraft } from '../../../src/types/aiAgent';
+import type { AgentExpectedVersion } from '../../../src/types/aiAgent';
 import type { MemoryEvidenceRef, MemoryStatus } from '../../../src/types/aiMemory';
 import type {
   AgentMemoryRepository,
@@ -20,12 +20,13 @@ import {
 } from '../memory/sleepTimeConsolidator';
 import {
   formatProfileFieldLabel,
+  formatVersionConflictMessage,
   MEMORY_DOMAIN_LABELS,
   SOFT_COMMITMENT_STATUS_LABELS,
 } from '../../../src/shared/ai/userFacingCopy';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { computeMemoryItemFingerprint } from './agentUndo';
-import { computeIdempotencyKey } from './hitlGate';
+import { verifyExpectedVersions } from './hitlGate';
 import type {
   AgentRegisteredTool,
   AgentToolBlockedCode,
@@ -33,6 +34,8 @@ import type {
   AgentToolDefinition,
   AgentToolExecutionOutcome,
 } from './toolContract';
+import { createScopedWriteMiddleware } from './toolMiddleware';
+import { serializeTypedUndoToken } from './undoTypes';
 
 export interface MemoryToolsDeps {
   memoryRepo: AgentMemoryRepository | null;
@@ -89,12 +92,12 @@ const pickWhitelistedArgs = (
 };
 
 const blockedOutcome = (
-  code: AgentToolBlockedCode | 'permission_denied' | 'validation_error',
+  code: AgentToolBlockedCode,
   message: string,
   recoverable: boolean,
 ): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> => ({
   kind: 'blocked',
-  code: code as unknown as AgentToolBlockedCode,
+  code,
   message,
   recoverable,
 });
@@ -244,65 +247,56 @@ const parseEvidenceRefs = (
 };
 
 /**
- * 构建 Phase D 长期记忆、温和软承诺与用户画像修订提案工具集（5 项）。
- *
- * 安全约束：
- * - 所有工具均优先检查无痕模式（`deps.isIncognito?.()` 或 `ctx.incognito`），命中时立即阻断且零数据库读写；
- * - `memory.save_fact` 与 `profile.propose_update` 拒绝空内容与巴纳姆效应泛化陈述；
- * - `memory.save_commitment` 强制限制活跃软承诺不超过 `MAX_ACTIVE_SOFT_COMMITMENTS`（3 项）；
- * - `memory.forget` 恒为 Tier B，首次调用必须先返回 `needs_approval` 草稿等待人类批准；
- * - `profile.propose_update` 仅能提交修订提案，绝不覆写 `user_locked` 或 `user_edited` 画像字段。
+ * 构建长期记忆、温和软承诺与用户画像修订提案工具集（7 项）。
+ * 所有写操作接入 `toolMiddleware` 统一治理管道（无痕守卫、内容感知幂等去重、OCC 版本校验、强类型撤销令牌）。
  */
 export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] => {
+  const middleware = createScopedWriteMiddleware();
   const checkBarnum = (text: string): boolean =>
     deps.isBarnumStatement ? deps.isBarnumStatement(text) : defaultIsBarnumStatement(text);
+
+  const verifyMemoryResumeOcc = async (
+    storedExpectedVersions?: AgentExpectedVersion[],
+  ): Promise<Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null> => {
+    if (!storedExpectedVersions || storedExpectedVersions.length === 0) {
+      return null;
+    }
+    const check = await verifyExpectedVersions({
+      snapshot: {} as DBData,
+      expectedVersions: storedExpectedVersions,
+      readMemoryVersion: (memoryId) => {
+        const item = deps.memoryRepo?.getMemoryItem(memoryId);
+        if (!item) {
+          return null;
+        }
+        return {
+          updatedAt: item.lastConfirmedAt ?? null,
+          contentHash: computeMemoryItemFingerprint(item),
+        };
+      },
+    });
+    if (!check.ok) {
+      return blockedOutcome('version_conflict', formatVersionConflictMessage(check.conflicts), false);
+    }
+    return null;
+  };
 
   const memorySaveFactTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.save_fact',
-      description:
-        '保存具体、可核查的用户个人事实或偏好记忆（严禁保存空泛或巴纳姆效应笼统描述）。',
+      description: '保存具体的个人事实或偏好记忆（禁存泛化/巴纳姆描述）。',
       parameters: {
         type: 'object',
         required: ['domain', 'title', 'content'],
         properties: {
-          domain: {
-            type: 'string',
-            description: '记忆所属领域，如 study、sleep、diet、focus、preference、life',
-          },
-          title: {
-            type: 'string',
-            description: '简明记忆标题',
-          },
-          content: {
-            type: 'string',
-            description: '具体、有事实依据的记忆内容',
-          },
-          memoryType: {
-            type: 'string',
-            enum: ['episodic', 'semantic', 'procedural'],
-            description: '记忆类型（默认 semantic）',
-          },
-          tags: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '可选标签列表',
-          },
-          validFrom: {
-            type: 'string',
-            description: '可选生效起始日期或 ISO 时间字符串',
-          },
-          importance: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 10,
-            description: '重要程度（1-10 整数，默认 5）',
-          },
-          privacyLevel: {
-            type: 'string',
-            enum: ['standard', 'local_only', 'excluded_from_ai'],
-            description: '隐私级别（默认 standard）',
-          },
+          domain: { type: 'string' },
+          title: { type: 'string' },
+          content: { type: 'string' },
+          memoryType: { type: 'string', enum: ['episodic', 'semantic', 'procedural'] },
+          tags: { type: 'array', items: { type: 'string' } },
+          validFrom: { type: 'string' },
+          importance: { type: 'integer', minimum: 1, maximum: 10 },
+          privacyLevel: { type: 'string', enum: ['standard', 'local_only', 'excluded_from_ai'] },
         },
       },
     }),
@@ -321,155 +315,168 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         'privacyLevel',
       ]),
     }),
-    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用记忆写入。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
-      }
-
-      const domainRes = parseNonEmptyString(args.domain, 'domain');
-      if (!domainRes.ok) {
-        return blockedOutcome('validation_error', domainRes.error, true);
-      }
-      const titleRes = parseNonEmptyString(args.title, 'title');
-      if (!titleRes.ok) {
-        return blockedOutcome('validation_error', titleRes.error, true);
-      }
-      const contentRes = parseNonEmptyString(args.content, 'content');
-      if (!contentRes.ok) {
-        return blockedOutcome('validation_error', contentRes.error, true);
-      }
-
-      let memoryType: MemoryType = 'semantic';
-      if (args.memoryType !== undefined) {
-        if (typeof args.memoryType !== 'string' || !VALID_MEMORY_TYPES.has(args.memoryType as MemoryType)) {
-          return blockedOutcome(
-            'validation_error',
-            'memoryType 仅支持 episodic / semantic / procedural。',
-            true,
-          );
-        }
-        memoryType = args.memoryType as MemoryType;
-      }
-
-      let privacyLevel: PrivacyLevel = 'standard';
-      if (args.privacyLevel !== undefined) {
-        if (
-          typeof args.privacyLevel !== 'string'
-          || !VALID_PRIVACY_LEVELS.has(args.privacyLevel as PrivacyLevel)
-        ) {
-          return blockedOutcome(
-            'validation_error',
-            'privacyLevel 仅支持 standard / local_only / excluded_from_ai。',
-            true,
-          );
-        }
-        privacyLevel = args.privacyLevel as PrivacyLevel;
-      }
-
-      const tagsRes = parseTagsArray(args.tags);
-      if (!tagsRes.ok) {
-        return blockedOutcome('validation_error', tagsRes.error, true);
-      }
-      const importanceRes = parseImportance(args.importance, 5);
-      if (!importanceRes.ok) {
-        return blockedOutcome('validation_error', importanceRes.error, true);
-      }
-      const validFromRes = parseOptionalDateOrIsoString(args.validFrom, 'validFrom');
-      if (!validFromRes.ok) {
-        return blockedOutcome('validation_error', validFromRes.error, true);
-      }
-
-      if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
-        return blockedOutcome(
-          'validation_error',
-          '请不要保存过于笼统、对谁都适用的泛泛描述，请提供具体的个人事实或习惯偏好。',
-          true,
-        );
-      }
-
-      const credentialCheck = containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`);
-      if (credentialCheck.matched) {
-        return blockedOutcome(
-          'permission_denied',
-          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入长期记忆（即便是仅本地展示也不允许）。',
-          false,
-        );
-      }
-
-      const saved = deps.memoryRepo.addMemoryItem({
-        memoryType,
-        domain: domainRes.value,
-        title: titleRes.value,
-        content: contentRes.value,
-        tags: tagsRes.value,
-        validFrom: validFromRes.value ?? ctx.nowIso,
-        createdAt: ctx.nowIso,
-        lastConfirmedAt: ctx.nowIso,
-        importance: importanceRes.value,
-        privacyLevel,
-        authority: 'ai_inferred',
-        actor: 'ai',
-        reason: 'Agent tool memory.save_fact',
-      });
-
-      const { segmentedText: _ignoredSegmented, ...publicMemory } = saved;
-      void _ignoredSegmented;
-      const undoToken = JSON.stringify({
-        kind: 'memory-create-rollback',
-        domain: 'memoryItems',
-        memoryId: saved.id,
-        expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
-        expectedPostWriteHash: computeMemoryItemFingerprint(saved),
-      });
-
-      return {
-        kind: 'ok',
-        data: {
-          saved: true,
-          memoryId: saved.id,
-          memory: publicMemory,
+    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> =>
+      middleware.run({
+        toolName: 'memory.save_fact',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用记忆写入。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
+          }
+          return null;
         },
-        summary: `已记录${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
-        undoToken,
-      };
-    },
+        prepare: async () => {
+          const domainRes = parseNonEmptyString(args.domain, 'domain');
+          if (!domainRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', domainRes.error, true) };
+          }
+          const titleRes = parseNonEmptyString(args.title, 'title');
+          if (!titleRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', titleRes.error, true) };
+          }
+          const contentRes = parseNonEmptyString(args.content, 'content');
+          if (!contentRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', contentRes.error, true) };
+          }
+
+          let memoryType: MemoryType = 'semantic';
+          if (args.memoryType !== undefined) {
+            if (typeof args.memoryType !== 'string' || !VALID_MEMORY_TYPES.has(args.memoryType as MemoryType)) {
+              return {
+                ok: false,
+                outcome: blockedOutcome(
+                  'validation_error',
+                  'memoryType 仅支持 episodic / semantic / procedural。',
+                  true,
+                ),
+              };
+            }
+            memoryType = args.memoryType as MemoryType;
+          }
+
+          let privacyLevel: PrivacyLevel = 'standard';
+          if (args.privacyLevel !== undefined) {
+            if (
+              typeof args.privacyLevel !== 'string'
+              || !VALID_PRIVACY_LEVELS.has(args.privacyLevel as PrivacyLevel)
+            ) {
+              return {
+                ok: false,
+                outcome: blockedOutcome(
+                  'validation_error',
+                  'privacyLevel 仅支持 standard / local_only / excluded_from_ai。',
+                  true,
+                ),
+              };
+            }
+            privacyLevel = args.privacyLevel as PrivacyLevel;
+          }
+
+          const tagsRes = parseTagsArray(args.tags);
+          if (!tagsRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', tagsRes.error, true) };
+          }
+          const importanceRes = parseImportance(args.importance, 5);
+          if (!importanceRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', importanceRes.error, true) };
+          }
+          const validFromRes = parseOptionalDateOrIsoString(args.validFrom, 'validFrom');
+          if (!validFromRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', validFromRes.error, true) };
+          }
+
+          if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'validation_error',
+                '请不要保存过于笼统、对谁都适用的泛泛描述，请提供具体的个人事实或习惯偏好。',
+                true,
+              ),
+            };
+          }
+
+          if (containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`).matched) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入长期记忆（即便是仅本地展示也不允许）。',
+                false,
+              ),
+            };
+          }
+
+          return {
+            ok: true,
+            plan: {
+              label: `保存记忆「${titleRes.value}」`,
+              summary: `保存${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${titleRes.value}」`,
+              draftArgs: args,
+              expectedVersions: [],
+              execute: async () => {
+                const saved = deps.memoryRepo!.addMemoryItem({
+                  memoryType,
+                  domain: domainRes.value,
+                  title: titleRes.value,
+                  content: contentRes.value,
+                  tags: tagsRes.value,
+                  validFrom: validFromRes.value ?? ctx.nowIso,
+                  createdAt: ctx.nowIso,
+                  lastConfirmedAt: ctx.nowIso,
+                  importance: importanceRes.value,
+                  privacyLevel,
+                  authority: 'ai_inferred',
+                  actor: 'ai',
+                  reason: 'Agent tool memory.save_fact',
+                });
+
+                const { segmentedText: _ignoredSegmented, ...publicMemory } = saved;
+                void _ignoredSegmented;
+                const undoToken = serializeTypedUndoToken({
+                  kind: 'memory-create-rollback',
+                  domain: 'memoryItems',
+                  memoryId: saved.id,
+                  expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
+                  expectedPostWriteHash: computeMemoryItemFingerprint(saved),
+                });
+
+                return {
+                  kind: 'ok',
+                  data: {
+                    saved: true,
+                    memoryId: saved.id,
+                    memory: publicMemory,
+                  },
+                  summary: `已记录${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
+                  undoToken,
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const memorySaveCommitmentTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.save_commitment',
-      description:
-        `保存一项温和的自我约定/软承诺（最多同时保留 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项活跃软承诺）。`,
+      description: `保存温和软承诺（最多 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项活跃）。`,
       parameters: {
         type: 'object',
         required: ['title', 'content'],
         properties: {
-          title: {
-            type: 'string',
-            description: '温和承诺简短标题，如「23:30 前放下手机准备休息」',
-          },
-          content: {
-            type: 'string',
-            description: '具体、低门槛且自主的行动约定说明',
-          },
-          validTo: {
-            type: 'string',
-            description: '可选参考截止日期或 ISO 时间字符串，不传表示长期温和跟进',
-          },
-          tags: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '可选标签列表',
-          },
-          importance: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 10,
-            description: '重要程度（1-10 整数，默认 6）',
-          },
+          title: { type: 'string' },
+          content: { type: 'string' },
+          validTo: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+          importance: { type: 'integer', minimum: 1, maximum: 10 },
         },
       },
     }),
@@ -485,116 +492,141 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         'importance',
       ]),
     }),
-    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用软承诺保存。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
-      }
-
-      const titleRes = parseNonEmptyString(args.title, 'title');
-      if (!titleRes.ok) {
-        return blockedOutcome('validation_error', titleRes.error, true);
-      }
-      const contentRes = parseNonEmptyString(args.content, 'content');
-      if (!contentRes.ok) {
-        return blockedOutcome('validation_error', contentRes.error, true);
-      }
-
-      if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
-        return blockedOutcome(
-          'validation_error',
-          '请不要记录过于笼统、对谁都适用的泛泛描述，请写明具体可落地的小约定。',
-          true,
-        );
-      }
-
-      const credentialCheck = containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`);
-      if (credentialCheck.matched) {
-        return blockedOutcome(
-          'permission_denied',
-          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入软承诺。',
-          false,
-        );
-      }
-
-      const validToRes = parseOptionalDateOrIsoString(args.validTo, 'validTo');
-      if (!validToRes.ok) {
-        return blockedOutcome('validation_error', validToRes.error, true);
-      }
-      const tagsRes = parseTagsArray(args.tags);
-      if (!tagsRes.ok) {
-        return blockedOutcome('validation_error', tagsRes.error, true);
-      }
-      const importanceRes = parseImportance(args.importance, 6);
-      if (!importanceRes.ok) {
-        return blockedOutcome('validation_error', importanceRes.error, true);
-      }
-
-      const existingActive = deps.memoryRepo.searchMemories({
-        domains: [SOFT_COMMITMENT_DOMAIN],
-        includeArchived: false,
-        includeInvalidated: false,
-        includeExcluded: true,
-        limit: 10,
-        nowIso: ctx.nowIso,
-      });
-
-      if (existingActive.length >= MAX_ACTIVE_SOFT_COMMITMENTS) {
-        return blockedOutcome(
-          'validation_error',
-          `当前已有 ${existingActive.length} 项进行中的温和软承诺，已达到最多 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项的上限；请先完成、归档或遗忘其中一项再新建。`,
-          true,
-        );
-      }
-
-      const saved = deps.memoryRepo.addMemoryItem({
-        memoryType: 'procedural',
-        domain: SOFT_COMMITMENT_DOMAIN,
-        title: titleRes.value,
-        content: contentRes.value,
-        tags: tagsRes.value,
-        validFrom: ctx.nowIso,
-        validTo: validToRes.value ?? null,
-        createdAt: ctx.nowIso,
-        lastConfirmedAt: ctx.nowIso,
-        importance: importanceRes.value,
-        authority: 'ai_inferred',
-        actor: 'ai',
-        reason: 'Agent tool memory.save_commitment',
-      });
-
-      const { segmentedText: _ignoredSegmented, ...publicCommitment } = saved;
-      void _ignoredSegmented;
-      const undoToken = JSON.stringify({
-        kind: 'memory-create-rollback',
-        domain: 'memoryItems',
-        memoryId: saved.id,
-        expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
-        expectedPostWriteHash: computeMemoryItemFingerprint(saved),
-      });
-
-      return {
-        kind: 'ok',
-        data: {
-          saved: true,
-          memoryId: saved.id,
-          commitment: publicCommitment,
-          activeCount: existingActive.length + 1,
-          maxActive: MAX_ACTIVE_SOFT_COMMITMENTS,
+    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> =>
+      middleware.run({
+        toolName: 'memory.save_commitment',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用软承诺保存。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
+          }
+          return null;
         },
-        summary: `已保存温和承诺「${saved.title}」（当前进行中 ${existingActive.length + 1}/${MAX_ACTIVE_SOFT_COMMITMENTS} 项）。`,
-        undoToken,
-      };
-    },
+        prepare: async () => {
+          const titleRes = parseNonEmptyString(args.title, 'title');
+          if (!titleRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', titleRes.error, true) };
+          }
+          const contentRes = parseNonEmptyString(args.content, 'content');
+          if (!contentRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', contentRes.error, true) };
+          }
+          if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'validation_error',
+                '请不要记录过于笼统、对谁都适用的泛泛描述，请写明具体可落地的小约定。',
+                true,
+              ),
+            };
+          }
+          if (containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`).matched) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入软承诺。',
+                false,
+              ),
+            };
+          }
+
+          const validToRes = parseOptionalDateOrIsoString(args.validTo, 'validTo');
+          if (!validToRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', validToRes.error, true) };
+          }
+          const tagsRes = parseTagsArray(args.tags);
+          if (!tagsRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', tagsRes.error, true) };
+          }
+          const importanceRes = parseImportance(args.importance, 6);
+          if (!importanceRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', importanceRes.error, true) };
+          }
+
+          const existingActive = deps.memoryRepo!.searchMemories({
+            domains: [SOFT_COMMITMENT_DOMAIN],
+            includeArchived: false,
+            includeInvalidated: false,
+            includeExcluded: true,
+            limit: 10,
+            nowIso: ctx.nowIso,
+          });
+          if (existingActive.length >= MAX_ACTIVE_SOFT_COMMITMENTS) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'validation_error',
+                `当前已有 ${existingActive.length} 项进行中的温和软承诺，已达到最多 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项的上限；请先完成、归档或遗忘其中一项再新建。`,
+                true,
+              ),
+            };
+          }
+
+          return {
+            ok: true,
+            plan: {
+              label: `保存软承诺「${titleRes.value}」`,
+              summary: `保存温和软承诺「${titleRes.value}」`,
+              draftArgs: args,
+              expectedVersions: [],
+              execute: async () => {
+                const saved = deps.memoryRepo!.addMemoryItem({
+                  memoryType: 'procedural',
+                  domain: SOFT_COMMITMENT_DOMAIN,
+                  title: titleRes.value,
+                  content: contentRes.value,
+                  tags: tagsRes.value,
+                  validFrom: ctx.nowIso,
+                  validTo: validToRes.value ?? null,
+                  createdAt: ctx.nowIso,
+                  lastConfirmedAt: ctx.nowIso,
+                  importance: importanceRes.value,
+                  authority: 'ai_inferred',
+                  actor: 'ai',
+                  reason: 'Agent tool memory.save_commitment',
+                });
+
+                const { segmentedText: _ignoredSegmented, ...publicCommitment } = saved;
+                void _ignoredSegmented;
+                const undoToken = serializeTypedUndoToken({
+                  kind: 'memory-create-rollback',
+                  domain: 'memoryItems',
+                  memoryId: saved.id,
+                  expectedPostWriteLastConfirmedAt: saved.lastConfirmedAt,
+                  expectedPostWriteHash: computeMemoryItemFingerprint(saved),
+                });
+
+                return {
+                  kind: 'ok',
+                  data: {
+                    saved: true,
+                    memoryId: saved.id,
+                    commitment: publicCommitment,
+                    activeCount: existingActive.length + 1,
+                    maxActive: MAX_ACTIVE_SOFT_COMMITMENTS,
+                  },
+                  summary: `已保存温和承诺「${saved.title}」（当前进行中 ${existingActive.length + 1}/${MAX_ACTIVE_SOFT_COMMITMENTS} 项）。`,
+                  undoToken,
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const memoryListCommitmentsTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.list_commitments',
-      description:
-        `查看当前活跃的温和软承诺（最多 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项）及结合近期行为日志的非惩罚性跟进状态。`,
+      description: `查看当前活跃软承诺（最多 ${MAX_ACTIVE_SOFT_COMMITMENTS} 项）及跟进状态。`,
       parameters: {
         type: 'object',
         properties: {},
@@ -650,20 +682,13 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
   const memoryForgetTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.forget',
-      description:
-        '遗忘（软删除移出有效记忆，支持在聊天中一键撤销恢复）指定的长期记忆或软承诺条目；属于高敏感操作，必须先经用户明确确认。',
+      description: '遗忘指定长期记忆或软承诺（需用户确认，支持一键撤销）。',
       parameters: {
         type: 'object',
         required: ['memoryId'],
         properties: {
-          memoryId: {
-            type: 'string',
-            description: '要遗忘的记忆条目 ID',
-          },
-          reason: {
-            type: 'string',
-            description: '可选遗忘原因说明',
-          },
+          memoryId: { type: 'string' },
+          reason: { type: 'string' },
         },
       },
     }),
@@ -674,161 +699,162 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       normalized: pickWhitelistedArgs(args, ['memoryId', 'reason']),
     }),
     execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用记忆遗忘操作。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
-      }
-
       const memoryIdRes = parseNonEmptyString(args.memoryId, 'memoryId');
-      if (!memoryIdRes.ok) {
-        return blockedOutcome('validation_error', memoryIdRes.error, true);
-      }
       const reasonRes = parseOptionalString(args.reason, 'reason');
-      if (!reasonRes.ok) {
-        return blockedOutcome('validation_error', reasonRes.error, true);
-      }
+      const normalizedArgs: Record<string, unknown> =
+        memoryIdRes.ok && reasonRes.ok
+          ? { memoryId: memoryIdRes.value, ...(reasonRes.value ? { reason: reasonRes.value } : {}) }
+          : args;
 
-      const memoryId = memoryIdRes.value;
-      const reason = reasonRes.value;
-      const normalizedArgs: Record<string, unknown> = {
-        memoryId,
-        ...(reason ? { reason } : {}),
-      };
-
-      const toolCallId = ctx.currentToolCallId?.trim() ?? '';
-      const idempotencyKey = computeIdempotencyKey(
-        ctx.runId,
-        toolCallId,
-        'memory.forget',
+      return middleware.run({
+        toolName: 'memory.forget',
+        defaultRiskTier: 'tier_b',
+        rawArgs: args,
         normalizedArgs,
-      );
-
-      const approved =
-        ctx.bypassHitlWithSnapshot === true
-        || (toolCallId.length > 0 && Boolean(ctx.approvedToolCallIds?.has(toolCallId)))
-        || Boolean(ctx.approvedIdempotencyKeys?.has(idempotencyKey));
-
-      if (!approved) {
-        const previewItem = deps.memoryRepo.getMemoryItem(memoryId);
-        const visibleTitle = previewItem && previewItem.privacyLevel === 'standard'
-          ? previewItem.title
-          : null;
-        const label = visibleTitle
-          ? `遗忘记忆「${visibleTitle}」`
-          : '遗忘该条记忆';
-        const summary = visibleTitle
-          ? `确认后会先将关于「${visibleTitle}」的长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`
-          : `确认后会先将这条长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`;
-
-        const draft: AgentPendingActionDraft = {
-          toolCallId,
-          toolName: 'memory.forget',
-          riskTier: 'tier_b',
-          label,
-          summary,
-          args: normalizedArgs,
-          expectedVersions: [],
-          idempotencyKey,
-        };
-
-        return {
-          kind: 'needs_approval',
-          draft,
-        };
-      }
-
-      const existing = deps.memoryRepo.getMemoryItem(memoryId);
-      if (!existing) {
-        return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
-      }
-      if (existing.privacyLevel === 'excluded_from_ai' || existing.privacyLevel === 'local_only') {
-        return blockedOutcome(
-          'permission_denied',
-          '该条记忆被设为仅本地或禁止 AI 读取，不能由助手直接删除，请在记忆管理界面手动操作。',
-          false,
-        );
-      }
-
-      let undoToken: string | undefined;
-      if (typeof deps.memoryRepo.softForgetMemoryItem === 'function') {
-        const softResult = deps.memoryRepo.softForgetMemoryItem(memoryId, {
-          ...(reason ? { reason } : {}),
-          actor: ctx.externalClientId ? 'ai' : 'user',
-          nowIso: ctx.nowIso,
-        });
-        if (!softResult.ok) {
-          return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
-        }
-        undoToken = JSON.stringify({
-          kind: 'memory-restore-soft-forget',
-          domain: 'memoryItems',
-          memoryId,
-          deletedAt: softResult.deletedAt,
-          previousStatus: softResult.previousStatus,
-          previousInvalidAt: softResult.previousInvalidAt,
-          expectedPostWriteDeletedAt: softResult.deletedAt,
-        });
-      } else {
-        const forgotten = deps.memoryRepo.forgetMemoryItem(memoryId, {
-          ...(reason ? { reason } : {}),
-          actor: ctx.externalClientId ? 'ai' : 'user',
-          nowIso: ctx.nowIso,
-        });
-        if (!forgotten) {
-          return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
-        }
-      }
-
-      const safeTitle = existing.privacyLevel === 'standard' ? existing.title : undefined;
-
-      return {
-        kind: 'ok',
-        data: {
-          forgotten: true,
-          softDeleted: Boolean(undoToken),
-          memoryId,
-          ...(safeTitle ? { title: safeTitle } : {}),
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用记忆遗忘操作。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
+          }
+          if (!memoryIdRes.ok) {
+            return blockedOutcome('validation_error', memoryIdRes.error, true);
+          }
+          if (!reasonRes.ok) {
+            return blockedOutcome('validation_error', reasonRes.error, true);
+          }
+          return null;
         },
-        summary: safeTitle
-          ? `已将关于「${safeTitle}」的记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`
-          : `已将该条记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`,
-        ...(undoToken ? { undoToken } : {}),
-      };
+        verifyResumeOcc: ({ storedExpectedVersions }) => verifyMemoryResumeOcc(storedExpectedVersions),
+        prepare: async (approved) => {
+          const memoryId = (memoryIdRes as { ok: true; value: string }).value;
+          const reason = (reasonRes as { ok: true; value: string | undefined }).value;
+          const existing = deps.memoryRepo!.getMemoryItem(memoryId);
+
+          const expectedVersions: AgentExpectedVersion[] = existing
+            ? [
+                {
+                  collection: 'memoryItems',
+                  entityId: memoryId,
+                  expectedUpdatedAt: existing.lastConfirmedAt,
+                  expectedContentHash: computeMemoryItemFingerprint(existing),
+                },
+              ]
+            : [];
+
+          if (!approved) {
+            const visibleTitle = existing && existing.privacyLevel === 'standard'
+              ? existing.title
+              : null;
+            const label = visibleTitle ? `遗忘记忆「${visibleTitle}」` : '遗忘该条记忆';
+            const summary = visibleTitle
+              ? `确认后会先将关于「${visibleTitle}」的长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`
+              : `确认后会先将这条长期记忆移出有效记忆，支持在聊天里一键撤销恢复${reason ? `；原因：${reason}` : ''}。`;
+            return {
+              ok: true,
+              plan: {
+                label,
+                summary,
+                draftArgs: normalizedArgs,
+                expectedVersions,
+                execute: async () => blockedOutcome('error', '未获审批', false),
+              },
+            };
+          }
+
+          if (!existing) {
+            return {
+              ok: false,
+              outcome: blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false),
+            };
+          }
+          if (existing.privacyLevel === 'excluded_from_ai' || existing.privacyLevel === 'local_only') {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '该条记忆被设为仅本地或禁止 AI 读取，不能由助手直接删除，请在记忆管理界面手动操作。',
+                false,
+              ),
+            };
+          }
+
+          return {
+            ok: true,
+            plan: {
+              label: `遗忘记忆「${existing.title}」`,
+              summary: `遗忘关于「${existing.title}」的长期记忆`,
+              draftArgs: normalizedArgs,
+              expectedVersions,
+              execute: async () => {
+                let undoToken: string | undefined;
+                if (typeof deps.memoryRepo!.softForgetMemoryItem === 'function') {
+                  const softResult = deps.memoryRepo!.softForgetMemoryItem(memoryId, {
+                    ...(reason ? { reason } : {}),
+                    actor: ctx.externalClientId ? 'ai' : 'user',
+                    nowIso: ctx.nowIso,
+                  });
+                  if (!softResult.ok) {
+                    return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
+                  }
+                  undoToken = serializeTypedUndoToken({
+                    kind: 'memory-restore-soft-forget',
+                    domain: 'memoryItems',
+                    memoryId,
+                    deletedAt: softResult.deletedAt,
+                    previousStatus: softResult.previousStatus,
+                    previousInvalidAt: softResult.previousInvalidAt,
+                    expectedPostWriteDeletedAt: softResult.deletedAt,
+                  });
+                } else {
+                  const forgotten = deps.memoryRepo!.forgetMemoryItem(memoryId, {
+                    ...(reason ? { reason } : {}),
+                    actor: ctx.externalClientId ? 'ai' : 'user',
+                    nowIso: ctx.nowIso,
+                  });
+                  if (!forgotten) {
+                    return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
+                  }
+                }
+
+                const safeTitle = existing.privacyLevel === 'standard' ? existing.title : undefined;
+                return {
+                  kind: 'ok',
+                  data: {
+                    forgotten: true,
+                    softDeleted: Boolean(undoToken),
+                    memoryId,
+                    ...(safeTitle ? { title: safeTitle } : {}),
+                  },
+                  summary: safeTitle
+                    ? `已将关于「${safeTitle}」的记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`
+                    : `已将该条记忆移出有效记忆${undoToken ? '，可在聊天中一键撤销恢复' : ''}。`,
+                  ...(undoToken ? { undoToken } : {}),
+                };
+              },
+            },
+          };
+        },
+      });
     },
   };
 
   const profileProposeUpdateTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'profile.propose_update',
-      description:
-        '为用户画像字段提交修订提案（绝不直接覆盖用户已锁定或手动编辑过的字段，并遵守被拒冷却期）。',
+      description: '提交用户画像修订提案（不覆写用户锁定字段，遵守冷却期）。',
       parameters: {
         type: 'object',
         required: ['fieldKey', 'proposedValue', 'rationale'],
         properties: {
-          fieldKey: {
-            type: 'string',
-            description: '目标画像字段唯一键，如 sleep_target、focus_peak_window',
-          },
-          proposedValue: {
-            type: 'string',
-            description: '建议更新后的具体画像值',
-          },
-          rationale: {
-            type: 'string',
-            description: '提出该画像修订提案的依据与理由',
-          },
-          confidence: {
-            type: 'number',
-            minimum: 0,
-            maximum: 1,
-            description: '置信度（0-1 之间，默认 0.7）',
-          },
+          fieldKey: { type: 'string' },
+          proposedValue: { type: 'string' },
+          rationale: { type: 'string' },
+          confidence: { type: 'number', minimum: 0, maximum: 1 },
           evidenceRefs: {
             type: 'array',
-            description: '可选证据出处列表',
             items: {
               type: 'object',
               required: ['sourceType', 'sourceId'],
@@ -856,145 +882,153 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         'evidenceRefs',
       ]),
     }),
-    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用画像修订提案。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '画像仓库当前未初始化或不可用。', false);
-      }
-
-      const fieldKeyRes = parseNonEmptyString(args.fieldKey, 'fieldKey');
-      if (!fieldKeyRes.ok) {
-        return blockedOutcome('validation_error', fieldKeyRes.error, true);
-      }
-      const proposedValueRes = parseNonEmptyString(args.proposedValue, 'proposedValue');
-      if (!proposedValueRes.ok) {
-        return blockedOutcome('validation_error', proposedValueRes.error, true);
-      }
-      const rationaleRes = parseNonEmptyString(args.rationale, 'rationale');
-      if (!rationaleRes.ok) {
-        return blockedOutcome('validation_error', rationaleRes.error, true);
-      }
-
-      if (checkBarnum(proposedValueRes.value)) {
-        return blockedOutcome(
-          'validation_error',
-          '画像建议值过于笼统，请给出具体、清晰的个人偏好描述。',
-          true,
-        );
-      }
-
-      const credentialCheck = containsSensitiveCredential(
-        `${proposedValueRes.value}\n${rationaleRes.value}`,
-      );
-      if (credentialCheck.matched) {
-        return blockedOutcome(
-          'permission_denied',
-          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入个人画像。',
-          false,
-        );
-      }
-
-      const confidenceRes = parseConfidence(args.confidence, 0.7);
-      if (!confidenceRes.ok) {
-        return blockedOutcome('validation_error', confidenceRes.error, true);
-      }
-      const evidenceRes = parseEvidenceRefs(args.evidenceRefs);
-      if (!evidenceRes.ok) {
-        return blockedOutcome('validation_error', evidenceRes.error, true);
-      }
-
-      const existingField = deps.memoryRepo.getProfileField(fieldKeyRes.value);
-      const displayFieldLabel = formatProfileFieldLabel(fieldKeyRes.value, existingField?.label);
-      if (
-        existingField?.privacyLevel === 'excluded_from_ai'
-        || existingField?.privacyLevel === 'local_only'
-      ) {
-        return blockedOutcome(
-          'permission_denied',
-          `「${displayFieldLabel}」已设为不对助手公开或仅本机可见，暂不支持读取或提交修改。`,
-          false,
-        );
-      }
-
-      const proposalResult = deps.memoryRepo.proposeProfileRevision({
-        fieldKey: fieldKeyRes.value,
-        currentValue: existingField?.valueText ?? null,
-        proposedValue: proposedValueRes.value,
-        rationale: rationaleRes.value,
-        evidenceRefs: evidenceRes.value,
-        confidence: confidenceRes.value,
-        nowIso: ctx.nowIso,
-      });
-
-      if (!proposalResult.created) {
-        const reasonSummary = proposalResult.reason === 'cooldown'
-          ? `「${displayFieldLabel}」不久前刚选择暂不修改（暂停提示至 ${proposalResult.cooldownUntil ?? '稍后'}），这次先不重复提醒。`
-          : `「${displayFieldLabel}」已经有一条相同内容的修改建议正在等你确认，没有重复提交。`;
-
-        return {
-          kind: 'ok',
-          data: {
-            created: false,
-            reason: proposalResult.reason,
-            cooldownUntil: proposalResult.cooldownUntil ?? null,
-            proposal: proposalResult.proposal,
-            fieldKey: fieldKeyRes.value,
-            existingAuthority: existingField?.authority ?? null,
-          },
-          summary: reasonSummary,
-        };
-      }
-
-      const lockNote = existingField
-        && (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
-        ? '（你之前手动设置或锁定过这一项，原设置已保留，等待你亲自确认是否采纳）'
-        : '';
-
-      return {
-        kind: 'ok',
-        data: {
-          created: true,
-          proposal: proposalResult.proposal,
-          fieldKey: fieldKeyRes.value,
-          existingAuthority: existingField?.authority ?? null,
-          currentValue: existingField?.valueText ?? null,
+    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> =>
+      middleware.run({
+        toolName: 'profile.propose_update',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用画像修订提案。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '画像仓库当前未初始化或不可用。', false);
+          }
+          return null;
         },
-        summary: `已为你提交「${displayFieldLabel}」的更新建议${lockNote}。`,
-      };
-    },
+        prepare: async () => {
+          const fieldKeyRes = parseNonEmptyString(args.fieldKey, 'fieldKey');
+          if (!fieldKeyRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', fieldKeyRes.error, true) };
+          }
+          const proposedValueRes = parseNonEmptyString(args.proposedValue, 'proposedValue');
+          if (!proposedValueRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', proposedValueRes.error, true) };
+          }
+          const rationaleRes = parseNonEmptyString(args.rationale, 'rationale');
+          if (!rationaleRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', rationaleRes.error, true) };
+          }
+          if (checkBarnum(proposedValueRes.value)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome('validation_error', '画像建议值过于笼统，请给出具体、清晰的个人偏好描述。', true),
+            };
+          }
+          if (containsSensitiveCredential(`${proposedValueRes.value}\n${rationaleRes.value}`).matched) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入个人画像。',
+                false,
+              ),
+            };
+          }
+
+          const confidenceRes = parseConfidence(args.confidence, 0.7);
+          if (!confidenceRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', confidenceRes.error, true) };
+          }
+          const evidenceRes = parseEvidenceRefs(args.evidenceRefs);
+          if (!evidenceRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', evidenceRes.error, true) };
+          }
+
+          const existingField = deps.memoryRepo!.getProfileField(fieldKeyRes.value);
+          const displayFieldLabel = formatProfileFieldLabel(fieldKeyRes.value, existingField?.label);
+          if (
+            existingField?.privacyLevel === 'excluded_from_ai'
+            || existingField?.privacyLevel === 'local_only'
+          ) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                `「${displayFieldLabel}」已设为不对助手公开或仅本机可见，暂不支持读取或提交修改。`,
+                false,
+              ),
+            };
+          }
+
+          return {
+            ok: true,
+            plan: {
+              label: `提交「${displayFieldLabel}」画像建议`,
+              summary: `提交「${displayFieldLabel}」画像修订提案`,
+              draftArgs: args,
+              expectedVersions: [],
+              execute: async () => {
+                const proposalResult = deps.memoryRepo!.proposeProfileRevision({
+                  fieldKey: fieldKeyRes.value,
+                  currentValue: existingField?.valueText ?? null,
+                  proposedValue: proposedValueRes.value,
+                  rationale: rationaleRes.value,
+                  evidenceRefs: evidenceRes.value,
+                  confidence: confidenceRes.value,
+                  nowIso: ctx.nowIso,
+                });
+
+                if (!proposalResult.created) {
+                  const reasonSummary = proposalResult.reason === 'cooldown'
+                    ? `「${displayFieldLabel}」不久前刚选择暂不修改（暂停提示至 ${proposalResult.cooldownUntil ?? '稍后'}），这次先不重复提醒。`
+                    : `「${displayFieldLabel}」已经有一条相同内容的修改建议正在等你确认，没有重复提交。`;
+
+                  return {
+                    kind: 'ok',
+                    data: {
+                      created: false,
+                      reason: proposalResult.reason,
+                      cooldownUntil: proposalResult.cooldownUntil ?? null,
+                      proposal: proposalResult.proposal,
+                      fieldKey: fieldKeyRes.value,
+                      existingAuthority: existingField?.authority ?? null,
+                    },
+                    summary: reasonSummary,
+                  };
+                }
+
+                const lockNote = existingField
+                  && (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
+                  ? '（你之前手动设置或锁定过这一项，原设置已保留，等待你亲自确认是否采纳）'
+                  : '';
+
+                return {
+                  kind: 'ok',
+                  data: {
+                    created: true,
+                    proposal: proposalResult.proposal,
+                    fieldKey: fieldKeyRes.value,
+                    existingAuthority: existingField?.authority ?? null,
+                    currentValue: existingField?.valueText ?? null,
+                  },
+                  summary: `已为你提交「${displayFieldLabel}」的更新建议${lockNote}。`,
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const memoryUpdateTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.update',
-      description:
-        '更新长期记忆的置顶、隐私级别、状态、标题或正文（受敏感凭证、巴纳姆检查及用户锁定保护，执行前需审批或可信快照放行）。',
+      description: '更新长期记忆的置顶、隐私、状态、标题或正文（需确认）。',
       parameters: {
         type: 'object',
         required: ['memoryId'],
         properties: {
-          memoryId: { type: 'string', description: '目标记忆 ID' },
-          pinned: { type: 'boolean', description: '是否置顶' },
-          privacyLevel: {
-            type: 'string',
-            enum: ['standard', 'local_only', 'excluded_from_ai'],
-            description: '隐私级别',
-          },
-          status: {
-            type: 'string',
-            enum: ['active', 'archived', 'invalidated'],
-            description: '记忆状态',
-          },
-          title: { type: 'string', description: '可选新标题' },
-          content: { type: 'string', description: '可选新正文内容' },
-          tags: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '可选新标签数组',
-          },
-          reason: { type: 'string', description: '可选更新原因说明' },
+          memoryId: { type: 'string' },
+          pinned: { type: 'boolean' },
+          privacyLevel: { type: 'string', enum: ['standard', 'local_only', 'excluded_from_ai'] },
+          status: { type: 'string', enum: ['active', 'archived', 'invalidated'] },
+          title: { type: 'string' },
+          content: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+          reason: { type: 'string' },
         },
       },
     }),
@@ -1013,221 +1047,236 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         'reason',
       ]),
     }),
-    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用记忆修改操作。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
-      }
-
-      const memoryIdRes = parseNonEmptyString(args.memoryId, 'memoryId');
-      if (!memoryIdRes.ok) {
-        return blockedOutcome('validation_error', memoryIdRes.error, true);
-      }
-
-      const hasPatch =
-        args.pinned !== undefined
-        || args.privacyLevel !== undefined
-        || args.status !== undefined
-        || args.title !== undefined
-        || args.content !== undefined
-        || args.tags !== undefined;
-      if (!hasPatch) {
-        return blockedOutcome('validation_error', '至少需要提供一项要修改的记忆字段。', true);
-      }
-
-      let pinned: boolean | undefined;
-      if (args.pinned !== undefined) {
-        if (typeof args.pinned !== 'boolean') {
-          return blockedOutcome('validation_error', 'pinned 必须是布尔值', true);
-        }
-        pinned = args.pinned;
-      }
-
-      let privacyLevel: PrivacyLevel | undefined;
-      if (args.privacyLevel !== undefined) {
-        if (!VALID_PRIVACY_LEVELS.has(args.privacyLevel as PrivacyLevel)) {
-          return blockedOutcome('validation_error', 'privacyLevel 取值不合法', true);
-        }
-        privacyLevel = args.privacyLevel as PrivacyLevel;
-      }
-
-      let status: MemoryStatus | undefined;
-      if (args.status !== undefined) {
-        if (!VALID_MEMORY_STATUSES.has(args.status as MemoryStatus)) {
-          return blockedOutcome('validation_error', 'status 必须是 active、archived 或 invalidated', true);
-        }
-        status = args.status as MemoryStatus;
-      }
-
-      let title: string | undefined;
-      if (args.title !== undefined) {
-        const titleRes = parseNonEmptyString(args.title, 'title');
-        if (!titleRes.ok) {
-          return blockedOutcome('validation_error', titleRes.error, true);
-        }
-        title = titleRes.value;
-      }
-
-      let content: string | undefined;
-      if (args.content !== undefined) {
-        const contentRes = parseNonEmptyString(args.content, 'content');
-        if (!contentRes.ok) {
-          return blockedOutcome('validation_error', contentRes.error, true);
-        }
-        content = contentRes.value;
-      }
-
-      let tags: string[] | undefined;
-      if (args.tags !== undefined) {
-        const tagsRes = parseTagsArray(args.tags);
-        if (!tagsRes.ok) {
-          return blockedOutcome('validation_error', tagsRes.error, true);
-        }
-        tags = tagsRes.value;
-      }
-
-      const reasonRes = parseOptionalString(args.reason, 'reason');
-      if (!reasonRes.ok) {
-        return blockedOutcome('validation_error', reasonRes.error, true);
-      }
-
-      if ((title && checkBarnum(title)) || (content && checkBarnum(content))) {
-        return blockedOutcome(
-          'validation_error',
-          '记忆描述过于笼统或属于泛化心理陈述，请改用具体、可核查的表述。',
-          true,
-        );
-      }
-
-      const combinedText = [title, content, ...(tags ?? [])].filter(Boolean).join('\n');
-      if (combinedText && containsSensitiveCredential(combinedText).matched) {
-        return blockedOutcome(
-          'permission_denied',
-          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入长期记忆。',
-          false,
-        );
-      }
-
-      const existing = deps.memoryRepo.getMemoryItem(memoryIdRes.value);
-      if (!existing) {
-        return blockedOutcome('not_found', '未找到指定的长期记忆条目。', false);
-      }
-      if (
-        (existing.authority as string) === 'user_locked'
-        || existing.privacyLevel === 'excluded_from_ai'
-        || existing.privacyLevel === 'local_only'
-      ) {
-        return blockedOutcome(
-          'permission_denied',
-          '该条记忆已被锁定或设为仅本地/禁止助手访问，禁止直接修改。',
-          false,
-        );
-      }
-
-      const normalizedArgs: Record<string, unknown> = {
-        memoryId: memoryIdRes.value,
-        ...(pinned !== undefined ? { pinned } : {}),
-        ...(privacyLevel !== undefined ? { privacyLevel } : {}),
-        ...(status !== undefined ? { status } : {}),
-        ...(title !== undefined ? { title } : {}),
-        ...(content !== undefined ? { content } : {}),
-        ...(tags !== undefined ? { tags } : {}),
-        ...(reasonRes.value ? { reason: reasonRes.value } : {}),
-      };
-
-      const toolCallId = ctx.currentToolCallId?.trim() ?? '';
-      const idempotencyKey = computeIdempotencyKey(
-        ctx.runId,
-        toolCallId,
-        'memory.update',
-        normalizedArgs,
-      );
-      const approved =
-        ctx.bypassHitlWithSnapshot === true
-        || (toolCallId.length > 0 && Boolean(ctx.approvedToolCallIds?.has(toolCallId)))
-        || Boolean(ctx.approvedIdempotencyKeys?.has(idempotencyKey));
-
-      if (!approved) {
-        const draft: AgentPendingActionDraft = {
-          toolCallId,
-          toolName: 'memory.update',
-          riskTier: 'tier_b',
-          label: `更新记忆「${existing.title}」`,
-          summary: `修改长期记忆「${existing.title}」的属性或内容`,
-          args: normalizedArgs,
-          expectedVersions: [],
-          idempotencyKey,
-        };
-        return { kind: 'needs_approval', draft };
-      }
-
-      const updated = deps.memoryRepo.updateMemoryItem(memoryIdRes.value, {
-        ...(pinned !== undefined ? { pinned } : {}),
-        ...(privacyLevel !== undefined ? { privacyLevel } : {}),
-        ...(status !== undefined ? { status } : {}),
-        ...(title !== undefined ? { title } : {}),
-        ...(content !== undefined ? { content } : {}),
-        ...(tags !== undefined ? { tags } : {}),
-        actor: 'ai',
-        ...(reasonRes.value ? { reason: reasonRes.value } : {}),
-        nowIso: ctx.nowIso,
-      });
-
-      if (!updated) {
-        return blockedOutcome('not_found', '未找到指定的长期记忆条目。', false);
-      }
-
-      const { segmentedText: _prevSeg, ...beforeSafe } = existing;
-      const { segmentedText: _nextSeg, ...afterSafe } = updated;
-      const undoToken = JSON.stringify({
-        kind: 'memory-snapshot-restore',
-        domain: 'memoryItems',
-        memoryId: updated.id,
-        previousSnapshot: {
-          memoryType: existing.memoryType,
-          domain: existing.domain,
-          title: existing.title,
-          content: existing.content,
-          tags: [...existing.tags],
-          validFrom: existing.validFrom,
-          validTo: existing.validTo,
-          status: existing.status,
-          importance: existing.importance,
-          confidence: existing.confidence,
-          evidenceCount: existing.evidenceCount,
-          lastAccessedAt: existing.lastAccessedAt,
-          lastConfirmedAt: existing.lastConfirmedAt,
-          pinned: existing.pinned,
-          authority: existing.authority,
-          privacyLevel: existing.privacyLevel,
+    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> =>
+      middleware.run({
+        toolName: 'memory.update',
+        defaultRiskTier: 'tier_b',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用记忆修改操作。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
+          }
+          return null;
         },
-        expectedPostWriteLastConfirmedAt: updated.lastConfirmedAt,
-        expectedPostWriteHash: computeMemoryItemFingerprint(updated),
-      });
+        verifyResumeOcc: ({ storedExpectedVersions }) => verifyMemoryResumeOcc(storedExpectedVersions),
+        prepare: async () => {
+          const memoryIdRes = parseNonEmptyString(args.memoryId, 'memoryId');
+          if (!memoryIdRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', memoryIdRes.error, true) };
+          }
+          const hasPatch =
+            args.pinned !== undefined
+            || args.privacyLevel !== undefined
+            || args.status !== undefined
+            || args.title !== undefined
+            || args.content !== undefined
+            || args.tags !== undefined;
+          if (!hasPatch) {
+            return { ok: false, outcome: blockedOutcome('validation_error', '至少需要提供一项要修改的记忆字段。', true) };
+          }
 
-      return {
-        kind: 'ok',
-        data: {
-          memory: afterSafe,
-          previous: beforeSafe,
+          let pinned: boolean | undefined;
+          if (args.pinned !== undefined) {
+            if (typeof args.pinned !== 'boolean') {
+              return { ok: false, outcome: blockedOutcome('validation_error', 'pinned 必须是布尔值', true) };
+            }
+            pinned = args.pinned;
+          }
+
+          let privacyLevel: PrivacyLevel | undefined;
+          if (args.privacyLevel !== undefined) {
+            if (!VALID_PRIVACY_LEVELS.has(args.privacyLevel as PrivacyLevel)) {
+              return { ok: false, outcome: blockedOutcome('validation_error', 'privacyLevel 取值不合法', true) };
+            }
+            privacyLevel = args.privacyLevel as PrivacyLevel;
+          }
+
+          let status: MemoryStatus | undefined;
+          if (args.status !== undefined) {
+            if (!VALID_MEMORY_STATUSES.has(args.status as MemoryStatus)) {
+              return { ok: false, outcome: blockedOutcome('validation_error', 'status 必须是 active、archived 或 invalidated', true) };
+            }
+            status = args.status as MemoryStatus;
+          }
+
+          let title: string | undefined;
+          if (args.title !== undefined) {
+            const titleRes = parseNonEmptyString(args.title, 'title');
+            if (!titleRes.ok) {
+              return { ok: false, outcome: blockedOutcome('validation_error', titleRes.error, true) };
+            }
+            title = titleRes.value;
+          }
+
+          let content: string | undefined;
+          if (args.content !== undefined) {
+            const contentRes = parseNonEmptyString(args.content, 'content');
+            if (!contentRes.ok) {
+              return { ok: false, outcome: blockedOutcome('validation_error', contentRes.error, true) };
+            }
+            content = contentRes.value;
+          }
+
+          let tags: string[] | undefined;
+          if (args.tags !== undefined) {
+            const tagsRes = parseTagsArray(args.tags);
+            if (!tagsRes.ok) {
+              return { ok: false, outcome: blockedOutcome('validation_error', tagsRes.error, true) };
+            }
+            tags = tagsRes.value;
+          }
+
+          const reasonRes = parseOptionalString(args.reason, 'reason');
+          if (!reasonRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', reasonRes.error, true) };
+          }
+
+          if ((title && checkBarnum(title)) || (content && checkBarnum(content))) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'validation_error',
+                '记忆描述过于笼统或属于泛化心理陈述，请改用具体、可核查的表述。',
+                true,
+              ),
+            };
+          }
+
+          const combinedText = [title, content, ...(tags ?? [])].filter(Boolean).join('\n');
+          if (combinedText && containsSensitiveCredential(combinedText).matched) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入长期记忆。',
+                false,
+              ),
+            };
+          }
+
+          const existing = deps.memoryRepo!.getMemoryItem(memoryIdRes.value);
+          if (!existing) {
+            return { ok: false, outcome: blockedOutcome('not_found', '未找到指定的长期记忆条目。', false) };
+          }
+          if (
+            (existing.authority as string) === 'user_locked'
+            || existing.privacyLevel === 'excluded_from_ai'
+            || existing.privacyLevel === 'local_only'
+          ) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '该条记忆已被锁定或设为仅本地/禁止助手访问，禁止直接修改。',
+                false,
+              ),
+            };
+          }
+
+          const draftArgs: Record<string, unknown> = {
+            memoryId: memoryIdRes.value,
+            ...(pinned !== undefined ? { pinned } : {}),
+            ...(privacyLevel !== undefined ? { privacyLevel } : {}),
+            ...(status !== undefined ? { status } : {}),
+            ...(title !== undefined ? { title } : {}),
+            ...(content !== undefined ? { content } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(reasonRes.value ? { reason: reasonRes.value } : {}),
+          };
+
+          const expectedVersions: AgentExpectedVersion[] = [
+            {
+              collection: 'memoryItems',
+              entityId: existing.id,
+              expectedUpdatedAt: existing.lastConfirmedAt,
+              expectedContentHash: computeMemoryItemFingerprint(existing),
+            },
+          ];
+
+          return {
+            ok: true,
+            plan: {
+              label: `更新记忆「${existing.title}」`,
+              summary: `修改长期记忆「${existing.title}」的属性或内容`,
+              draftArgs,
+              expectedVersions,
+              execute: async () => {
+                const updated = deps.memoryRepo!.updateMemoryItem(memoryIdRes.value, {
+                  ...(pinned !== undefined ? { pinned } : {}),
+                  ...(privacyLevel !== undefined ? { privacyLevel } : {}),
+                  ...(status !== undefined ? { status } : {}),
+                  ...(title !== undefined ? { title } : {}),
+                  ...(content !== undefined ? { content } : {}),
+                  ...(tags !== undefined ? { tags } : {}),
+                  actor: 'ai',
+                  ...(reasonRes.value ? { reason: reasonRes.value } : {}),
+                  nowIso: ctx.nowIso,
+                });
+
+                if (!updated) {
+                  return blockedOutcome('not_found', '未找到指定的长期记忆条目。', false);
+                }
+
+                const { segmentedText: _prevSeg, ...beforeSafe } = existing;
+                const { segmentedText: _nextSeg, ...afterSafe } = updated;
+                void _prevSeg;
+                void _nextSeg;
+                const undoToken = serializeTypedUndoToken({
+                  kind: 'memory-snapshot-restore',
+                  domain: 'memoryItems',
+                  memoryId: updated.id,
+                  previousSnapshot: {
+                    memoryType: existing.memoryType,
+                    domain: existing.domain,
+                    title: existing.title,
+                    content: existing.content,
+                    tags: [...existing.tags],
+                    validFrom: existing.validFrom,
+                    validTo: existing.validTo,
+                    status: existing.status,
+                    importance: existing.importance,
+                    confidence: existing.confidence,
+                    evidenceCount: existing.evidenceCount,
+                    lastAccessedAt: existing.lastAccessedAt,
+                    lastConfirmedAt: existing.lastConfirmedAt,
+                    pinned: existing.pinned,
+                    authority: existing.authority,
+                    privacyLevel: existing.privacyLevel,
+                  },
+                  expectedPostWriteLastConfirmedAt: updated.lastConfirmedAt,
+                  expectedPostWriteHash: computeMemoryItemFingerprint(updated),
+                });
+
+                return {
+                  kind: 'ok',
+                  data: {
+                    memory: afterSafe,
+                    previous: beforeSafe,
+                  },
+                  summary: `已更新记忆「${updated.title}」。`,
+                  undoToken,
+                };
+              },
+            },
+          };
         },
-        summary: `已更新记忆「${updated.title}」。`,
-        undoToken,
-      };
-    },
+      }),
   };
 
   const memoryConsolidateTool: AgentRegisteredTool = {
     definition: freezeDefinition({
       name: 'memory.consolidate',
-      description: '触发离线记忆整理与衰减归档，从近期日记、周复盘与对话中提炼高可信长期记忆与画像提案。',
+      description: '触发离线记忆整理与衰减归档。',
       parameters: {
         type: 'object',
         properties: {
           lookbackDays: { type: 'number', description: `回溯天数（1..365，默认 ${DEFAULT_LOOKBACK_DAYS}）` },
-          decayAfterDays: { type: 'number', description: `久未确认记忆衰减归档阈值天数（1..365，默认 ${DEFAULT_DECAY_AFTER_DAYS}）` },
+          decayAfterDays: { type: 'number', description: `衰减归档天数（1..365，默认 ${DEFAULT_DECAY_AFTER_DAYS}）` },
         },
       },
     }),
@@ -1237,61 +1286,82 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       ok: true,
       normalized: pickWhitelistedArgs(args, ['lookbackDays', 'decayAfterDays']),
     }),
-    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> => {
-      if (isIncognitoActive(deps, ctx)) {
-        return blockedOutcome('permission_denied', '无痕模式下禁用记忆整理任务。', false);
-      }
-      if (!deps.memoryRepo) {
-        return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
-      }
+    execute: async (args, ctx): Promise<AgentToolExecutionOutcome> =>
+      middleware.run({
+        toolName: 'memory.consolidate',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        beforeGuard: () => {
+          if (isIncognitoActive(deps, ctx)) {
+            return blockedOutcome('permission_denied', '无痕模式下禁用记忆整理任务。', false);
+          }
+          if (!deps.memoryRepo) {
+            return blockedOutcome('error', '记忆仓库当前未初始化或不可用。', false);
+          }
+          return null;
+        },
+        prepare: async () => {
+          let lookbackDays: number | undefined;
+          if (args.lookbackDays !== undefined) {
+            if (typeof args.lookbackDays !== 'number' || !Number.isFinite(args.lookbackDays)) {
+              return { ok: false, outcome: blockedOutcome('validation_error', 'lookbackDays 必须是有效数字', true) };
+            }
+            lookbackDays = Math.max(1, Math.min(365, Math.trunc(args.lookbackDays)));
+          }
 
-      let lookbackDays: number | undefined;
-      if (args.lookbackDays !== undefined) {
-        if (typeof args.lookbackDays !== 'number' || !Number.isFinite(args.lookbackDays)) {
-          return blockedOutcome('validation_error', 'lookbackDays 必须是有效数字', true);
-        }
-        lookbackDays = Math.max(1, Math.min(365, Math.trunc(args.lookbackDays)));
-      }
+          let decayAfterDays: number | undefined;
+          if (args.decayAfterDays !== undefined) {
+            if (typeof args.decayAfterDays !== 'number' || !Number.isFinite(args.decayAfterDays)) {
+              return { ok: false, outcome: blockedOutcome('validation_error', 'decayAfterDays 必须是有效数字', true) };
+            }
+            decayAfterDays = Math.max(1, Math.min(365, Math.trunc(args.decayAfterDays)));
+          }
 
-      let decayAfterDays: number | undefined;
-      if (args.decayAfterDays !== undefined) {
-        if (typeof args.decayAfterDays !== 'number' || !Number.isFinite(args.decayAfterDays)) {
-          return blockedOutcome('validation_error', 'decayAfterDays 必须是有效数字', true);
-        }
-        decayAfterDays = Math.max(1, Math.min(365, Math.trunc(args.decayAfterDays)));
-      }
+          return {
+            ok: true,
+            plan: {
+              label: '整理长期记忆',
+              summary: '触发离线记忆整理与衰减归档',
+              draftArgs: args,
+              expectedVersions: [],
+              execute: async () => {
+                const dbData: DBData = deps.getSnapshot?.() ?? {
+                  tasks: [],
+                  habits: [],
+                  habitRecords: [],
+                  focusLogs: [],
+                  countdowns: [],
+                  journals: {},
+                  courses: [],
+                  courseExceptions: [],
+                  semesters: [],
+                  weeklyReviews: [],
+                  sleepRecords: [],
+                  dietRecords: [],
+                  waterRecords: [],
+                };
 
-      const dbData: DBData = deps.getSnapshot?.() ?? {
-        tasks: [],
-        habits: [],
-        habitRecords: [],
-        focusLogs: [],
-        countdowns: [],
-        journals: {},
-        courses: [],
-        courseExceptions: [],
-        semesters: [],
-        weeklyReviews: [],
-        sleepRecords: [],
-        dietRecords: [],
-        waterRecords: [],
-      };
+                const consolidateFn = deps.consolidateMemories ?? consolidateOfflineMemories;
+                const result = consolidateFn({
+                  dbData,
+                  memoryRepo: deps.memoryRepo!,
+                  ...(lookbackDays !== undefined ? { lookbackDays } : {}),
+                  ...(decayAfterDays !== undefined ? { decayAfterDays } : {}),
+                  nowIso: ctx.nowIso,
+                });
 
-      const consolidateFn = deps.consolidateMemories ?? consolidateOfflineMemories;
-      const result = consolidateFn({
-        dbData,
-        memoryRepo: deps.memoryRepo,
-        ...(lookbackDays !== undefined ? { lookbackDays } : {}),
-        ...(decayAfterDays !== undefined ? { decayAfterDays } : {}),
-        nowIso: ctx.nowIso,
-      });
-
-      return {
-        kind: 'ok',
-        data: { result },
-        summary: '已完成近期记忆整理与衰减归档。',
-      };
-    },
+                return {
+                  kind: 'ok',
+                  data: { result },
+                  summary: '已完成近期记忆整理与衰减归档。',
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   return [

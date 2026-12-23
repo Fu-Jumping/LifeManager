@@ -1,0 +1,1116 @@
+import {
+  getDefaultTaskColorFromSettings,
+  getFallbackTaskQuadrant,
+  getFallbackTaskScene,
+  inferTaskSceneFromText,
+} from '../../../../src/shared/taskDefaults';
+import type {
+  DailyJournal,
+  DBData,
+  ReflectionLetter,
+  ReflectionLetterActionStatus,
+  ReflectionLetterObservation,
+  Task,
+  WeeklyReview,
+} from '../../../../src/types';
+import { containsSensitiveCredential } from '../../memory/memoryGuards';
+import { runWithReflectionLock } from '../../reflectionLock';
+import {
+  addDaysIso,
+  appendTextBlock,
+  blockedOutcome,
+  buildObjectSchema,
+  getWeekRangeForDate,
+  isNonEmptyString,
+  isPlainRecord,
+  isValidIsoDate,
+  resolveDefaultDate,
+} from '../sharedToolUtils';
+import type { AgentRegisteredTool } from '../toolContract';
+import type { DbWriteToolFactory } from '../toolMiddleware';
+import { serializeTypedUndoToken } from '../undoTypes';
+
+export const createJournalWriteTools = (
+  factory: DbWriteToolFactory,
+): AgentRegisteredTool[] => {
+  const { deps, buildWriteTool, defineSoftDeleteTool } = factory;
+
+  const journalAppendDailySummaryTool = buildWriteTool({
+    name: 'journal.appendDailySummary',
+    description: '向每日总结追加文本（保留既有内容）',
+    label: '追加每日总结',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['appendText'], {
+      date: { type: 'string' },
+      appendText: { type: 'string' },
+      showInLibrary: { type: 'boolean' },
+      mood: { type: 'string' },
+      starred: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.appendText)) {
+        return { ok: false, error: 'journal.appendDailySummary 缺少有效 appendText' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'journal.appendDailySummary date 必须为 YYYY-MM-DD' };
+      }
+      if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
+        return { ok: false, error: 'showInLibrary 必须为布尔值' };
+      }
+      if (args.mood !== undefined && typeof args.mood !== 'string') {
+        return { ok: false, error: 'mood 必须为字符串' };
+      }
+      if (args.starred !== undefined && typeof args.starred !== 'boolean') {
+        return { ok: false, error: 'starred 必须为布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          appendText: args.appendText.trim(),
+          ...(args.showInLibrary !== undefined ? { showInLibrary: args.showInLibrary } : {}),
+          ...(typeof args.mood === 'string' && args.mood.trim() ? { mood: args.mood.trim() } : {}),
+          ...(args.starred !== undefined ? { starred: args.starred } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined)
+        ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const appendText = args.appendText as string;
+      if (containsSensitiveCredential(appendText).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入日记。',
+            false,
+          ),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'journals', entityId: date, date }],
+          targetCount: 1,
+          label: '追加每日总结',
+          summary: `向 ${date} 每日总结追加内容`,
+          mutate: (draft, writeNowIso) => {
+            const current = draft.journals?.[date];
+            const previousJournal = current ? structuredClone(current) : null;
+            const previousLength = (current?.lifeLog ?? '').trim().length;
+            const nextLifeLog = appendTextBlock(current?.lifeLog, appendText);
+            const nextJournal: DailyJournal = {
+              date,
+              lifeLog: nextLifeLog,
+              ...(args.showInLibrary !== undefined
+                ? { showInLibrary: args.showInLibrary as boolean }
+                : current?.showInLibrary !== undefined
+                  ? { showInLibrary: current.showInLibrary }
+                  : {}),
+              ...(args.mood !== undefined
+                ? { mood: args.mood as string }
+                : current?.mood !== undefined
+                  ? { mood: current.mood }
+                  : {}),
+              ...(args.starred !== undefined
+                ? { starred: args.starred as boolean }
+                : current?.starred !== undefined
+                  ? { starred: current.starred }
+                  : {}),
+              updatedAt: writeNowIso,
+            };
+            draft.journals = {
+              ...(draft.journals ?? {}),
+              [date]: nextJournal,
+            };
+
+            return {
+              changedKeys: ['journals'],
+              data: {
+                journal: nextJournal,
+                hadPreviousContent: previousLength > 0,
+                previousLength,
+                totalLength: nextLifeLog.length,
+              },
+              summary: previousLength > 0
+                ? `已向 ${date} 每日总结追加内容（保留原有 ${previousLength} 字，当前共 ${nextLifeLog.length} 字）`
+                : `已向 ${date} 每日总结写入内容（该日原本为空，当前共 ${nextLifeLog.length} 字）`,
+              undoToken: serializeTypedUndoToken({
+                kind: 'journal.appendDailySummary',
+                domain: 'journals',
+                date,
+                existed: Boolean(current),
+                previousLifeLog: current?.lifeLog ?? '',
+                previousShowInLibrary: current?.showInLibrary,
+                previousUpdatedAt: current?.updatedAt ?? null,
+                ...(previousJournal ? { previousSnapshot: previousJournal } : {}),
+                appendText,
+              }),
+              mutatedCollections: ['journals'],
+              afterCommit: () => deps.onJournalMutated?.(date, nextJournal),
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const journalReplaceDayTool = buildWriteTool({
+    name: 'journal.replaceDay',
+    description: '替换或重写指定日期的每日总结（调用时系统会自动暂停并弹出确认卡等待用户确认；用户明确要求覆写、清空或重写某天日记时，请直接调用本工具触发确认卡，无需先口头二次确认）',
+    label: '替换每日总结',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['content'], {
+      date: { type: 'string' },
+      content: { type: 'string' },
+      showInLibrary: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.content)) {
+        return { ok: false, error: 'journal.replaceDay 缺少有效 content' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'journal.replaceDay date 必须为 YYYY-MM-DD' };
+      }
+      if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
+        return { ok: false, error: 'showInLibrary 必须为布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          content: args.content.trim(),
+          ...(args.showInLibrary !== undefined ? { showInLibrary: args.showInLibrary } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined)
+        ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const content = args.content as string;
+      if (containsSensitiveCredential(content).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入日记。',
+            false,
+          ),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'journals', entityId: date, date }],
+          targetCount: 1,
+          label: '替换每日总结',
+          summary: `替换 ${date} 的每日总结`,
+          mutate: (draft, writeNowIso) => {
+            const previous = draft.journals?.[date] ?? null;
+            const nextJournal: DailyJournal = {
+              date,
+              lifeLog: content,
+              ...(args.showInLibrary !== undefined
+                ? { showInLibrary: args.showInLibrary as boolean }
+                : previous?.showInLibrary !== undefined
+                  ? { showInLibrary: previous.showInLibrary }
+                  : {}),
+              ...(previous?.mood !== undefined ? { mood: previous.mood } : {}),
+              ...(previous?.starred !== undefined ? { starred: previous.starred } : {}),
+              updatedAt: writeNowIso,
+            };
+            draft.journals = {
+              ...(draft.journals ?? {}),
+              [date]: nextJournal,
+            };
+
+            return {
+              changedKeys: ['journals'],
+              data: { journal: nextJournal },
+              summary: `已替换 ${date} 的每日总结`,
+              undoToken: serializeTypedUndoToken({
+                kind: 'snapshot-restore',
+                domain: 'journals',
+                date,
+                previousSnapshot: previous,
+              }),
+              mutatedCollections: ['journals'],
+              afterCommit: () => deps.onJournalMutated?.(date, nextJournal),
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const journalUpdateMetaTool = buildWriteTool({
+    name: 'journal.update_meta',
+    description: '更新每日总结元信息（心情/星标/日记库开关）',
+    label: '更新日记元信息',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema([], {
+      date: { type: 'string' },
+      mood: { type: 'string' },
+      starred: { type: 'boolean' },
+      showInLibrary: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'date 必须为 YYYY-MM-DD' };
+      }
+      if (
+        args.mood === undefined
+        && args.starred === undefined
+        && args.showInLibrary === undefined
+      ) {
+        return { ok: false, error: 'mood、starred、showInLibrary 至少需要提供一项' };
+      }
+      if (args.mood !== undefined && typeof args.mood !== 'string') {
+        return { ok: false, error: 'mood 必须是字符串' };
+      }
+      if (args.starred !== undefined && typeof args.starred !== 'boolean') {
+        return { ok: false, error: 'starred 必须是布尔值' };
+      }
+      if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
+        return { ok: false, error: 'showInLibrary 必须是布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(typeof args.mood === 'string' ? { mood: args.mood.trim() } : {}),
+          ...(typeof args.starred === 'boolean' ? { starred: args.starred } : {}),
+          ...(typeof args.showInLibrary === 'boolean' ? { showInLibrary: args.showInLibrary } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined)
+        ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      if (typeof args.mood === 'string' && containsSensitiveCredential(args.mood).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入日记元信息。', false),
+        };
+      }
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'journals', entityId: date, date }],
+          targetCount: 1,
+          label: '更新日记元信息',
+          summary: `更新 ${date} 的日记心情/星标等元信息`,
+          mutate: (draft, writeNowIso) => {
+            const previous = draft.journals?.[date] ?? null;
+            const nextJournal: DailyJournal = {
+              date,
+              lifeLog: previous?.lifeLog ?? '',
+              ...(args.mood !== undefined
+                ? { mood: args.mood as string }
+                : previous?.mood !== undefined
+                  ? { mood: previous.mood }
+                  : {}),
+              ...(args.starred !== undefined
+                ? { starred: args.starred as boolean }
+                : previous?.starred !== undefined
+                  ? { starred: previous.starred }
+                  : {}),
+              ...(args.showInLibrary !== undefined
+                ? { showInLibrary: args.showInLibrary as boolean }
+                : previous?.showInLibrary !== undefined
+                  ? { showInLibrary: previous.showInLibrary }
+                  : {}),
+              updatedAt: writeNowIso,
+            };
+            draft.journals = {
+              ...(draft.journals ?? {}),
+              [date]: nextJournal,
+            };
+            return {
+              changedKeys: ['journals'],
+              data: { journal: nextJournal },
+              summary: `已更新 ${date} 的日记元信息`,
+              undoToken: serializeTypedUndoToken({
+                kind: 'snapshot-restore',
+                domain: 'journals',
+                date,
+                previousSnapshot: previous,
+              }),
+              mutatedCollections: ['journals'],
+              afterCommit: () => deps.onJournalMutated?.(date, nextJournal),
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewAppendTool = buildWriteTool({
+    name: 'weeklyReview.append',
+    description: '向周回顾追加内容',
+    label: '追加周回顾',
+    defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['startDate', 'endDate'],
+    parameters: buildObjectSchema(['appendText'], {
+      weekStartDate: { type: 'string' },
+      weekEndDate: { type: 'string' },
+      appendText: { type: 'string' },
+      targetSection: { type: 'string', enum: ['content', 'nextWeekPlan'] },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.appendText)) {
+        return { ok: false, error: 'weeklyReview.append 缺少有效 appendText' };
+      }
+      const rawStart = args.weekStartDate ?? args.startDate;
+      if (rawStart !== undefined && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.append weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      const rawEnd = args.weekEndDate ?? args.endDate;
+      if (rawEnd !== undefined && !isValidIsoDate(rawEnd)) {
+        return { ok: false, error: 'weeklyReview.append weekEndDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        typeof rawStart === 'string'
+        && typeof rawEnd === 'string'
+        && rawEnd.trim() < rawStart.trim()
+      ) {
+        return { ok: false, error: 'weekEndDate 不能早于 weekStartDate' };
+      }
+      if (
+        args.targetSection !== undefined
+        && args.targetSection !== 'content'
+        && args.targetSection !== 'nextWeekPlan'
+      ) {
+        return { ok: false, error: 'targetSection 仅支持 content 或 nextWeekPlan' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+          ...(typeof rawEnd === 'string' ? { weekEndDate: rawEnd.trim() } : {}),
+          appendText: args.appendText.trim(),
+          targetSection: args.targetSection ?? 'content',
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const appendText = args.appendText as string;
+      if (containsSensitiveCredential(appendText).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入周回顾。',
+            false,
+          ),
+        };
+      }
+      const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const fallbackRange = getWeekRangeForDate(
+        resolveDefaultDate(ctx, nowIso, dayStartHour),
+        startOfWeek,
+      );
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
+      if (endDate < startDate) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
+        };
+      }
+      const targetSection = args.targetSection as 'content' | 'nextWeekPlan';
+      const existing = (snapshot.weeklyReviews ?? []).find(
+        (r) => !r.deletedAt && r.startDate === startDate,
+      );
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            existing
+              ? { collection: 'weeklyReviews', entityId: existing.id }
+              : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
+          ],
+          targetCount: 1,
+          label: '追加周回顾',
+          summary: `向 ${startDate} ~ ${endDate} 周回顾追加内容`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.weeklyReviews ?? [];
+            const idx = list.findIndex((r) => !r.deletedAt && r.startDate === startDate);
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const nextReview: WeeklyReview = {
+              id: prev?.id ?? makeId(),
+              startDate,
+              endDate: prev?.endDate ?? endDate,
+              content: targetSection === 'content'
+                ? appendTextBlock(prev?.content, appendText)
+                : (prev?.content ?? ''),
+              ...(targetSection === 'nextWeekPlan'
+                ? { nextWeekPlan: appendTextBlock(prev?.nextWeekPlan, appendText) }
+                : prev?.nextWeekPlan !== undefined
+                  ? { nextWeekPlan: prev.nextWeekPlan }
+                  : {}),
+              ...(prev?.statsSnapshot !== undefined ? { statsSnapshot: prev.statsSnapshot } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.weeklyReviews = idx >= 0
+              ? list.map((item, i) => (i === idx ? nextReview : item))
+              : [...list, nextReview];
+
+            return {
+              changedKeys: ['weeklyReviews'],
+              data: { review: nextReview },
+              summary: `已追加到 ${startDate} 周回顾`,
+              undoToken: serializeTypedUndoToken(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousSnapshot: prev }
+                  : { kind: 'create-rollback', domain: 'weeklyReviews', entityId: nextReview.id },
+              ),
+              mutatedCollections: ['weeklyReviews'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewReplaceTool = buildWriteTool({
+    name: 'weeklyReview.replace',
+    description: '替换周回顾内容',
+    label: '替换周回顾',
+    defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['startDate', 'endDate'],
+    parameters: buildObjectSchema(['content'], {
+      recordId: { type: 'string' },
+      weekStartDate: { type: 'string' },
+      weekEndDate: { type: 'string' },
+      content: { type: 'string' },
+      nextWeekPlan: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.content)) {
+        return { ok: false, error: 'weeklyReview.replace 缺少有效 content' };
+      }
+      if (args.recordId !== undefined && !isNonEmptyString(args.recordId)) {
+        return { ok: false, error: 'weeklyReview.replace recordId 不能为空字符串' };
+      }
+      const rawStart = args.weekStartDate ?? args.startDate;
+      if (rawStart !== undefined && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.replace weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      const rawEnd = args.weekEndDate ?? args.endDate;
+      if (rawEnd !== undefined && !isValidIsoDate(rawEnd)) {
+        return { ok: false, error: 'weeklyReview.replace weekEndDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        typeof rawStart === 'string'
+        && typeof rawEnd === 'string'
+        && rawEnd.trim() < rawStart.trim()
+      ) {
+        return { ok: false, error: 'weekEndDate 不能早于 weekStartDate' };
+      }
+      if (args.nextWeekPlan !== undefined && typeof args.nextWeekPlan !== 'string') {
+        return { ok: false, error: 'nextWeekPlan 必须为字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(isNonEmptyString(args.recordId) ? { recordId: args.recordId.trim() } : {}),
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+          ...(typeof rawEnd === 'string' ? { weekEndDate: rawEnd.trim() } : {}),
+          content: args.content.trim(),
+          ...(typeof args.nextWeekPlan === 'string' ? { nextWeekPlan: args.nextWeekPlan.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const reviewContent = typeof args.content === 'string' ? args.content : '';
+      const nextPlan = typeof args.nextWeekPlan === 'string' ? args.nextWeekPlan : '';
+      if (containsSensitiveCredential(`${reviewContent}\n${nextPlan}`).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入周回顾。',
+            false,
+          ),
+        };
+      }
+      const reviews = snapshot.weeklyReviews ?? [];
+      const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const fallbackRange = getWeekRangeForDate(
+        resolveDefaultDate(ctx, nowIso, dayStartHour),
+        startOfWeek,
+      );
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
+      if (endDate < startDate) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
+        };
+      }
+
+      let existing: WeeklyReview | undefined;
+      if (args.recordId) {
+        existing = reviews.find((r) => r.id === args.recordId && !r.deletedAt);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到周回顾：${args.recordId as string}`, true),
+          };
+        }
+        const mergedStart = (args.weekStartDate as string | undefined) ?? existing.startDate;
+        const mergedEnd = (args.weekEndDate as string | undefined) ?? existing.endDate;
+        if (mergedStart && mergedEnd && mergedEnd < mergedStart) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', 'weekEndDate 不能早于 weekStartDate', true),
+          };
+        }
+      } else {
+        existing = reviews.find((r) => !r.deletedAt && r.startDate === startDate);
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            existing
+              ? { collection: 'weeklyReviews', entityId: existing.id }
+              : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
+          ],
+          targetCount: 1,
+          label: '替换周回顾',
+          summary: existing
+            ? `替换 ${existing.startDate} ~ ${existing.endDate} 的周回顾`
+            : `新建 ${startDate} ~ ${endDate} 的周回顾`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.weeklyReviews ?? [];
+            const idx = existing
+              ? list.findIndex((r) => r.id === existing.id && !r.deletedAt)
+              : list.findIndex((r) => !r.deletedAt && r.startDate === startDate);
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const nextReview: WeeklyReview = {
+              id: prev?.id ?? makeId(),
+              startDate: (args.weekStartDate as string | undefined) ?? prev?.startDate ?? startDate,
+              endDate: (args.weekEndDate as string | undefined) ?? prev?.endDate ?? endDate,
+              content: args.content as string,
+              ...(args.nextWeekPlan !== undefined
+                ? { nextWeekPlan: args.nextWeekPlan as string }
+                : prev?.nextWeekPlan !== undefined
+                  ? { nextWeekPlan: prev.nextWeekPlan }
+                  : {}),
+              ...(prev?.statsSnapshot !== undefined ? { statsSnapshot: prev.statsSnapshot } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.weeklyReviews = idx >= 0
+              ? list.map((item, i) => (i === idx ? nextReview : item))
+              : [...list, nextReview];
+
+            return {
+              changedKeys: ['weeklyReviews'],
+              data: { review: nextReview },
+              summary: `已替换 ${nextReview.startDate} 的周回顾`,
+              undoToken: serializeTypedUndoToken(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousSnapshot: prev }
+                  : { kind: 'create-rollback', domain: 'weeklyReviews', entityId: nextReview.id },
+              ),
+              mutatedCollections: ['weeklyReviews'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewSoftDeleteTool = defineSoftDeleteTool<'weeklyReviews', WeeklyReview>({
+    name: 'weeklyReview.softDelete',
+    description: '软删除周回顾',
+    label: '删除周回顾',
+    collection: 'weeklyReviews',
+    resultKey: 'review',
+    acceptedArgAliases: ['startDate'],
+    parameters: buildObjectSchema([], {
+      recordId: { type: 'string' },
+      weekStartDate: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      const hasId = isNonEmptyString(args.recordId);
+      const rawStart = args.weekStartDate ?? args.startDate;
+      if (rawStart !== undefined && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.softDelete weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+        },
+      };
+    },
+    resolveTarget: (args, snapshot, ctx, nowIso) => {
+      const reviews = snapshot.weeklyReviews ?? [];
+      const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const fallbackRange = getWeekRangeForDate(
+        resolveDefaultDate(ctx, nowIso, dayStartHour),
+        startOfWeek,
+      );
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const target = args.recordId
+        ? reviews.find((r) => r.id === args.recordId && !r.deletedAt)
+        : reviews.find((r) => !r.deletedAt && r.startDate === startDate);
+      if (!target) {
+        return { ok: false, outcome: blockedOutcome('not_found', '未找到可删除的周回顾', true) };
+      }
+      return { ok: true, target };
+    },
+    buildSummary: (target) => `删除 ${target.startDate} ~ ${target.endDate} 的周回顾`,
+    buildDoneSummary: (target) => `已删除 ${target.startDate} 的周回顾`,
+  });
+
+  const reflectionLetterGenerateOrSaveTool = buildWriteTool({
+    name: 'reflectionLetter.generate_or_save',
+    description: '生成或保存每周回顾信',
+    label: '生成或保存每周回顾信',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema([], {
+      id: { type: 'string' },
+      weekStart: { type: 'string' },
+      weekEnd: { type: 'string' },
+      observations: {
+        type: 'array',
+        items: {
+          type: 'object',
+          description: '{ dimension, text, dataStatus: "sufficient"|"limited", evidence: string[] }',
+        },
+      },
+      suggestedAction: {
+        type: 'object',
+        description: '{ title: string, note?: string }',
+      },
+      encouragement: { type: 'string' },
+      derivedFrom: { type: 'array', items: { type: 'string' } },
+      providerModel: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (args.weekStart !== undefined && !isValidIsoDate(args.weekStart)) {
+        return { ok: false, error: 'weekStart 必须为 YYYY-MM-DD' };
+      }
+      if (args.weekEnd !== undefined && !isValidIsoDate(args.weekEnd)) {
+        return { ok: false, error: 'weekEnd 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.id === 'string' && args.id.trim() ? { id: args.id.trim() } : {}),
+          ...(typeof args.weekStart === 'string' ? { weekStart: args.weekStart.trim() } : {}),
+          ...(typeof args.weekEnd === 'string' ? { weekEnd: args.weekEnd.trim() } : {}),
+          ...(args.observations !== undefined ? { observations: args.observations } : {}),
+          ...(args.suggestedAction !== undefined ? { suggestedAction: args.suggestedAction } : {}),
+          ...(typeof args.encouragement === 'string' ? { encouragement: args.encouragement } : {}),
+          ...(args.derivedFrom !== undefined ? { derivedFrom: args.derivedFrom } : {}),
+          ...(typeof args.providerModel === 'string' ? { providerModel: args.providerModel } : {}),
+        },
+      };
+    },
+    prepare: () => ({
+      ok: false,
+      outcome: blockedOutcome('error', '请通过异步路径生成或保存回顾信', false),
+    }),
+    prepareAsync: async (args, snapshot, ctx, nowIso, approved) => {
+      const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const fallbackRange = getWeekRangeForDate(
+        resolveDefaultDate(ctx, nowIso, dayStartHour),
+        startOfWeek,
+      );
+      let weekStart = (args.weekStart as string | undefined) ?? fallbackRange.startDate;
+      let weekEnd = (args.weekEnd as string | undefined) ?? addDaysIso(weekStart, 6);
+      if (weekEnd < weekStart) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', 'weekEnd 不能早于 weekStart', true),
+        };
+      }
+      let observations = args.observations as ReflectionLetterObservation[] | undefined;
+      let suggestedAction = args.suggestedAction as { title: string; note?: string } | undefined;
+      let encouragement = args.encouragement as string | undefined;
+      let derivedFrom = Array.isArray(args.derivedFrom) ? (args.derivedFrom as string[]) : undefined;
+      let providerModel = typeof args.providerModel === 'string' ? args.providerModel : undefined;
+
+      const hasFullDirectPayload =
+        Array.isArray(observations)
+        && isPlainRecord(suggestedAction)
+        && isNonEmptyString(suggestedAction.title)
+        && isNonEmptyString(encouragement);
+
+      if (hasFullDirectPayload) {
+        const directText = [
+          encouragement ?? '',
+          suggestedAction?.title ?? '',
+          suggestedAction?.note ?? '',
+          ...(observations ?? []).map((o) => o?.text ?? ''),
+        ].join('\n');
+        if (containsSensitiveCredential(directText).matched) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'permission_denied',
+              '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入每周回顾信。',
+              false,
+            ),
+          };
+        }
+      }
+
+      const preExisting = (snapshot.reflectionLetters ?? []).find(
+        (l) => !l.deletedAt && l.weekStart === weekStart,
+      );
+
+      if (!hasFullDirectPayload && preExisting && !approved) {
+        return {
+          ok: true,
+          plan: {
+            versionRefs: [{ collection: 'reflectionLetters', entityId: preExisting.id }],
+            targetCount: 1,
+            overwritesExisting: true,
+            label: '重新生成并覆盖每周回顾信',
+            summary: `重新生成并覆盖 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
+            mutate: () => ({
+              changedKeys: [],
+              data: { letter: preExisting },
+              summary: `待确认覆盖 ${weekStart} ~ ${weekEnd} 每周回顾信`,
+              mutatedCollections: [],
+            }),
+          },
+        };
+      }
+
+      if (!hasFullDirectPayload) {
+        if (!deps.generateReflectionLetter) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'error',
+              '当前未配置回顾信自动生成服务，且未提供完整回顾信正文内容。',
+              true,
+            ),
+          };
+        }
+        const generateFn = deps.generateReflectionLetter;
+        const locked = await runWithReflectionLock(() => generateFn({ weekStart, weekEnd }));
+        if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('error', '正在生成回顾信，请稍候再试。', true),
+          };
+        }
+        const generated = locked;
+        if (!isPlainRecord(generated)) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('error', '回顾信生成结果格式异常，请稍后重试。', true),
+          };
+        }
+        const letterPayload = isPlainRecord(generated.letter) ? generated.letter : generated;
+        if (typeof letterPayload.weekStart === 'string' && isValidIsoDate(letterPayload.weekStart)) {
+          weekStart = letterPayload.weekStart;
+        }
+        if (typeof letterPayload.weekEnd === 'string' && isValidIsoDate(letterPayload.weekEnd)) {
+          weekEnd = letterPayload.weekEnd;
+        }
+        if (!isValidIsoDate(weekStart) || !isValidIsoDate(weekEnd) || weekStart > weekEnd) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', '回顾信日期范围无效，需为有效日历日期且起始日不晚于结束日。', true),
+          };
+        }
+        observations = Array.isArray(letterPayload.observations)
+          ? (letterPayload.observations as ReflectionLetterObservation[])
+          : [];
+        suggestedAction = isPlainRecord(letterPayload.suggestedAction)
+          ? {
+              title: String(letterPayload.suggestedAction.title ?? '下周一个小调整'),
+              ...(typeof letterPayload.suggestedAction.note === 'string'
+                ? { note: letterPayload.suggestedAction.note }
+                : {}),
+            }
+          : { title: '下周一个小调整' };
+        encouragement = typeof letterPayload.encouragement === 'string' && letterPayload.encouragement.trim()
+          ? letterPayload.encouragement.trim()
+          : '慢慢来，保持节奏。';
+        derivedFrom = Array.isArray(letterPayload.derivedFrom)
+          ? (letterPayload.derivedFrom as string[])
+          : [];
+        if (typeof letterPayload.providerModel === 'string') {
+          providerModel = letterPayload.providerModel;
+        }
+      }
+
+      const existing = (snapshot.reflectionLetters ?? []).find(
+        (l) => !l.deletedAt && l.weekStart === weekStart,
+      );
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: existing ? [{ collection: 'reflectionLetters', entityId: existing.id }] : [],
+          targetCount: 1,
+          overwritesExisting: Boolean(existing),
+          label: '保存每周回顾信',
+          summary: `保存 ${weekStart} ~ ${weekEnd} 的每周回顾信`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.reflectionLetters ?? [];
+            const idx = list.findIndex((l) => !l.deletedAt && l.weekStart === weekStart);
+            const prev = idx >= 0 ? list[idx] : undefined;
+            const nextLetter: ReflectionLetter = {
+              id: prev?.id ?? (isNonEmptyString(args.id) ? args.id.trim() : makeId()),
+              weekStart,
+              weekEnd,
+              generatedAt: writeNowIso,
+              ...(providerModel ? { providerModel } : {}),
+              observations: observations ?? [],
+              suggestedAction: {
+                title: suggestedAction!.title,
+                ...(suggestedAction?.note ? { note: suggestedAction.note } : {}),
+                status: 'suggested',
+              },
+              encouragement: encouragement!,
+              privacyLevel: 'S1-local',
+              derivedFrom: derivedFrom ?? [],
+              ...(prev?.lastWeekReview ? { lastWeekReview: prev.lastWeekReview } : {}),
+              ...(prev?.aiOperationDigest ? { aiOperationDigest: prev.aiOperationDigest } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+            draft.reflectionLetters = idx >= 0
+              ? list.map((l, i) => (i === idx ? nextLetter : l))
+              : [...list, nextLetter];
+            return {
+              changedKeys: ['reflectionLetters'],
+              data: { letter: nextLetter },
+              summary: `已保存 ${weekStart} ~ ${weekEnd} 每周回顾信`,
+              undoToken: serializeTypedUndoToken(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'reflectionLetters', previousSnapshot: prev }
+                  : { kind: 'create-rollback', domain: 'reflectionLetters', entityId: nextLetter.id },
+              ),
+              mutatedCollections: ['reflectionLetters'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const reflectionLetterActTool = buildWriteTool({
+    name: 'reflectionLetter.act',
+    description: '确认、拒绝或改写回顾信行动建议（可选建待办）',
+    label: '响应回顾信行动建议',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['letterId', 'action'], {
+      letterId: { type: 'string' },
+      action: { type: 'string', enum: ['confirm', 'reject', 'rewrite'] },
+      rewrittenTitle: { type: 'string' },
+      createTask: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.letterId)) {
+        return { ok: false, error: 'reflectionLetter.act 缺少有效 letterId' };
+      }
+      if (!['confirm', 'reject', 'rewrite'].includes(String(args.action))) {
+        return { ok: false, error: 'action 必须是 confirm、reject 或 rewrite' };
+      }
+      if (args.action === 'rewrite' && !isNonEmptyString(args.rewrittenTitle)) {
+        return { ok: false, error: 'action 为 rewrite 时必须提供 rewrittenTitle' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          letterId: args.letterId.trim(),
+          action: args.action,
+          ...(isNonEmptyString(args.rewrittenTitle)
+            ? { rewrittenTitle: args.rewrittenTitle.trim() }
+            : {}),
+          ...(typeof args.createTask === 'boolean' ? { createTask: args.createTask } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      if (typeof args.rewrittenTitle === 'string' && containsSensitiveCredential(args.rewrittenTitle).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入回顾信行动建议。',
+            false,
+          ),
+        };
+      }
+      const letterId = args.letterId as string;
+      const target = (snapshot.reflectionLetters ?? []).find((l) => l.id === letterId && !l.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到每周回顾信：${letterId}`, true),
+        };
+      }
+      const action = args.action as 'confirm' | 'reject' | 'rewrite';
+      const statusMap: Record<'confirm' | 'reject' | 'rewrite', ReflectionLetterActionStatus> = {
+        confirm: 'confirmed',
+        reject: 'rejected',
+        rewrite: 'rewritten',
+      };
+      const actionLabels: Record<'confirm' | 'reject' | 'rewrite', string> = {
+        confirm: '确认',
+        reject: '婉拒',
+        rewrite: '改写',
+      };
+      const statusLabels: Record<ReflectionLetterActionStatus, string> = {
+        pending: '待决定',
+        confirmed: '已确认',
+        rejected: '已婉拒',
+        rewritten: '已改写',
+      };
+      const nextStatus = statusMap[action];
+      const defaultDate = resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'reflectionLetters', entityId: target.id }],
+          targetCount: 1,
+          label: '响应回顾信行动建议',
+          summary: `${actionLabels[action]}回顾信行动建议「${target.suggestedAction.title}」`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.reflectionLetters ?? [];
+            const idx = list.findIndex((l) => l.id === target.id);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, letterId: target.id },
+                summary: `回顾信已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
+            const prev = list[idx];
+            let createdTaskId: string | undefined;
+            const changedKeys: Array<keyof DBData> = ['reflectionLetters'];
+
+            if (args.createTask === true && (action === 'confirm' || action === 'rewrite')) {
+              const title = action === 'rewrite'
+                ? (args.rewrittenTitle as string)
+                : prev.suggestedAction.title;
+              const inferredScene = inferTaskSceneFromText(title, prev.suggestedAction.note)
+                ?? getFallbackTaskScene();
+              const defaultColor = getDefaultTaskColorFromSettings(draft.settings);
+              createdTaskId = makeId();
+              const newTask: Task = {
+                id: createdTaskId,
+                title,
+                ...(prev.suggestedAction.note ? { description: prev.suggestedAction.note } : {}),
+                status: 'todo',
+                planDate: defaultDate,
+                startDate: defaultDate,
+                dateMode: 'single',
+                scene: inferredScene,
+                quadrant: getFallbackTaskQuadrant(),
+                color: defaultColor,
+                isDailyPlan: true,
+                timeSpent: 0,
+                createdAt: writeNowIso,
+                updatedAt: writeNowIso,
+                deletedAt: null,
+              };
+              draft.tasks = [...(draft.tasks ?? []), newTask];
+              changedKeys.push('tasks');
+            }
+
+            const updated: ReflectionLetter = {
+              ...prev,
+              suggestedAction: {
+                ...prev.suggestedAction,
+                status: nextStatus,
+                ...(action === 'rewrite' ? { rewrittenTitle: args.rewrittenTitle as string } : {}),
+                ...(createdTaskId ? { confirmedTaskId: createdTaskId } : {}),
+              },
+              updatedAt: writeNowIso,
+            };
+            draft.reflectionLetters = list.map((l, i) => (i === idx ? updated : l));
+
+            return {
+              changedKeys,
+              data: { letter: updated, ...(createdTaskId ? { createdTaskId } : {}) },
+              summary: `已将回顾信行动建议标记为${statusLabels[nextStatus]}`,
+              undoToken: serializeTypedUndoToken({
+                kind: 'snapshot-restore',
+                domain: 'reflectionLetters',
+                previousSnapshot: prev,
+                ...(createdTaskId ? { createdTaskId } : {}),
+              }),
+              mutatedCollections: createdTaskId ? ['reflectionLetters', 'tasks'] : ['reflectionLetters'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const reflectionLetterSoftDeleteTool = defineSoftDeleteTool<'reflectionLetters', ReflectionLetter>({
+    name: 'reflectionLetter.soft_delete',
+    description: '软删除每周回顾信',
+    label: '删除每周回顾信',
+    collection: 'reflectionLetters',
+    resultKey: 'letter',
+    parameters: buildObjectSchema(['letterId'], {
+      letterId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.letterId)) {
+        return { ok: false, error: 'reflectionLetter.soft_delete 缺少有效 letterId' };
+      }
+      return { ok: true, normalized: { letterId: args.letterId.trim() } };
+    },
+    resolveTarget: (args, snapshot) => {
+      const letterId = args.letterId as string;
+      const target = (snapshot.reflectionLetters ?? []).find((l) => l.id === letterId && !l.deletedAt);
+      if (!target) {
+        return { ok: false, outcome: blockedOutcome('not_found', `未找到每周回顾信：${letterId}`, true) };
+      }
+      return { ok: true, target };
+    },
+    buildSummary: (target) => `删除 ${target.weekStart} ~ ${target.weekEnd} 的每周回顾信`,
+    buildDoneSummary: (target) => `已删除 ${target.weekStart} 的每周回顾信`,
+  });
+
+  return [
+    journalAppendDailySummaryTool,
+    journalReplaceDayTool,
+    journalUpdateMetaTool,
+    weeklyReviewAppendTool,
+    weeklyReviewReplaceTool,
+    weeklyReviewSoftDeleteTool,
+    reflectionLetterGenerateOrSaveTool,
+    reflectionLetterActTool,
+    reflectionLetterSoftDeleteTool,
+  ];
+};

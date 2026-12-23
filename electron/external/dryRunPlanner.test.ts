@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DBData } from '../../src/types';
+import { createAgentMemoryRepository } from '../storage/agentMemoryRepository';
+import { SqliteStore } from '../storage/sqliteStore';
 import { DryRunBlockedError, executeDryRunPreview, runDryRunPreview } from './dryRunPlanner';
 
 const NOW_ISO = '2026-12-18T09:30:00.000Z';
@@ -337,5 +339,123 @@ describe('dryRunPlanner', () => {
     });
     expect(notesDiff.affectedPaths).toEqual(['study/plan.md']);
     expect(notesDiff.diffs.every((d) => !d.path?.includes('.git') && !d.path?.includes('node_modules') && !d.path?.endsWith('.png'))).toBe(true);
+  });
+
+  it('supports focus.get_live_snapshot, focus.start, and memory.save_fact in default runDryRunPreview without mutating live SQLite DB', async () => {
+    const liveDb = createSeedDb();
+
+    // 1. focus.get_live_snapshot (R0) succeeds with headless in-memory focus runtime
+    const liveFocusRes = await runDryRunPreview({
+      toolName: 'focus.get_live_snapshot',
+      args: {},
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(liveFocusRes.ok).toBe(true);
+    expect(liveFocusRes.riskLevel).toBe('R0');
+    expect(liveFocusRes.dryRunSummary?.willRequireLease).toBe(false);
+    expect(liveFocusRes.outcome.kind).toBe('ok');
+    if (liveFocusRes.outcome.kind === 'ok') {
+      expect(liveFocusRes.outcome.data).toMatchObject({
+        available: true,
+        snapshot: expect.objectContaining({ status: 'idle' }),
+      });
+    }
+
+    // 2. focus.start (R1) succeeds in sandbox focus runtime without leaking timers
+    const focusStartRes = await runDryRunPreview({
+      toolName: 'focus.start',
+      args: {
+        mode: 'pomodoro',
+        customMinutes: 25,
+        selection: { type: 'custom', label: '数学刷题' },
+      },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(focusStartRes.ok).toBe(true);
+    expect(focusStartRes.riskLevel).toBe('R1');
+    expect(focusStartRes.dryRunSummary?.willRequireLease).toBe(true);
+    expect(focusStartRes.dryRunSummary?.summary).toContain('【预演·未落盘】');
+    expect(focusStartRes.dryRunSummary?.summary).toContain('将启动');
+
+    // 3. memory.save_fact (R1) succeeds with empty default in-memory memoryRepo
+    const emptyMemRes = await runDryRunPreview({
+      toolName: 'memory.save_fact',
+      args: {
+        domain: 'study',
+        title: '早上背单词效率高',
+        content: '用户通常在早上 8 点到 9 点记忆英语词汇效果最好。',
+        importance: 7,
+      },
+      getSnapshot: () => liveDb,
+      nowIso: NOW_ISO,
+    });
+    expect(emptyMemRes.ok).toBe(true);
+    expect(emptyMemRes.riskLevel).toBe('R1');
+    expect(emptyMemRes.dryRunSummary?.affectedCollections).toContain('memoryItems');
+    expect(emptyMemRes.dryRunSummary?.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'memoryItems',
+          changeType: 'added',
+          after: expect.objectContaining({ title: '早上背单词效率高' }),
+        }),
+      ]),
+    );
+
+    // 4. memory.save_fact + memory.search against cloned live SQLite DB leaves live DB untouched
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-dryrun-mem-'));
+    tempDirs.push(tmpDir);
+    const store = SqliteStore.open(path.join(tmpDir, 'lifemanager.db'));
+    try {
+      const liveRepo = createAgentMemoryRepository(store.getDatabase());
+      liveRepo.addMemoryItem({
+        id: 'live-mem-1',
+        memoryType: 'semantic',
+        domain: 'diet',
+        title: '不喝冰美式',
+        content: '用户喝冰咖啡容易胃不舒服，平时偏好热美式。',
+      });
+
+      const clonedSaveRes = await runDryRunPreview({
+        toolName: 'memory.save_fact',
+        args: {
+          domain: 'sleep',
+          title: '十一点前准备睡觉',
+          content: '用户希望工作日 23:00 前放下手机进入睡前放松。',
+        },
+        getSnapshot: () => liveDb,
+        getSqliteDatabase: () => store.getDatabase(),
+        nowIso: NOW_ISO,
+      });
+      expect(clonedSaveRes.ok).toBe(true);
+      expect(clonedSaveRes.dryRunSummary?.affectedCollections).toContain('memoryItems');
+      // Real SQLite DB must still contain ONLY live-mem-1
+      const allLiveItems = liveRepo.searchMemories({
+        limit: 50,
+        includeArchived: true,
+        includeInvalidated: true,
+        includeLocalOnly: true,
+        includeExcluded: true,
+      });
+      expect(allLiveItems.map((item) => item.id)).toEqual(['live-mem-1']);
+
+      // And memory.search in dry-run sees the cloned live-mem-1!
+      const searchRes = await runDryRunPreview({
+        toolName: 'memory.search',
+        args: { query: '冰咖啡' },
+        getSnapshot: () => liveDb,
+        getSqliteDatabase: () => store.getDatabase(),
+        nowIso: NOW_ISO,
+      });
+      expect(searchRes.ok).toBe(true);
+      expect(searchRes.riskLevel).toBe('R0');
+      if (searchRes.outcome.kind === 'ok') {
+        expect(JSON.stringify(searchRes.outcome.data)).toContain('不喝冰美式');
+      }
+    } finally {
+      store.close();
+    }
   });
 });

@@ -1,0 +1,467 @@
+import type { AgentToolRiskTier } from '../../../src/types/aiAgent';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
+
+export interface ClassifyWriteRiskInput {
+  toolName: string;
+  args?: Record<string, unknown>;
+  isProactiveSuggestion?: boolean;
+  targetCount?: number;
+  overwritesExisting?: boolean;
+  /** 当前是否允许 AI 写入健康记录（与 settings.ai.allowWellnessWrites 一致，默认 true）。 */
+  allowWellnessWrites?: boolean;
+}
+
+export interface WellnessWriteSettingsLike {
+  ai?: {
+    allowWellnessWrites?: boolean;
+  } | null;
+}
+
+export const WELLNESS_WRITE_TOOL_PREFIXES = [
+  'sleep.',
+  'diet.',
+  'dietFavorite.',
+  'water.',
+] as const;
+
+export const WELLNESS_WRITE_BLOCKED_MESSAGE =
+  '当前已在设置中关闭「允许 AI 写入健康记录」，助手无法修改睡眠、饮食或饮水等健康数据。如需开启，请前往「设置 → AI 助手」打开该开关。';
+
+const TIER_C_EXACT_TOOLS = new Set<string>([
+  'system.clear_all',
+  'db.clear_all',
+  'settings.api_key',
+  'settings.privacy',
+  'records.hard_delete',
+  'tasks.hard_delete',
+]);
+
+const TIER_C_TOKEN_PATTERN =
+  /(?:^|[._-])(hard_?delete|permanently_?delete|clear_?all|api_?key|privacy|secrets?)(?:$|[._-])/i;
+
+const TIER_B_EXACT_TOOLS = new Set<string>([
+  'journal.replaceDay',
+  'weeklyReview.replace',
+  'weeklyReview.softDelete',
+  'semester.upsert',
+  'tasks.batch_reschedule',
+  'tasks.batch_update',
+  'course.setException',
+]);
+
+const NOTES_READ_ONLY_TOOLS = new Set<string>([
+  'notes.list_tree',
+  'notes.search',
+  'notes.read',
+  'notes.meta_get',
+]);
+
+export const READ_ONLY_EXACT_TOOLS = new Set<string>([
+  'chat.search_history',
+  'context.get_daily_snapshot',
+  'dietFavorites.list',
+  'focus.get_live_snapshot',
+  'journal.read_range',
+  'memory.audit_list',
+  'memory.list_commitments',
+  'memory.search',
+  'notes.list_tree',
+  'notes.meta_get',
+  'notes.read',
+  'notes.search',
+  'patterns.correlate',
+  'planning.get_energy_budget',
+  'profile.get',
+  'records.query',
+  'records.search_fulltext',
+  'reflectionLetters.list',
+  'settings.get_public',
+  'skills.load',
+  'skills.read_reference',
+  'taskOccurrences.list',
+  'tools.load_extra',
+  'web.search',
+]);
+
+const TIER_A_EXACT_TOOLS = new Set<string>([
+  'task.create',
+  'task.markStatus',
+  'task.updateFields',
+  'task.restore',
+  'taskOccurrence.upsert',
+  'taskProgress.set_status',
+  'diet.create',
+  'diet.update',
+  'dietFavorite.upsert',
+  'water.setAmount',
+  'water.set_goal',
+  'water.restore_intake',
+  'focusLog.create',
+  'focusLog.restore',
+  'habit.checkIn',
+  'habit.create',
+  'habit.update',
+  'countdown.upsert',
+  'progress.log',
+  'journal.appendDailySummary',
+  'journal.update_meta',
+  'weeklyReview.append',
+  'reflectionLetter.generate_or_save',
+  'reflectionLetter.act',
+  'course.upsert',
+  'sleep.upsert',
+  'sleep.batch_upsert',
+  'settings.update_public',
+  'memory.save_fact',
+  'memory.save_commitment',
+  'memory.consolidate',
+  'profile.propose_update',
+  'focus.start',
+  'focus.pause',
+  'focus.resume',
+  'focus.stop',
+  'focus.set_idle_preview',
+  'focus.floating_control',
+]);
+
+const TASK_HIGH_IMPACT_FIELDS = [
+  'title',
+  'planDate',
+  'startDate',
+  'endDate',
+  'dateMode',
+  'recurringRule',
+  'progressConfig',
+  'projectKind',
+] as const;
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const hasExplicitTierCFlagDeepInternal = (
+  value: unknown,
+  depth: number,
+  visited: WeakSet<object>,
+  maxDepth: number,
+): boolean => {
+  if (depth > maxDepth || !value || typeof value !== 'object') {
+    return false;
+  }
+  if (visited.has(value)) {
+    return false;
+  }
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (hasExplicitTierCFlagDeepInternal(item, depth + 1, visited, maxDepth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+
+  if (
+    value.hardDelete === true
+    || value.clearAll === true
+    || value.modifySecrets === true
+  ) {
+    return true;
+  }
+
+  for (const nested of Object.values(value)) {
+    if (
+      nested
+      && typeof nested === 'object'
+      && hasExplicitTierCFlagDeepInternal(nested, depth + 1, visited, maxDepth)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/**
+ * 递归深度扫描入参（默认最大深度 12 层，支持对象与数组并防循环引用），
+ * 拦截任意嵌套层级中夹带的 `hardDelete` / `clearAll` / `modifySecrets` 高危标记。
+ */
+export const hasExplicitTierCFlagDeep = (
+  args: unknown,
+  maxDepth = 12,
+): boolean => hasExplicitTierCFlagDeepInternal(args, 0, new WeakSet<object>(), maxDepth);
+
+/**
+ * 判断工具是否属于受 `settings.ai.allowWellnessWrites` 管制的健康数据写入工具
+ * （覆盖 `sleep.*`、`diet.*`、`dietFavorite.*`、`water.*`）。
+ */
+export const isWellnessWriteTool = (toolName: string): boolean => {
+  const normalized = toolName.trim();
+  return WELLNESS_WRITE_TOOL_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+};
+
+/**
+ * 判断当前健康写入开关是否阻止该工具执行：仅当 `settings.ai.allowWellnessWrites === false` 时阻断。
+ */
+export const isWellnessWriteBlocked = (
+  toolName: string,
+  settings?: WellnessWriteSettingsLike | null,
+): boolean => isWellnessWriteTool(toolName) && settings?.ai?.allowWellnessWrites === false;
+
+const hasOverwriteArgs = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+
+  if (args.overwrite === true || args.mode === 'overwrite') {
+    return true;
+  }
+
+  if (
+    isPlainRecord(args.changes)
+    && (args.changes.overwrite === true || args.changes.mode === 'overwrite')
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
+const isTierBToolName = (toolName: string): boolean =>
+  TIER_B_EXACT_TOOLS.has(toolName)
+  || toolName.endsWith('.softDelete')
+  || toolName.endsWith('.soft_delete')
+  || toolName.endsWith('.softDeleteIntake')
+  || toolName.endsWith('.delete')
+  || toolName.endsWith('.archive')
+  || (toolName.startsWith('notes.') && !NOTES_READ_ONLY_TOOLS.has(toolName));
+
+const hasHighImpactTaskFieldChange = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+
+  const changes = isPlainRecord(args.changes) ? args.changes : args;
+  return TASK_HIGH_IMPACT_FIELDS.some(
+    (field) => Object.prototype.hasOwnProperty.call(changes, field) && changes[field] !== undefined,
+  );
+};
+
+const hasHabitArchiveMutation = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  if (args.archived === true) {
+    return true;
+  }
+  return isPlainRecord(args.changes) && args.changes.archived === true;
+};
+
+const hasWellnessWritesToggleMutation = (args?: Record<string, unknown>): boolean => {
+  if (!isPlainRecord(args)) {
+    return false;
+  }
+  const patch = isPlainRecord(args.patch) ? args.patch : args;
+  return isPlainRecord(patch.ai) && patch.ai.allowWellnessWrites !== undefined;
+};
+
+export const SENSITIVE_SETTINGS_KEYS = new Set<string>([
+  'apiKey',
+  'searchApiKey',
+  'notesRootPath',
+  'notesCustomPath',
+  'exportPath',
+  'avatar',
+  'baseUrl',
+  'providerPreset',
+  'model',
+  'lastValidatedAt',
+  'lastValidation',
+  'webSearch',
+  'tavilyApiKey',
+  'bochaApiKey',
+  'api_key',
+  'accessToken',
+  'refreshToken',
+  'secret',
+  'password',
+]);
+
+export const PUBLIC_SETTINGS_SECTIONS = [
+  'general',
+  'companion',
+  'schedule',
+  'focus',
+  'notifications',
+  'interface',
+  'diet',
+  'dailySummary',
+  'ai',
+] as const;
+
+export const findSensitiveSettingsField = (value: unknown, pathPrefix = ''): string | null => {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = findSensitiveSettingsField(value[i], `${pathPrefix}[${i}]`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!isPlainRecord(value)) {
+    if (typeof value === 'string' && containsSensitiveCredential(value).matched) {
+      return pathPrefix || 'value';
+    }
+    return null;
+  }
+  for (const [k, v] of Object.entries(value)) {
+    if (SENSITIVE_SETTINGS_KEYS.has(k)) {
+      return pathPrefix ? `${pathPrefix}.${k}` : k;
+    }
+    const nested = findSensitiveSettingsField(v, pathPrefix ? `${pathPrefix}.${k}` : k);
+    if (nested) return nested;
+  }
+  return null;
+};
+
+export interface SplitMixedRiskSettingsResult {
+  safeArgs: { patch: Record<string, unknown> };
+  permissionArgs: { patch: { ai: { allowWellnessWrites: unknown } } };
+}
+
+/**
+ * 当单次 `settings.update_public` 调用同时混装常规公开设置（Tier A）与
+ * `ai.allowWellnessWrites` 高敏健康写入权限开关（Tier B）时，拆分为两条独立调用，
+ * 使安全设置先立即生效并自带独立撤销凭据，仅对高敏权限开关弹出确认卡片。
+ * 若入参包含任何深层 Tier C 标记、敏感配置字段或明文凭证，返回 `null` 不拆分，交由原工具整体拒止。
+ */
+export const splitMixedRiskSettingsPatch = (
+  rawArgs?: Record<string, unknown>,
+): SplitMixedRiskSettingsResult | null => {
+  if (!isPlainRecord(rawArgs)) {
+    return null;
+  }
+  if (hasExplicitTierCFlagDeep(rawArgs) || findSensitiveSettingsField(rawArgs) !== null) {
+    return null;
+  }
+
+  let sourcePatch: Record<string, unknown>;
+  if (rawArgs.patch !== undefined) {
+    if (!isPlainRecord(rawArgs.patch)) {
+      return null;
+    }
+    sourcePatch = rawArgs.patch;
+  } else {
+    const picked: Record<string, unknown> = {};
+    for (const section of PUBLIC_SETTINGS_SECTIONS) {
+      if (rawArgs[section] !== undefined) {
+        picked[section] = rawArgs[section];
+      }
+    }
+    sourcePatch = picked;
+  }
+
+  if (!isPlainRecord(sourcePatch.ai) || sourcePatch.ai.allowWellnessWrites === undefined) {
+    return null;
+  }
+
+  const safePatch: Record<string, unknown> = {};
+  for (const [section, value] of Object.entries(sourcePatch)) {
+    if (value === undefined) continue;
+    if (section === 'ai') {
+      const safeAi: Record<string, unknown> = {};
+      for (const [aiKey, aiVal] of Object.entries(sourcePatch.ai)) {
+        if (aiKey === 'allowWellnessWrites' || aiVal === undefined) continue;
+        safeAi[aiKey] = structuredClone(aiVal);
+      }
+      if (Object.keys(safeAi).length > 0) {
+        safePatch.ai = safeAi;
+      }
+      continue;
+    }
+    if (isPlainRecord(value) && Object.keys(value).length === 0) {
+      continue;
+    }
+    safePatch[section] = structuredClone(value);
+  }
+
+  if (Object.keys(safePatch).length === 0) {
+    return null;
+  }
+
+  return {
+    safeArgs: { patch: safePatch },
+    permissionArgs: {
+      patch: {
+        ai: {
+          allowWellnessWrites: sourcePatch.ai.allowWellnessWrites,
+        },
+      },
+    },
+  };
+};
+
+/**
+ * 全仓唯一权威写操作风险分级器：
+ * - `tier_c`: 永久禁止（含任意深度 ≤ 12 层的 `hardDelete`/`clearAll`/`modifySecrets` 参数标记）
+ * - `read`: 只读工具或元查询工具
+ * - `tier_b`: 需 HITL 人工确认
+ * - `tier_a`: 可直接执行并附带一键撤销凭据
+ */
+export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskTier => {
+  const toolName = input.toolName.trim();
+
+  if (
+    toolName.startsWith('blocked.')
+    || TIER_C_EXACT_TOOLS.has(toolName)
+    || TIER_C_TOKEN_PATTERN.test(toolName)
+    || hasExplicitTierCFlagDeep(input.args)
+  ) {
+    return 'tier_c';
+  }
+
+  if (READ_ONLY_EXACT_TOOLS.has(toolName)) {
+    return 'read';
+  }
+
+  if (input.isProactiveSuggestion === true) {
+    return 'tier_b';
+  }
+
+  if (isPlainRecord(input.args) && input.args.requireConfirmation === true) {
+    return 'tier_b';
+  }
+
+  if (input.targetCount != null && input.targetCount > 1) {
+    return 'tier_b';
+  }
+
+  if (input.overwritesExisting === true || hasOverwriteArgs(input.args)) {
+    return 'tier_b';
+  }
+
+  if (isTierBToolName(toolName)) {
+    return 'tier_b';
+  }
+
+  if (toolName === 'task.updateFields' && hasHighImpactTaskFieldChange(input.args)) {
+    return 'tier_b';
+  }
+
+  if (toolName === 'habit.update' && hasHabitArchiveMutation(input.args)) {
+    return 'tier_b';
+  }
+
+  if (toolName === 'settings.update_public' && hasWellnessWritesToggleMutation(input.args)) {
+    return 'tier_b';
+  }
+
+  if (TIER_A_EXACT_TOOLS.has(toolName)) {
+    return 'tier_a';
+  }
+
+  return 'tier_b';
+};

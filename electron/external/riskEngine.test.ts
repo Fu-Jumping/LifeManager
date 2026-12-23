@@ -3,6 +3,7 @@ import {
   assertScopeAllowsExecution,
   classifyExternalRisk,
   ExternalRiskError,
+  inferExternalTargetCount,
 } from './riskEngine';
 
 describe('external riskEngine', () => {
@@ -91,6 +92,29 @@ describe('external riskEngine', () => {
           overwritesExisting: true,
         }),
       ).toBe('R2');
+    });
+    it('classifies READ_ONLY_EXACT_TOOLS as R0 even without explicit readOnly flag and fails closed for unknown tools', () => {
+      expect(classifyExternalRisk({ toolName: 'records.query' })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'context.get_daily_snapshot' })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'notes.list_tree' })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'focus.get_live_snapshot' })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'taskOccurrences.list' })).toBe('R0');
+      expect(classifyExternalRisk({ toolName: 'settings.get_public' })).toBe('R0');
+
+      // Unknown tool without readOnly flag fails closed to R2 (no suffix guessing)
+      expect(classifyExternalRisk({ toolName: 'custom.list' })).toBe('R2');
+      // Custom tool with explicit tier_c overrides readOnly
+      expect(classifyExternalRisk({ toolName: 'custom.safe_name', readOnly: true, riskTier: 'tier_c' })).toBe('R3');
+      // Custom tool with explicit tier_b escalates to R2
+      expect(classifyExternalRisk({ toolName: 'task.create', riskTier: 'tier_b' })).toBe('R2');
+      // inferExternalTargetCount supports items/taskIds/records/entries/targetCount
+      expect(inferExternalTargetCount({ items: [1, 2] })).toBe(2);
+      expect(inferExternalTargetCount({ taskIds: ['a', 'b', 'c'] })).toBe(3);
+      expect(inferExternalTargetCount({ records: [{}, {}] })).toBe(2);
+      expect(inferExternalTargetCount({ entries: [1, 2, 3, 4] })).toBe(4);
+      expect(inferExternalTargetCount({ items: [1, 2] }, 5)).toBe(5);
+      // Multi-target args escalate Tier A write tools to R2 automatically
+      expect(classifyExternalRisk({ toolName: 'sleep.batch_upsert', args: { records: [{}, {}] } })).toBe('R2');
     });
   });
 

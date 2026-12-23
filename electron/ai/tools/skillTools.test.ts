@@ -83,7 +83,7 @@ describe('skillTools', () => {
     );
 
     const firstOutcome = await registry.executeToolCall(
-      { id: 'c1', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      { id: 'c1', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext(),
     );
 
@@ -110,7 +110,7 @@ describe('skillTools', () => {
     });
 
     const reloadOutcome = await registry.executeToolCall(
-      { id: 'c2', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      { id: 'c2', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext(),
     );
     expect(reloadOutcome.kind).toBe('ok');
@@ -123,8 +123,30 @@ describe('skillTools', () => {
     expect(onSkillLoaded).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks unknown skills, invalid args, competing primary skills, and distressed formatting overlays', async () => {
-    const catalog = loadSkillCatalog();
+  it('blocks unknown or retired-alias skills, invalid args, competing primary skills, and distressed emotion-guarded overlays', async () => {
+    const baseCatalog = loadSkillCatalog();
+    const emotionalBase = baseCatalog.byName.get('emotional-support')!;
+    const syntheticGuardedOverlay = {
+      ...emotionalBase,
+      summary: {
+        ...emotionalBase.summary,
+        name: 'custom-guarded-overlay',
+        title: '高强度排版模式',
+        composability: 'overlay' as const,
+      },
+      forbidWithEmotion: ['distressed', 'crisis'] as const,
+      maxEmotionAllowed: 'stressed' as const,
+    };
+    const byName = new Map(baseCatalog.byName);
+    byName.set('custom-guarded-overlay', {
+      ...syntheticGuardedOverlay,
+      forbidWithEmotion: [...syntheticGuardedOverlay.forbidWithEmotion],
+    });
+    const catalog = {
+      ...baseCatalog,
+      byName,
+      skills: [...baseCatalog.skills, byName.get('custom-guarded-overlay')!],
+    };
     const states = new Map<string, RunSkillState>([
       ['run-normal', createRunSkillState('neutral')],
       ['run-distressed', createRunSkillState('distressed')],
@@ -160,11 +182,22 @@ describe('skillTools', () => {
       recoverable: true,
     });
 
+    // Retired legacy skill aliases are no longer resolved
+    const retiredAlias = await registry.executeToolCall(
+      { id: 'u2', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      makeContext({ runId: 'run-normal' }),
+    );
+    expect(retiredAlias).toMatchObject({
+      kind: 'blocked',
+      code: 'not_found',
+      recoverable: true,
+    });
+
     // Activate first primary skill
     expect(
       (
         await registry.executeToolCall(
-          { id: 'p1', name: 'skills.load', args: { name: 'task-and-energy-planning' } },
+          { id: 'p1', name: 'skills.load', args: { name: 'planning-and-study' } },
           makeContext({ runId: 'run-normal' }),
         )
       ).kind,
@@ -172,7 +205,7 @@ describe('skillTools', () => {
 
     // Competing second primary skill is blocked
     const competingPrimary = await registry.executeToolCall(
-      { id: 'p2', name: 'skills.load', args: { name: 'diary-deep-analysis' } },
+      { id: 'p2', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext({ runId: 'run-normal' }),
     );
     expect(competingPrimary).toMatchObject({
@@ -181,18 +214,18 @@ describe('skillTools', () => {
       recoverable: false,
     });
 
-    // Distressed emotion blocks output-formatting-aesthetics
-    const distressedFormatting = await registry.executeToolCall(
-      { id: 'd1', name: 'skills.load', args: { name: 'output-formatting-aesthetics' } },
+    // Distressed emotion blocks emotion-guarded overlay
+    const distressedOverlay = await registry.executeToolCall(
+      { id: 'd1', name: 'skills.load', args: { name: 'custom-guarded-overlay' } },
       makeContext({ runId: 'run-distressed' }),
     );
-    expect(distressedFormatting).toMatchObject({
+    expect(distressedOverlay).toMatchObject({
       kind: 'blocked',
       code: 'tool_not_allowed',
       recoverable: false,
     });
 
-    // emotional-support + output-formatting-aesthetics cannot stack
+    // emotional-support + second overlay cannot stack
     expect(
       (
         await registry.executeToolCall(
@@ -201,13 +234,13 @@ describe('skillTools', () => {
         )
       ).kind,
     ).toBe('ok');
-    const stackedFormatting = await registry.executeToolCall(
-      { id: 'e2', name: 'skills.load', args: { name: 'output-formatting-aesthetics' } },
+    const stackedOverlay = await registry.executeToolCall(
+      { id: 'e2', name: 'skills.load', args: { name: 'custom-guarded-overlay' } },
       makeContext({ runId: 'run-support' }),
     );
-    expect(stackedFormatting).toMatchObject({
+    expect(stackedOverlay).toMatchObject({
       kind: 'blocked',
-      code: 'tool_not_allowed',
+      code: 'error',
       recoverable: false,
     });
   });
@@ -234,7 +267,7 @@ describe('skillTools', () => {
     expect(
       (
         await bus.executeToolCall(
-          { id: 's1', name: 'skills.load', args: { name: 'task-and-energy-planning' } },
+          { id: 's1', name: 'skills.load', args: { name: 'planning-and-study' } },
           makeContext({ allowedTools: getEffectiveAllowedTools(state) ?? undefined }),
         )
       ).kind,
@@ -306,7 +339,7 @@ describe('skillTools', () => {
       {
         id: 'ref1',
         name: 'skills.read_reference',
-        args: { skillName: 'periodic-reflection', fileName: 'weekly-template.md' },
+        args: { skillName: 'reflection-and-insights', fileName: 'weekly-template.md' },
       },
       makeContext(),
     );
@@ -335,7 +368,7 @@ describe('skillTools', () => {
         {
           id: `bad-${fileName}`,
           name: 'skills.read_reference',
-          args: { skillName: 'periodic-reflection', fileName },
+          args: { skillName: 'reflection-and-insights', fileName },
         },
         makeContext(),
       );
@@ -350,7 +383,7 @@ describe('skillTools', () => {
       {
         id: 'ref-missing',
         name: 'skills.read_reference',
-        args: { skillName: 'periodic-reflection', fileName: 'unknown-template.md' },
+        args: { skillName: 'reflection-and-insights', fileName: 'unknown-template.md' },
       },
       makeContext(),
     );
@@ -375,7 +408,7 @@ describe('skillTools', () => {
     const controller = new AbortController();
     controller.abort();
     const abortedRes = await registry.executeToolCall(
-      { id: 'a1', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      { id: 'a1', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext({ signal: controller.signal }),
     );
     expect(abortedRes).toMatchObject({
@@ -385,7 +418,7 @@ describe('skillTools', () => {
     });
 
     const disallowedRes = await registry.executeToolCall(
-      { id: 'd1', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      { id: 'd1', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext({ allowedTools: new Set(['context.get_daily_snapshot']) }),
     );
     expect(disallowedRes).toMatchObject({
@@ -400,7 +433,7 @@ describe('skillTools', () => {
 
     // Directly exercise skillTools.ts isToolAllowedByRunOrCtx (both ctx.allowedTools & run state branches)
     const directCtxBlocked = await skillsLoadTool.execute(
-      { name: 'periodic-reflection' },
+      { name: 'reflection-and-insights' },
       makeContext({ allowedTools: new Set(['context.get_daily_snapshot']) }),
     );
     expect(directCtxBlocked).toMatchObject({
@@ -415,7 +448,7 @@ describe('skillTools', () => {
 
     state.effectiveAllowedTools = new Set(['context.get_daily_snapshot']);
     const runScopeBlockedLoad = await registry.executeToolCall(
-      { id: 'd2', name: 'skills.load', args: { name: 'periodic-reflection' } },
+      { id: 'd2', name: 'skills.load', args: { name: 'reflection-and-insights' } },
       makeContext(),
     );
     expect(runScopeBlockedLoad).toMatchObject({
@@ -429,7 +462,7 @@ describe('skillTools', () => {
     }
 
     const runScopeBlockedRef = await skillsReadRefTool.execute(
-      { skillName: 'periodic-reflection', fileName: 'weekly-template.md' },
+      { skillName: 'reflection-and-insights', fileName: 'weekly-template.md' },
       makeContext(),
     );
     expect(runScopeBlockedRef).toMatchObject({

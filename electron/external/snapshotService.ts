@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
+import { canonicalizeJsonValue } from '../ai/toolSchemaFreeze';
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
@@ -90,6 +92,13 @@ export interface CaptureExternalSnapshotInput {
   capturedAt?: string;
 }
 
+export interface PostBatchWatermark {
+  version: 1;
+  recordedAt: string;
+  dbHash: string | null;
+  notesHash: string | null;
+}
+
 export interface SnapshotManifest {
   batchId: string;
   clientId?: string;
@@ -98,6 +107,7 @@ export interface SnapshotManifest {
   hasJsonSnapshot: boolean;
   hasNotesSnapshot: boolean;
   hasJournalsBackup: boolean;
+  postBatchWatermark?: PostBatchWatermark;
 }
 
 interface NotesManifest {
@@ -105,8 +115,14 @@ interface NotesManifest {
   hasNoteMeta: boolean;
 }
 
+export interface RestoreSnapshotOptions {
+  force?: boolean;
+}
+
 export interface RestoreSnapshotResult {
   ok: boolean;
+  conflict?: boolean;
+  errorCode?: string;
   batchId: string;
   restoredDb: boolean;
   restoredNotes: boolean;
@@ -120,7 +136,12 @@ export interface ExternalSnapshotService {
   getSnapshotDir: (batchId: string) => string;
   hasSnapshot: (batchId: string) => Promise<boolean>;
   captureSnapshot: (input: CaptureExternalSnapshotInput) => Promise<PreOpSnapshotResult>;
-  restoreSnapshot: (batchId: string) => Promise<RestoreSnapshotResult>;
+  computePostBatchWatermark: () => Promise<PostBatchWatermark>;
+  recordPostBatchWatermark: (batchId: string) => Promise<PostBatchWatermark | null>;
+  restoreSnapshot: (
+    batchId: string,
+    options?: RestoreSnapshotOptions,
+  ) => Promise<RestoreSnapshotResult>;
   createPreOpHook: () => PreOpSnapshotHook;
 }
 
@@ -322,6 +343,112 @@ const cleanNotesDirectory = async (notesRoot: string): Promise<void> => {
   };
 
   await walkClean(notesRoot, true);
+};
+
+const POST_BATCH_CONFLICT_MESSAGE =
+  '检测到你在该外部批次提交后又手动修改了本地数据或笔记，直接整批恢复会覆盖你的最新修改；如确认覆盖，请传入 force: true 重试。';
+
+const WATERMARK_V2_TABLES = [
+  {
+    name: 'user_profile_fields',
+    query: 'SELECT * FROM "user_profile_fields" ORDER BY field_key ASC',
+  },
+  {
+    name: 'profile_revision_proposals',
+    query: 'SELECT * FROM "profile_revision_proposals" ORDER BY id ASC',
+  },
+  {
+    name: 'memory_items',
+    // 刻意排除只读召回会刷新的 last_accessed_at，避免纯查询导致误报冲突。
+    query: `SELECT id, memory_type, domain, title, content, tags_json, valid_from, valid_to,
+      created_at, invalid_at, superseded_by, status, importance, confidence, evidence_count,
+      last_confirmed_at, pinned, authority, privacy_level, deleted_at
+      FROM "memory_items" ORDER BY id ASC`,
+  },
+  {
+    name: 'memory_provenance',
+    query: 'SELECT * FROM "memory_provenance" ORDER BY id ASC',
+  },
+] as const;
+
+const normalizeWatermarkValue = (value: unknown): unknown => {
+  if (Buffer.isBuffer(value)) {
+    return { __base64: value.toString('base64') };
+  }
+  if (value instanceof Uint8Array) {
+    return { __base64: Buffer.from(value).toString('base64') };
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeWatermarkValue(item));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry !== undefined) {
+        out[key] = normalizeWatermarkValue(entry);
+      }
+    }
+    return canonicalizeJsonValue(out);
+  }
+  return value;
+};
+
+const computeDbWatermarkHash = (
+  dbData: DBData | undefined,
+  sqliteDb: Database.Database | null,
+): string | null => {
+  const hasDbData = dbData !== undefined;
+  const hasLiveSqlite = Boolean(sqliteDb && sqliteDb.open);
+  if (!hasDbData && !hasLiveSqlite) {
+    return null;
+  }
+
+  const hash = createHash('sha256');
+  if (hasDbData) {
+    hash.update('dbData:', 'utf8');
+    hash.update(JSON.stringify(normalizeWatermarkValue(dbData)), 'utf8');
+    hash.update('\n', 'utf8');
+  }
+
+  if (hasLiveSqlite && sqliteDb) {
+    for (const table of WATERMARK_V2_TABLES) {
+      if (!tableExists(sqliteDb, table.name)) {
+        continue;
+      }
+      const rows = sqliteDb.prepare(table.query).all();
+      hash.update(`v2:${table.name}:`, 'utf8');
+      hash.update(JSON.stringify(normalizeWatermarkValue(rows)), 'utf8');
+      hash.update('\n', 'utf8');
+    }
+  }
+
+  return hash.digest('hex');
+};
+
+const computeNotesWatermarkHash = async (notesRoot: string): Promise<string> => {
+  const resolvedRoot = path.resolve(notesRoot);
+  const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(resolvedRoot);
+  const hash = createHash('sha256');
+
+  hash.update(`files:${files.length}\n`, 'utf8');
+  for (const relPosix of files) {
+    const fullPath = path.join(resolvedRoot, ...relPosix.split('/'));
+    const bytes = await fs.readFile(fullPath);
+    hash.update(`file:${relPosix}\0${bytes.length}\0`, 'utf8');
+    hash.update(bytes);
+    hash.update('\n', 'utf8');
+  }
+
+  hash.update(`hasNoteMeta:${String(hasNoteMeta)}\n`, 'utf8');
+  if (hasNoteMeta) {
+    const metaPath = path.join(resolvedRoot, NOTES_META_DIR, NOTES_META_FILE);
+    const metaBytes = await fs.readFile(metaPath);
+    hash.update(`meta:${metaBytes.length}\0`, 'utf8');
+    hash.update(metaBytes);
+    hash.update('\n', 'utf8');
+  }
+
+  return hash.digest('hex');
 };
 
 const tableExists = (db: Database.Database, tableName: string): boolean => {
@@ -593,7 +720,70 @@ export const createExternalSnapshotService = (
     };
   };
 
-  const restoreSnapshot = async (batchId: string): Promise<RestoreSnapshotResult> => {
+  const computePostBatchWatermark = async (): Promise<PostBatchWatermark> => {
+    let dbHash: string | null = null;
+    const readDbHash = async () => {
+      const dbData = deps.getDBData?.();
+      const sqliteDb = deps.getSqliteDatabase?.() ?? null;
+      dbHash = computeDbWatermarkHash(dbData, sqliteDb);
+    };
+
+    if (deps.withDBLock) {
+      await deps.withDBLock(readDbHash);
+    } else {
+      await readDbHash();
+    }
+
+    let notesHash: string | null = null;
+    if (deps.getNotesRoot) {
+      const notesRoot = await deps.getNotesRoot();
+      if (typeof notesRoot === 'string' && notesRoot.trim()) {
+        notesHash = await computeNotesWatermarkHash(notesRoot);
+      }
+    }
+
+    return {
+      version: 1,
+      recordedAt: now(),
+      dbHash,
+      notesHash,
+    };
+  };
+
+  const recordPostBatchWatermark = async (
+    batchId: string,
+  ): Promise<PostBatchWatermark | null> => {
+    const safeBatchId = assertSafeBatchId(batchId);
+    const snapshotDir = getSnapshotDir(safeBatchId);
+    const manifestPath = path.join(snapshotDir, SNAPSHOT_META_FILE);
+    if (!(await pathExists(manifestPath))) {
+      return null;
+    }
+
+    let manifest: SnapshotManifest;
+    try {
+      const parsed = JSON.parse(await fs.readFile(manifestPath, 'utf-8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return null;
+      }
+      manifest = parsed as SnapshotManifest;
+    } catch {
+      return null;
+    }
+
+    const watermark = await computePostBatchWatermark();
+    const updatedManifest: SnapshotManifest = {
+      ...manifest,
+      postBatchWatermark: watermark,
+    };
+    await atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
+    return watermark;
+  };
+
+  const restoreSnapshot = async (
+    batchId: string,
+    options?: RestoreSnapshotOptions,
+  ): Promise<RestoreSnapshotResult> => {
     const safeBatchId = assertSafeBatchId(batchId);
     const snapshotDir = getSnapshotDir(safeBatchId);
     const manifestPath = path.join(snapshotDir, SNAPSHOT_META_FILE);
@@ -641,6 +831,30 @@ export const createExternalSnapshotService = (
       };
     }
     const manifest = manifestRes.value;
+
+    if (manifest.postBatchWatermark && options?.force !== true) {
+      const liveWatermark = await computePostBatchWatermark();
+      const expected = manifest.postBatchWatermark;
+      const dbDrifted =
+        expected.dbHash !== null
+        && expected.dbHash !== liveWatermark.dbHash;
+      const notesDrifted =
+        expected.notesHash !== null
+        && expected.notesHash !== liveWatermark.notesHash;
+      if (dbDrifted || notesDrifted) {
+        return {
+          ok: false,
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: POST_BATCH_CONFLICT_MESSAGE,
+        };
+      }
+    }
 
     const sqliteBackupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
     const jsonSnapshotPath = path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE);
@@ -869,6 +1083,8 @@ export const createExternalSnapshotService = (
     getSnapshotDir,
     hasSnapshot,
     captureSnapshot,
+    computePostBatchWatermark,
+    recordPostBatchWatermark,
     restoreSnapshot,
     createPreOpHook,
   };

@@ -439,18 +439,12 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
   const energyBudgetTool: AgentRegisteredTool = {
     definition: {
       name: 'planning.get_energy_budget',
-      description: '综合课表、调停课、任务估时、近3天睡眠精力与历史高效专注时段，计算指定日期区间（最多14天）每天的可用专注预算与负荷情况。',
+      description: '计算日期区间（最多14天）每日可用专注预算与负荷情况。',
       parameters: {
         type: 'object',
         properties: {
-          startDate: {
-            type: 'string',
-            description: '起始日期 YYYY-MM-DD（默认今天）',
-          },
-          endDate: {
-            type: 'string',
-            description: '结束日期 YYYY-MM-DD（默认 startDate + 6 天，最多跨度 14 天）',
-          },
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
         },
       },
     },
@@ -700,7 +694,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
   const patternsCorrelateTool: AgentRegisteredTool = {
     definition: {
       name: 'patterns.correlate',
-      description: '跨维度按日对齐分析（情绪/睡眠/饮食/饮水/专注/习惯）的关联趋势；有效同日样本不足 5 天时严格拒绝硬凑规律。',
+      description: '跨维度按日对齐分析关联趋势（有效同日样本不足 5 天则拒绝下结论）。',
       parameters: {
         type: 'object',
         required: ['dimensions'],
@@ -708,20 +702,10 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           dimensions: {
             type: 'array',
             minItems: 2,
-            items: {
-              type: 'string',
-              enum: [...CORRELATION_DIMENSIONS],
-            },
-            description: '至少包含 2 个待关联分析的维度',
+            items: { type: 'string', enum: [...CORRELATION_DIMENSIONS] },
           },
-          startDate: {
-            type: 'string',
-            description: '起始日期 YYYY-MM-DD（默认截止日前 29 天，即近 30 天）',
-          },
-          endDate: {
-            type: 'string',
-            description: '截止日期 YYYY-MM-DD（默认今天）',
-          },
+          startDate: { type: 'string' },
+          endDate: { type: 'string' },
         },
       },
     },

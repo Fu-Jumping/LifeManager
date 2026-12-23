@@ -509,7 +509,7 @@ describe('createExternalBridgeServer', () => {
           Authorization: `Bearer ${readToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ toolName: 'tasks.list', args: {} }),
+        body: JSON.stringify({ toolName: 'taskOccurrences.list', args: {} }),
       });
       expect(r0Res.statusCode).toBe(200);
 
@@ -672,7 +672,7 @@ describe('createExternalBridgeServer', () => {
           'X-LM-Client-Id': 'workbuddy',
           'X-LM-Scope': 'read',
         },
-        body: JSON.stringify({ toolName: 'tasks.list', args: {} }),
+        body: JSON.stringify({ toolName: 'taskOccurrences.list', args: {} }),
       });
       expect(r0WithReadHeader.statusCode).toBe(200);
       expect(executor.executeTool).toHaveBeenLastCalledWith(
@@ -866,7 +866,7 @@ describe('createExternalBridgeServer', () => {
           'Content-Type': 'application/json',
           'X-LM-Client-Id': 'claude',
         },
-        body: JSON.stringify({ toolName: 'tasks.list', args: {} }),
+        body: JSON.stringify({ toolName: 'taskOccurrences.list', args: {} }),
       });
       expect(disabledClientRes.statusCode).toBe(403);
       expect(JSON.parse(disabledClientRes.body)).toMatchObject({
@@ -970,6 +970,105 @@ describe('createExternalBridgeServer', () => {
       });
       expect(nestedR3Res.statusCode).toBe(403);
       expect(JSON.parse(nestedR3Res.body)).toMatchObject({ ok: false, errorCode: 'R3_FORBIDDEN' });
+
+      // Internal-only meta-tools (both dotted and underscored) are blocked with 403 TOOL_FORBIDDEN
+      for (const internalTool of ['skills.load', 'skills_load', 'skills.read_reference', 'tools_load_extra']) {
+        const forbiddenRes = await sendRawHttpRequest({
+          port: started.port,
+          method: 'POST',
+          path: '/v1/tools/call',
+          headers: {
+            Host: `127.0.0.1:${started.port}`,
+            Authorization: `Bearer ${r2Token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ toolName: internalTool, args: {} }),
+        });
+        expect(forbiddenRes.statusCode, `expected 403 for ${internalTool}`).toBe(403);
+        expect(JSON.parse(forbiddenRes.body)).toMatchObject({
+          ok: false,
+          errorCode: 'TOOL_FORBIDDEN',
+        });
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('forwards allowedGroups in executor context, maps POST_BATCH_CONFLICT to 409, and forwards force on /v1/batch/undo', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const { token } = authManager.issueClientToken('codex', {
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: ['core'],
+    });
+    const undoBatch = vi.fn(async (batchId: string, options?: { force?: boolean }) =>
+      options?.force
+        ? { ok: true, batchId }
+        : {
+            ok: false,
+            batchId,
+            conflict: true,
+            errorCode: 'POST_BATCH_CONFLICT',
+            errorMessage: 'post batch conflict',
+          },
+    );
+    const executor = createStubExecutor({ undoBatch });
+    const server = createExternalBridgeServer({ userDataDir, authManager, executor });
+    const started = await server.start();
+    try {
+      const okRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ toolName: 'records.query', args: {} }),
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(executor.executeTool).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({
+            allowedGroups: ['core'],
+          }),
+        }),
+      );
+
+      const conflictUndo = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/batch/undo',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ batchId: 'b-conflict' }),
+      });
+      expect(conflictUndo.statusCode).toBe(409);
+      expect(JSON.parse(conflictUndo.body)).toMatchObject({
+        ok: false,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+      });
+      expect(undoBatch).toHaveBeenCalledWith('b-conflict');
+
+      const forceUndo = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/batch/undo',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ batchId: 'b-conflict', force: true }),
+      });
+      expect(forceUndo.statusCode).toBe(200);
+      expect(undoBatch).toHaveBeenLastCalledWith('b-conflict', { force: true });
     } finally {
       await server.stop();
     }

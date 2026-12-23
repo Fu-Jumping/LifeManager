@@ -1150,4 +1150,142 @@ describe('memoryTools', () => {
     expect(memoryRepo.getMemoryItem(seeded.id)?.title).toBe('英语阅读固定在早上做');
     expect(memoryRepo.getMemoryItem(seeded.id)?.pinned).toBe(false);
   });
+
+  it('Stage 2: enforces OCC version_conflict and duplicate_idempotency via toolMiddleware on memory.update and memory.forget', async () => {
+    const { memoryRepo } = createHarness();
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+
+    const itemA = memoryRepo.addMemoryItem({
+      id: 'mem-occ-update',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '原始记忆标题',
+      content: '原始记忆正文',
+      validFrom: NOW_ISO,
+      lastConfirmedAt: NOW_ISO,
+    });
+    const itemB = memoryRepo.addMemoryItem({
+      id: 'mem-occ-forget',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '待遗忘记忆',
+      content: '待遗忘正文',
+      validFrom: NOW_ISO,
+      lastConfirmedAt: NOW_ISO,
+    });
+
+    // 1. memory.update: pause draft captures expectedVersions -> concurrent user edit -> approved resume blocked with version_conflict
+    const updDraft = await bus.executeToolCall(
+      {
+        id: 'occ-upd-1',
+        name: 'memory.update',
+        args: { memoryId: itemA.id, title: 'AI 建议的新标题', pinned: true },
+      },
+      makeContext(),
+    );
+    expect(updDraft.kind).toBe('needs_approval');
+    if (updDraft.kind !== 'needs_approval') throw new Error('expected needs_approval');
+    expect(updDraft.draft.expectedVersions).toEqual([
+      expect.objectContaining({
+        collection: 'memoryItems',
+        entityId: itemA.id,
+        expectedUpdatedAt: NOW_ISO,
+      }),
+    ]);
+
+    memoryRepo.updateMemoryItem(itemA.id, {
+      content: '用户手动改写了记忆内容',
+      actor: 'user',
+      nowIso: '2026-12-10T10:15:00.000Z',
+    });
+
+    const staleUpdRes = await bus.executeToolCall(
+      {
+        id: 'occ-upd-1',
+        name: 'memory.update',
+        args: { memoryId: itemA.id, title: 'AI 建议的新标题', pinned: true },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-upd-1']) }),
+    );
+    expect(staleUpdRes).toMatchObject({
+      kind: 'blocked',
+      code: 'version_conflict',
+      recoverable: false,
+    });
+    expect(memoryRepo.getMemoryItem(itemA.id)?.title).toBe('原始记忆标题');
+
+    // Fresh draft + approve succeeds; replaying the exact same approved call hits duplicate_idempotency
+    const freshUpdDraft = await bus.executeToolCall(
+      {
+        id: 'occ-upd-2',
+        name: 'memory.update',
+        args: { memoryId: itemA.id, title: '重新确认后的标题' },
+      },
+      makeContext(),
+    );
+    expect(freshUpdDraft.kind).toBe('needs_approval');
+
+    const freshUpdOk = await bus.executeToolCall(
+      {
+        id: 'occ-upd-2',
+        name: 'memory.update',
+        args: { memoryId: itemA.id, title: '重新确认后的标题' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-upd-2']) }),
+    );
+    expect(freshUpdOk.kind).toBe('ok');
+
+    const dupUpdRes = await bus.executeToolCall(
+      {
+        id: 'occ-upd-2',
+        name: 'memory.update',
+        args: { memoryId: itemA.id, title: '重新确认后的标题' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-upd-2']) }),
+    );
+    expect(dupUpdRes).toMatchObject({
+      kind: 'blocked',
+      code: 'duplicate_idempotency',
+      recoverable: false,
+    });
+
+    // 2. memory.forget: pause draft -> concurrent edit -> approved resume blocked with version_conflict
+    const forgetDraft = await bus.executeToolCall(
+      {
+        id: 'occ-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: itemB.id, reason: '不再适用' },
+      },
+      makeContext(),
+    );
+    expect(forgetDraft.kind).toBe('needs_approval');
+    if (forgetDraft.kind !== 'needs_approval') throw new Error('expected needs_approval');
+    expect(forgetDraft.draft.expectedVersions).toEqual([
+      expect.objectContaining({
+        collection: 'memoryItems',
+        entityId: itemB.id,
+      }),
+    ]);
+
+    memoryRepo.updateMemoryItem(itemB.id, {
+      title: '用户补充过的重要标题',
+      actor: 'user',
+      nowIso: '2026-12-10T10:20:00.000Z',
+    });
+
+    const staleForgetRes = await bus.executeToolCall(
+      {
+        id: 'occ-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: itemB.id, reason: '不再适用' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['occ-forget-1']) }),
+    );
+    expect(staleForgetRes).toMatchObject({
+      kind: 'blocked',
+      code: 'version_conflict',
+      recoverable: false,
+    });
+    expect(memoryRepo.getMemoryItem(itemB.id)?.title).toBe('用户补充过的重要标题');
+  });
 });

@@ -77,21 +77,18 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
   const skillsLoadTool: AgentRegisteredTool = {
     definition: {
       name: 'skills.load',
-      description:
-        '【优先第一步调用】加载匹配内置技能的完整执行规程、工具推荐顺序与安全边界；命中可用技能目录任一场景时必须先调本工具，再调其他业务工具或作答（每轮最多 1 项主技能 + 1 项辅助技能）。',
+      description: '【优先调用】加载匹配内置技能的执行规程与边界（每轮最多 1 主 + 1 辅）。',
       parameters: {
         type: 'object',
         required: ['name'],
         properties: {
-          name: {
-            type: 'string',
-            description: '目标技能唯一标识（须与 Level 1 技能目录中的名称一致）',
-          },
+          name: { type: 'string' },
         },
       },
     },
     riskTier: 'read',
     readOnly: true,
+    internalOnly: true,
     validateArgs: (args): AgentToolValidationResult => {
       if (typeof args.name !== 'string' || args.name.trim().length === 0) {
         return { ok: false, error: 'name 必须是非空字符串' };
@@ -175,25 +172,19 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
   const skillsReadReferenceTool: AgentRegisteredTool = {
     definition: {
       name: 'skills.read_reference',
-      description:
-        '按需读取已注册技能 references/ 目录下的 Level 3 Markdown 参考模板（严格限制单级 .md 文件名，禁止路径穿越）。',
+      description: '读取技能 references/ 下的单级 .md 模板。',
       parameters: {
         type: 'object',
         required: ['skillName', 'fileName'],
         properties: {
-          skillName: {
-            type: 'string',
-            description: '所属技能名称',
-          },
-          fileName: {
-            type: 'string',
-            description: 'references 目录下的单级 .md 文件名（如 weekly-template.md）',
-          },
+          skillName: { type: 'string' },
+          fileName: { type: 'string' },
         },
       },
     },
     riskTier: 'read',
     readOnly: true,
+    internalOnly: true,
     validateArgs: (args): AgentToolValidationResult => {
       if (typeof args.skillName !== 'string' || args.skillName.trim().length === 0) {
         return { ok: false, error: 'skillName 必须是非空字符串' };

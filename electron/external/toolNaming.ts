@@ -9,6 +9,12 @@ export const R3_FORBIDDEN_INTERNAL_TOOL_NAMES = [
   'settings.privacy',
 ] as const;
 
+export const INTERNAL_ONLY_TOOL_NAMES = [
+  'skills.load',
+  'skills.read_reference',
+  'tools.load_extra',
+] as const;
+
 export const MCP_BATCH_META_TOOL_NAMES = [
   'batch_begin',
   'batch_commit',
@@ -18,6 +24,7 @@ export const MCP_BATCH_META_TOOL_NAMES = [
 export type McpBatchMetaToolName = (typeof MCP_BATCH_META_TOOL_NAMES)[number];
 
 const R3_FORBIDDEN_INTERNAL_SET = new Set<string>(R3_FORBIDDEN_INTERNAL_TOOL_NAMES);
+const INTERNAL_ONLY_TOOL_SET = new Set<string>(INTERNAL_ONLY_TOOL_NAMES);
 const MCP_BATCH_META_TOOL_SET = new Set<string>(MCP_BATCH_META_TOOL_NAMES);
 
 /**
@@ -41,7 +48,10 @@ export const resolveInternalToolName = (
     return trimmed;
   }
 
-  const candidateSet = new Set<string>(R3_FORBIDDEN_INTERNAL_TOOL_NAMES);
+  const candidateSet = new Set<string>([
+    ...R3_FORBIDDEN_INTERNAL_TOOL_NAMES,
+    ...INTERNAL_ONLY_TOOL_NAMES,
+  ]);
   if (knownInternalNames) {
     for (const item of knownInternalNames) {
       const normalized = item.trim();
@@ -69,4 +79,9 @@ export const resolveInternalToolName = (
 export const isR3ForbiddenToolName = (toolName: string): boolean => {
   const resolved = resolveInternalToolName(toolName);
   return R3_FORBIDDEN_INTERNAL_SET.has(resolved);
+};
+
+export const isInternalOnlyToolName = (toolName: string): boolean => {
+  const resolved = resolveInternalToolName(toolName);
+  return INTERNAL_ONLY_TOOL_SET.has(resolved);
 };

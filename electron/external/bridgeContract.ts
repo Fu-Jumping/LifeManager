@@ -38,6 +38,7 @@ export interface BridgeToolExecutionContext {
   batchId?: string;
   dryRun?: boolean;
   group?: McpToolDomainGroup;
+  allowedGroups?: readonly McpToolDomainGroup[];
   requestId?: string;
   nowIso?: string;
   bypassHitlWithSnapshot?: boolean;
@@ -69,19 +70,29 @@ export interface BridgeBeginBatchRequest {
   summary?: string;
 }
 
+export interface BridgeUndoBatchOptions {
+  force?: boolean;
+}
+
 export interface BridgeBatchOperationResult {
   ok: boolean;
   batchId: string;
   record?: BatchUndoRecord;
+  conflict?: boolean;
   errorCode?: string;
   errorMessage?: string;
 }
 
 export interface ExternalBridgeExecutor {
+  /** 为 true 时表示执行器已在 executeTool 内原子封装单步写入租约与批次，上层无需重复 begin/commit。 */
+  readonly handlesAutoBatch?: boolean;
   executeTool: (request: BridgeExecuteToolRequest) => Promise<BridgeExecuteToolResponse>;
   beginBatch: (request: BridgeBeginBatchRequest) => Promise<BridgeBatchOperationResult>;
   commitBatch: (batchId: string) => Promise<BridgeBatchOperationResult>;
-  undoBatch: (batchId: string) => Promise<BridgeBatchOperationResult>;
+  undoBatch: (
+    batchId: string,
+    options?: BridgeUndoBatchOptions,
+  ) => Promise<BridgeBatchOperationResult>;
   getStatus: () => Promise<ExternalBridgeStatusSnapshot> | ExternalBridgeStatusSnapshot;
   getLeaseState: () => Promise<ExternalAgentLeaseState> | ExternalAgentLeaseState;
 }
@@ -163,4 +174,17 @@ export const matchToolDomainGroup = (
     default:
       return false;
   }
+};
+
+export const isToolAllowedByGroups = (
+  toolName: string,
+  allowedGroups?: readonly McpToolDomainGroup[],
+): boolean => {
+  if (allowedGroups === undefined || allowedGroups.includes('all')) {
+    return true;
+  }
+  if (allowedGroups.length === 0) {
+    return false;
+  }
+  return allowedGroups.some((group) => matchToolDomainGroup(toolName, group));
 };

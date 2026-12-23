@@ -631,4 +631,138 @@ describe('toolRegistry', () => {
     expect(cleanOldSecretOutcome.kind).toBe('ok');
     expect(writeSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('BUG-06c: notes.rename and notes.move accept both canonical sourcePath/targetPath and oldPath/newPath aliases through toolRegistry', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-registry-notes-alias-'));
+    try {
+      await fs.mkdir(path.join(tmpDir, 'archive'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, 'a.md'), '# A\ncontent', 'utf8');
+      await fs.writeFile(path.join(tmpDir, 'b.md'), '# B\ncontent', 'utf8');
+
+      const registry = createAgentToolRegistry(
+        createNotesTools({
+          getNotesRoot: () => tmpDir,
+        }),
+      );
+      const bypassCtx = makeContext({ bypassHitlWithSnapshot: true });
+
+      const renameCanonical = await registry.executeToolCall(
+        {
+          id: 'rename-canonical',
+          name: 'notes.rename',
+          args: { sourcePath: 'a.md', targetPath: 'a-renamed.md' },
+        },
+        bypassCtx,
+      );
+      expect(renameCanonical.kind).toBe('ok');
+
+      const renameAlias = await registry.executeToolCall(
+        {
+          id: 'rename-alias',
+          name: 'notes.rename',
+          args: { oldPath: 'a-renamed.md', newPath: 'a-alias.md' },
+        },
+        bypassCtx,
+      );
+      expect(renameAlias.kind).toBe('ok');
+
+      const moveCanonical = await registry.executeToolCall(
+        {
+          id: 'move-canonical',
+          name: 'notes.move',
+          args: { sourcePath: 'a-alias.md', targetPath: 'archive/a-alias.md' },
+        },
+        bypassCtx,
+      );
+      expect(moveCanonical.kind).toBe('ok');
+
+      const moveAlias = await registry.executeToolCall(
+        {
+          id: 'move-alias',
+          name: 'notes.move',
+          args: { oldPath: 'b.md', newPath: 'archive/b-moved.md' },
+        },
+        bypassCtx,
+      );
+      expect(moveAlias.kind).toBe('ok');
+
+      // Unknown extra keys are still rejected
+      const badUnknown = await registry.executeToolCall(
+        {
+          id: 'move-unknown',
+          name: 'notes.move',
+          args: { oldPath: 'archive/b-moved.md', newPath: 'b.md', unexpectedKey: true },
+        },
+        bypassCtx,
+      );
+      expect(badUnknown).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('BUG-03c: toolRegistry blocks nested Tier C flags inside arbitrary payload structures', async () => {
+    const executeSpy = vi.fn(async () => ({
+      kind: 'ok' as const,
+      data: {},
+      summary: 'ok',
+    }));
+    const registry = createAgentToolRegistry([
+      makeTool('settings.update_public', {
+        riskTier: 'tier_a',
+        readOnly: false,
+        definition: {
+          name: 'settings.update_public',
+          description: 'update public settings',
+          parameters: {
+            type: 'object',
+            properties: { patch: { type: 'object' } },
+          },
+        },
+        execute: executeSpy,
+      }),
+    ]);
+
+    const blocked = await registry.executeToolCall(
+      {
+        id: 'nested-tier-c',
+        name: 'settings.update_public',
+        args: { patch: { focus: { clearAll: true } } },
+      },
+      makeContext(),
+    );
+    expect(blocked).toMatchObject({
+      kind: 'blocked',
+      code: 'tier_c_forbidden',
+      recoverable: false,
+    });
+    expect(executeSpy).not.toHaveBeenCalled();
+  });
+
+  it('Stage 2: listDefinitions honors excludeInternal=true for internal meta-tools while default includes them', () => {
+    const registry = createAgentToolRegistry([
+      makeTool('records.query', { riskTier: 'read', readOnly: true }),
+      makeTool('skills.load', { riskTier: 'read', readOnly: true, internalOnly: true }),
+      makeTool('skills.read_reference', { riskTier: 'read', readOnly: true, internalOnly: true }),
+      makeTool('tools.load_extra', { riskTier: 'read', readOnly: true, internalOnly: true }),
+      makeTool('system.wipe', { riskTier: 'tier_c', readOnly: false }),
+    ]);
+
+    expect(registry.listDefinitions().map((d) => d.name)).toEqual([
+      'records.query',
+      'skills.load',
+      'skills.read_reference',
+      'tools.load_extra',
+    ]);
+    expect(registry.listDefinitions(undefined, { excludeInternal: true }).map((d) => d.name)).toEqual([
+      'records.query',
+    ]);
+    expect(
+      registry
+        .listDefinitions(new Set(['records.query', 'skills.load', 'tools.load_extra']), {
+          excludeInternal: true,
+        })
+        .map((d) => d.name),
+    ).toEqual(['records.query']);
+  });
 });
