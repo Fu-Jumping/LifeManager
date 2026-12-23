@@ -52,6 +52,7 @@ export interface RunSkillState {
 
 export interface ActivateSkillOptions {
   emotionLevel?: AgentEmotionLevel;
+  requestedName?: string;
 }
 
 export type SkillActivationErrorCode =

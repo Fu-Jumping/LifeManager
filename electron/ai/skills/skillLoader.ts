@@ -49,6 +49,104 @@ const EMOTION_SEVERITY: Record<AgentEmotionLevel, number> = {
 const FORMATTING_SKILL_NAME = 'output-formatting-aesthetics';
 const EMOTIONAL_SUPPORT_SKILL_NAME = 'emotional-support';
 
+/**
+ * 12 个已退役旧技能标识到 6 个规范核心技能的向后兼容别名映射。
+ * 用于兼容历史会话、旧快捷调用、旧检查点与外部集成，避免断链。
+ */
+export const SKILL_NAME_ALIASES: Readonly<Record<string, string>> = {
+  'brain-dump-triage': 'capture-and-triage',
+  'quick-capture-organizer': 'capture-and-triage',
+  'daily-checkin-and-closing': 'capture-and-triage',
+  'task-and-energy-planning': 'planning-and-study',
+  'project-and-milestone-coaching': 'planning-and-study',
+  'focus-session-coach': 'planning-and-study',
+  'academic-coaching': 'planning-and-study',
+  'output-formatting-aesthetics': 'planning-and-study',
+  'periodic-reflection': 'reflection-and-insights',
+  'diary-deep-analysis': 'reflection-and-insights',
+  'health-and-rhythm-detective': 'reflection-and-insights',
+  'memory-and-profile-steward': 'reflection-and-insights',
+};
+
+const SKILL_REFERENCE_FILENAME_ALIASES: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  'planning-and-study': {
+    'format-matrix.md': 'formatting-and-study-guide.md',
+    'formula-and-diagram-guide.md': 'formatting-and-study-guide.md',
+  },
+};
+
+const FORMATTING_ALIAS_RECORDS = new WeakSet<LoadedSkillRecord>();
+
+/**
+ * 将历史技能名透明解析为规范核心技能名；非别名输入原样去首尾空格返回。
+ */
+export const resolveCanonicalSkillName = (name: string): string => {
+  if (typeof name !== 'string') {
+    return '';
+  }
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return '';
+  }
+  return SKILL_NAME_ALIASES[trimmed] ?? trimmed;
+};
+
+class AliasAwareSkillMap extends Map<string, LoadedSkillRecord> {
+  private readonly formattingAliasCache = new Map<string, LoadedSkillRecord>();
+
+  override get(key: string): LoadedSkillRecord | undefined {
+    const direct = super.get(key);
+    if (direct) {
+      return direct;
+    }
+    if (typeof key !== 'string') {
+      return undefined;
+    }
+    const trimmed = key.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const canonical = resolveCanonicalSkillName(trimmed);
+    const resolved = canonical ? super.get(canonical) : undefined;
+    if (!resolved) {
+      return undefined;
+    }
+    if (trimmed === FORMATTING_SKILL_NAME) {
+      const cached = this.formattingAliasCache.get(canonical);
+      if (cached) {
+        return cached;
+      }
+      const guardedRecord: LoadedSkillRecord = {
+        ...resolved,
+        forbidWithEmotion: [
+          ...new Set<AgentEmotionLevel>([
+            ...resolved.forbidWithEmotion,
+            'distressed',
+            'crisis',
+          ]),
+        ],
+      };
+      FORMATTING_ALIAS_RECORDS.add(guardedRecord);
+      this.formattingAliasCache.set(canonical, guardedRecord);
+      return guardedRecord;
+    }
+    return resolved;
+  }
+
+  override has(key: string): boolean {
+    if (super.has(key)) {
+      return true;
+    }
+    if (typeof key !== 'string') {
+      return false;
+    }
+    const canonical = resolveCanonicalSkillName(key);
+    return canonical.length > 0 && super.has(canonical);
+  }
+}
+
 const compareLexicographical = (left: string, right: string): number => {
   if (left < right) {
     return -1;
@@ -645,8 +743,8 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
     compareLexicographical(left.summary.name, right.summary.name),
   );
 
-  const byName = new Map<string, LoadedSkillRecord>(
-    skills.map((skill) => [skill.summary.name, skill]),
+  const byName = new AliasAwareSkillMap(
+    skills.map((skill) => [skill.summary.name, skill] as const),
   );
 
   if (!skillsRoot && skills.length === 0) {
@@ -699,7 +797,8 @@ export const loadSkillBody = (
   if (!trimmed) {
     return null;
   }
-  const record = catalog.byName.get(trimmed);
+  const canonicalName = resolveCanonicalSkillName(trimmed);
+  const record = catalog.byName.get(trimmed) ?? catalog.byName.get(canonicalName);
   if (!record) {
     return null;
   }
@@ -776,7 +875,10 @@ export const readSkillReference = (
   }
 
   const normalizedSkillName = typeof skillName === 'string' ? skillName.trim() : '';
-  const skill = normalizedSkillName ? catalog.byName.get(normalizedSkillName) : undefined;
+  const canonicalSkillName = resolveCanonicalSkillName(normalizedSkillName);
+  const skill = normalizedSkillName
+    ? (catalog.byName.get(normalizedSkillName) ?? catalog.byName.get(canonicalSkillName))
+    : undefined;
   if (!skill) {
     return {
       ok: false,
@@ -794,13 +896,29 @@ export const readSkillReference = (
     };
   }
 
-  const candidatePath = path.resolve(refsDir, trimmedFile);
-  if (path.dirname(candidatePath) !== refsDir || path.basename(candidatePath) !== trimmedFile) {
+  let resolvedFileName = trimmedFile;
+  let candidatePath = path.resolve(refsDir, resolvedFileName);
+  if (path.dirname(candidatePath) !== refsDir || path.basename(candidatePath) !== resolvedFileName) {
     return {
       ok: false,
       code: 'path_denied',
       message: '目标路径不在技能 references 目录内，已拒绝访问',
     };
+  }
+
+  if (!fs.existsSync(candidatePath)) {
+    const aliasedFileName = SKILL_REFERENCE_FILENAME_ALIASES[skill.summary.name]?.[trimmedFile];
+    if (aliasedFileName) {
+      const aliasedPath = path.resolve(refsDir, aliasedFileName);
+      if (
+        path.dirname(aliasedPath) === refsDir
+        && path.basename(aliasedPath) === aliasedFileName
+        && fs.existsSync(aliasedPath)
+      ) {
+        resolvedFileName = aliasedFileName;
+        candidatePath = aliasedPath;
+      }
+    }
   }
 
   if (!fs.existsSync(candidatePath)) {
@@ -833,7 +951,7 @@ export const readSkillReference = (
   return {
     ok: true,
     skillName: skill.summary.name,
-    fileName: trimmedFile,
+    fileName: resolvedFileName,
     resolvedPath: realCandidate,
     content,
   };
@@ -893,7 +1011,9 @@ const recomputeAllowedToolsFromCatalog = (
   let recomputed: Set<string> | null = null;
 
   for (const skillName of activeNames) {
-    const record = catalog.byName.get(skillName);
+    const record =
+      catalog.byName.get(skillName)
+      ?? catalog.byName.get(resolveCanonicalSkillName(skillName));
     if (!record) {
       allKnownInCatalog = false;
       continue;
@@ -930,8 +1050,11 @@ export const deserializeRunSkillState = (
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  const activePrimary = typeof obj.activePrimary === 'string' && obj.activePrimary.trim()
+  const rawActivePrimary = typeof obj.activePrimary === 'string' && obj.activePrimary.trim()
     ? obj.activePrimary.trim()
+    : null;
+  const activePrimary = rawActivePrimary
+    ? (catalog?.byName.get(rawActivePrimary)?.summary.name ?? resolveCanonicalSkillName(rawActivePrimary))
     : null;
   const activeOverlays = Array.isArray(obj.activeOverlays)
     ? obj.activeOverlays.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -977,12 +1100,28 @@ export const deserializeRunSkillState = (
   };
 };
 
+const isFormattingRequest = (
+  skill: LoadedSkillRecord,
+  options?: ActivateSkillOptions,
+): boolean =>
+  skill.summary.name === FORMATTING_SKILL_NAME
+  || FORMATTING_ALIAS_RECORDS.has(skill)
+  || options?.requestedName?.trim() === FORMATTING_SKILL_NAME;
+
 const isEmotionBlockedForSkill = (
   skill: LoadedSkillRecord,
   emotionLevel: AgentEmotionLevel | undefined,
+  options?: ActivateSkillOptions,
 ): string | null => {
   if (!emotionLevel) {
     return null;
+  }
+
+  if (
+    isFormattingRequest(skill, options)
+    && (emotionLevel === 'distressed' || emotionLevel === 'crisis')
+  ) {
+    return '你现在状态不太好，先温柔陪你聊聊，不急着用复杂表格排版。';
   }
 
   if (skill.forbidWithEmotion.includes(emotionLevel)) {
@@ -994,13 +1133,6 @@ const isEmotionBlockedForSkill = (
     && EMOTION_SEVERITY[emotionLevel] > EMOTION_SEVERITY[skill.maxEmotionAllowed]
   ) {
     return `你现在${EMOTION_LEVEL_LABELS[emotionLevel] ?? '压力偏大'}，暂不开启「${formatSkillDisplayName(skill.summary.name)}」，先照顾好当下感受。`;
-  }
-
-  if (
-    skill.summary.name === FORMATTING_SKILL_NAME
-    && (emotionLevel === 'distressed' || emotionLevel === 'crisis')
-  ) {
-    return '你现在状态不太好，先温柔陪你聊聊，不急着用复杂表格排版。';
   }
 
   return null;
@@ -1018,7 +1150,7 @@ export const activateSkillInRun = (
 ): SkillActivationResult => {
   const effectiveEmotion = options?.emotionLevel ?? state.emotionLevel;
 
-  const emotionRejection = isEmotionBlockedForSkill(skill, effectiveEmotion);
+  const emotionRejection = isEmotionBlockedForSkill(skill, effectiveEmotion, options);
   if (emotionRejection) {
     return {
       ok: false,
@@ -1028,7 +1160,7 @@ export const activateSkillInRun = (
   }
 
   if (
-    skill.summary.name === FORMATTING_SKILL_NAME
+    isFormattingRequest(skill, options)
     && state.activeOverlays.includes(EMOTIONAL_SUPPORT_SKILL_NAME)
   ) {
     return {
@@ -1038,9 +1170,15 @@ export const activateSkillInRun = (
     };
   }
 
+  const canonicalName = resolveCanonicalSkillName(skill.summary.name);
+  const effectiveName = skill.summary.name === FORMATTING_SKILL_NAME
+    ? skill.summary.name
+    : canonicalName;
+
   const alreadyActive =
-    state.activePrimary === skill.summary.name
-    || state.activeOverlays.includes(skill.summary.name);
+    (state.activePrimary !== null
+      && resolveCanonicalSkillName(state.activePrimary) === resolveCanonicalSkillName(effectiveName))
+    || state.activeOverlays.includes(effectiveName);
 
   if (alreadyActive) {
     if (effectiveEmotion !== undefined) {
@@ -1057,18 +1195,18 @@ export const activateSkillInRun = (
   }
 
   if (skill.summary.composability === 'primary') {
-    if (state.activePrimary !== null && state.activePrimary !== skill.summary.name) {
+    if (state.activePrimary !== null && resolveCanonicalSkillName(state.activePrimary) !== effectiveName) {
       return {
         ok: false,
         code: 'composability_conflict',
-        message: `当前正在进行「${formatSkillDisplayName(state.activePrimary)}」，本轮暂不同时切换为「${formatSkillDisplayName(skill.summary.name)}」。`,
+        message: `当前正在进行「${formatSkillDisplayName(state.activePrimary)}」，本轮暂不同时切换为「${formatSkillDisplayName(effectiveName)}」。`,
       };
     }
   } else if (state.activeOverlays.length >= 1) {
     return {
       ok: false,
       code: 'composability_conflict',
-      message: `当前已启用「${formatSkillDisplayName(state.activeOverlays[0])}」，本轮暂不同时叠加「${formatSkillDisplayName(skill.summary.name)}」。`,
+      message: `当前已启用「${formatSkillDisplayName(state.activeOverlays[0])}」，本轮暂不同时叠加「${formatSkillDisplayName(effectiveName)}」。`,
     };
   }
 
@@ -1090,11 +1228,11 @@ export const activateSkillInRun = (
   }
 
   if (skill.summary.composability === 'primary') {
-    state.activePrimary = skill.summary.name;
+    state.activePrimary = effectiveName;
   } else {
-    state.activeOverlays.push(skill.summary.name);
+    state.activeOverlays.push(effectiveName);
   }
-  state.loadedHistory.push(skill.summary.name);
+  state.loadedHistory.push(effectiveName);
   state.effectiveAllowedTools = nextAllowedTools;
   if (effectiveEmotion !== undefined) {
     state.emotionLevel = effectiveEmotion;

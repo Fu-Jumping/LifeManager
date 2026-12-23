@@ -129,7 +129,7 @@ const NOTES_DOMAIN_PREFIXES = ['notes.'] as const;
 const WELLNESS_DOMAIN_PREFIXES = ['sleep.', 'diet.', 'dietFavorite.', 'dietFavorites.', 'water.'] as const;
 const FOCUS_DOMAIN_PREFIXES = ['focus.', 'focusLog.'] as const;
 const MEMORY_DOMAIN_PREFIXES = ['memory.', 'profile.'] as const;
-const SYSTEM_DOMAIN_PREFIXES = ['settings.', 'skills.', 'web.', 'chat.', 'system.', 'db.'] as const;
+const SYSTEM_DOMAIN_PREFIXES = ['settings.', 'skills.', 'tools.', 'web.', 'chat.', 'system.', 'db.'] as const;
 
 const matchesAnyPrefix = (toolName: string, prefixes: readonly string[]): boolean =>
   prefixes.some((prefix) => toolName.startsWith(prefix));

@@ -24,7 +24,8 @@
     "eval:l3": "node scripts/eval/run-eval-l3.mjs",
     "eval:l4": "node scripts/eval/run-eval-l4.mjs",
     "eval:real": "node scripts/eval/run-eval-real.mjs",
-    "eval:persona": "node scripts/eval/run-eval-persona.mjs"
+    "eval:persona": "node scripts/eval/run-eval-persona.mjs",
+    "eval:wild": "node scripts/eval/run-eval-wild.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.0",

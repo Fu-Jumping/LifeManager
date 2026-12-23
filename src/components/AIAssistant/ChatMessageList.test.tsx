@@ -1568,9 +1568,11 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
 
     expect(aiAssistantRenderCounters.chatMessageItem).toBe(1);
 
-    // 流内含可编辑字段的待审批卡渲染为轻摘要，不重复出现输入框，点击跳转右栏工作台
+    // 流内含可编辑字段的待审批卡支持逐项勾选与直接确认执行，不重复出现输入框，也可跳转右栏工作台细调
     expect(screen.queryByRole('textbox')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '在工作台核对并执行' }));
+    expect(screen.getByRole('checkbox', { name: '删除旧任务' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '在工作台细调' }));
     expect(onInspect).toHaveBeenCalledWith({ tab: 'actions' });
 
     fireEvent.click(screen.getByRole('button', { name: '刷新最新数据' }));
@@ -1742,7 +1744,8 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       />,
     );
 
-    expect(screen.getByRole('button', { name: '在工作台核对并执行' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '在工作台细调' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();

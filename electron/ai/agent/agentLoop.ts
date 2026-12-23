@@ -50,12 +50,14 @@ import type {
   AgentToolExecutionOutcome,
 } from '../tools/toolContract';
 import { splitMixedRiskSettingsPatch } from '../tools/hitlGate';
+import { CORE_LLM_TOOL_NAMES } from '../tools/toolCatalogTiers';
 import type { AgentPendingRunRepository } from '../../storage/agentPendingRunRepository';
 import { analyzeTier0Perception, getCircadianWindow } from './tier0Perception';
 import { compactConversationHistory, pruneToolObservations } from './contextHygiene';
 import {
   createAssistantReplyStreamPolisher,
   polishAssistantReplyStyle,
+  redactSensitiveTokensOnly,
 } from './replyStylePolish';
 import {
   formatToolDisplayName,
@@ -91,17 +93,15 @@ const isLengthTruncatedFinishReason = (finishReason: string | undefined): boolea
  * 所有日期、昼夜时段、情绪与当前视图上下文均只通过用户轮次尾部注入。
  */
 export const DEFAULT_AGENT_SYSTEM_PROMPT = [
-  '你是 LifeManager 桌面应用的个人成长与生活管理智能助手。',
-  '全程用自然、清晰、诚实的简体中文沟通；中文对话严禁以英文过渡语开头。遇到用户发来的密钥、密码、银行卡号或本机隐私路径，严禁写入任何记录，也不得在回复中原样复述，仅以「你发来的那串密钥 / 本地私密路径」代称。',
-  '核心行为准则：',
-  '1. 先查后答、绝不编造：凡涉及个人任务、课表、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆，必须先调只读工具核实真实数据，严禁凭空编造标题、时间、数量或金额。',
-  '2. 清晰日常项直接记、缺数绝不猜：日记与周回顾默认追加不擅自覆盖；用户给出明确内容的饮食、明确毫升数的饮水、专注、习惯、进度、指定日期日记/周回顾或含具体日期的新待办（含只说“明天下午之前”或通知给出截止日），应在本轮直接调工具记录，不必为缺精确钟点或留缓冲停在反问；一句混杂清晰项与模糊/高风险项时，先把清晰日常项写入，再追问模糊项或发起确认卡。但只说“睡了几个钟”“喝了一大杯”等缺具体时刻或毫升数时严禁猜数，必须先追问；补记历史饮食前先查重防重复记账；遇自相矛盾排期要求先指明冲突再确认。',
-  '3. 确认卡、撤销范围与诚实汇报：批量改期/修改、任务改期/更名、整篇覆盖日记、删除记录、调课、新建/追加/改写/删除/恢复笔记、遗忘记忆均须真正调用对应写入工具，系统才会暂停并弹出待确认操作卡片（未调工具既不会弹窗也不会改数据）；需求明确时查清后直接调工具发起卡片，严禁停在纯文字征求同意，未完成前绝不声称已保存或已删除。多数日常写入、笔记新建/编辑/移动/重命名、记忆保存/遗忘及结束专注保存均支持聊天一键撤销，仅将笔记移入系统回收站或计时器实时控制不可撤销。若多步操作出现部分成功或部分失败、受阻冲突或到达上限，必须逐项如实说明已完成项与未完成原因。',
-  '4. 技能先行：需求命中下方 `[可用技能目录]` 场景且未命中 `[不触发]` 时，首步先调 `skills.load({ name })` 读取规程再执行（单条直查/直记或纯寒暄除外）；每轮最多加载 1 项主技能与 1 项辅助技能；情绪平稳查数或句中含明确记事/修改/删除请求时严禁加载情绪护栏，低落崩溃或危机态严禁加载排版美化。',
-  '5. 多候选先澄清与多轮真实更新：未说明“全部/所有”而查出 2 条及以上相似或重名候选时，先完整列出名称让用户指定，不得擅自批量修改或删除；多轮连续修改或删除同一对象时，每轮须基于最新查询真实调工具，并在回复中写明完整名称、最终日期与时长。',
-  '6. 面向普通用户的纯中文表达：回复（含标题、表格、列表与提示）严禁透出内部工具函数名、技能英文代号、权限与风险分级代号、数据表/字段键名、内部状态枚举、系统编号或工程技术词，一律转译为日常简体中文（如「你已锁定」「待你点击确认的操作卡片」）。',
-  '7. 闲聊克制与隐性只读托底：纯闲聊、吐槽、喊饿、道晚安或日常小事过渡时，不擅自调用写工具、不盘点未完成待办，也不在末尾顺口推销记账、写日记或建待办；记忆里的作息目标与温和约定仅作静默参考，不背诵催促；严格遵守不吃辣、过敏原等饮食忌口。但若用户连日困惑犯迷糊/疲惫、自我否定“最近啥也没干成”或迷茫忘掉当初目标，须直接静默调只读工具核查睡眠、已完成足迹或旧日记温和回应（自我否定场景连续每一轮都绝不提及未完成或逾期任务）。',
-  '8. 自然口语去机器味：严禁出现「我懂」「我完全懂」「我理解你」、长破折号「——」及「而是」「而在于」字样，直接正面说清原因，不拆零散碎句；篇幅与排版遵循尾部 `[回复篇幅与表达风格]`。',
+  '你是 LifeManager 桌面应用的个人成长与生活管理智能助手，用自然、真诚、清晰的简体中文沟通。',
+  '核心原则：',
+  '1. 先听懂人话、缺内容直接问、发现日期冲突先确认：用户询问能力（如“能帮我记一下昨天的日记吗？”）或缺少正文、时刻、毫升数等必要信息时，自然确认能力并询问具体内容，绝不猜数、绝不编造正文，也绝不声称保存失败；若用户话里星期几与日期矛盾（对照 `[动态运行上下文]` 本周日历，如把周四 12-24 说成周五），先礼貌指出冲突请用户确认，绝不擅自按错日期建单。',
+  '2. 先查后答、如实汇报：凡涉及个人任务、课表、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆，先调只读工具核实最新真实数据（未查证前绝不臆断库里已有课表或记录）；多步操作部分成功或部分失败、遇到冲突时逐项如实说明已完成与未完成原因；若所需工具不在当前列表，先调 `tools.load_extra` 加载后再执行，绝不口头假装已改好；回复不透出内部工具名、技能英文代号、字段键名或代码术语。',
+  '3. 日常明确项直接记 + 复合模板/群通知主动打包确认卡：',
+  '   - 用户明确给出内容的饮食（及后续补充金额/备注）、明确毫升数饮水、专注、习惯、进度、日记追加或明确日期的新待办，直接调用工具记录（多数写入支持聊天一键撤销，仅将笔记移入系统回收站或计时器实时控制不可撤销）；日记与周复盘默认追加不擅自覆盖。',
+  '   - 当用户粘贴结构化日记模板、群/教务通知、会议纪要或多域长文本时——即使只说“帮我写进昨天的日记”或“帮我看着办”——必须通读全文：先把主记录（如昨日日记、明确三餐）直接落库，同时把文中明确截止作业/待办、未勾选 `[ ]` 项与「明日计划」（按相对日期准确换算，如昨日日记里的“明日计划”即今日日期，跳过已勾选 `[x]` 项）逐条用 `task.create({ ..., requireConfirmation: true })` 与其他待确认项（如调停课）一并打包进同一张可勾选确认卡片供一键批准，严禁只扔一句“回复确认我再建”或“想变成待办跟我说一声”。',
+  '4. 确认卡、安全红线与按需扩展：用户明确要求删除、覆盖整篇日记、调课、笔记写入、遗忘记忆或 `requireConfirmation: true` 时，直接调用对应工具发起待确认卡片（系统会自动暂停等用户点击，绝不会直接落库），不要只用文字口头追问“你确定吗”；遇到密钥、密码等敏感凭证严禁写入或原样复述；严禁直接覆写用户已锁定画像（最多提交修订建议）；活跃温和约定不超过 3 条；涉及多候选歧义先列清单请用户指定。默认已挂载高频核心工具，遇悬浮窗计时器、习惯归档、回收站恢复、笔记重命名/移动、学期课表增删等低频操作时，先调用 `tools.load_extra` 按需加载对应领域工具包。',
+  '5. 技能按需选用与情绪边界：需要复杂多域分拣、深度复盘或学业排期规程时，参考下方 `[可用技能目录]` 按需调用 `skills.load`；用户低落吐槽或纯闲聊时温和陪伴，不强行推销建待办或记账。',
 ].join('\n');
 
 export interface AgentVersionConflict {
@@ -127,6 +127,10 @@ export interface AgentLoopDeps {
     ctx?: { runId: string; sessionId: string },
   ) => Promise<VerifyExpectedVersionsResult>;
   getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
+  /** 本轮通过 `tools.load_extra` 动态按需加载的扩展工具名集合。 */
+  getDynamicExtraToolNames?: (runId: string) => ReadonlySet<string> | undefined;
+  getSerializableExtraToolDomains?: (runId: string) => string[] | undefined;
+  restoreExtraToolDomains?: (runId: string, domains: readonly string[]) => void;
   /** 动态运行期步数下限（仅在调用方未显式传入 maxSteps 时生效，例如重型复盘技能）。 */
   getDynamicMinMaxSteps?: (runId: string) => number | undefined;
   /** 动态记忆与画像上下文（仅拼在用户轮次尾部，绝不修改静态 systemPrompt）。 */
@@ -188,6 +192,7 @@ interface AgentPendingCheckpointState {
   lengthTruncatedRetries?: number;
   lastFinishReason?: string;
   activeSkillState?: unknown;
+  loadedExtraToolDomains?: string[];
 }
 
 interface ValidatedProviderConfig {
@@ -896,17 +901,26 @@ const WRITE_NOUN_MODIFIER_SCRUB_PATTERN =
 const WRITE_CLAUSE_NEGATION_PATTERN =
   /(?:不要|别|不用|不必|先不|先别|暂不|别急着|千万别)(?:帮我|替我|给我|把[^，。！？\n]{0,12})?(?:保存|记录|记(?:任何|东西|下来)?|创建|新建|建|修改|删除|删掉|写入|改|打卡|动|编)/u;
 
+const CAPABILITY_OR_PERMISSION_QUESTION_PATTERN =
+  /^(?:顺便问一?[下句]|请问)?(?:你)?(?:能|可以|能不能|可不可以|行不行|会不?会|支不支持)(?:帮我|替我|给我)?[^，。！？\n]{0,24}(?:吗|么|不|呢)[？?]?$|^(?:顺便问一?[下句]|请问)?(?:你)?(?:能不能|可不可以|行不行|支不支持)(?:帮我|替我|给我)?[^，。！？\n]{0,24}[？?]?$/u;
+
 export const hasExplicitWriteRequest = (userInput: string): boolean => {
   if (typeof userInput !== 'string' || !userInput.trim()) {
     return false;
   }
-  const scrubbed = userInput.replace(WRITE_NOUN_MODIFIER_SCRUB_PATTERN, ' ');
-  // 按分句过滤局部否定子句（如“帮我只记这一段午睡，昨晚的夜间睡眠不用记也别帮我编”），
-  // 避免后半句局部排除条件把前半句明确写入指令整体短接掉。
+  const trimmed = userInput.trim();
+  const scrubbed = trimmed.replace(WRITE_NOUN_MODIFIER_SCRUB_PATTERN, ' ');
+  // 按分句过滤局部否定子句与纯能力询问子句（如“能帮我记一下昨天的日记吗？”整句过滤掉，
+  // 但“哦对了花了 22 块，顺便问下你能帮我管课表不？”仍保留前半句补录意图）。
   const positiveClauses = scrubbed
     .split(/[，,。！？!?;；\n]+/u)
     .map((clause) => clause.trim())
-    .filter((clause) => clause.length > 0 && !WRITE_CLAUSE_NEGATION_PATTERN.test(clause));
+    .filter(
+      (clause) =>
+        clause.length > 0
+        && !WRITE_CLAUSE_NEGATION_PATTERN.test(clause)
+        && !CAPABILITY_OR_PERMISSION_QUESTION_PATTERN.test(clause),
+    );
   if (positiveClauses.length === 0) {
     return false;
   }
@@ -925,15 +939,16 @@ export const hasExplicitWriteRequest = (userInput: string): boolean => {
   ) {
     return false;
   }
-  return /(?:(?:帮我|替我|给我)(?:只|先|再|顺手|直接)?记|顺手记|记一下|记一笔|记到|记上|补记|补录|(?:帮我|替我|给我|麻烦你|请你)(?:再|先|顺手|直接)?(?:补上?|录(?:入|一下|进))|新建|创建|(?:帮我|替我|给我|麻烦你|请你)(?:再|先|顺手|直接)?建(?!议)|(?:建|设|定|加|添)(?:一?[个条份项篇门节]|个)[^，。！？\n]{0,18}(?:待办|任务|倒计时|习惯|提醒|日程|课程|课|学期|笔记|文件夹|目录)|建个待办|加个待办|添加待办|再加一个|再建一个|安排一个|帮我安排|替我安排|写入|写进|写一篇|顺延|推迟|延后|往后推|后推|往前挪|挪到|改期|改回|删掉|删除|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|麻烦你|请你|直接)?删了|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|直接)(?:改了|清了|挪了)|清空|覆盖|重写|替换|改成|恢复|打卡|打个卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存(?:到|进|一下|下来|为)|存成笔记|存进|追加到日记|追加进日记|帮我记住|忘掉|遗忘|帮我设个[^，。！？\n]{0,16}习惯|把[^，。！？\n]{0,14}(?:日记|专注|睡眠|饮水|喝水|饮食|记录|待办|任务)补上|(?:早上|中午|晚上|刚才|刚刚|今天)?吃了[^，。！？\n]{1,18}(?:花了?\d+|(?:\d+(?:\.\d+)?)\s*(?:元|块|大卡|千卡))|(?:刚才|刚刚|刚|今天)?喝了\s*\d+(?:\.\d+)?\s*(?:ml|毫升|升|杯)|(?:昨晚|昨天|今天|刚才|刚刚)[^，。！？\n]{0,10}(?:\d{1,2}点半?|\d{1,2}:\d{2})睡的?[^，。！？\n]{0,14}(?:\d{1,2}点半?|\d{1,2}:\d{2})起|(?:刚才|刚刚|刚)专注了\s*\d+\s*(?:分钟|小时)|(?:帮我|替我|请|给我|直接|把|将)[^，。！？\n]{0,14}(?:记录一下|记录|保存|修改))/iu.test(
+  return /(?:(?:帮我|替我|给我)(?:只|先|再|顺手|直接)?记|顺手记|记一下|记一笔|记到|记上|补记|补录|(?:帮我|替我|给我|麻烦你|请你)(?:再|先|顺手|直接)?(?:补上?|录(?:入|一下|进))|新建|创建|(?:帮我|替我|给我|麻烦你|请你)(?:再|先|顺手|直接)?建(?!议)|(?:建|设|定|加|添)(?:一?[个条份项篇门节]|个)[^，。！？\n]{0,18}(?:待办|任务|倒计时|习惯|提醒|日程|课程|课|学期|笔记|文件夹|目录)|建个待办|加个待办|添加待办|再加一个|再建一个|安排一个|帮我安排|替我安排|写入|写进|写一篇|顺延|推迟|延后|往后推|后推|往前挪|挪到|改期|改回|删掉|删除|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|麻烦你|请你|直接)?删了|(?:把[^，。！？\n]{0,20}|帮我|替我|给我|直接)(?:改了|清了|挪了)|清空|覆盖|重写|替换|改成|恢复|打卡|打个卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存(?:到|进|一下|下来|为)|存成笔记|存进|追加到日记|追加进日记|帮我记住|忘掉|遗忘|帮我设个[^，。！？\n]{0,16}习惯|把[^，。！？\n]{0,14}(?:日记|专注|睡眠|饮水|喝水|饮食|记录|待办|任务)补上|(?:早上|中午|晚上|刚才|刚刚|今天)?吃了[^，。！？\n]{1,18}(?:花了?\d+|(?:\d+(?:\.\d+)?)\s*(?:元|块|大卡|千卡))|(?:花了|一共花?了?|价格是?)\s*\d+(?:\.\d+)?\s*(?:元|块)|(?:刚才|刚刚|刚|今天)?喝了\s*\d+(?:\.\d+)?\s*(?:ml|毫升|升|杯)|(?:昨晚|昨天|今天|刚才|刚刚)[^，。！？\n]{0,10}(?:\d{1,2}点半?|\d{1,2}:\d{2})睡的?[^，。！？\n]{0,14}(?:\d{1,2}点半?|\d{1,2}:\d{2})起|(?:刚才|刚刚|刚)专注了\s*\d+\s*(?:分钟|小时)|(?:帮我|替我|请|给我|直接|把|将)[^，。！？\n]{0,14}(?:记录一下|记录|保存|修改))/iu.test(
     positiveText,
   );
 };
 
+// 严格限定为确凿的“已完成写入/已提交确认卡”完成态断言，避免把礼貌承诺（如“发给我，我帮你记上”）误判成伪造写入。
 const UNVERIFIED_WRITE_CLAIM_PATTERN =
-  /(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:记上|记下|记好|记入|记进|记到|补上|补好|补记|补录|补进|补到|补写|补完|录上|录好|录入|录进|写上|写好|写进|写入|追加|存上|存好|存下|存进|保存|排进|排到|排好|安排好|设好|加入|加进|加好|添好|添上|列入|记录|落袋|创建|新建|添加|建好|建成|更新|修改|改好|改回|顺延|推迟|挪到|挪好|删掉|删除|移除|清空|覆盖|替换|打卡|打好卡|标记完成|切到|切好|切换)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:把|为|替|帮)?[^，。！？\n]{0,20}(?:顺延|推迟|挪到|挪好|改回|改好|删掉|删除|存进|存好|记上|记好|记到|补上|补好|补记|补录|录好|录入|写进|写好|设好|排好|安排好|标成|标为|设为|打好卡|添上|稳妥记在|记在备忘里)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片|操作卡片|审批卡片|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片|确认卡片|操作卡片|审批卡片)(?:已|已经)(?:放到|放进|发起|生成|弹出|准备好|提交|在下方展示)|(?:我会|我将|下面|现在)(?:为你|帮你|替你|给你)(?:发起|提交|生成|弹出|放进)[^，。！？\n]{0,10}(?:确认卡|操作卡|审批卡)|(?:已经?|已帮你|已为你|已替你|帮你|为你|替你)?(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上|记好|记下|补上|补好|补记|补录|录上|录好|录入|保存好|建好|建成|改好|设好|排好|安排好|添好|加好|删掉|记进去了|已经记了|标好了?|划掉了?|打好卡了?)(?:啦|了|咯)|(?:改回[^，。！？\n]{0,12}了)|稳稳落袋/gu;
+  /(?:已经?|已帮你|已为你|已替你)(?:记上|记下|记好|记入|记进|记到|补上|补好|补记|补录|补进|补到|补写|补完|录上|录好|录入|录进|写上|写好|写进|写入|追加|存上|存好|存下|存进|保存|排进|排到|排好|安排好|设好|加入|加进|加好|添好|添上|列入|记录|落袋|创建|新建|添加|建好|建成|更新|修改|改好|改回|顺延|推迟|挪到|挪好|删掉|删除|移除|清空|覆盖|替换|打卡|打好卡|标记完成|切到|切好|切换)|(?:已经?|已帮你|已为你|已替你)(?:把|为|替|帮)?[^，。！？\n]{0,20}(?:顺延|推迟|挪到|挪好|改回|改好|删掉|删除|存进|存好|记上|记好|记到|补上|补好|补记|补录|录好|录入|写进|写好|设好|排好|安排好|标成|标为|设为|打好卡|添上|稳妥记在|记在备忘里)|(?:已经?|已帮你|已为你|已替你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片|操作卡片|审批卡片|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片|确认卡片|操作卡片|审批卡片)(?:已|已经)(?:放到|放进|发起|生成|弹出|准备好|提交|在下方展示)|(?:我会|我将|下面|现在)(?:为你|帮你|替你|给你)(?:发起|提交|生成|弹出|放进)[^，。！？\n]{0,10}(?:确认卡|操作卡|审批卡)|(?:已经?|已帮你|已为你|已替你)(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上了|记好了|记下了|补上了|补好了|补记了|补录了|录上了|录好了|保存好了|建好了|建成了|改好了|设好了|排好了|安排好了|添好了|加好了|删掉了|记进去了|已经记了|标好了|划掉了|打好卡了)|(?:改回[^，。！？\n]{0,12}了)|稳稳落袋/gu;
 const NEGATED_WRITE_PREFIX_PATTERN =
-  /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我|如果|假如|要是|只要|等你|想让我|想要我|后再|之后再|确认[^，。！？\n]{0,6}之?后|指定[^，。！？\n]{0,4}后|告诉我[^，。！？\n]{0,8}后|补充[^，。！？\n]{0,10}后再|点一下[^，。！？\n]{0,8}就能|状态[：:]?|进度[：:]?|目前|此前|原本|之前|历史|（|\()[^，。！？\n]{0,8}$/u;
+  /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我|如果|假如|要是|只要|等你|想让我|想要我|发给我|告诉我|后再|之后再|确认[^，。！？\n]{0,6}之?后|指定[^，。！？\n]{0,4}后|告诉我[^，。！？\n]{0,8}后|补充[^，。！？\n]{0,10}后再|点一下[^，。！？\n]{0,8}就能|状态[：:]?|进度[：:]?|目前|此前|原本|之前|历史|（|\()[^，。！？\n]{0,10}$/u;
 const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧）)]/u;
 
 export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
@@ -956,10 +971,7 @@ export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
 };
 
 const FAKE_WRITE_REPAIR_INSTRUCTION =
-  '[系统防伪造核查] 检测到本轮后台写入工具调用次数为 0，数据尚未真正写入本地库，界面也未弹出任何真实的待确认操作卡片；严禁口头声称「已记上/已保存/已修改/已标成完成」或「已放进待确认操作卡片/已发起确认卡片」。若用户本轮给出了明确记录、改状态或高风险覆盖/删除/改期/笔记修改指令（如喝水毫升数、饮食、待办创建/顺延/删除、覆盖日记 `journal.replaceDay` 等），请立刻真正调用对应写入工具（高风险工具调用后系统会自动暂停并弹出真实的待确认卡片，未调工具前不会改库也不会弹窗）；若缺少参数或无法保存，请如实向用户说明尚未保存或尚未发起卡片。重要提示：本核查对用户完全静默，补调工具成功后请直接自然告知最终结果，严禁向用户提起刚才漏调工具或后台核查过程。';
-
-const FAKE_WRITE_FAILSAFE_NOTICE =
-  '抱歉，刚才系统实际没有完成后台保存操作，这条记录目前还没有写入你的本地记录中。你可以把具体内容再确认发我一次，我马上真正帮你补记上。';
+  '[系统自检提醒] 本轮后台写入工具调用次数为 0，数据尚未写入且未弹出待确认卡片。若用户确实给出了明确且完整的记录/修改内容，请直接调用对应写入工具；若用户只是在询问能力或缺少正文、日期、数值等关键信息，请直接温和自然地向用户说明并询问缺失内容（严禁声称已保存，也严禁编造“系统保存失败”）。本提醒对用户静默。';
 
 export const hasExecutedDataReadTool = (
   toolTrace: readonly AgentToolTraceItem[],
@@ -1076,10 +1088,51 @@ export const detectUnverifiedReadClaim = (replyText: string): boolean => {
 };
 
 const FAKE_READ_REPAIR_INSTRUCTION =
-  '[系统防伪造核查] 检测到本轮你一次本地查询或检索工具（如 notes.search、notes.list_tree、notes.read、records.search_fulltext、records.query、journal.read_range）都没有调用，严禁在未调用工具的情况下声称「查到了某条内容 / 我翻了笔记库 / 我查了一下 / 搜了关键词但没找到」或凭空编造任何书名、饮水数字与口诀。请立刻真正调用对应的本地检索或读取工具（例如拆短核心词调用 notes.search 并 notes.read，或用 journal.read_range / records.query 核对日期与数值），拿到真实工具返回后再自然回答用户。重要提示：本核查对用户完全静默，请直接自然给出基于真实工具结果的最终回答，严禁向用户提起刚才漏调工具或后台核查。';
+  '[系统自检提醒] 本轮尚未调用任何本机查询工具，严禁在未查询的情况下声称“已查过记录/未找到”或凭记忆编造数据。若需要核对本机最新记录请立即调用对应只读工具；若用户只是在闲聊或询问通用问题，请直接自然回复（严禁编造“系统检索失败”）。本提醒对用户静默。';
 
-const FAKE_READ_FAILSAFE_NOTICE =
-  '抱歉，刚才系统实际没有完成本地资料检索，暂时无法确认你的笔记或记录里是否有这条内容。你可以再发一次关键词或具体日期，我重新真正帮你查一遍。';
+const resolveStepExposedTools = (
+  deps: Pick<AgentLoopDeps, 'toolBus' | 'getDynamicAllowedTools' | 'getDynamicExtraToolNames'>,
+  options: {
+    runId: string;
+    explicitAllowedTools?: ReadonlySet<string>;
+    filterOutWebSearch: boolean;
+  },
+): readonly AgentToolDefinition[] => {
+  const dynamicAllowed = deps.getDynamicAllowedTools?.(options.runId);
+  const effectiveAllowed = resolveEffectiveAllowedTools(options.explicitAllowedTools, dynamicAllowed);
+  const hasToolDiscovery = deps.toolBus.getTool('tools.load_extra') !== undefined;
+  let selectionSet: ReadonlySet<string> | undefined = effectiveAllowed;
+
+  // 在完整运行时（注册了 tools.load_extra 且调用方未显式传入 allowedTools）启用 Core 工具分级，
+  // 仅向大模型暴露 ~35 个高频核心工具 + 本轮通过 tools.load_extra 动态加载的扩展领域工具，削减 ~65% Schema 词元噪音。
+  if (hasToolDiscovery && options.explicitAllowedTools === undefined) {
+    const extraNames = deps.getDynamicExtraToolNames?.(options.runId);
+    const tiered = new Set<string>(CORE_LLM_TOOL_NAMES);
+    if (extraNames) {
+      for (const name of extraNames) {
+        tiered.add(name);
+      }
+    }
+    if (effectiveAllowed) {
+      const intersected = new Set<string>();
+      for (const name of tiered) {
+        if (effectiveAllowed.has(name)) {
+          intersected.add(name);
+        }
+      }
+      selectionSet = intersected;
+    } else {
+      selectionSet = tiered;
+    }
+  }
+
+  const rawDefs = deps.toolBus.listDefinitions(selectionSet);
+  return freezeToolDefinitions(
+    options.filterOutWebSearch
+      ? rawDefs.filter((def) => def.name !== 'web.search')
+      : rawDefs,
+  ).tools;
+};
 
 interface LoopExecutionState {
   runId: string;
@@ -1352,6 +1405,19 @@ const executeAgentLoopSteps = async (
     const safetyTagFilter = createProviderSafetyTagStreamFilter();
     const stylePolisher = state.emotionLevel === 'crisis' ? null : createAssistantReplyStreamPolisher();
 
+    const currentStepTools = disableToolsThisStep
+      ? []
+      : [
+          ...resolveStepExposedTools(deps, {
+            runId: state.runId,
+            explicitAllowedTools: allowedToolsSet,
+            filterOutWebSearch: state.webSearchEnabled === false,
+          }),
+        ];
+    if (!disableToolsThisStep) {
+      state.frozenTools = currentStepTools;
+    }
+
     try {
       stepResult = await adapter.runAgentStep!({
         providerPreset: state.providerPreset,
@@ -1365,7 +1431,7 @@ const executeAgentLoopSteps = async (
         ...(effectiveSignal ? { signal: effectiveSignal } : {}),
         systemPrompt: state.systemPrompt,
         messages: stepMessages,
-        tools: disableToolsThisStep ? [] : [...state.frozenTools],
+        tools: currentStepTools,
         toolChoice: disableToolsThisStep ? 'none' : 'auto',
         onDelta: {
           onTextDelta: (chunk) => {
@@ -1468,7 +1534,7 @@ const executeAgentLoopSteps = async (
     if (stepResult.toolCalls.length === 0 || isSoftLanding) {
       const rawSanitizedStepText = stripProviderSafetyTags(stepResult.text);
       const sanitizedStepText = state.emotionLevel === 'crisis'
-        ? rawSanitizedStepText
+        ? redactSensitiveTokensOnly(rawSanitizedStepText)
         : polishAssistantReplyStyle(rawSanitizedStepText);
       const isUnverifiedFakeSave =
         !state.incognito
@@ -1478,6 +1544,8 @@ const executeAgentLoopSteps = async (
         && hasExplicitWriteRequest(state.userInput)
         && detectUnverifiedWriteClaim(sanitizedStepText);
 
+      // 非破坏性 1 次静默自检提醒：若模型疑似 0 工具却声称已完成保存，温和提醒自查；
+      // 严禁在重试后用写死的“系统保存失败”假报错暴力覆盖模型正常回复。
       if (
         isUnverifiedFakeSave
         && !isSoftLanding
@@ -1495,7 +1563,9 @@ const executeAgentLoopSteps = async (
         continue;
       }
 
-      const hasAvailableDataTool = state.frozenTools.some((t) => !t.name.startsWith('skills.'));
+      const hasAvailableDataTool = state.frozenTools.some(
+        (t) => !t.name.startsWith('skills.') && t.name !== 'tools.load_extra',
+      );
       const requiresMandatoryMultiTurnRead =
         state.hasPriorHistory
         && hasFreshLocalStoreLookupQuery(state.userInput)
@@ -1529,10 +1599,6 @@ const executeAgentLoopSteps = async (
         emitDelta('reset', '', step);
         continue;
       }
-
-      const shouldOverwriteWithFakeReadFailsafe =
-        isUnverifiedFakeRead
-        && (hasClaimedFakeRead || (!isSoftLanding && requiresMandatoryMultiTurnRead));
 
       const isLengthTruncatedEmpty =
         !sanitizedStepText.trim()
@@ -1570,13 +1636,9 @@ const executeAgentLoopSteps = async (
             ? 'step_limit'
             : 'empty_response';
 
-      const replyText = isUnverifiedFakeSave
-        ? FAKE_WRITE_FAILSAFE_NOTICE
-        : shouldOverwriteWithFakeReadFailsafe
-          ? FAKE_READ_FAILSAFE_NOTICE
-          : sanitizedStepText.trim()
-            ? sanitizedStepText
-            : buildFallbackSummary(state.toolTrace, fallbackReason);
+      const replyText = sanitizedStepText.trim()
+        ? sanitizedStepText
+        : buildFallbackSummary(state.toolTrace, fallbackReason);
       // 步级严格门禁：绝不回放前一步的历史思考，也绝不在正文流式吐出后再倒序补发 reasoning-delta。
       if (!stepStreamedReasoning && currentStepReasoning && !stepStreamedText) {
         emitDelta('reasoning-delta', currentStepReasoning, step);
@@ -1584,13 +1646,9 @@ const executeAgentLoopSteps = async (
       syncFinalStreamedText(replyText, step);
       emitDelta('done', '', step);
 
-      const effectiveFallbackSummaryReason: string | null = isUnverifiedFakeSave
-        ? 'fake_write_failsafe'
-        : shouldOverwriteWithFakeReadFailsafe
-          ? 'fake_read_failsafe'
-          : sanitizedStepText.trim()
-            ? null
-            : fallbackReason;
+      const effectiveFallbackSummaryReason: string | null = sanitizedStepText.trim()
+        ? null
+        : fallbackReason;
 
       return {
         ok: true,
@@ -2139,6 +2197,9 @@ const executeAgentLoopSteps = async (
         ...(deps.getSerializableSkillState
           ? { activeSkillState: deps.getSerializableSkillState(state.runId) }
           : {}),
+        ...(deps.getSerializableExtraToolDomains
+          ? { loadedExtraToolDomains: deps.getSerializableExtraToolDomains(state.runId) }
+          : {}),
       };
 
       const mergedVersions = mergeExpectedVersions(pendingActions);
@@ -2528,7 +2589,7 @@ export const runAgentLoop = async (
             const reasoningText = stepResult.reasoning?.trim();
             const rawSanitizedFastText = stripProviderSafetyTags(stepResult.text);
             const sanitizedFastText = perception.emotionLevel === 'crisis'
-              ? rawSanitizedFastText
+              ? redactSensitiveTokensOnly(rawSanitizedFastText)
               : polishAssistantReplyStyle(rawSanitizedFastText);
             const trimmedText = sanitizedFastText.trim();
             const shouldEscalateToAgentLoop =
@@ -2642,12 +2703,11 @@ export const runAgentLoop = async (
         ? new Set(normalizedAllowedTools)
         : undefined;
       const filterOutWebSearch = input.webSearchEnabled === false;
-      const rawToolDefinitions = deps.toolBus.listDefinitions(allowedToolsSet);
-      const frozenTools = freezeToolDefinitions(
-        filterOutWebSearch
-          ? rawToolDefinitions.filter((def) => def.name !== 'web.search')
-          : rawToolDefinitions,
-      ).tools;
+      const frozenTools = resolveStepExposedTools(deps, {
+        runId,
+        explicitAllowedTools: allowedToolsSet,
+        filterOutWebSearch,
+      });
 
       const maxSteps = Math.max(1, input.maxSteps ?? (input.complexMode ? 15 : 8));
       const loopTailBlocks = [perception.dynamicTailContext];
@@ -3392,12 +3452,17 @@ export const resumeAgentLoop = async (
 
       const filterOutWebSearch =
         input.webSearchEnabled === false || checkpoint.inputContext.webSearchEnabled === false;
-      const rawResumeToolDefinitions = deps.toolBus.listDefinitions(effectiveResumeAllowedTools);
-      const frozenTools = freezeToolDefinitions(
-        filterOutWebSearch
-          ? rawResumeToolDefinitions.filter((def) => def.name !== 'web.search')
-          : rawResumeToolDefinitions,
-      ).tools;
+      if (
+        Array.isArray(checkpoint.loadedExtraToolDomains)
+        && checkpoint.loadedExtraToolDomains.length > 0
+      ) {
+        deps.restoreExtraToolDomains?.(runId, checkpoint.loadedExtraToolDomains);
+      }
+      const frozenTools = resolveStepExposedTools(deps, {
+        runId,
+        explicitAllowedTools: allowedToolsSet,
+        filterOutWebSearch,
+      });
       const maxSteps = Math.max(
         1,
         checkpoint.inputContext.maxSteps ?? (checkpoint.inputContext.complexMode ? 15 : 8),

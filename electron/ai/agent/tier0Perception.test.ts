@@ -119,13 +119,17 @@ describe('tier0Perception', () => {
       expect(result.clarificationPrompt).toBeUndefined();
     });
 
-    it('routes greetings, thanks, chitchat, and pure general knowledge to fast_path', () => {
+    it('routes pure greetings and thanks to fast_path, and routes non-greeting queries to agent_loop', () => {
       expect(routeTier0('你好').route).toBe('fast_path');
-      expect(routeTier0('谢谢你的建议！').route).toBe('fast_path');
-      expect(routeTier0('Hi there!').route).toBe('fast_path');
-      expect(routeTier0('什么是番茄工作法？').route).toBe('fast_path');
-      expect(routeTier0('如何用 TypeScript 删除数组里的重复元素？').route).toBe('fast_path');
-      expect(routeTier0('今天心情有点低落，随便聊聊').route).toBe('fast_path');
+      expect(routeTier0('谢谢你的建议！').route).toBe('agent_loop');
+      expect(routeTier0('谢谢你').route).toBe('fast_path');
+      expect(routeTier0('Hi').route).toBe('fast_path');
+      expect(routeTier0('早安！').route).toBe('fast_path');
+      // 非纯寒暄问题一律交由大模型在 agent_loop 内自主决定直答还是调工具，不再靠关键词提前截断
+      expect(routeTier0('什么是番茄工作法？').route).toBe('agent_loop');
+      expect(routeTier0('如何用 TypeScript 删除数组里的重复元素？').route).toBe('agent_loop');
+      expect(routeTier0('今天心情有点低落，随便聊聊').route).toBe('agent_loop');
+      expect(routeTier0('能帮我记一下昨天的日记吗？').route).toBe('agent_loop');
     });
 
     it('routes targetless or deictic destructive/edit commands to clarify_first when no view target is bound', () => {
@@ -233,7 +237,7 @@ describe('tier0Perception', () => {
       expect(routeTier0('谢谢你', { hasHistory: true }).route).toBe('fast_path');
     });
 
-    it('routes multi-day state reflection and self-doubt to agent_loop while keeping ordinary single-day chitchat on fast_path', () => {
+    it('routes multi-day state reflection, self-doubt, and emotional chitchat cleanly to agent_loop with emotion guidance', () => {
       expect(
         routeTier0('真不知道咋回事，这几天一坐下看书脑袋就发沉迷糊，我是不是越来越懒了啊？').route,
       ).toBe('agent_loop');
@@ -243,13 +247,17 @@ describe('tier0Perception', () => {
       expect(
         routeTier0('周末两天其实也想稍微收收心看点东西，但怕一坐下就走神发呆，你说我一般啥时候学最容易进状态啊？').route,
       ).toBe('agent_loop');
-      expect(routeTier0('今天心情有点低落，随便聊聊').route).toBe('fast_path');
+      const lowMood = routeTier0('今天心情有点低落，随便聊聊');
+      expect(lowMood.route).toBe('agent_loop');
       expect(
         routeTier0('外面阴沉沉的一直下毛毛雨，我坐在桌前发了半小时呆，一点都不想动。').route,
-      ).toBe('fast_path');
+      ).toBe('agent_loop');
+      const stressed = routeTier0('最近好焦虑，连续失眠睡不着');
+      expect(stressed.route).toBe('agent_loop');
+      expect(stressed.fastPathGuidance).toContain('减压');
     });
 
-    it('routes colloquial exam schedules, study progress dumps, and multi-date schedules to agent_loop while keeping calendar trivia on fast_path (ISS-057)', () => {
+    it('routes colloquial exam schedules, study progress dumps, and general date questions to agent_loop without brittle regex lockouts (ISS-057)', () => {
       const screenshotInput = [
         '1月7号是软件工程2，这个接近于思政的感觉，主要是背。',
         '1月12号是习概，也是纯背。',
@@ -260,13 +268,11 @@ describe('tier0Perception', () => {
       expect(routeTier0('期末考试复习怎么安排比较稳妥？').route).toBe('agent_loop');
       expect(routeTier0('分布式系统还一点没学，离考试只剩两周了').route).toBe('agent_loop');
       expect(routeTier0('3月15号要开题答辩').route).toBe('agent_loop');
-
-      // 通用节日/历史知识问答仍走 fast_path
-      expect(routeTier0('10月1日是什么节日？').route).toBe('fast_path');
-      expect(routeTier0('历史上5月4日发生了什么？').route).toBe('fast_path');
+      expect(routeTier0('10月1日是什么节日？').route).toBe('agent_loop');
+      expect(routeTier0('历史上5月4日发生了什么？').route).toBe('agent_loop');
     });
 
-    it('routes first-turn colloquial writes, timers, settings, trash, and typos to agent_loop without breaking general knowledge', () => {
+    it('routes first-turn colloquial writes, timers, settings, trash, and typos to agent_loop while keeping pure greetings on fast_path', () => {
       const colloquialAgentInputs = [
         '中午吃了黄焖鸡花了22块',
         '昨晚两点半睡的',
@@ -288,8 +294,9 @@ describe('tier0Perception', () => {
         expect(routeTier0(input, { hasHistory: false }).route, input).toBe('agent_loop');
       }
 
-      expect(routeTier0('什么是番茄工作法？').route).toBe('fast_path');
+      expect(routeTier0('什么是番茄工作法？').route).toBe('agent_loop');
       expect(routeTier0('你好').route).toBe('fast_path');
+      expect(routeTier0('收到').route).toBe('fast_path');
     });
   });
 
@@ -314,6 +321,7 @@ describe('tier0Perception', () => {
       expect(tail).toContain('- 本地时间:');
       expect(tail).toContain('- 逻辑今日:');
       expect(tail).toContain('- 本周区间:');
+      expect(tail).toContain('- 本周日历: 周一 12-07 · 周二 12-08 · 周三 12-09 · 周四 12-10 · 周五 12-11(今) · 周六 12-12 · 周日 12-13');
       expect(tail).toContain('morning');
       expect(tail).toContain('stressed');
       expect(tail).toContain('/tasks');
@@ -324,21 +332,19 @@ describe('tier0Perception', () => {
       expect(tail).toContain('filter=pending');
       expect(tail).toContain('[回复篇幅与表达风格]');
       expect(tail).toContain('detailed（详尽充实');
-      expect(tail).toContain('450～750 字');
-      expect(tail).toContain('80～200 字');
+      expect(tail).toContain('400～700 字');
+      expect(tail).toContain('80～180 字');
       expect(tail).toContain('长破折号');
-      expect(tail).toContain('并不是');
-      expect(tail).toContain('「而是」「而在于」');
-      expect(tail).toContain('禁尾巴');
+      expect(tail.length).toBeLessThan(850);
     });
 
-    it('adapts replyLength guidance cleanly across detailed, balanced, and concise without fragmenting concise output', () => {
+    it('adapts replyLength guidance cleanly across detailed, balanced, and concise without bloated rules', () => {
       const balanced = analyzeTier0Perception('今天下班好累啊', {
         nowIso: '2026-12-11T20:00:00+08:00',
         replyLength: 'balanced',
       });
       expect(balanced.dynamicTailContext).toContain('balanced（中等均衡）');
-      expect(balanced.dynamicTailContext).toContain('220～380 字');
+      expect(balanced.dynamicTailContext).toContain('180～360 字');
 
       const concise = analyzeTier0Perception('今天下班好累啊', {
         nowIso: '2026-12-11T20:00:00+08:00',
@@ -346,14 +352,12 @@ describe('tier0Perception', () => {
       });
       expect(concise.dynamicTailContext).toContain('concise（简洁直接）');
       expect(concise.dynamicTailContext).toContain('80～150 字');
-      expect(concise.dynamicTailContext).toContain('严禁拆成');
 
       const defaultDetailed = analyzeTier0Perception('今天下班好累啊', {
         nowIso: '2026-12-11T20:00:00+08:00',
       });
       expect(defaultDetailed.dynamicTailContext).toContain('detailed（详尽充实');
-      expect(defaultDetailed.dynamicTailContext).toContain('2～4 个紧扣当前具体人/事/场景现起的 Markdown 分块小标题');
-      expect(defaultDetailed.dynamicTailContext).toContain('严禁为了凑字数写成操作教程');
+      expect(defaultDetailed.dynamicTailContext).toContain('绝不为凑字数写教程');
     });
   });
 });

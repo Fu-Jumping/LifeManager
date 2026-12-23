@@ -678,7 +678,7 @@ export function useAIAssistantTurnOrchestration({
       const activePage = activeEntryContext?.currentPage ?? 'ai-assistant';
       const resolvedExplicitSkill =
         quickModeSnapshot?.skillName
-        ?? (isWeeklyReflectionTurn ? 'periodic-reflection' : undefined);
+        ?? (isWeeklyReflectionTurn ? 'reflection-and-insights' : undefined);
       const resolvedExplicitSkillMeta = resolvedExplicitSkill
         ? {
             ...(quickModeSnapshot ? { modeId: quickModeSnapshot.id, modeLabel: quickModeSnapshot.label } : {}),

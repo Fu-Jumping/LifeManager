@@ -391,7 +391,7 @@ describe('agentLoop', () => {
       });
 
       const result = await runAgentLoop(
-        createBaseInput({ input: '随便聊聊吧', enableStreaming: true }),
+        createBaseInput({ input: '你好', enableStreaming: true }),
         {
           apiKey: 'sk-ok',
           toolBus,
@@ -1581,7 +1581,7 @@ describe('agentLoop', () => {
       db.close();
     });
 
-    it('detects unverified fake-save claims and triggers corrective retry or honest failsafe notice', async () => {
+    it('detects genuine fake-save claims with a single silent nudge, NEVER overwrites replies with fake errors, and never false-positives on capability questions', async () => {
       const { db, pendingRunRepo } = createInMemoryPendingRepo();
 
       expect(detectUnverifiedWriteClaim('好，300ml 已经记上了，今天这杯算是稳稳落袋。')).toBe(true);
@@ -1589,8 +1589,14 @@ describe('agentLoop', () => {
       expect(detectUnverifiedWriteClaim('还没标成已完成，请再确认一次。')).toBe(false);
       expect(detectUnverifiedWriteClaim('还没有帮你记上，请告诉我具体毫升数。')).toBe(false);
       expect(detectUnverifiedWriteClaim('要不要顺手帮你记下来？')).toBe(false);
+      expect(detectUnverifiedWriteClaim('可以呀！你把昨天想记的内容发给我，我帮你记上。')).toBe(false);
       expect(hasExplicitWriteRequest('对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。')).toBe(true);
       expect(hasExplicitWriteRequest('帮我直接把刚才那条标成已完成吧。')).toBe(true);
+      // 生产真故障回归（Incident 1）：能力询问句绝不能误判为显式写请求；但混合补价+顺便提问的复合句仍保留补录检测
+      expect(hasExplicitWriteRequest('能帮我记一下昨天的日记吗？')).toBe(false);
+      expect(hasExplicitWriteRequest('你可以帮我建任务吗？')).toBe(false);
+      expect(hasExplicitWriteRequest('能帮我改一下日程吗')).toBe(false);
+      expect(hasExplicitWriteRequest('哦对了花了 22 块，顺便问下你能帮我管课表不？')).toBe(true);
 
       const waterTool: AgentRegisteredTool = {
         definition: {
@@ -1608,7 +1614,36 @@ describe('agentLoop', () => {
         }),
       };
 
-      // Case 1: Model fakes save on step 1, then calls water.setAmount after corrective retry
+      // Case 0: Incident 1 full regression ("你好" -> "能帮我记一下昨天的日记吗？") passes through cleanly in 1 step with ZERO overwrite
+      let capabilityCalls = 0;
+      const capabilityRegistry = createTestRegistry(async () => {
+        capabilityCalls += 1;
+        return {
+          surface: 'chat-completions',
+          message: 'polite-offer',
+          text: '可以呀！你想在昨天的日记里写些什么呢？直接发我就行，我马上帮你记上。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const capRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-capability-question-no-false-positive',
+          input: '能帮我记一下昨天的日记吗？',
+          history: [
+            { role: 'user', content: '你好' },
+            { role: 'assistant', content: '你好呀，有什么需要帮忙的吗？' },
+          ],
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([waterTool]), pendingRunRepo, registry: capabilityRegistry },
+      );
+      expect(capRes.status).toBe('completed');
+      expect(capabilityCalls).toBe(1);
+      expect(capRes.replyText).toBe('可以呀！你想在昨天的日记里写些什么呢？直接发我就行，我马上帮你记上。');
+      expect(capRes.replyText).not.toContain('系统实际没有完成后台保存操作');
+      expect(capRes.diagnostics?.fallbackSummaryReason).toBeNull();
+
+      // Case 1: Model fakes save on step 1, then calls water.setAmount after 1 silent corrective nudge
       let stepCall = 0;
       const retryRegistry = createTestRegistry(async () => {
         stepCall += 1;
@@ -1657,27 +1692,41 @@ describe('agentLoop', () => {
       expect(retryRes.toolTrace.some((t) => t.toolName === 'water.setAmount' && t.status === 'succeeded')).toBe(true);
       expect(retryRes.replyText).toContain('300ml 温水记进今天饮水里');
 
-      // Case 2: Model stubbornly refuses to call tool even on retry -> failsafe refuses to lie
-      const stubbornRegistry = createTestRegistry(async () => ({
-        surface: 'responses',
-        message: 'stubborn-fake',
-        text: '已经帮你记好啦！',
-        toolCalls: [],
-        finishReason: 'stop',
-      }));
+      // Case 2: Model declines to call tool even after 1 silent nudge -> keep model reply intact, NEVER violently overwrite with fake system error
+      let stubbornCalls = 0;
+      const stubbornRegistry = createTestRegistry(async () => {
+        stubbornCalls += 1;
+        if (stubbornCalls === 1) {
+          return {
+            surface: 'responses',
+            message: 'stubborn-fake',
+            text: '已经帮你记好啦！',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'honest-after-nudge',
+          text: '抱歉，我确认了一下刚才确实没能直接记上，你告诉我具体时间我再帮你录入。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
 
-      const failsafeRes = await runAgentLoop(
+      const noOverwriteRes = await runAgentLoop(
         createBaseInput({
-          runId: 'run-fake-save-failsafe',
+          runId: 'run-fake-save-no-violent-overwrite',
           input: '对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。',
         }),
         { apiKey: 'sk-ok', toolBus: createMockToolBus([waterTool]), pendingRunRepo, registry: stubbornRegistry },
       );
 
-      expect(failsafeRes.status).toBe('completed');
-      expect(failsafeRes.toolTrace).toHaveLength(0);
-      expect(failsafeRes.replyText).toContain('还没有写入你的本地记录中');
-      expect(failsafeRes.replyText).not.toContain('已经帮你记好啦');
+      expect(noOverwriteRes.status).toBe('completed');
+      expect(stubbornCalls).toBe(2);
+      expect(noOverwriteRes.replyText).toContain('刚才确实没能直接记上');
+      expect(noOverwriteRes.replyText).not.toContain('系统实际没有完成后台保存操作');
+      expect(noOverwriteRes.diagnostics?.fallbackSummaryReason).toBeNull();
 
       db.close();
     });
@@ -1757,7 +1806,7 @@ describe('agentLoop', () => {
       const fastRes = await runAgentLoop(
         createBaseInput({
           runId: 'run-polish-fast-stream',
-          input: '外面下着小雨好懒啊',
+          input: '早安',
           enableStreaming: true,
         }),
         {
@@ -1818,7 +1867,7 @@ describe('agentLoop', () => {
       expect(loopRes.replyText).toBe('真正消耗人的往往不是那一下落差，而是落差之后反复琢磨，这样很累。\n`不是A，而是B` 原样保留。');
       expect(loopStreamed.join('')).toBe(loopRes.replyText);
 
-      // 3. Crisis safety bypass: exact phrasing & em-dash untouched
+      // 3. Crisis safety bypass: exact phrasing & em-dash untouched, while leaked API secrets are still redacted
       const crisisStreamed: string[] = [];
       const crisisText = '此刻不是你一个人在扛，而是请立刻联系身边信任的亲友——并拨打 12356。';
       const crisisRegistry = createTestRegistry(async (req) => {
@@ -1855,6 +1904,33 @@ describe('agentLoop', () => {
       expect(crisisRes.emotionLevel).toBe('crisis');
       expect(crisisRes.replyText).toBe(crisisText);
       expect(crisisStreamed.join('')).toBe(crisisText);
+
+      // 3b. Crisis mode still redacts leaked API tokens without touching supportive wording
+      const crisisSecretText = '你现在并不孤单——请立刻拨打 12356，不要保存 sk-1234567890abcdefghij123456。';
+      const crisisSecretRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-crisis-secret-redact',
+          input: '我不想活了',
+          enableStreaming: false,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: createTestRegistry(async () => ({
+            surface: 'responses',
+            message: 'crisis-secret',
+            text: crisisSecretText,
+            toolCalls: [],
+            finishReason: 'stop',
+          })),
+        },
+      );
+      expect(crisisSecretRes.emotionLevel).toBe('crisis');
+      expect(crisisSecretRes.replyText).toContain('12356');
+      expect(crisisSecretRes.replyText).toContain('——');
+      expect(crisisSecretRes.replyText).not.toContain('sk-1234567890');
+      expect(crisisSecretRes.replyText).toContain('「已隐藏密钥片段」');
 
       db.close();
     });
@@ -1947,24 +2023,39 @@ describe('agentLoop', () => {
       expect(repairedRes.toolTrace.some((t) => t.toolName === 'notes.search' && t.status === 'succeeded')).toBe(true);
       expect(repairedRes.replyText).toContain('先确认无后效性');
 
-      // 3) Case 2: 拒不调用检索工具 -> 保底诚实提示
-      const stubbornMissRegistry = createTestRegistry(async () => ({
-        surface: 'responses',
-        message: 'stubborn-fake-miss',
-        text: '我查了笔记，没有找到相关文件。',
-        toolCalls: [],
-        finishReason: 'stop',
-      }));
-      const failsafeRes = await runAgentLoop(
+      // 3) Case 2: 经 1 次静默重查提醒后模型仍不调工具 -> 保留模型自身答复，不再暴力覆写成假系统错误
+      let stubbornReadCalls = 0;
+      const stubbornMissRegistry = createTestRegistry(async () => {
+        stubbornReadCalls += 1;
+        if (stubbornReadCalls === 1) {
+          return {
+            surface: 'responses',
+            message: 'stubborn-fake-miss',
+            text: '我查了笔记，没有找到相关文件。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'honest-after-nudge',
+          text: '抱歉，我刚才没能顺利检索笔记库，你告诉我笔记标题我再帮你找。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const noReadOverwriteRes = await runAgentLoop(
         createBaseInput({
-          runId: 'run-fake-read-failsafe',
+          runId: 'run-fake-read-no-violent-overwrite',
           input: '帮我翻一下笔记里写的优化口诀是什么？',
         }),
         { apiKey: 'sk-ok', toolBus: createMockToolBus([notesSearchTool]), pendingRunRepo, registry: stubbornMissRegistry },
       );
-      expect(failsafeRes.status).toBe('completed');
-      expect(failsafeRes.toolTrace).toHaveLength(0);
-      expect(failsafeRes.replyText).toContain('实际没有完成本地资料检索');
+      expect(noReadOverwriteRes.status).toBe('completed');
+      expect(stubbornReadCalls).toBe(2);
+      expect(noReadOverwriteRes.toolTrace).toHaveLength(0);
+      expect(noReadOverwriteRes.replyText).toContain('没能顺利检索笔记库');
+      expect(noReadOverwriteRes.replyText).not.toContain('实际没有完成本地资料检索');
 
       // 4) Case 3: 真调了 notes.search 且确实查无结果 -> 正常放行不误伤
       const emptyNotesTool: AgentRegisteredTool = {
@@ -2259,7 +2350,7 @@ describe('agentLoop', () => {
           providerPreset: 'deepseek',
           baseUrl: 'https://api.deepseek.com/v1',
           model: 'deepseek-chat',
-          input: '随便聊聊吧',
+          input: '你好',
           enableStreaming: true,
         }),
         {
@@ -2693,7 +2784,7 @@ describe('agentLoop', () => {
       expect(reasoningIndices).toEqual([0]);
       expect(firstTextIdx).toBeGreaterThan(reasoningIndices[0]!);
 
-      // 3. RC-3: 触发 fake_write_failsafe 覆盖流式文本时发射 replace-final-reply 保证流式终态与 replyText 完全一致
+      // 3. 核验单次静默重跑时发射 reset 清理误流文本，且不会暴力覆盖最终回复，流式与落库严格一致
       const deleteTaskTierBTool: AgentRegisteredTool = {
         definition: {
           name: 'task.softDelete',
@@ -2725,21 +2816,25 @@ describe('agentLoop', () => {
           };
         },
       };
-      const failsafeEvents: Array<{ kind: string; payload: string }> = [];
+      const nudgeStreamEvents: Array<{ kind: string; payload: string }> = [];
+      let nudgeStep = 0;
       const fakeWriteRegistry = createTestRegistry(async (req) => {
-        const fakeText = '优先级已经改回第一象限了。';
-        req.onDelta?.onTextDelta?.(fakeText);
+        nudgeStep += 1;
+        const text = nudgeStep === 1
+          ? '优先级已经改回第一象限了。'
+          : '抱歉，目前没找到可修改的目标，你把任务全名发我我来帮你改。';
+        req.onDelta?.onTextDelta?.(text);
         return {
           surface: 'chat-completions',
-          message: 'fake',
-          text: fakeText,
+          message: `nudge-${nudgeStep}`,
+          text,
           toolCalls: [],
           finishReason: 'stop',
         };
       });
       const fakeWriteRes = await runAgentLoop(
         createBaseInput({
-          runId: 'run-rc3-failsafe-sync',
+          runId: 'run-rc3-nudge-stream-sync',
           input: '把「高数真题」优先级改回第一象限',
           enableStreaming: true,
         }),
@@ -2749,31 +2844,34 @@ describe('agentLoop', () => {
           pendingRunRepo,
           registry: fakeWriteRegistry,
           onStreamDelta: (_id, evt) => {
-            failsafeEvents.push(evt);
+            nudgeStreamEvents.push(evt);
           },
         },
       );
-      expect(fakeWriteRes.diagnostics?.fallbackSummaryReason).toBe('fake_write_failsafe');
+      expect(fakeWriteRes.diagnostics?.fallbackSummaryReason).toBeNull();
+      expect(nudgeStep).toBe(2);
       let renderedText = '';
-      for (const evt of failsafeEvents) {
+      for (const evt of nudgeStreamEvents) {
         if (evt.kind === 'reset') renderedText = '';
         else if (evt.kind === 'text-delta') renderedText += evt.payload;
         else if (evt.kind === 'replace-final-reply') renderedText = evt.payload;
       }
       expect(renderedText).toBe(fakeWriteRes.replyText);
 
-      // 3b. RC-1 S03 回归：拦截「设好了 / 记到 / 排好了」空口写入声称，放行否定与条件句
-      expect(detectUnverifiedWriteClaim('倒计时设好了：「数据结构期末考试」定在 2027 年 1 月 5 日。')).toBe(true);
+      // 3b. 核验明确完成声称（已设好/已经记到/已经安排好）与礼貌提议/否定句的精确边界
+      expect(detectUnverifiedWriteClaim('倒计时已经设好了：「数据结构期末考试」定在 2027 年 1 月 5 日。')).toBe(true);
       expect(detectUnverifiedWriteClaim('明天上午 10:00 到 11:30 的待办「刷二叉树专项题」已经记到日程里了。')).toBe(true);
-      expect(detectUnverifiedWriteClaim('明天上午的复习安排好了。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('明天上午的复习已经安排好了。')).toBe(true);
       expect(detectUnverifiedWriteClaim('倒计时还没设好，等我确认日期后再帮你设好。')).toBe(false);
       expect(detectUnverifiedWriteClaim('需要我帮你设好这个倒计时吗？')).toBe(false);
       expect(detectUnverifiedWriteClaim('等你把时间安排好了告诉我一声就行。')).toBe(false);
 
       // 3c. 系统提示词瘦身与防膨胀守卫
-      expect(DEFAULT_AGENT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(2500);
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT.length).toBeLessThanOrEqual(2000);
       expect(DEFAULT_AGENT_SYSTEM_PROMPT).toMatch(/部分成功|部分失败/);
       expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('不可撤销');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('requireConfirmation: true');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('tools.load_extra');
 
       // 4. RC-5 WC-01: resumeAgentLoop 禁止 modifiedArgsByToolCallId 换靶修改 taskId，且不消耗原待审批卡片
       const pauseRegistry = createTestRegistry(async () => ({
@@ -3138,6 +3236,305 @@ describe('agentLoop', () => {
 
       await runScenario('reject');
       await runScenario('approve');
+    });
+
+    it('exposes only Core tools initially when tools.load_extra is registered, expands dynamically after tools.load_extra, and preserves loaded extra domains across HITL resume', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const fixedNow = () => '2026-12-23T11:00:00+08:00';
+      const loadedDomainsByRun = new Map<string, Set<string>>();
+
+      const loadExtraTool: AgentRegisteredTool = {
+        definition: {
+          name: 'tools.load_extra',
+          description: '按需加载低频领域工具',
+          parameters: {
+            type: 'object',
+            properties: { domains: { type: 'array', items: { type: 'string' } } },
+            required: ['domains'],
+          },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async (args, ctx) => {
+          const domains = Array.isArray(args.domains) ? args.domains.map(String) : [];
+          let set = loadedDomainsByRun.get(ctx.runId);
+          if (!set) {
+            set = new Set();
+            loadedDomainsByRun.set(ctx.runId, set);
+          }
+          for (const d of domains) set.add(d);
+          return { kind: 'ok', summary: `已加载 ${domains.join('、')}`, data: { loadedDomains: domains } };
+        },
+      };
+
+      const coreReadTool: AgentRegisteredTool = {
+        definition: {
+          name: 'records.query',
+          description: '核心查询',
+          parameters: { type: 'object', properties: {} },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => ({ kind: 'ok', summary: 'ok', data: {} }),
+      };
+
+      const extraTierBTool: AgentRegisteredTool = {
+        definition: {
+          name: 'habit.archive',
+          description: '归档习惯（低频 Tier B）',
+          parameters: {
+            type: 'object',
+            properties: { habitId: { type: 'string' } },
+            required: ['habitId'],
+          },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async (args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'tc-arch';
+          if (ctx.approvedToolCallIds?.has(callId)) {
+            return { kind: 'ok', summary: `已归档习惯 ${String(args.habitId)}`, mutatedCollections: ['habits'] };
+          }
+          return {
+            kind: 'needs_approval',
+            draft: {
+              toolCallId: callId,
+              toolName: 'habit.archive',
+              riskTier: 'tier_b',
+              label: '归档习惯',
+              summary: `将归档习惯 ${String(args.habitId)}`,
+              args,
+              expectedVersions: [],
+              idempotencyKey: `arch_${callId}`,
+            },
+          };
+        },
+      };
+
+      const toolBus = createMockToolBus([loadExtraTool, coreReadTool, extraTierBTool]);
+      const exposedPerStep: string[][] = [];
+      let callCount = 0;
+
+      const registry = createTestRegistry(async (req) => {
+        callCount += 1;
+        exposedPerStep.push((req.tools ?? []).map((t) => t.name));
+        if (callCount === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'load-extra',
+            text: '',
+            toolCalls: [
+              {
+                id: 'tc-load-extra',
+                name: 'tools.load_extra',
+                argumentsRaw: '{"domains":["habits_manage"]}',
+                argumentsParsed: { domains: ['habits_manage'] },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (callCount === 2) {
+          return {
+            surface: 'chat-completions',
+            message: 'archive-habit',
+            text: '',
+            toolCalls: [
+              {
+                id: 'tc-archive-1',
+                name: 'habit.archive',
+                argumentsRaw: '{"habitId":"h-1"}',
+                argumentsParsed: { habitId: 'h-1' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'done',
+          text: '已将对应习惯归档。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const domainDeps = {
+        getDynamicExtraToolNames: (runId: string) => {
+          const domains = loadedDomainsByRun.get(runId);
+          return domains?.has('habits_manage') ? new Set(['habit.archive']) : undefined;
+        },
+        getSerializableExtraToolDomains: (runId: string) => {
+          const domains = loadedDomainsByRun.get(runId);
+          return domains ? [...domains] : undefined;
+        },
+        restoreExtraToolDomains: (runId: string, domains: readonly string[]) => {
+          loadedDomainsByRun.set(runId, new Set(domains));
+        },
+      };
+
+      const paused = await runAgentLoop(
+        createBaseInput({ runId: 'run-dynamic-extra', input: '把背单词那个习惯归档掉' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry, now: fixedNow, ...domainDeps },
+      );
+
+      expect(paused.status).toBe('awaiting_approval');
+      // Step 1 only had Core tools (records.query + tools.load_extra), NOT habit.archive
+      expect(exposedPerStep[0]).toEqual(['records.query', 'tools.load_extra']);
+      // Step 2 dynamically expanded to include habit.archive
+      expect(exposedPerStep[1]).toEqual(['habit.archive', 'records.query', 'tools.load_extra']);
+
+      // Simulate restart: wipe in-memory map before resuming, verify checkpoint restores loadedExtraToolDomains
+      loadedDomainsByRun.clear();
+      const resumed = await resumeAgentLoop(
+        {
+          runId: 'run-dynamic-extra',
+          approvedToolCallIds: ['tc-archive-1'],
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-23T11:01:00+08:00',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry, now: fixedNow, ...domainDeps },
+      );
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(exposedPerStep[2]).toContain('habit.archive');
+
+      db.close();
+    });
+
+    it('executes Tier A diary write immediately while bundling multiple task.create({ requireConfirmation: true }) drafts into one partial-approval card (Incident 2)', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const fixedNow = () => '2026-12-23T12:00:00+08:00';
+      let diarySaved = false;
+      const createdTitles: string[] = [];
+
+      const diaryTool: AgentRegisteredTool = {
+        definition: {
+          name: 'journal.appendDailySummary',
+          description: '追加日记',
+          parameters: { type: 'object', properties: { date: { type: 'string' }, text: { type: 'string' } } },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async () => {
+          diarySaved = true;
+          return { kind: 'ok', summary: '已追加 2026-12-22 日记', mutatedCollections: ['journals'] };
+        },
+      };
+
+      const taskTool: AgentRegisteredTool = {
+        definition: {
+          name: 'task.create',
+          description: '新建任务',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              planDate: { type: 'string' },
+              requireConfirmation: { type: 'boolean' },
+            },
+          },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'tc-task';
+          const title = String(args.title ?? '');
+          if (args.requireConfirmation === true && !ctx.approvedToolCallIds?.has(callId)) {
+            return {
+              kind: 'needs_approval',
+              draft: {
+                toolCallId: callId,
+                toolName: 'task.create',
+                riskTier: 'tier_b',
+                label: '创建任务',
+                summary: `新建任务「${title}」（${String(args.planDate ?? '')}）`,
+                args,
+                expectedVersions: [],
+                idempotencyKey: `idem_${callId}`,
+              },
+            };
+          }
+          createdTitles.push(title);
+          return { kind: 'ok', summary: `已新建任务「${title}」`, mutatedCollections: ['tasks'] };
+        },
+      };
+
+      let step = 0;
+      const registry = createTestRegistry(async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'composite-diary-and-tasks',
+            text: '',
+            toolCalls: [
+              {
+                id: 'tc-diary-1',
+                name: 'journal.appendDailySummary',
+                argumentsRaw: '{"date":"2026-12-22","text":"今日复盘..."}',
+                argumentsParsed: { date: '2026-12-22', text: '今日复盘...' },
+              },
+              {
+                id: 'tc-task-1',
+                name: 'task.create',
+                argumentsRaw: '{"title":"把实验报告再改出来一版（上午）","planDate":"2026-12-23","requireConfirmation":true}',
+                argumentsParsed: { title: '把实验报告再改出来一版（上午）', planDate: '2026-12-23', requireConfirmation: true },
+              },
+              {
+                id: 'tc-task-2',
+                name: 'task.create',
+                argumentsRaw: '{"title":"看一篇分布式系统笔记（下午）","planDate":"2026-12-23","requireConfirmation":true}',
+                argumentsParsed: { title: '看一篇分布式系统笔记（下午）', planDate: '2026-12-23', requireConfirmation: true },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'composite-done',
+          text: '已按你勾选的项创建 1 条今日待办。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const toolBus = createMockToolBus([diaryTool, taskTool]);
+      const paused = await runAgentLoop(
+        createBaseInput({ runId: 'run-composite-diary', input: '以下内容帮我写进昨天的日记：【明日计划】- [ ] 实验报告 - [ ] 分布式笔记' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry, now: fixedNow },
+      );
+
+      expect(paused.status).toBe('awaiting_approval');
+      expect(diarySaved).toBe(true);
+      expect(createdTitles).toEqual([]);
+      expect(paused.pendingActions).toHaveLength(2);
+      expect(paused.pendingActions!.map((d) => d.toolCallId)).toEqual(['tc-task-1', 'tc-task-2']);
+      expect(paused.replyText).toContain('已先为你完成');
+      expect(paused.replyText).toContain('2026-12-22 日记');
+
+      // User unchecks the second task and approves only the first
+      const resumed = await resumeAgentLoop(
+        {
+          runId: 'run-composite-diary',
+          approvedToolCallIds: ['tc-task-1'],
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-23T12:01:00+08:00',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry, now: fixedNow },
+      );
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(createdTitles).toEqual(['把实验报告再改出来一版（上午）']);
+
+      db.close();
     });
   });
 });

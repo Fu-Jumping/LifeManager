@@ -150,6 +150,16 @@ const polishInlineLine = (line: string): string => {
 };
 
 /**
+ * 仅执行明文敏感密钥/令牌脱敏（不改写任何标点与措辞），用于危机态等跳过润色路径的兜底安全保护。
+ */
+export const redactSensitiveTokensOnly = (text: string): string => {
+  if (typeof text !== 'string' || !text) {
+    return '';
+  }
+  return text.replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
+};
+
+/**
  * 收尾表达润色主函数：
  * 自动保护 ```` ``` ```` 与 `~~~` 围栏代码块、行内代码、Markdown 表格行与 `>` 引用行，
  * 温和替换普通正文中的偶发长破折号 `——`（保留学年区间与书名/引号署名），

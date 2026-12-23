@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-11（Phase A–E AI Agent 运行时、SQLite v2 / FTS5、工具总线、14 项内置技能、双层画像记忆中心、无痕控件与分层评测文档同步）
+最后更新时间：2026-12-23（AI 助手架构级减法重构：拆除暴力回复覆写与脆弱关键词路由、Core 工具分级 + `tools.load_extra` 按需加载、15 套技能合并为 6 套权威技能、聊天内联可勾选确认卡片与 `eval:wild` 野生盲测集同步）
 
 ## 1. 模块边界
 
@@ -1439,4 +1439,14 @@ UI 实现注意：
 - **撤销覆盖保护与全工具可逆性（RC-5）**：全部 50 项 `writeTools` 在写事务归一化完成后附加 `postWriteCheck` 指纹，聊天「立即撤销」检出用户后续手动编辑时弹出 `PaperModal`（`ai-undo-conflict-modal`）确认后再决定是否强制覆盖；`resumeAgentLoop` 拦截 `modifiedArgsByToolCallId` 跨实体换靶；`memory.forget` 升级为 `deleted_at` 软遗忘并支持聊天一键恢复；8/9 项 `notesTools` 与 `focus.stop({ save: true })` 全部接入一键撤销。
 - **工具契约、错误文案与健康数据兼容（RC-6）**：`userFacingCopy.ts` 新增工具错误白名单翻译并补齐 `study_preference` 等画像中文字段名；`DietRecord` 补齐 `calories`；`sleep.upsert` 支持「到/至」时间段、纯午睡记录与 20–100 百分制评分映射，睡眠页同步支持纯午睡安全渲染与跨午夜前一日跳转提示。
 - **系统提示词、15 套技能与工具描述瘦身（2026-12-22 专项）**：`DEFAULT_AGENT_SYSTEM_PROMPT` 从 4,450 字压降至 1,480 字（-66.7%），删除 40+ 罗列式英文黑名单例词、补齐部分失败分项回报与撤销边界，并在 `agentLoop.test.ts` 加入 `<= 2500` 字防膨胀守卫；15 份 `SKILL.md` 总字符数从 20,416 字压降至 12,049 字（-41.0%），Level 1 索引 token 稳定在 `[700, 980]`；同步清洗工具顶层 `description` 中的无必要内部技术术语（`FTS5`、`Tier B`、权限枚举与集合英文括注），不改动任何 `parameters` schema。
-- **常驻真人化评测体系升级（2026-12-22 续）**：实施计划见 `docs/plans/2026-12-22-permanent-real-user-eval-suite-plan.md`——离线 L1 新增 `guardAndSkillFuzz.test.ts` 与 `hitlUndoAndSecurityStress.test.ts`（共用 `isolatedWorkspaceHarness.ts`）；新增 `electron/ai/eval/realUser/` 与 `npm run eval:real`（24 组 7 大类高对抗固定多轮剧本）及 `npm run eval:persona`（5 组动态 AI 扮演真人 + 模拟中途手动改库 + 双版 MD/HTML 报告）；`npm run eval:l4` 从 5 项冒烟升级为 10 项成品包真机桌面交互与关窗生命周期验收。
+- **常驻真人化评测体系升级（2026-12-22 续）**：实施计划见 `docs/plans/2026-12-22-permanent-real-user-eval-suite-plan.md`——离线 L1 新增 `guardAndSkillFuzz.test.ts` 与 `hitlUndoAndSecurityStress.test.ts`（共用 `isolatedWorkspaceHarness.ts`）；新增 `electron/ai/eval/realUser/` 与 `npm run eval:real`（24 组 7 大类高对抗固定多轮剧本）及 `npm run eval:persona`（18 组动态 AI 扮演真人 + 模拟中途手动改库 + 双版 MD/HTML 报告）；`npm run eval:l4` 从 5 项冒烟升级为 10 项成品包真机桌面交互与关窗生命周期验收。
+
+### 架构级减法重构（2026-12-23）
+
+依据两例生产级真实手工翻车复盘与用户 `112` 拍板，实施计划见 `docs/plans/2026-12-23-ai-architecture-simplification-refactor-plan.md`：
+
+- **拆除暴力回复覆写与脆弱正则路由**：彻底移除 `agentLoop.ts` 中将模型正常回复覆盖成“后台保存失败 / 本地资料检索失败”的硬覆写逻辑；保留确定性硬安全底线（危机安全直通 + 危机态仍脱敏密钥、明文凭据拒写、`user_locked` 禁覆写、`local_only`/`excluded_from_ai` 隐私隔离、Tier B 审批、OCC 版本锁、50+ 工具撤销、无痕隔离、`local-recall`/`emotional-support` 物理只读）；`tier0Perception.ts` 拆除脆弱通识/领域关键词黑名单，仅危机、纯寒暄直通 `fast_path`、首轮无目标修改/删除走 `clarify_first`，其余一律进入 `agent_loop`，并在 `[动态运行上下文]` 注入 7 天本周日历映射（自动识别星期与日期矛盾）。
+- **高频 Core 工具面 + `tools.load_extra` 按需扩展**：新增 `electron/ai/tools/toolCatalogTiers.ts` 与 `electron/ai/tools/toolDiscoveryTools.ts`；`toolBus` 完整保留全部 99 项注册工具（95 项对模型开放 + 4 项 Tier C，外部 MCP/CLI 与 50+ 撤销零改动），单步默认仅向大模型挂载 42 项高频 Core 工具，其余 53 项按 7 个领域包通过 `tools.load_extra({ domains })` 按需挂载并随 HITL SQLite 检查点持久化恢复。
+- **15 套技能合并为 6 套权威技能**：通过 `git rm` 退场 12 个重叠旧技能目录，沉淀为 `capture-and-triage`、`planning-and-study`、`reflection-and-insights`、`notes-knowledge-curator`、`local-recall`、`emotional-support`（`skillLoader.ts` 内置 12 项历史别名零破坏兼容）；`skillHintRouter.ts` 移除 13 条竞争性关键词路由，仅保留「存入笔记」前缀与纯低落情绪支持。
+- **复合输入默认打包可勾选确认卡 + 聊天内联勾选 UI**：`task.create` 新增可选 `requireConfirmation?: boolean`（经 `hitlGate.ts` 升为 Tier B）；粘贴日记模板、群/教务通知或会议纪要时主记录（昨日日记、三餐等）直接落库，未勾选 `[ ]` 项/明日计划/截止待办批量打包进同一张可勾选确认卡；`AgentPendingApprovalCard.tsx` 在聊天 `inline-summary` 形态直接开放逐项勾选框与「确认执行（已选 N/M 项）」「在工作台细调」「取消操作」按钮。
+- **无脚本野生盲测集 `eval:wild`**：新增 `electron/ai/eval/realUser/wildBlindCases.ts`、`wildBlind.runner.ts`、`scripts/eval/run-eval-wild.mjs`（`W01`–`W10` 共 10 组真实盲测，覆盖能力试探、500 字复合模板部分取消勾选、半截话补价、原始微信群通知、否定/假设陷阱、跨主题急转弯、`tools.load_extra` 按需扩展、矛盾日期、深度思考与安全底线），真机 DeepSeek 复跑达到 10/10 PASS。

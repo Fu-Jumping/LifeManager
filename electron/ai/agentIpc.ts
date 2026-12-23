@@ -80,6 +80,12 @@ import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
 import { createSignatureTools } from './tools/signatureTools';
 import { createSkillTools } from './tools/skillTools';
+import { createToolDiscoveryTools } from './tools/toolDiscoveryTools';
+import {
+  getToolsForExtraDomains,
+  isValidExtraToolDomain,
+  type ExtraToolDomainId,
+} from './tools/toolCatalogTiers';
 import type { AgentToolBus } from './tools/toolContract';
 import { createAgentToolRegistry } from './tools/toolRegistry';
 import { createWriteTools } from './tools/writeTools';
@@ -138,6 +144,10 @@ export interface AIAgentService {
 }
 
 const HIGH_STEP_BUDGET_SKILLS = new Set<string>([
+  'reflection-and-insights',
+  'capture-and-triage',
+  'planning-and-study',
+  // 向后兼容旧技能名
   'periodic-reflection',
   'diary-deep-analysis',
   'health-and-rhythm-detective',
@@ -193,6 +203,7 @@ export const createAIAgentService = (
   const resumeIdempotencyKeyByToolCallId = new Map<string, string>();
   const committedExecutionKeys = new Set<string>();
   const skillStatesByRun = new Map<string, RunSkillState>();
+  const extraToolDomainsByRun = new Map<string, Set<ExtraToolDomainId>>();
   const incognitoRunIds = new Set<string>();
   const ephemeralPendingRuns = new Map<string, AgentPendingRun>();
   const pruneEphemeralPendingRuns = (): void => {
@@ -459,12 +470,27 @@ export const createAIAgentService = (
       },
     }));
 
+    const toolDiscoveryTools = createToolDiscoveryTools({
+      getToolBus: () => toolBus,
+      onLoadExtraDomains: (activeRunId, domains) => {
+        let existing = extraToolDomainsByRun.get(activeRunId);
+        if (!existing) {
+          existing = new Set<ExtraToolDomainId>();
+          extraToolDomainsByRun.set(activeRunId, existing);
+        }
+        for (const domain of domains) {
+          existing.add(domain);
+        }
+      },
+    });
+
     const toolBus = createAgentToolRegistry([
       ...readTools,
       ...notesTools,
       ...focusControlTools,
       ...signatureTools,
       ...skillTools,
+      ...toolDiscoveryTools,
       ...wrappedWriteTools,
       ...wrappedMemoryTools,
     ]);
@@ -689,6 +715,15 @@ export const createAIAgentService = (
           const state = skillStatesByRun.get(activeRunId);
           return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
         },
+        getDynamicExtraToolNames: (activeRunId) => {
+          const domains = extraToolDomainsByRun.get(activeRunId);
+          if (!domains || domains.size === 0) return undefined;
+          return new Set(getToolsForExtraDomains([...domains]));
+        },
+        getSerializableExtraToolDomains: (activeRunId) => {
+          const domains = extraToolDomainsByRun.get(activeRunId);
+          return domains && domains.size > 0 ? [...domains] : undefined;
+        },
         getDynamicMinMaxSteps: resolveDynamicMinMaxSteps,
         ...(memoryTailContext ? { memoryTailContext } : {}),
         onStreamDelta: emitDelta,
@@ -730,6 +765,7 @@ export const createAIAgentService = (
     } finally {
       activeRunIds.delete(runId);
       skillStatesByRun.delete(runId);
+      extraToolDomainsByRun.delete(runId);
       explicitWriteByRun.delete(runId);
       if (ephemeralPendingRuns.get(runId)?.status !== 'awaiting_approval') {
         incognitoRunIds.delete(runId);
@@ -845,6 +881,21 @@ export const createAIAgentService = (
             const state = skillStatesByRun.get(activeRunId);
             return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
           },
+          getDynamicExtraToolNames: (activeRunId) => {
+            const domains = extraToolDomainsByRun.get(activeRunId);
+            if (!domains || domains.size === 0) return undefined;
+            return new Set(getToolsForExtraDomains([...domains]));
+          },
+          getSerializableExtraToolDomains: (activeRunId) => {
+            const domains = extraToolDomainsByRun.get(activeRunId);
+            return domains && domains.size > 0 ? [...domains] : undefined;
+          },
+          restoreExtraToolDomains: (activeRunId, rawDomains) => {
+            const valid = rawDomains.filter(isValidExtraToolDomain);
+            if (valid.length > 0) {
+              extraToolDomainsByRun.set(activeRunId, new Set(valid));
+            }
+          },
           getDynamicMinMaxSteps: resolveDynamicMinMaxSteps,
           getSerializableSkillState: (activeRunId) => {
             const state = skillStatesByRun.get(activeRunId);
@@ -866,6 +917,7 @@ export const createAIAgentService = (
     } finally {
       inFlightResumeRunIds.delete(input.runId);
       skillStatesByRun.delete(input.runId);
+      extraToolDomainsByRun.delete(input.runId);
       if (ephemeralPendingRuns.get(input.runId)?.status !== 'awaiting_approval') {
         incognitoRunIds.delete(input.runId);
       }

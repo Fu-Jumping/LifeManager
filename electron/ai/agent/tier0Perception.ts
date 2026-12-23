@@ -54,24 +54,21 @@ const buildReplyLengthGuidance = (replyLength: AIReplyLength): string[] => {
   if (replyLength === 'concise') {
     lines.push(
       '- 回复篇幅档位: concise（简洁直接）',
-      '- 篇幅与排版要求: 控制在 80～150 字左右（2～4 句完整自然的中文口语或精炼要点）；每句话保持主谓宾完整连贯，严禁拆成“懂了。”“确实。”“没问题。”这类单词加标点的零散碎句。',
+      '- 篇幅与排版要求: 控制在 80～150 字左右，直接说清结果与要点，保持完整自然的中文口语。',
     );
   } else if (replyLength === 'balanced') {
     lines.push(
       '- 回复篇幅档位: balanced（中等均衡）',
-      '- 篇幅与排版要求: 保持 220～380 字左右的舒展自然回答，用 2～3 个连贯的口语自然段把话接透，无需强加分块小标题（仅在列举多项时按需使用简明分点）；遇到简短道别或“我去洗洗/涂护手霜/活动下”等轻收尾时自然控制在 60～150 字即可，不硬拽长度，也不要顺口推销记账。',
+      '- 篇幅与排版要求: 常规回复保持 180～360 字左右的舒展自然口语；简短问候、确认或收尾自然简短回应即可，不硬拽字数。',
     );
   } else {
     lines.push(
-      '- 回复篇幅档位: detailed（详尽充实，按话题含金量弹性展开，严禁为凑字数注水写教程）',
-      '- 篇幅与排版原则:',
-      '  1. 实质性对话、情绪纠结、吐槽、提问探讨或需要查近期记录解惑的回合：充分展开到 450～750 字左右，清晰划分出 2～4 个紧扣当前具体人/事/场景现起的 Markdown 分块小标题（### ...），块内既有接地气口语正文也穿插真正有干货的分点（严禁使用「先说说我看到的」「可以试试这样缓一缓」「小结」「总结」「行动建议」「我的看法」等固定套话标题）。',
-      '  2. 简短过渡、道别或“去做一件日常小事”的轻回合（例如「我去涂点护手霜继续摸鱼会儿」「我去活动下脖子喝口水」「我去窗边站两分钟透透气」「我去拿本书，回见」「下楼觅食去啦，拜拜」「晚安」「先这样吧」）：严禁为了凑字数写成操作教程或分块科普（绝不把涂护手霜、喝水、转脖子、道别写成多标题指南），用 80～200 字以内的 1～2 段轻松自然口语温暖接住并收尾即可（不加 ### 小标题、不列分点）。',
-      '  3. 去注水、禁尾巴与防车轱辘话：每轮都要回应眼前的新话题、给出新视角，绝不重复本对话前几轮已用过的小标题或整段分析，严禁在相邻几轮里翻来覆去车轱辘复读同一套“放盆水 / 加湿器 / 上午九点到十一点图书馆 / 转脖子”的套话建议；更严禁在闲聊、安抚、推荐吃食或轻操作后的普通闲聊结尾顺嘴附带“回来告诉我吃了什么我帮你记上 / 后面又喝了告诉我我接着帮你记 / 要不要帮你追加到今天日记 / 告诉我几点睡着我帮你补准”等任何记账或写日记邀约。',
+      '- 回复篇幅档位: detailed（详尽充实，按话题弹性展开）',
+      '- 篇幅与排版要求: 实质探讨、复盘分析或多项梳理可展开至 400～700 字并按需分点或加紧扣主题的小标题；简短寒暄、道别或日常轻对话保持 80～180 字自然回应，绝不为凑字数写教程。',
     );
   }
   lines.push(
-    '- 语言去机器味硬禁令: 严禁出现「我懂」「我完全懂」「我理解你」、长破折号（——）以及「而是」「而在于」字样（即彻底禁用任何「不是/并不是/从来不是……而是……」「不在于……而在于……」对照转折句，不要先否定再转折，直接正面说出原因，例如用「主要是因为……」「说白了就是……」「多半是……」）；严禁写成孤立单词配句号的零散超短句。',
+    '- 表达风格: 使用自然诚实的简体中文口语，避免机械套话（「我懂」「我完全懂」）、生硬长破折号（——）及内部代码术语。',
   );
   return lines;
 };
@@ -142,38 +139,6 @@ const DEICTIC_TARGET_PATTERN =
 const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
-const PERSONAL_DOMAIN_PATTERN =
-  /(?:任务|待办|代办|优先级|象限|日程|计划|截止|ddl|项目|进度|专注|悬浮窗|开始计时|番茄钟|(?:开|启|来|跑|开始|设|倒数|计|来个|开个|记个).{0,4}番茄|番茄(?:计时|倒计时)|习惯|打卡|睡眠|睡了|睡的|睡得|午睡|几小时|几点睡|作息|饮食|吃饭|吃了|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|喝了|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|考试|期末|期中|补考|缓考|考前|备考|复习|预习|背书|纯背|刷题|冲刺|挂科|绩点|学分|没学|一点没学|还没学|还没开始学|补课|答辩|结课|考纲|考点|深色模式|浅色模式|换日点?|切换主题|改主题|把主题|主题(?:色|改成|换成|切换)|叫我|称呼我|回收站|交房租|要交|(?:明天|后天|大后天).{0,6}(?:交|开会|答辩|汇报|面试|体检|截止|出发|复查)|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search|exams?|midterms?|finals?|revision|study\s+plan|cramming)\b)/iu;
-
-const EXPLICIT_MONTH_DAY_GLOBAL_PATTERN =
-  /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?:\d{4}-)?(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01]))/gu;
-
-const CALENDAR_TRIVIA_PATTERN =
-  /(?:什么节日|是什么节|哪个节日|历史上|历史事件|哪一年|起源|来历|由来|为什么定在|是谁的生日)/u;
-
-const SINGLE_DATE_PERSONAL_SCHEDULE_PATTERN =
-  /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号])\s*(?:左右|前后|上午|下午|晚上|早上|中午)?\s*(?:是|要|有|交|考|去|开|答辩|截止|汇报|面试|体检|返校|放假|出发|聚餐|复查|见)/u;
-
-const hasPersonalDateSchedule = (normalized: string): boolean => {
-  if (CALENDAR_TRIVIA_PATTERN.test(normalized)) {
-    return false;
-  }
-  const dateMatches = normalized.match(EXPLICIT_MONTH_DAY_GLOBAL_PATTERN);
-  if (dateMatches && dateMatches.length >= 2) {
-    return true;
-  }
-  return SINGLE_DATE_PERSONAL_SCHEDULE_PATTERN.test(normalized);
-};
-
-const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
-  /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|今晚|昨晚|下周[一二三四五六日天]|本周[一二三四五六日天]|帮我查|帮我看看|查下|看下|看看我|查一下我|替我记|帮我记|记一下|记一笔|记到|记上|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
-
-const PERSONAL_STATE_REFLECTION_PATTERN =
-  /(?:(?:这几天|最近几天|这阵子|近几天|连着几天|最近[老总一]).{0,18}(?:迷糊|发沉|犯困|没劲|累|状态|懒|效率|没干成|没做成|断掉|乱糟糟|抽干)|(?:这周|这一周|本周|上周).{0,18}(?:没干成|没做成|啥也没|稀里糊涂|成就感|挫败|效率|状态)|(?:当初|以前|之前|\d{1,2}\s*月).{0,14}(?:为啥|为什么|怎么|定下|选了|选这个|写过)|(?:我一般|平时我).{0,10}(?:啥时候|什么时候).{0,8}(?:学|效率|状态))/u;
-
-const CONCRETE_WRITE_INTENT_PATTERN =
-  /(?:创建|新建|建个|建一个|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改一改|改动|改掉|改回|改成|重命名|更新|编辑|调整|改期|顺延|推迟|延后|往后推|后推|往前挪|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
-
 const GREETING_OR_CHITCHAT_ONLY_PATTERN =
   /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
 
@@ -231,6 +196,19 @@ const computeWeekBounds = (logicalToday: string, startOfWeek: 0 | 1): { start: s
   const start = new Date(Date.UTC(year, month - 1, day - diffToStart)).toISOString().slice(0, 10);
   const end = new Date(Date.UTC(year, month - 1, day - diffToStart + 6)).toISOString().slice(0, 10);
   return { start, end };
+};
+
+const formatWeekCalendarStrip = (weekStartIso: string, logicalToday: string): string => {
+  const [year, month, day] = weekStartIso.split('-').map(Number);
+  const parts: string[] = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const dt = new Date(Date.UTC(year, month - 1, day + offset));
+    const iso = dt.toISOString().slice(0, 10);
+    const weekday = WEEKDAY_LABELS[dt.getUTCDay()] ?? '';
+    const md = iso.slice(5);
+    parts.push(`${weekday} ${md}${iso === logicalToday ? '(今)' : ''}`);
+  }
+  return parts.join(' · ');
 };
 
 /**
@@ -411,38 +389,10 @@ export const routeTier0 = (
     };
   }
 
-  // 4. 命中个人数据域、记忆/规律/精力预算或具体读写动作时进入 agent_loop。
-  const hasPersonalDomain = PERSONAL_DOMAIN_PATTERN.test(normalized);
-  const hasPersonalPossessive = PERSONAL_POSSESSIVE_OR_QUERY_PATTERN.test(normalized);
-  const hasPersonalStateReflection = PERSONAL_STATE_REFLECTION_PATTERN.test(normalized);
-  const hasPersonalDateScheduleCue = hasPersonalDateSchedule(normalized);
-  const hasBoundAction = hasBoundViewTarget(options.activeViewContext)
-    && DESTRUCTIVE_OR_EDIT_VERB_PATTERN.test(normalized);
-  const isGeneralHowTo = GENERIC_QUESTION_HOWTO_PATTERN.test(normalized)
-    && !hasPersonalDomain
-    && !hasPersonalPossessive
-    && !hasPersonalDateScheduleCue;
-  const hasConcreteWriteIntent = !isGeneralHowTo && CONCRETE_WRITE_INTENT_PATTERN.test(normalized);
-
-  if (
-    hasPersonalDomain ||
-    hasPersonalPossessive ||
-    hasPersonalStateReflection ||
-    hasPersonalDateScheduleCue ||
-    hasBoundAction ||
-    hasConcreteWriteIntent
-  ) {
-    return { route: 'agent_loop' };
-  }
-
-  // 多轮连续对话中的后续非寒暄提问（即使省略了“我/我的”代词），统一保持在 agent_loop 以防丢失工具能力。
-  if (options.hasHistory === true) {
-    return { route: 'agent_loop' };
-  }
-
-  // 5. 纯闲聊/情绪倾诉/通用知识问答走 fast_path。
+  // 4. 其余非纯寒暄输入一律进入 agent_loop，由大模型自主判断是否需要查库、执行工具或直接自然回复，
+  // 彻底废除脆弱关键词预判，避免将真实提问误拦在无工具快通道。
   return {
-    route: 'fast_path',
+    route: 'agent_loop',
     ...(emotionLevel === 'distressed'
       ? { fastPathGuidance: DISTRESSED_FAST_PATH_GUIDANCE }
       : emotionLevel === 'stressed'
@@ -474,6 +424,7 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
     `- 本地时间: ${localDateTime} ${weekdayLabel} (${timeZone})`,
     `- 逻辑今日: ${logicalToday} (换日点 ${String(dayStartHour).padStart(2, '0')}:00)`,
     `- 本周区间: ${weekBounds.start} ~ ${weekBounds.end} (周起始: ${startOfWeek === 0 ? '周日' : '周一'})`,
+    `- 本周日历: ${formatWeekCalendarStrip(weekBounds.start, logicalToday)}`,
     `- 昼夜时段: ${circadianWindow} (${CIRCADIAN_WINDOW_LABELS[circadianWindow]})`,
     `- 情绪状态: ${emotionLevel}`,
   ];

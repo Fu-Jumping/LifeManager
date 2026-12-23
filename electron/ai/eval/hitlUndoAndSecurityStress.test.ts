@@ -1358,7 +1358,7 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       const parsedCheckpoint = JSON.parse(rawPending!.stateJson) as {
         activeSkillState?: { activePrimary?: string | null };
       };
-      expect(parsedCheckpoint.activeSkillState?.activePrimary).toBe('task-and-energy-planning');
+      expect(parsedCheckpoint.activeSkillState?.activePrimary).toBe('planning-and-study');
 
       // Simulate full app restart: close SQLite and reopen fresh service
       const { registry: reg2, requests: requestsAfterRestart } = createScriptedRegistry(handler);

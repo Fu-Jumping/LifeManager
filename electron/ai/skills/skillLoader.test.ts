@@ -17,8 +17,10 @@ import { createFocusControlTools } from '../tools/focusControlTools';
 import { createMemoryTools } from '../tools/memoryTools';
 import { createReadTools } from '../tools/readTools';
 import { createSignatureTools } from '../tools/signatureTools';
+import { createToolDiscoveryTools } from '../tools/toolDiscoveryTools';
 import { createWriteTools } from '../tools/writeTools';
 import {
+  SKILL_NAME_ALIASES,
   activateSkillInRun,
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
@@ -28,27 +30,19 @@ import {
   loadSkillCatalog,
   parseSkillMarkdown,
   readSkillReference,
+  resolveCanonicalSkillName,
   resolveDefaultSkillsRoot,
   serializeRunSkillState,
 } from './skillLoader';
 import { createSkillTools } from '../tools/skillTools';
 
 const EXPECTED_BUILTIN_SKILLS = [
-  { name: 'academic-coaching', category: 'planning', composability: 'primary', refs: ['formula-and-diagram-guide.md'] },
-  { name: 'brain-dump-triage', category: 'capture', composability: 'primary', refs: [] },
-  { name: 'daily-checkin-and-closing', category: 'capture', composability: 'primary', refs: [] },
-  { name: 'diary-deep-analysis', category: 'analysis', composability: 'primary', refs: [] },
+  { name: 'capture-and-triage', category: 'capture', composability: 'primary', refs: [] },
   { name: 'emotional-support', category: 'steward', composability: 'overlay', refs: [] },
-  { name: 'focus-session-coach', category: 'planning', composability: 'primary', refs: [] },
-  { name: 'health-and-rhythm-detective', category: 'analysis', composability: 'primary', refs: [] },
   { name: 'local-recall', category: 'analysis', composability: 'primary', refs: [] },
-  { name: 'memory-and-profile-steward', category: 'steward', composability: 'primary', refs: [] },
   { name: 'notes-knowledge-curator', category: 'analysis', composability: 'primary', refs: [] },
-  { name: 'output-formatting-aesthetics', category: 'steward', composability: 'overlay', refs: ['format-matrix.md'] },
-  { name: 'periodic-reflection', category: 'analysis', composability: 'primary', refs: ['weekly-template.md'] },
-  { name: 'project-and-milestone-coaching', category: 'planning', composability: 'primary', refs: [] },
-  { name: 'quick-capture-organizer', category: 'capture', composability: 'primary', refs: [] },
-  { name: 'task-and-energy-planning', category: 'planning', composability: 'primary', refs: [] },
+  { name: 'planning-and-study', category: 'planning', composability: 'primary', refs: ['formatting-and-study-guide.md'] },
+  { name: 'reflection-and-insights', category: 'analysis', composability: 'primary', refs: ['weekly-template.md'] },
 ] as const;
 
 const estimatePromptTokens = (text: string): number => {
@@ -83,6 +77,10 @@ const collectAllRealTools = (catalog = loadSkillCatalog()) => {
     catalog,
     getRunSkillState: () => createRunSkillState(),
   });
+  const discoveryTools = createToolDiscoveryTools({
+    getToolBus: () => ({ getTool: () => undefined }),
+    onLoadExtraDomains: () => undefined,
+  });
   focusRuntime.dispose();
 
   return [
@@ -93,6 +91,7 @@ const collectAllRealTools = (catalog = loadSkillCatalog()) => {
     ...focusControlTools,
     ...signatureTools,
     ...skillTools,
+    ...discoveryTools,
   ];
 };
 
@@ -202,39 +201,44 @@ describe('skillLoader', () => {
     });
   });
 
-  describe('built-in 15-skill catalog & Level 1/2/3 loading', () => {
-    it('discovers all 15 built-in skills and 3 references sorted deterministically ascending by name', () => {
+  describe('built-in 6-skill canonical catalog, aliases & Level 1/2/3 loading', () => {
+    it('discovers all 6 built-in canonical skills and 2 references sorted deterministically ascending by name', () => {
       const root = resolveDefaultSkillsRoot();
       expect(path.basename(root)).toBe('skills');
 
       const catalog = loadSkillCatalog(root);
-      expect(catalog.skills).toHaveLength(15);
+      expect(catalog.skills).toHaveLength(6);
+      expect(catalog.byName.size).toBe(6);
       expect(catalog.skills.map((s) => s.summary.name)).toEqual(
         EXPECTED_BUILTIN_SKILLS.map((s) => s.name),
       );
 
+      let totalBodyChars = 0;
       for (const expected of EXPECTED_BUILTIN_SKILLS) {
         const record = catalog.byName.get(expected.name);
         expect(record, `missing built-in skill ${expected.name}`).toBeDefined();
         expect(record!.summary.category).toBe(expected.category);
         expect(record!.summary.composability).toBe(expected.composability);
         expect(record!.summary.references).toEqual([...expected.refs]);
-        expect(record!.body.length).toBeGreaterThan(80);
+        expect(record!.body.length).toBeGreaterThanOrEqual(450);
+        expect(record!.body.length).toBeLessThanOrEqual(900);
+        totalBodyChars += record!.body.length;
       }
+      expect(totalBodyChars).toBeLessThanOrEqual(5500);
 
       const byCategory = catalog.skills.reduce<Record<string, number>>((acc, item) => {
         acc[item.summary.category] = (acc[item.summary.category] ?? 0) + 1;
         return acc;
       }, {});
       expect(byCategory).toEqual({
-        capture: 3,
-        planning: 4,
-        analysis: 5,
-        steward: 3,
+        capture: 1,
+        planning: 1,
+        analysis: 3,
+        steward: 1,
       });
     });
 
-    it('ensures only local-recall and emotional-support declare read-only allowed-tools while 13 guidance skills remain unrestricted', () => {
+    it('ensures only local-recall and emotional-support declare read-only allowed-tools (+ tools.load_extra) while 4 guidance skills remain unrestricted', () => {
       const catalog = loadSkillCatalog();
       const realToolNames = collectAllRealToolNames(catalog);
 
@@ -249,7 +253,7 @@ describe('skillLoader', () => {
         .map((skill) => skill.name)
         .filter((name) => !guardrailSkillNames.has(name));
 
-      expect(guidanceSkillNames).toHaveLength(13);
+      expect(guidanceSkillNames).toHaveLength(4);
       for (const guidanceName of guidanceSkillNames) {
         const guidanceSkill = catalog.byName.get(guidanceName)!;
         expect(
@@ -279,46 +283,36 @@ describe('skillLoader', () => {
         'web.search',
       ];
 
-      const emotional = catalog.byName.get('emotional-support')!;
-      expect(emotional.summary.allowedTools).toBeDefined();
-      expect(emotional.summary.allowedTools).toHaveLength(22);
-      for (const blockedTool of forbiddenWriteTools) {
-        expect(emotional.summary.allowedTools).not.toContain(blockedTool);
+      for (const guardrailName of ['emotional-support', 'local-recall'] as const) {
+        const skill = catalog.byName.get(guardrailName)!;
+        expect(skill.summary.allowedTools).toBeDefined();
+        expect(skill.summary.allowedTools).toHaveLength(23);
+        expect(skill.summary.allowedTools).toContain('tools.load_extra');
+        for (const blockedTool of forbiddenWriteTools) {
+          expect(skill.summary.allowedTools).not.toContain(blockedTool);
+        }
+        for (const requiredReadOnlyTool of [
+          'context.get_daily_snapshot',
+          'journal.read_range',
+          'patterns.correlate',
+          'planning.get_energy_budget',
+          'chat.search_history',
+          'notes.meta_get',
+          'taskOccurrences.list',
+          'dietFavorites.list',
+          'settings.get_public',
+          'focus.get_live_snapshot',
+          'memory.audit_list',
+          'skills.load',
+          'skills.read_reference',
+          'tools.load_extra',
+        ]) {
+          expect(skill.summary.allowedTools).toContain(requiredReadOnlyTool);
+        }
       }
-      for (const requiredReadOnlyTool of [
-        'context.get_daily_snapshot',
-        'journal.read_range',
-        'patterns.correlate',
-        'planning.get_energy_budget',
-        'chat.search_history',
-        'notes.meta_get',
-        'taskOccurrences.list',
-        'dietFavorites.list',
-        'settings.get_public',
-        'focus.get_live_snapshot',
-        'memory.audit_list',
-        'skills.load',
-      ]) {
-        expect(emotional.summary.allowedTools).toContain(requiredReadOnlyTool);
-      }
-
-      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
-      expect(formatting.forbidWithEmotion).toEqual(['distressed', 'crisis']);
-
-      const localRecall = catalog.byName.get('local-recall')!;
-      expect(localRecall.summary.allowedTools).toBeDefined();
-      expect(localRecall.summary.allowedTools).toHaveLength(22);
-      for (const blockedTool of forbiddenWriteTools) {
-        expect(localRecall.summary.allowedTools).not.toContain(blockedTool);
-      }
-      expect(localRecall.summary.allowedTools).toContain('records.query');
-      expect(localRecall.summary.allowedTools).toContain('notes.read');
-      expect(localRecall.summary.allowedTools).toContain('memory.search');
-      expect(localRecall.summary.allowedTools).toContain('patterns.correlate');
-      expect(localRecall.summary.allowedTools).toContain('chat.search_history');
     });
 
-    it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {
+    it('builds a byte-deterministic, compact Level 1 index prompt for all 6 skills', () => {
       const catalogA = loadSkillCatalog();
       const catalogB = loadSkillCatalog();
       const promptA = buildLevel1SkillsIndexPrompt(catalogA);
@@ -332,40 +326,70 @@ describe('skillLoader', () => {
       }
 
       const estimatedTokens = estimatePromptTokens(promptA);
-      expect(estimatedTokens).toBeGreaterThanOrEqual(700);
-      expect(estimatedTokens).toBeLessThanOrEqual(980);
+      expect(estimatedTokens).toBeGreaterThanOrEqual(250);
+      expect(estimatedTokens).toBeLessThanOrEqual(650);
     });
 
-    it('loads Level 2 body cleanly and returns null for unknown skills', () => {
+    it('transparently resolves all 12 legacy skill aliases to the 6 canonical skills', () => {
       const catalog = loadSkillCatalog();
-      const loaded = loadSkillBody(catalog, 'task-and-energy-planning');
-      expect(loaded).not.toBeNull();
-      expect(loaded!.summary.name).toBe('task-and-energy-planning');
-      expect(loaded!.body).toContain('planning.get_energy_budget');
+      expect(Object.keys(SKILL_NAME_ALIASES)).toHaveLength(12);
 
+      for (const [legacySlug, canonicalSlug] of Object.entries(SKILL_NAME_ALIASES)) {
+        expect(resolveCanonicalSkillName(legacySlug)).toBe(canonicalSlug);
+        expect(catalog.byName.has(legacySlug)).toBe(true);
+        const byMap = catalog.byName.get(legacySlug);
+        expect(byMap?.summary.name).toBe(canonicalSlug);
+
+        const loaded = loadSkillBody(catalog, legacySlug);
+        expect(loaded).not.toBeNull();
+        expect(loaded!.summary.name).toBe(canonicalSlug);
+      }
+
+      expect(resolveCanonicalSkillName('capture-and-triage')).toBe('capture-and-triage');
+      expect(resolveCanonicalSkillName('   ')).toBe('');
       expect(loadSkillBody(catalog, 'non-existent-skill')).toBeNull();
       expect(loadSkillBody(catalog, '   ')).toBeNull();
     });
 
-    it('reads valid Level 3 references and blocks path traversal / non-markdown / missing files', () => {
+    it('reads valid Level 3 references (canonical + legacy aliases) and blocks path traversal / non-markdown / missing files', () => {
       const catalog = loadSkillCatalog();
 
-      const weekly = readSkillReference(catalog, 'periodic-reflection', 'weekly-template.md');
+      const weekly = readSkillReference(catalog, 'reflection-and-insights', 'weekly-template.md');
       expect(weekly.ok).toBe(true);
       if (weekly.ok) {
+        expect(weekly.skillName).toBe('reflection-and-insights');
         expect(weekly.content).toContain('本周真实足迹');
       }
 
-      const matrix = readSkillReference(catalog, 'output-formatting-aesthetics', 'format-matrix.md');
-      expect(matrix.ok).toBe(true);
-      if (matrix.ok) {
-        expect(matrix.content).toContain('sampleDays');
+      const legacyWeekly = readSkillReference(catalog, 'periodic-reflection', 'weekly-template.md');
+      expect(legacyWeekly.ok).toBe(true);
+      if (legacyWeekly.ok) {
+        expect(legacyWeekly.skillName).toBe('reflection-and-insights');
+        expect(legacyWeekly.content).toContain('本周真实足迹');
       }
 
-      const formula = readSkillReference(catalog, 'academic-coaching', 'formula-and-diagram-guide.md');
-      expect(formula.ok).toBe(true);
-      if (formula.ok) {
-        expect(formula.content).toContain('KaTeX');
+      const studyGuide = readSkillReference(catalog, 'planning-and-study', 'formatting-and-study-guide.md');
+      expect(studyGuide.ok).toBe(true);
+      if (studyGuide.ok) {
+        expect(studyGuide.skillName).toBe('planning-and-study');
+        expect(studyGuide.content).toContain('KaTeX');
+        expect(studyGuide.content).toContain('sampleDays');
+      }
+
+      const legacyMatrix = readSkillReference(catalog, 'output-formatting-aesthetics', 'format-matrix.md');
+      expect(legacyMatrix.ok).toBe(true);
+      if (legacyMatrix.ok) {
+        expect(legacyMatrix.skillName).toBe('planning-and-study');
+        expect(legacyMatrix.fileName).toBe('formatting-and-study-guide.md');
+        expect(legacyMatrix.content).toContain('sampleDays');
+      }
+
+      const legacyFormula = readSkillReference(catalog, 'academic-coaching', 'formula-and-diagram-guide.md');
+      expect(legacyFormula.ok).toBe(true);
+      if (legacyFormula.ok) {
+        expect(legacyFormula.skillName).toBe('planning-and-study');
+        expect(legacyFormula.fileName).toBe('formatting-and-study-guide.md');
+        expect(legacyFormula.content).toContain('KaTeX');
       }
 
       const deniedInputs = [
@@ -381,14 +405,14 @@ describe('skillLoader', () => {
         '',
       ];
       for (const badFile of deniedInputs) {
-        const res = readSkillReference(catalog, 'periodic-reflection', badFile);
+        const res = readSkillReference(catalog, 'reflection-and-insights', badFile);
         expect(res.ok, `expected path_denied for ${badFile}`).toBe(false);
         if (!res.ok) {
           expect(res.code).toBe('path_denied');
         }
       }
 
-      const missingRef = readSkillReference(catalog, 'periodic-reflection', 'missing.md');
+      const missingRef = readSkillReference(catalog, 'reflection-and-insights', 'missing.md');
       expect(missingRef).toMatchObject({ ok: false, code: 'not_found' });
 
       const missingSkill = readSkillReference(catalog, 'unknown-skill', 'weekly-template.md');
@@ -493,61 +517,66 @@ describe('skillLoader', () => {
       const catalog = loadSkillCatalog();
       const state = createRunSkillState('neutral');
 
-      const planning = catalog.byName.get('task-and-energy-planning')!;
-      const diary = catalog.byName.get('diary-deep-analysis')!;
-      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
+      const planning = catalog.byName.get('planning-and-study')!;
+      const reflection = catalog.byName.get('reflection-and-insights')!;
       const emotional = catalog.byName.get('emotional-support')!;
 
       const first = activateSkillInRun(state, planning);
       expect(first.ok).toBe(true);
-      expect(state.activePrimary).toBe('task-and-energy-planning');
+      expect(state.activePrimary).toBe('planning-and-study');
 
-      const secondPrimary = activateSkillInRun(state, diary);
+      const secondPrimary = activateSkillInRun(state, reflection);
       expect(secondPrimary).toMatchObject({
         ok: false,
         code: 'composability_conflict',
       });
-      expect(state.activePrimary).toBe('task-and-energy-planning');
+      expect(state.activePrimary).toBe('planning-and-study');
 
-      const idempotent = activateSkillInRun(state, planning);
-      expect(idempotent).toMatchObject({
+      // Alias resolving to the same canonical primary is idempotent
+      const aliasIdempotent = activateSkillInRun(state, catalog.byName.get('task-and-energy-planning')!);
+      expect(aliasIdempotent).toMatchObject({
         ok: true,
         alreadyActive: true,
       });
 
-      const overlay = activateSkillInRun(state, formatting);
+      const overlay = activateSkillInRun(state, emotional);
       expect(overlay.ok).toBe(true);
-      expect(state.activeOverlays).toEqual(['output-formatting-aesthetics']);
+      expect(state.activeOverlays).toEqual(['emotional-support']);
 
-      const secondOverlay = activateSkillInRun(state, emotional);
+      // Second overlay is blocked
+      const syntheticOverlay = {
+        ...emotional,
+        summary: { ...emotional.summary, name: 'custom-overlay-2' },
+      };
+      const secondOverlay = activateSkillInRun(state, syntheticOverlay);
       expect(secondOverlay).toMatchObject({
         ok: false,
         code: 'composability_conflict',
       });
-      expect(state.activeOverlays).toEqual(['output-formatting-aesthetics']);
+      expect(state.activeOverlays).toEqual(['emotional-support']);
     });
 
-    it('forbids output-formatting-aesthetics in distressed/crisis emotion or when emotional-support is active', () => {
+    it('forbids legacy output-formatting-aesthetics alias in distressed/crisis emotion or when emotional-support is active', () => {
       const catalog = loadSkillCatalog();
-      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
+      const formattingAlias = catalog.byName.get('output-formatting-aesthetics')!;
       const emotional = catalog.byName.get('emotional-support')!;
 
       const distressedState = createRunSkillState('distressed');
-      expect(activateSkillInRun(distressedState, formatting)).toMatchObject({
+      expect(activateSkillInRun(distressedState, formattingAlias)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
-      expect(distressedState.activeOverlays).toEqual([]);
+      expect(distressedState.activePrimary).toBeNull();
 
       const crisisState = createRunSkillState('crisis');
-      expect(activateSkillInRun(crisisState, formatting)).toMatchObject({
+      expect(activateSkillInRun(crisisState, formattingAlias)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
 
       const neutralWithOverride = createRunSkillState('neutral');
       expect(
-        activateSkillInRun(neutralWithOverride, formatting, { emotionLevel: 'distressed' }),
+        activateSkillInRun(neutralWithOverride, formattingAlias, { emotionLevel: 'distressed' }),
       ).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
@@ -555,24 +584,28 @@ describe('skillLoader', () => {
 
       const supportFirstState = createRunSkillState('stressed');
       expect(activateSkillInRun(supportFirstState, emotional).ok).toBe(true);
-      expect(activateSkillInRun(supportFirstState, formatting)).toMatchObject({
+      expect(activateSkillInRun(supportFirstState, formattingAlias)).toMatchObject({
         ok: false,
         code: 'emotion_blocked',
       });
       expect(supportFirstState.activeOverlays).toEqual(['emotional-support']);
+
+      // In neutral state without emotional-support, the formatting alias resolves cleanly to planning-and-study
+      const neutralState = createRunSkillState('neutral');
+      expect(activateSkillInRun(neutralState, formattingAlias).ok).toBe(true);
+      expect(neutralState.activePrimary).toBe('planning-and-study');
     });
 
     it('strictly narrows effectiveAllowedTools only for guardrail skills and never widens', () => {
       const catalog = loadSkillCatalog();
-      const brainDump = catalog.byName.get('brain-dump-triage')!; // guidance -> null
-      const planning = catalog.byName.get('task-and-energy-planning')!; // guidance -> null
-      const localRecall = catalog.byName.get('local-recall')!; // guardrail -> 22 local read-only tools
-      const formatting = catalog.byName.get('output-formatting-aesthetics')!; // guidance overlay -> null
-      const emotional = catalog.byName.get('emotional-support')!; // guardrail overlay -> 22 read-only tools
+      const capture = catalog.byName.get('capture-and-triage')!; // guidance -> null
+      const planning = catalog.byName.get('planning-and-study')!; // guidance -> null
+      const localRecall = catalog.byName.get('local-recall')!; // guardrail -> 23 local read-only tools
+      const emotional = catalog.byName.get('emotional-support')!; // guardrail overlay -> 23 read-only tools
 
-      // Case 1: unrestricted guidance primary -> guardrail overlay narrows null -> read-only Set (preserving patterns.correlate & chat.search_history)
+      // Case 1: unrestricted guidance primary -> guardrail overlay narrows null -> read-only Set
       const stateA = createRunSkillState('stressed');
-      activateSkillInRun(stateA, brainDump);
+      activateSkillInRun(stateA, capture);
       expect(getEffectiveAllowedTools(stateA)).toBeNull();
       activateSkillInRun(stateA, emotional);
       const allowedA = getEffectiveAllowedTools(stateA)!;
@@ -580,23 +613,24 @@ describe('skillLoader', () => {
       expect(allowedA.has('patterns.correlate')).toBe(true);
       expect(allowedA.has('planning.get_energy_budget')).toBe(true);
       expect(allowedA.has('chat.search_history')).toBe(true);
+      expect(allowedA.has('tools.load_extra')).toBe(true);
       expect(allowedA.has('task.create')).toBe(false);
       expect(allowedA.has('web.search')).toBe(false);
 
-      // Case 2: guardrail primary + unrestricted guidance overlay never widens
+      // Case 2: guardrail primary + guardrail overlay intersects and never widens
       const stateB = createRunSkillState('neutral');
       activateSkillInRun(stateB, localRecall);
       const allowedBeforeOverlay = getEffectiveAllowedTools(stateB)!;
       expect(allowedBeforeOverlay.has('records.query')).toBe(true);
-      expect(allowedBeforeOverlay.has('patterns.correlate')).toBe(true);
+      expect(allowedBeforeOverlay.has('tools.load_extra')).toBe(true);
       expect(allowedBeforeOverlay.has('task.create')).toBe(false);
       expect(allowedBeforeOverlay.has('web.search')).toBe(false);
 
-      activateSkillInRun(stateB, formatting);
-      const allowedAfterFormatting = getEffectiveAllowedTools(stateB)!;
-      expect([...allowedAfterFormatting]).toEqual([...allowedBeforeOverlay]);
+      activateSkillInRun(stateB, emotional);
+      const allowedAfterOverlay = getEffectiveAllowedTools(stateB)!;
+      expect([...allowedAfterOverlay].sort()).toEqual([...allowedBeforeOverlay].sort());
 
-      // Case 3: guidance primary + emotional-support narrows to full local read-only guardrail (keeps analysis reads, blocks writes)
+      // Case 3: guidance primary + emotional-support narrows to full local read-only guardrail
       const stateC = createRunSkillState('stressed');
       activateSkillInRun(stateC, planning);
       expect(getEffectiveAllowedTools(stateC)).toBeNull();
@@ -604,26 +638,19 @@ describe('skillLoader', () => {
       const allowedC = getEffectiveAllowedTools(stateC)!;
       expect(allowedC.has('context.get_daily_snapshot')).toBe(true);
       expect(allowedC.has('records.query')).toBe(true);
-      expect(allowedC.has('planning.get_energy_budget')).toBe(true);
-      expect(allowedC.has('patterns.correlate')).toBe(true);
-      expect(allowedC.has('chat.search_history')).toBe(true);
+      expect(allowedC.has('tools.load_extra')).toBe(true);
       expect(allowedC.has('task.create')).toBe(false);
       expect(allowedC.has('tasks.batch_reschedule')).toBe(false);
       expect(allowedC.has('web.search')).toBe(false);
     });
 
-    it('keeps effectiveAllowedTools unrestricted (null) for ordinary guidance skills so memory.save_fact and cross-domain tools stay available', () => {
+    it('keeps effectiveAllowedTools unrestricted (null) for all 4 guidance skills and migrates legacy checkpoint primary slugs cleanly', () => {
       const catalog = loadSkillCatalog();
       const ordinarySkills = [
-        'academic-coaching',
-        'diary-deep-analysis',
-        'focus-session-coach',
-        'health-and-rhythm-detective',
-        'memory-and-profile-steward',
+        'capture-and-triage',
+        'planning-and-study',
+        'reflection-and-insights',
         'notes-knowledge-curator',
-        'periodic-reflection',
-        'project-and-milestone-coaching',
-        'task-and-energy-planning',
       ];
 
       for (const skillName of ordinarySkills) {
@@ -636,7 +663,6 @@ describe('skillLoader', () => {
         }
         expect(getEffectiveAllowedTools(state)).toBeNull();
 
-        // Round-trip serialization and legacy checkpoint deserialization also keep guidance skills unrestricted
         const roundTripped = deserializeRunSkillState(
           JSON.parse(JSON.stringify(serializeRunSkillState(state))),
           catalog,
@@ -656,16 +682,19 @@ describe('skillLoader', () => {
         expect(legacyStaleArray?.effectiveAllowedTools).toBeNull();
       }
 
-      const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
-      expect(memorySteward.body).toContain('profile.propose_update');
-      expect(memorySteward.body).toContain('memory.save_fact');
-      expect(memorySteward.body).toContain('user_locked');
-      expect(memorySteward.body).toContain('user_edited');
-
-      const periodic = catalog.byName.get('periodic-reflection')!;
-      expect(periodic.body).toContain('并行批量');
-      expect(periodic.body).toContain('reflectionLetter.generate_or_save');
-      expect(periodic.body).toContain('weeklyReview.append');
+      // Legacy checkpoint primary slug resolves cleanly to canonical primary with unrestricted tools
+      const legacyCheckpoint = deserializeRunSkillState(
+        {
+          activePrimary: 'periodic-reflection',
+          activeOverlays: [],
+          loadedHistory: ['periodic-reflection'],
+          effectiveAllowedTools: ['records.query'],
+          emotionLevel: 'neutral',
+        },
+        catalog,
+      );
+      expect(legacyCheckpoint?.activePrimary).toBe('reflection-and-insights');
+      expect(legacyCheckpoint?.effectiveAllowedTools).toBeNull();
     });
 
     it('enforces RC-2 guardrail invariant: only local-recall and emotional-support declare strictly local read-only allowed-tools', () => {
@@ -679,7 +708,6 @@ describe('skillLoader', () => {
 
       expect(skillsWithAllowedTools).toEqual(['emotional-support', 'local-recall']);
 
-      // Strictly read-only guardrail skills must NEVER declare any write tool, tier_c tool, or web.search
       for (const guardrailName of ['emotional-support', 'local-recall']) {
         const skill = catalog.byName.get(guardrailName)!;
         expect(skill.summary.allowedTools).toBeDefined();

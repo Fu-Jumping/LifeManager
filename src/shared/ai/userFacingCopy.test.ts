@@ -16,8 +16,14 @@ import {
 
 describe('userFacingCopy', () => {
   it('translates skill slugs, tool names, collections, profile categories and fields to plain Chinese', () => {
+    expect(formatSkillDisplayName('capture-and-triage')).toBe('多域记事与日结');
+    expect(formatSkillDisplayName('planning-and-study')).toBe('排期规划与学业陪跑');
+    expect(formatSkillDisplayName('reflection-and-insights')).toBe('周期复盘与生活洞察');
     expect(formatSkillDisplayName('output-formatting-aesthetics')).toBe('内容排版整理');
     expect(formatSkillLoadingStatus('task-and-energy-planning')).toBe('正在准备「日程与精力规划」…');
+    expect(formatToolDisplayName('tools.load_extra')).toBe('按需加载扩展能力');
+    expect(formatToolProgressStatus('tools.load_extra')).toBe('正在准备相关扩展操作…');
+    expect(formatToolCompletedStep('tools.load_extra', 'succeeded')).toBe('已加载所需扩展操作');
     expect(formatToolDisplayName('records.query')).toBe('查看个人记录');
     expect(formatToolProgressStatus('notes.create_note')).toBe('正在准备新建笔记…');
     expect(formatCollectionDisplayName('tasks')).toBe('待办任务');
@@ -132,10 +138,14 @@ describe('userFacingCopy', () => {
       '该内容已受隐私或安全保护，无法执行此操作',
     );
 
-    // 3. 强化后的 leak 检测覆盖全量工具命名空间、15 套技能 slug、常见参数名与代码标识符守卫
+    // 3. 强化后的 leak 检测覆盖全量工具命名空间、规范与历史技能 slug、常见参数名与代码标识符守卫
     expect(containsTechnicalCopyLeak('调用了 memory.save_fact 保存记忆')).toBe(true);
+    expect(containsTechnicalCopyLeak('调用了 tools.load_extra 加载扩展工具')).toBe(true);
     expect(containsTechnicalCopyLeak('companion.tone 仅支持 gentle / calm / light。')).toBe(true);
     expect(containsTechnicalCopyLeak('已加载技能 emotional-support，请切换')).toBe(true);
+    expect(containsTechnicalCopyLeak('当前为 capture-and-triage 模式')).toBe(true);
+    expect(containsTechnicalCopyLeak('当前为 planning-and-study 模式')).toBe(true);
+    expect(containsTechnicalCopyLeak('当前为 reflection-and-insights 模式')).toBe(true);
     expect(containsTechnicalCopyLeak('当前为 academic-coaching 模式')).toBe(true);
     expect(containsTechnicalCopyLeak('请提供 progressConfig 中的 currentCount 与 projectKind')).toBe(true);
     expect(containsTechnicalCopyLeak('请传入合法的 dateMode 或 recurringRule')).toBe(true);

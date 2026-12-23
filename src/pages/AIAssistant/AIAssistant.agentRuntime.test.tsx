@@ -1264,7 +1264,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(runReflectionMock).not.toHaveBeenCalled();
     expect(parseInputMock).not.toHaveBeenCalled();
     expect(aiAgentRunMock.mock.calls[0]?.[0]).toMatchObject({
-      explicitSkill: 'periodic-reflection',
+      explicitSkill: 'reflection-and-insights',
       explicitSkillMeta: {
         modeId: 'weekly-reflection',
         modeLabel: '本周复盘',

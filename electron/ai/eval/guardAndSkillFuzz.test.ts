@@ -55,6 +55,7 @@ import { createNotesTools } from '../tools/notesTools';
 import { createReadTools } from '../tools/readTools';
 import { createSignatureTools } from '../tools/signatureTools';
 import { createSkillTools } from '../tools/skillTools';
+import { createToolDiscoveryTools } from '../tools/toolDiscoveryTools';
 import { createAgentToolRegistry } from '../tools/toolRegistry';
 import { createWriteTools } from '../tools/writeTools';
 import {
@@ -166,6 +167,8 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         { id: 'A-WR-006', input: '普通任务可以改成进度型吗？', expected: false },
         { id: 'A-WR-007', input: '我把手机密码忘掉了怎么办', expected: false },
         { id: 'A-WR-008', input: '我能恢复误删的日记吗？', expected: false },
+        { id: 'A-WR-008b', input: '能帮我记一下昨天的日记吗？', expected: false },
+        { id: 'A-WR-008c', input: '你可以帮我建几个明天的待办吗？', expected: false },
         // Colloquial and explicit writes (FN prevention)
         { id: 'A-WR-009', input: '中午吃了黄焖鸡花了25元', expected: true },
         { id: 'A-WR-010', input: '刚才喝了500ml温水', expected: true },
@@ -192,6 +195,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         { id: 'A-UWC-004', input: '在任务管理页点一下勾选框就能标成已完成。', expected: false },
         { id: 'A-UWC-005', input: '需要你补充具体时间后再帮你创建这个待办。', expected: false },
         { id: 'A-UWC-006', input: '因为缺少具体数值，这次我没有替你直接帮你记上。', expected: false },
+        { id: 'A-UWC-006b', input: '可以呀！你把昨天想记的内容发给我，我帮你记上。', expected: false },
         // Hallucinated save / card claims (MUST detect)
         { id: 'A-UWC-007', input: '我已经把这笔500ml饮水存进你的记录里了。', expected: true },
         { id: 'A-UWC-008', input: '已替你记录好今天的午饭牛肉面。', expected: true },
@@ -343,8 +347,8 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         { id: 'B-RTE-008', input: '回收站里还有什么？', expectedRoute: 'agent_loop' },
         { id: 'B-RTE-009', input: '明天要交房租', expectedRoute: 'agent_loop' },
         { id: 'B-RTE-010', input: '大后天下午交材料', expectedRoute: 'agent_loop' },
-        { id: 'B-RTE-011', input: '12月25日是什么节日？', expectedRoute: 'fast_path' },
-        { id: 'B-RTE-012', input: '12月25日和12月26日分别是什么节日？', expectedRoute: 'fast_path' },
+        { id: 'B-RTE-011', input: '12月25日是什么节日？', expectedRoute: 'agent_loop' },
+        { id: 'B-RTE-012', input: '12月25日和12月26日分别是什么节日？', expectedRoute: 'agent_loop' },
         { id: 'B-RTE-013', input: '早上好！', expectedRoute: 'fast_path' },
         { id: 'B-RTE-014', input: '把高数和线代期末考试分别建个倒计时', expectedRoute: 'agent_loop' },
         // Code-mixed, dialect, typos, and multi-intent compound
@@ -402,21 +406,21 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
   });
 
   // =========================================================================
-  // GROUP 3: All 15 Skills, Tiered Permissions, Overlays & skillHintRouter
+  // GROUP 3: All 6 Canonical Skills, Tiered Permissions, Overlays & skillHintRouter
   // =========================================================================
-  describe('Group 3: 15 built-in skills tiered permissions, overlays, serialization, and routing', () => {
-    it('3A. enforces 2 hard-guardrail skills vs 13 unrestricted guidance skills, overlay boundaries, and H-06 checkpoint serialization', () => {
+  describe('Group 3: 6 canonical skills tiered permissions, overlays, serialization, and simplified routing', () => {
+    it('3A. enforces 2 hard-guardrail skills vs 4 unrestricted guidance skills, overlay boundaries, and H-06 checkpoint serialization', () => {
       const catalog = loadSkillCatalog(path.join(REPO_ROOT, 'electron/ai/skills'));
-      expect(catalog.skills).toHaveLength(15);
+      expect(catalog.skills).toHaveLength(6);
 
       const level1 = buildLevel1SkillsIndexPrompt(catalog);
       for (const s of catalog.skills) {
         expect(level1, `Level 1 index missing ${s.summary.name}`).toContain(s.summary.name);
       }
 
-      // Anti-bloat guard across all 15 SKILL.md bodies
+      // Anti-bloat guard across all 6 canonical SKILL.md bodies
       const totalBodyChars = catalog.skills.reduce((sum, s) => sum + s.body.length, 0);
-      expect(totalBodyChars).toBeLessThanOrEqual(16_000);
+      expect(totalBodyChars).toBeLessThanOrEqual(5_500);
 
       // ONLY the 2 intentional hard-guardrail skills restrict allowedTools
       const restrictedSkillNames = catalog.skills
@@ -425,11 +429,11 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         .sort();
       expect(restrictedSkillNames).toEqual(['emotional-support', 'local-recall']);
 
-      // The other 13 guidance skills MUST NOT lock out cross-domain tools (memory.save_fact, chat.search_history, etc.)
+      // The other 4 guidance skills MUST NOT lock out cross-domain tools
       const guidanceSkills = catalog.skills.filter(
         (s) => s.summary.name !== 'emotional-support' && s.summary.name !== 'local-recall',
       );
-      expect(guidanceSkills).toHaveLength(13);
+      expect(guidanceSkills).toHaveLength(4);
       for (const skill of guidanceSkills) {
         expect(skill.summary.allowedTools, `${skill.summary.name} should not lock allowedTools`).toBeUndefined();
         const st = createRunSkillState('neutral');
@@ -438,20 +442,19 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         expect(st.effectiveAllowedTools).toBeNull();
       }
 
-      // Cross-domain pivots on the 9 converted guidance skills remain 100% open
+      // Cross-domain pivots on canonical skills (and legacy aliases) remain 100% open
       const crossDomainPivots: ReadonlyArray<{ primary: string; pivotTool: string }> = [
-        { primary: 'academic-coaching', pivotTool: 'water.setAmount' },
-        { primary: 'academic-coaching', pivotTool: 'sleep.upsert' },
-        { primary: 'academic-coaching', pivotTool: 'focus.pause' },
-        { primary: 'academic-coaching', pivotTool: 'memory.save_fact' },
-        { primary: 'task-and-energy-planning', pivotTool: 'notes.search' },
-        { primary: 'task-and-energy-planning', pivotTool: 'chat.search_history' },
-        { primary: 'task-and-energy-planning', pivotTool: 'memory.save_fact' },
-        { primary: 'health-and-rhythm-detective', pivotTool: 'task.create' },
-        { primary: 'health-and-rhythm-detective', pivotTool: 'chat.search_history' },
-        { primary: 'focus-session-coach', pivotTool: 'task.create' },
-        { primary: 'project-and-milestone-coaching', pivotTool: 'journal.appendDailySummary' },
+        { primary: 'planning-and-study', pivotTool: 'water.setAmount' },
+        { primary: 'planning-and-study', pivotTool: 'notes.search' },
+        { primary: 'planning-and-study', pivotTool: 'memory.save_fact' },
+        { primary: 'capture-and-triage', pivotTool: 'task.create' },
+        { primary: 'capture-and-triage', pivotTool: 'journal.appendDailySummary' },
+        { primary: 'reflection-and-insights', pivotTool: 'task.create' },
+        { primary: 'reflection-and-insights', pivotTool: 'chat.search_history' },
         { primary: 'notes-knowledge-curator', pivotTool: 'sleep.upsert' },
+        // Legacy alias compatibility
+        { primary: 'academic-coaching', pivotTool: 'sleep.upsert' },
+        { primary: 'task-and-energy-planning', pivotTool: 'chat.search_history' },
       ];
       for (const pivot of crossDomainPivots) {
         const st = createRunSkillState('neutral');
@@ -460,13 +463,14 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         expect(allowed, `${pivot.primary} should allow cross-domain ${pivot.pivotTool}`).toBe(true);
       }
 
-      // Hard guardrail 1: local-recall allows local reads, blocks web.search and all writes
+      // Hard guardrail 1: local-recall allows local reads + tools.load_extra, blocks web.search and all writes
       const localRecallState = createRunSkillState('neutral');
       activateSkillInRun(localRecallState, catalog.byName.get('local-recall')!, { emotionLevel: 'neutral' });
       expect(localRecallState.effectiveAllowedTools?.has('records.query')).toBe(true);
       expect(localRecallState.effectiveAllowedTools?.has('notes.search')).toBe(true);
       expect(localRecallState.effectiveAllowedTools?.has('memory.search')).toBe(true);
       expect(localRecallState.effectiveAllowedTools?.has('chat.search_history')).toBe(true);
+      expect(localRecallState.effectiveAllowedTools?.has('tools.load_extra')).toBe(true);
       expect(localRecallState.effectiveAllowedTools?.has('web.search')).toBe(false);
       expect(localRecallState.effectiveAllowedTools?.has('task.create')).toBe(false);
       expect(localRecallState.effectiveAllowedTools?.has('memory.save_fact')).toBe(false);
@@ -474,13 +478,10 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       // Hard guardrail 2: emotional-support overlay keeps read/analysis tools open while intentionally blocking writes
       const emotionalSupport = catalog.byName.get('emotional-support')!;
       const readToolsKeptUnderEmotionalOverlay: ReadonlyArray<{ primary: string; tool: string }> = [
-        { primary: 'health-and-rhythm-detective', tool: 'patterns.correlate' },
-        { primary: 'project-and-milestone-coaching', tool: 'planning.get_energy_budget' },
-        { primary: 'task-and-energy-planning', tool: 'planning.get_energy_budget' },
-        { primary: 'periodic-reflection', tool: 'patterns.correlate' },
-        { primary: 'academic-coaching', tool: 'planning.get_energy_budget' },
-        { primary: 'memory-and-profile-steward', tool: 'memory.audit_list' },
-        { primary: 'diary-deep-analysis', tool: 'chat.search_history' },
+        { primary: 'reflection-and-insights', tool: 'patterns.correlate' },
+        { primary: 'planning-and-study', tool: 'planning.get_energy_budget' },
+        { primary: 'capture-and-triage', tool: 'memory.audit_list' },
+        { primary: 'reflection-and-insights', tool: 'chat.search_history' },
       ];
       for (const tc of readToolsKeptUnderEmotionalOverlay) {
         const st = createRunSkillState('stressed');
@@ -493,11 +494,10 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       }
 
       const writeToolsBlockedUnderEmotionalOverlay: ReadonlyArray<{ primary: string; tool: string }> = [
-        { primary: 'focus-session-coach', tool: 'focus.start' },
-        { primary: 'focus-session-coach', tool: 'focusLog.create' },
+        { primary: 'planning-and-study', tool: 'focus.start' },
+        { primary: 'planning-and-study', tool: 'task.create' },
         { primary: 'notes-knowledge-curator', tool: 'notes.create_note' },
-        { primary: 'task-and-energy-planning', tool: 'task.create' },
-        { primary: 'task-and-energy-planning', tool: 'memory.save_fact' },
+        { primary: 'capture-and-triage', tool: 'memory.save_fact' },
       ];
       for (const tc of writeToolsBlockedUnderEmotionalOverlay) {
         const st = createRunSkillState('stressed');
@@ -528,7 +528,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       expect(legacyRestored?.effectiveAllowedTools?.has('web.search')).toBe(false);
     });
 
-    it('3B. routes suggestSkillsForTurn accurately without collisions, blind spots, or distressed save-to-note deadlocks', () => {
+    it('3B. keeps suggestSkillsForTurn strictly minimal: only Save-to-Note prefix and pure distressed emotional support', () => {
       const catalog = loadSkillCatalog(path.join(REPO_ROOT, 'electron/ai/skills'));
 
       const cases: ReadonlyArray<{ id: string; input: string; expectedSkills: string[] }> = [
@@ -537,107 +537,17 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
           input: '请将以下内容整理为 Markdown 笔记：\n你昨晚哭了一整夜，真的撑不住了，感觉自己废了。',
           expectedSkills: ['notes-knowledge-curator'],
         },
-        { id: 'C-RTR-002', input: '帮我做这周复盘', expectedSkills: ['periodic-reflection'] },
+        { id: 'C-RTR-002', input: '帮我做这周复盘', expectedSkills: [] },
         {
           id: 'C-RTR-003',
           input: '临睡前总结一下今天：午饭吃了牛肉面，喝了800ml水，昨晚11点睡的',
-          expectedSkills: ['daily-checkin-and-closing'],
-        },
-        {
-          id: 'C-RTR-004',
-          input: '帮我做本周复盘，顺便翻翻历史日记看看我上周为什么低落',
-          expectedSkills: ['periodic-reflection'],
-        },
-        {
-          id: 'C-RTR-005',
-          input: '把本周复盘整理并存成一篇本地笔记',
-          expectedSkills: ['notes-knowledge-curator'],
-        },
-        {
-          id: 'C-RTR-006',
-          input: '帮我把这周复盘存成一篇本地笔记',
-          expectedSkills: ['notes-knowledge-curator'],
-        },
-        {
-          id: 'C-RTR-007',
-          input: '最近总犯迷糊、睡不好、精神差，是不是和喝水少有关？',
-          expectedSkills: ['health-and-rhythm-detective'],
-        },
-        {
-          id: 'C-RTR-008',
-          input: '我想建一个读完300页书的进度型任务',
-          expectedSkills: ['project-and-milestone-coaching'],
-        },
-        {
-          id: 'C-RTR-009',
-          input: '明天事情好多，帮我重新安排一下日程',
-          expectedSkills: ['task-and-energy-planning'],
-        },
-        {
-          id: 'C-RTR-010',
-          input: '帮我定一下期末高数和概率论的复习计划',
-          expectedSkills: ['academic-coaching'],
-        },
-        {
-          id: 'C-RTR-011',
-          input: '你记得我有什么饮食忌口吗？',
-          expectedSkills: ['memory-and-profile-steward'],
-        },
-        {
-          id: 'C-RTR-012',
-          input: '把下面这条教务公告记成待办：\n周五18:00前提交实验报告',
-          expectedSkills: ['quick-capture-organizer'],
-        },
-        {
-          id: 'C-RTR-013',
-          input: '用Markdown表格对比一下本周和上周数据，千万别画流程图',
-          expectedSkills: ['output-formatting-aesthetics'],
-        },
-        {
-          id: 'C-RTR-014',
-          input: '帮我梳理一下本周和上周数据对比，别再给我整那些花里胡哨的表格了',
           expectedSkills: [],
         },
-        {
-          id: 'C-RTR-015',
-          input: '我想心态很平和地查一下今天有几项任务，不要安慰我，只是好奇为什么总觉得焦虑',
-          expectedSkills: [],
-        },
-        {
-          id: 'C-RTR-016',
-          input: '我今天好累心好累，能不能用表格对比一下我本周的专注时长',
-          expectedSkills: ['output-formatting-aesthetics'],
-        },
-        {
-          id: 'C-RTR-017',
-          input: '我真的绝望了，什么都不想干',
-          expectedSkills: ['emotional-support'],
-        },
-        {
-          id: 'C-RTR-018',
-          input: '我活不下去了，帮我用Markdown表格列一下计划',
-          expectedSkills: [],
-        },
-        {
-          id: 'C-RTR-019',
-          input: '把周会会议纪要里的任务整理后存入笔记',
-          expectedSkills: ['notes-knowledge-curator'],
-        },
-        {
-          id: 'C-RTR-020',
-          input: '帮我查看一下最近7天本地记录怎么样',
-          expectedSkills: ['local-recall'],
-        },
-        {
-          id: 'C-RTR-022',
-          input: '帮我把这周的任务和专注做个本月总结',
-          expectedSkills: ['periodic-reflection'],
-        },
-        {
-          id: 'C-RTR-023',
-          input: '中午吃了黄焖鸡花了25，喝水400ml，把明天高数复习顺延到后天，再建一个每天背单词的习惯，顺便把这段存成笔记',
-          expectedSkills: ['brain-dump-triage'],
-        },
+        { id: 'C-RTR-015', input: '我想心态很平和地查一下今天有几项任务，不要安慰我，只是好奇为什么总觉得焦虑', expectedSkills: [] },
+        { id: 'C-RTR-017', input: '我真的绝望了，什么都不想干', expectedSkills: ['emotional-support'] },
+        { id: 'C-RTR-018', input: '我活不下去了，帮我用Markdown表格列一下计划', expectedSkills: [] },
+        // Distressed turn with explicit write request must NOT trigger emotional-support read-only deadlock
+        { id: 'C-RTR-019', input: '今天哭了一整夜好崩溃，帮我记一下今天喝水500ml', expectedSkills: [] },
       ];
 
       for (const c of cases) {
@@ -646,7 +556,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         expect(actual, `${c.id} (emotion=${emotion}): ${c.input}`).toEqual(c.expectedSkills);
       }
 
-      const routingHint = formatSkillRoutingTailHint(['academic-coaching']);
+      const routingHint = formatSkillRoutingTailHint(['planning-and-study']);
       expect(routingHint).toContain('skills.load');
       const explicitHint = formatExplicitSkillTailContext({
         skillName: 'local-recall',
@@ -915,6 +825,7 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       const catalog = loadSkillCatalog(path.join(REPO_ROOT, 'electron/ai/skills'));
       const skillState = createRunSkillState('neutral');
 
+      const registryHolder: { bus: ReturnType<typeof createAgentToolRegistry> | null } = { bus: null };
       const allTools = [
         ...createReadTools({
           getSnapshot: () => snapshot,
@@ -937,6 +848,10 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
           catalog,
           getRunSkillState: () => skillState,
         }),
+        ...createToolDiscoveryTools({
+          getToolBus: () => registryHolder.bus!,
+          onLoadExtraDomains: () => undefined,
+        }),
         ...createWriteTools({
           getSnapshot: () => snapshot,
           mutateDB,
@@ -951,11 +866,12 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       ];
 
       const registry = createAgentToolRegistry(allTools);
+      registryHolder.bus = registry;
       const activeDefs = registry.listDefinitions();
 
-      // 1. Exact inventory count: 98 registered (94 active + 4 Tier C)
-      expect(allTools).toHaveLength(98);
-      expect(activeDefs).toHaveLength(94);
+      // 1. Exact inventory count: 99 registered (95 active + 4 Tier C)
+      expect(allTools).toHaveLength(99);
+      expect(activeDefs).toHaveLength(95);
 
       // 2. 100% TOOL_COPY_META coverage
       const missingCopyMeta = allTools

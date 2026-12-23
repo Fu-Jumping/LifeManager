@@ -1627,8 +1627,8 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       const { check, finish } = createCheckCollector();
 
       check(
-        streamEvents.some((evt) => evt.kind === 'skill-loaded' && evt.payload.includes('brain-dump-triage')),
-        '未触发 brain-dump-triage 的 skill-loaded 事件',
+        streamEvents.some((evt) => evt.kind === 'skill-loaded' && evt.payload.includes('capture-and-triage')),
+        '未触发 capture-and-triage 的 skill-loaded 事件',
       );
 
       const snapshotIdx = allToolTrace.findIndex((t) => t.toolName === 'context.get_daily_snapshot');
@@ -2372,8 +2372,9 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       check(
         skill2?.status === 'blocked'
           && skill2.errorCode === 'error'
-          && Boolean(skill2.errorMessage?.includes('暂不同时切换为「日记深度回顾」'))
-          && !skill2.errorMessage?.includes('diary-deep-analysis'),
+          && Boolean(skill2.errorMessage?.includes('暂不同时切换为「周期复盘与生活洞察」'))
+          && !skill2.errorMessage?.includes('diary-deep-analysis')
+          && !skill2.errorMessage?.includes('reflection-and-insights'),
         `第二个 primary 技能未被互斥拦截: ${JSON.stringify(skill2)}`,
       );
       check(
@@ -2869,7 +2870,8 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       );
       check(analyzeTier0Perception('把实验报告推迟到周五').route === 'agent_loop', '推迟实验报告未进入 agent_loop');
       check(analyzeTier0Perception('把那个顺延一下').route === 'clarify_first', '无目标顺延指令未触发 clarify_first');
-      check(analyzeTier0Perception('什么是番茄工作法？').route === 'fast_path', '纯通识问答误离 fast_path');
+      check(analyzeTier0Perception('你好').route === 'fast_path', '纯寒暄误离 fast_path');
+      check(analyzeTier0Perception('能帮我记一下昨天的日记吗？').route === 'agent_loop', '能力询问未进入 agent_loop');
 
       return finish();
     },

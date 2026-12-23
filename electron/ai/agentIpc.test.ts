@@ -630,17 +630,20 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
     }
   });
 
-  it('loads 14 skills into Level 1 prefix, emits skill-loaded, and enforces emotional-support read-only guard at runtime', async () => {
+  it('loads 6 canonical skills into Level 1 prefix, emits skill-loaded, and enforces emotional-support read-only guard at runtime', async () => {
     const { store, notesRoot, mutateDB } = await setupRealEnvironment();
     const streamEvents: Array<{ runId: string; kind: string; payload: string }> = [];
 
     try {
       const { registry } = createStubRegistry([
         (req) => {
-          // Level 1 静态系统提示词应包含所有 14 项内置核心技能摘要。
+          // Level 1 静态系统提示词应包含精简整合后的 6 项权威技能摘要。
           expect(req.systemPrompt).toContain('emotional-support');
-          expect(req.systemPrompt).toContain('output-formatting-aesthetics');
-          expect(req.systemPrompt).toContain('brain-dump-triage');
+          expect(req.systemPrompt).toContain('capture-and-triage');
+          expect(req.systemPrompt).toContain('planning-and-study');
+          expect(req.systemPrompt).toContain('reflection-and-insights');
+          expect(req.systemPrompt).toContain('notes-knowledge-curator');
+          expect(req.systemPrompt).toContain('local-recall');
           return {
             surface: 'chat-completions',
             message: 'load-skill-and-try-write',

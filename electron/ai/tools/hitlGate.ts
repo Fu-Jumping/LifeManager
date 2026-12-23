@@ -362,11 +362,15 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
     return 'tier_c';
   }
 
-  if (NOTES_READ_ONLY_TOOLS.has(toolName)) {
+  if (NOTES_READ_ONLY_TOOLS.has(toolName) || toolName === 'tools.load_extra') {
     return 'read';
   }
 
   if (input.isProactiveSuggestion === true) {
+    return 'tier_b';
+  }
+
+  if (isPlainRecord(input.args) && input.args.requireConfirmation === true) {
     return 'tier_b';
   }
 

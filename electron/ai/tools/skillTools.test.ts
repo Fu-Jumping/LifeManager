@@ -90,7 +90,7 @@ describe('skillTools', () => {
     expect(firstOutcome.kind).toBe('ok');
     if (firstOutcome.kind === 'ok') {
       expect(firstOutcome.data).toMatchObject({
-        name: 'periodic-reflection',
+        name: 'reflection-and-insights',
         category: 'analysis',
         composability: 'primary',
         references: ['weekly-template.md'],
@@ -104,7 +104,7 @@ describe('skillTools', () => {
     expect(onSkillLoaded).toHaveBeenCalledTimes(1);
     expect(onSkillLoaded.mock.calls[0]?.[0]).toBe('run-skill-1');
     expect(onSkillLoaded.mock.calls[0]?.[1]).toMatchObject({
-      name: 'periodic-reflection',
+      name: 'reflection-and-insights',
       category: 'analysis',
       composability: 'primary',
     });
@@ -116,7 +116,7 @@ describe('skillTools', () => {
     expect(reloadOutcome.kind).toBe('ok');
     if (reloadOutcome.kind === 'ok') {
       expect(reloadOutcome.data).toMatchObject({
-        name: 'periodic-reflection',
+        name: 'reflection-and-insights',
         alreadyActive: true,
       });
     }
@@ -313,7 +313,7 @@ describe('skillTools', () => {
     expect(okWeekly.kind).toBe('ok');
     if (okWeekly.kind === 'ok') {
       expect(okWeekly.data).toMatchObject({
-        skillName: 'periodic-reflection',
+        skillName: 'reflection-and-insights',
         fileName: 'weekly-template.md',
       });
       expect((okWeekly.data as { content: string }).content).toContain('本周真实足迹');

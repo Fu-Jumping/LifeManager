@@ -30,16 +30,21 @@ export const COLLECTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  // 6 套规范核心技能
+  'capture-and-triage': '多域记事与日结',
+  'planning-and-study': '排期规划与学业陪跑',
+  'reflection-and-insights': '周期复盘与生活洞察',
+  'notes-knowledge-curator': '笔记检索与整理',
+  'local-recall': '本地记录回看',
+  'emotional-support': '情绪陪伴',
+  // 历史兼容别名（保留以支持旧对话记录正常渲染中文标题）
   'academic-coaching': '学习答疑与备考',
   'brain-dump-triage': '随手记整理',
   'daily-checkin-and-closing': '晨起与睡前日结',
   'diary-deep-analysis': '日记深度回顾',
-  'emotional-support': '情绪陪伴',
   'focus-session-coach': '专注陪跑',
   'health-and-rhythm-detective': '作息与健康规律分析',
-  'local-recall': '本地记录回看',
   'memory-and-profile-steward': '个人画像与记忆',
-  'notes-knowledge-curator': '笔记检索与整理',
   'output-formatting-aesthetics': '内容排版整理',
   'periodic-reflection': '周期复盘',
   'project-and-milestone-coaching': '项目与习惯推进',
@@ -103,6 +108,11 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     label: '查看排版示例',
     progress: '正在参考回复格式示例…',
     done: '参考了回复格式示例',
+  },
+  'tools.load_extra': {
+    label: '按需加载扩展能力',
+    progress: '正在准备相关扩展操作…',
+    done: '已加载所需扩展操作',
   },
 
   // 笔记工作区
@@ -786,11 +796,11 @@ export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
   /\b(?:OCC|HITL|SQLite|FTS5)\b/i,
   /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|courseExceptions|semesters|progressRecords|taskOccurrences|dietFavorites|reflectionLetters|aiChatMessages)\b(?::[a-z0-9_-]+)?/,
   /\b(?:wake_target|study_peak(?:_hours)?|sleep_target|study_preference|learning_style|sleep_schedule|work_schedule|diet_restrictions|food_allergies|focus_preference|reading_preference|goal_focus|communication_preference)\b/,
-  /\b(?:academic-coaching|brain-dump-triage|daily-checkin-and-closing|diary-deep-analysis|emotional-support|focus-session-coach|health-and-rhythm-detective|local-recall|memory-and-profile-steward|notes-knowledge-curator|output-formatting-aesthetics|periodic-reflection|project-and-milestone-coaching|quick-capture-organizer|task-and-energy-planning)\b/,
+  /\b(?:capture-and-triage|planning-and-study|reflection-and-insights|academic-coaching|brain-dump-triage|daily-checkin-and-closing|diary-deep-analysis|emotional-support|focus-session-coach|health-and-rhythm-detective|local-recall|memory-and-profile-steward|notes-knowledge-curator|output-formatting-aesthetics|periodic-reflection|project-and-milestone-coaching|quick-capture-organizer|task-and-energy-planning)\b/,
   /\b(?:user_locked|user_edited|ai_inferred|excluded_from_ai|local_only)\b/,
   /\b(?:summary_list|full_entries|recently_met|due_soon|gentle_nudge|distressed|crisis)\b/,
   /\bTier\s*[ABC0]\b/i,
-  /(?<![-/])\b(?:task|tasks|sleep|diet|dietFavorite|dietFavorites|water|habit|habitRecord|focus|focusLog|journal|weeklyReview|course|courseException|semester|countdown|progress|taskProgress|taskOccurrence|taskOccurrences|reflectionLetter|reflectionLetters|memory|profile|notes|records|context|planning|patterns|skills|settings|chat|web|system|companion|schedule|notifications)\.(?!md\b|markdown\b|txt\b|pdf\b|png\b|jpg\b|jpeg\b|gif\b|webp\b|svg\b|csv\b|json\b|yaml\b|yml\b|docx?\b|xlsx?\b|pptx?\b)[a-zA-Z_][a-zA-Z0-9_]*/,
+  /(?<![-/])\b(?:task|tasks|sleep|diet|dietFavorite|dietFavorites|water|habit|habitRecord|focus|focusLog|journal|weeklyReview|course|courseException|semester|countdown|progress|taskProgress|taskOccurrence|taskOccurrences|reflectionLetter|reflectionLetters|memory|profile|notes|records|context|planning|patterns|skills|tools|settings|chat|web|system|companion|schedule|notifications)\.(?!md\b|markdown\b|txt\b|pdf\b|png\b|jpg\b|jpeg\b|gif\b|webp\b|svg\b|csv\b|json\b|yaml\b|yml\b|docx?\b|xlsx?\b|pptx?\b)[a-zA-Z_][a-zA-Z0-9_]*/,
   /\b(?:relativePath|sourcePath|targetPath|trashId|taskId|recordId|habitId|courseId|semesterId|countdownId|letterId|memoryId|intakeId|fieldKey|proposedValue|bedtime|bedTime|wakeTime|startTime|endTime|planDate|startDate|endDate|dateMode|dateRange|progressConfig|projectKind|currentCount|recurringRule|includeTrash|bogusField|weekStart|weekEnd|sourceType|sourceId|searchReplace|oldText|newText|sortBy|sortOrder|actionStatus|settingsPatch|customMinutes|initialTimeSeconds|sleepLatencyMinutes|nightAwakenings|wakeEnergy|healthScore|mealType|appendText|lifeLog|targetDate|totalWeeks|isDailyPlan|estimatedTime|targetTable)\b/,
   /操作参数包含不支持的字段|请改用受支持的参数|请先调用/,
   /(?:\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b).{0,16}(?:必须|缺少|无效|仅支持|不支持|不能为空|格式|提供|传入|参数|字段)/,

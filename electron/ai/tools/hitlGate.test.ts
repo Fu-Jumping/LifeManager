@@ -373,6 +373,29 @@ describe('hitlGate', () => {
       expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: true })).toBe('tier_b');
       expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: false })).toBe('tier_a');
     });
+
+    it('treats tools.load_extra as read-only and elevates args.requireConfirmation === true to tier_b', () => {
+      expect(classifyWriteRisk({ toolName: 'tools.load_extra' })).toBe('read');
+      expect(
+        classifyWriteRisk({
+          toolName: 'task.create',
+          args: { title: '看一篇分布式系统笔记（下午）', planDate: '2026-12-23' },
+        }),
+      ).toBe('tier_a');
+      expect(
+        classifyWriteRisk({
+          toolName: 'task.create',
+          args: { title: '看一篇分布式系统笔记（下午）', planDate: '2026-12-23', requireConfirmation: true },
+        }),
+      ).toBe('tier_b');
+      // Tier C hard-blocked tools remain tier_c even if requireConfirmation is passed
+      expect(
+        classifyWriteRisk({
+          toolName: 'task.softDelete',
+          args: { taskId: 'task-1', hardDelete: true, requireConfirmation: true },
+        }),
+      ).toBe('tier_c');
+    });
   });
 
   describe('splitMixedRiskSettingsPatch', () => {

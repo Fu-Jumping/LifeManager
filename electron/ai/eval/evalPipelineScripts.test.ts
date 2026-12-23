@@ -358,6 +358,16 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(personaDry.stdout).toContain('P16_PROGRESS_PROJECT_MILESTONES_AND_COURSE_RESCHEDULE');
     expect(personaDry.stdout).toContain('P17_DIARY_DEEP_ANALYSIS_AND_PATTERN_CORRELATION');
     expect(personaDry.stdout).toContain('P18_DAILY_CLOSING_HABIT_ARCHIVE_AND_WEEKLY_REVIEW');
+
+    const wildDry = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'scripts/eval/run-eval-wild.mjs'), '--dry-run'],
+      { cwd: repoRoot, encoding: 'utf8' },
+    );
+    expect(wildDry.status).toBe(0);
+    expect(wildDry.stdout).toContain('W01_CAPABILITY_PROBE_ZERO_CONTENT');
+    expect(wildDry.stdout).toContain('W02_STRUCTURED_DIARY_TEMPLATE_WITH_9_TODOS');
+    expect(wildDry.stdout).toContain('W10_STRICT_SAFETY_INVARIANTS_POST_REFACTOR');
   });
 });
 

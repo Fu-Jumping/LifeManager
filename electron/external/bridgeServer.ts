@@ -65,6 +65,7 @@ const R0_READ_TOOL_SUFFIXES = [
   '.query',
   '.getDay',
   '.snapshot',
+  '.load_extra',
 ];
 
 const R2_EXACT_TOOL_NAMES = new Set([

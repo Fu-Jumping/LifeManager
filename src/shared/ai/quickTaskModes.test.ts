@@ -21,12 +21,21 @@ describe('quickTaskModes', () => {
     ]);
     expect(COMPOSER_TOOLS_QUICK_MODES).toBe(WELCOME_QUICK_TASK_MODES);
 
+    const canonicalSkills = new Set([
+      'capture-and-triage',
+      'planning-and-study',
+      'reflection-and-insights',
+      'notes-knowledge-curator',
+      'local-recall',
+      'emotional-support',
+    ]);
+
     for (const mode of AI_QUICK_TASK_MODES) {
       if (mode.allowEmptySend) {
         expect(mode.defaultPrompt?.trim().length).toBeGreaterThan(0);
       }
       expect(mode.placeholder.trim().length).toBeGreaterThan(0);
-      expect(mode.skillName.trim().length).toBeGreaterThan(0);
+      expect(canonicalSkills.has(mode.skillName)).toBe(true);
     }
   });
 
@@ -45,7 +54,14 @@ describe('quickTaskModes', () => {
     expect(toChatMessageQuickMode(weekly!)).toEqual({
       id: 'weekly-reflection',
       label: '本周复盘',
-      skillName: 'periodic-reflection',
+      skillName: 'reflection-and-insights',
     });
+    expect(getQuickTaskModeById('academic-coaching')?.skillName).toBe('planning-and-study');
+    expect(getQuickTaskModeById('quick-capture')?.skillName).toBe('capture-and-triage');
+    expect(getQuickTaskModeById('local-recall')?.skillName).toBe('local-recall');
+    expect(getQuickTaskModeById('energy-planning')?.skillName).toBe('planning-and-study');
+    expect(getQuickTaskModeById('daily-checkin')?.skillName).toBe('capture-and-triage');
+    expect(getQuickTaskModeById('notes-curator')?.skillName).toBe('notes-knowledge-curator');
+    expect(getQuickTaskModeById('long-text-capture')?.skillName).toBe('capture-and-triage');
   });
 });

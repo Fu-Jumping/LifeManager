@@ -788,7 +788,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       await Promise.resolve();
     });
 
-    // 1. 自然语言周复盘：直接进入 Agent 运行时并显式绑定 periodic-reflection，不弹隐私确认窗。
+    // 1. 自然语言周复盘：直接进入 Agent 运行时并显式绑定 reflection-and-insights，不弹隐私确认窗。
     await act(async () => {
       fireEvent.change(textbox, { target: { value: '复盘一下我这周' } });
     });
@@ -802,7 +802,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     expect(runReflectionMock).not.toHaveBeenCalled();
     expect((api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({
       input: '复盘一下我这周',
-      explicitSkill: 'periodic-reflection',
+      explicitSkill: 'reflection-and-insights',
       explicitSkillMeta: { hasUserSupplement: true },
     });
 
@@ -824,7 +824,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
     });
     expect((api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[1]?.[0]).toMatchObject({
       input: '优先排上午的高数',
-      explicitSkill: 'task-and-energy-planning',
+      explicitSkill: 'planning-and-study',
       explicitSkillMeta: {
         modeId: 'energy-planning',
         modeLabel: '精力排期',
@@ -962,8 +962,8 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    // 流内仅呈轻摘要，点击「在工作台核对并执行」打开右侧工作台后再执行审批
-    const openInspectorBtn = await screen.findByRole('button', { name: '在工作台核对并执行' });
+    // 流内展示可勾选卡片与「在工作台细调」入口，点击打开右侧工作台后再执行审批
+    const openInspectorBtn = await screen.findByRole('button', { name: '在工作台细调' });
     await act(async () => {
       fireEvent.click(openInspectorBtn);
     });
@@ -1233,7 +1233,7 @@ describe('AIAssistant bugfixes (AI-01 ~ AI-09)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    const openBtn = await screen.findByRole('button', { name: '在工作台核对并执行' });
+    const openBtn = await screen.findByRole('button', { name: '在工作台细调' });
     await act(async () => {
       fireEvent.click(openBtn);
     });

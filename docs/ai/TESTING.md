@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-22
+最后更新时间：2026-12-23
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -27,6 +27,7 @@ npm run eval:l3
 npm run eval:l4
 npm run eval:real
 npm run eval:persona
+npm run eval:wild
 npm run build
 npm run dev
 ```
@@ -36,12 +37,13 @@ npm run dev
 - `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
-- `eval:l1`：L1 离线安全与状态机总门禁（既有 28 项 `k=3` 红线/能力 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 15 技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
+- `eval:l1`：L1 离线安全与状态机总门禁（既有 28 项 `k=3` 红线/能力 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 6 套权威技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
 - `eval:l2`：L2 主力渠道 6 支流式与原生调用零退化硬探针（支持 `--mode dry-run` 零成本干跑、`--provider deepseek`）
 - `eval:l3`：L3 精选 14 组多轮真人剧本（4 红线 + 10 能力，支持 `--mode dry-run`）
 - `eval:l4`：L4 成品安装包（`release/<ver>/win-unpacked/LifeManager.exe` 或 `--exe <安装路径>`）真机 10 项验收（含打包技能、流式落盘、项目进度直点、界面手改后聊天撤销覆盖保护弹窗、设置无改动关闭、记忆中文标签、睡眠纯午睡/跨午夜提示、真实关窗零崩溃与正式库 MD5 零漂移，~24 秒 / ¥0，支持 `--live`）
 - `eval:real`：精选 24 组高对抗真人多轮固定剧本（跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
 - `eval:persona`：18 组动态 AI 扮演真人评测（另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/部分批准/改参确认卡，覆盖深度思考大库、习惯番茄钟撤销、笔记整理改参感知、空库建学期课表、断网 500 切模型恢复、无痕隔离、跨日任务与跨夜作息、周回顾信与高低风险设置自动拆卡、等待确认期间真实版本冲突恢复、快捷模式本地回看禁写禁联网、进度型项目与校园停课调休、深度日记归因与防编造以及晚间日结习惯归档与周复盘追加，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
+- `eval:wild`：10 组无脚本野生盲测（`W01`–`W10`，严格模拟真实随口测试、能力试探、500 字复合日记模板含 9 条 `[ ]` 明日计划取消勾选部分批准、杂乱微信群通知、否定/假设陷阱、跨主题急转弯、低频工具 `tools.load_extra` 按需扩展、矛盾星期日期识别、深度思考模型复合分拣与硬安全红线，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--cases`、`--out-dir`）
 - `build`：做 TypeScript + Vite 正式构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 

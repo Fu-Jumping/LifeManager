@@ -1497,7 +1497,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
   const taskCreateTool = buildWriteTool({
     name: 'task.create',
     description:
-      '创建单个任务（支持单日、时间段、周期重复以及进度型任务；创建进度型任务时请按参数表设置进度模式与进度配置）',
+      '创建单个任务（支持单日/时间段/重复/进度型；从日记模板或长文主动提炼衍生待办时传 requireConfirmation: true 以打包进同一张可勾选确认卡）',
     label: '新建任务',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['title'], {
@@ -1518,6 +1518,10 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       startTime: { type: 'string' },
       endTime: { type: 'string' },
       color: { type: 'string' },
+      requireConfirmation: {
+        type: 'boolean',
+        description: '为 true 时不直接落库，进入待确认卡片供用户勾选确认（多条衍生待办可同轮合并进一张卡片）',
+      },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.title)) {
@@ -1687,6 +1691,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ...(startTime ? { startTime } : {}),
           ...(endTime ? { endTime } : {}),
           ...(typeof args.color === 'string' && args.color.trim() ? { color: args.color.trim() } : {}),
+          ...(args.requireConfirmation === true ? { requireConfirmation: true } : {}),
         },
       };
     },
@@ -1721,13 +1726,29 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const status = (args.status as TaskStatus | undefined) ?? 'todo';
       const color = (args.color as string | undefined) ?? getDefaultTaskColorFromSettings(snapshot.settings);
 
+      const dateHint =
+        typeof args.planDate === 'string'
+          ? args.planDate
+          : typeof args.startDate === 'string' && typeof args.endDate === 'string'
+            ? `${args.startDate} ~ ${args.endDate}`
+            : typeof args.startDate === 'string'
+              ? args.startDate
+              : '';
+      const timeHint =
+        typeof args.startTime === 'string' && typeof args.endTime === 'string'
+          ? ` ${args.startTime}-${args.endTime}`
+          : '';
+      const draftSummary = dateHint
+        ? `新建任务「${title}」（${dateHint}${timeHint}）`
+        : `新建任务「${title}」`;
+
       return {
         ok: true,
         plan: {
           versionRefs: [],
           targetCount: 1,
           label: '新建任务',
-          summary: `新建任务「${title}」`,
+          summary: draftSummary,
           mutate: (draft, writeNowIso, makeId) => {
             const id = makeId();
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
