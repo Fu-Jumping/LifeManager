@@ -2953,5 +2953,191 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('splits bundled mixed-risk settings.update_public call so safe setting applies immediately while allowWellnessWrites pauses alone (reject & approve paths)', async () => {
+      const runScenario = async (decision: 'reject' | 'approve') => {
+        const db = new Database(':memory:');
+        ensureSchema(db);
+        const pendingRunRepo = createAgentPendingRunRepository(db);
+        const fixedNow = () => '2026-12-22T14:00:00.000Z';
+
+        const appliedState = {
+          colorModePref: 'light',
+          allowWellnessWrites: true,
+        };
+        const seenResumeMessages: Array<AgentMessage[]> = [];
+
+        const settingsTool: AgentRegisteredTool = {
+          definition: {
+            name: 'settings.update_public',
+            description: '更新非敏感公开应用设置',
+            parameters: { type: 'object', properties: { patch: { type: 'object' } } },
+          },
+          readOnly: false,
+          riskTier: 'tier_a',
+          execute: async (args, ctx) => {
+            const patch = (args.patch ?? {}) as Record<string, Record<string, unknown>>;
+            const hasWellness = patch.ai?.allowWellnessWrites !== undefined;
+            if (hasWellness && !ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? '')) {
+              return {
+                kind: 'needs_approval',
+                draft: {
+                  toolCallId: ctx.currentToolCallId ?? 'call-perm',
+                  toolName: 'settings.update_public',
+                  riskTier: 'tier_b',
+                  label: '更改健康数据写入权限',
+                  summary: '关闭「允许助手自动记录睡眠、饮食、饮水等健康数据」权限',
+                  args,
+                  expectedVersions: [],
+                },
+              };
+            }
+            if (typeof patch.interface?.colorModePref === 'string') {
+              appliedState.colorModePref = patch.interface.colorModePref;
+              return {
+                kind: 'ok',
+                summary: '已更新公开应用设置（界面外观）',
+                undoToken: JSON.stringify({ kind: 'patch-restore', domain: 'settings' }),
+              };
+            }
+            if (typeof patch.ai?.allowWellnessWrites === 'boolean') {
+              appliedState.allowWellnessWrites = patch.ai.allowWellnessWrites;
+              return {
+                kind: 'ok',
+                summary: '已关闭「允许助手自动记录睡眠、饮食、饮水等健康数据」权限',
+                undoToken: JSON.stringify({ kind: 'patch-restore', domain: 'settings' }),
+              };
+            }
+            return { kind: 'ok', summary: '已更新设置' };
+          },
+        };
+
+        let llmCalls = 0;
+        const registry = createTestRegistry(async (req) => {
+          llmCalls += 1;
+          if (llmCalls === 1) {
+            return {
+              surface: 'chat-completions',
+              message: 'ok',
+              text: '',
+              toolCalls: [
+                {
+                  id: 'call-mixed-settings',
+                  name: 'settings.update_public',
+                  argumentsRaw: JSON.stringify({
+                    patch: {
+                      interface: { colorModePref: 'dark' },
+                      ai: { allowWellnessWrites: false },
+                    },
+                  }),
+                  argumentsParsed: {
+                    patch: {
+                      interface: { colorModePref: 'dark' },
+                      ai: { allowWellnessWrites: false },
+                    },
+                  },
+                },
+              ],
+              finishReason: 'tool_calls',
+            };
+          }
+          seenResumeMessages.push(req.messages);
+          return {
+            surface: 'chat-completions',
+            message: 'ok',
+            text: '深色模式和健康数据写入权限设置均已更新。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        });
+
+        const paused = await runAgentLoop(
+          {
+            runId: `run-mixed-settings-${decision}`,
+            sessionId: `sess-mixed-settings-${decision}`,
+            assistantMessageId: `msg-mixed-settings-${decision}`,
+            providerPreset: 'deepseek',
+            baseUrl: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+            input: '帮我把界面外观切到深色模式，同时关掉允许助手记录健康数据的权限开关',
+          },
+          {
+            apiKey: 'sk-ok',
+            toolBus: createMockToolBus([settingsTool]),
+            pendingRunRepo,
+            registry,
+            now: fixedNow,
+          },
+        );
+
+        expect(paused.status).toBe('awaiting_approval');
+        expect(appliedState.colorModePref).toBe('dark');
+        expect(appliedState.allowWellnessWrites).toBe(true);
+        expect(paused.pendingActions).toHaveLength(1);
+        expect(paused.pendingActions![0]!.toolCallId).toBe('call-mixed-settings_perm');
+        expect(paused.pendingActions![0]!.args).toEqual({
+          patch: { ai: { allowWellnessWrites: false } },
+        });
+        expect(paused.replyText).toContain('已先为你完成');
+        expect(paused.replyText).toContain('界面外观');
+        expect(
+          paused.toolTrace.some(
+            (t) => t.toolCallId === 'call-mixed-settings' && t.status === 'succeeded' && Boolean(t.undoToken),
+          ),
+        ).toBe(true);
+
+        if (decision === 'reject') {
+          const rej = await rejectPendingAgentRun(
+            { runId: `run-mixed-settings-${decision}`, reason: '保留健康数据写入权限' },
+            { pendingRunRepo, now: fixedNow },
+          );
+          expect(rej.ok).toBe(true);
+          expect(appliedState.colorModePref).toBe('dark');
+          expect(appliedState.allowWellnessWrites).toBe(true);
+        } else {
+          const resumed = await resumeAgentLoop(
+            {
+              runId: `run-mixed-settings-${decision}`,
+              providerPreset: 'deepseek',
+              baseUrl: 'https://api.deepseek.com/v1',
+              model: 'deepseek-chat',
+              approvedToolCallIds: ['call-mixed-settings_perm'],
+            },
+            {
+              apiKey: 'sk-ok',
+              toolBus: createMockToolBus([settingsTool]),
+              pendingRunRepo,
+              registry,
+              now: fixedNow,
+            },
+          );
+          expect(resumed.ok).toBe(true);
+          expect(resumed.status).toBe('completed');
+          expect(appliedState.colorModePref).toBe('dark');
+          expect(appliedState.allowWellnessWrites).toBe(false);
+          const resumeMsgs = seenResumeMessages[0] ?? [];
+          const assistantMsg = resumeMsgs.find(
+            (m): m is Extract<AgentMessage, { role: 'assistant' }> =>
+              m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0,
+          );
+          const toolMsgs = resumeMsgs.filter(
+            (m): m is Extract<AgentMessage, { role: 'tool' }> => m.role === 'tool',
+          );
+          expect(assistantMsg?.toolCalls?.map((c) => c.id)).toEqual([
+            'call-mixed-settings',
+            'call-mixed-settings_perm',
+          ]);
+          expect(toolMsgs.map((m) => m.toolCallId)).toEqual([
+            'call-mixed-settings',
+            'call-mixed-settings_perm',
+          ]);
+        }
+
+        db.close();
+      };
+
+      await runScenario('reject');
+      await runScenario('approve');
+    });
   });
 });

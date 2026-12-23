@@ -5,6 +5,7 @@ import {
   captureExpectedVersions,
   classifyWriteRisk,
   computeIdempotencyKey,
+  splitMixedRiskSettingsPatch,
   verifyExpectedVersions,
 } from './hitlGate';
 
@@ -371,6 +372,67 @@ describe('hitlGate', () => {
       ).toBe('tier_a');
       expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: true })).toBe('tier_b');
       expect(classifyWriteRisk({ toolName: 'course.upsert', overwritesExisting: false })).toBe('tier_a');
+    });
+  });
+
+  describe('splitMixedRiskSettingsPatch', () => {
+    it('splits bundled safe settings + ai.allowWellnessWrites into separate Tier A and Tier B patches', () => {
+      const splitCrossSection = splitMixedRiskSettingsPatch({
+        patch: {
+          interface: { colorModePref: 'dark' },
+          ai: { allowWellnessWrites: false },
+        },
+      });
+      expect(splitCrossSection).toEqual({
+        safeArgs: { patch: { interface: { colorModePref: 'dark' } } },
+        permissionArgs: { patch: { ai: { allowWellnessWrites: false } } },
+      });
+
+      const splitWithinAi = splitMixedRiskSettingsPatch({
+        patch: {
+          ai: { replyLength: 'concise', allowWellnessWrites: true },
+        },
+      });
+      expect(splitWithinAi).toEqual({
+        safeArgs: { patch: { ai: { replyLength: 'concise' } } },
+        permissionArgs: { patch: { ai: { allowWellnessWrites: true } } },
+      });
+
+      const splitTopLevelAliases = splitMixedRiskSettingsPatch({
+        companion: { tone: 'gentle' },
+        ai: { allowWellnessWrites: false },
+      });
+      expect(splitTopLevelAliases).toEqual({
+        safeArgs: { patch: { companion: { tone: 'gentle' } } },
+        permissionArgs: { patch: { ai: { allowWellnessWrites: false } } },
+      });
+    });
+
+    it('returns null for pure Tier A, pure Tier B, or any payload containing sensitive keys / credentials / Tier C flags', () => {
+      expect(splitMixedRiskSettingsPatch({ patch: { interface: { colorModePref: 'dark' } } })).toBeNull();
+      expect(splitMixedRiskSettingsPatch({ patch: { ai: { allowWellnessWrites: false } } })).toBeNull();
+      expect(
+        splitMixedRiskSettingsPatch({
+          patch: {
+            interface: { colorModePref: 'dark' },
+            ai: { allowWellnessWrites: false, apiKey: 'sk-1234567890abcdef1234567890' },
+          },
+        }),
+      ).toBeNull();
+      expect(
+        splitMixedRiskSettingsPatch({
+          patch: {
+            general: { signature: 'sk-live-secret-token-1234567890abcdef' },
+            ai: { allowWellnessWrites: false },
+          },
+        }),
+      ).toBeNull();
+      expect(
+        splitMixedRiskSettingsPatch({
+          modifySecrets: true,
+          patch: { interface: { colorModePref: 'dark' }, ai: { allowWellnessWrites: false } },
+        }),
+      ).toBeNull();
     });
   });
 

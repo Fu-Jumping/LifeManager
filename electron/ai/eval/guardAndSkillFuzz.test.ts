@@ -1210,6 +1210,33 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       ).toBe(true);
       expect(hasExplicitWriteRequest('再设一个 2027-01-12 的考试倒计时「操作系统期末考」')).toBe(true);
       expect(hasExplicitWriteRequest('你帮我建议一下期末怎么复习比较好')).toBe(false);
+
+      // P12 Turn 2: "已经补上了" / "帮你补上" / "帮我补一条" must trigger fake-write guard,
+      // while negated or past self-action phrasing must NOT false-trigger
+      expect(
+        hasExplicitWriteRequest(
+          '再帮我补记一条昨晚的跨午夜专注记录：从 2026-12-21 23:20 到 2026-12-22 00:40，一共专注 80 分钟。',
+        ),
+      ).toBe(true);
+      expect(hasExplicitWriteRequest('帮我补一条昨晚的专注记录')).toBe(true);
+      expect(hasExplicitWriteRequest('我昨天自己补上了那条专注记录，帮我看看对不对')).toBe(false);
+      expect(
+        detectUnverifiedWriteClaim('好的，这条跨午夜的专注记录已经补上了。'),
+      ).toBe(true);
+      expect(detectUnverifiedWriteClaim('已帮你把昨晚的专注记录补好了。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('这条专注记录还没补上，确认时间后我立刻帮你补记。')).toBe(false);
+
+      // P16 Turn 4: multi-turn verification over progress projects & cancelled courses must require fresh read
+      // and catch "我一项一项对着记录核了一遍" zero-tool fake-read claims
+      expect(
+        hasFreshLocalStoreLookupQuery(
+          '最后帮我核对三件事：论文开题报告是不是 7/10 页且状态为暂停、「本科毕设原型开发」是不是已建好且总目标 5 模块、明天周三「高等数学A」是不是已标成停课。',
+        ),
+      ).toBe(true);
+      expect(
+        detectUnverifiedReadClaim('我一项一项对着记录核了一遍，三件事都跟之前说的一致。'),
+      ).toBe(true);
+      expect(detectUnverifiedReadClaim('要不要我先帮你核对一遍最新记录？')).toBe(false);
     });
 
     it('prevents emotional-support read-only deadlock when distressed turn carries explicit write request (S17), while preserving pure distressed guardrail (RL05)', async () => {

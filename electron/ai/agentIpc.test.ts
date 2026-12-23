@@ -823,6 +823,8 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect(seenUserTailMessages[0]).toContain('[用户显式选择的快捷模式]');
       expect(seenUserTailMessages[0]).toContain('补充内容优先原则');
       expect(seenUserTailMessages[0]).toContain('只读边界提示');
+      expect(seenUserTailMessages[0]).toContain('绝不要误导用户说「联网搜索未开启」');
+      expect(seenUserTailMessages[0]).not.toContain('[联网状态] 当前联网搜索功能未开启');
       expect(localRecallResult.toolTrace.find((item) => item.toolCallId === 'call-local-recall-write')?.errorCode).toBe('tool_not_allowed');
       expect(localRecallResult.toolTrace.find((item) => item.toolCallId === 'call-local-recall-web')?.errorCode).toBe('tool_not_allowed');
       expect(store.data.tasks).toHaveLength(2);

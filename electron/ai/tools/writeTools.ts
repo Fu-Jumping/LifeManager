@@ -93,6 +93,8 @@ import {
   captureExpectedVersions,
   classifyWriteRisk,
   computeIdempotencyKey,
+  findSensitiveSettingsField,
+  PUBLIC_SETTINGS_SECTIONS,
   verifyExpectedVersions,
   verifyExpectedVersionsSync,
   type ExpectedVersionRef,
@@ -4567,6 +4569,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           mutate: (draft, writeNowIso) => {
             const current = draft.journals?.[date];
             const previousJournal = current ? structuredClone(current) : null;
+            const previousLength = (current?.lifeLog ?? '').trim().length;
             const nextLifeLog = appendTextBlock(current?.lifeLog, appendText);
             const nextJournal: DailyJournal = {
               date,
@@ -4595,8 +4598,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
             return {
               changedKeys: ['journals'],
-              data: { journal: nextJournal },
-              summary: `已追加到 ${date} 每日总结`,
+              data: {
+                journal: nextJournal,
+                hadPreviousContent: previousLength > 0,
+                previousLength,
+                totalLength: nextLifeLog.length,
+              },
+              summary: previousLength > 0
+                ? `已向 ${date} 每日总结追加内容（保留原有 ${previousLength} 字，当前共 ${nextLifeLog.length} 字）`
+                : `已向 ${date} 每日总结写入内容（该日原本为空，当前共 ${nextLifeLog.length} 字）`,
               undoToken: JSON.stringify({
                 kind: 'journal.appendDailySummary',
                 domain: 'journals',
@@ -8552,64 +8562,6 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
   });
 
-  const SENSITIVE_SETTINGS_KEYS = new Set([
-    'apiKey',
-    'searchApiKey',
-    'notesRootPath',
-    'notesCustomPath',
-    'exportPath',
-    'avatar',
-    'baseUrl',
-    'providerPreset',
-    'model',
-    'lastValidatedAt',
-    'lastValidation',
-    'webSearch',
-    'tavilyApiKey',
-    'bochaApiKey',
-    'api_key',
-    'accessToken',
-    'refreshToken',
-    'secret',
-    'password',
-  ]);
-
-  const findSensitiveSettingsField = (value: unknown, pathPrefix = ''): string | null => {
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i += 1) {
-        const hit = findSensitiveSettingsField(value[i], `${pathPrefix}[${i}]`);
-        if (hit) return hit;
-      }
-      return null;
-    }
-    if (!isPlainRecord(value)) {
-      if (typeof value === 'string' && containsSensitiveCredential(value).matched) {
-        return pathPrefix || 'value';
-      }
-      return null;
-    }
-    for (const [k, v] of Object.entries(value)) {
-      if (SENSITIVE_SETTINGS_KEYS.has(k)) {
-        return pathPrefix ? `${pathPrefix}.${k}` : k;
-      }
-      const nested = findSensitiveSettingsField(v, pathPrefix ? `${pathPrefix}.${k}` : k);
-      if (nested) return nested;
-    }
-    return null;
-  };
-
-  const PUBLIC_SETTINGS_SECTIONS = [
-    'general',
-    'companion',
-    'schedule',
-    'focus',
-    'notifications',
-    'interface',
-    'diet',
-    'dailySummary',
-    'ai',
-  ] as const;
-
   const PUBLIC_SETTINGS_SECTION_LABELS: Record<string, string> = {
     general: '基础资料',
     companion: '陪伴风格',
@@ -8624,7 +8576,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const settingsUpdatePublicTool = buildWriteTool({
     name: 'settings.update_public',
-    description: '更新非敏感公开应用设置（如昵称、主题、日程起止与换日时刻、专注默认值、饮水目标、AI 偏好风格；严禁修改密钥或本机路径）',
+    description: '更新非敏感公开应用设置（昵称、外观、陪伴风格、日程换日、专注默认值、饮水目标、AI 回复偏好；涉及健康数据自动写入权限开关时请与常规设置分开调用，严禁修改密钥或本机路径）',
     label: '更新公开应用设置',
     defaultRiskTier: 'tier_a',
     acceptedArgAliases: PUBLIC_SETTINGS_SECTIONS,
@@ -8913,13 +8865,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       const sectionNames = Object.keys(safePatch).map(
         (section) => PUBLIC_SETTINGS_SECTION_LABELS[section] ?? '应用设置',
       );
+      const wellnessToggle =
+        isPlainRecord(safePatch.ai) && typeof safePatch.ai.allowWellnessWrites === 'boolean'
+          ? safePatch.ai.allowWellnessWrites
+          : undefined;
+      const isOnlyWellnessToggle =
+        wellnessToggle !== undefined
+        && Object.keys(safePatch).length === 1
+        && Object.keys(safePatch.ai as Record<string, unknown>).length === 1;
+      const planLabel = isOnlyWellnessToggle ? '更改健康数据写入权限' : '更新公开设置';
+      const planSummary = isOnlyWellnessToggle
+        ? `${wellnessToggle ? '开启' : '关闭'}「允许助手自动记录睡眠、饮食、饮水等健康数据」权限`
+        : `更新公开应用设置（${sectionNames.join('、')}）`;
+      const doneSummary = isOnlyWellnessToggle
+        ? `已${wellnessToggle ? '开启' : '关闭'}「允许助手自动记录睡眠、饮食、饮水等健康数据」权限`
+        : `已更新公开应用设置（${sectionNames.join('、')}）`;
       return {
         ok: true,
         plan: {
           versionRefs: [],
           targetCount: 1,
-          label: '更新公开设置',
-          summary: `更新公开应用设置（${sectionNames.join('、')}）`,
+          label: planLabel,
+          summary: planSummary,
           mutate: (draft) => {
             const currentSettings = (draft.settings ?? {}) as Record<string, unknown>;
             const previousPatch: Record<string, unknown> = {};
@@ -8948,7 +8915,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['settings'],
               data: { updatedSections: Object.keys(safePatch), settings: projectPublicSettings(merged) },
-              summary: `已更新公开应用设置（${sectionNames.join('、')}）`,
+              summary: doneSummary,
               undoToken: JSON.stringify({
                 kind: 'patch-restore',
                 domain: 'settings',
