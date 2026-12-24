@@ -147,7 +147,6 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             pastDate={pastDate}
             viewMode={viewMode}
             greetingTitle={greetingTitle}
-            username={model.username}
             quote={quote}
             metrics={model.metrics}
             showTomorrowPlan={sectionVisibility.tomorrowTasks}

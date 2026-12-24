@@ -383,4 +383,72 @@ describe('habit commands', () => {
     expect(records.find((r) => r.id === 'rec-logical-today')?.completed).toBe(true);
     expect(records.find((r) => r.id === 'rec-physical-next')?.completed).toBe(false);
   });
+
+  it('HS-2: falls back to existing active record when input.id is missing or optimistic, preventing duplicate active rows', async () => {
+    let records: HabitRecord[] = [
+      {
+        id: 'real-uuid-record',
+        habitId: 'habit-1',
+        date: '2026-05-10',
+        value: 1,
+        completed: false,
+        createdAt: '2026-05-10T09:00:00.000Z',
+        updatedAt: '2026-05-10T09:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => [
+          {
+            id: 'habit-1',
+            title: '喝水',
+            type: 'count',
+            goal: 3,
+            unit: '杯',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: '2026-05-01T08:00:00.000Z',
+            updatedAt: '2026-05-01T08:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+        writeHabits: async (habits) => habits,
+        readHabitRecords: async () => records,
+        writeHabitRecords: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    const updated = await commands.upsertHabitRecord(
+      {
+        id: 'optimistic:habit-1:2026-05-10',
+        habitId: 'habit-1',
+        date: '2026-05-10',
+        value: 3,
+      },
+      '2026-05-10T09:05:00.000Z',
+    );
+
+    expect(updated.records).toHaveLength(1);
+    expect(updated.record.id).toBe('real-uuid-record');
+    expect(updated.record.value).toBe(3);
+    expect(updated.record.completed).toBe(true);
+
+    // When no record exists yet, an optimistic ID is never persisted literally
+    const created = await commands.upsertHabitRecord(
+      {
+        id: 'optimistic:habit-1:2026-05-11',
+        habitId: 'habit-1',
+        date: '2026-05-11',
+        value: 2,
+      },
+      '2026-05-11T09:00:00.000Z',
+    );
+
+    expect(created.record.id).not.toMatch(/^optimistic:/);
+    expect(created.records).toHaveLength(2);
+  });
 });

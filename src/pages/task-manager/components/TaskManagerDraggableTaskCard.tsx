@@ -63,7 +63,15 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   const project = isProjectTask(task);
   const statusMeta = project
     ? null
-    : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);
+    : (Object.prototype.hasOwnProperty.call(TASK_STATUSES, task.status)
+        ? TASK_STATUSES[task.status]
+        : TASK_STATUSES.todo);
+  const sceneMeta = task.scene && Object.prototype.hasOwnProperty.call(TASK_SCENES, task.scene)
+    ? TASK_SCENES[task.scene]
+    : undefined;
+  const quadrantMeta = task.quadrant && Object.prototype.hasOwnProperty.call(TASK_QUADRANTS, task.quadrant)
+    ? TASK_QUADRANTS[task.quadrant]
+    : undefined;
   const projectStatus = project ? getProjectStatus(task, effectiveDate, dayStartHour) : null;
   const isCompleted = project ? projectStatus === 'completed' : task.status === 'completed';
   const metrics = project ? resolveTaskProgressMetrics(task, effectiveDate, dayStartHour) : null;
@@ -138,20 +146,20 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
 
         <div className="task-manager-task-card__meta">
           {task.dateMode === 'recurring' ? <DSTag>重复规则</DSTag> : null}
-          {task.scene ? (
+          {sceneMeta ? (
             <DSTag>
               <IconLabel
-                name={TASK_SCENES[task.scene].iconName}
-                label={TASK_SCENES[task.scene].label}
+                name={sceneMeta.iconName}
+                label={sceneMeta.label}
                 size={14}
               />
             </DSTag>
           ) : null}
-          {task.quadrant && !compact ? (
+          {quadrantMeta && !compact ? (
             <DSTag>
               <IconLabel
-                name={TASK_QUADRANTS[task.quadrant].iconName}
-                label={TASK_QUADRANTS[task.quadrant].label}
+                name={quadrantMeta.iconName}
+                label={quadrantMeta.label}
                 size={14}
               />
             </DSTag>

@@ -166,20 +166,57 @@ export function useTaskManagerDerivedData({
         : resolvedPanelDate.endOf('month').add(1, 'month').endOf('month')
     ).format('YYYY-MM-DD');
 
-    const recurringOccurrences = resolveTasksForDateRange(
-      {
-        tasks: filteredTasks,
-        taskOccurrences,
-      },
-      {
-        startDate: rangeStart,
-        endDate: rangeEnd,
-        startOfWeek,
-      },
-    );
+    const rawRecurringOccurrences = viewState.objectTypeFilter === 'project'
+      ? []
+      : resolveTasksForDateRange(
+          {
+            tasks: activeTasks,
+            taskOccurrences,
+          },
+          {
+            startDate: rangeStart,
+            endDate: rangeEnd,
+            startOfWeek,
+          },
+        );
+
+    const recurringOccurrences = filterTaskManagerTasks(rawRecurringOccurrences, {
+      activeTab: 'calendar',
+      kanbanGroupBy: viewState.kanbanGroupBy,
+      showCompleted: viewState.showCompleted,
+      currentDate: viewState.logicalDate,
+      dayStartHour,
+      taskOccurrences,
+      startOfWeek,
+      timeScopeFilter: viewState.timeScopeFilter,
+      objectTypeFilter: viewState.objectTypeFilter,
+      projectKindFilter: viewState.projectKindFilter,
+      projectStatusFilter: viewState.projectStatusFilter,
+      regularStatusFilter: viewState.regularStatusFilter,
+      sceneFilter: viewState.sceneFilter,
+      quadrantFilter: viewState.quadrantFilter,
+    });
 
     return [...singleAndRangeTasks, ...recurringOccurrences];
-  }, [filteredTasks, startOfWeek, taskOccurrences, viewState.calendarPanelDate, viewState.calendarPanelMode, viewState.logicalDate]);
+  }, [
+    activeTasks,
+    dayStartHour,
+    filteredTasks,
+    startOfWeek,
+    taskOccurrences,
+    viewState.calendarPanelDate,
+    viewState.calendarPanelMode,
+    viewState.kanbanGroupBy,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.quadrantFilter,
+    viewState.regularStatusFilter,
+    viewState.sceneFilter,
+    viewState.showCompleted,
+    viewState.timeScopeFilter,
+  ]);
 
   return {
     filteredTasks,

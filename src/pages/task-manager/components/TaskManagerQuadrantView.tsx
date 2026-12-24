@@ -143,7 +143,11 @@ const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) 
     };
 
     props.tasks.forEach((task) => {
-      const quadrant = task.quadrant || 'q2';
+      const rawQuadrant = task.quadrant;
+      const quadrant: TaskQuadrant =
+        rawQuadrant && Object.prototype.hasOwnProperty.call(map, rawQuadrant)
+          ? rawQuadrant
+          : 'q2';
       map[quadrant].push(task);
     });
 

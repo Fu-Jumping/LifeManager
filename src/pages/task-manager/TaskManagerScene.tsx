@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
 import { TASK_SCENES } from '../../utils/constants';
@@ -6,6 +6,7 @@ import { FigmaIcon } from '../../components/design-system';
 import { PaperPage } from '../../components/paper';
 import {
   countTaskManagerScopes,
+  filterTaskManagerTasks,
   type TaskManagerScopeCounts,
 } from '../taskManagerFilters';
 import {
@@ -127,6 +128,60 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     return parts.join(' · ');
   }, [timeScopeFilter, viewState.sceneFilter]);
 
+  const ganttRecurringTemplates = useMemo(() => {
+    if (viewState.objectTypeFilter === 'project') {
+      return [];
+    }
+    const seen = new Set<string>();
+    const templates: Task[] = [];
+    for (const candidate of [...activeTasks, ...filteredTasks]) {
+      if (
+        candidate.deletedAt
+        || candidate.dateMode !== 'recurring'
+        || !candidate.recurringRule
+        || seen.has(candidate.id)
+      ) {
+        continue;
+      }
+      seen.add(candidate.id);
+      templates.push(candidate);
+    }
+    return templates;
+  }, [activeTasks, filteredTasks, viewState.objectTypeFilter]);
+
+  const filterGanttRecurringOccurrences = useCallback((occurrences: Task[]) => (
+    filterTaskManagerTasks(occurrences, {
+      activeTab: 'gantt',
+      kanbanGroupBy: viewState.kanbanGroupBy,
+      showCompleted: viewState.showCompleted,
+      currentDate: viewState.logicalDate,
+      dayStartHour: settings?.schedule?.dayStartHour,
+      taskOccurrences,
+      startOfWeek: settings?.schedule?.startOfWeek,
+      timeScopeFilter: viewState.timeScopeFilter,
+      objectTypeFilter: viewState.objectTypeFilter,
+      projectKindFilter: viewState.projectKindFilter,
+      projectStatusFilter: viewState.projectStatusFilter,
+      regularStatusFilter: viewState.regularStatusFilter,
+      sceneFilter: viewState.sceneFilter,
+      quadrantFilter: viewState.quadrantFilter,
+    })
+  ), [
+    settings?.schedule?.dayStartHour,
+    settings?.schedule?.startOfWeek,
+    taskOccurrences,
+    viewState.kanbanGroupBy,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.quadrantFilter,
+    viewState.regularStatusFilter,
+    viewState.sceneFilter,
+    viewState.showCompleted,
+    viewState.timeScopeFilter,
+  ]);
+
   const handleToggleLeftRail = () => {
     if (viewState.toggleLeftRail) {
       viewState.toggleLeftRail();
@@ -218,6 +273,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       return (
         <TaskManagerGanttView
           tasks={filteredTasks}
+          recurringTemplates={ganttRecurringTemplates}
+          filterRecurringOccurrences={filterGanttRecurringOccurrences}
           taskOccurrences={taskOccurrences}
           settings={settings}
           logicalDate={viewState.logicalDate}

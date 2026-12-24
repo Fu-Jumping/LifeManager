@@ -56,6 +56,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       className,
       wrapperClassName,
       style,
+      onChange,
       ...rest
     },
     ref
@@ -73,6 +74,25 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       [ref]
     );
 
+    // 底层 textarea 始终维持受控态，避免 AntD Form 在 undefined 与 string 之间切换时出现警告或残留旧 DOM 文本
+    const isControlled = value !== undefined;
+    const [innerValue, setInnerValue] = React.useState<string>(
+      defaultValue !== undefined && defaultValue !== null ? String(defaultValue) : ''
+    );
+
+    React.useEffect(() => {
+      if (isControlled && innerValue !== '') {
+        setInnerValue('');
+      }
+    }, [isControlled, innerValue]);
+
+    const currentValue = isControlled ? (value ?? '') : innerValue;
+
+    const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      if (!isControlled) setInnerValue(event.target.value);
+      onChange?.(event);
+    };
+
     const autoSizeEnabled = autoSize !== undefined && autoSize !== false;
     const autoSizeOptions: DSTextareaAutoSize = typeof autoSize === 'object' ? autoSize : {};
 
@@ -84,7 +104,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       el.style.height = 'auto';
       const measured = el.scrollHeight;
       if (measured > 0) el.style.height = `${measured}px`;
-    }, [autoSizeEnabled, value, defaultValue]);
+    }, [autoSizeEnabled, currentValue]);
 
     const autoSizeStyle = autoSizeEnabled
       ? ({
@@ -115,8 +135,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       >
         <textarea
           ref={setRefs}
-          value={value}
-          defaultValue={defaultValue}
+          value={currentValue}
           disabled={disabled}
           aria-invalid={status === 'error' || undefined}
           className={['lm-ds-textarea-el', `lm-ds-textarea-el--${size}`, className]
@@ -127,6 +146,7 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
             ...autoSizeStyle,
             ...style,
           }}
+          onChange={handleChange}
           {...rest}
         />
         {showResizeHandle ? <DSTextareaResizeHandle /> : null}

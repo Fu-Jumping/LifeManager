@@ -19,6 +19,7 @@ const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
 type TaskManagerDateTaskPopupProps = {
   dateLabel: string;
   dateKey?: string;
+  logicalDate?: string;
   tasks: Task[];
   settings?: AppSettings | null;
   onTaskClick: (task: Task) => void;
@@ -38,6 +39,7 @@ const getTaskTime = (task: Task, settings?: AppSettings | null): string => {
 const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   dateLabel,
   dateKey,
+  logicalDate,
   tasks,
   settings,
   onTaskClick,
@@ -80,7 +82,9 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
         onScroll={scrollbar.handleScroll}
       >
         {tasks.map((task) => {
-          const projectStatus = isProjectTask(task) ? getProjectStatus(task, dateKey, settings?.schedule?.dayStartHour ?? 0) : null;
+          const projectStatus = isProjectTask(task)
+            ? getProjectStatus(task, logicalDate ?? dateKey, settings?.schedule?.dayStartHour ?? 0)
+            : null;
           const statusMeta = projectStatus
             ? PROJECT_STATUS_META[projectStatus]
             : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);

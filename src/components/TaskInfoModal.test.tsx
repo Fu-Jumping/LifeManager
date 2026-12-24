@@ -167,5 +167,44 @@ describe('TaskInfoModal', () => {
     expect(screen.getByText('重复日程')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '推迟到明天' })).not.toBeInTheDocument();
     expect(screen.getByText('暂无描述')).toBeInTheDocument();
+    // TM-18: header action uses '跳过此次' for recurring occurrences
+    expect(screen.getByRole('button', { name: '跳过此次' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除任务' })).not.toBeInTheDocument();
+  });
+
+  it('TM-14 & TM-18: safely handles unknown legacy enums and renders Sunday for byDay=7', () => {
+    const legacyTask: any = {
+      id: 'legacy-1',
+      title: '旧版枚举与周日规则任务',
+      status: 'legacy_unknown_status',
+      scene: 'habit',
+      quadrant: 'legacy_q',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: {
+        frequency: 'weekly',
+        interval: 1,
+        byDay: [1, 7],
+      },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+
+    render(
+      <TaskInfoModal
+        open
+        task={legacyTask}
+        todayDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('task-info-paper-modal')).toBeInTheDocument();
+    expect(screen.getByText('待办')).toBeInTheDocument();
+    expect(screen.getByText('每周（周一、周日）')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();
   });
 });

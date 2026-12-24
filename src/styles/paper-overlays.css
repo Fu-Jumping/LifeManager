@@ -178,10 +178,10 @@ body[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-.paper-modal-root .paper-modal__header-action.ant-btn:hover,
-.paper-modal-root .paper-modal__header-action.ant-btn:focus-visible,
-.paper-modal-root .paper-modal__header-action.lm-ds-ghost-btn:hover,
-.paper-modal-root .paper-modal__header-action.lm-ds-ghost-btn:focus-visible,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:focus-visible,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible,
 .paper-modal-root .paper-modal__footer .ant-btn-default:hover,
 .paper-modal-root .paper-modal__footer .ant-btn-default:focus-visible,
 .paper-modal-compat.ant-modal .ant-modal-close:hover,
@@ -217,6 +217,16 @@ body[data-color-mode='dark'] {
   color: var(--lm-paper-danger) !important;
   border-color: var(--lm-paper-danger) !important;
   background: var(--lm-paper-danger-soft) !important;
+  box-shadow: none !important;
+}
+
+.paper-modal-root .paper-modal__header-action--danger.ant-btn:hover,
+.paper-modal-root .paper-modal__header-action--danger.ant-btn:focus-visible,
+.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
+.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
+  color: var(--lm-paper-danger-strong) !important;
+  border-color: var(--lm-paper-danger-strong) !important;
+  background: color-mix(in srgb, var(--lm-paper-danger) 16%, transparent) !important;
   box-shadow: none !important;
 }
 

@@ -12,7 +12,6 @@ const heroProps = {
   pastDate: '2026-11-24',
   viewMode: 'today' as const,
   greetingTitle: '你好',
-  username: '',
   quote: '记录今天',
   metrics: { focusMinutes: 30, completedTasks: 1, totalTasks: 3, journalChars: 20, planCount: 2 },
   onSelectToday: vi.fn(),
@@ -87,5 +86,27 @@ describe('Home paper overlays', () => {
     expect(closeBtn).toHaveTextContent(/关\s*闭/);
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('HS-9: HomeHero renders greetingTitle as-is without appending an extra username suffix', () => {
+    render(<HomeHero {...heroProps} greetingTitle="早上好。" />);
+    const titleLine = screen.getByTestId('home-summary-hero').querySelector('.lm-home-hero__title-line');
+    expect(titleLine?.textContent).toBe('早上好');
+  });
+
+  it('HS-12: excludes danger PaperModal header actions from accent hover/focus override and applies --lm-paper-danger-strong', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const overlaysCss = readFileSync('src/styles/paper-overlays.css', 'utf8');
+
+    expect(overlaysCss).toContain(
+      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover',
+    );
+    expect(overlaysCss).toContain(
+      '.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible',
+    );
+    expect(overlaysCss).toMatch(
+      /\.paper-modal-root \.paper-modal__header-action--danger\.lm-ds-ghost-btn:not\(:disabled\):hover[\s\S]*?color:\s*var\(--lm-paper-danger-strong\)\s*!important/,
+    );
   });
 });

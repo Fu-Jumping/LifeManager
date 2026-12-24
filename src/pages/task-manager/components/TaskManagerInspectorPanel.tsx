@@ -60,7 +60,13 @@ const formatRecurringSummary = (task: Task): string => {
     ? `每${rule.interval}${unitMap[rule.frequency] || ''}`
     : (freqMap[rule.frequency] || '重复任务');
   const byDayText = rule.frequency === 'weekly' && Array.isArray(rule.byDay) && rule.byDay.length > 0
-    ? `（${rule.byDay.map((day) => WEEKDAY_TEXT[day]).filter(Boolean).map((day) => `周${day}`).join('、')}）`
+    ? `（${Array.from(
+        new Set(rule.byDay.map((day) => (day === 7 ? 0 : day))),
+      )
+        .map((day) => WEEKDAY_TEXT[day])
+        .filter(Boolean)
+        .map((day) => `周${day}`)
+        .join('、')}）`
     : '';
   return `${intervalText}${byDayText}`;
 };
@@ -85,9 +91,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const titleDraftRef = useRef(titleDraft);
   const descDraftRef = useRef(descDraft);
   const estDraftRef = useRef(estDraft);
+  const estDirtyRef = useRef(false);
   const latestTaskRef = useRef<Task | null>(task);
   const prevTaskIdRef = useRef<string | null>(task?.id ?? null);
-  const updateQueueRef = useRef<Promise<void> | null>(null);
+  const updateQueueRef = useRef<Promise<unknown> | null>(null);
 
   titleDraftRef.current = titleDraft;
   descDraftRef.current = descDraft;
@@ -110,17 +117,41 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     if (!task) {
       latestTaskRef.current = null;
       updateQueueRef.current = null;
+      estDirtyRef.current = false;
       setTitleDraft('');
       setDescDraft('');
       setEstDraft('');
       return;
     }
 
-    if (taskChanged || !updateQueueRef.current) {
+    if (taskChanged) {
       latestTaskRef.current = task;
+      estDirtyRef.current = false;
       setTitleDraft(task.title);
       setDescDraft(task.description ?? '');
       setEstDraft(String(task.estimatedTime ?? 60));
+      return;
+    }
+
+    if (!updateQueueRef.current) {
+      const prevBaseline = latestTaskRef.current;
+      latestTaskRef.current = task;
+
+      const isTitleDirty = Boolean(prevBaseline && titleDraftRef.current !== prevBaseline.title);
+      const isDescDirty = Boolean(prevBaseline && descDraftRef.current !== (prevBaseline.description ?? ''));
+      const prevEstStr = prevBaseline ? String(prevBaseline.estimatedTime ?? 60) : '';
+      const isEstDirty = estDirtyRef.current || Boolean(prevBaseline && estDraftRef.current !== prevEstStr);
+
+      if (!isTitleDirty) {
+        setTitleDraft(task.title);
+      }
+      if (!isDescDirty) {
+        setDescDraft(task.description ?? '');
+      }
+      if (!isEstDirty) {
+        estDirtyRef.current = false;
+        setEstDraft(String(task.estimatedTime ?? 60));
+      }
     }
   }, [task]);
 
@@ -164,6 +195,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     : isFutureSingleTask
       ? '任务日期晚于今天，无法推迟到明天'
       : undefined;
+  const startFocusDisabled = isRecurringTemplate || isCompleted || acting;
+  const startFocusDisabledReason = isRecurringTemplate
+    ? '请从今日或日历中的具体重复日程发起专注'
+    : undefined;
   const spentMinutes = Math.max(0, Math.round(task.timeSpent || 0));
   const estMinutes = Math.max(5, Math.round(task.estimatedTime ?? 60));
   const focusPercent = Math.min(100, Math.round((spentMinutes / estMinutes) * 100));
@@ -181,27 +216,33 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     if (nextDesc !== (baseTask.description ?? '')) {
       merged.description = nextDesc || undefined;
     }
-    const parsedEst = Number(estDraftRef.current);
-    if (Number.isFinite(parsedEst) && parsedEst >= 5) {
-      const clampedEst = Math.min(600, Math.round(parsedEst));
-      if (clampedEst !== baseTask.estimatedTime) {
-        merged.estimatedTime = clampedEst;
+    if (estDirtyRef.current) {
+      const parsedEst = Number(estDraftRef.current);
+      if (Number.isFinite(parsedEst) && parsedEst >= 5) {
+        const clampedEst = Math.min(600, Math.round(parsedEst));
+        if (clampedEst !== baseTask.estimatedTime) {
+          merged.estimatedTime = clampedEst;
+        }
       }
     }
     return merged;
   };
 
-  const runTaskUpdate = (nextTaskOrUpdater: Task | ((baseTask: Task) => Task)): Promise<void> | void => {
+  const runTaskUpdate = (nextTaskOrUpdater: Task | ((baseTask: Task) => Task)): Promise<boolean> => {
     const previousTask = latestTaskRef.current ?? task;
     const currentBase = mergePendingDrafts(previousTask);
     const resolvedNextTask = typeof nextTaskOrUpdater === 'function'
       ? nextTaskOrUpdater(currentBase)
       : nextTaskOrUpdater;
     latestTaskRef.current = resolvedNextTask;
+    if (estDirtyRef.current && resolvedNextTask.estimatedTime !== previousTask.estimatedTime) {
+      estDirtyRef.current = false;
+    }
 
     const rollbackIfStillCurrent = () => {
       if (latestTaskRef.current === resolvedNextTask && previousTask) {
         latestTaskRef.current = previousTask;
+        estDirtyRef.current = false;
         if (prevTaskIdRef.current === previousTask.id) {
           setTitleDraft(previousTask.title);
           setDescDraft(previousTask.description ?? '');
@@ -210,7 +251,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       }
     };
 
-    const execute = (): Promise<void> | void => {
+    const execute = (): Promise<boolean> | boolean => {
       let maybeUpdate: boolean | void | Promise<boolean | void>;
       try {
         maybeUpdate = onTaskUpdate(resolvedNextTask);
@@ -218,36 +259,39 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
         rollbackIfStillCurrent();
         console.error('Failed to update task:', error);
         notifyMessage('error', '更新任务失败，请重试');
-        return undefined;
+        return false;
       }
       const isThenable = Boolean(maybeUpdate && typeof (maybeUpdate as Promise<boolean | void>).then === 'function');
       if (!isThenable && !resolvedNextTask.occurrenceMeta) {
         if (maybeUpdate === false) {
           rollbackIfStillCurrent();
+          return false;
         }
-        return undefined;
+        return true;
       }
       return Promise.resolve(maybeUpdate)
         .then(async (result) => {
           if (result === false) {
             rollbackIfStillCurrent();
-            return;
+            return false;
           }
           if (resolvedNextTask.occurrenceMeta) {
             await onTaskRefresh();
           }
+          return true;
         })
         .catch((error) => {
           rollbackIfStillCurrent();
           console.error('Failed to update task:', error);
           notifyMessage('error', '更新任务失败，请重试');
+          return false;
         });
     };
 
     if (!updateQueueRef.current) {
       const firstRun = execute();
-      if (!firstRun) {
-        return undefined;
+      if (typeof firstRun === 'boolean') {
+        return Promise.resolve(firstRun);
       }
       const tracked = firstRun.finally(() => {
         if (updateQueueRef.current === tracked) {
@@ -258,7 +302,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       return tracked;
     }
 
-    const chained = updateQueueRef.current
+    const chained: Promise<boolean> = updateQueueRef.current
       .catch(() => undefined)
       .then(() => execute())
       .finally(() => {
@@ -281,6 +325,9 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
       setTitleDraft(baseline.title);
       return;
     }
+    if (trimmed !== titleDraftRef.current) {
+      setTitleDraft(trimmed);
+    }
     if (trimmed !== baseline.title) {
       void runTaskUpdate((base) => ({ ...base, title: trimmed }));
     }
@@ -302,16 +349,23 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     const baseline = latestTaskRef.current ?? task;
     const baselineEst = Math.max(5, Math.round(baseline.estimatedTime ?? 60));
     if (isRecurringTemplate || acting) {
+      estDirtyRef.current = false;
+      setEstDraft(String(baselineEst));
+      return;
+    }
+    if (!estDirtyRef.current) {
       setEstDraft(String(baselineEst));
       return;
     }
     const parsed = Number(estDraftRef.current);
     if (!Number.isFinite(parsed) || parsed < 5) {
+      estDirtyRef.current = false;
       setEstDraft(String(baselineEst));
       return;
     }
     const clamped = Math.min(600, Math.round(parsed));
     setEstDraft(String(clamped));
+    estDirtyRef.current = false;
     if (clamped !== baseline.estimatedTime) {
       void runTaskUpdate((base) => ({ ...base, estimatedTime: clamped }));
     }
@@ -406,14 +460,16 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     setActing(true);
     try {
       const tomorrow = dayjs(logicalDate).add(1, 'day').format('YYYY-MM-DD');
-      await runTaskUpdate((base) => ({
+      const ok = await runTaskUpdate((base) => ({
         ...base,
         dateMode: 'single',
         startDate: tomorrow,
         planDate: tomorrow,
         endDate: undefined,
       }));
-      notifyMessage('success', '已推迟到明天');
+      if (ok) {
+        notifyMessage('success', '已推迟到明天');
+      }
     } catch {
       notifyMessage('error', '推迟任务失败');
     } finally {
@@ -451,7 +507,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handleStartFocus = () => {
-    if (isCompleted) return;
+    if (startFocusDisabled) return;
     window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
   };
 
@@ -725,7 +781,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 step={5}
                 value={estDraft}
                 disabled={isRecurringTemplate || acting}
-                onChange={(event) => setEstDraft(event.target.value)}
+                onChange={(event) => {
+                  estDirtyRef.current = true;
+                  setEstDraft(event.target.value);
+                }}
                 onBlur={commitEstimatedTime}
                 onKeyDown={(event) => {
                   if (isImeComposingEvent(event)) return;
@@ -756,7 +815,8 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               type="button"
               className="task-manager-inspector__focus-start"
               data-testid="task-manager-inspector-start-focus"
-              disabled={isCompleted || acting}
+              disabled={startFocusDisabled}
+              title={startFocusDisabledReason}
               onClick={handleStartFocus}
             >
               <FigmaIcon name="play" size={13} />

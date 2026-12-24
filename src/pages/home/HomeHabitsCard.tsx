@@ -73,6 +73,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
               <button
                 type="button"
                 className="lm-home-habit__plus"
+                disabled={pendingHabitIds?.has(habit.id)}
                 aria-label={`${habit.title} 加一`}
                 data-testid={`home-habit-plus-${habit.id}`}
                 onClick={() => onIncrement(habit.habit, Math.max(0, habit.value) + 1, habit.recordId)}

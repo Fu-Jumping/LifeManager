@@ -196,6 +196,16 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       initialTimeModeRef.current = nextTimeMode;
       timeModeRef.current = nextTimeMode;
       setTimeMode(nextTimeMode);
+      const syncedProgressConfig =
+        task.dateMode === 'progress'
+        && task.progressConfig
+        && task.progressConfig.type === 'time'
+        && task.progressConfig.unit !== '天'
+          ? {
+              ...task.progressConfig,
+              currentCount: Math.round(task.timeSpent || 0),
+            }
+          : task.progressConfig;
       form.setFieldsValue({
         ...task,
         status: task.dateMode === 'progress' && task.progressConfig
@@ -209,7 +219,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           startDate: task.startDate || task.planDate,
           endDate: task.endDate,
           recurringRule: task.recurringRule,
-          progressConfig: task.progressConfig,
+          progressConfig: syncedProgressConfig,
           projectMeta: task.projectMeta,
         },
       });

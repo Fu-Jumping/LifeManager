@@ -1,0 +1,828 @@
+import React from 'react';
+import '@testing-library/jest-dom';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { message } from 'antd';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Task, TaskOccurrenceRecord } from '../../../types';
+import { patchTask, saveTask, updateTaskFields } from '../../../commands/tasks';
+import TaskManagerScene from '../TaskManagerScene';
+import { useTaskManagerActions, PROJECT_PROGRESS_FULL_BLOCK_MESSAGE } from '../hooks/useTaskManagerActions';
+import { useTaskManagerDerivedData } from '../hooks/useTaskManagerDerivedData';
+import { useTaskManagerViewState } from '../hooks/useTaskManagerViewState';
+import TaskManagerCalendarView from '../components/TaskManagerCalendarView';
+import TaskManagerDateTaskPopup from '../components/TaskManagerDateTaskPopup';
+import TaskManagerDraggableTaskCard from '../components/TaskManagerDraggableTaskCard';
+import TaskManagerInspectorPanel from '../components/TaskManagerInspectorPanel';
+import TaskManagerQuadrantView from '../components/TaskManagerQuadrantView';
+import TaskManagerTaskTableView from '../components/TaskManagerTaskTableView';
+
+vi.mock('../../../commands/tasks', () => ({
+  saveTask: vi.fn(async (task: Task) => ({
+    task,
+    tasks: [task],
+    created: false,
+  })),
+  patchTask: vi.fn(async (taskId: string, updater: (latest: Task) => Task | null) => ({
+    changed: true,
+    task: updater(buildTask({ id: taskId })) ?? undefined,
+    tasks: [],
+  })),
+  softDeleteTask: vi.fn(async () => ({
+    changed: true,
+    tasks: [],
+  })),
+  updateTaskFields: vi.fn(async (taskId: string, patch: Partial<Task>) => ({
+    changed: true,
+    task: buildTask({ id: taskId, ...patch }),
+    tasks: [buildTask({ id: taskId, ...patch })],
+  })),
+}));
+
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+
+const sceneCss = nodeFs
+  .readFileSync('src/pages/task-manager/TaskManagerScene.css', 'utf8')
+  .replace(/\r\n/g, '\n');
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+function buildTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: overrides.id ?? 'task-1',
+    title: overrides.title ?? '示例任务',
+    status: overrides.status ?? 'todo',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-06-01T08:00:00.000Z',
+    updatedAt: '2026-06-01T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function buildViewState(overrides: Record<string, unknown> = {}) {
+  return {
+    activeTab: 'table' as const,
+    setActiveTab: vi.fn(),
+    kanbanGroupBy: 'status' as const,
+    setKanbanGroupBy: vi.fn(),
+    showCompleted: false,
+    setShowCompleted: vi.fn(),
+    sceneFilter: null,
+    setSceneFilter: vi.fn(),
+    quadrantFilter: null,
+    setQuadrantFilter: vi.fn(),
+    regularStatusFilter: null,
+    setRegularStatusFilter: vi.fn(),
+    objectTypeFilter: 'all' as const,
+    setObjectTypeFilter: vi.fn(),
+    projectKindFilter: null,
+    setProjectKindFilter: vi.fn(),
+    projectStatusFilter: null,
+    setProjectStatusFilter: vi.fn(),
+    timeScopeFilter: 'all' as const,
+    setTimeScopeFilter: vi.fn(),
+    leftRailOpen: true,
+    setLeftRailOpen: vi.fn(),
+    toggleLeftRail: vi.fn(),
+    logicalDate: '2026-06-20',
+    calendarPanelDate: '2026-06-20',
+    setCalendarPanelDate: vi.fn(),
+    calendarPanelMode: 'month' as const,
+    setCalendarPanelMode: vi.fn(),
+    enabledFilterCount: 0,
+    ...overrides,
+  };
+}
+
+describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('TM-1: applies occurrence-level filters (status, timeScope, scene/quadrant overrides, objectType) in Calendar derived data', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 5, 20, 10, 0, 0));
+    try {
+      const recurringTask = buildTask({
+        id: 'rec-1',
+        title: '每日练习',
+        dateMode: 'recurring',
+        startDate: '2026-06-18',
+        scene: 'life',
+        quadrant: 'q2',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      });
+      const occurrences: TaskOccurrenceRecord[] = [
+        {
+          id: 'rec-1:2026-06-20',
+          taskId: 'rec-1',
+          occurrenceDate: '2026-06-20',
+          statusOverride: 'completed',
+          sceneOverride: 'study',
+          quadrantOverride: 'q1',
+          createdAt: '2026-06-20T08:00:00.000Z',
+          updatedAt: '2026-06-20T08:00:00.000Z',
+        },
+        {
+          id: 'rec-1:2026-06-21',
+          taskId: 'rec-1',
+          occurrenceDate: '2026-06-21',
+          statusOverride: 'blocked',
+          createdAt: '2026-06-20T08:00:00.000Z',
+          updatedAt: '2026-06-20T08:00:00.000Z',
+        },
+      ];
+
+      const { result } = renderHook(() => {
+        const viewState = useTaskManagerViewState({
+          restoreState: { activeView: 'calendar', activeDate: '2026-06-20' },
+        });
+        const derived = useTaskManagerDerivedData({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          viewState,
+        });
+        return { viewState, derived };
+      });
+
+      // 1. regularStatusFilter = 'completed' surfaces completed occurrence
+      act(() => {
+        result.current.viewState.setRegularStatusFilter('completed');
+      });
+      expect(result.current.derived.calendarViewTasks.map((t) => t.id)).toEqual(['rec-1:2026-06-20']);
+
+      // 2. regularStatusFilter = 'todo' excludes completed & blocked occurrences
+      act(() => {
+        result.current.viewState.setRegularStatusFilter('todo');
+      });
+      expect(result.current.derived.calendarViewTasks.map((t) => t.id)).not.toContain('rec-1:2026-06-20');
+      expect(result.current.derived.calendarViewTasks.map((t) => t.id)).not.toContain('rec-1:2026-06-21');
+
+      // 3. timeScopeFilter = 'today' scopes Calendar to only today's occurrence
+      act(() => {
+        result.current.viewState.setRegularStatusFilter(null);
+        result.current.viewState.setTimeScopeFilter('today');
+      });
+      expect(result.current.derived.calendarViewTasks.map((t) => t.id)).toEqual(['rec-1:2026-06-20']);
+
+      // 4. sceneFilter / quadrantFilter match occurrence overrides (study / q1)
+      act(() => {
+        result.current.viewState.setTimeScopeFilter('all');
+        result.current.viewState.setSceneFilter('study');
+        result.current.viewState.setQuadrantFilter('q1');
+      });
+      expect(result.current.derived.calendarViewTasks.map((t) => t.id)).toEqual(['rec-1:2026-06-20']);
+
+      // 5. objectTypeFilter = 'project' excludes recurring occurrences
+      act(() => {
+        result.current.viewState.setSceneFilter(null);
+        result.current.viewState.setQuadrantFilter(null);
+        result.current.viewState.setObjectTypeFilter('project');
+      });
+      expect(result.current.derived.calendarViewTasks).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('TM-1: applies showCompleted, regularStatusFilter, timeScopeFilter, and sceneOverride to Gantt recurring occurrences', () => {
+    const recurringTask = buildTask({
+      id: 'rec-gantt',
+      title: '甘特每日任务',
+      dateMode: 'recurring',
+      startDate: '2026-06-19',
+      scene: 'life',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-06-22' },
+    });
+    const occurrences: TaskOccurrenceRecord[] = [
+      {
+        id: 'rec-gantt:2026-06-20',
+        taskId: 'rec-gantt',
+        occurrenceDate: '2026-06-20',
+        statusOverride: 'completed',
+        sceneOverride: 'study',
+        createdAt: '2026-06-20T08:00:00.000Z',
+        updatedAt: '2026-06-20T08:00:00.000Z',
+      },
+      {
+        id: 'rec-gantt:2026-06-21',
+        taskId: 'rec-gantt',
+        occurrenceDate: '2026-06-21',
+        statusOverride: 'blocked',
+        createdAt: '2026-06-20T08:00:00.000Z',
+        updatedAt: '2026-06-20T08:00:00.000Z',
+      },
+    ];
+
+    const renderGantt = (viewOverrides: Record<string, unknown>, filteredTasks = [recurringTask]) =>
+      render(
+        <TaskManagerScene
+          loading={false}
+          loadError={false}
+          viewState={buildViewState({ activeTab: 'gantt', ...viewOverrides }) as any}
+          filteredTasks={filteredTasks}
+          activeTasks={[recurringTask]}
+          calendarViewTasks={[]}
+          taskOccurrences={occurrences}
+          progressRecords={[]}
+          settings={null}
+          hasProjectTasks={false}
+          aiContextSummary="甘特"
+          onAddTask={vi.fn()}
+          onEditTask={vi.fn()}
+          onViewTask={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onKanbanDragEnd={vi.fn()}
+          onQuadrantDragEnd={vi.fn()}
+          onOpenRecycleBin={vi.fn()}
+          onTaskRefresh={vi.fn()}
+        />,
+      );
+
+    // 1. showCompleted=false hides completed 2026-06-20 occurrence (3 remaining: 19, 21, 22)
+    renderGantt({ showCompleted: false });
+    expect(screen.getAllByTestId('task-gantt-segment-rec-gantt')).toHaveLength(3);
+    cleanup();
+
+    // 2. showCompleted=true + regularStatusFilter='completed' shows only 2026-06-20 even if template was filtered out of filteredTasks
+    renderGantt({ showCompleted: true, regularStatusFilter: 'completed' }, []);
+    expect(screen.getAllByTestId('task-gantt-segment-rec-gantt')).toHaveLength(1);
+    cleanup();
+
+    // 3. timeScopeFilter='today' + showCompleted=true shows only 2026-06-20
+    renderGantt({ showCompleted: true, timeScopeFilter: 'today' });
+    expect(screen.getAllByTestId('task-gantt-segment-rec-gantt')).toHaveLength(1);
+    cleanup();
+
+    // 4. sceneFilter='study' matches occurrence sceneOverride even though template is 'life'
+    renderGantt({ showCompleted: true, sceneFilter: 'study' }, []);
+    expect(screen.getAllByTestId('task-gantt-segment-rec-gantt')).toHaveLength(1);
+  });
+
+  it('TM-2: does not silently write estimatedTime=60 on unestimated tasks until user edits the input', () => {
+    const unestimated = buildTask({
+      id: 'task-no-est',
+      title: '无预估任务',
+      estimatedTime: undefined,
+      planDate: '2026-06-20',
+      startDate: '2026-06-20',
+    });
+    const onTaskUpdate = vi.fn();
+
+    render(
+      <TaskManagerInspectorPanel
+        task={unestimated}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    // Focus and blur estimated time input without changing -> no write
+    const estInput = screen.getByLabelText('预估时长（分钟）');
+    fireEvent.focus(estInput);
+    fireEvent.blur(estInput);
+    expect(onTaskUpdate).not.toHaveBeenCalled();
+
+    // Toggle completion -> estimatedTime remains undefined
+    fireEvent.click(screen.getByTestId('task-manager-inspector-check'));
+    expect(onTaskUpdate).toHaveBeenCalledTimes(1);
+    expect(onTaskUpdate.mock.calls[0][0].estimatedTime).toBeUndefined();
+
+    // Explicit edit -> writes estimatedTime: 45
+    fireEvent.change(estInput, { target: { value: '45' } });
+    fireEvent.blur(estInput);
+    expect(onTaskUpdate).toHaveBeenCalledTimes(2);
+    expect(onTaskUpdate.mock.calls[1][0].estimatedTime).toBe(45);
+  });
+
+  it('TM-3: clicking a month cell in Calendar Year mode switches to that month', () => {
+    const onPanelChange = vi.fn();
+    const { container } = render(
+      <TaskManagerCalendarView
+        tasks={[]}
+        logicalDate="2026-06-20"
+        panelDate="2026-06-20"
+        panelMode="year"
+        onPanelChange={onPanelChange}
+        onView={vi.fn()}
+      />,
+    );
+
+    const marchCell = container.querySelector('td[title="2026-03"]') as HTMLElement;
+    expect(marchCell).toBeInTheDocument();
+    fireEvent.click(marchCell);
+
+    expect(onPanelChange).toHaveBeenCalledWith(expect.stringMatching(/^2026-03-/), 'month');
+  });
+
+  it('TM-4: ignores same-column kanban/quadrant drops and blocks dragging projects into in_review', async () => {
+    const completedProject = buildTask({
+      id: 'proj-done',
+      title: '自动完成项目',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 5 },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-06-10',
+        completionSource: 'auto',
+      },
+    });
+    const pausedProject = buildTask({
+      id: 'proj-paused',
+      title: '搁置中项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 1 },
+      projectMeta: { kind: 'continuous', status: 'paused', manualStatus: 'paused' },
+    });
+    const onWarning = vi.fn();
+
+    const { result } = renderHook(() =>
+      useTaskManagerActions({
+        tasks: [completedProject, pausedProject],
+        setTasks: vi.fn(),
+        kanbanGroupBy: 'status',
+        logicalDate: '2026-06-20',
+        onWarning,
+      }),
+    );
+
+    // Same-column drag (index 0 -> index 1) is a no-op
+    await act(async () => {
+      await result.current.onDragEnd({
+        draggableId: 'proj-done',
+        type: 'DEFAULT',
+        source: { droppableId: 'completed', index: 0 },
+        destination: { droppableId: 'completed', index: 1 },
+        reason: 'DROP',
+        mode: 'FLUID',
+        combine: null,
+      });
+    });
+    expect(patchTask).not.toHaveBeenCalled();
+    expect(updateTaskFields).not.toHaveBeenCalled();
+
+    // Same-quadrant drag (index 0 -> index 1) is also a no-op
+    await act(async () => {
+      await result.current.onQuadrantDragEnd({
+        draggableId: 'proj-done',
+        type: 'DEFAULT',
+        source: { droppableId: 'q1', index: 0 },
+        destination: { droppableId: 'q1', index: 1 },
+        reason: 'DROP',
+        mode: 'FLUID',
+        combine: null,
+      });
+    });
+    expect(patchTask).not.toHaveBeenCalled();
+    expect(updateTaskFields).not.toHaveBeenCalled();
+
+    // Dropping a paused project into in_review warns and aborts
+    await act(async () => {
+      await result.current.onDragEnd({
+        draggableId: 'proj-paused',
+        type: 'DEFAULT',
+        source: { droppableId: 'blocked', index: 0 },
+        destination: { droppableId: 'in_review', index: 0 },
+        reason: 'DROP',
+        mode: 'FLUID',
+        combine: null,
+      });
+    });
+    expect(onWarning).toHaveBeenCalledWith('项目任务不支持移入待审核/复习');
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it('TM-5: syncs future-start project back to not_started on reopen and guards 100%-reached project even with status drift', async () => {
+    const futureCompletedProject = buildTask({
+      id: 'proj-future',
+      title: '未来阶段项目',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-07-01',
+      endDate: '2026-07-10',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 0 },
+      projectMeta: {
+        kind: 'stage',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-06-20',
+        completionSource: 'manual',
+        completedProgressSnapshot: { currentBase: 0, totalBase: 5 },
+      },
+    });
+    const driftedFullProject = buildTask({
+      id: 'proj-drifted-full',
+      title: '状态漂移已满项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 3, unit: '次', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+    });
+    const onWarning = vi.fn();
+
+    const { result } = renderHook(() =>
+      useTaskManagerActions({
+        tasks: [futureCompletedProject, driftedFullProject],
+        setTasks: vi.fn(),
+        logicalDate: '2026-06-20',
+        dayStartHour: 4,
+        onWarning,
+      }),
+    );
+
+    // 1. Reopening future-start project persists not_started & clears completionSource
+    await act(async () => {
+      const ok = await result.current.handleTaskUpdate({ ...futureCompletedProject, status: 'todo' });
+      expect(ok).toBe(true);
+    });
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'proj-future',
+        status: 'todo',
+        projectMeta: expect.objectContaining({
+          status: 'not_started',
+          completionSource: undefined,
+        }),
+      }),
+    );
+
+    // 2. Uncompleting 100%-reached project whose raw status drifted to 'todo' still warns & blocks
+    vi.mocked(saveTask).mockClear();
+    await act(async () => {
+      const ok = await result.current.handleTaskUpdate({ ...driftedFullProject, status: 'todo' });
+      expect(ok).toBe(false);
+    });
+    expect(onWarning).toHaveBeenCalledWith(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+    expect(saveTask).not.toHaveBeenCalled();
+  });
+
+  it('TM-6: Calendar cells and DatePopup evaluate project status against logicalDate instead of cell date', () => {
+    const completedDayProject = buildTask({
+      id: 'proj-10d',
+      title: '10天打卡项目',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-06-10',
+      endDate: '2026-06-19',
+      progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 10 },
+      projectMeta: {
+        kind: 'stage',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-06-19',
+        completionSource: 'auto',
+      },
+    });
+    const futureProject = buildTask({
+      id: 'proj-fut',
+      title: '未来阶段计划',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-06-25',
+      endDate: '2026-06-28',
+      progressConfig: { type: 'count', total: 4, unit: '天', currentCount: 0 },
+      projectMeta: { kind: 'stage', status: 'not_started', manualStatus: null },
+    });
+
+    const { container } = render(
+      <TaskManagerCalendarView
+        tasks={[completedDayProject, futureProject]}
+        logicalDate="2026-06-20"
+        panelDate="2026-06-20"
+        panelMode="month"
+        onView={vi.fn()}
+      />,
+    );
+
+    const day1Cell = container.querySelector('[title="2026-06-10"]') as HTMLElement;
+    expect(within(day1Cell).getByText('完成')).toBeInTheDocument();
+
+    const futureCell = container.querySelector('[title="2026-06-25"]') as HTMLElement;
+    expect(within(futureCell).getByText('未开始')).toBeInTheDocument();
+
+    cleanup();
+
+    render(
+      <TaskManagerDateTaskPopup
+        dateLabel="6月10日"
+        dateKey="2026-06-10"
+        logicalDate="2026-06-20"
+        tasks={[completedDayProject]}
+        onTaskClick={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('完成')).toBeInTheDocument();
+  });
+
+  it('TM-7: preserves unsaved Inspector drafts when background refreshes update task props on the same ID', () => {
+    const initialTask = buildTask({
+      id: 'task-draft',
+      title: '原标题',
+      description: '原说明',
+      estimatedTime: 30,
+    });
+
+    const { rerender } = render(
+      <TaskManagerInspectorPanel
+        task={initialTask}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const titleInput = screen.getByLabelText('任务标题');
+    const descInput = screen.getByLabelText('任务说明');
+    const estInput = screen.getByLabelText('预估时长（分钟）');
+
+    fireEvent.change(titleInput, { target: { value: '未保存的新标题' } });
+    fireEvent.change(descInput, { target: { value: '正在输入的详细复盘' } });
+    fireEvent.change(estInput, { target: { value: '90' } });
+
+    // Background refresh delivers a new object reference for the same task ID
+    rerender(
+      <TaskManagerInspectorPanel
+        task={{ ...initialTask, timeSpent: 15, updatedAt: '2026-06-20T12:00:00.000Z' }}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    expect(titleInput).toHaveValue('未保存的新标题');
+    expect(descInput).toHaveValue('正在输入的详细复盘');
+    expect(estInput).toHaveValue(90);
+  });
+
+  it('TM-8: does not show false success toast on postpone failure, but shows success when update returns undefined', async () => {
+    const successSpy = vi.spyOn(message, 'success').mockImplementation(() => (() => {}) as never);
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => {}) as never);
+    const task = buildTask({
+      id: 'task-postpone',
+      title: '待推迟任务',
+      dateMode: 'single',
+      startDate: '2026-06-20',
+      planDate: '2026-06-20',
+    });
+
+    const { rerender } = render(
+      <TaskManagerInspectorPanel
+        task={task}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn(async () => false)}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('task-manager-inspector-postpone'));
+    });
+    expect(successSpy).not.toHaveBeenCalledWith('已推迟到明天');
+
+    // Rejected promise also suppresses false success toast
+    rerender(
+      <TaskManagerInspectorPanel
+        task={task}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn(async () => {
+          throw new Error('IPC error');
+        })}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('task-manager-inspector-postpone'));
+    });
+    expect(successSpy).not.toHaveBeenCalledWith('已推迟到明天');
+    expect(errorSpy).toHaveBeenCalled();
+
+    // Returning undefined (sync vi.fn()) counts as success
+    rerender(
+      <TaskManagerInspectorPanel
+        task={task}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('task-manager-inspector-postpone'));
+    });
+    expect(successSpy).toHaveBeenCalledWith('已推迟到明天');
+  });
+
+  it('TM-14: safely renders DraggableTaskCard and QuadrantView when tasks contain unknown/legacy enum values', () => {
+    const legacyTask = buildTask({
+      id: 'legacy-enum',
+      title: '旧枚举任务',
+      status: 'unknown_status' as any,
+      scene: 'habit' as any,
+      quadrant: 'unknown_quadrant' as any,
+    });
+
+    render(
+      <TaskManagerDraggableTaskCard
+        task={legacyTask}
+        variant="kanban"
+        logicalDate="2026-06-20"
+        onEdit={vi.fn()}
+        onView={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('旧枚举任务')).toBeInTheDocument();
+    expect(screen.getByText('待办')).toBeInTheDocument();
+
+    cleanup();
+
+    render(
+      <TaskManagerQuadrantView
+        tasks={[legacyTask]}
+        logicalDate="2026-06-20"
+        onEdit={vi.fn()}
+        onView={vi.fn()}
+        onDragEnd={vi.fn()}
+        onAddTask={vi.fn()}
+      />,
+    );
+    expect(within(screen.getByTestId('task-manager-quadrant-q2')).getByText('旧枚举任务')).toBeInTheDocument();
+  });
+
+  it('TM-15: Calendar today CSS highlight targets logical .ant-picker-calendar-date-today instead of wall-clock .ant-picker-cell-today', () => {
+    expect(sceneCss).toContain('.task-manager-calendar .ant-picker-calendar-date-today');
+    expect(sceneCss).not.toContain('.task-manager-calendar .ant-picker-cell-today .ant-picker-cell-inner');
+  });
+
+  it('TM-16: Table column resize under narrow viewport expands 1:1 without shrinking siblings and cleans up on pointercancel', () => {
+    const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        return this.getAttribute?.('data-testid') === 'task-manager-list-card' ? 760 : 0;
+      },
+    });
+
+    try {
+      render(
+        <TaskManagerTaskTableView
+          tasks={[buildTask({ id: 'narrow-1', title: '窄屏表格任务', planDate: '2026-06-20' })]}
+          logicalDate="2026-06-20"
+          onEdit={vi.fn()}
+          onView={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onAddTask={vi.fn()}
+        />,
+      );
+
+      const header = screen.getByTestId('task-manager-table-header');
+      const beforeCols = (header.getAttribute('data-column-template') ?? '')
+        .split(' ')
+        .map((v) => parseInt(v, 10));
+      expect(beforeCols).toHaveLength(7);
+      // Initial auto-fit shrunk natural width (308 -> <308) to fit 760px
+      expect(beforeCols[0]).toBeLessThan(308);
+
+      const handle = screen.getByRole('separator', { name: '调整任务列宽' });
+      const releaseSpy = vi.fn();
+      handle.setPointerCapture = vi.fn();
+      handle.hasPointerCapture = vi.fn(() => true);
+      handle.releasePointerCapture = releaseSpy;
+
+      act(() => {
+        fireEvent.pointerDown(handle, { clientX: 100, pointerId: 7 });
+        fireEvent.pointerMove(window, { clientX: 200, pointerId: 7 });
+      });
+
+      const afterCols = (header.getAttribute('data-column-template') ?? '')
+        .split(' ')
+        .map((v) => parseInt(v, 10));
+      // Dragged column moved 1:1 (+100px) and sibling columns did NOT shrink
+      expect(afterCols[0]).toBe(beforeCols[0] + 100);
+      expect(afterCols.slice(1)).toEqual(beforeCols.slice(1));
+
+      // pointercancel ends resize and releases pointer capture
+      act(() => {
+        fireEvent.pointerCancel(window, { pointerId: 7 });
+      });
+      expect(releaseSpy).toHaveBeenCalledWith(7);
+      expect(handle.closest('.task-manager-table-header__cell')).not.toHaveClass(
+        'task-manager-table-header__cell--resizing',
+      );
+    } finally {
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+      } else {
+        delete (HTMLElement.prototype as any).clientWidth;
+      }
+    }
+  });
+
+  it('TM-18 & TM-19: Inspector formats byDay=7 as Sunday and disables start-focus for recurring templates only', () => {
+    const focusHandler = vi.fn();
+    window.addEventListener('start-focus-task', focusHandler);
+
+    const recurringTemplate = buildTask({
+      id: 'rec-tpl-focus',
+      title: '每周日复盘规则',
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 7] },
+    });
+
+    const { rerender } = render(
+      <TaskManagerInspectorPanel
+        task={recurringTemplate}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('每周（周一、周日）')).toBeInTheDocument();
+    const startFocusBtn = screen.getByTestId('task-manager-inspector-start-focus');
+    expect(startFocusBtn).toBeDisabled();
+    expect(startFocusBtn).toHaveAttribute('title', '请从今日或日历中的具体重复日程发起专注');
+    fireEvent.click(startFocusBtn);
+    expect(focusHandler).not.toHaveBeenCalled();
+
+    // Resolved recurring occurrence keeps start-focus enabled
+    const occurrenceTask = buildTask({
+      id: 'rec-tpl-focus:2026-06-21',
+      title: '每周日复盘规则',
+      dateMode: 'single',
+      startDate: '2026-06-21',
+      planDate: '2026-06-21',
+      occurrenceMeta: {
+        taskId: 'rec-tpl-focus',
+        occurrenceDate: '2026-06-21',
+        effectiveDate: '2026-06-21',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+    rerender(
+      <TaskManagerInspectorPanel
+        task={occurrenceTask}
+        logicalDate="2026-06-20"
+        onClose={vi.fn()}
+        onEdit={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDelete={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const enabledBtn = screen.getByTestId('task-manager-inspector-start-focus');
+    expect(enabledBtn).not.toBeDisabled();
+    fireEvent.click(enabledBtn);
+    expect(focusHandler).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener('start-focus-task', focusHandler);
+  });
+});

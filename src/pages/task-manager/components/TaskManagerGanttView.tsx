@@ -12,6 +12,8 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerGanttViewProps = {
   tasks: Task[];
+  recurringTemplates?: Task[];
+  filterRecurringOccurrences?: (occurrences: Task[]) => Task[];
   taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
   settings?: AppSettings | null;
   logicalDate?: string;
@@ -74,10 +76,12 @@ const overlapsRange = (
 
 const getInitialGanttStartDate = (
   tasks: Task[],
+  recurringTemplates: Task[],
   taskOccurrences: NonNullable<DBData['taskOccurrences']>,
   todayKey: string,
   dayStartHour?: number,
   startOfWeek?: 0 | 1,
+  filterRecurringOccurrences?: (occurrences: Task[]) => Task[],
 ) => {
   const todayDate = dayjs(todayKey).startOf('day');
   const defaultStart = getDefaultGanttStartDate(todayDate);
@@ -89,9 +93,9 @@ const getInitialGanttStartDate = (
     .filter((bounds): bounds is NonNullable<ReturnType<typeof getTaskDateBounds>> => Boolean(bounds));
 
   const hasDirectDefaultRangeTask = datedBounds.some((bounds) => overlapsRange(bounds, defaultStart, defaultEnd));
-  const hasRecurringDefaultRangeTask = resolveTasksForDateRange(
+  const rawDefaultRecurring = resolveTasksForDateRange(
     {
-      tasks: activeTasks,
+      tasks: recurringTemplates,
       taskOccurrences,
     },
     {
@@ -99,7 +103,11 @@ const getInitialGanttStartDate = (
       endDate: defaultEnd.format('YYYY-MM-DD'),
       startOfWeek,
     },
-  ).length > 0;
+  );
+  const filteredDefaultRecurring = filterRecurringOccurrences
+    ? filterRecurringOccurrences(rawDefaultRecurring)
+    : rawDefaultRecurring;
+  const hasRecurringDefaultRangeTask = filteredDefaultRecurring.length > 0;
 
   if (hasDirectDefaultRangeTask || hasRecurringDefaultRangeTask) {
     return defaultStart;
@@ -150,6 +158,8 @@ const getInitialGanttStartDate = (
 
 const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   tasks,
+  recurringTemplates,
+  filterRecurringOccurrences,
   taskOccurrences = [],
   settings,
   logicalDate,
@@ -167,9 +177,31 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const startOfWeek = settings?.schedule?.startOfWeek;
   const todayKey = logicalDate || formatLogicalDate(undefined, resolvedDayStartHour);
   const todayDate = useMemo(() => dayjs(todayKey).startOf('day'), [todayKey]);
+  const effectiveRecurringTemplates = useMemo(
+    () => (recurringTemplates ?? tasks).filter(
+      (task) => !task.deletedAt && task.dateMode === 'recurring' && Boolean(task.recurringRule),
+    ),
+    [recurringTemplates, tasks],
+  );
   const initialStartDateKey = useMemo(
-    () => getInitialGanttStartDate(tasks, taskOccurrences, todayKey, resolvedDayStartHour, startOfWeek).format('YYYY-MM-DD'),
-    [resolvedDayStartHour, startOfWeek, taskOccurrences, tasks, todayKey],
+    () => getInitialGanttStartDate(
+      tasks,
+      effectiveRecurringTemplates,
+      taskOccurrences,
+      todayKey,
+      resolvedDayStartHour,
+      startOfWeek,
+      filterRecurringOccurrences,
+    ).format('YYYY-MM-DD'),
+    [
+      effectiveRecurringTemplates,
+      filterRecurringOccurrences,
+      resolvedDayStartHour,
+      startOfWeek,
+      taskOccurrences,
+      tasks,
+      todayKey,
+    ],
   );
   const [startDate, setStartDate] = useState(() => dayjs(initialStartDateKey));
   const visibleDayOffsets = GANTT_VISIBLE_DAY_OFFSETS;
@@ -212,9 +244,9 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const viewEnd = useMemo(() => startDate.add(visibleDayOffsets, 'day'), [startDate, visibleDayOffsets]);
 
   const rows = useMemo(() => {
-    const recurringOccurrences = resolveTasksForDateRange(
+    const rawRecurringOccurrences = resolveTasksForDateRange(
       {
-        tasks,
+        tasks: effectiveRecurringTemplates,
         taskOccurrences,
       },
       {
@@ -223,6 +255,9 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         startOfWeek,
       },
     );
+    const recurringOccurrences = filterRecurringOccurrences
+      ? filterRecurringOccurrences(rawRecurringOccurrences)
+      : rawRecurringOccurrences;
 
     const recurringByTaskId = recurringOccurrences.reduce<Map<string, Task[]>>((map, occurrenceTask) => {
       const taskId = occurrenceTask.occurrenceMeta?.taskId;
@@ -295,8 +330,10 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       };
     };
 
-    return tasks
-      .filter((task) => !task.deletedAt)
+    const nonRecurringActiveTasks = tasks.filter((task) => !task.deletedAt && task.dateMode !== 'recurring');
+    const rowSourceTasks = [...nonRecurringActiveTasks, ...effectiveRecurringTemplates];
+
+    return rowSourceTasks
       .map((task) => {
         const segmentTasks = task.dateMode === 'recurring'
           ? (recurringByTaskId.get(task.id) ?? [])
@@ -319,7 +356,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         || left.task.title.localeCompare(right.task.title)
         || left.task.id.localeCompare(right.task.id)
       ));
-  }, [baseRowHeight, cellWidth, labelColumnWidth, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
+  }, [baseRowHeight, cellWidth, effectiveRecurringTemplates, filterRecurringOccurrences, labelColumnWidth, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
 
   const gridWidth = labelColumnWidth + allDates.length * cellWidth;
   const rowsHeight = rows.reduce((sum, row) => sum + row.rowHeight, 0);

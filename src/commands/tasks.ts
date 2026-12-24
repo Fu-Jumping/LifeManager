@@ -8,7 +8,7 @@ import {
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
-import { buildFocusDayRecords } from './focus';
+import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
 import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
@@ -163,16 +163,19 @@ export const createTaskCommands = (
     const existingRecords = await readAppCollection('taskOccurrences');
     const existingIndex = existingRecords.findIndex((item) => item.id === record.id);
     const nextRecords = [...existingRecords];
+    const sanitizedRecord: TaskOccurrenceRecord = { ...record };
+    delete sanitizedRecord.deletedAt;
 
     if (existingIndex >= 0) {
-      nextRecords[existingIndex] = options?.replace
-        ? record
+      const existingItem = nextRecords[existingIndex];
+      nextRecords[existingIndex] = (options?.replace || Boolean(existingItem.deletedAt))
+        ? sanitizedRecord
         : {
-            ...nextRecords[existingIndex],
-            ...record,
+            ...existingItem,
+            ...sanitizedRecord,
           };
     } else {
-      nextRecords.push(record);
+      nextRecords.push(sanitizedRecord);
     }
 
     await appRepo.writeCollection('taskOccurrences', nextRecords);
@@ -189,7 +192,6 @@ export const createTaskCommands = (
     occurrenceDate: occurrenceTask.occurrenceMeta!.occurrenceDate,
     createdAt: existingRecord?.createdAt ?? nowIso,
     updatedAt: nowIso,
-    ...(existingRecord?.deletedAt ? { deletedAt: existingRecord.deletedAt } : {}),
   });
 
   const findBaseRecurringTask = (
@@ -205,7 +207,7 @@ export const createTaskCommands = (
       baseTask: Task,
       currentOccurrenceTask: Task,
       existingRecord?: TaskOccurrenceRecord,
-    ) => TaskOccurrenceRecord,
+    ) => TaskOccurrenceRecord | null,
     nowIso: string,
     options?: { replace?: boolean },
   ): Promise<UpdateTaskResult> => enqueueCollectionOp('taskOccurrences', async () => {
@@ -230,9 +232,16 @@ export const createTaskCommands = (
     }
 
     const existingRecord = (snapshot.taskOccurrences ?? []).find(
-      (item) => item.id === currentOccurrenceTask.id,
+      (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
     );
     const nextRecord = updater(baseTask, currentOccurrenceTask, existingRecord);
+    if (!nextRecord) {
+      return {
+        changed: false,
+        task: currentOccurrenceTask,
+        tasks: snapshot.tasks,
+      };
+    }
     const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, options);
     const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
     const nextResolvedTask = resolveRecurringOccurrenceTask(
@@ -311,7 +320,7 @@ export const createTaskCommands = (
           };
         }
         const existingRecord = (snapshot.taskOccurrences ?? []).find(
-          (item) => item.id === currentOccurrenceTask.id,
+          (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
         );
         const nextRecord: TaskOccurrenceRecord = {
           ...buildOccurrenceRecordBase(currentOccurrenceTask, nowIso, existingRecord),
@@ -418,7 +427,7 @@ export const createTaskCommands = (
         }
 
         const existingRecord = (snapshot.taskOccurrences ?? []).find(
-          (item) => item.id === task.id,
+          (item) => item.id === task.id && !item.deletedAt,
         );
         const effectiveDate =
           task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
@@ -559,7 +568,7 @@ export const createTaskCommands = (
         (baseTask, currentOccurrenceTask, existingRecord) => {
           const updated = updater(currentOccurrenceTask);
           if (!updated) {
-            return existingRecord ?? buildOccurrenceRecordBase(currentOccurrenceTask, nowIso);
+            return null;
           }
           return buildOccurrencePatchRecord(baseTask, updated, nowIso, existingRecord);
         },
@@ -597,25 +606,14 @@ export const createTaskCommands = (
     });
   };
 
-  const updateTaskFields = (
-    taskId: string,
+  const applyTaskFieldsPatch = (
+    existingTask: Task,
     patch: UpdateTaskFieldsPatch,
-    nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
-    invalidateDefaultSnapshot();
-    const existingTask = await taskRepo.findById(taskId);
-
-    if (!existingTask || existingTask.deletedAt) {
-      return {
-        changed: false,
-        task: undefined,
-        tasks: await taskRepo.readAll(),
-      };
-    }
-
+  ): { nextTask: Task; changed: boolean } => {
     const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
     const nextPlanDate = patch.planDate ?? existingTask.planDate;
-    const nextStatus = existingTask.dateMode === 'recurring'
+    const isRecurringTemplate = existingTask.dateMode === 'recurring' && !existingTask.occurrenceMeta;
+    const nextStatus = isRecurringTemplate
       ? 'todo'
       : (patch.status ?? existingTask.status);
     const nextTask: Task = {
@@ -649,22 +647,56 @@ export const createTaskCommands = (
       || nextTask.startDate !== existingTask.startDate
     );
 
-    if (!changed) {
-      return {
-        changed: false,
-        task: existingTask,
-        tasks: await taskRepo.readAll(),
-      };
+    return { nextTask, changed };
+  };
+
+  const updateTaskFields = (
+    taskId: string,
+    patch: UpdateTaskFieldsPatch,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => {
+    if (taskId.includes(':')) {
+      return patchTask(
+        taskId,
+        (currentOccurrenceTask) => {
+          const { nextTask, changed } = applyTaskFieldsPatch(currentOccurrenceTask, patch);
+          return changed ? nextTask : null;
+        },
+        nowIso,
+      );
     }
 
-    const result = await saveTaskUnlocked(nextTask, nowIso);
+    return enqueueCollectionOp('tasks', async () => {
+      invalidateDefaultSnapshot();
+      const existingTask = await taskRepo.findById(taskId);
 
-    return {
-      changed: true,
-      task: result.task,
-      tasks: result.tasks,
-    };
-  });
+      if (!existingTask || existingTask.deletedAt) {
+        return {
+          changed: false,
+          task: undefined,
+          tasks: await taskRepo.readAll(),
+        };
+      }
+
+      const { nextTask, changed } = applyTaskFieldsPatch(existingTask, patch);
+
+      if (!changed) {
+        return {
+          changed: false,
+          task: existingTask,
+          tasks: await taskRepo.readAll(),
+        };
+      }
+
+      const result = await saveTaskUnlocked(nextTask, nowIso);
+
+      return {
+        changed: true,
+        task: result.task,
+        tasks: result.tasks,
+      };
+    });
+  };
 
   const softDeleteTask = (
     taskId: string,
@@ -803,6 +835,7 @@ export const createTaskCommands = (
     const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
     const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
+    const taskMap = new Map(tasks.map((item) => [item.id, item] as const));
     let nextProgressRecords = existingProgressRecords;
     let progressRecordsChanged = false;
 
@@ -826,9 +859,15 @@ export const createTaskCommands = (
       };
 
       const activeFocusDuration = focusLogs
-        .filter((log) => isActiveFocusLog(log) && log.taskId === taskId && Number(log.duration) > 0)
+        .filter((log) => (
+          isActiveFocusLog(log)
+          && resolveFocusTaskTargetId(log.taskId, taskMap) === taskId
+          && Number(log.duration) > 0
+        ))
         .reduce((sum, log) => sum + Number(log.duration || 0), 0);
-      const hasTaskFocusLogs = focusLogs.some((log) => log.taskId === taskId);
+      const hasTaskFocusLogs = focusLogs.some(
+        (log) => resolveFocusTaskTargetId(log.taskId, taskMap) === taskId,
+      );
 
       if (candidate.dateMode === 'progress' && candidate.progressConfig) {
         const progressConfig = candidate.progressConfig;
@@ -840,7 +879,7 @@ export const createTaskCommands = (
             (record) => record.taskId === taskId && record.source === 'focus' && record.unitType === 'day',
           );
           const rebuiltForTask = buildFocusDayRecords(
-            focusLogs.filter((log) => log.taskId === taskId),
+            focusLogs.filter((log) => resolveFocusTaskTargetId(log.taskId, taskMap) === taskId),
             existingProgressRecords,
             [candidate],
             nowIso,

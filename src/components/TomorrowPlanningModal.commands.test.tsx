@@ -390,4 +390,39 @@ describe('TomorrowPlanningModal command wiring', () => {
     expect(screen.getByText('Pool task')).toBeInTheDocument();
     expect(screen.queryByText('Range outside tomorrow')).not.toBeInTheDocument();
   });
+
+  it('HS-7: resets addTaskDirtyRef after save so reopening and cancelling an untouched form does not show a discard confirmation', async () => {
+    renderModal(
+      <TomorrowPlanningModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={() => undefined}
+      />,
+    );
+
+    // 1) Open add-task modal, edit title, and save
+    fireEvent.click(await screen.findByRole('button', { name: /添加新任务/i }));
+    const [titleInput] = await screen.findAllByRole('textbox');
+    fireEvent.change(titleInput, { target: { value: '已保存的新任务' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 2) Immediately reopen add-task modal without editing and click Cancel
+    fireEvent.click(screen.getByRole('button', { name: /添加新任务/i }));
+    await screen.findByTestId('tomorrow-add-task-paper-modal');
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+
+    expect(screen.queryByText('尚未保存新任务，是否直接关闭？')).not.toBeInTheDocument();
+  });
+
+  it('HS-15: keeps a single renderReadonlyTomorrowTaskCard definition without dead nested copies', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const source = readFileSync('src/components/TomorrowPlanningModal.tsx', 'utf8');
+    const matches = source.match(/const renderReadonlyTomorrowTaskCard\s*=/g) ?? [];
+    expect(matches).toHaveLength(1);
+  });
 });

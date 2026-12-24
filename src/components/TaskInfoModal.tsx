@@ -147,7 +147,9 @@ const TaskInfoModal: React.FC<Props> = ({
           : freqMap[rule.frequency] || TEXT.repeatTask;
       const byDayText =
         rule.frequency === 'weekly' && Array.isArray(rule.byDay) && rule.byDay.length > 0
-          ? `\uff08${rule.byDay
+          ? `\uff08${Array.from(
+              new Set(rule.byDay.map((day) => (day === 7 ? 0 : day))),
+            )
               .map((day) => WEEKDAY_TEXT[day])
               .filter(Boolean)
               .map((day) => `\u5468${day}`)
@@ -215,6 +217,7 @@ const TaskInfoModal: React.FC<Props> = ({
 
   const headerActions = useMemo<PaperModalAction[]>(() => {
     if (!currentTask || readonly) return [];
+    const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
 
     return [
       {
@@ -237,27 +240,24 @@ const TaskInfoModal: React.FC<Props> = ({
         : []),
       {
         key: 'delete',
-        label: TEXT.deleteTask,
+        label: isOccurrence ? '跳过此次' : TEXT.deleteTask,
         icon: <FigmaIcon name="trash" size={14} />,
         onClick: () => undefined,
         danger: true,
         loading: isActing,
-        wrapButton: (button) => {
-          const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
-          return (
-            <Popconfirm
-              key="delete-confirm"
-              title={isOccurrence ? '确定跳过此次重复日程吗？' : TEXT.deleteConfirmTitle}
-              description={isOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : TEXT.deleteConfirmDescription}
-              onConfirm={handleDelete}
-              okText={isOccurrence ? '跳过此次' : TEXT.delete}
-              cancelText={TEXT.cancel}
-              okButtonProps={{ danger: true, loading: isActing }}
-            >
-              {button}
-            </Popconfirm>
-          );
-        },
+        wrapButton: (button) => (
+          <Popconfirm
+            key="delete-confirm"
+            title={isOccurrence ? '确定跳过此次重复日程吗？' : TEXT.deleteConfirmTitle}
+            description={isOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : TEXT.deleteConfirmDescription}
+            onConfirm={handleDelete}
+            okText={isOccurrence ? '跳过此次' : TEXT.delete}
+            cancelText={TEXT.cancel}
+            okButtonProps={{ danger: true, loading: isActing }}
+          >
+            {button}
+          </Popconfirm>
+        ),
       },
     ];
   }, [canPostponeToTomorrow, currentTask, handleDelete, handlePostponeToTomorrow, isActing, onEdit, readonly]);
@@ -298,31 +298,47 @@ const TaskInfoModal: React.FC<Props> = ({
                   </Title>
                 </div>
                 <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <DSTag color={toDSTagColor(TASK_STATUSES[currentTask.status || 'todo'].color)}>
-                    <IconLabel
-                      name={TASK_STATUSES[currentTask.status || 'todo'].iconName}
-                      label={TASK_STATUSES[currentTask.status || 'todo'].label}
-                      size={14}
-                    />
-                  </DSTag>
-                  {currentTask.scene && TASK_SCENES[currentTask.scene] && (
-                    <DSTag color={toDSTagColor(TASK_SCENES[currentTask.scene].color)}>
-                      <IconLabel
-                        name={TASK_SCENES[currentTask.scene].iconName}
-                        label={TASK_SCENES[currentTask.scene].label}
-                        size={14}
-                      />
-                    </DSTag>
-                  )}
-                  {currentTask.quadrant && TASK_QUADRANTS[currentTask.quadrant] && (
-                    <DSTag color={toDSTagColor(TASK_QUADRANTS[currentTask.quadrant].color)}>
-                      <IconLabel
-                        name={TASK_QUADRANTS[currentTask.quadrant].iconName}
-                        label={TASK_QUADRANTS[currentTask.quadrant].label}
-                        size={14}
-                      />
-                    </DSTag>
-                  )}
+                  {(() => {
+                    const statusKey = currentTask.status || 'todo';
+                    const statusMeta = Object.prototype.hasOwnProperty.call(TASK_STATUSES, statusKey)
+                      ? TASK_STATUSES[statusKey]
+                      : TASK_STATUSES.todo;
+                    const sceneMeta = currentTask.scene && Object.prototype.hasOwnProperty.call(TASK_SCENES, currentTask.scene)
+                      ? TASK_SCENES[currentTask.scene]
+                      : undefined;
+                    const quadrantMeta = currentTask.quadrant && Object.prototype.hasOwnProperty.call(TASK_QUADRANTS, currentTask.quadrant)
+                      ? TASK_QUADRANTS[currentTask.quadrant]
+                      : undefined;
+                    return (
+                      <>
+                        <DSTag color={toDSTagColor(statusMeta.color)}>
+                          <IconLabel
+                            name={statusMeta.iconName}
+                            label={statusMeta.label}
+                            size={14}
+                          />
+                        </DSTag>
+                        {sceneMeta && (
+                          <DSTag color={toDSTagColor(sceneMeta.color)}>
+                            <IconLabel
+                              name={sceneMeta.iconName}
+                              label={sceneMeta.label}
+                              size={14}
+                            />
+                          </DSTag>
+                        )}
+                        {quadrantMeta && (
+                          <DSTag color={toDSTagColor(quadrantMeta.color)}>
+                            <IconLabel
+                              name={quadrantMeta.iconName}
+                              label={quadrantMeta.label}
+                              size={14}
+                            />
+                          </DSTag>
+                        )}
+                      </>
+                    );
+                  })()}
                   {currentTask.isDailyPlan && <DSTag color="blue">{TEXT.featuredTask}</DSTag>}
                   {(currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence' || currentTask.parentTaskId) && (
                     <DSTag color="grey">{TEXT.repeatedInstance}</DSTag>

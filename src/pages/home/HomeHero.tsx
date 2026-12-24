@@ -17,7 +17,6 @@ type HomeHeroProps = {
   pastDate: string;
   viewMode: 'today' | 'yesterday' | 'past';
   greetingTitle: string;
-  username: string;
   quote: string;
   metrics: HomeMetrics;
   showTomorrowPlan?: boolean;
@@ -40,7 +39,6 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   pastDate,
   viewMode,
   greetingTitle,
-  username,
   quote,
   metrics,
   showTomorrowPlan = false,
@@ -68,17 +66,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
     focusTarget.focus();
   };
 
-  const greeting = normalizeGreetingTitle(greetingTitle) || '你好';
-  let greetingLine = greeting;
-  if (username) {
-    if (greeting.includes(`@${username}`)) {
-      greetingLine = greeting;
-    } else if (greeting.includes(username)) {
-      greetingLine = greeting.replace(username, `@${username}`);
-    } else {
-      greetingLine = `${greeting}，@${username}`;
-    }
-  }
+  const greetingLine = normalizeGreetingTitle(greetingTitle) || '你好';
   const focusDuration = buildHomeDuration(metrics.focusMinutes);
 
   const selectMode = (mode: 'today' | 'yesterday') => {

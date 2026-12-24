@@ -618,4 +618,297 @@ describe('BlockEditor Interaction', () => {
     expect(container2.querySelector('.block-ul')).toBeNull();
   });
 
+  it('HS-3: ArrowDown/ArrowUp escape empty blocks with zero DOMRect and do not skip wrapped lines', async () => {
+    const prevGetSelection = window.getSelection;
+    const origGetComputedStyle = window.getComputedStyle;
+
+    try {
+      const { container } = render(<BlockEditor value={'第一行\n\n第三行'} onChange={vi.fn()} />);
+      const editables = Array.from(container.querySelectorAll('[data-block-id]')) as HTMLElement[];
+      expect(editables).toHaveLength(3);
+
+      const middleEmpty = editables[1];
+      vi.spyOn(middleEmpty, 'getBoundingClientRect').mockReturnValue({
+        top: 100,
+        bottom: 124,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: 24,
+        x: 0,
+        y: 100,
+        toJSON: () => ({}),
+      });
+
+      const zeroRectRange = {
+        getClientRects: () => [],
+        getBoundingClientRect: () => ({
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          width: 0,
+          height: 0,
+        }),
+      };
+      window.getSelection = vi.fn(() => ({
+        rangeCount: 1,
+        isCollapsed: true,
+        getRangeAt: () => zeroRectRange,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      }) as any);
+
+      act(() => {
+        middleEmpty.focus();
+      });
+
+      const downEvt = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+      act(() => {
+        middleEmpty.dispatchEvent(downEvt);
+      });
+      expect(downEvt.defaultPrevented).toBe(true);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(editables[2]);
+      });
+
+      // Now test wrapped 2-line paragraph with computed line-height 24.08px (below old 30px threshold)
+      const { container: wrapContainer } = render(
+        <BlockEditor value={'上一段\n这是一段自动换行的两行文字\n下一段'} onChange={vi.fn()} />,
+      );
+      const wrapEditables = Array.from(wrapContainer.querySelectorAll('[data-block-id]')) as HTMLElement[];
+      const wrappedBlock = wrapEditables[1];
+      vi.spyOn(wrappedBlock, 'getBoundingClientRect').mockReturnValue({
+        top: 100,
+        bottom: 148.16,
+        left: 0,
+        right: 200,
+        width: 200,
+        height: 48.16,
+        x: 0,
+        y: 100,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+        if (el === wrappedBlock) {
+          return {
+            lineHeight: '24.08px',
+            fontSize: '14px',
+            paddingTop: '0px',
+            paddingBottom: '0px',
+          } as CSSStyleDeclaration;
+        }
+        return origGetComputedStyle(el);
+      });
+
+      // Caret on line 2 (top=127, bottom=145): ArrowUp stays inside block, ArrowDown moves to next block
+      const line2Rect = { top: 127, bottom: 145, height: 18, width: 1, left: 10, right: 11 };
+      window.getSelection = vi.fn(() => ({
+        rangeCount: 1,
+        isCollapsed: true,
+        getRangeAt: () => ({
+          getClientRects: () => [line2Rect],
+          getBoundingClientRect: () => line2Rect,
+        }),
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      }) as any);
+
+      act(() => {
+        wrappedBlock.focus();
+      });
+
+      const line2Up = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+      act(() => {
+        wrappedBlock.dispatchEvent(line2Up);
+      });
+      expect(line2Up.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(wrappedBlock);
+
+      const line2Down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+      act(() => {
+        wrappedBlock.dispatchEvent(line2Down);
+      });
+      expect(line2Down.defaultPrevented).toBe(true);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(wrapEditables[2]);
+      });
+
+      // Caret on line 1 (top=103, bottom=121): ArrowDown stays inside block, ArrowUp moves to prev block
+      const line1Rect = { top: 103, bottom: 121, height: 18, width: 1, left: 10, right: 11 };
+      window.getSelection = vi.fn(() => ({
+        rangeCount: 1,
+        isCollapsed: true,
+        getRangeAt: () => ({
+          getClientRects: () => [line1Rect],
+          getBoundingClientRect: () => line1Rect,
+        }),
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      }) as any);
+
+      act(() => {
+        wrappedBlock.focus();
+      });
+
+      const line1Down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+      act(() => {
+        wrappedBlock.dispatchEvent(line1Down);
+      });
+      expect(line1Down.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(wrappedBlock);
+
+      const line1Up = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+      act(() => {
+        wrappedBlock.dispatchEvent(line1Up);
+      });
+      expect(line1Up.defaultPrevented).toBe(true);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(wrapEditables[0]);
+      });
+    } finally {
+      window.getSelection = prevGetSelection;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('HS-5: keeps contentEditable node mounted and retains focus + caret offset across toolbar p <-> ul/ol/checkbox toggles', async () => {
+    const prevGetSelection = window.getSelection;
+    let lastAddedRange: Range | null = null;
+
+    try {
+      const { container } = render(<BlockEditor value="列表正文" onChange={vi.fn()} />);
+      const editable = container.querySelector('[data-block-id]') as HTMLElement;
+      expect(editable).toBeTruthy();
+
+      const textNode = editable.firstChild as Text;
+      const initialRange = document.createRange();
+      initialRange.setStart(textNode, 2);
+      initialRange.setEnd(textNode, 2);
+
+      const selectionMock = {
+        rangeCount: 1,
+        isCollapsed: true,
+        getRangeAt: () => lastAddedRange ?? initialRange,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn((r: Range) => {
+          lastAddedRange = r;
+        }),
+      };
+      window.getSelection = vi.fn(() => selectionMock as any);
+
+      act(() => {
+        editable.focus();
+        fireEvent.focus(editable);
+      });
+      expect(document.activeElement).toBe(editable);
+
+      // Toggle P -> UL
+      fireEvent.click(screen.getByRole('button', { name: '无序列表' }));
+      await waitFor(() => {
+        expect(container.querySelector('.ul-block')).toBeTruthy();
+      });
+      expect(container.querySelector('[data-block-id]')).toBe(editable);
+      expect(document.activeElement).toBe(editable);
+      expect(lastAddedRange?.startOffset).toBe(2);
+
+      // Toggle UL -> Checkbox
+      fireEvent.click(screen.getByRole('button', { name: '待办列表' }));
+      await waitFor(() => {
+        expect(container.querySelector('.checkbox-block')).toBeTruthy();
+      });
+      expect(container.querySelector('[data-block-id]')).toBe(editable);
+      expect(document.activeElement).toBe(editable);
+      expect(lastAddedRange?.startOffset).toBe(2);
+
+      // Toggle Checkbox -> P
+      fireEvent.click(screen.getByRole('button', { name: '普通文本' }));
+      await waitFor(() => {
+        expect(container.querySelector('.p-wrapper')).toBeTruthy();
+      });
+      expect(container.querySelector('[data-block-id]')).toBe(editable);
+      expect(document.activeElement).toBe(editable);
+      expect(lastAddedRange?.startOffset).toBe(2);
+    } finally {
+      window.getSelection = prevGetSelection;
+    }
+  });
+
+  it('HS-14: positions caret after pasted final line for 2-line pastes and mid-block 3-line pastes', async () => {
+    const prevGetSelection = window.getSelection;
+    let lastAddedRange: Range | null = null;
+
+    try {
+      // Case A: 2-line paste into empty block places caret after "bar" (offset 3), not at 0
+      const onChangeA = vi.fn();
+      const { container: containerA, unmount: unmountA } = render(<BlockEditor value="" onChange={onChangeA} />);
+      const editableA = containerA.querySelector('[data-block-id]') as HTMLElement;
+      window.getSelection = vi.fn(() => ({
+        rangeCount: 0,
+        isCollapsed: true,
+        getRangeAt: () => {
+          throw new Error('no range');
+        },
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn((r: Range) => {
+          lastAddedRange = r;
+        }),
+      }) as any);
+
+      fireEvent.paste(editableA, {
+        clipboardData: {
+          getData: (type: string) => (type === 'text/plain' ? 'foo\nbar' : ''),
+        },
+      });
+
+      await waitFor(() => {
+        const blocksA = Array.from(containerA.querySelectorAll('[data-block-id]')) as HTMLElement[];
+        expect(blocksA).toHaveLength(2);
+        expect(blocksA[0].textContent).toBe('foo');
+        expect(blocksA[1].textContent).toBe('bar');
+        expect(document.activeElement).toBe(blocksA[1]);
+        expect(lastAddedRange?.startOffset).toBe(3);
+      });
+      unmountA();
+
+      // Case B: 3-line paste mid-block ("hello |world") places caret after "c" (offset 1), before "world"
+      lastAddedRange = null;
+      const onChangeB = vi.fn();
+      const { container: containerB } = render(<BlockEditor value="hello world" onChange={onChangeB} />);
+      const editableB = containerB.querySelector('[data-block-id]') as HTMLElement;
+      const textNodeB = editableB.firstChild as Text;
+      const caretRangeB = document.createRange();
+      caretRangeB.setStart(textNodeB, 6);
+      caretRangeB.setEnd(textNodeB, 6);
+
+      window.getSelection = vi.fn(() => ({
+        rangeCount: 1,
+        isCollapsed: true,
+        getRangeAt: () => caretRangeB,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn((r: Range) => {
+          lastAddedRange = r;
+        }),
+      }) as any);
+
+      fireEvent.paste(editableB, {
+        clipboardData: {
+          getData: (type: string) => (type === 'text/plain' ? 'a\nb\nc' : ''),
+        },
+      });
+
+      await waitFor(() => {
+        const blocksB = Array.from(containerB.querySelectorAll('[data-block-id]')) as HTMLElement[];
+        expect(blocksB).toHaveLength(3);
+        expect(blocksB[0].textContent).toBe('hello a');
+        expect(blocksB[1].textContent).toBe('b');
+        expect(blocksB[2].textContent).toBe('cworld');
+        expect(document.activeElement).toBe(blocksB[2]);
+        expect(lastAddedRange?.startOffset).toBe(1);
+      });
+    } finally {
+      window.getSelection = prevGetSelection;
+    }
+  });
+
 });

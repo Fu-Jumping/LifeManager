@@ -74,6 +74,7 @@ const DAY_UNIT = '天';
 const HOUR_UNIT = '小时';
 const MINUTE_UNIT = '分钟';
 const DEFAULT_COUNT_UNIT = '次';
+const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
 
 function resolveTodayDayjs(logicalToday?: string, dayStartHour?: number): dayjs.Dayjs {
   if (logicalToday && dayjs(logicalToday).isValid()) {
@@ -124,6 +125,37 @@ function resolveFormProgressUnitType(
   return 'count';
 }
 
+function resolveFormProgressMetrics(
+  values: Partial<FormValues>,
+  previousValue?: TaskDateValue,
+): {
+  isTimeMinute: boolean;
+  currentBase: number;
+  totalBase: number;
+} {
+  const progressType = values.progressType || 'count';
+  const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+  const progressTotal = values.progressTotal || 0;
+  const isTimeMinute = progressType === 'time' && progressUnit !== DAY_UNIT;
+  const totalBase = isTimeMinute
+    ? toMinutes(progressTotal, progressUnit)
+    : progressTotal;
+  const prevProgress = previousValue?.progressConfig;
+  const stayingTimeMinute =
+    isTimeMinute
+    && prevProgress?.type === 'time'
+    && prevProgress.unit !== DAY_UNIT;
+  const currentBase = isTimeMinute
+    ? (stayingTimeMinute && typeof prevProgress?.currentCount === 'number' ? prevProgress.currentCount : 0)
+    : (values.progressCurrent || 0);
+
+  return {
+    isTimeMinute,
+    currentBase,
+    totalBase,
+  };
+}
+
 function deriveProjectStatusFromForm(
   values: Partial<FormValues>,
   today: dayjs.Dayjs,
@@ -131,14 +163,9 @@ function deriveProjectStatusFromForm(
 ): ProjectStatus {
   const progressType = values.progressType || 'count';
   const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
-  const progressTotal = values.progressTotal || 0;
-  const isTimeMinute = progressType === 'time' && progressUnit !== DAY_UNIT;
-  const progressTotalBase = isTimeMinute
-    ? toMinutes(progressTotal, progressUnit)
-    : progressTotal;
-  const progressCurrent = isTimeMinute ? 0 : values.progressCurrent || 0;
+  const { currentBase, totalBase } = resolveFormProgressMetrics(values, previousValue);
 
-  if (progressTotal > 0 && progressCurrent >= progressTotal) {
+  if (totalBase > 0 && currentBase >= totalBase) {
     return 'completed';
   }
 
@@ -157,12 +184,12 @@ function deriveProjectStatusFromForm(
     const snap = prevMeta.completedProgressSnapshot;
     const regressed = !modeUnchanged || (
       snap
-        ? ((!isTimeMinute && progressCurrent < snap.currentBase) || progressTotalBase > snap.totalBase)
+        ? (currentBase < snap.currentBase || totalBase > snap.totalBase)
         : (
             prevConfig !== undefined
             && (
-              (!isTimeMinute && progressCurrent < (prevConfig.currentCount || 0))
-              || progressTotalBase > (
+              currentBase < (prevConfig.currentCount || 0)
+              || totalBase > (
                 prevConfig.type === 'time' && prevConfig.unit !== DAY_UNIT
                   ? toMinutes(prevConfig.total || 0, prevConfig.unit)
                   : (prevConfig.total || 0)
@@ -203,6 +230,7 @@ function toFormValues(
       : rawUnit && rawUnit !== MINUTE_UNIT && rawUnit !== HOUR_UNIT
         ? rawUnit
         : DEFAULT_COUNT_UNIT;
+  const isTimeMinute = progressType === 'time' && normalizedUnit !== DAY_UNIT;
 
   return {
     dateMode: mode,
@@ -211,7 +239,7 @@ function toFormValues(
     rangeEnd: value?.endDate ? dayjs(value.endDate) : undefined,
     recurringStart: value?.startDate ? dayjs(value.startDate) : mode === 'recurring' ? today : undefined,
     recurringFrequency: value?.recurringRule?.frequency || 'daily',
-    recurringInterval: value?.recurringRule?.interval || 1,
+    recurringInterval: Math.max(1, Math.floor(value?.recurringRule?.interval || 1)),
     recurringByDay: value?.recurringRule?.byDay || [],
     recurringUntil: value?.recurringRule?.until ? dayjs(value.recurringRule.until) : undefined,
     projectKind,
@@ -219,7 +247,7 @@ function toFormValues(
     progressType,
     progressTotal: typeof progress?.total === 'number' ? progress.total : 10,
     progressUnit: normalizedUnit,
-    progressCurrent: typeof progress?.currentCount === 'number' ? progress.currentCount : 0,
+    progressCurrent: !isTimeMinute && typeof progress?.currentCount === 'number' ? progress.currentCount : 0,
     progressStart: value?.startDate ? dayjs(value.startDate) : mode === 'progress' ? today : undefined,
     progressEnd: value?.endDate ? dayjs(value.endDate) : undefined,
     projectStatusLocked,
@@ -254,7 +282,7 @@ function fromFormValues(
       startDate: dateStr(values.recurringStart),
       recurringRule: {
         frequency: values.recurringFrequency || 'daily',
-        interval: values.recurringInterval || 1,
+        interval: Math.max(1, Math.floor(values.recurringInterval || 1)),
         ...(values.recurringFrequency === 'weekly' && values.recurringByDay?.length
           ? { byDay: values.recurringByDay }
           : {}),
@@ -340,6 +368,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
 }) => {
   const [form] = Form.useForm<FormValues>();
   const savingRef = useRef(false);
+  const prevIsTimeMinuteRef = useRef(false);
   const todayDayjs = useMemo(
     () => resolveTodayDayjs(logicalToday, dayStartHour),
     [dayStartHour, logicalToday],
@@ -367,7 +396,12 @@ const TaskDateConfigModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (!open) return;
-    form.setFieldsValue(toFormValues(value, todayDayjsRef.current, dayStartHourRef.current));
+    const nextFormValues = toFormValues(value, todayDayjsRef.current, dayStartHourRef.current);
+    prevIsTimeMinuteRef.current =
+      nextFormValues.dateMode === 'progress'
+      && nextFormValues.progressType === 'time'
+      && nextFormValues.progressUnit !== DAY_UNIT;
+    form.setFieldsValue(nextFormValues);
   }, [
     form,
     open,
@@ -435,6 +469,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
           }
 
           let resolvedStart = allValues.progressStart;
+          let resolvedCurrent = allValues.progressCurrent;
           if (changedValues.dateMode !== undefined) {
             const seedDate =
               allValues.singleDate ||
@@ -462,9 +497,24 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 resolvedUnit = DEFAULT_COUNT_UNIT;
                 form.setFieldValue('progressUnit', resolvedUnit);
               }
-              if (allValues.progressCurrent === undefined) form.setFieldValue('progressCurrent', 0);
+              if (allValues.progressCurrent === undefined) {
+                resolvedCurrent = 0;
+                form.setFieldValue('progressCurrent', 0);
+              }
             }
           }
+
+          const nextProgressType = allValues.progressType || 'count';
+          const effectiveUnit = resolvedUnit || (nextProgressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+          const nextIsTimeMinute =
+            allValues.dateMode === 'progress'
+            && nextProgressType === 'time'
+            && effectiveUnit !== DAY_UNIT;
+          if (nextIsTimeMinute !== prevIsTimeMinuteRef.current) {
+            resolvedCurrent = 0;
+            form.setFieldValue('progressCurrent', 0);
+          }
+          prevIsTimeMinuteRef.current = nextIsTimeMinute;
 
           if (allValues.dateMode !== 'progress' || allValues.projectStatusLocked) {
             return;
@@ -484,6 +534,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 {
                   ...allValues,
                   progressUnit: resolvedUnit,
+                  progressCurrent: resolvedCurrent,
                   progressStart: resolvedStart,
                 },
                 todayDayjs,
@@ -565,7 +616,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 <div className="task-date-config-paper__section">
                   <div className="task-date-config-paper__field-row task-date-config-paper__field-row--interval">
                     <Form.Item name="recurringInterval" label="每隔" rules={[{ required: true, message: '请输入重复间隔' }]}>
-                      <InputNumber min={1} style={{ width: '100%' }} />
+                      <InputNumber min={1} step={1} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
                     <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true, message: '请选择重复单位' }]}>
                       <Select>
@@ -648,7 +699,30 @@ const TaskDateConfigModal: React.FC<Props> = ({
                       </Radio.Group>
                     </Form.Item>
 
-                    <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true, message: '请选择项目状态' }]}>
+                    <Form.Item
+                      name="projectStatus"
+                      label="项目状态"
+                      dependencies={['progressType', 'progressTotal', 'progressUnit', 'progressCurrent']}
+                      rules={[
+                        { required: true, message: '请选择项目状态' },
+                        ({ getFieldsValue }) => ({
+                          validator(_, statusValue: ProjectStatus | undefined) {
+                            if (!statusValue || statusValue === 'completed') {
+                              return Promise.resolve();
+                            }
+                            const currentValues = getFieldsValue();
+                            if (currentValues.dateMode !== 'progress') {
+                              return Promise.resolve();
+                            }
+                            const { currentBase, totalBase } = resolveFormProgressMetrics(currentValues, value);
+                            if (totalBase > 0 && currentBase >= totalBase) {
+                              return Promise.reject(new Error(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE));
+                            }
+                            return Promise.resolve();
+                          },
+                        }),
+                      ]}
+                    >
                       <Select
                         aria-label="项目状态"
                         data-testid="project-status-select"

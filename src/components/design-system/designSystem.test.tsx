@@ -388,6 +388,41 @@ describe('Figma design system library', () => {
     errorSpy.mockRestore();
   });
 
+  it('HS-8: keeps DSTextarea controlled without React warnings or stale DOM text when value toggles between string and undefined', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { rerender } = render(
+      <DSTextarea value={undefined} onChange={() => undefined} aria-label="延迟回填多行输入" />
+    );
+    const textarea = screen.getByRole('textbox', { name: '延迟回填多行输入' }) as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+
+    rerender(<DSTextarea value="睡眠备注内容" onChange={() => undefined} aria-label="延迟回填多行输入" />);
+    expect(textarea.value).toBe('睡眠备注内容');
+
+    rerender(<DSTextarea value={undefined} onChange={() => undefined} aria-label="延迟回填多行输入" />);
+    expect(textarea.value).toBe('');
+
+    const uncontrolledWarnings = errorSpy.mock.calls.filter((call) =>
+      call.some((arg) => {
+        const text = String(arg);
+        return text.includes('uncontrolled input to be controlled')
+          || text.includes('controlled input to be uncontrolled');
+      })
+    );
+    expect(uncontrolledWarnings).toEqual([]);
+    errorSpy.mockRestore();
+
+    // Uncontrolled usage with defaultValue remains interactive
+    const onChange = vi.fn();
+    render(<DSTextarea defaultValue="初始多行" onChange={onChange} aria-label="非受控多行输入" />);
+    const uncontrolledTextarea = screen.getByRole('textbox', { name: '非受控多行输入' }) as HTMLTextAreaElement;
+    expect(uncontrolledTextarea.value).toBe('初始多行');
+    fireEvent.change(uncontrolledTextarea, { target: { value: '更新多行' } });
+    expect(uncontrolledTextarea.value).toBe('更新多行');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
   it('hides clear button on readOnly DSInput, refocuses after clear, handles avatar image fallback, icon widget roles, unknown FigmaIcon, and opaque checkmark', () => {
     const onClear = vi.fn();
     const { container } = render(

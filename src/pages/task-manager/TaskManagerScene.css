@@ -2001,12 +2001,12 @@
   font-weight: 500;
 }
 
-.task-manager-calendar .ant-picker-cell-today .ant-picker-cell-inner {
-  background: var(--lm-paper-accent-soft) !important;
+.task-manager-calendar .ant-picker-cell-in-view:hover .ant-picker-cell-inner:not(.ant-picker-calendar-date-today) {
+  background: var(--lm-paper-surface-subtle) !important;
 }
 
-.task-manager-calendar .ant-picker-cell-in-view:hover .ant-picker-cell-inner {
-  background: var(--lm-paper-surface-subtle) !important;
+.task-manager-calendar .ant-picker-calendar-date-today {
+  background: var(--lm-paper-accent-soft) !important;
 }
 
 .task-manager-calendar__header {

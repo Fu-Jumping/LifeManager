@@ -11,7 +11,7 @@ import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
 import { isProjectTask } from '../services/projectRules';
-import { resolveTasksForDate } from '../services/recurringTasks';
+import { resolveRecurringOccurrenceTask, resolveTasksForDate } from '../services/recurringTasks';
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { getGreetingMessage } from '../utils/timeUtils';
@@ -145,6 +145,35 @@ const splitGreetingText = (
   };
 };
 
+const isSameResolvedTask = (left: Task, right: Task): boolean => (
+  left === right || (
+    left.id === right.id
+    && left.title === right.title
+    && (left.description ?? '') === (right.description ?? '')
+    && left.status === right.status
+    && left.planDate === right.planDate
+    && left.startDate === right.startDate
+    && left.endDate === right.endDate
+    && left.dateMode === right.dateMode
+    && left.startTime === right.startTime
+    && left.endTime === right.endTime
+    && left.scene === right.scene
+    && left.quadrant === right.quadrant
+    && left.estimatedTime === right.estimatedTime
+    && left.timeSpent === right.timeSpent
+    && left.isDailyPlan === right.isDailyPlan
+    && left.color === right.color
+    && left.createdAt === right.createdAt
+    && left.updatedAt === right.updatedAt
+    && left.deletedAt === right.deletedAt
+    && left.archived === right.archived
+    && left.occurrenceMeta?.taskId === right.occurrenceMeta?.taskId
+    && left.occurrenceMeta?.occurrenceDate === right.occurrenceMeta?.occurrenceDate
+    && left.occurrenceMeta?.effectiveDate === right.occurrenceMeta?.effectiveDate
+    && left.occurrenceMeta?.source === right.occurrenceMeta?.source
+  )
+);
+
 type DailySummaryExportComponentType = (typeof import('../components/DailySummaryExport'))['default'];
 
 type PendingJournalSaveEntry = {
@@ -196,6 +225,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [exportingDate, setExportingDate] = useState<string | null>(null);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
+  const pendingAlignRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const restoreViewAlignedRef = useRef(false);
   const pageScrollbar = useTransientScrollbar();
 
@@ -336,7 +366,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     if (appliedRestoreDateRef.current !== restoreDate) {
       appliedRestoreDateRef.current = restoreDate;
-      restoreViewAlignedRef.current = Boolean(dataRef.current);
+      const hasLoadedSettings = Boolean(dataRef.current);
+      restoreViewAlignedRef.current = hasLoadedSettings;
+      pendingAlignRestoreDateRef.current = hasLoadedSettings ? null : restoreDate;
       defaultViewModeInitializedRef.current = true;
       setViewMode(resolveDailySummaryViewMode(restoreDate, dayStartHour));
       setPastDate(restoreDate);
@@ -579,8 +611,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     pendingHabitIdsRef.current.add(habit.id);
     setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     try {
+      const persistedRecordId = existingRecordId?.startsWith('optimistic:')
+        ? undefined
+        : existingRecordId;
       const result = await upsertHabitRecord({
-        id: existingRecordId,
+        id: persistedRecordId,
         habitId: habit.id,
         date: currentDate,
         value,
@@ -622,9 +657,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         if (!initialRestoreDate) {
           setPastDate(resolveLogicalDate(undefined, resolvedDayStartHour).subtract(2, 'day').format('YYYY-MM-DD'));
         }
-      } else if (appliedRestoreDateRef.current && !restoreViewAlignedRef.current) {
+      } else if (pendingAlignRestoreDateRef.current && !restoreViewAlignedRef.current) {
+        const restoreDateToAlign = pendingAlignRestoreDateRef.current;
+        pendingAlignRestoreDateRef.current = null;
         restoreViewAlignedRef.current = true;
-        setViewMode(resolveDailySummaryViewMode(appliedRestoreDateRef.current, resolvedDayStartHour));
+        setViewMode(resolveDailySummaryViewMode(restoreDateToAlign, resolvedDayStartHour));
       }
 
       dataRef.current = dbData;
@@ -643,6 +680,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [mergeJournalsPreservingPending, message]);
 
   const handleIncrementHabit = React.useCallback(async (habit: Habit) => {
+    if (pendingHabitIdsRef.current.has(habit.id)) return;
+    pendingHabitIdsRef.current.add(habit.id);
+    setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     const targetDate = currentDate;
     patchData((prev) => {
       const existing = prev.habitRecords.find(
@@ -678,7 +718,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     } catch (error) {
       console.error('Failed to increment habit record:', error);
       message.error('更新习惯记录失败，请重试');
-      void fetchData();
+      await fetchData();
+    } finally {
+      pendingHabitIdsRef.current.delete(habit.id);
+      setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     }
   }, [applyHabitRecords, currentDate, fetchData, message, patchData]);
 
@@ -820,16 +863,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       });
   }, [currentDate, data, mergeJournalsPreservingPending, patchData, persistJournalEntry, viewMode]);
 
-  // Sync viewingTask with data.tasks
+  // Sync viewingTask with data.tasks (including resolved recurring task occurrences)
   useEffect(() => {
-      if (viewingTask && data) {
-          const updated = data.tasks.find(t => t.id === viewingTask.id);
-          if (!updated || updated.deletedAt) {
-              setViewingTask(null);
-          } else if (updated !== viewingTask) {
-              setViewingTask(updated);
-          }
+    if (!viewingTask || !data) return;
+
+    if (viewingTask.occurrenceMeta?.source === 'resolved-recurring-occurrence') {
+      const updatedOccurrence = resolveRecurringOccurrenceTask(
+        data,
+        viewingTask.occurrenceMeta.taskId,
+        viewingTask.occurrenceMeta.occurrenceDate,
+      );
+      if (!updatedOccurrence || updatedOccurrence.deletedAt) {
+        setViewingTask(null);
+      } else if (!isSameResolvedTask(updatedOccurrence, viewingTask)) {
+        setViewingTask(updatedOccurrence);
       }
+      return;
+    }
+
+    const updated = data.tasks.find((t) => t.id === viewingTask.id);
+    if (!updated || updated.deletedAt) {
+      setViewingTask(null);
+    } else if (updated !== viewingTask) {
+      setViewingTask(updated);
+    }
   }, [data, viewingTask]);
 
   useEffect(() => {
@@ -1115,16 +1172,35 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...data.settings?.dailySummary?.sections,
   };
-  const greetingMeta = getGreetingMessage(data.settings?.general.username, data.settings, {
-    now: new Date(clockTick),
-    plannedCount: displayRegularTasks.length,
-    focusMinutes: totalFocusTime,
-  });
+  const hasCustomCompanionName = Boolean(
+    data.settings?.companion?.useCustomName && data.settings.companion.customName?.trim(),
+  );
   const resolvedDisplayName = (
-    data.settings?.companion?.useCustomName && data.settings.companion.customName?.trim()
-      ? data.settings.companion.customName.trim()
+    hasCustomCompanionName
+      ? data.settings?.companion?.customName?.trim()
       : data.settings?.general.username?.trim()
   ) ?? '';
+  const formattedCompanionName = resolvedDisplayName
+    ? (resolvedDisplayName.startsWith('@') ? resolvedDisplayName : `@${resolvedDisplayName}`)
+    : '';
+  const greetingSettings = formattedCompanionName && hasCustomCompanionName && data.settings?.companion
+    ? {
+        ...data.settings,
+        companion: {
+          ...data.settings.companion,
+          customName: formattedCompanionName,
+        },
+      }
+    : data.settings;
+  const greetingMeta = getGreetingMessage(
+    formattedCompanionName || data.settings?.general.username,
+    greetingSettings,
+    {
+      now: new Date(clockTick),
+      plannedCount: displayRegularTasks.length,
+      focusMinutes: totalFocusTime,
+    },
+  );
   const { title: heroGreetingTitle } = splitGreetingText(greetingMeta.greeting, resolvedDisplayName);
 
   return (
@@ -1153,14 +1229,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           sectionVisibility={sectionVisibility}
           allowManualFocusEntry={allowManualFocusEntry}
           onSelectToday={() => {
+            pendingAlignRestoreDateRef.current = null;
+            restoreViewAlignedRef.current = true;
             void flushJournalSave().catch(() => undefined);
             setViewMode('today');
           }}
           onSelectYesterday={() => {
+            pendingAlignRestoreDateRef.current = null;
+            restoreViewAlignedRef.current = true;
             void flushJournalSave().catch(() => undefined);
             setViewMode('yesterday');
           }}
           onSelectPast={(date) => {
+            pendingAlignRestoreDateRef.current = null;
+            restoreViewAlignedRef.current = true;
             void flushJournalSave().catch(() => undefined);
             setPastDate(date);
             setViewMode('past');

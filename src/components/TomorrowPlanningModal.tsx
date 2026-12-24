@@ -148,59 +148,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       const timer = window.setTimeout(() => {
         titleInputRef.current?.focus();
       }, 0);
-      const renderReadonlyTomorrowTaskCard = (task: Task) => {
-    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
-    const isRecurring = Boolean(task.occurrenceMeta);
-    const badgeLabel = isRecurring ? '重复任务' : '跨天任务';
-    const badgeColor: DSTagColor = isRecurring ? 'purple' : 'blue';
-    return (
-      <div
-        key={task.id}
-        data-testid={`tomorrow-plan-readonly-${task.id}`}
-        style={{
-          marginBottom: 8,
-          padding: '10px 12px',
-          border: '1px dashed var(--lm-ds-border-separator)',
-          borderRadius: 8,
-          borderLeft: '3px solid var(--lm-ds-label-tertiary)',
-          background: 'var(--lm-ds-bg-tertiary)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-            <span
-              title={task.title}
-              style={{
-                color: 'var(--lm-ds-label-primary)',
-                minWidth: 0,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {task.title}
-            </span>
-            {timeLabel && (
-              <span
-                style={{
-                  fontSize: 12,
-                  color: 'var(--lm-ds-label-secondary)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {timeLabel}
-              </span>
-            )}
-          </div>
-          <DSTag color={badgeColor} size="sm" style={{ flexShrink: 0 }}>
-            {badgeLabel}
-          </DSTag>
-        </div>
-      </div>
-    );
-  };
-
-  return () => window.clearTimeout(timer);
+      return () => window.clearTimeout(timer);
     }
     return undefined;
   }, [isAddTaskModalVisible]);
@@ -335,6 +283,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       fetchRequestIdRef.current += 1;
       setTasks((prev) => saveResult.tasks ?? [...prev, saveResult.task]);
 
+      addTaskDirtyRef.current = false;
       isAddTaskOpenRef.current = false;
       setIsAddTaskModalVisible(false);
       addTaskForm.resetFields();
@@ -454,59 +403,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     snapshot: DraggableStateSnapshot,
   ) => {
     const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
-    const renderReadonlyTomorrowTaskCard = (task: Task) => {
-    const timeLabel = formatTaskTimeLabel(task.startTime, task.endTime);
-    const isRecurring = Boolean(task.occurrenceMeta);
-    const badgeLabel = isRecurring ? '重复任务' : '跨天任务';
-    const badgeColor: DSTagColor = isRecurring ? 'purple' : 'blue';
     return (
-      <div
-        key={task.id}
-        data-testid={`tomorrow-plan-readonly-${task.id}`}
-        style={{
-          marginBottom: 8,
-          padding: '10px 12px',
-          border: '1px dashed var(--lm-ds-border-separator)',
-          borderRadius: 8,
-          borderLeft: '3px solid var(--lm-ds-label-tertiary)',
-          background: 'var(--lm-ds-bg-tertiary)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-            <span
-              title={task.title}
-              style={{
-                color: 'var(--lm-ds-label-primary)',
-                minWidth: 0,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {task.title}
-            </span>
-            {timeLabel && (
-              <span
-                style={{
-                  fontSize: 12,
-                  color: 'var(--lm-ds-label-secondary)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {timeLabel}
-              </span>
-            )}
-          </div>
-          <DSTag color={badgeColor} size="sm" style={{ flexShrink: 0 }}>
-            {badgeLabel}
-          </DSTag>
-        </div>
-      </div>
-    );
-  };
-
-  return (
       <div
         ref={provided.innerRef}
         {...provided.draggableProps}
@@ -706,7 +603,18 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                     </div>
                     
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)' }}>
-                        <DSButton intent="themed" mode="primary" icon="plus" style={{ width: '100%' }} onClick={() => setIsAddTaskModalVisible(true)}>添加新任务</DSButton>
+                        <DSButton
+                            intent="themed"
+                            mode="primary"
+                            icon="plus"
+                            style={{ width: '100%' }}
+                            onClick={() => {
+                                addTaskDirtyRef.current = false;
+                                setIsAddTaskModalVisible(true);
+                            }}
+                        >
+                            添加新任务
+                        </DSButton>
                     </div>
 
                     <div

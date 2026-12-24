@@ -110,14 +110,19 @@ export const createHabitCommands = (
         ]);
         const habit = habits.find((item) => item.id === input.habitId);
 
-        const existing = input.id
-          ? records.find((record) => record.id === input.id)
-          : findActiveHabitRecord(records, input.habitId, input.date)
-            ?? [...records]
-              .reverse()
-              .find(
-                (record) => record.habitId === input.habitId && record.date === input.date,
-              );
+        const sanitizedInputId =
+          input.id && !input.id.startsWith('optimistic:') ? input.id : undefined;
+
+        const existing =
+          (sanitizedInputId
+            ? records.find((record) => record.id === sanitizedInputId)
+            : undefined)
+          ?? findActiveHabitRecord(records, input.habitId, input.date)
+          ?? [...records]
+            .reverse()
+            .find(
+              (record) => record.habitId === input.habitId && record.date === input.date,
+            );
 
         const completed = habit
           ? safeValue >= normalizeHabitGoal(habit.goal, habit.type)
@@ -135,7 +140,7 @@ export const createHabitCommands = (
               deletedAt: null,
             }
           : {
-              id: input.id ?? uuidv4(),
+              id: sanitizedInputId ?? uuidv4(),
               habitId: input.habitId,
               date: input.date,
               value: safeValue,

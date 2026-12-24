@@ -18,7 +18,7 @@ interface BlockItemProps {
   readOnly?: boolean;
   updateBlock: (id: string, updates: Partial<Block>) => void;
   addBlock: (afterId: string, type?: BlockType, content?: string) => void;
-  splitBlock: (id: string, leftContent: string, rightContent: string) => void;
+  splitBlock: (id: string, leftContent: string, rightContent: string, caretOffset?: number) => void;
   mergeBlock: (id: string) => void;
   removeBlock: (id: string) => void;
   focusBlock: (id: string, offset?: number) => void;
@@ -62,6 +62,37 @@ const matchParagraphShortcut = (text: string): BlockShortcutMatch | null => {
     };
   }
   return null;
+};
+
+const getBlockLineMetrics = (el: HTMLElement): {
+  lineHeight: number;
+  paddingTop: number;
+  paddingBottom: number;
+} => {
+  let lineHeight = 24;
+  let paddingTop = 0;
+  let paddingBottom = 0;
+  try {
+    const style = window.getComputedStyle(el);
+    const parsedLineHeight = parseFloat(style.lineHeight);
+    const parsedFontSize = parseFloat(style.fontSize);
+    if (Number.isFinite(parsedLineHeight) && parsedLineHeight > 0) {
+      lineHeight = parsedLineHeight;
+    } else if (Number.isFinite(parsedFontSize) && parsedFontSize > 0) {
+      lineHeight = parsedFontSize * 1.5;
+    }
+    const parsedPaddingTop = parseFloat(style.paddingTop);
+    if (Number.isFinite(parsedPaddingTop) && parsedPaddingTop > 0) {
+      paddingTop = parsedPaddingTop;
+    }
+    const parsedPaddingBottom = parseFloat(style.paddingBottom);
+    if (Number.isFinite(parsedPaddingBottom) && parsedPaddingBottom > 0) {
+      paddingBottom = parsedPaddingBottom;
+    }
+  } catch {
+    // Fallback in non-browser test environments
+  }
+  return { lineHeight, paddingTop, paddingBottom };
 };
 
 const placeCaretAtOffset = (el: HTMLElement, offset: number) => {
@@ -346,57 +377,53 @@ const BlockItem: React.FC<BlockItemProps> = ({
           removeBlock(block.id);
         }
       }
-    } else if (e.key === 'ArrowUp') {
-      // Only move if at top line?
-      // Default arrow behavior works fine inside text.
-      // We only want to jump block if at top edge.
-      // But calculating "top edge" is hard (wrapping).
-      // For now, let's keep the "ArrowUp moves focus" behavior, 
-      // but maybe only if we are at the start? 
-      // No, user expects standard text editor behavior.
-      // Standard: ArrowUp moves cursor up. If at top line, moves to previous block.
-      // Since blocks are separate contentEditables, default ArrowUp STOPS at boundary.
-      // So we MUST handle it.
-      // But we shouldn't prevent default if we are not at top line.
-      
-      // How to know if at top line?
-      // Comparing y coordinates of caret vs top of box?
-      // This is getting complex for "Simplified Markdown Editor".
-      // Let's keep the existing logic: ArrowUp ALWAYS goes to previous block.
-      // This is acceptable for a block editor (like Notion).
-      // Notion does this: Up arrow at top of block -> Prev block. Up arrow in middle -> Up one line.
-      // To implement that, we need to know if we are at the top line.
-      // Simple heuristic: Get caret rect. Get content rect. If caret.top is close to content.top, we are at top line.
-      
-      const selection = window.getSelection();
-      if (selection && selection.rangeCount > 0 && contentRef.current) {
-          const range = selection.getRangeAt(0);
-          const contentRect = contentRef.current.getBoundingClientRect();
-          try {
-            const rect = (range as any).getBoundingClientRect?.();
-            if (rect && rect.top - contentRect.top < 30) {
-              e.preventDefault();
-              focusPrevious(block.id);
-            }
-          } catch {
-            // In test environments, skip heuristic
-          }
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const el = contentRef.current;
+      if (!el) return;
+      const moveFocus = e.key === 'ArrowUp' ? focusPrevious : focusNext;
+
+      if (!el.textContent?.length) {
+        e.preventDefault();
+        moveFocus(block.id);
+        return;
       }
-    } else if (e.key === 'ArrowDown') {
-      // Similar logic for bottom
+
       const selection = window.getSelection();
-      if (selection && selection.rangeCount > 0 && contentRef.current) {
-          const range = selection.getRangeAt(0);
-          const contentRect = contentRef.current.getBoundingClientRect();
-          try {
-            const rect = (range as any).getBoundingClientRect?.();
-            if (rect && contentRect.bottom - rect.bottom < 30) {
-              e.preventDefault();
-              focusNext(block.id);
-            }
-          } catch {
-            // Skip in non-browser
+      if (selection && selection.rangeCount > 0) {
+        const range = selection.getRangeAt(0);
+        const contentRect = el.getBoundingClientRect();
+        try {
+          const rangeWithRects = range as Range & {
+            getClientRects?: () => DOMRectList | ArrayLike<DOMRect>;
+            getBoundingClientRect?: () => DOMRect;
+          };
+          const clientRects = typeof rangeWithRects.getClientRects === 'function'
+            ? rangeWithRects.getClientRects()
+            : null;
+          const rect = (clientRects && clientRects.length > 0 ? clientRects[0] : null)
+            ?? rangeWithRects.getBoundingClientRect?.();
+          if (!rect) return;
+
+          const isZeroRect = rect.top === 0 && rect.bottom === 0 && (rect.height ?? 0) === 0;
+          if (isZeroRect) {
+            e.preventDefault();
+            moveFocus(block.id);
+            return;
           }
+
+          const { lineHeight, paddingTop, paddingBottom } = getBlockLineMetrics(el);
+          const threshold = lineHeight * 0.5;
+          const atBoundary = e.key === 'ArrowUp'
+            ? rect.top - (contentRect.top + paddingTop) < threshold
+            : (contentRect.bottom - paddingBottom) - rect.bottom < threshold;
+
+          if (atBoundary) {
+            e.preventDefault();
+            moveFocus(block.id);
+          }
+        } catch {
+          // In test environments, skip heuristic
+        }
       }
     }
   };
@@ -503,12 +530,17 @@ const BlockItem: React.FC<BlockItemProps> = ({
           el.innerHTML = firstHtml;
           el.setAttribute('data-empty', firstHtml.trim() === '' ? 'true' : 'false');
           const restParts = [...lines.slice(1, -1).map(escapeHtml), lastHtml];
-          splitBlock(block.id, firstHtml, restParts.join('\n'));
+          splitBlock(block.id, firstHtml, restParts.join('\n'), lines[lines.length - 1].length);
           return;
         }
       }
     }
-    splitBlock(block.id, (block.content || '') + escapeHtml(lines[0]), lines.slice(1).map(escapeHtml).join('\n'));
+    splitBlock(
+      block.id,
+      (block.content || '') + escapeHtml(lines[0]),
+      lines.slice(1).map(escapeHtml).join('\n'),
+      lines[lines.length - 1].length,
+    );
   };
 
   const commonProps = {
@@ -529,48 +561,45 @@ const BlockItem: React.FC<BlockItemProps> = ({
     // dangerouslySetInnerHTML removed to prevent cursor jumping
   };
 
-  // Wrapper for checkbox
-  if (block.type === 'checkbox') {
-    return (
-      <div className="block-item checkbox-block" style={{ display: 'flex', alignItems: 'center' }}>
-        <input 
-          type="checkbox" 
+  const wrapperClassName = block.type === 'checkbox'
+    ? 'block-item checkbox-block'
+    : block.type === 'ul'
+      ? 'block-item ul-block'
+      : block.type === 'ol'
+        ? 'block-item ol-block'
+        : `block-item ${block.type}-wrapper`;
+
+  const wrapperStyle: React.CSSProperties | undefined = block.type === 'checkbox'
+    ? { display: 'flex', alignItems: 'center' }
+    : block.type === 'ul' || block.type === 'ol'
+      ? { display: 'flex' }
+      : undefined;
+
+  const editableStyle: React.CSSProperties | undefined =
+    block.type === 'checkbox' || block.type === 'ul' || block.type === 'ol'
+      ? { flex: 1 }
+      : undefined;
+
+  return (
+    <div className={wrapperClassName} style={wrapperStyle}>
+      {block.type === 'checkbox' ? (
+        <input
+          key="prefix-checkbox"
+          type="checkbox"
           aria-label="切换待办状态"
           disabled={readOnly}
-          checked={Boolean(block.checked)} 
+          checked={Boolean(block.checked)}
           onChange={(e) => {
             if (!readOnly) updateBlock(block.id, { checked: e.target.checked });
           }}
           style={{ marginRight: 8 }}
         />
-        <div {...commonProps} style={{ flex: 1 }} />
-      </div>
-    );
-  }
-  
-  // Wrapper for lists
-  if (block.type === 'ul') {
-      return (
-          <div className="block-item ul-block" style={{ display: 'flex' }}>
-              <span style={{ marginRight: 8 }}>•</span>
-              <div {...commonProps} style={{ flex: 1 }} />
-          </div>
-      )
-  }
-
-  if (block.type === 'ol') {
-      return (
-          <div className="block-item ol-block" style={{ display: 'flex' }}>
-              <span style={{ marginRight: 8 }}>{index ? `${index}.` : '1.'}</span> 
-              <div {...commonProps} style={{ flex: 1 }} />
-          </div>
-      )
-  }
-
-  // Wrapper for Headings and Paragraph
-  return (
-    <div className={`block-item ${block.type}-wrapper`}>
-      <div {...commonProps} />
+      ) : block.type === 'ul' ? (
+        <span key="prefix-ul" style={{ marginRight: 8 }}>•</span>
+      ) : block.type === 'ol' ? (
+        <span key="prefix-ol" style={{ marginRight: 8 }}>{index ? `${index}.` : '1.'}</span>
+      ) : null}
+      <div key="editable" {...commonProps} style={editableStyle} />
     </div>
   );
 };

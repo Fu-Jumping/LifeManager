@@ -1314,4 +1314,267 @@ describe('task commands', () => {
     expect(completeRes.task?.status).toBe('completed');
     expect(completeRes.task?.projectMeta?.status).toBe('completed');
   });
+
+  it('TM-9: patchTask on a recurring occurrence aborts cleanly without writing when updater returns null', async () => {
+    const recurringTask: Task = {
+      id: 'rec-abort',
+      title: '每日复盘',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const writeCollection = vi.fn();
+    const commands = createTaskCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: [],
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async () => [],
+        writeCollection,
+      } as any,
+    });
+
+    const result = await commands.patchTask('rec-abort:2026-06-20', () => null, '2026-06-20T09:00:00.000Z');
+
+    expect(result.changed).toBe(false);
+    expect(result.task?.id).toBe('rec-abort:2026-06-20');
+    expect(writeCollection).not.toHaveBeenCalled();
+  });
+
+  it('TM-10: active occurrence writes revive tombstoned TaskOccurrenceRecord without propagating deletedAt or stale overrides', async () => {
+    const recurringTask: Task = {
+      id: 'rec-tomb',
+      title: '每日阅读',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let occurrences = [
+      {
+        id: 'rec-tomb:2026-06-20',
+        taskId: 'rec-tomb',
+        occurrenceDate: '2026-06-20',
+        titleOverride: '旧墓碑标题',
+        statusOverride: 'blocked' as const,
+        createdAt: '2026-06-10T08:00:00.000Z',
+        updatedAt: '2026-06-11T08:00:00.000Z',
+        deletedAt: '2026-06-12T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') occurrences = value as typeof occurrences;
+          return { tasks: [recurringTask], taskOccurrences: occurrences };
+        },
+      } as any,
+    });
+
+    const completeRes = await commands.setTaskCompleted('rec-tomb:2026-06-20', true, '2026-06-20T10:00:00.000Z');
+    expect(completeRes.changed).toBe(true);
+    expect(completeRes.task?.status).toBe('completed');
+    expect(completeRes.task?.title).toBe('每日阅读');
+    expect(occurrences[0].deletedAt).toBeUndefined();
+    expect(occurrences[0].titleOverride).toBeUndefined();
+    expect(occurrences[0].statusOverride).toBe('completed');
+
+    // Also test setTaskPlanDate against a tombstoned record
+    occurrences = [
+      {
+        id: 'rec-tomb:2026-06-21',
+        taskId: 'rec-tomb',
+        occurrenceDate: '2026-06-21',
+        titleOverride: '旧墓碑标题2',
+        statusOverride: 'completed' as const,
+        createdAt: '2026-06-10T08:00:00.000Z',
+        updatedAt: '2026-06-11T08:00:00.000Z',
+        deletedAt: '2026-06-12T08:00:00.000Z',
+      },
+    ];
+    const moveRes = await commands.setTaskPlanDate('rec-tomb:2026-06-21', '2026-06-22', '2026-06-21T10:00:00.000Z');
+    expect(moveRes.changed).toBe(true);
+    expect(moveRes.task?.planDate).toBe('2026-06-22');
+    expect(moveRes.task?.title).toBe('每日阅读');
+    expect(moveRes.task?.status).toBe('todo');
+    expect(occurrences[0].deletedAt).toBeUndefined();
+    expect(occurrences[0].titleOverride).toBeUndefined();
+  });
+
+  it('TM-11: restoreDeletedTask aggregates recurring occurrence focusLogs via resolveFocusTaskTargetId', async () => {
+    const deletedRecurring: Task = {
+      id: 'rec-focus',
+      title: '每日刷题',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 75,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-20T08:00:00.000Z',
+      deletedAt: '2026-06-20T09:00:00.000Z',
+    };
+    const onlyOccRecurring: Task = {
+      id: 'rec-occ-only',
+      title: '仅实例专注重复任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 60,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-20T08:00:00.000Z',
+      deletedAt: '2026-06-20T09:00:00.000Z',
+    };
+    let tasks: Task[] = [deletedRecurring, onlyOccRecurring];
+    const focusLogs = [
+      {
+        id: 'fl-direct',
+        taskId: 'rec-focus',
+        date: '2026-06-18',
+        startTime: '09:00',
+        endTime: '09:25',
+        duration: 25,
+        mode: 'countdown' as const,
+      },
+      {
+        id: 'fl-occ',
+        taskId: 'rec-focus:2026-06-19',
+        date: '2026-06-19',
+        startTime: '10:00',
+        endTime: '10:50',
+        duration: 50,
+        mode: 'countdown' as const,
+      },
+      {
+        id: 'fl-occ-only-deleted',
+        taskId: 'rec-occ-only:2026-06-19',
+        date: '2026-06-19',
+        startTime: '11:00',
+        endTime: '11:30',
+        duration: 30,
+        mode: 'countdown' as const,
+        deletedAt: '2026-06-20T09:30:00.000Z',
+      },
+      {
+        id: 'fl-occ-only-active',
+        taskId: 'rec-occ-only:2026-06-20',
+        date: '2026-06-20',
+        startTime: '11:00',
+        endTime: '11:30',
+        duration: 30,
+        mode: 'countdown' as const,
+      },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          focusLogs,
+          progressRecords: [],
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async () => [],
+      } as any,
+    });
+
+    const mixedRes = await commands.restoreDeletedTask('rec-focus', '2026-06-21T10:00:00.000Z');
+    expect(mixedRes.changed).toBe(true);
+    expect(mixedRes.task?.timeSpent).toBe(75);
+
+    const occOnlyRes = await commands.restoreDeletedTask('rec-occ-only', '2026-06-21T10:05:00.000Z');
+    expect(occOnlyRes.changed).toBe(true);
+    expect(occOnlyRes.task?.timeSpent).toBe(30);
+  });
+
+  it('TM-20: updateTaskFields supports recurring occurrence IDs with explicit scene clearing and no-op detection', async () => {
+    const recurringTask: Task = {
+      id: 'rec-fields',
+      title: '英语听力',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q2',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-06-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    let occurrences: any[] = [];
+    const writeCollection = vi.fn(async (key: string, value: unknown) => {
+      if (key === 'taskOccurrences') occurrences = value as any[];
+      return { tasks: [recurringTask], taskOccurrences: occurrences };
+    });
+    const commands = createTaskCommands({
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? occurrences : []),
+        writeCollection,
+      } as any,
+    });
+
+    // Update title & status while omitting scene (preserves base scene)
+    const firstRes = await commands.updateTaskFields(
+      'rec-fields:2026-06-20',
+      { title: '精听训练', status: 'in_review' },
+      '2026-06-20T09:00:00.000Z',
+    );
+    expect(firstRes.changed).toBe(true);
+    expect(firstRes.task?.title).toBe('精听训练');
+    expect(firstRes.task?.status).toBe('in_review');
+    expect(firstRes.task?.scene).toBe('study');
+
+    // No-op update does not write
+    writeCollection.mockClear();
+    const noopRes = await commands.updateTaskFields(
+      'rec-fields:2026-06-20',
+      { title: '精听训练' },
+      '2026-06-20T09:05:00.000Z',
+    );
+    expect(noopRes.changed).toBe(false);
+    expect(writeCollection).not.toHaveBeenCalled();
+
+    // Explicit scene: undefined clears scene via sceneOverride: null
+    const clearRes = await commands.updateTaskFields(
+      'rec-fields:2026-06-20',
+      { scene: undefined },
+      '2026-06-20T09:10:00.000Z',
+    );
+    expect(clearRes.changed).toBe(true);
+    expect(clearRes.task?.scene).toBeUndefined();
+    expect(occurrences[0].sceneOverride).toBeNull();
+  });
 });

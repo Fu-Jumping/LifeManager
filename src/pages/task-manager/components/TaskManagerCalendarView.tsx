@@ -53,7 +53,11 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     }
     return resolveLogicalDate(undefined, settings?.schedule?.dayStartHour);
   }, [logicalDate, settings?.schedule?.dayStartHour]);
-  const [internalPanelDate, setInternalPanelDate] = useState<string>(() => resolvedLogicalToday.format('YYYY-MM-DD'));
+  const resolvedLogicalTodayKey = useMemo(
+    () => resolvedLogicalToday.format('YYYY-MM-DD'),
+    [resolvedLogicalToday],
+  );
+  const [internalPanelDate, setInternalPanelDate] = useState<string>(() => resolvedLogicalTodayKey);
   const [internalPanelMode, setInternalPanelMode] = useState<'month' | 'year'>('month');
   const [visibleLimit, setVisibleLimit] = useState(() => (window.innerHeight < 900 ? 2 : 3));
   const selectClassNames = { popup: { root: 'paper-floating task-manager-paper-select-popup' } };
@@ -230,7 +234,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
       <div className="task-manager-calendar__date-cell">
         <ul className="task-manager-calendar__task-list">
           {visibleTasks.map((task) => {
-            const projectStatus = isProjectTask(task) ? getProjectStatus(task, date, settings?.schedule?.dayStartHour) : null;
+            const projectStatus = isProjectTask(task)
+              ? getProjectStatus(task, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour)
+              : null;
             const statusLabel = projectStatus
               ? PROJECT_STATUS_META[projectStatus].label
               : (TASK_STATUSES[task.status] || TASK_STATUSES.todo).label;
@@ -273,6 +279,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
               <TaskManagerDateTaskPopup
                 dateLabel={value.format('M月D日')}
                 dateKey={date}
+                logicalDate={resolvedLogicalTodayKey}
                 tasks={dayTasks}
                 settings={settings}
                 onClose={() => setPopupDate(null)}
@@ -327,6 +334,11 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
           value={currentPanelDate}
           mode={currentPanelMode}
           onPanelChange={(nextDate, nextMode) => syncPanelState(nextDate, nextMode)}
+          onSelect={(nextDate, info) => {
+            if (info.source === 'month') {
+              syncPanelState(nextDate, 'month');
+            }
+          }}
           fullCellRender={(current, info) => {
             if (info.type === 'date') {
               const isToday = current.isSame(resolvedLogicalToday, 'day');

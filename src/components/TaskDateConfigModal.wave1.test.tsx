@@ -1,0 +1,228 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import TaskDateConfigModal from './TaskDateConfigModal';
+
+if (!(globalThis as any).ResizeObserver) {
+  (globalThis as any).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('TM-12: resets progressCurrent to 0 when switching a logged time-minute project to day unit or count type', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'time', total: 2, unit: '小时', currentCount: 90 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    // Switch unit from 小时 to 天
+    const comboboxes = screen.getAllByRole('combobox');
+    fireEvent.mouseDown(comboboxes[1]);
+    const dayOptions = await screen.findAllByText('天');
+    const clickableDayOption = dayOptions.find((el) => el.classList.contains('ant-select-item-option-content')) ?? dayOptions[0];
+    fireEvent.click(clickableDayOption);
+
+    const currentInput = await screen.findByLabelText('当前进度');
+    expect(currentInput).toHaveValue('0');
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].progressConfig).toEqual({
+      type: 'time',
+      total: 2,
+      unit: '天',
+      currentCount: 0,
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('in_progress');
+
+    // Also verify switching progressType from 时长 to 计数 resets progressCurrent to 0
+    cleanup();
+    onChange.mockClear();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'time', total: 2, unit: '小时', currentCount: 90 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: '计数' }));
+    const countCurrentInput = await screen.findByLabelText('当前进度');
+    expect(countCurrentInput).toHaveValue('0');
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].progressConfig).toEqual({
+      type: 'count',
+      total: 2,
+      unit: '次',
+      currentCount: 0,
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('in_progress');
+  });
+
+  it('TM-12: uses logged minutes when deriving auto status for time-minute projects', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'time', total: 2, unit: '小时', currentCount: 90 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    // Lower total from 2 hours (120m) to 1 hour (60m) while 90m are logged -> auto-derives completed
+    const totalInput = await screen.findByLabelText('总目标');
+    fireEvent.change(totalInput, { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('completed');
+  });
+
+  it('TM-13: blocks setting non-completed status on a 100%-reached count or time-minute project until target/progress changes', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 10 },
+          projectMeta: { kind: 'stage', status: 'completed', manualStatus: null, completionSource: 'auto' },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    const statusSelect = await screen.findByLabelText('项目状态');
+    fireEvent.mouseDown(statusSelect);
+    fireEvent.click(await screen.findByText('搁置'));
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    expect(
+      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标'),
+    ).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Lower current progress to 8 -> validation clears and save succeeds
+    fireEvent.change(screen.getByLabelText('当前进度'), { target: { value: '8' } });
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('paused');
+
+    // Verify time-minute full project also rejects reopening
+    cleanup();
+    onChange.mockClear();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'time', total: 2, unit: '小时', currentCount: 120 },
+          projectMeta: { kind: 'stage', status: 'completed', manualStatus: null, completionSource: 'auto' },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.mouseDown(await screen.findByLabelText('项目状态'));
+    fireEvent.click(await screen.findByText('进行中'));
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    expect(
+      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标'),
+    ).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('TM-17: floors fractional recurringInterval to an integer >= 1', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'recurring',
+          startDate: '2026-06-20',
+          recurringRule: {
+            frequency: 'daily',
+            interval: 1.5,
+          },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    const intervalInput = await screen.findByLabelText('每隔');
+    expect(intervalInput).toHaveValue('1');
+
+    fireEvent.change(intervalInput, { target: { value: '2.7' } });
+    fireEvent.blur(intervalInput);
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(Number.isInteger(onChange.mock.calls[0][0].recurringRule?.interval)).toBe(true);
+    expect(onChange.mock.calls[0][0].recurringRule?.interval).toBeGreaterThanOrEqual(1);
+  });
+});

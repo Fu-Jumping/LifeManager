@@ -4,6 +4,7 @@ import type { Task, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import { patchTask, saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
 import {
   applyManualProjectStatus,
+  getProjectStatus,
   isProjectTask,
   syncProjectTask,
 } from '../../../services/projectRules';
@@ -61,16 +62,33 @@ export function useTaskManagerActions({
       let nextTask = task;
 
       if (originalTask && isProjectTask(originalTask)) {
-        if (task.status !== originalTask.status) {
-          if (task.status !== 'completed' && hasProjectReachedTarget(originalTask, today, normalizedDayStartHour)) {
+        const wasCompleted = getProjectStatus(originalTask, today, normalizedDayStartHour) === 'completed';
+        const wantsCompleted = task.status === 'completed';
+        if (wasCompleted !== wantsCompleted) {
+          if (!wantsCompleted && hasProjectReachedTarget(originalTask, today, normalizedDayStartHour)) {
             onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
             return false;
           }
-          nextTask = applyManualProjectStatus(
+          const manuallyUpdated = applyManualProjectStatus(
             { ...originalTask, ...task },
-            task.status === 'completed' ? 'completed' : 'in_progress',
+            wantsCompleted ? 'completed' : 'in_progress',
             today,
+            normalizedDayStartHour,
           );
+          if (wantsCompleted) {
+            nextTask = manuallyUpdated;
+          } else {
+            const reopenCandidate: Task = manuallyUpdated.projectMeta
+              ? {
+                  ...manuallyUpdated,
+                  projectMeta: {
+                    ...manuallyUpdated.projectMeta,
+                    status: originalTask.projectMeta?.status ?? 'completed',
+                  },
+                }
+              : manuallyUpdated;
+            nextTask = syncProjectTask(reopenCandidate, today, normalizedDayStartHour).task;
+          }
         } else {
           nextTask = syncProjectTask(task, today, normalizedDayStartHour).task;
         }
@@ -137,7 +155,7 @@ export function useTaskManagerActions({
 
     const { source, destination, draggableId } = result;
 
-    if (source.droppableId === destination.droppableId && source.index === destination.index) {
+    if (source.droppableId === destination.droppableId) {
       return;
     }
 
@@ -172,18 +190,38 @@ export function useTaskManagerActions({
       }
 
       if (isProjectTask(targetTask)) {
+        if (newStatus === 'in_review') {
+          onWarning?.('项目任务不支持移入待审核/复习');
+          return;
+        }
         let blocked = false;
         const result = await patchTask(targetTask.id, (latest) => {
           if (newStatus === 'completed') {
-            return applyManualProjectStatus(latest, 'completed', today);
+            return applyManualProjectStatus(latest, 'completed', today, normalizedDayStartHour);
           }
           if (hasProjectReachedTarget(latest, today, normalizedDayStartHour)) {
             blocked = true;
             return null;
           }
           const nextProjectStatus = newStatus === 'blocked' ? 'paused' : 'in_progress';
+          const manuallyUpdated = applyManualProjectStatus(
+            latest,
+            nextProjectStatus,
+            today,
+            normalizedDayStartHour,
+          );
+          const candidate: Task =
+            latest.projectMeta?.status === 'completed' && manuallyUpdated.projectMeta
+              ? {
+                  ...manuallyUpdated,
+                  projectMeta: {
+                    ...manuallyUpdated.projectMeta,
+                    status: 'completed',
+                  },
+                }
+              : manuallyUpdated;
           return syncProjectTask(
-            applyManualProjectStatus(latest, nextProjectStatus, today),
+            candidate,
             today,
             normalizedDayStartHour,
           ).task;
@@ -221,7 +259,7 @@ export function useTaskManagerActions({
 
     const { source, destination, draggableId } = result;
 
-    if (source.droppableId === destination.droppableId && source.index === destination.index) {
+    if (source.droppableId === destination.droppableId) {
       return;
     }
 

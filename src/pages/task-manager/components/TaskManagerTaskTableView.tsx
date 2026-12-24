@@ -47,12 +47,15 @@ type ColumnResizeState = {
   key: TaskManagerTableColumnKey;
   startX: number;
   startWidth: number;
+  target?: HTMLElement;
+  pointerId?: number;
 };
 
 const clampColumnWidth = (
   width: number,
   column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number],
-) => Math.min(column.maxWidth, Math.max(column.minWidth, Math.round(width)));
+  minOverride?: number,
+) => Math.min(column.maxWidth, Math.max(minOverride ?? column.minWidth, Math.round(width)));
 
 const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
   TASK_MANAGER_TABLE_COLUMNS.map((column) => [column.key, column.defaultWidth]),
@@ -80,6 +83,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   const resizeStateRef = useRef<ColumnResizeState | null>(null);
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
   const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
+  const [hasManualResize, setHasManualResize] = useState(false);
   const sortedTasks = useMemo(
     () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate, resolvedDayStartHour),
     [effectiveDate, resolvedDayStartHour, sort.direction, sort.key, tasks],
@@ -108,24 +112,30 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
   // 窗口较窄时（1220 / 1180 内容区约 960 / 920），表格默认列宽合计会超过
   // 实际卡片宽度，导致最后一列被场景裁切。按可用宽度等比压缩列宽，
-  // 让表头和表体一起收进卡片；宽窗仍使用用户当前列宽。
+  // 让表头和表体一起收进卡片；用户手动拖拽后固定当前列宽，交由横向滚动承接。
   const fittedTable = useMemo(() => {
     const horizontalPadding = 48;
     const naturalWidth = tableMinWidth;
     const available = frameWidth > 0 ? frameWidth : naturalWidth;
-    const scale = available < naturalWidth
+    const scale = !hasManualResize && available < naturalWidth
       ? Math.max(0.55, (available - horizontalPadding) / Math.max(1, naturalWidth - horizontalPadding))
       : 1;
-    const widths = TASK_MANAGER_TABLE_COLUMNS.map((column) => (
-      column.key === 'actions'
-        ? Math.max(100, Math.round(columnWidths[column.key] * scale))
-        : Math.max(44, Math.round(columnWidths[column.key] * scale))
-    ));
+    const widthEntries = TASK_MANAGER_TABLE_COLUMNS.map((column) => {
+      const fittedWidth = scale === 1
+        ? columnWidths[column.key]
+        : column.key === 'actions'
+          ? Math.max(100, Math.round(columnWidths[column.key] * scale))
+          : Math.max(44, Math.round(columnWidths[column.key] * scale));
+      return [column.key, fittedWidth] as const;
+    });
+    const widthMap = Object.fromEntries(widthEntries) as ColumnWidthState;
+    const widths = widthEntries.map(([, width]) => width);
     return {
+      widthMap,
       template: widths.map((width) => `${width}px`).join(' '),
       minWidth: widths.reduce((total, width) => total + width, horizontalPadding),
     };
-  }, [columnWidths, frameWidth, tableMinWidth]);
+  }, [columnWidths, frameWidth, hasManualResize, tableMinWidth]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -138,6 +148,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       const nextWidth = clampColumnWidth(
         resizeState.startWidth + event.clientX - resizeState.startX,
         column,
+        Math.min(column.minWidth, resizeState.startWidth),
       );
       setColumnWidths((current) => (
         current[resizeState.key] === nextWidth
@@ -147,6 +158,16 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     };
 
     const stopResize = () => {
+      const current = resizeStateRef.current;
+      if (current?.target && typeof current.pointerId === 'number') {
+        try {
+          if (current.target.hasPointerCapture?.(current.pointerId)) {
+            current.target.releasePointerCapture?.(current.pointerId);
+          }
+        } catch {
+          // ignore release failures
+        }
+      }
       resizeStateRef.current = null;
       setResizingKey(null);
     };
@@ -157,12 +178,15 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
     window.addEventListener('blur', stopResize);
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      stopResize();
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
       window.removeEventListener('blur', stopResize);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -184,11 +208,24 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
     event.preventDefault();
     event.stopPropagation();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // ignore pointer capture failures in unsupported environments
+    }
+
+    const activeWidths = fittedTable.widthMap;
+    if (!hasManualResize) {
+      setColumnWidths(activeWidths);
+      setHasManualResize(true);
+    }
+
     resizeStateRef.current = {
       key: column.key,
       startX: event.clientX,
-      startWidth: columnWidths[column.key],
+      startWidth: activeWidths[column.key],
+      target: event.currentTarget,
+      pointerId: event.pointerId,
     };
     setResizingKey(column.key);
     tableScrollbar.showScrollbar();
@@ -356,7 +393,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                       role="separator"
                       aria-label={`调整${column.label}列宽`}
                       aria-orientation="vertical"
-                      aria-valuenow={columnWidths[column.key]}
+                      aria-valuenow={fittedTable.widthMap[column.key]}
                       aria-valuemin={column.minWidth}
                       aria-valuemax={column.maxWidth}
                       tabIndex={-1}

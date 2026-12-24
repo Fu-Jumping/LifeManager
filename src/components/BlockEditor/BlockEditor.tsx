@@ -253,7 +253,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   // Split block at cursor position (handled by BlockItem calling this)
-  const splitBlock = (id: string, leftContent: string, rightContent: string) => {
+  const splitBlock = (id: string, leftContent: string, rightContent: string, caretOffset?: number) => {
       const prev = blocksRef.current;
       const index = prev.findIndex(b => b.id === id);
       if (index === -1) return;
@@ -266,7 +266,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
           newType = 'p';
       }
 
-      const isMultiLinePaste = rightContent.includes('\n');
+      const isMultiLinePaste = typeof caretOffset === 'number' || rightContent.includes('\n');
       const parts = isMultiLinePaste ? rightContent.split('\n') : [rightContent];
       const insertedBlocks: Block[] = parts.map((part, partIndex) => {
         const blockType: BlockType = partIndex === 0 ? newType : 'p';
@@ -285,7 +285,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       setBlocks(newBlocks);
       emitChange(newBlocks);
       const focusTargetId = insertedBlocks[insertedBlocks.length - 1].id;
-      requestProgrammaticFocus(focusTargetId, isMultiLinePaste ? 'end' : 'start');
+      if (typeof caretOffset === 'number') {
+        requestProgrammaticFocus(focusTargetId, 'start', caretOffset);
+      } else {
+        requestProgrammaticFocus(focusTargetId, isMultiLinePaste ? 'end' : 'start');
+      }
   };
 
   // Merge block with previous
@@ -387,6 +391,21 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       }
   };
 
+  const getCaretOffsetInElement = (el: HTMLElement): number | null => {
+    try {
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0) return null;
+      const range = selection.getRangeAt(0);
+      if (!range?.endContainer || !el.contains(range.endContainer)) return null;
+      const preRange = range.cloneRange();
+      preRange.selectNodeContents(el);
+      preRange.setEnd(range.endContainer, range.endOffset);
+      return preRange.toString().length;
+    } catch {
+      return null;
+    }
+  };
+
   // Toolbar handlers
   const handleToggleType = (type: BlockType) => {
     const liveBlocks = blocksRef.current;
@@ -399,10 +418,20 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
     const currentBlock = liveBlocks.find(b => b.id === targetId);
     if (!currentBlock || currentBlock.type === 'image') return;
+
+    const targetEl = editorRef.current?.querySelector(`[data-block-id="${targetId}"]`) as HTMLElement | null;
+    const caretOffset = targetEl ? getCaretOffsetInElement(targetEl) : null;
+
     if (currentBlock.type === type) {
       updateBlock(targetId, { type: 'p' });
     } else {
       updateBlock(targetId, type === 'checkbox' ? { type, checked: false } : { type });
+    }
+
+    if (caretOffset !== null) {
+      requestProgrammaticFocus(targetId, 'start', caretOffset);
+    } else {
+      requestProgrammaticFocus(targetId, 'end');
     }
   };
 
