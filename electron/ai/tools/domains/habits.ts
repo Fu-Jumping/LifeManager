@@ -26,6 +26,7 @@ export const createHabitWriteTools = (
     description: '新建习惯',
     label: '新建习惯',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['name', 'target'],
     parameters: buildObjectSchema(['title'], {
       title: { type: 'string' },
       type: { type: 'string', enum: [...VALID_HABIT_TYPES] },
@@ -34,13 +35,14 @@ export const createHabitWriteTools = (
       timeOfDay: { type: 'string', enum: [...VALID_HABIT_TIMES] },
       frequency: {
         type: 'object',
-        description: '{ type: "daily"|"weekly"|"custom", days?: number[], interval?: number }',
+        description: '{ type: "daily"|"weekly"|"monthly"|"custom", days?: number[](周几 1-7), interval?: number }',
       },
       icon: { type: 'string' },
       color: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.title)) {
+      const rawTitle = args.title ?? args.name;
+      if (!isNonEmptyString(rawTitle)) {
         return { ok: false, error: 'habit.create 缺少有效 title' };
       }
       if (
@@ -49,9 +51,10 @@ export const createHabitWriteTools = (
       ) {
         return { ok: false, error: 'habit.create type 无效' };
       }
+      const rawGoal = args.goal !== undefined ? args.goal : args.target;
       if (
-        args.goal !== undefined
-        && (typeof args.goal !== 'number' || !Number.isFinite(args.goal) || args.goal <= 0)
+        rawGoal !== undefined
+        && (typeof rawGoal !== 'number' || !Number.isFinite(rawGoal) || rawGoal <= 0)
       ) {
         return { ok: false, error: 'habit.create goal 必须为正数' };
       }
@@ -75,14 +78,14 @@ export const createHabitWriteTools = (
         frequency = freqRes.value;
       }
 
-      const goal = args.goal ?? 1;
+      const goal = (rawGoal as number | undefined) ?? 1;
       const type = (args.type as Habit['type'] | undefined) ?? (goal > 1 ? 'count' : 'boolean');
       const defaultUnit = type === 'time' ? '分钟' : '次';
 
       return {
         ok: true,
         normalized: {
-          title: args.title.trim(),
+          title: rawTitle.trim(),
           type,
           goal,
           unit: isNonEmptyString(args.unit) ? args.unit.trim() : defaultUnit,
@@ -165,7 +168,7 @@ export const createHabitWriteTools = (
     description: '修改习惯设置或归档状态',
     label: '更新习惯设置',
     defaultRiskTier: 'tier_a',
-    acceptedArgAliases: ['target'],
+    acceptedArgAliases: ['target', 'id'],
     parameters: buildObjectSchema(['habitId'], {
       habitId: { type: 'string' },
       title: { type: 'string' },
@@ -187,7 +190,8 @@ export const createHabitWriteTools = (
       archived: { type: 'boolean' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.habitId)) {
+      const rawHabitId = args.habitId ?? args.id;
+      if (!isNonEmptyString(rawHabitId)) {
         return { ok: false, error: 'habit.update 缺少有效 habitId' };
       }
       const goalValue = args.goal !== undefined ? args.goal : args.target;
@@ -216,8 +220,8 @@ export const createHabitWriteTools = (
       if (goalValue !== undefined && (!isFiniteNumber(goalValue) || goalValue <= 0)) {
         return { ok: false, error: 'goal 必须是正数' };
       }
-      if (args.unit !== undefined && typeof args.unit !== 'string') {
-        return { ok: false, error: 'unit 必须是字符串' };
+      if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
+        return { ok: false, error: 'unit 必须是非空字符串' };
       }
       if (
         args.timeOfDay !== undefined
@@ -245,7 +249,7 @@ export const createHabitWriteTools = (
       return {
         ok: true,
         normalized: {
-          habitId: args.habitId.trim(),
+          habitId: rawHabitId.trim(),
           ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
           ...(args.type !== undefined ? { type: args.type } : {}),
           ...(goalValue !== undefined ? { goal: goalValue } : {}),
@@ -266,6 +270,24 @@ export const createHabitWriteTools = (
           ok: false,
           outcome: blockedOutcome('not_found', `未找到习惯：${habitId}`, true),
         };
+      }
+      const nextTitle = typeof args.title === 'string' ? args.title.trim() : target.title;
+      const willBeActive = args.archived === false || (args.archived === undefined && !target.archived && !target.deletedAt);
+      if (willBeActive) {
+        const normTitle = nextTitle.replace(/\s+/g, ' ').toLocaleLowerCase();
+        const conflict = (snapshot.habits ?? []).find(
+          (h) =>
+            h.id !== target.id
+            && !h.deletedAt
+            && !h.archived
+            && h.title.trim().replace(/\s+/g, ' ').toLocaleLowerCase() === normTitle,
+        );
+        if (conflict) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', `已存在同名启用习惯「${conflict.title}」`, true),
+          };
+        }
       }
       return {
         ok: true,
@@ -290,7 +312,7 @@ export const createHabitWriteTools = (
               ...prev,
               ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
               ...(args.type !== undefined ? { type: args.type as Habit['type'] } : {}),
-              ...(typeof args.goal === 'number' ? { goal: Math.max(1, args.goal) } : {}),
+              ...(typeof args.goal === 'number' && args.goal > 0 ? { goal: args.goal } : {}),
               ...(typeof args.unit === 'string' ? { unit: args.unit.trim() } : {}),
               ...(args.frequency !== undefined ? { frequency: args.frequency as Habit['frequency'] } : {}),
               ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay as Habit['timeOfDay'] } : {}),
@@ -515,13 +537,15 @@ export const createHabitWriteTools = (
     label: '撤销习惯打卡',
     collection: 'habitRecords',
     resultKey: 'record',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema([], {
       recordId: { type: 'string' },
       habitId: { type: 'string' },
       date: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.recordId) && !isNonEmptyString(args.habitId)) {
+      const rawRecordId = args.recordId ?? args.id;
+      if (!isNonEmptyString(rawRecordId) && !isNonEmptyString(args.habitId)) {
         return { ok: false, error: 'habitRecord.soft_delete 需要提供 recordId 或 habitId' };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
@@ -530,7 +554,7 @@ export const createHabitWriteTools = (
       return {
         ok: true,
         normalized: {
-          ...(isNonEmptyString(args.recordId) ? { recordId: args.recordId.trim() } : {}),
+          ...(isNonEmptyString(rawRecordId) ? { recordId: rawRecordId.trim() } : {}),
           ...(isNonEmptyString(args.habitId) ? { habitId: args.habitId.trim() } : {}),
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
         },
@@ -552,8 +576,18 @@ export const createHabitWriteTools = (
       }
       return { ok: true, target };
     },
-    buildSummary: (target) => `撤销 ${target.date} 的习惯打卡记录`,
-    buildDoneSummary: (target) => `已撤销 ${target.date} 的习惯打卡记录`,
+    buildSummary: (target, snapshot) => {
+      const habitTitle = (snapshot.habits ?? []).find((h) => h.id === target.habitId)?.title;
+      return habitTitle
+        ? `撤销习惯「${habitTitle}」在 ${target.date} 的打卡记录`
+        : `撤销 ${target.date} 的习惯打卡记录`;
+    },
+    buildDoneSummary: (target, draft) => {
+      const habitTitle = (draft.habits ?? []).find((h) => h.id === target.habitId)?.title;
+      return habitTitle
+        ? `已撤销习惯「${habitTitle}」在 ${target.date} 的打卡记录`
+        : `已撤销 ${target.date} 的习惯打卡记录`;
+    },
   });
 
   return [

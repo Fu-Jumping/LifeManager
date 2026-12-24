@@ -1297,6 +1297,23 @@ export const applyAgentUndoTokenToDraft = (
       return { ok: true, changedKeys: ['sleepRecords'], message: '已撤销批量睡眠记录更新' };
     }
 
+    if (collectionKey === 'courseExceptions' && kind === 'batch-snapshot-restore') {
+      const previousRecords = Array.isArray(parsed.previousSnapshots)
+        ? (parsed.previousSnapshots as CourseException[])
+        : [];
+      const createdIds = new Set(
+        Array.isArray(parsed.createdIds)
+          ? parsed.createdIds.filter((id): id is string => typeof id === 'string')
+          : [],
+      );
+      let nextExceptions = (draft.courseExceptions ?? []).filter((item) => !createdIds.has(item.id));
+      for (const prev of previousRecords) {
+        if (prev?.id) nextExceptions = upsertEntityById(nextExceptions, prev);
+      }
+      draft.courseExceptions = nextExceptions;
+      return { ok: true, changedKeys: ['courseExceptions'], message: '已撤销课程例外变更' };
+    }
+
     if (collectionKey === 'semesters' && kind === 'snapshot-restore' && Array.isArray(parsed.previousSemesters)) {
       let nextSemesters = draft.semesters ?? [];
       for (const prevSem of parsed.previousSemesters as Semester[]) {
@@ -1343,10 +1360,19 @@ export const applyAgentUndoTokenToDraft = (
       if (!snapshot?.id) {
         return { ok: false, changedKeys: [], message: '缺少修改前的记录内容，暂时无法恢复' };
       }
-      (draft[collectionKey] as Array<{ id: string }>) = upsertEntityById(
-        draft[collectionKey] as Array<{ id: string }> | undefined,
-        snapshot,
-      );
+      if (collectionKey === 'semesters' && (snapshot as Semester).isCurrent === true) {
+        const demoted = (draft.semesters ?? []).map((item) =>
+          item.id !== snapshot.id && item.isCurrent && !item.deletedAt
+            ? { ...item, isCurrent: false, updatedAt: nowIso }
+            : item,
+        );
+        draft.semesters = upsertEntityById(demoted, snapshot as Semester);
+      } else {
+        (draft[collectionKey] as Array<{ id: string }>) = upsertEntityById(
+          draft[collectionKey] as Array<{ id: string }> | undefined,
+          snapshot,
+        );
+      }
       return {
         ok: true,
         changedKeys,

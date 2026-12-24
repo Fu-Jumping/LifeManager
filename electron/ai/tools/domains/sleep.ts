@@ -32,25 +32,34 @@ export const createSleepWriteTools = (
     description: '记录或更新睡眠（新建需明确入睡/起床时刻或非空 naps；quality 1-5 星；更新保留未传字段）',
     label: '记录/更新睡眠',
     defaultRiskTier: 'tier_a',
-    acceptedArgAliases: ['bedtime', 'note'],
+    acceptedArgAliases: ['bedtime', 'waketime', 'note'],
     parameters: buildObjectSchema([], {
       date: { type: 'string' },
       bedTime: { type: 'string' },
       wakeTime: { type: 'string' },
-      quality: { type: 'number', description: '1-5 星制（支持 20-100 百分制自动换算）' },
+      quality: { type: 'number', description: '1-5 星制（支持 11-100 百分制自动换算）' },
       memo: { type: ['string', 'null'] },
       tags: { type: 'array', items: { type: 'string' } },
       sleepLatencyMinutes: { type: ['number', 'null'] },
       nightAwakenings: { type: ['number', 'null'] },
       wakeEnergy: { type: ['number', 'null'] },
-      naps: { type: 'array' },
+      naps: {
+        type: 'array',
+        items: buildObjectSchema(['startTime', 'endTime'], {
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          duration: { type: 'number' },
+          note: { type: 'string' },
+        }),
+      },
     }),
     validateArgs: (args) => {
       const rawBedTime = args.bedTime ?? args.bedtime;
+      const rawWakeTime = args.wakeTime ?? args.waketime;
       const hasBedTime = rawBedTime !== undefined;
-      const hasWakeTime = args.wakeTime !== undefined;
+      const hasWakeTime = rawWakeTime !== undefined;
       const bedTime = hasBedTime ? normalizeClockTime(rawBedTime) : undefined;
-      const wakeTime = hasWakeTime ? normalizeClockTime(args.wakeTime) : undefined;
+      const wakeTime = hasWakeTime ? normalizeClockTime(rawWakeTime) : undefined;
       if (hasBedTime && !bedTime) {
         return { ok: false, error: 'sleep.upsert 缺少有效的 bedtime/bedTime (HH:MM)' };
       }
@@ -130,11 +139,11 @@ export const createSleepWriteTools = (
           if (napStart === napEnd) {
             return { ok: false, error: 'naps 条目的 startTime 与 endTime 不能相同' };
           }
-          const napDuration = nap.duration !== undefined
+          const napDuration = nap.duration !== undefined && nap.duration !== null
             ? Number(nap.duration)
             : computeClockDurationMinutes(napStart, napEnd);
-          if (!Number.isFinite(napDuration) || napDuration <= 0) {
-            return { ok: false, error: 'naps 时长必须大于 0' };
+          if (!Number.isFinite(napDuration) || napDuration <= 0 || napDuration > 360) {
+            return { ok: false, error: 'naps 单次午睡时长须在 1 到 360 分钟之间（请检查 startTime 是否早于 endTime）' };
           }
           naps.push({
             startTime: napStart,
@@ -247,7 +256,22 @@ export const createSleepWriteTools = (
           || new RegExp(`${clockPattern}.{0,6}(?:醒|起|起床)`, 'u').test(userText)
           || new RegExp(`(?:醒|起|起床).{0,6}${clockPattern}`, 'u').test(userText)
           || new RegExp(`(?:今早|早上|清晨|上午)\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText);
-        if (!isApprovedResume && userText && mentionsPartialSleepState && !hasExplicitWakeClock) {
+        const isShortClockFollowUpReply = new RegExp(
+          `^(?:大概|差不多|约|好像|是|应该是)?\\s*(?:今早|早上|清晨|上午|凌晨)?\\s*${clockPattern}\\s*(?:左右|上下|吧|哦|哈|呀|起|醒|起床)?[。！!？?]*$`,
+          'u',
+        ).test(userText);
+        const isChangingOrCreatingWakeTime =
+          !existing
+          || !existing.wakeTime
+          || (args.wakeTime !== undefined && args.wakeTime !== existing.wakeTime);
+        if (
+          isChangingOrCreatingWakeTime
+          && !isApprovedResume
+          && userText
+          && mentionsPartialSleepState
+          && !hasExplicitWakeClock
+          && !isShortClockFollowUpReply
+        ) {
           return {
             ok: false,
             outcome: blockedOutcome(
@@ -261,6 +285,8 @@ export const createSleepWriteTools = (
 
       const bedTime = isNapOnlyCreate ? '' : ((args.bedTime as string | undefined) ?? existing!.bedTime);
       const wakeTime = isNapOnlyCreate ? '' : ((args.wakeTime as string | undefined) ?? existing!.wakeTime);
+      const existingHasMainSleep = Boolean(existing?.bedTime && existing?.wakeTime);
+      const isCompletingNapOnlyWithNightSleep = Boolean(existing && !existingHasMainSleep && bedTime && wakeTime);
       if ((bedTime && !wakeTime) || (!bedTime && wakeTime)) {
         return {
           ok: false,
@@ -285,6 +311,20 @@ export const createSleepWriteTools = (
         ? `，原评分 ${percentageScoreMatch[1]}/100 已换算为 ${percentageScoreMatch[2]} 星`
         : '';
 
+      const isAppendingFirstNapsOnly = Boolean(
+        existing
+        && isMetadataOnlyUpdate
+        && hasProvidedNaps
+        && (existing.naps ?? []).length === 0,
+      );
+      const isReplacingNapsOnly = Boolean(
+        existing
+        && isMetadataOnlyUpdate
+        && hasProvidedNaps
+        && (existing.naps ?? []).length > 0,
+      );
+      const isNonDestructiveEnrichment = isCompletingNapOnlyWithNightSleep || isAppendingFirstNapsOnly;
+
       return {
         ok: true,
         plan: {
@@ -294,15 +334,29 @@ export const createSleepWriteTools = (
               : { collection: 'sleepRecords', entityId: date, date },
           ],
           targetCount: 1,
-          overwritesExisting: Boolean(existing),
-          label: existing ? '覆盖睡眠记录' : (isNapOnlyCreate ? '记录午睡' : '记录睡眠'),
-          summary: hasMainSleepWindow
-            ? (existing
-                ? `覆盖 ${date} 已有睡眠记录（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`
-                : `记录 ${date} 睡眠（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`)
-            : (existing
-                ? `更新 ${date} 午睡记录（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`
-                : `记录 ${date} 午睡（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`),
+          overwritesExisting: Boolean(existing) && !isNonDestructiveEnrichment,
+          label: isAppendingFirstNapsOnly
+            ? '补充午睡记录'
+            : isReplacingNapsOnly
+              ? '更新午睡记录'
+              : isMetadataOnlyUpdate
+                ? '更新睡眠信息'
+                : existing && !isCompletingNapOnlyWithNightSleep
+                  ? '覆盖睡眠记录'
+                  : (isNapOnlyCreate ? '记录午睡' : '记录睡眠'),
+          summary: isAppendingFirstNapsOnly
+            ? `为 ${date} 补充午睡记录（共 ${napTotalMinutes} 分钟，保留原夜间睡眠 ${bedTime} - ${wakeTime}${percentageSummarySuffix}）`
+            : isReplacingNapsOnly
+              ? `更新 ${date} 午睡记录（共 ${napTotalMinutes} 分钟，保留原夜间睡眠 ${bedTime} - ${wakeTime}${percentageSummarySuffix}）`
+              : isMetadataOnlyUpdate
+                ? `更新 ${date} 睡眠信息（保留原时段 ${bedTime} - ${wakeTime}${percentageSummarySuffix}）`
+                : hasMainSleepWindow
+                  ? (existing
+                      ? `覆盖 ${date} 已有睡眠记录（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`
+                      : `记录 ${date} 睡眠（${bedTime} - ${wakeTime}，${duration} 分钟${percentageSummarySuffix}）`)
+                  : (existing
+                      ? `更新 ${date} 午睡记录（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`
+                      : `记录 ${date} 午睡（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`),
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.sleepRecords ?? [];
             const idx = list.findIndex((r) => r.date === date && !r.deletedAt);
@@ -397,12 +451,14 @@ export const createSleepWriteTools = (
     label: '删除睡眠记录',
     collection: 'sleepRecords',
     resultKey: 'record',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema([], {
       recordId: { type: 'string' },
       date: { type: 'string' },
     }),
     validateArgs: (args) => {
-      const hasId = isNonEmptyString(args.recordId);
+      const rawId = args.recordId ?? args.id;
+      const hasId = isNonEmptyString(rawId);
       const hasDate = args.date !== undefined;
       if (!hasId && !hasDate) {
         return { ok: false, error: 'sleep.softDelete 必须提供 recordId 或 date' };
@@ -413,7 +469,7 @@ export const createSleepWriteTools = (
       return {
         ok: true,
         normalized: {
-          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(hasId ? { recordId: (rawId as string).trim() } : {}),
           ...(hasDate ? { date: (args.date as string).trim() } : {}),
         },
       };
@@ -463,14 +519,19 @@ export const createSleepWriteTools = (
         wakeTime: string;
         quality?: SleepQuality;
         tags?: string[];
-        memo?: string;
-        sleepLatencyMinutes?: number;
-        nightAwakenings?: number;
-        wakeEnergy?: 1 | 2 | 3 | 4 | 5;
+        memo?: string | null;
+        sleepLatencyMinutes?: number | null;
+        nightAwakenings?: number | null;
+        wakeEnergy?: 1 | 2 | 3 | 4 | 5 | null;
       }> = [];
       const seenDates = new Set<string>();
       for (const item of args.records) {
-        if (!isPlainRecord(item) || !isValidIsoDate(item.date) || !isValidClockTime(item.bedTime) || !isValidClockTime(item.wakeTime)) {
+        if (!isPlainRecord(item) || !isValidIsoDate(item.date)) {
+          return { ok: false, error: '每条睡眠记录必须包含有效 date (YYYY-MM-DD)、bedTime 与 wakeTime (HH:mm)' };
+        }
+        const bedTime = normalizeClockTime(item.bedTime ?? item.bedtime);
+        const wakeTime = normalizeClockTime(item.wakeTime ?? item.waketime);
+        if (!bedTime || !wakeTime) {
           return { ok: false, error: '每条睡眠记录必须包含有效 date (YYYY-MM-DD)、bedTime 与 wakeTime (HH:mm)' };
         }
         const trimmedDate = item.date.trim();
@@ -478,43 +539,60 @@ export const createSleepWriteTools = (
           return { ok: false, error: `同一批次内存在重复日期的睡眠记录：${trimmedDate}` };
         }
         seenDates.add(trimmedDate);
-        const bedTime = normalizeClockTime(item.bedTime)!;
-        const wakeTime = normalizeClockTime(item.wakeTime)!;
         if (bedTime === wakeTime) {
           return { ok: false, error: '每条睡眠记录的 bedTime 与 wakeTime 不能相同' };
         }
         let quality: SleepQuality | undefined;
+        let percentageScoreNote: string | undefined;
         if (item.quality !== undefined && item.quality !== null) {
           const parsedQuality = Number(item.quality);
           if (!Number.isFinite(parsedQuality)) {
-            return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字（或 20–100 百分制评分）' };
+            return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字（或 11–100 百分制评分）' };
           }
-          quality = normalizeSleepQualityInput(parsedQuality).quality;
+          const qRes = normalizeSleepQualityInput(parsedQuality);
+          quality = qRes.quality;
+          if (qRes.originalPercentageScore !== undefined) {
+            percentageScoreNote = `原睡眠评分 ${qRes.originalPercentageScore}/100（已换算为 ${qRes.quality} 星）`;
+          }
         }
         const tags = Array.isArray(item.tags)
           ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
           : undefined;
-        const memo = isNonEmptyString(item.memo) ? item.memo.trim() : undefined;
-        if (memo && containsSensitiveCredential(memo).matched) {
+        const rawMemo = item.memo !== undefined ? item.memo : item.note;
+        const normalizedMemo: string | null | undefined = (() => {
+          if (rawMemo === undefined) return percentageScoreNote;
+          if (rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '')) {
+            return percentageScoreNote ?? null;
+          }
+          if (typeof rawMemo !== 'string') return undefined;
+          const trimmed = rawMemo.trim();
+          return percentageScoreNote && !trimmed.includes(percentageScoreNote)
+            ? `${trimmed}；${percentageScoreNote}`
+            : trimmed;
+        })();
+        if (typeof normalizedMemo === 'string' && containsSensitiveCredential(normalizedMemo).matched) {
           return { ok: false, error: '睡眠备注包含敏感凭证，已拒绝写入' };
         }
         if (
           item.sleepLatencyMinutes !== undefined
+          && item.sleepLatencyMinutes !== null
           && (typeof item.sleepLatencyMinutes !== 'number' || !Number.isFinite(item.sleepLatencyMinutes) || item.sleepLatencyMinutes < 0)
         ) {
-          return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字' };
+          return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字或 null' };
         }
         if (
           item.nightAwakenings !== undefined
+          && item.nightAwakenings !== null
           && (typeof item.nightAwakenings !== 'number' || !Number.isFinite(item.nightAwakenings) || item.nightAwakenings < 0)
         ) {
-          return { ok: false, error: 'nightAwakenings 必须为非负数字' };
+          return { ok: false, error: 'nightAwakenings 必须为非负数字或 null' };
         }
         if (
           item.wakeEnergy !== undefined
+          && item.wakeEnergy !== null
           && (typeof item.wakeEnergy !== 'number' || !Number.isFinite(item.wakeEnergy))
         ) {
-          return { ok: false, error: 'wakeEnergy 必须为有效数字' };
+          return { ok: false, error: 'wakeEnergy 必须为有效数字或 null' };
         }
         normalizedRecords.push({
           date: item.date.trim(),
@@ -522,25 +600,48 @@ export const createSleepWriteTools = (
           wakeTime,
           ...(quality !== undefined ? { quality } : {}),
           ...(tags !== undefined ? { tags } : {}),
-          ...(memo !== undefined ? { memo } : {}),
-          ...(item.sleepLatencyMinutes !== undefined ? { sleepLatencyMinutes: Math.round(item.sleepLatencyMinutes) } : {}),
-          ...(item.nightAwakenings !== undefined ? { nightAwakenings: Math.round(item.nightAwakenings) } : {}),
-          ...(item.wakeEnergy !== undefined ? { wakeEnergy: clampIntRange(item.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5 } : {}),
+          ...(normalizedMemo !== undefined ? { memo: normalizedMemo } : {}),
+          ...(item.sleepLatencyMinutes !== undefined
+            ? { sleepLatencyMinutes: item.sleepLatencyMinutes === null ? null : Math.round(item.sleepLatencyMinutes) }
+            : {}),
+          ...(item.nightAwakenings !== undefined
+            ? { nightAwakenings: item.nightAwakenings === null ? null : Math.round(item.nightAwakenings) }
+            : {}),
+          ...(item.wakeEnergy !== undefined
+            ? { wakeEnergy: item.wakeEnergy === null ? null : (clampIntRange(item.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5) }
+            : {}),
         });
       }
       return { ok: true, normalized: { records: normalizedRecords } };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx) => {
+      const userText = (ctx.userInput ?? '').trim();
+      const isApprovedResume = Boolean(ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? ''));
+      const mentionsFuzzyDuration =
+        /(?:睡了|都睡|大概睡|每天睡).{0,10}(?:[一二三四五六七八九十两半\d]+(?:\.\d+)?)\s*(?:个?多?小?时|个?多?钟头?)/u.test(userText);
+      const hasAnyClock =
+        /(?:[01]?\d|2[0-3])[:：][0-5]\d/u.test(userText)
+        || /(?:[零一二三四五六七八九十两\d]+)\s*点(?:\s*(?:半|\d{1,2}\s*分?))?/u.test(userText);
+      if (!isApprovedResume && userText && mentionsFuzzyDuration && !hasAnyClock) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '用户只说了大致睡眠时长，未提供具体的入睡与起床时刻。严禁自行推算或编造时刻，请先确认每天大概几点睡、几点起后再批量记录。',
+            false,
+          ),
+        };
+      }
       const items = args.records as Array<{
         date: string;
         bedTime: string;
         wakeTime: string;
         quality?: SleepQuality;
         tags?: string[];
-        memo?: string;
-        sleepLatencyMinutes?: number;
-        nightAwakenings?: number;
-        wakeEnergy?: 1 | 2 | 3 | 4 | 5;
+        memo?: string | null;
+        sleepLatencyMinutes?: number | null;
+        nightAwakenings?: number | null;
+        wakeEnergy?: 1 | 2 | 3 | 4 | 5 | null;
       }>;
       const existingByDate = new Map<string, SleepRecord>();
       for (const rec of snapshot.sleepRecords ?? []) {
@@ -585,19 +686,23 @@ export const createSleepWriteTools = (
                 duration: computeClockDurationMinutes(item.bedTime, item.wakeTime),
                 quality: item.quality ?? prev?.quality ?? 3,
                 tags: item.tags ?? prev?.tags ?? [],
-                ...(item.memo !== undefined ? { memo: item.memo } : prev?.memo !== undefined ? { memo: prev.memo } : {}),
+                ...(item.memo !== undefined
+                  ? (typeof item.memo === 'string' && item.memo ? { memo: item.memo } : {})
+                  : prev?.memo !== undefined
+                    ? { memo: prev.memo }
+                    : {}),
                 ...(item.sleepLatencyMinutes !== undefined
-                  ? { sleepLatencyMinutes: item.sleepLatencyMinutes }
+                  ? (typeof item.sleepLatencyMinutes === 'number' ? { sleepLatencyMinutes: item.sleepLatencyMinutes } : {})
                   : prev?.sleepLatencyMinutes !== undefined
                     ? { sleepLatencyMinutes: prev.sleepLatencyMinutes }
                     : {}),
                 ...(item.nightAwakenings !== undefined
-                  ? { nightAwakenings: item.nightAwakenings }
+                  ? (typeof item.nightAwakenings === 'number' ? { nightAwakenings: item.nightAwakenings } : {})
                   : prev?.nightAwakenings !== undefined
                     ? { nightAwakenings: prev.nightAwakenings }
                     : {}),
                 ...(item.wakeEnergy !== undefined
-                  ? { wakeEnergy: item.wakeEnergy }
+                  ? (typeof item.wakeEnergy === 'number' ? { wakeEnergy: item.wakeEnergy } : {})
                   : prev?.wakeEnergy !== undefined
                     ? { wakeEnergy: prev.wakeEnergy }
                     : {}),

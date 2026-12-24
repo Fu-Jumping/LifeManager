@@ -218,11 +218,11 @@ export const normalizeClockTime = (value: unknown): string | null => {
     return null;
   }
   const trimmed = value.trim();
-  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(trimmed);
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(trimmed);
   if (!match) {
     return null;
   }
-  return `${match[1]}:${match[2]}`;
+  return `${match[1]!.padStart(2, '0')}:${match[2]}`;
 };
 
 export const isValidClockTime = (value: unknown): value is string =>
@@ -370,20 +370,21 @@ export const normalizeFoodSourceTags = (
 export const normalizeSleepQualityInput = (
   rawQuality: number,
 ): { quality: SleepQuality; originalPercentageScore?: number } => {
-  if (Number.isInteger(rawQuality) && rawQuality >= 20 && rawQuality <= 100) {
+  if (Number.isFinite(rawQuality) && rawQuality > 10 && rawQuality <= 100) {
+    const roundedScore = Math.round(rawQuality);
     let quality: SleepQuality;
-    if (rawQuality >= 90) {
+    if (roundedScore >= 90) {
       quality = 5;
-    } else if (rawQuality >= 75) {
+    } else if (roundedScore >= 75) {
       quality = 4;
-    } else if (rawQuality >= 60) {
+    } else if (roundedScore >= 60) {
       quality = 3;
-    } else if (rawQuality >= 40) {
+    } else if (roundedScore >= 40) {
       quality = 2;
     } else {
       quality = 1;
     }
-    return { quality, originalPercentageScore: rawQuality };
+    return { quality, originalPercentageScore: roundedScore };
   }
   return { quality: clampIntRange(rawQuality, 1, 5) as SleepQuality };
 };
@@ -392,8 +393,14 @@ export const normalizeHabitFrequency = (
   raw: unknown,
   toolName: string,
 ): { ok: true; value: Habit['frequency'] } | { ok: false; error: string } => {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === 'daily' || trimmed === 'monthly') {
+      return { ok: true, value: { type: trimmed } };
+    }
+  }
   if (!isPlainRecord(raw)) {
-    return { ok: false, error: `${toolName} frequency 必须为对象` };
+    return { ok: false, error: `${toolName} frequency 必须为对象（如 { type: "daily" } 或 { type: "weekly", days: [1,3,5] }）` };
   }
   const fType = raw.type;
   if (typeof fType !== 'string' || !(VALID_HABIT_FREQUENCIES as readonly string[]).includes(fType)) {

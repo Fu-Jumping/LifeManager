@@ -127,8 +127,8 @@ export interface SoftDeleteToolSpec<
   ) =>
     | { ok: true; target: TEntity }
     | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> };
-  buildSummary: (target: TEntity) => string;
-  buildDoneSummary: (target: TEntity) => string;
+  buildSummary: (target: TEntity, snapshot: DBData) => string;
+  buildDoneSummary: (target: TEntity, draft: DBData) => string;
   resultKey: string;
   patchDeleted?: (prev: TEntity, nowIso: string) => TEntity;
 }
@@ -523,7 +523,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
             versionRefs: [{ collection: spec.collection, entityId: target.id }],
             targetCount: 1,
             label: spec.label,
-            summary: spec.buildSummary(target),
+            summary: spec.buildSummary(target, snapshot),
             mutate: (draft, writeNowIso) => {
               const list = (draft[spec.collection] ?? []) as unknown as TEntity[];
               const idx = list.findIndex((item) => item.id === target.id && !item.deletedAt);
@@ -545,7 +545,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
               return {
                 changedKeys: [spec.collection],
                 data: { [spec.resultKey]: deleted },
-                summary: spec.buildDoneSummary(prev),
+                summary: spec.buildDoneSummary(prev, draft),
                 undoToken: serializeTypedUndoToken({
                   kind: 'restore-soft-delete',
                   domain: spec.collection,

@@ -17,7 +17,7 @@ interface CountdownTimerProps {
   railVisible?: boolean;
 }
 
-const sortCountdowns = (items: Countdown[]) => [...items].sort((left, right) => {
+const sortCountdowns = (items: Countdown[]) => items.filter((item) => !item.deletedAt).sort((left, right) => {
   const leftMs = parseCountdownTarget(left.targetDate).valueOf();
   const rightMs = parseCountdownTarget(right.targetDate).valueOf();
   const leftValid = Number.isFinite(leftMs);

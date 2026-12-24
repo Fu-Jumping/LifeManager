@@ -702,10 +702,11 @@ export const createFocusSessionRuntime = ({
       }
 
       const nextMode = preview.mode ?? snapshot.mode;
-      const nextCustomMinutes =
-        typeof preview.customMinutes === 'number' && Number.isFinite(preview.customMinutes)
-          ? Math.max(1, Math.floor(preview.customMinutes))
-          : snapshot.customMinutes;
+      const hasExplicitCustomMinutes =
+        typeof preview.customMinutes === 'number' && Number.isFinite(preview.customMinutes);
+      const hasExplicitSeconds =
+        (typeof preview.initialTimeSeconds === 'number' && Number.isFinite(preview.initialTimeSeconds))
+        || (typeof preview.remainingSeconds === 'number' && Number.isFinite(preview.remainingSeconds));
 
       let nextSeconds = snapshot.initialTimeSeconds;
       if (typeof preview.initialTimeSeconds === 'number' && Number.isFinite(preview.initialTimeSeconds)) {
@@ -715,12 +716,20 @@ export const createFocusSessionRuntime = ({
       } else if (nextMode === 'stopwatch') {
         nextSeconds = 0;
       } else if (
-        nextMode === 'custom' &&
-        typeof preview.customMinutes === 'number' &&
-        Number.isFinite(preview.customMinutes)
+        (nextMode === 'custom' || nextMode === 'pomodoro') &&
+        (hasExplicitCustomMinutes || nextSeconds <= 0)
       ) {
-        nextSeconds = nextCustomMinutes * 60;
+        const baseMinutes = hasExplicitCustomMinutes
+          ? Math.max(1, Math.floor(preview.customMinutes!))
+          : snapshot.customMinutes;
+        nextSeconds = baseMinutes * 60;
       }
+
+      const nextCustomMinutes = hasExplicitCustomMinutes
+        ? Math.max(1, Math.floor(preview.customMinutes!))
+        : hasExplicitSeconds && nextMode !== 'stopwatch' && nextSeconds > 0
+          ? Math.max(1, Math.round(nextSeconds / 60))
+          : snapshot.customMinutes;
 
       const nextSelection = preview.selection !== undefined ? preview.selection : snapshot.selection;
 

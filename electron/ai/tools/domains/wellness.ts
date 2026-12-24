@@ -214,7 +214,7 @@ export const createWellnessWriteTools = (
     description: '修改饮食记录（可选字段传 null 清空）',
     label: '修改饮食记录',
     defaultRiskTier: 'tier_a',
-    acceptedArgAliases: ['mealType'],
+    acceptedArgAliases: ['mealType', 'id'],
     parameters: buildObjectSchema(['recordId'], {
       recordId: { type: 'string' },
       name: { type: 'string' },
@@ -222,14 +222,15 @@ export const createWellnessWriteTools = (
       time: { type: 'string' },
       type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
       tags: { type: 'array', items: { type: 'string', enum: [...VALID_FOOD_SOURCES] } },
-      feeling: { type: ['string', 'null'] },
+      feeling: { type: ['string', 'null'], enum: [...VALID_DIET_FEELINGS, null] },
       cost: { type: ['number', 'null'] },
       calories: { type: ['number', 'null'] },
       healthScore: { type: ['number', 'null'] },
-      icons: { type: ['array', 'null'] },
+      icons: { type: ['array', 'null'], items: { type: 'string' } },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.recordId)) {
+      const rawRecordId = args.recordId ?? args.id;
+      if (!isNonEmptyString(rawRecordId)) {
         return { ok: false, error: 'diet.update 缺少有效 recordId' };
       }
       const rawType = args.type !== undefined ? args.type : args.mealType;
@@ -276,7 +277,7 @@ export const createWellnessWriteTools = (
         && args.feeling !== null
         && (typeof args.feeling !== 'string' || !(VALID_DIET_FEELINGS as readonly string[]).includes(args.feeling))
       ) {
-        return { ok: false, error: 'diet.update feeling 值无效' };
+        return { ok: false, error: `diet.update feeling 值无效，可选值：${VALID_DIET_FEELINGS.join(' / ')}` };
       }
       if (
         args.cost !== undefined
@@ -309,7 +310,7 @@ export const createWellnessWriteTools = (
       return {
         ok: true,
         normalized: {
-          recordId: args.recordId.trim(),
+          recordId: rawRecordId.trim(),
           ...(typeof args.name === 'string' ? { name: args.name.trim() } : {}),
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           ...(time ? { time } : {}),
@@ -431,14 +432,16 @@ export const createWellnessWriteTools = (
     label: '删除饮食记录',
     collection: 'dietRecords',
     resultKey: 'record',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['recordId'], {
       recordId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.recordId)) {
+      const rawId = args.recordId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'diet.softDelete 缺少有效 recordId' };
       }
-      return { ok: true, normalized: { recordId: args.recordId.trim() } };
+      return { ok: true, normalized: { recordId: rawId.trim() } };
     },
     resolveTarget: (args, snapshot) => {
       const recordId = args.recordId as string;
@@ -483,6 +486,9 @@ export const createWellnessWriteTools = (
       if (args.feeling !== undefined && !VALID_DIET_FEELINGS.includes(args.feeling as DietFeeling)) {
         return { ok: false, error: 'feeling 取值不合法' };
       }
+      if (args.lastUsedAt !== undefined && args.lastUsedAt !== null && typeof args.lastUsedAt !== 'string') {
+        return { ok: false, error: 'lastUsedAt 必须是 ISO 时间字符串或 null' };
+      }
       return {
         ok: true,
         normalized: {
@@ -491,7 +497,9 @@ export const createWellnessWriteTools = (
           ...(args.icons !== undefined ? { icons: args.icons } : {}),
           ...(normalizedFavTags !== undefined ? { tags: normalizedFavTags } : {}),
           ...(args.feeling !== undefined ? { feeling: args.feeling } : {}),
-          ...(args.lastUsedAt !== undefined ? { lastUsedAt: args.lastUsedAt } : {}),
+          ...(args.lastUsedAt !== undefined
+            ? { lastUsedAt: args.lastUsedAt === null ? null : (args.lastUsedAt as string).trim() || null }
+            : {}),
         },
       };
     },
@@ -577,14 +585,16 @@ export const createWellnessWriteTools = (
     label: '删除饮食常吃收藏',
     collection: 'dietFavorites',
     resultKey: 'favorite',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['favoriteId'], {
       favoriteId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.favoriteId)) {
+      const rawId = args.favoriteId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'dietFavorite.soft_delete 缺少有效 favoriteId' };
       }
-      return { ok: true, normalized: { favoriteId: args.favoriteId.trim() } };
+      return { ok: true, normalized: { favoriteId: rawId.trim() } };
     },
     resolveTarget: (args, snapshot) => {
       const favoriteId = args.favoriteId as string;
@@ -846,6 +856,7 @@ export const createWellnessWriteTools = (
     description: '设置指定日期的饮水目标毫升数',
     label: '调整每日饮水目标',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['dailyWaterGoal', 'target'],
     parameters: buildObjectSchema(['goal'], {
       date: { type: 'string' },
       goal: { type: 'number' },
@@ -855,7 +866,8 @@ export const createWellnessWriteTools = (
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'date 必须为 YYYY-MM-DD' };
       }
-      if (!isFiniteNumber(args.goal) || args.goal < 100 || args.goal > 10000) {
+      const rawGoal = args.goal ?? args.dailyWaterGoal ?? args.target;
+      if (!isFiniteNumber(rawGoal) || rawGoal < 100 || rawGoal > 10000) {
         return { ok: false, error: 'goal 必须是 100..10000 毫升之间的数字' };
       }
       if (args.syncGlobalDefault !== undefined && typeof args.syncGlobalDefault !== 'boolean') {
@@ -865,7 +877,7 @@ export const createWellnessWriteTools = (
         ok: true,
         normalized: {
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
-          goal: Math.round(args.goal),
+          goal: Math.round(rawGoal),
           ...(typeof args.syncGlobalDefault === 'boolean' ? { syncGlobalDefault: args.syncGlobalDefault } : {}),
         },
       };

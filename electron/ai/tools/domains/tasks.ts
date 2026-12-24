@@ -949,7 +949,23 @@ export const createTaskWriteTools = (
             if (focusDuration > Number(restored.timeSpent || 0)) {
               restored = { ...restored, timeSpent: focusDuration };
             }
-            if (restored.dateMode === 'progress' && restored.progressConfig?.unit === '天') {
+            if (restored.dateMode === 'progress' && restored.progressConfig?.type === 'time' && restored.progressConfig.unit !== '天') {
+              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+              const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
+              const manualMinutes = (draft.progressRecords ?? [])
+                .filter((record) => record.taskId === prev.id && record.unitType === 'minute' && !record.deletedAt)
+                .reduce((sum, record) => sum + Number(record.delta || 0), 0);
+              const totalMinutes = Math.max(0, focusDuration + manualMinutes);
+              restored = {
+                ...restored,
+                timeSpent: totalMinutes,
+                progressConfig: {
+                  ...restored.progressConfig,
+                  currentCount: totalMinutes,
+                },
+              };
+              restored = syncProjectTask(restored, logicalToday, dayStartHour).task;
+            } else if (restored.dateMode === 'progress' && restored.progressConfig?.unit === '天') {
               const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
               const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
               const existing = draft.progressRecords ?? [];
@@ -1021,7 +1037,7 @@ export const createTaskWriteTools = (
                   timeSpent: prev.timeSpent,
                   status: prev.status,
                   ...(prev.progressConfig ? { progressConfig: prev.progressConfig } : {}),
-                  ...(prev.projectMeta ? { projectMeta: prev.projectMeta } : {}),
+                  projectMeta: prev.projectMeta,
                 },
                 previousUpdatedAt: prev.updatedAt,
                 ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),

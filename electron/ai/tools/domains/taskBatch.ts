@@ -96,6 +96,10 @@ export const createTaskBatchWriteTools = (
           return { ok: false, error: `任务 ${taskId} 的 endTime 格式无效` };
         }
 
+        if (startTime && endTime && startTime >= endTime) {
+          return { ok: false, error: `任务 ${taskId} 的 startTime 必须早于 endTime` };
+        }
+
         normalizedItems.push({
           taskId,
           planDate: entry.planDate.trim(),
@@ -134,6 +138,14 @@ export const createTaskBatchWriteTools = (
           return {
             ok: false,
             outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
+          };
+        }
+        const mergedStart = item.startTime ?? found.startTime;
+        const mergedEnd = item.endTime ?? found.endTime;
+        if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', `任务「${found.title}」的开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`, true),
           };
         }
         summaryTitles.push(found.title);
@@ -457,14 +469,15 @@ export const createTaskBatchWriteTools = (
 
   const taskOccurrenceUpsertTool = buildWriteTool({
     name: 'taskOccurrence.upsert',
-    description: '更新周期任务单日实例',
+    description: '更新周期任务单日实例（支持传入母任务 ID 或展开实例 ID）',
     label: '更新周期任务单日实例',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['occurrenceDate', 'statusOverride'],
     parameters: buildObjectSchema(['taskId', 'date'], {
       taskId: { type: 'string' },
       date: { type: 'string' },
       effectiveDate: { type: ['string', 'null'] },
-      status: { type: 'string', enum: [...VALID_OCCURRENCE_STATUSES] },
+      status: { type: ['string', 'null'], enum: [...VALID_OCCURRENCE_STATUSES, null] },
       title: { type: 'string' },
       description: { type: ['string', 'null'] },
       estimatedTime: { type: 'number' },
@@ -479,7 +492,11 @@ export const createTaskBatchWriteTools = (
       if (!isNonEmptyString(args.taskId)) {
         return { ok: false, error: 'taskOccurrence.upsert 缺少有效 taskId' };
       }
-      if (!isValidIsoDate(args.date)) {
+      const rawTaskId = args.taskId.trim();
+      const compositeMatch = /^(.+):(\d{4}-\d{2}-\d{2})$/.exec(rawTaskId);
+      const unwrappedTaskId = compositeMatch ? compositeMatch[1]!.trim() : rawTaskId;
+      const rawDate = args.date ?? args.occurrenceDate ?? compositeMatch?.[2];
+      if (!isValidIsoDate(rawDate)) {
         return { ok: false, error: 'taskOccurrence.upsert date 必须为 YYYY-MM-DD' };
       }
       if (
@@ -490,30 +507,34 @@ export const createTaskBatchWriteTools = (
       ) {
         return { ok: false, error: 'taskOccurrence.upsert effectiveDate 必须为 YYYY-MM-DD 或 null' };
       }
+      const rawStatus = args.status !== undefined ? args.status : args.statusOverride;
       if (
-        args.status !== undefined
-        && !VALID_OCCURRENCE_STATUSES.includes(args.status as Exclude<TaskOccurrenceStatusOverride, null>)
+        rawStatus !== undefined
+        && rawStatus !== null
+        && !VALID_OCCURRENCE_STATUSES.includes(rawStatus as Exclude<TaskOccurrenceStatusOverride, null>)
       ) {
         return { ok: false, error: 'status 取值不合法' };
       }
-      if (
-        args.startTime !== undefined
-        && args.startTime !== null
-        && args.startTime !== ''
-        && !isValidClockTime(args.startTime)
-      ) {
+      if (args.title !== undefined && !isNonEmptyString(args.title)) {
+        return { ok: false, error: 'taskOccurrence.upsert title 必须为非空字符串' };
+      }
+      const normalizedStart = args.startTime !== undefined && args.startTime !== null && args.startTime !== ''
+        ? normalizeClockTime(args.startTime)
+        : undefined;
+      if (args.startTime !== undefined && args.startTime !== null && args.startTime !== '' && !normalizedStart) {
         return { ok: false, error: 'startTime 必须为 HH:mm 或 null' };
       }
-      if (
-        args.endTime !== undefined
-        && args.endTime !== null
-        && args.endTime !== ''
-        && !isValidClockTime(args.endTime)
-      ) {
+      const normalizedEnd = args.endTime !== undefined && args.endTime !== null && args.endTime !== ''
+        ? normalizeClockTime(args.endTime)
+        : undefined;
+      if (args.endTime !== undefined && args.endTime !== null && args.endTime !== '' && !normalizedEnd) {
         return { ok: false, error: 'endTime 必须为 HH:mm 或 null' };
       }
-      if (args.estimatedTime !== undefined && !isFiniteNumber(args.estimatedTime)) {
-        return { ok: false, error: 'estimatedTime 必须是数字' };
+      if (normalizedStart && normalizedEnd && normalizedStart >= normalizedEnd) {
+        return { ok: false, error: 'startTime 必须早于 endTime' };
+      }
+      if (args.estimatedTime !== undefined && (!isFiniteNumber(args.estimatedTime) || args.estimatedTime < 0)) {
+        return { ok: false, error: 'estimatedTime 必须是非负数字' };
       }
       if (args.scene !== undefined && !VALID_TASK_SCENES.includes(args.scene as TaskScene)) {
         return { ok: false, error: 'scene 取值不合法' };
@@ -521,28 +542,33 @@ export const createTaskBatchWriteTools = (
       if (args.quadrant !== undefined && !VALID_TASK_QUADRANTS.includes(args.quadrant as TaskQuadrant)) {
         return { ok: false, error: 'quadrant 取值不合法' };
       }
+      if (args.deletedAt !== undefined && args.deletedAt !== null) {
+        if (typeof args.deletedAt !== 'string' || !Number.isFinite(Date.parse(args.deletedAt.trim()))) {
+          return { ok: false, error: 'deletedAt 必须为有效 ISO 时间戳或 null' };
+        }
+      }
       const trimNullable = (val: unknown): string | null =>
         val === null || (typeof val === 'string' && val.trim() === '') ? null : (val as string).trim();
       return {
         ok: true,
         normalized: {
-          taskId: args.taskId.trim(),
-          date: args.date.trim(),
+          taskId: unwrappedTaskId,
+          date: rawDate.trim(),
           ...(args.effectiveDate !== undefined ? { effectiveDate: trimNullable(args.effectiveDate) } : {}),
-          ...(args.status !== undefined ? { status: args.status } : {}),
-          ...(typeof args.title === 'string' ? { title: args.title } : {}),
+          ...(rawStatus !== undefined ? { status: rawStatus } : {}),
+          ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
           ...(args.description !== undefined
             ? { description: args.description === null || (typeof args.description === 'string' && args.description.trim() === '') ? null : (args.description as string) }
             : {}),
-          ...(args.estimatedTime !== undefined ? { estimatedTime: args.estimatedTime } : {}),
-          ...(args.startTime !== undefined ? { startTime: trimNullable(args.startTime) } : {}),
-          ...(args.endTime !== undefined ? { endTime: trimNullable(args.endTime) } : {}),
+          ...(args.estimatedTime !== undefined ? { estimatedTime: Math.round(args.estimatedTime) } : {}),
+          ...(args.startTime !== undefined ? { startTime: normalizedStart ?? null } : {}),
+          ...(args.endTime !== undefined ? { endTime: normalizedEnd ?? null } : {}),
           ...(args.color !== undefined
             ? { color: args.color === null || (typeof args.color === 'string' && args.color.trim() === '') ? null : (args.color as string) }
             : {}),
           ...(args.scene !== undefined ? { scene: args.scene } : {}),
           ...(args.quadrant !== undefined ? { quadrant: args.quadrant } : {}),
-          ...(args.deletedAt !== undefined ? { deletedAt: args.deletedAt } : {}),
+          ...(args.deletedAt !== undefined ? { deletedAt: args.deletedAt === null ? null : (args.deletedAt as string).trim() } : {}),
         },
       };
     },
@@ -556,13 +582,34 @@ export const createTaskBatchWriteTools = (
           outcome: blockedOutcome('not_found', `未找到父任务：${taskId}`, true),
         };
       }
+      if (baseTask.dateMode !== 'recurring') {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `任务「${baseTask.title}」不是周期重复任务，不能使用 taskOccurrence.upsert，请改用 task.updateFields。`,
+            true,
+          ),
+        };
+      }
       const occId = buildTaskOccurrenceRecordId(taskId, date);
       const existing = (snapshot.taskOccurrences ?? []).find((o) => o.id === occId);
+      const mergedStart = args.startTime === null ? undefined : (args.startTime as string | undefined) ?? existing?.startTimeOverride ?? baseTask.startTime;
+      const mergedEnd = args.endTime === null ? undefined : (args.endTime as string | undefined) ?? existing?.endTimeOverride ?? baseTask.endTime;
+      if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `单日实例开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`, true),
+        };
+      }
 
       return {
         ok: true,
         plan: {
-          versionRefs: existing ? [{ collection: 'taskOccurrences', entityId: occId }] : [],
+          versionRefs: [
+            { collection: 'tasks', entityId: baseTask.id },
+            ...(existing ? [{ collection: 'taskOccurrences' as const, entityId: occId }] : []),
+          ],
           targetCount: 1,
           label: '更新周期任务单日实例',
           summary: `更新周期任务「${baseTask.title}」在 ${date} 的状态或字段`,
@@ -599,6 +646,7 @@ export const createTaskBatchWriteTools = (
               updatedAt: writeNowIso,
             };
             if (args.effectiveDate === null) delete nextRecord.effectiveDate;
+            if (args.status === null) delete nextRecord.statusOverride;
             if (args.description === null) delete nextRecord.descriptionOverride;
             if (args.startTime === null) delete nextRecord.startTimeOverride;
             if (args.endTime === null) delete nextRecord.endTimeOverride;

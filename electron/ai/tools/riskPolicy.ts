@@ -459,6 +459,15 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
     return 'tier_b';
   }
 
+  if (
+    toolName === 'taskOccurrence.upsert'
+    && isPlainRecord(input.args)
+    && typeof input.args.deletedAt === 'string'
+    && input.args.deletedAt.trim().length > 0
+  ) {
+    return 'tier_b';
+  }
+
   if (TIER_A_EXACT_TOOLS.has(toolName)) {
     return 'tier_a';
   }

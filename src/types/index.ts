@@ -188,6 +188,8 @@ export interface Countdown {
   /** 一句话备忘（决策 P-2）：仅本地存储。 */
   motto?: string;
   createdAt: string;
+  updatedAt?: string;
+  deletedAt?: string | null;
 }
 
 export interface DailyJournal {

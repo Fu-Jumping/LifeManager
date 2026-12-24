@@ -161,31 +161,42 @@ export const createFocusControlTools = (
     riskTier: 'tier_a',
     readOnly: false,
     validateArgs: (args): AgentToolValidationResult => {
-      const mode: FocusSessionMode = args.mode === undefined
-        ? 'pomodoro'
-        : (args.mode as FocusSessionMode);
+      const hasExplicitMode = args.mode !== undefined;
+      const mode: FocusSessionMode = hasExplicitMode
+        ? (args.mode as FocusSessionMode)
+        : 'pomodoro';
       if (!VALID_MODES.has(mode)) {
         return { ok: false, error: 'mode 必须是 pomodoro、custom 或 stopwatch' };
       }
-      const customMinutes = args.customMinutes === undefined
-        ? 25
-        : Number(args.customMinutes);
-      if (!Number.isFinite(customMinutes) || customMinutes < 1 || customMinutes > 360) {
-        return { ok: false, error: 'customMinutes 必须是 1..360 之间的分钟数' };
+      const hasExplicitCustomMinutes = args.customMinutes !== undefined;
+      let roundedMinutes: number | undefined;
+      if (hasExplicitCustomMinutes) {
+        const customMinutes = Number(args.customMinutes);
+        if (!Number.isFinite(customMinutes) || customMinutes < 1 || customMinutes > 360) {
+          return { ok: false, error: 'customMinutes 必须是 1..360 之间的分钟数' };
+        }
+        roundedMinutes = Math.trunc(customMinutes);
       }
-      const roundedMinutes = Math.trunc(customMinutes);
-      const initialTimeSeconds = args.initialTimeSeconds === undefined
-        ? (mode === 'stopwatch' ? 0 : roundedMinutes * 60)
-        : Number(args.initialTimeSeconds);
-      if (!Number.isFinite(initialTimeSeconds) || initialTimeSeconds < 0) {
-        return { ok: false, error: 'initialTimeSeconds 必须是非负数字' };
+      const hasExplicitInitialSeconds = args.initialTimeSeconds !== undefined;
+      let normalizedInitialSeconds: number | undefined;
+      if (hasExplicitInitialSeconds) {
+        const initialTimeSeconds = Number(args.initialTimeSeconds);
+        if (!Number.isFinite(initialTimeSeconds) || initialTimeSeconds < 0) {
+          return { ok: false, error: 'initialTimeSeconds 必须是非负数字' };
+        }
+        if (mode !== 'stopwatch' && Math.trunc(initialTimeSeconds) < 1) {
+          return { ok: false, error: '非正计时模式下 initialTimeSeconds 必须至少为 1 秒' };
+        }
+        normalizedInitialSeconds = Math.trunc(initialTimeSeconds);
       }
-      if (mode !== 'stopwatch' && Math.trunc(initialTimeSeconds) < 1) {
-        return { ok: false, error: '非正计时模式下 initialTimeSeconds 必须至少为 1 秒' };
-      }
-      const selectionResult = normalizeSelection(args.selection);
-      if (!selectionResult.ok) {
-        return { ok: false, error: selectionResult.error };
+      const hasExplicitSelection = args.selection !== undefined;
+      let normalizedSelection: FocusSessionStartInput['selection'] | undefined;
+      if (hasExplicitSelection) {
+        const selectionResult = normalizeSelection(args.selection);
+        if (!selectionResult.ok) {
+          return { ok: false, error: selectionResult.error };
+        }
+        normalizedSelection = selectionResult.value;
       }
       if (args.soundsEnabled !== undefined && typeof args.soundsEnabled !== 'boolean') {
         return { ok: false, error: 'soundsEnabled 必须是布尔值' };
@@ -195,15 +206,15 @@ export const createFocusControlTools = (
         return { ok: false, error: cycleResult.error };
       }
 
-      const normalized: FocusSessionStartInput = {
-        mode,
-        customMinutes: roundedMinutes,
-        initialTimeSeconds: Math.trunc(initialTimeSeconds),
-        selection: selectionResult.value,
-        soundsEnabled: args.soundsEnabled === true,
+      const normalized: Record<string, unknown> = {
+        ...(hasExplicitMode ? { mode } : {}),
+        ...(roundedMinutes !== undefined ? { customMinutes: roundedMinutes } : {}),
+        ...(normalizedInitialSeconds !== undefined ? { initialTimeSeconds: normalizedInitialSeconds } : {}),
+        ...(normalizedSelection !== undefined ? { selection: normalizedSelection } : {}),
+        ...(args.soundsEnabled !== undefined ? { soundsEnabled: args.soundsEnabled === true } : {}),
         ...(cycleResult.value ? { cycle: cycleResult.value } : {}),
       };
-      return { ok: true, normalized: normalized as unknown as Record<string, unknown> };
+      return { ok: true, normalized };
     },
     execute: async (args, ctx) => {
       const guardErr = guardFocusToolContext('focus.start', ctx);
@@ -220,15 +231,58 @@ export const createFocusControlTools = (
           recoverable: true,
         };
       }
-      const input = args as unknown as FocusSessionStartInput;
+      const rawArgs = args as Partial<FocusSessionStartInput>;
+      const resolvedMode: FocusSessionMode =
+        rawArgs.mode
+        ?? (current.status === 'idle' && current.selection ? current.mode : 'pomodoro');
+      const hasExplicitCustomMinutes =
+        typeof rawArgs.customMinutes === 'number' && Number.isFinite(rawArgs.customMinutes);
+      const hasExplicitInitialSeconds =
+        typeof rawArgs.initialTimeSeconds === 'number' && Number.isFinite(rawArgs.initialTimeSeconds);
+      const inheritedIdleSeconds =
+        !hasExplicitCustomMinutes
+        && !hasExplicitInitialSeconds
+        && resolvedMode !== 'stopwatch'
+        && current.status === 'idle'
+        && current.initialTimeSeconds > 0
+          ? Math.trunc(current.initialTimeSeconds)
+          : undefined;
+      const resolvedCustomMinutes = hasExplicitCustomMinutes
+        ? Math.trunc(rawArgs.customMinutes!)
+        : inheritedIdleSeconds !== undefined
+          ? Math.max(1, Math.round(inheritedIdleSeconds / 60))
+          : current.status === 'idle' && current.customMinutes > 0
+            ? Math.trunc(current.customMinutes)
+            : 25;
+      const resolvedInitialSeconds = hasExplicitInitialSeconds
+        ? Math.trunc(rawArgs.initialTimeSeconds!)
+        : inheritedIdleSeconds !== undefined
+          ? inheritedIdleSeconds
+          : resolvedMode === 'stopwatch'
+            ? 0
+            : resolvedCustomMinutes * 60;
+      const resolvedSelection: FocusSessionStartInput['selection'] =
+        rawArgs.selection
+        ?? (current.status === 'idle' && current.selection
+          ? current.selection
+          : { type: 'custom', label: '自由专注' });
+      const resolvedCycle = rawArgs.cycle ? { ...rawArgs.cycle } : undefined;
+      const input: FocusSessionStartInput = {
+        mode: resolvedMode,
+        customMinutes: resolvedCustomMinutes,
+        initialTimeSeconds: resolvedInitialSeconds,
+        selection: resolvedSelection,
+        soundsEnabled: rawArgs.soundsEnabled === true,
+        ...(resolvedCycle ? { cycle: resolvedCycle } : {}),
+      };
       if (deps.getSnapshot) {
         const snap = deps.getSnapshot();
         const selection = input.selection;
         if (selection.type === 'task') {
-          const exists = (snap.tasks ?? []).some(
+          const matchedTask = (snap.tasks ?? []).find(
             (t) => t.id === selection.taskId && !t.deletedAt,
           );
-          if (!exists) {
+          if (!matchedTask) {
             return {
               kind: 'blocked',
               code: 'not_found',
@@ -236,17 +290,23 @@ export const createFocusControlTools = (
               recoverable: true,
             };
           }
+          if ((!selection.label || !selection.label.trim() || selection.label === '任务专注') && matchedTask.title.trim()) {
+            input.selection = { ...selection, label: matchedTask.title.trim() };
+          }
         } else if (selection.type === 'habit') {
-          const exists = (snap.habits ?? []).some(
+          const matchedHabit = (snap.habits ?? []).find(
             (h) => h.id === selection.habitId && !h.deletedAt && !h.archived,
           );
-          if (!exists) {
+          if (!matchedHabit) {
             return {
               kind: 'blocked',
               code: 'not_found',
               message: `未找到要绑定专注的习惯：${selection.habitId}`,
               recoverable: true,
             };
+          }
+          if ((!selection.label || !selection.label.trim() || selection.label === '习惯专注') && matchedHabit.title.trim()) {
+            input.selection = { ...selection, label: matchedHabit.title.trim() };
           }
         }
       }
@@ -319,6 +379,14 @@ export const createFocusControlTools = (
         };
       }
       const snapshot = deps.focusRuntime.resume();
+      if (snapshot.status !== 'running') {
+        return {
+          kind: 'blocked',
+          code: 'conflict',
+          message: '专注计时器当前正在结算阶段，暂无法恢复计时，请稍后再试。',
+          recoverable: true,
+        };
+      }
       return {
         kind: 'ok',
         data: { snapshot },
@@ -562,11 +630,56 @@ export const createFocusControlTools = (
       if (!deps.focusRuntime) {
         return runtimeUnavailable();
       }
-      const snapshot = deps.focusRuntime.setIdlePreview(args as FocusSessionIdlePreviewInput);
+      const current = deps.focusRuntime.getSnapshot();
+      if (current.status === 'running' || current.status === 'paused') {
+        return {
+          kind: 'blocked',
+          code: 'conflict',
+          message: '当前专注计时正在进行或处于暂停状态，请先停止当前会话后再修改空闲预览参数。',
+          recoverable: true,
+        };
+      }
+      const previewInput: FocusSessionIdlePreviewInput = { ...(args as FocusSessionIdlePreviewInput) };
+      if (deps.getSnapshot && previewInput.selection) {
+        const snap = deps.getSnapshot();
+        const sel = previewInput.selection;
+        if (sel.type === 'task') {
+          const matchedTask = (snap.tasks ?? []).find(
+            (t) => t.id === sel.taskId && !t.deletedAt,
+          );
+          if (!matchedTask) {
+            return {
+              kind: 'blocked',
+              code: 'not_found',
+              message: `未找到要预绑定的任务：${sel.taskId}`,
+              recoverable: true,
+            };
+          }
+          if ((!sel.label || !sel.label.trim() || sel.label === '任务专注') && matchedTask.title.trim()) {
+            previewInput.selection = { ...sel, label: matchedTask.title.trim() };
+          }
+        } else if (sel.type === 'habit') {
+          const matchedHabit = (snap.habits ?? []).find(
+            (h) => h.id === sel.habitId && !h.deletedAt && !h.archived,
+          );
+          if (!matchedHabit) {
+            return {
+              kind: 'blocked',
+              code: 'not_found',
+              message: `未找到要预绑定的习惯：${sel.habitId}`,
+              recoverable: true,
+            };
+          }
+          if ((!sel.label || !sel.label.trim() || sel.label === '习惯专注') && matchedHabit.title.trim()) {
+            previewInput.selection = { ...sel, label: matchedHabit.title.trim() };
+          }
+        }
+      }
+      const snapshot = deps.focusRuntime.setIdlePreview(previewInput);
       return {
         kind: 'ok',
         data: { snapshot },
-        summary: '已更新专注计时器空闲预览设置。',
+        summary: `已更新专注计时器空闲预览设置（${snapshot.displayTime}）。`,
         mutatedCollections: ['focusSession'],
       };
     },

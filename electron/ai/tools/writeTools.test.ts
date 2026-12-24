@@ -964,7 +964,7 @@ describe('writeTools', () => {
       expect(getDb().courses[0].deletedAt).toBe(NOW_ISO);
 
       await approveAndRun('countdown.softDelete', { countdownId: 'cd-1' }, 'c-cddel');
-      expect(getDb().countdowns).toHaveLength(0);
+      expect(getDb().countdowns[0].deletedAt).toBe(NOW_ISO);
 
       await approveAndRun('weeklyReview.softDelete', { recordId: 'wr-1' }, 'c-wrdel');
       expect(getDb().weeklyReviews[0].deletedAt).toBe(NOW_ISO);

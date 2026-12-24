@@ -446,8 +446,13 @@ export const createProgressWriteTools = (
         };
       }
       const ownerSnapshot = (snapshot.tasks ?? []).find(
-        (item) => item.id === target.taskId && !item.deletedAt && isProjectTask(item),
+        (item) => item.id === target.taskId && !item.deletedAt && Boolean(item.progressConfig),
       );
+      const deltaLabel = target.unitType === 'minute'
+        ? `${target.delta} 分钟`
+        : target.unitType === 'day'
+          ? `${target.delta} 天`
+          : `${target.delta}${ownerSnapshot?.progressConfig?.unit ? ` ${ownerSnapshot.progressConfig.unit}` : ''}`;
       return {
         ok: true,
         plan: {
@@ -457,10 +462,12 @@ export const createProgressWriteTools = (
           ],
           targetCount: 1,
           label: '删除项目进度记录',
-          summary: `删除 ${target.date} 的项目进度记录`,
+          summary: ownerSnapshot
+            ? `删除项目「${ownerSnapshot.title}」在 ${target.date} 的进度记录（${deltaLabel}）`
+            : `删除 ${target.date} 的项目进度记录（${deltaLabel}）`,
           mutate: (draft, writeNowIso) => {
             const list = draft.progressRecords ?? [];
-            const idx = list.findIndex((r) => r.id === target.id);
+            const idx = list.findIndex((r) => r.id === target.id && !r.deletedAt);
             if (idx < 0) {
               return {
                 changedKeys: [],
@@ -480,7 +487,7 @@ export const createProgressWriteTools = (
             const changedKeys: Array<keyof DBData> = ['progressRecords'];
             const mutatedCollections: string[] = ['progressRecords'];
             let previousTask: Task | undefined;
-            const owner = (draft.tasks ?? []).find((item) => item.id === deleted.taskId && !item.deletedAt && isProjectTask(item));
+            const owner = (draft.tasks ?? []).find((item) => item.id === deleted.taskId && !item.deletedAt && Boolean(item.progressConfig));
             if (owner && owner.progressConfig) {
               previousTask = structuredClone(owner);
               const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);

@@ -205,9 +205,9 @@ export interface BatchRestoreFieldsUndoToken extends BaseUndoToken, TaskUndoExtr
 }
 
 export interface BatchSnapshotRestoreUndoToken extends BaseUndoToken, TaskUndoExtraRestoreFields {
-  domain: 'tasks' | 'sleepRecords';
+  domain: 'tasks' | 'sleepRecords' | 'courseExceptions';
   kind: 'batch-snapshot-restore';
-  previousSnapshots?: Array<Task | SleepRecord>;
+  previousSnapshots?: Array<Task | SleepRecord | CourseException>;
   previousTasks?: Task[];
   previousRecords?: SleepRecord[];
   createdIds?: string[];

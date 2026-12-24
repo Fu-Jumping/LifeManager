@@ -542,6 +542,7 @@ export const restoreWaterIntakeToRecords = (
   const record = normalizeDailyWaterRecord(
     {
       ...base,
+      deletedAt: null,
       updatedAt: changed ? nowIso : base.updatedAt,
       intakes: nextIntakes,
     },

@@ -158,25 +158,66 @@ export const resolveScheduledCoursesForDate = (
     if (!course) {
       continue;
     }
-    const matchedSlot = (course.schedule ?? []).find((slot) =>
-      exceptionMatchesSlot(ex, slot.startTime),
-    );
-    const startTime = ex.newStartTime ?? matchedSlot?.startTime ?? '08:00';
-    const endTime = ex.newEndTime ?? matchedSlot?.endTime ?? '09:30';
-    items.push({
-      courseId: course.id,
-      name: course.name,
-      teacher: course.teacher ?? null,
-      startTime,
-      endTime,
-      location: ex.newLocation ?? matchedSlot?.location ?? course.defaultLocation ?? null,
-      modified: true,
-      cancelled: false,
-      exceptionId: ex.id,
-      exceptionNote: ex.note ?? ex.reason ?? null,
-      courseNote: course.note ?? null,
-      linkedTaskIds: Array.isArray(course.linkedTaskIds) ? [...course.linkedTaskIds] : [],
+    const origWeekday = isValidIsoDate(ex.originalDate) ? getIsoWeekdayForRead(ex.originalDate) : null;
+    const origDaySlots = (course.schedule ?? []).filter((slot) => {
+      if (origWeekday !== null) {
+        const wdMatch = slot.dayOfWeek === origWeekday || (origWeekday === 7 && slot.dayOfWeek === 0);
+        if (!wdMatch) return false;
+      }
+      return exceptionMatchesSlot(ex, slot.startTime);
     });
+    const fallbackSlots = origDaySlots.length > 0
+      ? origDaySlots
+      : (course.schedule ?? []).filter((slot) => exceptionMatchesSlot(ex, slot.startTime)).slice(0, 1);
+
+    const sameOrigDateCancels = activeExceptions.filter(
+      (other) =>
+        other.type === 'cancel'
+        && other.courseId === ex.courseId
+        && other.originalDate === ex.originalDate,
+    );
+
+    if (fallbackSlots.length === 0) {
+      if (sameOrigDateCancels.some((c) => !c.originalStartTime || c.originalStartTime === ex.originalStartTime)) {
+        continue;
+      }
+      items.push({
+        courseId: course.id,
+        name: course.name,
+        teacher: course.teacher ?? null,
+        startTime: ex.newStartTime ?? '08:00',
+        endTime: ex.newEndTime ?? '09:30',
+        location: ex.newLocation ?? course.defaultLocation ?? null,
+        modified: true,
+        cancelled: false,
+        exceptionId: ex.id,
+        exceptionNote: ex.note ?? ex.reason ?? null,
+        courseNote: course.note ?? null,
+        linkedTaskIds: Array.isArray(course.linkedTaskIds) ? [...course.linkedTaskIds] : [],
+      });
+      continue;
+    }
+
+    for (const matchedSlot of fallbackSlots) {
+      const isCancelled = sameOrigDateCancels.some((c) => exceptionMatchesSlot(c, matchedSlot.startTime));
+      if (isCancelled) {
+        continue;
+      }
+      items.push({
+        courseId: course.id,
+        name: course.name,
+        teacher: course.teacher ?? null,
+        startTime: ex.newStartTime ?? matchedSlot.startTime,
+        endTime: ex.newEndTime ?? matchedSlot.endTime,
+        location: ex.newLocation ?? matchedSlot.location ?? course.defaultLocation ?? null,
+        modified: true,
+        cancelled: false,
+        exceptionId: ex.id,
+        exceptionNote: ex.note ?? ex.reason ?? null,
+        courseNote: course.note ?? null,
+        linkedTaskIds: Array.isArray(course.linkedTaskIds) ? [...course.linkedTaskIds] : [],
+      });
+    }
   }
 
   return items.sort((left, right) => left.startTime.localeCompare(right.startTime));

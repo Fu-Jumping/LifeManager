@@ -1,5 +1,6 @@
 import { isCourseVisibleInSemester } from '../../../../src/shared/courseVisibility';
 import { COURSE_EXCEPTION_ACTION_LABELS } from '../../../../src/shared/ai/userFacingCopy';
+import { selectActiveSemesterForRead } from '../sharedCourseSchedule';
 import type {
   Countdown,
   Course,
@@ -330,15 +331,17 @@ export const createCalendarWriteTools = (
 
   const courseSetExceptionTool = buildWriteTool({
     name: 'course.setException',
-    description: '设置课程单次调课、停课或备注',
+    description: '设置课程单次调课（支持跨日与同日多时段）、停课或备注',
     label: '设置调课/停课',
     defaultRiskTier: 'tier_b',
-    acceptedArgAliases: ['type'],
+    acceptedArgAliases: ['type', 'originalDate'],
     parameters: buildObjectSchema(['date', 'action'], {
       courseId: { type: 'string' },
       courseName: { type: 'string' },
       date: { type: 'string' },
+      originalStartTime: { type: 'string', description: '同日多节同名课时用于精准指定原上课开始时刻（HH:MM）' },
       action: { type: 'string', enum: [...VALID_COURSE_EXCEPTION_TYPES] },
+      newDate: { type: 'string', description: '跨日调课时的目标新日期（YYYY-MM-DD）' },
       newStartTime: { type: 'string' },
       newEndTime: { type: 'string' },
       newLocation: { type: 'string' },
@@ -349,7 +352,8 @@ export const createCalendarWriteTools = (
       if (!isNonEmptyString(args.courseId) && !isNonEmptyString(args.courseName)) {
         return { ok: false, error: 'course.setException 缺少有效 courseId 或 courseName' };
       }
-      if (!isValidIsoDate(args.date)) {
+      const rawDate = args.date ?? args.originalDate;
+      if (!isValidIsoDate(rawDate)) {
         return { ok: false, error: 'course.setException date 必须为 YYYY-MM-DD' };
       }
       const rawAction = args.action ?? args.type;
@@ -359,6 +363,16 @@ export const createCalendarWriteTools = (
       ) {
         return { ok: false, error: 'course.setException action 必须为 cancel|modify|note' };
       }
+      const originalStartTime = args.originalStartTime !== undefined
+        ? normalizeClockTime(args.originalStartTime)
+        : undefined;
+      if (args.originalStartTime !== undefined && !originalStartTime) {
+        return { ok: false, error: 'originalStartTime 必须为有效 HH:MM' };
+      }
+      if (args.newDate !== undefined && !isValidIsoDate(args.newDate)) {
+        return { ok: false, error: 'newDate 必须为 YYYY-MM-DD' };
+      }
+      const newDate = typeof args.newDate === 'string' ? args.newDate.trim() : undefined;
       const newStartTime = args.newStartTime !== undefined
         ? normalizeClockTime(args.newStartTime)
         : undefined;
@@ -379,8 +393,15 @@ export const createCalendarWriteTools = (
             error: '调课 modify 操作必须同时提供 newStartTime 与 newEndTime，避免产生跨夜异常时段',
           };
         }
-        if (!newStartTime && !newEndTime && !isNonEmptyString(args.newLocation) && !isNonEmptyString(args.note) && !isNonEmptyString(args.reason)) {
-          return { ok: false, error: '调课 modify 操作至少需提供一项变更内容（时间/地点/备注）' };
+        if (
+          !newDate
+          && !newStartTime
+          && !newEndTime
+          && !isNonEmptyString(args.newLocation)
+          && !isNonEmptyString(args.note)
+          && !isNonEmptyString(args.reason)
+        ) {
+          return { ok: false, error: '调课 modify 操作至少需提供一项变更内容（日期/时间/地点/备注）' };
         }
       }
       if (newStartTime && newEndTime && newStartTime >= newEndTime) {
@@ -392,8 +413,10 @@ export const createCalendarWriteTools = (
         normalized: {
           ...(isNonEmptyString(args.courseId) ? { courseId: args.courseId.trim() } : {}),
           ...(isNonEmptyString(args.courseName) ? { courseName: args.courseName.trim() } : {}),
-          date: args.date.trim(),
+          date: rawDate.trim(),
+          ...(originalStartTime ? { originalStartTime } : {}),
           action: rawAction,
+          ...(newDate ? { newDate } : {}),
           ...(newStartTime ? { newStartTime } : {}),
           ...(newEndTime ? { newEndTime } : {}),
           ...(isNonEmptyString(args.newLocation) ? { newLocation: args.newLocation.trim() } : {}),
@@ -403,11 +426,15 @@ export const createCalendarWriteTools = (
       };
     },
     prepare: (args, snapshot) => {
-      const activeCourses = (snapshot.courses ?? []).filter((c) =>
+      const currentSemester = selectActiveSemesterForRead(snapshot.semesters ?? []);
+      const allActiveCourses = (snapshot.courses ?? []).filter((c) =>
         isCourseVisibleInSemester(c, null, snapshot.semesters ?? []),
       );
+      const currentSemesterCourses = currentSemester
+        ? allActiveCourses.filter((c) => isCourseVisibleInSemester(c, currentSemester, snapshot.semesters ?? []))
+        : allActiveCourses;
       const courseId = args.courseId as string | undefined;
-      let course = courseId ? activeCourses.find((c) => c.id === courseId) : undefined;
+      let course = courseId ? allActiveCourses.find((c) => c.id === courseId) : undefined;
 
       if (!course) {
         const lookupName = (args.courseName as string | undefined) ?? courseId;
@@ -423,87 +450,94 @@ export const createCalendarWriteTools = (
         }
 
         const lowerLookup = lookupName.toLowerCase();
-        const exactMatches = activeCourses.filter(
-          (c) => c.name.trim().toLowerCase() === lowerLookup,
-        );
-        if (exactMatches.length === 1) {
-          course = exactMatches[0];
-        } else if (exactMatches.length > 1) {
+        const searchPool = currentSemesterCourses.length > 0 ? currentSemesterCourses : allActiveCourses;
+        const pickMatches = (pool: readonly Course[]) => {
+          const exact = pool.filter((c) => c.name.trim().toLowerCase() === lowerLookup);
+          if (exact.length > 0) return exact;
+          return pool.filter((c) => c.name.toLowerCase().includes(lowerLookup));
+        };
+        let matches = pickMatches(searchPool);
+        if (matches.length === 0 && searchPool !== allActiveCourses) {
+          matches = pickMatches(allActiveCourses);
+        }
+        if (matches.length === 1) {
+          course = matches[0];
+        } else if (matches.length > 1) {
           return {
             ok: false,
             outcome: blockedOutcome(
               'invalid_args',
-              `命中多门同名课程（${exactMatches.map((c) => c.name).join('、')}），请先调用 records.query({ collection: "courses" }) 获取并指定准确的 courseId。`,
+              `命中多门相似课程（${matches.map((c) => c.name).join('、')}），请先调用 records.query({ collection: "courses" }) 获取并指定准确的 courseId。`,
               true,
             ),
           };
         } else {
-          const fuzzyMatches = activeCourses.filter((c) =>
-            c.name.toLowerCase().includes(lowerLookup),
-          );
-          if (fuzzyMatches.length === 1) {
-            course = fuzzyMatches[0];
-          } else if (fuzzyMatches.length > 1) {
-            return {
-              ok: false,
-              outcome: blockedOutcome(
-                'invalid_args',
-                `命中多门相似课程（${fuzzyMatches.map((c) => c.name).join('、')}），请先调用 records.query({ collection: "courses" }) 获取并指定准确的 courseId。`,
-                true,
-              ),
-            };
-          } else {
-            return {
-              ok: false,
-              outcome: blockedOutcome(
-                'not_found',
-                `未找到课程「${lookupName}」，请先调用 records.query({ collection: "courses" }) 查看现有课程。`,
-                true,
-              ),
-            };
-          }
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'not_found',
+              `未找到课程「${lookupName}」，请先调用 records.query({ collection: "courses" }) 查看现有课程。`,
+              true,
+            ),
+          };
         }
       }
 
       const date = args.date as string;
+      const originalStartTime = args.originalStartTime as string | undefined;
       const action = args.action as CourseException['type'];
       const actionLabel = COURSE_EXCEPTION_ACTION_LABELS[action] ?? '课程调整';
-      const existingException = (snapshot.courseExceptions ?? []).find(
-        (item) =>
-          !item.deletedAt
-          && item.courseId === course.id
-          && item.originalDate === date
-          && item.type === action,
+      const slotKey = originalStartTime ?? '';
+      const isSameSlot = (item: CourseException): boolean =>
+        !item.deletedAt
+        && item.courseId === course.id
+        && item.originalDate === date
+        && (item.originalStartTime ?? '') === slotKey;
+      const conflictingTypes: ReadonlySet<CourseException['type']> =
+        action === 'cancel' || action === 'modify'
+          ? new Set<CourseException['type']>(['cancel', 'modify'])
+          : new Set<CourseException['type']>(['note']);
+      const existingMatches = (snapshot.courseExceptions ?? []).filter(
+        (item) => isSameSlot(item) && conflictingTypes.has(item.type),
       );
+      const existingSameType = existingMatches.find((item) => item.type === action);
+      const supersededExceptions = existingMatches.filter((item) => item.id !== existingSameType?.id);
+
+      const detailParts: string[] = [];
+      if (originalStartTime) detailParts.push(`原 ${originalStartTime} 节`);
+      if (typeof args.newDate === 'string' && args.newDate !== date) detailParts.push(`改至 ${args.newDate}`);
+      if (typeof args.newStartTime === 'string' && typeof args.newEndTime === 'string') {
+        detailParts.push(`${args.newStartTime}-${args.newEndTime}`);
+      }
+      if (typeof args.newLocation === 'string') detailParts.push(args.newLocation);
+      const detailSuffix = detailParts.length > 0 ? `（${detailParts.join('，')}）` : '';
 
       return {
         ok: true,
         plan: {
           versionRefs: [
             { collection: 'courses', entityId: course.id },
-            ...(existingException
-              ? [{ collection: 'courseExceptions' as const, entityId: existingException.id }]
-              : []),
+            ...existingMatches.map((item) => ({ collection: 'courseExceptions' as const, entityId: item.id })),
           ],
           targetCount: 1,
           label: '设置调课或停课',
-          summary: `为课程「${course.name}」在 ${date} 登记${actionLabel}`,
+          summary: `为课程「${course.name}」在 ${date} 登记${actionLabel}${detailSuffix}`,
           mutate: (draft, nowIso, makeId) => {
             const list = draft.courseExceptions ?? [];
-            const prevIdx = list.findIndex(
-              (item) =>
-                !item.deletedAt
-                && item.courseId === course.id
-                && item.originalDate === date
-                && item.type === action,
-            );
+            const prevIdx = existingSameType
+              ? list.findIndex((item) => !item.deletedAt && item.id === existingSameType.id)
+              : list.findIndex((item) => isSameSlot(item) && item.type === action);
             const prev = prevIdx >= 0 ? list[prevIdx] : undefined;
+            const supersededIds = new Set(supersededExceptions.map((item) => item.id));
+            const previousSuperseded: CourseException[] = [];
             const exception: CourseException = {
               ...(prev ?? {}),
               id: prev?.id ?? makeId(),
               courseId: course.id,
               originalDate: date,
+              ...(originalStartTime !== undefined ? { originalStartTime } : {}),
               type: action,
+              ...(args.newDate !== undefined ? { newDate: args.newDate as string } : {}),
               ...(args.newStartTime !== undefined ? { newStartTime: args.newStartTime as string } : {}),
               ...(args.newEndTime !== undefined ? { newEndTime: args.newEndTime as string } : {}),
               ...(args.newLocation !== undefined ? { newLocation: args.newLocation as string } : {}),
@@ -513,25 +547,42 @@ export const createCalendarWriteTools = (
               updatedAt: nowIso,
               deletedAt: null,
             };
-            draft.courseExceptions = prevIdx >= 0
-              ? list.map((item, i) => (i === prevIdx ? exception : item))
-              : [...list, exception];
+            const updatedList = list.map((item, i) => {
+              if (i === prevIdx) return exception;
+              if (supersededIds.has(item.id) && !item.deletedAt) {
+                previousSuperseded.push(structuredClone(item));
+                return { ...item, updatedAt: nowIso, deletedAt: nowIso };
+              }
+              return item;
+            });
+            draft.courseExceptions = prevIdx >= 0 ? updatedList : [...updatedList, exception];
+            const undoSnapshots: CourseException[] = [
+              ...(prev ? [structuredClone(prev)] : []),
+              ...previousSuperseded,
+            ];
             return {
               changedKeys: ['courseExceptions'],
               data: { courseException: exception },
-              summary: `已为课程「${course.name}」设置 ${date} 调课/停课例外`,
+              summary: `已为课程「${course.name}」设置 ${date} 调课/停课例外${detailSuffix}`,
               undoToken: serializeTypedUndoToken(
-                prev
+                previousSuperseded.length > 0
                   ? {
-                      kind: 'snapshot-restore',
+                      kind: 'batch-snapshot-restore',
                       domain: 'courseExceptions',
-                      previousSnapshot: prev,
+                      previousSnapshots: undoSnapshots,
+                      ...(prev ? {} : { createdIds: [exception.id] }),
                     }
-                  : {
-                      kind: 'create-rollback',
-                      domain: 'courseExceptions',
-                      entityId: exception.id,
-                    },
+                  : prev
+                    ? {
+                        kind: 'snapshot-restore',
+                        domain: 'courseExceptions',
+                        previousSnapshot: prev,
+                      }
+                    : {
+                        kind: 'create-rollback',
+                        domain: 'courseExceptions',
+                        entityId: exception.id,
+                      },
               ),
               mutatedCollections: ['courseExceptions'],
             };
@@ -547,14 +598,16 @@ export const createCalendarWriteTools = (
     label: '删除课程例外',
     collection: 'courseExceptions',
     resultKey: 'courseException',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['exceptionId'], {
       exceptionId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.exceptionId)) {
+      const rawId = args.exceptionId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'courseException.soft_delete 缺少有效 exceptionId' };
       }
-      return { ok: true, normalized: { exceptionId: args.exceptionId.trim() } };
+      return { ok: true, normalized: { exceptionId: rawId.trim() } };
     },
     resolveTarget: (args, snapshot) => {
       const exceptionId = args.exceptionId as string;
@@ -564,8 +617,20 @@ export const createCalendarWriteTools = (
       }
       return { ok: true, target };
     },
-    buildSummary: (target) => `删除 ${target.originalDate} 的课程例外记录`,
-    buildDoneSummary: (target) => `已删除 ${target.originalDate} 的课程例外记录`,
+    buildSummary: (target, snapshot) => {
+      const courseName = (snapshot.courses ?? []).find((c) => c.id === target.courseId)?.name;
+      const actionLabel = COURSE_EXCEPTION_ACTION_LABELS[target.type] ?? '课程例外';
+      return courseName
+        ? `取消「${courseName}」在 ${target.originalDate} 的${actionLabel}记录`
+        : `删除 ${target.originalDate} 的${actionLabel}记录`;
+    },
+    buildDoneSummary: (target, snapshot) => {
+      const courseName = (snapshot.courses ?? []).find((c) => c.id === target.courseId)?.name;
+      const actionLabel = COURSE_EXCEPTION_ACTION_LABELS[target.type] ?? '课程例外';
+      return courseName
+        ? `已取消「${courseName}」在 ${target.originalDate} 的${actionLabel}记录`
+        : `已删除 ${target.originalDate} 的${actionLabel}记录`;
+    },
   });
 
   const semesterUpsertTool = buildWriteTool({
@@ -854,6 +919,8 @@ export const createCalendarWriteTools = (
                   ? { motto: prev.motto }
                   : {}),
               createdAt: prev?.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
             };
 
             draft.countdowns = idx >= 0
@@ -882,18 +949,20 @@ export const createCalendarWriteTools = (
     description: '删除倒计时',
     label: '删除倒计时',
     defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['countdownId'], {
       countdownId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.countdownId)) {
+      const rawId = args.countdownId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'countdown.softDelete 缺少有效 countdownId' };
       }
-      return { ok: true, normalized: { countdownId: args.countdownId.trim() } };
+      return { ok: true, normalized: { countdownId: rawId.trim() } };
     },
     prepare: (args, snapshot) => {
       const countdownId = args.countdownId as string;
-      const target = (snapshot.countdowns ?? []).find((c) => c.id === countdownId);
+      const target = (snapshot.countdowns ?? []).find((c) => c.id === countdownId && !c.deletedAt);
       if (!target) {
         return {
           ok: false,
@@ -908,16 +977,32 @@ export const createCalendarWriteTools = (
           targetCount: 1,
           label: '删除倒计时',
           summary: `删除倒计时「${target.title}」`,
-          mutate: (draft) => {
-            draft.countdowns = (draft.countdowns ?? []).filter((c) => c.id !== countdownId);
+          mutate: (draft, writeNowIso) => {
+            const list = draft.countdowns ?? [];
+            const idx = list.findIndex((c) => c.id === countdownId && !c.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, countdownId },
+                summary: `倒计时已不存在：${countdownId}`,
+                mutatedCollections: [],
+              };
+            }
+            const prev = structuredClone(list[idx]);
+            const deleted: Countdown = {
+              ...prev,
+              updatedAt: writeNowIso,
+              deletedAt: writeNowIso,
+            };
+            draft.countdowns = list.map((c, i) => (i === idx ? deleted : c));
             return {
               changedKeys: ['countdowns'],
-              data: { countdown: target },
-              summary: `已删除倒计时「${target.title}」`,
+              data: { countdown: deleted },
+              summary: `已删除倒计时「${prev.title}」`,
               undoToken: serializeTypedUndoToken({
                 kind: 'snapshot-restore',
                 domain: 'countdowns',
-                previousSnapshot: target,
+                previousSnapshot: prev,
               }),
               mutatedCollections: ['countdowns'],
             };

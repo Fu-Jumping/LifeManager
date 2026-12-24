@@ -248,12 +248,12 @@ export const createJournalWriteTools = (
 
   const journalUpdateMetaTool = buildWriteTool({
     name: 'journal.update_meta',
-    description: '更新每日总结元信息（心情/星标/日记库开关）',
+    description: '更新每日总结元信息（心情传 null 可清空/星标/日记库开关）',
     label: '更新日记元信息',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema([], {
       date: { type: 'string' },
-      mood: { type: 'string' },
+      mood: { type: ['string', 'null'] },
       starred: { type: 'boolean' },
       showInLibrary: { type: 'boolean' },
     }),
@@ -268,8 +268,8 @@ export const createJournalWriteTools = (
       ) {
         return { ok: false, error: 'mood、starred、showInLibrary 至少需要提供一项' };
       }
-      if (args.mood !== undefined && typeof args.mood !== 'string') {
-        return { ok: false, error: 'mood 必须是字符串' };
+      if (args.mood !== undefined && args.mood !== null && typeof args.mood !== 'string') {
+        return { ok: false, error: 'mood 必须是字符串或 null' };
       }
       if (args.starred !== undefined && typeof args.starred !== 'boolean') {
         return { ok: false, error: 'starred 必须是布尔值' };
@@ -277,11 +277,16 @@ export const createJournalWriteTools = (
       if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
         return { ok: false, error: 'showInLibrary 必须是布尔值' };
       }
+      const normalizedMood = args.mood === undefined
+        ? undefined
+        : args.mood === null || (typeof args.mood === 'string' && args.mood.trim() === '')
+          ? null
+          : (args.mood as string).trim();
       return {
         ok: true,
         normalized: {
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
-          ...(typeof args.mood === 'string' ? { mood: args.mood.trim() } : {}),
+          ...(normalizedMood !== undefined ? { mood: normalizedMood } : {}),
           ...(typeof args.starred === 'boolean' ? { starred: args.starred } : {}),
           ...(typeof args.showInLibrary === 'boolean' ? { showInLibrary: args.showInLibrary } : {}),
         },
@@ -296,6 +301,13 @@ export const createJournalWriteTools = (
           outcome: blockedOutcome('permission_denied', '检测到疑似敏感凭证，禁止写入日记元信息。', false),
         };
       }
+      const existingJournal = snapshot.journals?.[date];
+      if (!existingJournal && args.mood === null && args.starred === undefined && args.showInLibrary === undefined) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `${date} 尚无日记记录，无需清空心情。`, true),
+        };
+      }
       return {
         ok: true,
         plan: {
@@ -308,9 +320,9 @@ export const createJournalWriteTools = (
             const nextJournal: DailyJournal = {
               date,
               lifeLog: previous?.lifeLog ?? '',
-              ...(args.mood !== undefined
-                ? { mood: args.mood as string }
-                : previous?.mood !== undefined
+              ...(typeof args.mood === 'string'
+                ? { mood: args.mood }
+                : args.mood === undefined && previous?.mood !== undefined
                   ? { mood: previous.mood }
                   : {}),
               ...(args.starred !== undefined
@@ -432,7 +444,7 @@ export const createJournalWriteTools = (
         ok: true,
         plan: {
           versionRefs: [
-            existing
+            args.recordId && existing
               ? { collection: 'weeklyReviews', entityId: existing.id }
               : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
           ],
@@ -587,7 +599,7 @@ export const createJournalWriteTools = (
         ok: true,
         plan: {
           versionRefs: [
-            existing
+            args.recordId && existing
               ? { collection: 'weeklyReviews', entityId: existing.id }
               : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
           ],
@@ -763,11 +775,81 @@ export const createJournalWriteTools = (
         && isNonEmptyString(encouragement);
 
       if (hasFullDirectPayload) {
+        const validDimensions = new Set<ReflectionLetterObservation['dimension']>([
+          'task',
+          'focus',
+          'sleep',
+          'diet',
+          'water',
+          'habit',
+          'journal',
+          'overall',
+        ]);
+        const dimAliasMap: Record<string, ReflectionLetterObservation['dimension']> = {
+          tasks: 'task',
+          habits: 'habit',
+          journals: 'journal',
+        };
+        const normalizedObservations: ReflectionLetterObservation[] = [];
+        for (const rawObs of observations!) {
+          if (!isPlainRecord(rawObs)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                'observations 每项必须为对象并包含非空正文（text 或 title/detail）。',
+                true,
+              ),
+            };
+          }
+          const resolvedText = isNonEmptyString(rawObs.text)
+            ? rawObs.text.trim()
+            : isNonEmptyString(rawObs.title) && isNonEmptyString(rawObs.detail)
+              ? `${rawObs.title.trim()}：${rawObs.detail.trim()}`
+              : isNonEmptyString(rawObs.detail)
+                ? rawObs.detail.trim()
+                : isNonEmptyString(rawObs.title)
+                  ? rawObs.title.trim()
+                  : isNonEmptyString(rawObs.content)
+                    ? rawObs.content.trim()
+                    : isNonEmptyString(rawObs.summary)
+                      ? rawObs.summary.trim()
+                      : '';
+          if (!resolvedText) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                'observations 每项必须包含非空字符串 text（或 title/detail）。',
+                true,
+              ),
+            };
+          }
+          const rawDim = typeof rawObs.dimension === 'string' ? rawObs.dimension.trim().toLowerCase() : '';
+          const mappedDim = dimAliasMap[rawDim] ?? rawDim;
+          const dim: ReflectionLetterObservation['dimension'] = validDimensions.has(
+            mappedDim as ReflectionLetterObservation['dimension'],
+          )
+            ? (mappedDim as ReflectionLetterObservation['dimension'])
+            : 'overall';
+          const status = rawObs.dataStatus === 'limited' ? 'limited' : 'sufficient';
+          const evidence = Array.isArray(rawObs.evidence)
+            ? rawObs.evidence.filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+            : [];
+          normalizedObservations.push({
+            dimension: dim,
+            text: resolvedText,
+            dataStatus: status,
+            evidence,
+          });
+        }
+        observations = normalizedObservations;
+
         const directText = [
           encouragement ?? '',
           suggestedAction?.title ?? '',
           suggestedAction?.note ?? '',
-          ...(observations ?? []).map((o) => o?.text ?? ''),
+          ...normalizedObservations.map((o) => o.text),
         ].join('\n');
         if (containsSensitiveCredential(directText).matched) {
           return {
@@ -929,6 +1011,7 @@ export const createJournalWriteTools = (
     description: '确认、拒绝或改写回顾信行动建议（可选建待办）',
     label: '响应回顾信行动建议',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['letterId', 'action'], {
       letterId: { type: 'string' },
       action: { type: 'string', enum: ['confirm', 'reject', 'rewrite'] },
@@ -936,9 +1019,11 @@ export const createJournalWriteTools = (
       createTask: { type: 'boolean' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.letterId)) {
+      const rawLetterId = args.letterId ?? args.id;
+      if (!isNonEmptyString(rawLetterId)) {
         return { ok: false, error: 'reflectionLetter.act 缺少有效 letterId' };
       }
+      const cleanedLetterId = rawLetterId.trim().replace(/^reflectionLetter:/, '');
       if (!['confirm', 'reject', 'rewrite'].includes(String(args.action))) {
         return { ok: false, error: 'action 必须是 confirm、reject 或 rewrite' };
       }
@@ -948,7 +1033,7 @@ export const createJournalWriteTools = (
       return {
         ok: true,
         normalized: {
-          letterId: args.letterId.trim(),
+          letterId: cleanedLetterId,
           action: args.action,
           ...(isNonEmptyString(args.rewrittenTitle)
             ? { rewrittenTitle: args.rewrittenTitle.trim() }
@@ -1018,7 +1103,11 @@ export const createJournalWriteTools = (
             let createdTaskId: string | undefined;
             const changedKeys: Array<keyof DBData> = ['reflectionLetters'];
 
-            if (args.createTask === true && (action === 'confirm' || action === 'rewrite')) {
+            const existingConfirmedTask = prev.suggestedAction.confirmedTaskId
+              ? (draft.tasks ?? []).find((t) => t.id === prev.suggestedAction.confirmedTaskId && !t.deletedAt)
+              : undefined;
+
+            if (args.createTask === true && (action === 'confirm' || action === 'rewrite') && !existingConfirmedTask) {
               const title = action === 'rewrite'
                 ? (args.rewrittenTitle as string)
                 : prev.suggestedAction.title;
@@ -1083,14 +1172,16 @@ export const createJournalWriteTools = (
     label: '删除每周回顾信',
     collection: 'reflectionLetters',
     resultKey: 'letter',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['letterId'], {
       letterId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.letterId)) {
+      const rawId = args.letterId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'reflectionLetter.soft_delete 缺少有效 letterId' };
       }
-      return { ok: true, normalized: { letterId: args.letterId.trim() } };
+      return { ok: true, normalized: { letterId: rawId.trim().replace(/^reflectionLetter:/, '') } };
     },
     resolveTarget: (args, snapshot) => {
       const letterId = args.letterId as string;

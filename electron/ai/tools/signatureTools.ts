@@ -711,7 +711,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
     execute: async (args, ctx) => {
       const snapshot = deps.getSnapshot();
       const dimensions = args.dimensions as CorrelationDimension[];
-      const today = resolveLogicalTodayDate(deps.now?.(), ctx.nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const today = resolveLogicalTodayDate(ctx.nowIso, deps.now?.(), snapshot.settings?.schedule?.dayStartHour);
       const endDate = (args.endDate as string | undefined) ?? today;
       const startDate = (args.startDate as string | undefined) ?? addDays(endDate, -29);
       if (startDate > endDate) {

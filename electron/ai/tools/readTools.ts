@@ -32,6 +32,7 @@ import type {
   FtsRecordSearchResult,
   FtsRecordSourceType,
 } from '../../storage/ftsIndexRepository';
+import { redactSensitiveTokensOnly } from '../agent/replyStylePolish';
 import type { AIWebSearchService } from '../webSearch';
 import { formatCollectionDisplayName, WEB_SEARCH_STATUS_LABELS } from '../../../src/shared/ai/userFacingCopy';
 import { mergeSettings } from '../../../src/shared/settings';
@@ -365,8 +366,10 @@ const matchesDateRange = (
     }
     case 'countdowns':
       return inSingleDate(normalizeCountdownTargetIsoDate((item as unknown as Countdown).targetDate));
-    case 'courseExceptions':
-      return inSingleDate((item as unknown as CourseException).originalDate);
+    case 'courseExceptions': {
+      const ex = item as unknown as CourseException;
+      return inSingleDate(ex.originalDate) || (Boolean(ex.newDate) && inSingleDate(ex.newDate));
+    }
     case 'semesters': {
       const sem = item as unknown as Semester;
       if (!isValidIsoDate(sem.startDate)) {
@@ -436,6 +439,10 @@ const matchesStatusFilter = (
     return true;
   }
   if (status === 'deleted') {
+    if (collection === 'waterRecords') {
+      const water = item as unknown as DailyWater;
+      return !isNotDeleted(item) || (water.intakes ?? []).some((intake) => !isNotDeleted(intake));
+    }
     return !isNotDeleted(item);
   }
   switch (collection) {
@@ -1080,7 +1087,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const limit = args.limit as number;
       const offset = args.offset as number;
       const aggregate = (args.aggregate as string) ?? 'none';
-      const includeDeleted = args.includeDeleted === true;
+      const includeDeleted = args.includeDeleted === true || status === 'deleted';
 
       const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
       const startOfWeek = snapshot.settings?.schedule?.startOfWeek;
@@ -2152,7 +2159,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           },
           status: {
             type: 'string',
-            enum: ['todo', 'in_progress', 'completed', 'blocked', 'in_review', 'archived', 'skipped'],
+            enum: ['todo', 'completed', 'blocked', 'in_review', 'skipped'],
           },
           limit: { type: 'number' },
         },
@@ -2164,21 +2171,28 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       if (args.taskId !== undefined && typeof args.taskId !== 'string') {
         return { ok: false, error: 'taskId 必须是字符串' };
       }
-      let normalizedRange: { start: string; end: string } | undefined;
+      let normalizedRange: { start?: string; end?: string } | undefined;
       if (args.dateRange !== undefined) {
         if (!isPlainObject(args.dateRange)) {
           return { ok: false, error: 'dateRange 必须是对象' };
         }
-        const start = typeof args.dateRange.start === 'string' ? args.dateRange.start.trim() : '';
-        const end = typeof args.dateRange.end === 'string' ? args.dateRange.end.trim() : '';
-        if (!isValidIsoDate(start) || !isValidIsoDate(end) || start > end) {
+        const start = typeof args.dateRange.start === 'string' && args.dateRange.start.trim()
+          ? args.dateRange.start.trim()
+          : undefined;
+        const end = typeof args.dateRange.end === 'string' && args.dateRange.end.trim()
+          ? args.dateRange.end.trim()
+          : undefined;
+        if (!start && !end) {
+          return { ok: false, error: 'dateRange 至少需要提供 start 或 end（YYYY-MM-DD）' };
+        }
+        if ((start && !isValidIsoDate(start)) || (end && !isValidIsoDate(end)) || (start && end && start > end)) {
           return { ok: false, error: 'dateRange 需要有效的 start/end（YYYY-MM-DD 且 start <= end）' };
         }
-        normalizedRange = { start, end };
+        normalizedRange = { ...(start ? { start } : {}), ...(end ? { end } : {}) };
       }
       if (
         args.status !== undefined &&
-        !['todo', 'in_progress', 'completed', 'blocked', 'in_review', 'archived', 'skipped'].includes(String(args.status))
+        !['todo', 'completed', 'blocked', 'in_review', 'skipped'].includes(String(args.status))
       ) {
         return { ok: false, error: 'status 取值不合法' };
       }
@@ -2186,10 +2200,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       if (limit === null) {
         return { ok: false, error: 'limit 必须是数字' };
       }
+      const rawTaskId = typeof args.taskId === 'string' && args.taskId.trim() ? args.taskId.trim() : undefined;
+      const unwrappedTaskId = rawTaskId ? rawTaskId.replace(/:\d{4}-\d{2}-\d{2}$/, '') : undefined;
       return {
         ok: true,
         normalized: {
-          ...(typeof args.taskId === 'string' && args.taskId.trim() ? { taskId: args.taskId.trim() } : {}),
+          ...(unwrappedTaskId ? { taskId: unwrappedTaskId } : {}),
           ...(normalizedRange ? { dateRange: normalizedRange } : {}),
           ...(args.status !== undefined ? { status: args.status } : {}),
           limit,
@@ -2199,7 +2215,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     execute: async (args) => {
       const snapshot = deps.getSnapshot();
       const taskId = args.taskId as string | undefined;
-      const dateRange = args.dateRange as { start: string; end: string } | undefined;
+      const dateRange = args.dateRange as { start?: string; end?: string } | undefined;
       const status = args.status as string | undefined;
       const limit = args.limit as number;
 
@@ -2216,7 +2232,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         .filter((occ) => {
           if (!dateRange) return true;
           const occDate = getOccDate(occ);
-          return occDate >= dateRange.start && occDate <= dateRange.end;
+          const effDate = occ.effectiveDate ?? '';
+          const matchDate = (d: string): boolean => {
+            if (!d) return false;
+            if (dateRange.start && d < dateRange.start) return false;
+            if (dateRange.end && d > dateRange.end) return false;
+            return true;
+          };
+          return matchDate(occDate) || (Boolean(effDate) && matchDate(effDate));
         })
         .filter((occ) => (!status || getOccStatus(occ) === status))
         .sort(
@@ -2254,13 +2277,18 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     }
     if (entry.targetTable === 'memory_items') {
       const item = memoryRepo.getMemoryItem(entry.targetId, { includeDeleted: true });
-      if (!item || item.privacyLevel === 'local_only' || item.privacyLevel === 'excluded_from_ai') {
+      if (
+        !item
+        || item.deletedAt !== null
+        || item.privacyLevel === 'local_only'
+        || item.privacyLevel === 'excluded_from_ai'
+      ) {
         return true;
       }
     }
     if (entry.targetTable === 'user_profile' || entry.targetTable === 'user_profile_fields') {
       const field = memoryRepo.getProfileField(entry.targetId);
-      if (field && (field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai')) {
+      if (!field || field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai') {
         return true;
       }
     }
@@ -2297,7 +2325,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         properties: {
           targetTable: {
             type: 'string',
-            enum: ['memory_items', 'user_profile', 'profile_revision_proposals'],
+            enum: ['memory_items', 'user_profile', 'user_profile_fields', 'profile_revision_proposals'],
           },
           targetId: { type: 'string' },
           limit: { type: 'number' },
@@ -2309,9 +2337,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
     validateArgs: (args): AgentToolValidationResult => {
       if (
         args.targetTable !== undefined &&
-        !['memory_items', 'user_profile', 'profile_revision_proposals'].includes(String(args.targetTable))
+        !['memory_items', 'user_profile', 'user_profile_fields', 'profile_revision_proposals'].includes(String(args.targetTable))
       ) {
-        return { ok: false, error: 'targetTable 必须是 memory_items、user_profile 或 profile_revision_proposals' };
+        return { ok: false, error: 'targetTable 必须是 memory_items、user_profile、user_profile_fields 或 profile_revision_proposals' };
       }
       if (args.targetId !== undefined && typeof args.targetId !== 'string') {
         return { ok: false, error: 'targetId 必须是字符串' };
@@ -2458,6 +2486,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const snapshot = deps.getSnapshot();
       const query = (args.query as string | undefined)?.toLowerCase();
+      const queryTerms = query ? [...new Set(query.split(/\s+/).filter(Boolean))] : [];
       const sessionIdFilter = args.sessionId as string | undefined;
       const limit = args.limit as number;
 
@@ -2474,6 +2503,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           if (msg.contextExcluded === true) {
             return false;
           }
+          if (msg.status && msg.status !== 'complete') {
+            return false;
+          }
+          if (typeof msg.sessionId === 'string' && msg.sessionId.startsWith('incognito:')) {
+            return false;
+          }
           const sess = sessionMap.get(msg.sessionId);
           if (sess && (sess as { deletedAt?: string | null }).deletedAt) {
             return false;
@@ -2484,13 +2519,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           return true;
         })
         .map((msg) => {
-          const fullText = extractChatMessageText(msg);
+          const fullText = redactSensitiveTokensOnly(extractChatMessageText(msg));
           return { msg, fullText };
         })
         .filter(({ fullText }) => {
           if (!fullText) return false;
-          if (!query) return true;
-          return fullText.toLowerCase().includes(query);
+          if (queryTerms.length === 0) return true;
+          const lower = fullText.toLowerCase();
+          return queryTerms.every((term) => lower.includes(term));
         })
         .sort((left, right) => right.msg.createdAt.localeCompare(left.msg.createdAt));
 
@@ -2500,7 +2536,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         sessionTitle: sessionMap.get(msg.sessionId)?.title ?? '',
         role: msg.role,
         createdAt: msg.createdAt,
-        excerpt: fullText.length > 240 ? `${fullText.slice(0, 240)}...` : fullText,
+        excerpt: queryTerms.length > 0
+          ? buildExcerptAroundQuery(fullText, queryTerms, 240)
+          : fullText.length > 240
+            ? `${fullText.slice(0, 240)}...`
+            : fullText,
       }));
 
       return {

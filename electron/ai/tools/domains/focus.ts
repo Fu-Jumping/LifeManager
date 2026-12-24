@@ -46,6 +46,7 @@ export const createFocusWriteTools = (
       habitId: { type: ['string', 'null'] },
       isConcurrent: { type: 'boolean' },
       allowCrossMidnight: { type: 'boolean' },
+      scope: { type: 'string', enum: ['session', 'slice'] },
     }),
     validateArgs: (args) => {
       const startTime = normalizeClockTime(args.startTime);
@@ -72,17 +73,17 @@ export const createFocusWriteTools = (
       if (duration > computedDuration) {
         return { ok: false, error: 'focusLog.create 时长不能超过起止时间跨度' };
       }
-      if (args.taskId !== undefined && !isNonEmptyString(args.taskId)) {
+      if (args.taskId !== undefined && args.taskId !== null && !isNonEmptyString(args.taskId)) {
         return { ok: false, error: 'focusLog.create taskId 不能为空字符串' };
       }
-      if (args.habitId !== undefined && !isNonEmptyString(args.habitId)) {
+      if (args.habitId !== undefined && args.habitId !== null && !isNonEmptyString(args.habitId)) {
         return { ok: false, error: 'focusLog.create habitId 不能为空字符串' };
       }
       if (args.tag !== undefined && typeof args.tag !== 'string') {
         return { ok: false, error: 'focusLog.create tag 必须为字符串' };
       }
-      if (args.content !== undefined && typeof args.content !== 'string') {
-        return { ok: false, error: 'focusLog.create content 必须为字符串' };
+      if (args.content !== undefined && args.content !== null && typeof args.content !== 'string') {
+        return { ok: false, error: 'focusLog.create content 必须为字符串或 null' };
       }
 
       return {
@@ -102,6 +103,18 @@ export const createFocusWriteTools = (
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      if (typeof args.taskId === 'string') {
+        const taskExists = (snapshot.tasks ?? []).some((t) => t.id === args.taskId && !t.deletedAt);
+        if (!taskExists) {
+          return { ok: false, outcome: blockedOutcome('not_found', `未找到要关联的任务：${args.taskId}`, true) };
+        }
+      }
+      if (typeof args.habitId === 'string') {
+        const habitExists = (snapshot.habits ?? []).some((h) => h.id === args.habitId && !h.deletedAt && !h.archived);
+        if (!habitExists) {
+          return { ok: false, outcome: blockedOutcome('not_found', `未找到要关联的习惯：${args.habitId}`, true) };
+        }
+      }
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, dayStartHour);
@@ -222,6 +235,7 @@ export const createFocusWriteTools = (
     description: '修改专注记录并重算统计与任务耗时',
     label: '修改专注记录',
     defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['recordId', 'startTime', 'endTime'], {
       recordId: { type: 'string' },
       date: { type: 'string' },
@@ -234,19 +248,21 @@ export const createFocusWriteTools = (
       habitId: { type: ['string', 'null'] },
       isConcurrent: { type: 'boolean' },
       allowCrossMidnight: { type: 'boolean' },
+      scope: { type: 'string', enum: ['session', 'slice'] },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.recordId)) {
+      const rawRecordId = args.recordId ?? args.id;
+      if (!isNonEmptyString(rawRecordId)) {
         return { ok: false, error: 'focusLog.replace 缺少有效 recordId' };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'date 必须为 YYYY-MM-DD' };
       }
-      if (!isValidClockTime(args.startTime) || !isValidClockTime(args.endTime)) {
+      const startTime = normalizeClockTime(args.startTime);
+      const endTime = normalizeClockTime(args.endTime);
+      if (!startTime || !endTime) {
         return { ok: false, error: 'startTime 与 endTime 必须为 HH:mm' };
       }
-      const startTime = normalizeClockTime(args.startTime)!;
-      const endTime = normalizeClockTime(args.endTime)!;
       if (startTime === endTime) {
         return { ok: false, error: 'startTime 与 endTime 不能相同' };
       }
@@ -262,10 +278,13 @@ export const createFocusWriteTools = (
       if (typeof args.duration === 'number' && args.duration > spanMinutes) {
         return { ok: false, error: 'duration 不能超过起止时间跨度' };
       }
+      if (args.scope !== undefined && args.scope !== 'session' && args.scope !== 'slice') {
+        return { ok: false, error: 'scope 必须为 session 或 slice' };
+      }
       return {
         ok: true,
         normalized: {
-          recordId: args.recordId.trim(),
+          recordId: rawRecordId.trim(),
           startTime,
           endTime,
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
@@ -282,6 +301,7 @@ export const createFocusWriteTools = (
             : {}),
           ...(typeof args.isConcurrent === 'boolean' ? { isConcurrent: args.isConcurrent } : {}),
           ...(allowCrossMidnight ? { allowCrossMidnight: true } : {}),
+          ...(args.scope === 'session' || args.scope === 'slice' ? { scope: args.scope } : {}),
         },
       };
     },
@@ -293,6 +313,18 @@ export const createFocusWriteTools = (
           ok: false,
           outcome: blockedOutcome('not_found', `未找到可修改的专注记录：${recordId}`, true),
         };
+      }
+      if (typeof args.taskId === 'string') {
+        const taskExists = (snapshot.tasks ?? []).some((t) => t.id === args.taskId && !t.deletedAt);
+        if (!taskExists) {
+          return { ok: false, outcome: blockedOutcome('not_found', `未找到要关联的任务：${args.taskId}`, true) };
+        }
+      }
+      if (typeof args.habitId === 'string') {
+        const habitExists = (snapshot.habits ?? []).some((h) => h.id === args.habitId && !h.deletedAt && !h.archived);
+        if (!habitExists) {
+          return { ok: false, outcome: blockedOutcome('not_found', `未找到要关联的习惯：${args.habitId}`, true) };
+        }
       }
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const startTime = args.startTime as string;
@@ -349,10 +381,29 @@ export const createFocusWriteTools = (
           outcome: blockedOutcome('invalid_args', '不能将专注记录修改为未来时间', true),
         };
       }
-
-      const relatedActive = target.sessionId
+      const sessionGroup = target.sessionId
         ? (snapshot.focusLogs ?? []).filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
         : [target];
+      // 若跨午夜会话被拆成多日切片：
+      // - 显式 scope='slice'、或保持当前切片同时间窗仅改标签/关联、或贴齐午夜边界只调整该切片时，仅替换该切片，绝不误删兄弟切片；
+      // - 否则（如把整段跨夜会话改到白天其他时段，或显式 scope='session'），替换整组会话并清掉孤儿切片。
+      const isActuallyCrossMidnight = toMinutesOfDay(endTime) < toMinutesOfDay(startTime);
+      const isPureSameWindowEdit =
+        nextDate === target.date && startTime === target.startTime && endTime === target.endTime;
+      const isPreMidnightSliceBoundaryEdit =
+        nextDate === target.date && target.endTime === '00:00' && endTime === '00:00';
+      const isPostMidnightSliceBoundaryEdit =
+        nextDate === target.date && target.startTime === '00:00' && startTime === '00:00' && !isActuallyCrossMidnight;
+      const isSingleSliceOnlyEdit =
+        sessionGroup.length > 1 && (
+          args.scope === 'slice'
+          || (args.scope !== 'session' && (
+            isPureSameWindowEdit
+            || isPreMidnightSliceBoundaryEdit
+            || isPostMidnightSliceBoundaryEdit
+          ))
+        );
+      const relatedActive = isSingleSliceOnlyEdit ? [target] : sessionGroup;
 
       if (!draftLog.isConcurrent) {
         const conflicts = findFocusLogConflicts(draftLog, snapshot.focusLogs ?? [], {
@@ -382,9 +433,11 @@ export const createFocusWriteTools = (
           summary: `更新 ${args.date ?? target.date} ${args.startTime}-${args.endTime} 专注记录`,
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.focusLogs ?? [];
-            const activeGroup = target.sessionId
-              ? list.filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
-              : list.filter((l) => !l.deletedAt && l.id === target.id);
+            const activeGroup = isSingleSliceOnlyEdit
+              ? list.filter((l) => !l.deletedAt && l.id === target.id)
+              : target.sessionId
+                ? list.filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
+                : list.filter((l) => !l.deletedAt && l.id === target.id);
             const prevPrimary = activeGroup.find((l) => l.id === target.id) ?? activeGroup[0];
             if (!prevPrimary) {
               return {
@@ -490,12 +543,14 @@ export const createFocusWriteTools = (
     description: '软删除专注记录',
     label: '删除专注记录',
     defaultRiskTier: 'tier_b',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema([], {
       recordId: { type: 'string' },
       date: { type: 'string' },
     }),
     validateArgs: (args) => {
-      const hasId = isNonEmptyString(args.recordId);
+      const rawId = args.recordId ?? args.id;
+      const hasId = isNonEmptyString(rawId);
       const hasDate = args.date !== undefined;
       if (!hasId && !hasDate) {
         return { ok: false, error: 'focusLog.delete 必须提供 recordId 或 date' };
@@ -506,7 +561,7 @@ export const createFocusWriteTools = (
       return {
         ok: true,
         normalized: {
-          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(hasId ? { recordId: (rawId as string).trim() } : {}),
           ...(hasDate ? { date: (args.date as string).trim() } : {}),
         },
       };
@@ -595,14 +650,16 @@ export const createFocusWriteTools = (
     description: '恢复已软删除的专注记录并重算统计',
     label: '恢复专注记录',
     defaultRiskTier: 'tier_a',
+    acceptedArgAliases: ['id'],
     parameters: buildObjectSchema(['recordId'], {
       recordId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.recordId)) {
+      const rawId = args.recordId ?? args.id;
+      if (!isNonEmptyString(rawId)) {
         return { ok: false, error: 'focusLog.restore 缺少有效 recordId' };
       }
-      return { ok: true, normalized: { recordId: args.recordId.trim() } };
+      return { ok: true, normalized: { recordId: rawId.trim() } };
     },
     prepare: (args, snapshot) => {
       const recordId = args.recordId as string;
@@ -616,6 +673,26 @@ export const createFocusWriteTools = (
       const related = target.sessionId
         ? (snapshot.focusLogs ?? []).filter((l) => l.sessionId === target.sessionId && Boolean(l.deletedAt))
         : [target];
+
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const activeLogs = (snapshot.focusLogs ?? []).filter((l) => !l.deletedAt);
+      for (const item of related) {
+        if (item.isConcurrent) continue;
+        const conflicts = findFocusLogConflicts(item, activeLogs, {
+          dayStartHour,
+          draftDateKind: 'logical',
+        });
+        if (conflicts.length > 0) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              `无法恢复该专注记录：与现有专注「${conflicts[0]!.tag}」(${conflicts[0]!.startTime}-${conflicts[0]!.endTime}) 时间重叠`,
+              true,
+            ),
+          };
+        }
+      }
 
       return {
         ok: true,

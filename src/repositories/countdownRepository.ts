@@ -13,14 +13,14 @@ export const createCountdownRepository = (
   const appRepo = deps.appRepo ?? appRepository;
 
   return {
-    readAll: async () => (await appRepo.readCollection('countdowns')) ?? [],
+    readAll: async () => ((await appRepo.readCollection('countdowns')) ?? []).filter((c) => !c.deletedAt),
     writeAll: async (countdowns) => {
       await appRepo.writeCollection('countdowns', countdowns);
       return countdowns;
     },
     findById: async (countdownId) => {
       const countdowns = (await appRepo.readCollection('countdowns')) ?? [];
-      return countdowns.find((countdown) => countdown.id === countdownId);
+      return countdowns.find((countdown) => countdown.id === countdownId && !countdown.deletedAt);
     },
   };
 };
