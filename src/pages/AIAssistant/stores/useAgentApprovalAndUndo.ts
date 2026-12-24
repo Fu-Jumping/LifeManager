@@ -26,6 +26,8 @@ import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHel
 const EMPTY_PENDING_APPROVAL_DRAFTS: Readonly<Record<string, AgentPendingApprovalDraftState>> = {};
 const MAX_UNDO_QUEUE_SIZE = 10;
 
+export type UndoExecutionOutcome = 'undone' | 'conflict' | 'failed' | 'skipped';
+
 export interface PendingUndoConflictState {
   executionId: string;
   execution: AIActionExecution;
@@ -480,14 +482,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     dispatch({ type: 'ENQUEUE_UNDO_ACTIONS', actions });
   }, []);
 
-  const handleUndoExecution = useCallback(async (executionId: string) => {
+  const handleUndoExecution = useCallback(async (executionId: string): Promise<UndoExecutionOutcome> => {
     const cur = latestRef.current;
     const execution = cur.options.findExecutionById(executionId);
     if (!execution || execution.undoneAt) {
-      return;
+      return 'skipped';
     }
     if (!acquireExecutionLock(executionId)) {
-      return;
+      return 'skipped';
     }
 
     try {
@@ -496,7 +498,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         | undefined;
       if (agentUndoPayload?.kind !== 'agent.undoToken' || !agentUndoPayload.undoToken) {
         cur.options.onWriteFeedback({ type: 'error', text: '该历史记录暂不支持撤销' });
-        return;
+        return 'failed';
       }
       const undoToolName = agentUndoPayload.toolName || execution.commandName;
       const undoRes = await undoAgentActionViaBridge({
@@ -520,7 +522,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
             busy: false,
           },
         });
-        return;
+        return 'conflict';
       }
       if (!undoRes.ok) {
         throw new Error(toUserFriendlyErrorMessage(undoRes.message, '撤销操作失败'));
@@ -545,15 +547,39 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       if (persist) {
         latestRef.current.options.onMemoryChanged?.();
       }
+      return 'undone';
     } catch (error) {
       latestRef.current.options.onWriteFeedback({
         type: 'error',
         text: toUserFriendlyErrorMessage(error, '撤销失败'),
       });
+      return 'failed';
     } finally {
       releaseExecutionLock(executionId);
     }
   }, [acquireExecutionLock, releaseExecutionLock]);
+
+  const handleUndoMultipleExecutions = useCallback(async (executionIds: string[]): Promise<void> => {
+    if (executionIds.length === 0) {
+      return;
+    }
+    const seen = new Set<string>();
+    const orderedLifo: string[] = [];
+    for (let index = executionIds.length - 1; index >= 0; index -= 1) {
+      const id = executionIds[index];
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      orderedLifo.push(id);
+    }
+    for (const executionId of orderedLifo) {
+      const outcome = await handleUndoExecution(executionId);
+      if (outcome === 'conflict') {
+        break;
+      }
+    }
+  }, [handleUndoExecution]);
 
   const handleUndoLatestAgentAction = useCallback(async () => {
     const topAction = latestRef.current.state.undoQueue[0];
@@ -653,6 +679,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     handleRefreshAgentConflict,
     enqueueUndoableActions,
     handleUndoExecution,
+    handleUndoMultipleExecutions,
     handleUndoLatestAgentAction,
     confirmForceUndo,
     cancelForceUndo,

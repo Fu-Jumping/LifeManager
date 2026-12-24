@@ -372,4 +372,36 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
 
     window.innerWidth = originalWidth;
   });
+
+  it('toggles bottom-edge feathering data-fade-bottom when scrolled up and keeps CSS mask contract', () => {
+    render(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream Content</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen={false}
+        sessionKey="session-fade"
+      />,
+    );
+
+    const stream = screen.getByTestId('ai-chat-stream');
+    expect(stream).not.toHaveAttribute('data-fade-bottom');
+
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 300 });
+
+    fireEvent.scroll(stream);
+    expect(stream).toHaveAttribute('data-fade-bottom', 'true');
+
+    // 滚回最底部时羽化关闭，保持最新消息与卡片清晰锐利
+    stream.scrollTop = 800;
+    fireEvent.scroll(stream);
+    expect(stream).not.toHaveAttribute('data-fade-bottom');
+
+    expect(aiAssistantCss).toMatch(/@property\s+--aiwb-stream-fade-bottom/);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream\s*\{[^}]*mask-image:\s*linear-gradient/s);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream\[data-fade-bottom="true"\]\s*\{[^}]*--aiwb-stream-fade-bottom:/s);
+  });
 });

@@ -1028,4 +1028,102 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     expect(screen.queryByText('不应覆盖已停止内容')).not.toBeInTheDocument();
     expect(screen.getByText('已输出的一半内容')).toBeInTheDocument();
   });
+
+  it('pins/unpins conversations into the top pinned group without mutating updatedAt and deletes via PaperModal confirmation with fallback switch', async () => {
+    const olderSession = {
+      id: 'sess-pin-old',
+      title: '上周复习总结',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-10',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T09:00:00.000Z',
+      archivedAt: null,
+    };
+    const newerSession = {
+      id: 'sess-pin-new',
+      title: '今天的任务整理',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+      archivedAt: null,
+    };
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [olderSession, newerSession];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-pin-old',
+        sessionId: olderSession.id,
+        role: 'assistant',
+        createdAt: '2026-12-10T08:05:00.000Z',
+        text: '这是上周复习历史消息',
+        blocks: [{ kind: 'text', text: '这是上周复习历史消息' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-pin-new',
+        sessionId: newerSession.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:05:00.000Z',
+        text: '这是今天任务历史消息',
+        blocks: [{ kind: 'text', text: '这是今天任务历史消息' }],
+        status: 'complete',
+      },
+    ];
+
+    setupElectronApi(dbSnapshot);
+    renderPage();
+
+    // 默认选中更新的会话，侧栏按时间排在首位
+    expect(await screen.findByText('这是今天任务历史消息')).toBeInTheDocument();
+    const initialItems = screen.getAllByTestId('ai-chat-sidebar-item');
+    expect(initialItems.map((el) => el.getAttribute('data-session-id'))).toEqual([
+      newerSession.id,
+      olderSession.id,
+    ]);
+
+    // 点击旧会话的置顶按钮 -> 进入「置顶」分组并排到第一，同时保留原始 updatedAt
+    const pinButtons = screen.getAllByTestId('ai-chat-sidebar-pin');
+    const olderPinBtn = pinButtons.find((btn) => btn.getAttribute('data-session-id') === olderSession.id);
+    expect(olderPinBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(olderPinBtn!);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('置顶')).toBeInTheDocument();
+      const orderedIds = screen
+        .getAllByTestId('ai-chat-sidebar-item')
+        .map((el) => el.getAttribute('data-session-id'));
+      expect(orderedIds).toEqual([olderSession.id, newerSession.id]);
+    });
+    const persistedOld = dbSnapshot.aiChatSessions.find((s) => s.id === olderSession.id);
+    expect(persistedOld?.pinned).toBe(true);
+    expect(persistedOld?.updatedAt).toBe('2026-12-10T09:00:00.000Z');
+
+    // 点击当前活跃会话（newerSession）的删除按钮 -> 弹出 PaperModal 确认弹窗
+    const deleteButtons = screen.getAllByTestId('ai-chat-sidebar-delete');
+    const newerDeleteBtn = deleteButtons.find((btn) => btn.getAttribute('data-session-id') === newerSession.id);
+    expect(newerDeleteBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(newerDeleteBtn!);
+    });
+
+    const deleteModal = await screen.findByTestId('ai-delete-session-modal');
+    expect(within(deleteModal).getByText(/今天的任务整理/)).toBeInTheDocument();
+
+    // 确认删除 -> 归档该会话并自动切到剩余的置顶会话
+    await act(async () => {
+      fireEvent.click(within(deleteModal).getByRole('button', { name: '确认删除' }));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-delete-session-modal')).not.toBeInTheDocument();
+      expect(screen.getByText('这是上周复习历史消息')).toBeInTheDocument();
+      expect(screen.getAllByTestId('ai-chat-sidebar-item')).toHaveLength(1);
+    });
+    expect(dbSnapshot.aiChatSessions.find((s) => s.id === newerSession.id)?.archivedAt).toBeTruthy();
+  });
 });

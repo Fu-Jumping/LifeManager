@@ -248,6 +248,30 @@ export const PinOffIcon: React.FC<AIWorkbenchIconProps> = ({
   </svg>
 );
 
+export const UndoIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 13,
+  strokeWidth = 1.9,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <path d="M5.25 2.5L2.5 5.25L5.25 8" />
+    <path d="M2.75 5.25H9.5C11.71 5.25 13.5 7.04 13.5 9.25C13.5 11.46 11.71 13.25 9.5 13.25H5.25" />
+  </svg>
+);
+
 export interface QuickModeIconProps {
   icon: AIQuickTaskModeIcon;
   size?: number;

@@ -172,4 +172,72 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
     expect(screen.getByTestId('ai-orphaned-pending-runs')).toBeInTheDocument();
     expect(screen.getByText('孤立待确认任务删除')).toBeInTheDocument();
   });
+
+  it('builds live interleaved thinking & tool-call timeline blocks and smoothly paces buffered text deltas in streamDeltaPump', async () => {
+    const snapshots: Array<{ text: string; kinds: string[] }> = [];
+    const pump = createStreamDeltaPump({
+      shouldIgnore: () => false,
+      onFlush: (snap) => {
+        snapshots.push({
+          text: snap.text,
+          kinds: snap.blocks.map((b) => b.kind),
+        });
+      },
+    });
+
+    pump.handleEvent({
+      runId: 'r-stream',
+      kind: 'reasoning-delta',
+      payload: '先看看今日快照',
+      at: 't1',
+      stepIndex: 0,
+    });
+    pump.handleEvent({
+      runId: 'r-stream',
+      kind: 'tool-call-start',
+      payload: JSON.stringify({ toolCallId: 'tc-live-1', toolName: 'context.get_daily_snapshot' }),
+      at: 't2',
+      stepIndex: 0,
+    });
+    pump.handleEvent({
+      runId: 'r-stream',
+      kind: 'tool-call-result',
+      payload: JSON.stringify({
+        toolCallId: 'tc-live-1',
+        toolName: 'context.get_daily_snapshot',
+        status: 'succeeded',
+        summary: '核对了当天的日程与状态',
+      }),
+      at: 't3',
+      stepIndex: 0,
+    });
+    pump.handleEvent({
+      runId: 'r-stream',
+      kind: 'reasoning-delta',
+      payload: '准备整理回复',
+      at: 't4',
+      stepIndex: 1,
+    });
+    pump.handleEvent({
+      runId: 'r-stream',
+      kind: 'text-delta',
+      payload: '这是平滑流式输出的一段完整中文回复内容。',
+      at: 't5',
+      stepIndex: 1,
+    });
+
+    // getSnapshot() 必须立刻包含完整已接收文本与完整交错时间线块（取消零丢字）
+    const fullSnap = pump.getSnapshot();
+    expect(fullSnap.text).toBe('这是平滑流式输出的一段完整中文回复内容。');
+    expect(fullSnap.blocks.map((b) => b.kind)).toEqual([
+      'thinking',
+      'tool-call',
+      'thinking',
+      'text',
+    ]);
+
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    expect(snapshots[snapshots.length - 1]?.text).toBe('这是平滑流式输出的一段完整中文回复内容。');
+    pump.clearTimer();
+  });
 });

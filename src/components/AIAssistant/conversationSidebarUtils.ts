@@ -14,7 +14,7 @@ export const getAIChatActiveSessionStorageKey = (scopeKey: string): string =>
   `lifemanager:ai-chat-active-session:${scopeKey}`;
 
 export interface ConversationGroup {
-  key: 'today' | 'yesterday' | 'last-7-days' | 'earlier';
+  key: 'pinned' | 'today' | 'yesterday' | 'last-7-days' | 'earlier';
   label: string;
   sessions: AIChatSession[];
 }
@@ -23,6 +23,7 @@ const CONVERSATION_GROUP_META: Array<{
   key: ConversationGroup['key'];
   label: string;
 }> = [
+  { key: 'pinned', label: '置顶' },
   { key: 'today', label: '今天' },
   { key: 'yesterday', label: '昨天' },
   { key: 'last-7-days', label: '最近 7 天' },
@@ -69,6 +70,10 @@ export const formatConversationTime = (iso: string, now: Date): string => {
 };
 
 const resolveConversationGroupKey = (session: AIChatSession, now: Date): ConversationGroup['key'] | null => {
+  if (session.pinned === true) {
+    return 'pinned';
+  }
+
   const date = parseIsoDate(session.updatedAt || session.createdAt);
   if (!date) {
     return 'earlier';
@@ -93,7 +98,12 @@ const resolveConversationGroupKey = (session: AIChatSession, now: Date): Convers
 const compareSessionUpdatedDesc = (left: AIChatSession, right: AIChatSession): number =>
   (right.updatedAt || right.createdAt).localeCompare(left.updatedAt || left.createdAt);
 
-/** 列表分组：倒序排好后按 今天/昨天/最近 7 天/更早 分组，空组不出现。 */
+const comparePinnedSessionDesc = (left: AIChatSession, right: AIChatSession): number =>
+  (right.pinnedAt || right.updatedAt || right.createdAt).localeCompare(
+    left.pinnedAt || left.updatedAt || left.createdAt,
+  ) || compareSessionUpdatedDesc(left, right);
+
+/** 列表分组：置顶优先（按 pinnedAt 倒序），其余按 今天/昨天/最近 7 天/更早 分组并按 updatedAt 倒序，空组不出现。 */
 export const groupConversationsByRecency = (
   sessions: AIChatSession[],
   nowIso: string,
@@ -114,7 +124,9 @@ export const groupConversationsByRecency = (
     .map(({ key, label }) => ({
       key,
       label,
-      sessions: (buckets.get(key) ?? []).sort(compareSessionUpdatedDesc),
+      sessions: (buckets.get(key) ?? []).sort(
+        key === 'pinned' ? comparePinnedSessionDesc : compareSessionUpdatedDesc,
+      ),
     }))
     .filter((group) => group.sessions.length > 0);
 };

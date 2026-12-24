@@ -425,28 +425,30 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    // 栈顶为最后执行的睡眠记录，同时显示队列共 2 项
-    const banner = await screen.findByTestId('ai-quick-undo-banner');
-    expect(within(banner).getByText('已记录昨晚睡眠 7.5 小时')).toBeInTheDocument();
-    expect(within(banner).getByText(/队列共 2 项/)).toBeInTheDocument();
+    // 成果卡片展示在回复下方，包含本次自动记录的两项操作（饮水 + 睡眠）与「全部撤销」按钮
+    const card = await screen.findByTestId('ai-completed-actions-card');
+    expect(screen.queryByTestId('ai-quick-undo-banner')).not.toBeInTheDocument();
+    expect(within(card).getByText('已记录饮水 400ml')).toBeInTheDocument();
+    expect(within(card).getByText('已记录昨晚睡眠 7.5 小时')).toBeInTheDocument();
 
-    // 撤销第 1 次：弹出睡眠记录，立即露出队列中更早的饮水记录！
+    // 撤销第 1 项（睡眠记录）：触发睡眠 token，卡片内该条变为「已撤销」，饮水记录仍保留撤销按钮
     await act(async () => {
-      fireEvent.click(within(banner).getByRole('button', { name: '立即撤销' }));
+      fireEvent.click(within(card).getByTestId('ai-completed-action-undo-agent-exec:tc-multi-2'));
     });
     expect(undoTokensCalled).toEqual(['token-sleep-2']);
     await waitFor(() => {
-      const nextBanner = screen.getByTestId('ai-quick-undo-banner');
-      expect(within(nextBanner).getByText('已记录饮水 400ml')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-completed-action-undone-agent-exec:tc-multi-2')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-completed-action-undo-agent-exec:tc-multi-1')).toBeInTheDocument();
     });
 
-    // 撤销第 2 次：弹出饮水记录，队列清空，横幅消失
+    // 撤销第 2 项（饮水记录）：两条全部变为「已撤销」，整张卡片进入全部已撤销态
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '立即撤销' }));
+      fireEvent.click(screen.getByTestId('ai-completed-action-undo-agent-exec:tc-multi-1'));
     });
     expect(undoTokensCalled).toEqual(['token-sleep-2', 'token-water-1']);
     await waitFor(() => {
-      expect(screen.queryByTestId('ai-quick-undo-banner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ai-completed-action-undone-agent-exec:tc-multi-1')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-completed-actions-card')).toHaveAttribute('data-all-undone', 'true');
     });
   });
 

@@ -767,8 +767,9 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    const immediateUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
-    expect(immediateUndoBtn).toBeInTheDocument();
+    const inlineUndoBtn = await screen.findByTestId('ai-completed-action-undo-agent-exec:call-water-tier-a');
+    expect(inlineUndoBtn).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-quick-undo-banner')).not.toBeInTheDocument();
 
     // 若右侧工作台折叠则先展开，再切换到历史页签验证生成了可撤销记录
     const workbenchToggle = screen.getByTestId('ai-topbar-inspector-toggle');
@@ -783,7 +784,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(await screen.findByTestId('ai-inspector-history-undo-agent-exec:call-water-tier-a')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(immediateUndoBtn);
+      fireEvent.click(inlineUndoBtn);
     });
 
     await waitFor(() => {
@@ -792,7 +793,8 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         toolName: 'water.setAmount',
       }));
     });
-    expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-completed-action-undo-agent-exec:call-water-tier-a')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('ai-completed-action-undone-agent-exec:call-water-tier-a')).toBeInTheDocument();
     expect(await screen.findByTestId('ai-inspector-history-undone-agent-exec:call-water-tier-a')).toBeInTheDocument();
   });
 
@@ -930,15 +932,15 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    const immediateUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
+    const inlineUndoBtn = await screen.findByTestId('ai-completed-action-undo-agent-exec:call-task-conflict');
     await act(async () => {
-      fireEvent.click(immediateUndoBtn);
+      fireEvent.click(inlineUndoBtn);
     });
 
-    // 冲突弹窗出现且顶部「立即撤销」横幅仍保留
+    // 冲突弹窗出现且回复下方成果卡里的撤销按钮仍保留
     expect(await screen.findByTestId('ai-undo-conflict-modal')).toBeInTheDocument();
     expect(screen.getByText(/继续撤销会覆盖你的最新修改/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+    expect(screen.getByTestId('ai-completed-action-undo-agent-exec:call-task-conflict')).toBeInTheDocument();
 
     // 点「保留我的修改」关闭弹窗，仍不执行强制撤销
     await act(async () => {
@@ -948,11 +950,11 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       expect(screen.queryByTestId('ai-undo-conflict-modal')).not.toBeInTheDocument();
     });
     expect(aiAgentUndoMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+    expect(screen.getByTestId('ai-completed-action-undo-agent-exec:call-task-conflict')).toBeInTheDocument();
 
-    // 再次点击「立即撤销」并确认覆盖
+    // 再次点击「撤销」并确认覆盖
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '立即撤销' }));
+      fireEvent.click(screen.getByTestId('ai-completed-action-undo-agent-exec:call-task-conflict'));
     });
     expect(await screen.findByTestId('ai-undo-conflict-modal')).toBeInTheDocument();
     await act(async () => {
@@ -966,7 +968,8 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         force: true,
       }));
       expect(screen.queryByTestId('ai-undo-conflict-modal')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ai-completed-action-undo-agent-exec:call-task-conflict')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ai-completed-action-undone-agent-exec:call-task-conflict')).toBeInTheDocument();
     });
   });
 
@@ -1812,9 +1815,9 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    const quickUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
+    const inlineUndoBtn = await screen.findByTestId('ai-completed-action-undo-agent-exec:tc-water-1');
     await act(async () => {
-      fireEvent.click(quickUndoBtn);
+      fireEvent.click(inlineUndoBtn);
     });
 
     await waitFor(() => {
@@ -1826,7 +1829,8 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       );
     });
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '立即撤销' })).toBeNull();
+      expect(screen.queryByTestId('ai-completed-action-undo-agent-exec:tc-water-1')).toBeNull();
+      expect(screen.getByTestId('ai-completed-action-undone-agent-exec:tc-water-1')).toBeInTheDocument();
     });
   });
 });

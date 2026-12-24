@@ -87,6 +87,29 @@ describe('conversationSidebarUtils', () => {
     expect(groups[0].key).toBe('earlier');
   });
 
+  it('places pinned sessions in a dedicated top group sorted by pinnedAt desc while keeping unpinned recency intact', () => {
+    const groups = groupConversationsByRecency([
+      createSession({ id: 'today-normal', updatedAt: isoAtLocalDay(0, 14) }),
+      createSession({
+        id: 'pinned-earlier',
+        updatedAt: isoAtLocalDay(-10, 8),
+        pinned: true,
+        pinnedAt: isoAtLocalDay(-1, 9),
+      }),
+      createSession({
+        id: 'pinned-latest',
+        updatedAt: isoAtLocalDay(-20, 8),
+        pinned: true,
+        pinnedAt: isoAtLocalDay(0, 12),
+      }),
+    ], NOW_ISO);
+
+    expect(groups.map((g) => g.key)).toEqual(['pinned', 'today']);
+    expect(groups[0]?.label).toBe('置顶');
+    expect(groups[0]?.sessions.map((s) => s.id)).toEqual(['pinned-latest', 'pinned-earlier']);
+    expect(groups[1]?.sessions.map((s) => s.id)).toEqual(['today-normal']);
+  });
+
   it('derives single-line truncated titles from the first user message', () => {
     expect(deriveConversationTitle('  帮我  记录\n今天的任务  ')).toBe('帮我 记录 今天的任务');
     expect(deriveConversationTitle('一'.repeat(30))).toBe(`${'一'.repeat(24)}…`);

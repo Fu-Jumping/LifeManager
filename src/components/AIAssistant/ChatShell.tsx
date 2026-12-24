@@ -70,6 +70,8 @@ type ResizeSide = 'left' | 'right';
 
 /** 距底不超过该值视为「贴近底部」，自动跟随；用户主动上翻后不再强制拉回。 */
 const NEAR_BOTTOM_THRESHOLD = 120;
+/** 距底超过该像素视为下方仍有内容，激活对话流底部透明羽化遮罩。 */
+const FADE_BOTTOM_THRESHOLD = 8;
 const KEYBOARD_RESIZE_STEP = 16;
 const KEYBOARD_RESIZE_STEP_FAST = 32;
 
@@ -101,7 +103,9 @@ export const ChatShell = ({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const dockWrapRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
+  const scrollRafRef = useRef<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [hasMoreBelow, setHasMoreBelow] = useState(false);
   const [popoverClearance, setPopoverClearance] = useState(10);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readAIChatSidebarWidth());
@@ -151,17 +155,60 @@ export const ChatShell = ({
     };
   }, [inspectorOpen, isLeftVisible]);
 
-  useEffect(() => () => {
-    dragCleanupRef.current?.();
+  const cancelPendingScrollFrame = useCallback(() => {
+    if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollRafRef.current);
+    }
+    scrollRafRef.current = null;
   }, []);
 
+  const syncBottomFade = useCallback(() => {
+    const node = streamRef.current;
+    if (!node) {
+      setHasMoreBelow(false);
+      return;
+    }
+    const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    setHasMoreBelow(
+      distanceFromBottom > FADE_BOTTOM_THRESHOLD && node.scrollHeight > node.clientHeight,
+    );
+  }, []);
+
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    cancelPendingScrollFrame();
+  }, [cancelPendingScrollFrame]);
+
   const scrollToBottom = useCallback(() => {
+    cancelPendingScrollFrame();
     const node = streamRef.current;
     if (!node) {
       return;
     }
     node.scrollTop = node.scrollHeight;
-  }, []);
+    setHasMoreBelow(false);
+  }, [cancelPendingScrollFrame]);
+
+  const scheduleScrollToBottom = useCallback(() => {
+    if (typeof requestAnimationFrame !== 'function') {
+      scrollToBottom();
+      return;
+    }
+    if (scrollRafRef.current !== null) {
+      return;
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const node = streamRef.current;
+      if (!node) {
+        return;
+      }
+      if (nearBottomRef.current) {
+        node.scrollTop = node.scrollHeight;
+      }
+      syncBottomFade();
+    });
+  }, [scrollToBottom, syncBottomFade]);
 
   const handleStreamScroll = useCallback(() => {
     const node = streamRef.current;
@@ -172,24 +219,52 @@ export const ChatShell = ({
     const nextNearBottom = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
     nearBottomRef.current = nextNearBottom;
     setScrolledUp(!nextNearBottom && node.scrollHeight > node.clientHeight);
+    setHasMoreBelow(
+      distanceFromBottom > FADE_BOTTOM_THRESHOLD && node.scrollHeight > node.clientHeight,
+    );
   }, []);
 
   useEffect(() => {
     nearBottomRef.current = true;
     setScrolledUp(false);
-    if (!isEmpty) {
-      scrollToBottom();
+    if (isEmpty) {
+      cancelPendingScrollFrame();
+      setHasMoreBelow(false);
+      return;
     }
-  }, [sessionKey, latestUserMessageId, isEmpty, scrollToBottom]);
+    scrollToBottom();
+    syncBottomFade();
+  }, [sessionKey, latestUserMessageId, isEmpty, scrollToBottom, syncBottomFade, cancelPendingScrollFrame]);
 
   useEffect(() => {
     if (isEmpty) {
       return;
     }
     if (nearBottomRef.current) {
-      scrollToBottom();
+      scheduleScrollToBottom();
+    } else {
+      syncBottomFade();
     }
-  }, [scrollSignal, isEmpty, scrollToBottom]);
+  }, [scrollSignal, isEmpty, scheduleScrollToBottom, syncBottomFade]);
+
+  useEffect(() => {
+    if (isEmpty) {
+      return;
+    }
+    const node = streamRef.current;
+    if (!node) {
+      return;
+    }
+    syncBottomFade();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      syncBottomFade();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [isEmpty, syncBottomFade]);
 
   const handleHeaderDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
     if (surfaceMode === 'drawer' || !onHeaderDoubleClick) {
@@ -414,6 +489,7 @@ export const ChatShell = ({
                   className="aiwb-stream aiwb-scroll"
                   aria-label="对话流"
                   data-testid="ai-chat-stream"
+                  data-fade-bottom={hasMoreBelow ? 'true' : undefined}
                   onScroll={handleStreamScroll}
                 >
                   {stream}

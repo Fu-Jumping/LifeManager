@@ -39,6 +39,7 @@ import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantEntryContext,
   AIAssistantSurfaceMode,
+  AIChatSession,
   AIReplyLength,
 } from '../../types/ai';
 import type { AppSettings } from '../../types';
@@ -71,6 +72,8 @@ interface PageChromeState {
   composerPopoverOpen: boolean;
   collapsePopoversSignal: number;
   savingNoteMessageIds: ReadonlySet<string>;
+  pendingDeleteSession: AIChatSession | null;
+  deletingSession: boolean;
 }
 
 type PageChromeAction =
@@ -80,7 +83,9 @@ type PageChromeAction =
   | { type: 'SET_MEMORY_MODAL_OPEN'; open: boolean }
   | { type: 'SET_COMPOSER_POPOVER_OPEN'; open: boolean }
   | { type: 'COLLAPSE_POPOVERS' }
-  | { type: 'SET_SAVING_NOTE'; messageId: string; saving: boolean };
+  | { type: 'SET_SAVING_NOTE'; messageId: string; saving: boolean }
+  | { type: 'SET_PENDING_DELETE_SESSION'; session: AIChatSession | null }
+  | { type: 'SET_DELETING_SESSION'; deleting: boolean };
 
 const pageChromeReducer = (
   state: PageChromeState,
@@ -115,6 +120,14 @@ const pageChromeReducer = (
       }
       return { ...state, savingNoteMessageIds: next };
     }
+    case 'SET_PENDING_DELETE_SESSION':
+      return state.pendingDeleteSession === action.session
+        ? state
+        : { ...state, pendingDeleteSession: action.session };
+    case 'SET_DELETING_SESSION':
+      return state.deletingSession === action.deleting
+        ? state
+        : { ...state, deletingSession: action.deleting };
   }
 };
 
@@ -134,6 +147,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     composerPopoverOpen: false,
     collapsePopoversSignal: 0,
     savingNoteMessageIds: new Set<string>(),
+    pendingDeleteSession: null,
+    deletingSession: false,
   });
 
   const savingNoteMessageIdsRef = useRef<Set<string>>(new Set());
@@ -307,6 +322,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     onMemoryChanged: memoryCenter.refreshMemory,
   });
 
+  const handleUndoExecutionFromApproval = approvalStore.handleUndoExecution;
+  const handleUndoExecutionForInspector = useCallback(
+    async (executionId: string): Promise<void> => {
+      await handleUndoExecutionFromApproval(executionId);
+    },
+    [handleUndoExecutionFromApproval],
+  );
+
   const {
     candidateInspectorContent,
     historyInspectorContent,
@@ -324,7 +347,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: sessionStore.inspectorSelection,
     chatCloseInspector: sessionStore.closeInspector,
     handleInspectorTabSelect: sessionStore.selectInspectorTab,
-    onUndoExecution: approvalStore.handleUndoExecution,
+    onUndoExecution: handleUndoExecutionForInspector,
   });
 
   useLayoutEffect(() => {
@@ -441,13 +464,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const memoryPendingCount = memoryCenter.pendingProposalCount;
   const memoryBadgeCount = memoryPendingCount > 0 ? memoryPendingCount : memoryCount;
   const workbenchPendingCount = approvalStore.pendingRuns.length;
-  const latestUndoableAction = approvalStore.latestUndoableAction;
-  const undoQueueLength = approvalStore.undoQueue.length;
 
   const noticesContent = (chrome.statusError
     || chrome.errorFeedback
-    || turnRunner.chatPersistWarning
-    || latestUndoableAction) ? (
+    || turnRunner.chatPersistWarning) ? (
       <>
         {chrome.statusError ? (
           <div className="aiwb-notice aiwb-notice--error" role="alert">
@@ -491,29 +511,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             </button>
           </div>
         ) : null}
-
-        {latestUndoableAction ? (
-          <div className="aiwb-notice aiwb-notice--success" data-testid="ai-quick-undo-banner">
-            <span className="aiwb-notice__text">
-              <span className="aiwb-notice__title">{latestUndoableAction.label}</span>
-              <span className="aiwb-notice__desc">
-                {undoQueueLength > 1
-                  ? `刚刚已完成操作（队列共 ${undoQueueLength} 项可依次撤销）。`
-                  : '刚刚已完成操作。'}
-              </span>
-            </span>
-            <button
-              type="button"
-              className="aiwb-btn aiwb-btn--undo"
-              onClick={() => {
-                void approvalStore.handleUndoLatestAgentAction();
-              }}
-              disabled={approvalStore.busyExecutionIds.has(latestUndoableAction.executionId)}
-            >
-              立即撤销
-            </button>
-          </div>
-        ) : null}
       </>
     ) : null;
 
@@ -542,6 +539,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               void sessionStore.handleSelectConversation(session);
             }}
             onNewConversation={sessionStore.handleNewConversation}
+            onTogglePinSession={(session) => {
+              void sessionStore.handleTogglePinConversation(session.id).catch((error) => {
+                handleWriteFeedback({
+                  type: 'error',
+                  text: toUserFriendlyErrorMessage(error, '更新置顶状态失败'),
+                });
+              });
+            }}
+            onRequestDeleteSession={(session) => {
+              dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session });
+            }}
           />
         ) : null}
         notices={noticesContent}
@@ -685,6 +693,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             runtimeMode={sessionStore.chatRuntimeSettings.mode}
             onInspect={sessionStore.openInspector}
             onUndoExecution={approvalStore.handleUndoExecution}
+            onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
             onAnswerClarification={turnRunner.handleAnswerClarification}
             clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
             onRetry={turnRunner.handleRetryChatMessage}
@@ -841,6 +850,73 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               {approvalStore.pendingUndoConflict.errorMessage}
             </div>
           ) : null}
+        </div>
+      </PaperModal>
+      <PaperModal
+        open={Boolean(chrome.pendingDeleteSession)}
+        onClose={() => {
+          if (!chrome.deletingSession) {
+            dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session: null });
+          }
+        }}
+        closeDisabled={chrome.deletingSession}
+        title="删除这条对话？"
+        kind="form"
+        size="compact"
+        width={440}
+        fixedFooter
+        destroyOnHidden
+        dataTestId="ai-delete-session-modal"
+        footer={(
+          <>
+            <DSButton
+              intent="solid"
+              mode="secondary"
+              disabled={chrome.deletingSession}
+              onClick={() => dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session: null })}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              icon="trash"
+              loading={chrome.deletingSession}
+              disabled={chrome.deletingSession || turnRunner.chatBusy}
+              onClick={() => {
+                const target = chrome.pendingDeleteSession;
+                if (!target || chrome.deletingSession || turnRunner.isBusy()) {
+                  return;
+                }
+                dispatchChrome({ type: 'SET_DELETING_SESSION', deleting: true });
+                void sessionStore.handleDeleteConversation(target.id)
+                  .then(() => {
+                    dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session: null });
+                    showGlobalToast({ type: 'success', content: '已删除对话', duration: 1.5 });
+                  })
+                  .catch((error) => {
+                    handleWriteFeedback({
+                      type: 'error',
+                      text: toUserFriendlyErrorMessage(error, '删除对话失败，请稍后重试'),
+                    });
+                  })
+                  .finally(() => {
+                    dispatchChrome({ type: 'SET_DELETING_SESSION', deleting: false });
+                  });
+              }}
+            >
+              确认删除
+            </DSButton>
+          </>
+        )}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <p style={{ margin: 0, lineHeight: 1.6 }}>
+            确定要删除对话「{chrome.pendingDeleteSession?.title || '新对话'}」吗？
+          </p>
+          <p style={{ margin: 0, fontSize: 13, opacity: 0.78, lineHeight: 1.55 }}>
+            删除后该对话会从左侧列表移除，之前已经同步写入任务、日记等模块的记录不会受到影响。
+          </p>
         </div>
       </PaperModal>
     </div>

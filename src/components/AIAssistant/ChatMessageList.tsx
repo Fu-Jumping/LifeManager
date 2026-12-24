@@ -9,11 +9,13 @@ import {
   ClipboardIcon,
   CopyIcon,
   FileTextIcon,
+  GlobeIcon,
   HistoryIcon,
   LightbulbIcon,
   MoonIcon,
   PenLineIcon,
   RetryIcon,
+  SearchIcon,
   SparkleIcon,
   SunIcon,
   UserIcon,
@@ -26,6 +28,7 @@ import {
   type AgentPendingApprovalDraftState,
   type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
+import { CompletedActionsCard } from './CompletedActionsCard';
 import { renderChatMarkdown } from './chatMarkdown';
 import {
   ClarificationCard,
@@ -36,6 +39,7 @@ import {
 import type { ChatClarificationStatusByQuestionId } from './chatCards';
 import { getModelModeLabel } from './chatCardUtils';
 import {
+  containsTechnicalCopyLeak,
   formatToolCompletedStep,
   toUserFriendlyErrorMessage,
 } from '../../shared/ai/userFacingCopy';
@@ -88,6 +92,7 @@ export interface ChatMessageListProps {
   runtimeMode: AIModelRuntimeMode;
   onInspect: (selection: AIInspectorSelection) => void;
   onUndoExecution: (executionId: string) => void;
+  onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /**
    * 澄清状态表（questionId → pending/answered + 答案摘要）：命中的问题在流内渲染
@@ -134,6 +139,7 @@ export interface ChatMessageRowSharedProps {
   runtimeMode: AIModelRuntimeMode;
   onInspect: (selection: AIInspectorSelection) => void;
   onUndoExecution: (executionId: string) => void;
+  onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
@@ -213,12 +219,42 @@ const THINKING_TAIL_CHARS = 2000;
 
 interface ProcessStep {
   key: string;
+  stepKind: 'thinking' | 'tool' | 'analysis' | 'citations' | 'legacy-tools';
   label: string;
   /** 折叠态的一行弱化预览（分析步骤为摘要文本，其余为数量）。 */
   detail?: string;
+  /** 独立工具时间线节点的状态标识与中文徽章。 */
+  status?: AIToolCallTrace['status'];
+  statusLabel?: string;
+  /** 独立工具时间线节点的 testid。 */
+  testId?: string;
   icon: ComponentType<{ size?: number; strokeWidth?: number }>;
   content?: ReactNode;
 }
+
+const resolveToolStepIcon = (
+  toolName: string,
+): ComponentType<{ size?: number; strokeWidth?: number }> => {
+  const key = toolName.trim();
+  if (key === 'web.search') {
+    return GlobeIcon;
+  }
+  if (
+    key.startsWith('records.')
+    || key.startsWith('notes.search')
+    || key.startsWith('notes.list')
+    || key.startsWith('notes.read')
+    || key === 'journal.read_range'
+    || key === 'chat.search_history'
+    || key === 'memory.search'
+  ) {
+    return SearchIcon;
+  }
+  if (key === 'context.get_daily_snapshot' || key === 'planning.get_energy_budget') {
+    return CalendarIcon;
+  }
+  return WrenchIcon;
+};
 
 /** 折叠态一行预览：思考文本取首个非空行，超过 80 字符 JS 层截断（避免极端长行靠 CSS 撑布局）。 */
 const THINKING_PREVIEW_MAX_CHARS = 80;
@@ -231,7 +267,13 @@ const firstNonEmptyLine = (text: string): string => {
 };
 
 /** 思考全文渐进披露：超长时默认收拢（底部渐隐），展开后限高内部滚动。 */
-const ThinkingContent = ({ text }: { text: string }) => {
+const ThinkingContent = ({
+  text,
+  ariaLabel = '思考过程内容',
+}: {
+  text: string;
+  ariaLabel?: string;
+}) => {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -300,7 +342,7 @@ const ThinkingContent = ({ text }: { text: string }) => {
           ref={bodyRef}
           className={`aiwb-trace__thinking${expanded ? ' aiwb-trace__thinking--expanded' : ''}`}
           role="region"
-          aria-label="思考过程内容"
+          aria-label={ariaLabel}
         >
           {displayText}
         </div>
@@ -323,24 +365,69 @@ const ThinkingContent = ({ text }: { text: string }) => {
   );
 };
 
+const isCleanUserFacingDetail = (raw: string | undefined, excludeText: string): string | undefined => {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (
+    !trimmed
+    || trimmed === excludeText
+    || containsTechnicalCopyLeak(trimmed)
+    || /[{}`]|ID[:：]|\bprop_[a-z0-9]+/i.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+};
+
 const buildProcessSteps = (
   message: AIChatMessage,
   shared: ChatMessageRowSharedProps,
 ): ProcessStep[] => {
   const steps: ProcessStep[] = [];
+  const usedKeys = new Set<string>();
+  const ensureUniqueKey = (candidate: string): string => {
+    if (!usedKeys.has(candidate)) {
+      usedKeys.add(candidate);
+      return candidate;
+    }
+    let suffix = 2;
+    while (usedKeys.has(`${candidate}-${suffix}`)) {
+      suffix += 1;
+    }
+    const resolved = `${candidate}-${suffix}`;
+    usedKeys.add(resolved);
+    return resolved;
+  };
+
+  const thinkingTotal = message.blocks.filter((block) => block.kind === 'thinking').length;
+  const toolBlockTotal = message.blocks.filter(
+    (block) => block.kind === 'tool-call' && block.toolCalls.length > 0,
+  ).length;
+  let thinkingOrdinal = 0;
 
   message.blocks.forEach((block, index) => {
     if (block.kind === 'thinking') {
+      thinkingOrdinal += 1;
+      const label = thinkingTotal > 1 ? `思考过程 ${thinkingOrdinal}` : '思考过程';
+      const stepKey = ensureUniqueKey(
+        block.step !== undefined ? `trace-thinking-step-${block.step}` : `trace-thinking-${index}`,
+      );
       steps.push({
-        key: `trace-thinking-${index}`,
-        label: '思考过程',
+        key: stepKey,
+        stepKind: 'thinking',
+        label,
         detail: firstNonEmptyLine(block.text),
         icon: SparkleIcon,
-        content: <ThinkingContent text={block.text} />,
+        content: (
+          <ThinkingContent
+            text={block.text}
+            ariaLabel={thinkingTotal > 1 ? `${label} 内容` : '思考过程内容'}
+          />
+        ),
       });
     } else if (block.kind === 'analysis-summary') {
       steps.push({
-        key: `trace-analysis-${index}`,
+        key: ensureUniqueKey(`trace-analysis-${index}`),
+        stepKind: 'analysis',
         label: '分析摘要',
         detail: block.summary,
         icon: LightbulbIcon,
@@ -366,7 +453,8 @@ const buildProcessSteps = (
       });
     } else if (block.kind === 'citations' && block.citations.length > 0) {
       steps.push({
-        key: `trace-citations-${index}`,
+        key: ensureUniqueKey(`trace-citations-${index}`),
+        stepKind: 'citations',
         label: '查看内容',
         detail: `${block.citations.length} 条`,
         icon: FileTextIcon,
@@ -394,8 +482,71 @@ const buildProcessSteps = (
         ? nonErrorCalls
         : block.toolCalls.slice(0, 1);
 
+      const useIndividualToolSteps =
+        block.step !== undefined
+        || block.toolCalls.some((call) => call.step !== undefined)
+        || thinkingTotal > 1
+        || toolBlockTotal > 1;
+
+      if (useIndividualToolSteps) {
+        for (const toolCall of visibleCalls) {
+          const isAllFailedFallback = nonErrorCalls.length === 0
+            && (toolCall.status === 'failed' || toolCall.status === 'blocked');
+          const mappedStatus: AIToolCallTrace['status'] = isAllFailedFallback
+            ? 'failed'
+            : toolCall.status;
+          const statusLabel = TOOL_CALL_STATUS_LABELS[mappedStatus] ?? '已完成';
+          const isErrorStatus = mappedStatus === 'failed' || mappedStatus === 'blocked';
+          const stepText = isAllFailedFallback
+            ? '部分操作未能完成'
+            : formatToolCompletedStep(
+                toolCall.toolName,
+                mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
+                toolCall.resultSummary,
+              );
+
+          const cleanSummary = isAllFailedFallback
+            ? undefined
+            : isCleanUserFacingDetail(toolCall.resultSummary, stepText);
+          const cleanError = isErrorStatus && !isAllFailedFallback
+            ? isCleanUserFacingDetail(toolCall.errorMessage, stepText)
+            : undefined;
+          const hasExternalNote = Boolean(toolCall.externalDataUsed && !isAllFailedFallback);
+          const hasDetail = Boolean(cleanSummary || cleanError || hasExternalNote);
+
+          steps.push({
+            key: ensureUniqueKey(`trace-tool-${toolCall.id}`),
+            stepKind: 'tool',
+            label: stepText,
+            status: mappedStatus,
+            statusLabel,
+            testId: `ai-chat-tool-call-${toolCall.id}`,
+            icon: resolveToolStepIcon(toolCall.toolName),
+            ...(hasDetail
+              ? {
+                  content: (
+                    <div className="aiwb-fieldcard aiwb-trace__tooldetail">
+                      {cleanSummary ? (
+                        <p className="aiwb-trace__tooldetail-text">{cleanSummary}</p>
+                      ) : null}
+                      {cleanError ? (
+                        <p className="aiwb-trace__tooldetail-text">{cleanError}</p>
+                      ) : null}
+                      {hasExternalNote ? (
+                        <span className="aiwb-trace__tooldetail-meta">已参考联网公开资料</span>
+                      ) : null}
+                    </div>
+                  ),
+                }
+              : {}),
+          });
+        }
+        return;
+      }
+
       steps.push({
-        key: `trace-tools-${index}`,
+        key: ensureUniqueKey(`trace-tools-${index}`),
+        stepKind: 'legacy-tools',
         label: '处理步骤',
         detail: `${visibleCalls.length} 步`,
         icon: WrenchIcon,
@@ -453,8 +604,8 @@ const buildProcessSteps = (
 };
 
 /**
- * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（思考/摘要/查看内容/调用工具）各自开合。
- * 最新一条 AI 回复默认自动展开（思考步骤一并展开），旧回复自动收回；用户手动操作过后只尊重手动状态。
+ * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（多步思考/工作概要/摘要/查看内容）各自开合。
+ * 最新一条流式 AI 回复自动展开最新思考步骤，旧回复自动收回；用户手动操作过后只尊重手动状态。
  * memo 化（流式#7）：steps 由 ChatMessageItem 以 useMemo 稳定引用，行内状态变化不牵动时间线重渲染。
  */
 const ActivityTrace = memo(({ steps, autoExpand = false }: {
@@ -466,7 +617,14 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [traceTouched, setTraceTouched] = useState(false);
   const [stepsTouched, setStepsTouched] = useState(false);
-  const thinkingKey = steps.find((step) => step.label === '思考过程')?.key;
+  const latestThinkingKey = useMemo(() => {
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      if (steps[index].stepKind === 'thinking') {
+        return steps[index].key;
+      }
+    }
+    return undefined;
+  }, [steps]);
   const sectionRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   // aria-controls 的实例级 id 前缀：同一文档会有多条消息各渲染一份时间线，
@@ -475,7 +633,7 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
   const traceRevealId = `${instanceId}-trace-reveal`;
   const stepRevealIdOf = (key: string) => `${instanceId}-trace-step-${key}`;
 
-  // 非手动干预下，时间线与思考步骤跟随「是否为最新回复」自动开合。
+  // 非手动干预下，时间线与最新活跃思考步骤跟随「是否为流式最新回复」自动开合。
   useEffect(() => {
     if (!traceTouched) {
       setOpen(autoExpand);
@@ -484,9 +642,9 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
 
   useEffect(() => {
     if (!stepsTouched) {
-      setOpenSteps(autoExpand && thinkingKey ? new Set([thinkingKey]) : new Set());
+      setOpenSteps(autoExpand && latestThinkingKey ? new Set([latestThinkingKey]) : new Set());
     }
-  }, [autoExpand, stepsTouched, thinkingKey]);
+  }, [autoExpand, stepsTouched, latestThinkingKey]);
 
   // 外层收起时，若焦点还停在时间线内部（收起态 visibility:hidden 会把节点移出
   // 可聚焦范围），把焦点归还到外层开关按钮，避免焦点丢失。
@@ -545,6 +703,7 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
           {steps.map((step) => {
             const StepIcon = step.icon;
             const stepOpen = openSteps.has(step.key);
+            const hasContent = Boolean(step.content);
             const stepRow = (
               <>
                 <span className="aiwb-trace__icon" aria-hidden="true">
@@ -556,18 +715,33 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
                     <span className="aiwb-trace__detail">{step.detail}</span>
                   ) : null}
                 </span>
-                <span className="aiwb-trace__stepchevron" aria-hidden="true">
-                  <ChevronDownIcon size={12} strokeWidth={2.4} />
-                </span>
+                {step.statusLabel ? (
+                  <span
+                    className={`aiwb-trace__status aiwb-trace__status--${step.status ?? 'succeeded'}`}
+                  >
+                    {step.status === 'running' ? (
+                      <span className="aiwb-trace__live-dot" aria-hidden="true" />
+                    ) : null}
+                    <span>{step.statusLabel}</span>
+                  </span>
+                ) : null}
+                {hasContent ? (
+                  <span className="aiwb-trace__stepchevron" aria-hidden="true">
+                    <ChevronDownIcon size={12} strokeWidth={2.4} />
+                  </span>
+                ) : null}
               </>
             );
             return (
               <li
                 key={step.key}
-                className="aiwb-trace__step"
+                className={`aiwb-trace__step aiwb-trace__step--${step.stepKind}`}
                 data-open={stepOpen || undefined}
+                data-step-kind={step.stepKind}
+                data-status={step.status}
+                data-testid={step.testId}
               >
-                {step.content ? (
+                {hasContent ? (
                   <button
                     type="button"
                     className="aiwb-trace__steprow"
@@ -579,9 +753,11 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
                     {stepRow}
                   </button>
                 ) : (
-                  <div className="aiwb-trace__steprow">{stepRow}</div>
+                  <div className="aiwb-trace__steprow aiwb-trace__steprow--static">
+                    {stepRow}
+                  </div>
                 )}
-                {step.content ? (
+                {hasContent ? (
                   <div
                     id={stepRevealIdOf(step.key)}
                     className="aiwb-trace__stepreveal"
@@ -647,9 +823,39 @@ const CopyButton = ({
  * composer 击键引发的父级重渲染不再触发全列表 markdown 重解析。
  */
 const AssistantMarkdownBlock = memo(
-  ({ text }: { text: string }) => (
-    <div className="aiwb-msg__rich">{renderChatMarkdown(text)}</div>
-  ),
+  ({ text, streaming = false }: { text: string; streaming?: boolean }) => {
+    const [streamTracker, setStreamTracker] = useState<{ prevText: string; cuts: number[] }>(() => ({
+      prevText: text,
+      cuts: streaming && text.length > 0 ? [text.length] : [],
+    }));
+
+    let activeCuts: readonly number[] | undefined;
+    if (streaming) {
+      if (text !== streamTracker.prevText) {
+        const nextCuts =
+          text.startsWith(streamTracker.prevText) && text.length > streamTracker.prevText.length
+            ? [...streamTracker.cuts, text.length].slice(-24)
+            : text.length > 0
+              ? [text.length]
+              : [];
+        setStreamTracker({ prevText: text, cuts: nextCuts });
+        activeCuts = nextCuts;
+      } else {
+        activeCuts = streamTracker.cuts;
+      }
+    } else if (streamTracker.cuts.length > 0) {
+      setStreamTracker({ prevText: text, cuts: [] });
+    }
+
+    return (
+      <div className="aiwb-msg__rich">
+        {renderChatMarkdown(
+          text,
+          streaming ? { streaming: true, streamCuts: activeCuts } : undefined,
+        )}
+      </div>
+    );
+  },
 );
 
 const renderBlock = (
@@ -668,6 +874,7 @@ const renderBlock = (
       <AssistantMarkdownBlock
         key={`${message.id}-text`}
         text={block.text}
+        streaming={message.status === 'streaming'}
       />
     );
   }
@@ -776,6 +983,8 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   retryText: string;
   /** 失败重试时一并带回的快捷模式标记。 */
   retryQuickMode?: AIChatMessageQuickMode;
+  /** 归属到本条助手回复的执行成果（列表层按 messageId 分组以维持无关行 memo 命中）。 */
+  messageExecutions?: readonly AIActionExecution[];
   /** 关联到本条消息的待审批 Agent 运行（列表层按 assistantMessageId 派生以保持非匹配行引用稳定）。 */
   pendingRuns?: readonly AgentPendingRunSummary[];
   /** 本条消息关联待审批运行的共享草稿（勾选与编辑），按消息隔离以保持无关行 memo 命中。 */
@@ -789,6 +998,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     isLatest,
     retryText,
     retryQuickMode,
+    messageExecutions,
     pendingRuns,
     pendingApprovalDraftByRunId,
     conflictByRunId,
@@ -840,6 +1050,23 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     }
     return nextBlocks;
   }, [friendlyErrorText, message.blocks, message.role]);
+  const completedCardExecutions = useMemo(() => {
+    if (message.role !== 'assistant' || !messageExecutions || messageExecutions.length === 0) {
+      return [] as readonly AIActionExecution[];
+    }
+    const blockExecutionIds = new Set<string>();
+    for (const block of message.blocks) {
+      if (block.kind === 'execution-status') {
+        for (const id of block.executionIds) {
+          blockExecutionIds.add(id);
+        }
+      }
+    }
+    if (blockExecutionIds.size === 0) {
+      return messageExecutions;
+    }
+    return messageExecutions.filter((exec) => !blockExecutionIds.has(exec.id));
+  }, [message.blocks, message.role, messageExecutions]);
   const savableText = resolveAssistantSavableText(message);
   const canSaveToNote = Boolean(
     shared.onSaveToNote
@@ -940,6 +1167,15 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
               <span className="aiwb-pending__status">{message.streamStatus}</span>
             ) : null}
           </div>
+        ) : null}
+        {completedCardExecutions.length > 0 ? (
+          <CompletedActionsCard
+            messageId={message.id}
+            executions={completedCardExecutions}
+            busyExecutionIds={shared.busyExecutionIds}
+            onUndoExecution={shared.onUndoExecution}
+            onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
+          />
         ) : null}
         <span className="aiwb-msg__foot">
           <span className="aiwb-msg__time">{formatTime(message.createdAt)}</span>
@@ -1042,6 +1278,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     runtimeMode: props.runtimeMode,
     onInspect: props.onInspect,
     onUndoExecution: props.onUndoExecution,
+    onUndoMultipleExecutions: props.onUndoMultipleExecutions,
     onAnswerClarification: props.onAnswerClarification,
     clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
     onRetry: props.onRetry,
@@ -1062,6 +1299,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.runtimeMode,
     props.onInspect,
     props.onUndoExecution,
+    props.onUndoMultipleExecutions,
     props.onAnswerClarification,
     props.clarificationStatusByQuestionId,
     props.onRetry,
@@ -1077,6 +1315,23 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.busyAgentRunIds,
     props.busyExecutionIds,
   ]);
+
+  const executionsByMessageId = useMemo(() => {
+    const map = new Map<string, AIActionExecution[]>();
+    for (const exec of props.executions) {
+      const msgId = exec.messageId?.trim();
+      if (!msgId) {
+        continue;
+      }
+      const existing = map.get(msgId);
+      if (existing) {
+        existing.push(exec);
+      } else {
+        map.set(msgId, [exec]);
+      }
+    }
+    return map;
+  }, [props.executions]);
 
   const pendingRunsByMessageId = useMemo(() => {
     const map = new Map<string, AgentPendingRunSummary[]>();
@@ -1190,6 +1445,11 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
             isLatest={message.role === 'assistant' && message.id === latestAssistantId}
             retryText={retryTurn.text}
             retryQuickMode={retryTurn.quickMode}
+            messageExecutions={
+              message.role === 'assistant'
+                ? executionsByMessageId.get(message.id)
+                : undefined
+            }
             pendingRuns={
               message.role === 'assistant'
                 ? pendingRunsByMessageId.get(message.id)

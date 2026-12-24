@@ -29,9 +29,11 @@ import {
 import {
   isAgentRuntimeAvailable,
   listPendingAgentRuns,
+  rejectAgentRun,
 } from '../../../services/aiAgentBridge';
 import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
 import { resolveWellnessActiveDate } from '../../../services/wellnessTrends';
+import { compareChatSessionOrder } from '../../../shared/ai/chatCollections';
 import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import {
   getQuickTaskModeById,
@@ -1293,6 +1295,169 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
   }, [isTurnBusy]);
 
+  const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
+    const cur = latestRef.current;
+    if (isTurnBusy() || cur.state.incognito) {
+      return;
+    }
+
+    const target = cur.state.sessions.find((session) => session.id === sessionId)
+      ?? (cur.state.activeSession?.id === sessionId ? cur.state.activeSession : null);
+    if (!target) {
+      return;
+    }
+
+    const nextPinned = !(target.pinned === true);
+    const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+    const updatedSessions = await aiChatRepository.setSessionPinned(
+      sessionId,
+      nextPinned,
+      nextPinnedAt,
+    );
+
+    let nextActiveSessions: AIChatSession[];
+    try {
+      const activeSessions = await aiChatRepository.readActiveSessions();
+      nextActiveSessions = Array.isArray(activeSessions)
+        ? activeSessions
+        : updatedSessions
+            .filter((session) => !session.archivedAt)
+            .sort(compareChatSessionOrder);
+    } catch {
+      nextActiveSessions = updatedSessions
+        .filter((session) => !session.archivedAt)
+        .sort(compareChatSessionOrder);
+    }
+
+    dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
+    if (latestRef.current.state.activeSession?.id === sessionId) {
+      dispatch({
+        type: 'UPDATE_ACTIVE_SESSION',
+        updater: (current) => (
+          current && current.id === sessionId
+            ? {
+                ...current,
+                pinned: nextPinned,
+                pinnedAt: nextPinnedAt,
+              }
+            : current
+        ),
+      });
+    }
+
+    markSyncTriggeredThisTurn();
+    if (
+      typeof window !== 'undefined'
+      && typeof window.dispatchEvent === 'function'
+      && typeof CustomEvent === 'function'
+    ) {
+      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+    }
+  }, [isTurnBusy, markSyncTriggeredThisTurn]);
+
+  const handleDeleteConversation = useCallback(async (sessionId: string): Promise<void> => {
+    if (isTurnBusy()) {
+      return;
+    }
+
+    if (isAgentRuntimeAvailable()) {
+      try {
+        const pendingRuns = await listPendingAgentRuns(sessionId);
+        await Promise.all(
+          pendingRuns.map((run) => rejectAgentRun({ runId: run.runId }).catch(() => undefined)),
+        );
+      } catch {
+        // 最佳努力清理被删会话挂起审批单，不阻断删除流程
+      }
+    }
+
+    await aiChatRepository.archiveSession(sessionId, new Date().toISOString());
+
+    let nextSessions: AIChatSession[];
+    try {
+      const activeSessions = await aiChatRepository.readActiveSessions();
+      nextSessions = (Array.isArray(activeSessions)
+        ? activeSessions
+        : latestRef.current.state.sessions
+      ).filter((session) => session.id !== sessionId);
+    } catch {
+      nextSessions = latestRef.current.state.sessions.filter(
+        (session) => session.id !== sessionId,
+      );
+    }
+
+    const latest = latestRef.current;
+    const lc = lifecycleRef.current;
+    if (lc.preIncognitoSession?.id === sessionId) {
+      lc.preIncognitoSession = null;
+    }
+
+    const deletingActiveSession = latest.state.activeSession?.id === sessionId;
+    if (!deletingActiveSession) {
+      if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
+        writeAIChatActiveSessionId(latest.chatTopicKey, null);
+      }
+      if (readLastWorkbenchAIChatSessionId() === sessionId) {
+        writeLastWorkbenchAIChatSessionId(null);
+      }
+      dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+    } else {
+      if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
+        writeAIChatActiveSessionId(latest.chatTopicKey, null);
+      }
+      if (readLastWorkbenchAIChatSessionId() === sessionId) {
+        writeLastWorkbenchAIChatSessionId(null);
+      }
+      dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+
+      if (nextSessions.length > 0) {
+        await handleSelectConversation(nextSessions[0]!);
+      } else {
+        lc.sessionLoadSeq += 1;
+        const nextSession = createTransientAIChatSession({
+          id: createEphemeralAIChatSessionId(latest.chatTopicKey),
+          topicKey: latest.chatTopicKey,
+          activeDate: latest.effectiveActiveDate,
+          runtimeSettings: {
+            ...latest.chatRuntimeSettings,
+            ...(latest.options.normalizedModel ? { model: latest.options.normalizedModel } : {}),
+            modelSource: 'global',
+            ...(latest.options.providerPreset ? { providerPreset: latest.options.providerPreset } : {}),
+          },
+          toolState: latest.state.chatToolState,
+        });
+        lc.hasExplicitSessionModel = false;
+        lc.userSelectedModel = false;
+        lc.hasExplicitSessionReplyLength = false;
+        lc.userSelectedReplyLength = false;
+
+        latest.options.bridgeCallbacksRef?.current?.resetTransientState();
+        dispatch({
+          type: 'HYDRATE_SESSION_BUNDLE',
+          sessions: nextSessions,
+          session: nextSession,
+          messages: [],
+          executions: [],
+          clarifications: [],
+          composerText: '',
+          inspectorSelection: null,
+          ...(latest.options.normalizedModel ? { chatModel: latest.options.normalizedModel } : {}),
+          chatReplyLength: latest.options.defaultReplyLength,
+        });
+        dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+      }
+    }
+
+    markSyncTriggeredThisTurn();
+    if (
+      typeof window !== 'undefined'
+      && typeof window.dispatchEvent === 'function'
+      && typeof CustomEvent === 'function'
+    ) {
+      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+    }
+  }, [handleSelectConversation, isTurnBusy, markSyncTriggeredThisTurn]);
+
   /**
    * 无痕模式开关（干净退出：自动 reject 残留无痕待审批单，同时完整保留用户正常本地草稿）。
    */
@@ -1525,6 +1690,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     handleToggleSidebar,
     handleSelectConversation,
     handleNewConversation,
+    handleTogglePinConversation,
+    handleDeleteConversation,
     handleToggleIncognito,
     handleChatModelChange,
     handleChatReasoningEffortChange,

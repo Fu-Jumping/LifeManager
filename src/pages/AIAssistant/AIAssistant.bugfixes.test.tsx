@@ -1072,9 +1072,10 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
     });
 
-    expect(await screen.findByRole('button', { name: '立即撤销' })).toBeInTheDocument();
+    expect(await screen.findByTestId('ai-completed-action-undo-agent-exec:call-tier-a-reset')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-quick-undo-banner')).not.toBeInTheDocument();
 
-    // 切换到会话二：undoQueue / latestUndoableAction 必须同步重置
+    // 切换到会话二：会话一的成果卡片与瞬态撤销态不跨会话泄漏
     const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
     const session2Btn = sidebarItems.find((item) => item.dataset.sessionId === session2.id);
     expect(session2Btn).toBeDefined();
@@ -1083,7 +1084,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     });
 
     expect(await screen.findByText('会话二历史')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-completed-actions-card')).not.toBeInTheDocument();
 
     // 生成中禁用「清空上下文」按钮
     await act(async () => {
@@ -1103,11 +1104,11 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(await screen.findByText('二次生成结束')).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '清空上下文' })).not.toBeDisabled();
 
-    // 新建对话同样重置瞬态撤销栈
+    // 新建对话同样重置瞬态成果与撤销栈
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-chat-sidebar-new'));
     });
-    expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-completed-actions-card')).not.toBeInTheDocument();
   });
 
   it('BUG-05b: skips redundant DB/memory refreshes while surface is inactive and reliably resyncs messages & pending runs on false -> true activation', async () => {

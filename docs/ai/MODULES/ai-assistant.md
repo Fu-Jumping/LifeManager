@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-24（Wave 3 架构瘦身与单轨收口重构：拆除旧版前端解析/编排双轨、`agentLoop.ts` 344L 薄门面 + 7 拆分模块、`agentIpc.ts` 87L + `agentRuntimeService.ts` + SQLite 幂等仓、`writeTools.ts` 34L + 10 领域域文件 + `toolMiddleware.ts` + 统一 `riskPolicy.ts` / `undoTypes.ts`、瘦身 Core 42 工具 17.3 KB + 严格尾追 `tools.load_extra`、外部 MCP `internalOnly` 隔离与批后水位守卫、前端三套单向 store + `inspectorEvidenceSearch.ts` + Schema 驱动 14 字段审批卡 + LIFO 撤销队列，以及 `eval:wild` 10/10 与 `eval:persona` 5/5 终验）
+最后更新时间：2026-12-24（前端交互五项升级：底部羽化滚动、多步思考与工作概要交错时间线、回复下方工作成果卡片、自适应 rAF 平滑流式与尾块渐入、左侧会话悬浮置顶与删除；此前已完成 Wave 3 架构瘦身与 74 场景真模型评测加固）
 
 ## 1. 模块边界
 
@@ -1514,3 +1514,15 @@ UI 实现注意：
   - **真模型实测当场抓获的反幻觉加固**：`responseGuards.ts` + `stepRunner.ts` 放宽超长对象句假修改检测（修复 `P26` 第 4 轮假称修改餐后感受），并新增跨动作假删除守卫 `detectUnverifiedDeleteClaim` / `hasExecutedDeleteTool`（修复 `S51` 第 3 轮修改切片成功后假称已软删除另一条专注记录）。
 - **三套常驻评测集扩容至 74 组并完成真模型全过验证**：
   - `eval:wild` 扩至 **18 组**（新增 `W15`–`W18`），`eval:persona` 扩至 **28 组**（新增 `P25`–`P28`），`eval:real` 扩至 **28 组**（新增 `S48`–`S51`）；12 组新增场景官方 DeepSeek 实测最终 **12/12 PASS**（`W15–W18` 均分 **4.78/5.0**、`P25–P28` 均分 **4.63/5.0**、`S48–S51` **4/4 PASS**，0 泄露 / 0 假保存）；`agentArchitectureHardening.test.ts` 扩充至 **18 项**全绿。
+
+### 前端交互五项体验升级（2026-12-24，当前生效形态）
+
+实施计划：`docs/plans/2026-12-24-ai-assistant-frontend-ux-upgrade-plan.md`：
+
+- **对话流下边缘羽化滚动**：`ChatShell.tsx` 精确追踪距底像素状态并同步 `data-fade-bottom` 属性，`index.css` 使用 `@property --aiwb-stream-fade-bottom` + `mask-image` 在上滑浏览历史时平滑展开 `44px` 透明羽化，滚回底部归零保持最新消息锐利；「回到底部」浮标改为绝对定位悬浮于羽化区上方，消除滚动高度跳变。
+- **多步思考分步展开 + 工作概要纳入纵轴时间线**：
+  - 主进程 `runPreflight.ts`、`stepRunner.ts`、`checkpointState.ts`、`checkpointLifecycle.ts` 按步序累积并随 HITL 断点持久化 `reasoningSteps: AgentReasoningStep[]`，经 `AgentRunResult.reasoningSteps` 返回；`aiAgentBridge.ts` 透传 `tool-call-start`/`tool-call-result`（附 `stepIndex`）并在收口时按 `step` 升序交错组装 `thinking` 与 `tool-call` 块。
+  - `streamDeltaPump.ts` 与 `ChatMessageList.tsx` 在实时流式、审批恢复与冷重启重载三条路径统一渲染纵轴时间线：多次思考拆为独立可展开节点（`思考过程 1` / `思考过程 2` / …，流式态自动跟进展开最新思考步），每条工具调用直接以人话工作概要作为时间线独立节点穿插其间。
+- **回复下方行内工作成果卡片（替代顶部大横条）**：彻底移除顶栏 `ai-quick-undo-banner`，新增 `CompletedActionsCard.tsx` 紧贴对应助手回复正文下方展示按 `messageId` 归属的完成项（语义操作徽标、中文结果摘要、单条「撤销」、多条时的逆序「全部撤销」与 >3 项折叠），完整复用 `useAgentApprovalAndUndo` 的手动编辑冲突保护弹窗（`ai-undo-conflict-modal`）。
+- **流式输出流畅度与文字渐入**：`streamDeltaPump.ts` 升级为双缓冲自适应 `requestAnimationFrame` 平滑推进泵（UTF-16 代理对安全切分、首帧即时上屏、`getSnapshot()` 保持全量已收正文零丢字）；`chatMarkdown.tsx` 在 `streaming: true` 仅对活跃尾块纯文本做稳定偏移分段 `.aiwb-stream-seg` 淡入（受 `prefers-reduced-motion: no-preference` 守卫），收口后切回零额外节点与完整缓存路径。
+- **左侧对话列表悬浮置顶与删除**：`AIChatSession` 增量扩展 `pinned` / `pinnedAt`，`chatCollections.ts` 新增专用 `setSessionPinned` 变更（保留原 `updatedAt`、置顶优先排序、免于 100 条活跃上限自动归档、`archiveSession` 清空置顶）；`conversationSidebarUtils.ts` 新增顶部「置顶」分组；`ConversationSidebar.tsx` 重构为无嵌套按钮的兄弟行结构，悬停/键盘聚焦/触屏显露「置顶/取消置顶」与「删除」按钮；`useAIChatSessionStore.ts` 与 `index.tsx` 接入跨表面同步及 `PaperModal`（`ai-delete-session-modal`）二次确认、挂起审批清理与活跃会话删除后顺位切换。

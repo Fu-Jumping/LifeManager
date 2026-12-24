@@ -1778,4 +1778,144 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(streamingArticle?.querySelector('.aiwb-avatar')).toBeNull();
     expect(streamingArticle?.querySelector('.aiwb-avatar--assistant')).toBeNull();
   });
+
+  it('renders multi-step thinking and individual tool summary steps interleaved in chronological timeline order', () => {
+    const multiStepMessage: AIChatMessage = {
+      id: 'msg-multi-timeline',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T09:00:00.000Z',
+      status: 'complete',
+      text: '已经核对并创建了复习任务。',
+      blocks: [
+        { kind: 'thinking', text: '第一步思考：先查看今日快照确认时间空档。', step: 0 },
+        {
+          kind: 'tool-call',
+          step: 0,
+          toolCalls: [
+            {
+              id: 'tc-snap-0',
+              toolName: 'context.get_daily_snapshot',
+              status: 'succeeded',
+              startedAt: '2026-12-24T09:00:00.000Z',
+              step: 0,
+              resultSummary: '核对了当天的日程与状态',
+            },
+          ],
+        },
+        { kind: 'thinking', text: '第二步思考：下午有空，立即创建复习高数待办。', step: 1 },
+        {
+          kind: 'tool-call',
+          step: 1,
+          toolCalls: [
+            {
+              id: 'tc-task-1',
+              toolName: 'task.create',
+              status: 'succeeded',
+              startedAt: '2026-12-24T09:00:01.000Z',
+              step: 1,
+              resultSummary: '已创建待办「复习高数」',
+            },
+          ],
+        },
+        { kind: 'thinking', text: '第三步思考：创建成功，准备简洁汇报。', step: 2 },
+        { kind: 'text', text: '已经核对并创建了复习任务。' },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[multiStepMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('工作过程 · 5 步')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
+
+    const stepNodes = Array.from(container.querySelectorAll('.aiwb-trace__step'));
+    expect(stepNodes).toHaveLength(5);
+    expect(stepNodes.map((node) => node.getAttribute('data-step-kind'))).toEqual([
+      'thinking',
+      'tool',
+      'thinking',
+      'tool',
+      'thinking',
+    ]);
+
+    expect(screen.getByRole('button', { name: '展开思考过程 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开思考过程 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '展开思考过程 3' })).toBeInTheDocument();
+    expect(screen.getByText('核对了当天的日程与状态')).toBeInTheDocument();
+    expect(screen.getByText('已创建待办「复习高数」')).toBeInTheDocument();
+
+    // 独立展开第 2 次思考，不影响第 1 次思考折叠状态
+    fireEvent.click(screen.getByRole('button', { name: '展开思考过程 2' }));
+    expect(screen.getByRole('button', { name: '收起思考过程 2' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: '展开思考过程 1' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('第二步思考：下午有空，立即创建复习高数待办。')).toBeInTheDocument();
+  });
+
+  it('renders inline CompletedActionsCard below the assistant reply with single undo and batch undo-all actions', () => {
+    const onUndoExecution = vi.fn();
+    const onUndoMultipleExecutions = vi.fn();
+    const assistantMsg: AIChatMessage = {
+      id: 'msg-with-actions',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T09:05:00.000Z',
+      status: 'complete',
+      text: '已帮你记录饮水并新建待办。',
+      blocks: [{ kind: 'text', text: '已帮你记录饮水并新建待办。' }],
+    };
+    const msgExecutions: AIActionExecution[] = [
+      {
+        id: 'exec-create-1',
+        proposalId: 'agent-call:c1',
+        sessionId: 'session-1',
+        messageId: 'msg-with-actions',
+        executedAt: '2026-12-24T09:05:00.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建待办「背单词」',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-update-2',
+        proposalId: 'agent-call:c2',
+        sessionId: 'session-1',
+        messageId: 'msg-with-actions',
+        executedAt: '2026-12-24T09:05:01.000Z',
+        executor: 'auto',
+        commandName: 'water.setAmount',
+        resultSummary: '已记录今日饮水 500ml',
+        undoAvailable: true,
+      },
+    ];
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        executions={msgExecutions}
+        messages={[assistantMsg]}
+        onInspect={vi.fn()}
+        onUndoExecution={onUndoExecution}
+        onUndoMultipleExecutions={onUndoMultipleExecutions}
+      />,
+    );
+
+    const card = screen.getByTestId('ai-completed-actions-card');
+    expect(within(card).getByText('已完成 2 项操作')).toBeInTheDocument();
+    expect(within(card).getByText('新增')).toBeInTheDocument();
+    expect(within(card).getByText('更新')).toBeInTheDocument();
+    expect(within(card).getByText('已创建待办「背单词」')).toBeInTheDocument();
+    expect(within(card).getByText('已记录今日饮水 500ml')).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId('ai-completed-action-undo-exec-create-1'));
+    expect(onUndoExecution).toHaveBeenCalledWith('exec-create-1');
+
+    fireEvent.click(within(card).getByTestId('ai-completed-actions-undo-all'));
+    expect(onUndoMultipleExecutions).toHaveBeenCalledWith(['exec-create-1', 'exec-update-2']);
+  });
 });

@@ -2,7 +2,13 @@ import { useMemo, useState } from 'react';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import type { AIChatSession } from '../../types/ai';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
-import { PlusIcon, SearchIcon } from './aiWorkbenchIcons';
+import {
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from './aiWorkbenchIcons';
 import {
   formatConversationTime,
   groupConversationsByRecency,
@@ -17,6 +23,8 @@ export interface ConversationSidebarProps {
   busy?: boolean;
   onSelectSession: (session: AIChatSession) => void;
   onNewConversation: () => void;
+  onTogglePinSession?: (session: AIChatSession) => void;
+  onRequestDeleteSession?: (session: AIChatSession) => void;
 }
 
 /** 左侧会话侧边栏：新对话 + 搜索过滤 + 时间分组对话列表。 */
@@ -27,6 +35,8 @@ export const ConversationSidebar = ({
   busy = false,
   onSelectSession,
   onNewConversation,
+  onTogglePinSession,
+  onRequestDeleteSession,
 }: ConversationSidebarProps) => {
   const [searchQuery, setSearchQuery] = useState('');
   const todayKey = useLogicalToday(0);
@@ -100,18 +110,26 @@ export const ConversationSidebar = ({
                 <ul className="aiwb-sidebar__items" role="list">
                   {group.sessions.map((session) => {
                     const isActive = session.id === activeSessionId;
+                    const isPinned = session.pinned === true;
                     const displayTitle = session.title || '新对话';
                     const sourceLabel = session.source === 'ai-assistant'
                       ? null
                       : getAIAssistantEntrySourceUi(session.source).sourceLabel;
                     return (
-                      <li key={session.id} role="listitem">
+                      <li
+                        key={session.id}
+                        role="listitem"
+                        className="aiwb-sidebar__row"
+                        data-active={isActive || undefined}
+                        data-pinned={isPinned || undefined}
+                      >
                         <button
                           type="button"
                           className="aiwb-sidebar__item"
                           data-testid="ai-chat-sidebar-item"
                           data-session-id={session.id}
                           data-active={isActive || undefined}
+                          data-pinned={isPinned || undefined}
                           aria-current={isActive ? 'true' : undefined}
                           aria-disabled={busy || undefined}
                           title={sourceLabel ? `${displayTitle} · ${sourceLabel}` : displayTitle}
@@ -122,11 +140,66 @@ export const ConversationSidebar = ({
                             onSelectSession(session);
                           }}
                         >
+                          {isPinned ? (
+                            <span className="aiwb-sidebar__item-pin" aria-hidden="true">
+                              <PinIcon size={11} strokeWidth={2} />
+                            </span>
+                          ) : null}
                           <span className="aiwb-sidebar__item-title">{displayTitle}</span>
                           <span className="aiwb-sidebar__item-time">
                             {formatConversationTime(session.updatedAt || session.createdAt, now)}
                           </span>
                         </button>
+                        {(onTogglePinSession || onRequestDeleteSession) ? (
+                          <div className="aiwb-sidebar__row-actions">
+                            {onTogglePinSession ? (
+                              <button
+                                type="button"
+                                className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--pin"
+                                data-testid="ai-chat-sidebar-pin"
+                                data-session-id={session.id}
+                                data-pinned={isPinned || undefined}
+                                aria-label={isPinned ? '取消置顶对话' : '置顶对话'}
+                                aria-pressed={isPinned}
+                                title={isPinned ? '取消置顶' : '置顶对话'}
+                                disabled={busy}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (busy) {
+                                    return;
+                                  }
+                                  onTogglePinSession(session);
+                                }}
+                              >
+                                {isPinned ? (
+                                  <PinOffIcon size={13} strokeWidth={1.9} />
+                                ) : (
+                                  <PinIcon size={13} strokeWidth={1.9} />
+                                )}
+                              </button>
+                            ) : null}
+                            {onRequestDeleteSession ? (
+                              <button
+                                type="button"
+                                className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--delete"
+                                data-testid="ai-chat-sidebar-delete"
+                                data-session-id={session.id}
+                                aria-label="删除对话"
+                                title="删除对话"
+                                disabled={busy}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (busy) {
+                                    return;
+                                  }
+                                  onRequestDeleteSession(session);
+                                }}
+                              >
+                                <TrashIcon size={13} strokeWidth={1.9} />
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </li>
                     );
                   })}

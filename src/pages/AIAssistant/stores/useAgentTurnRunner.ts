@@ -537,9 +537,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       pump.clearTimer();
       const snapshot = pump.getSnapshot();
       const hasPartialText = snapshot.text.trim().length > 0;
-      const latestThinking = snapshot.thinking.trim();
+      const processBlocks = snapshot.blocks.filter((block) => block.kind !== 'text');
       const assistantBlocks: AIChatBlock[] = [
-        ...(latestThinking ? [{ kind: 'thinking' as const, text: latestThinking }] : []),
+        ...processBlocks,
         ...(hasPartialText
           ? [
               { kind: 'text' as const, text: snapshot.text },
@@ -929,9 +929,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
       const streamSnapshot = pump.getSnapshot();
       const hasPartialText = streamSnapshot.text.trim().length > 0;
-      const latestThinking = streamSnapshot.thinking.trim();
+      const processBlocks = streamSnapshot.blocks.filter((block) => block.kind !== 'text');
       const cancelledBlocks: AIChatBlock[] = [
-        ...(latestThinking ? [{ kind: 'thinking' as const, text: latestThinking }] : []),
+        ...processBlocks,
         ...(hasPartialText
           ? [
               { kind: 'text' as const, text: streamSnapshot.text },

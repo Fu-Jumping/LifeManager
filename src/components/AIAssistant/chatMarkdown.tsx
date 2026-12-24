@@ -1,4 +1,4 @@
-import { cloneElement } from 'react';
+import { cloneElement, isValidElement } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -1006,21 +1006,225 @@ const parseChunkWithCache = (
 export const parseChatMarkdownChunkForTests = (chunk: string): ReactElement | null =>
   parseChunkWithCache(chunk, chunk);
 
-/** 将一段 markdown 源文本解析为块级 React 元素数组（整段 + chunk 两级 LRU 缓存）。 */
-export const renderChatMarkdown = (source: string): ReactNode[] => {
-  const cached = markdownCache.get(source);
-  if (cached) {
-    markdownCache.delete(source);
-    markdownCache.set(source, cached);
-    return cached;
+/** 流式活跃尾块最多保留的渐入分段数：超过后旧前缀已完全显形，自动合并为普通文本防 DOM 膨胀。 */
+const MAX_STREAM_TAIL_SEGMENTS = 12;
+
+/**
+ * UTF-16 代理对安全地按真实帧推进切点（cuts）切分活跃尾块纯文本：
+ * - 单次整段到达时保持单个完整节点（不拆散整句，也不破坏文本匹配）；
+ * - 逐帧流式追加时仅为最新到达的增量片段包裹 `.aiwb-stream-seg`，并以绝对字符偏移为 key 防闪烁；
+ * - 早于最近 MAX_STREAM_TAIL_SEGMENTS 帧的已显形前缀自动合回纯文本，保持轻量 DOM。
+ */
+const splitTextByStreamCuts = (
+  text: string,
+  textBaseOffset: number,
+  cuts: readonly number[] | undefined,
+): ReactNode[] => {
+  if (!text) {
+    return [];
+  }
+  const textEndOffset = textBaseOffset + text.length;
+  const relevantCuts: number[] = [];
+  if (cuts && cuts.length > 0) {
+    for (const cut of cuts) {
+      if (cut > textBaseOffset && cut < textEndOffset) {
+        if (relevantCuts.length === 0 || relevantCuts[relevantCuts.length - 1] !== cut) {
+          relevantCuts.push(cut);
+        }
+      }
+    }
+  }
+
+  if (relevantCuts.length === 0) {
+    return [
+      <span key={`seg-${textBaseOffset}`} className="aiwb-stream-seg">
+        {text}
+      </span>,
+    ];
+  }
+
+  const tailStartIndex = Math.max(0, relevantCuts.length - (MAX_STREAM_TAIL_SEGMENTS - 1));
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+
+  if (tailStartIndex > 0) {
+    let prefixEnd = relevantCuts[tailStartIndex - 1] - textBaseOffset;
+    if (prefixEnd > 0 && prefixEnd < text.length) {
+      const lastCode = text.charCodeAt(prefixEnd - 1);
+      if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+        prefixEnd += 1;
+      }
+      nodes.push(text.slice(0, prefixEnd));
+      cursor = prefixEnd;
+    }
+  }
+
+  for (let i = tailStartIndex; i < relevantCuts.length; i += 1) {
+    let end = relevantCuts[i] - textBaseOffset;
+    if (end <= cursor || end >= text.length) {
+      continue;
+    }
+    const lastCode = text.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+      end += 1;
+    }
+    if (end <= cursor) {
+      continue;
+    }
+    nodes.push(
+      <span key={`seg-${textBaseOffset + cursor}`} className="aiwb-stream-seg">
+        {text.slice(cursor, end)}
+      </span>,
+    );
+    cursor = end;
+  }
+
+  if (cursor < text.length) {
+    nodes.push(
+      <span key={`seg-${textBaseOffset + cursor}`} className="aiwb-stream-seg">
+        {text.slice(cursor)}
+      </span>,
+    );
+  }
+  return nodes;
+};
+
+const estimateNodeTextLength = (node: ReactNode): number => {
+  if (typeof node === 'string') {
+    return node.length;
+  }
+  if (typeof node === 'number') {
+    return String(node).length;
+  }
+  if (Array.isArray(node)) {
+    return node.reduce<number>((sum, item) => sum + estimateNodeTextLength(item), 0);
+  }
+  if (isValidElement(node)) {
+    if (node.type === 'br') {
+      return 1;
+    }
+    const props = node.props as { children?: ReactNode };
+    return props.children !== undefined ? estimateNodeTextLength(props.children) : 1;
+  }
+  return 0;
+};
+
+const flattenReactNodes = (children: ReactNode): ReactNode[] => {
+  const result: ReactNode[] = [];
+  const walk = (node: ReactNode) => {
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        walk(item);
+      }
+    } else if (node !== null && node !== undefined && typeof node !== 'boolean') {
+      result.push(node);
+    }
+  };
+  walk(children);
+  return result;
+};
+
+const decorateStreamingContainerChildren = (
+  children: ReactNode,
+  baseOffset: number,
+  cuts: readonly number[] | undefined,
+): { nodes: ReactNode[]; nextOffset: number } => {
+  const flat = flattenReactNodes(children);
+  let offset = baseOffset;
+  const nextChildren: ReactNode[] = [];
+  for (const child of flat) {
+    if (typeof child === 'string') {
+      if (child.length > 0) {
+        nextChildren.push(...splitTextByStreamCuts(child, offset, cuts));
+        offset += child.length;
+      }
+    } else if (isValidElement(child) && (child.type === 'ul' || child.type === 'ol')) {
+      nextChildren.push(decorateStreamingTailBlock(child, offset, cuts));
+      offset += Math.max(1, estimateNodeTextLength(child));
+    } else {
+      nextChildren.push(child);
+      offset += Math.max(1, estimateNodeTextLength(child));
+    }
+  }
+  return { nodes: nextChildren, nextOffset: offset };
+};
+
+/** 仅装饰流式活跃尾块的段落/列表纯文本节点，不触碰代码块、KaTeX 公式与链接内部结构。 */
+const decorateStreamingTailBlock = (
+  element: ReactElement,
+  chunkBaseOffset: number,
+  cuts: readonly number[] | undefined,
+): ReactElement => {
+  const props = element.props as { className?: string; children?: ReactNode };
+  if (element.type === 'p') {
+    if (props.className?.includes('aiwb-md__math')) {
+      return element;
+    }
+    const { nodes } = decorateStreamingContainerChildren(props.children, chunkBaseOffset, cuts);
+    return cloneElement(element, undefined, nodes);
+  }
+  if (element.type === 'ul' || element.type === 'ol') {
+    const items = flattenReactNodes(props.children);
+    let offset = chunkBaseOffset;
+    const nextItems = items.map((item) => {
+      if (isValidElement(item) && item.type === 'li') {
+        const liProps = item.props as { children?: ReactNode };
+        const res = decorateStreamingContainerChildren(liProps.children, offset, cuts);
+        offset = res.nextOffset + 1;
+        return cloneElement(item, undefined, res.nodes);
+      }
+      return item;
+    });
+    return cloneElement(element, undefined, nextItems);
+  }
+  if (element.type === 'blockquote') {
+    const inner = flattenReactNodes(props.children);
+    const nextInner = inner.map((child, idx) =>
+      idx === inner.length - 1 && isValidElement(child)
+        ? decorateStreamingTailBlock(child, chunkBaseOffset, cuts)
+        : child,
+    );
+    return cloneElement(element, undefined, nextInner);
+  }
+  return element;
+};
+
+/** 将一段 markdown 源文本解析为块级 React 元素数组（整段 + chunk 两级 LRU 缓存；streaming 模式仅对活跃尾块注入渐入分段）。 */
+export const renderChatMarkdown = (
+  source: string,
+  options?: { streaming?: boolean; streamCuts?: readonly number[] },
+): ReactNode[] => {
+  const streaming = options?.streaming === true;
+  if (!streaming) {
+    const cached = markdownCache.get(source);
+    if (cached) {
+      markdownCache.delete(source);
+      markdownCache.set(source, cached);
+      return cached;
+    }
   }
 
   const chunks = splitChatMarkdownChunks(source);
   const blocks: ReactNode[] = [];
   const occurrenceCounts = new Map<string, number>();
-  for (const chunk of chunks) {
+  const lastChunkIndex = chunks.length - 1;
+  let chunkStartOffset = 0;
+
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index];
     const occurrence = occurrenceCounts.get(chunk) ?? 0;
     occurrenceCounts.set(chunk, occurrence + 1);
+
+    if (streaming && index === lastChunkIndex) {
+      const parsed = parseChatChunkUncached(chunk);
+      if (parsed) {
+        const decorated = decorateStreamingTailBlock(parsed, chunkStartOffset, options?.streamCuts);
+        blocks.push(cloneElement(decorated, { key: `md-${blocks.length}` }));
+      }
+      chunkStartOffset += chunk.length + 1;
+      continue;
+    }
+
     const parsed = parseChunkWithCache(
       occurrence === 0 ? chunk : `${occurrence} ${chunk}`,
       chunk,
@@ -1028,13 +1232,16 @@ export const renderChatMarkdown = (source: string): ReactNode[] => {
     if (parsed) {
       blocks.push(cloneElement(parsed, { key: `md-${blocks.length}` }));
     }
+    chunkStartOffset += chunk.length + 1;
   }
 
-  markdownCache.set(source, blocks);
-  if (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
-    const oldestKey = markdownCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      markdownCache.delete(oldestKey);
+  if (!streaming) {
+    markdownCache.set(source, blocks);
+    if (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
+      const oldestKey = markdownCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        markdownCache.delete(oldestKey);
+      }
     }
   }
   return blocks;

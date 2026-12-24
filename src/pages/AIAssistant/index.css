@@ -6,6 +6,14 @@
    字号图标整体升档，见 docs/plans/2026-10-12-ai-assistant-cardless-workspace-proportion-plan.md。
    令牌见 src/styles/ai-workbench-tokens.css。区块仍以「规格 AREA-xx」回链复刻规格编号。 */
 
+/* ---------- 规格 AREA-01 补充：流式羽化遮罩自定义属性 ---------- */
+
+@property --aiwb-stream-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 .aiwb-root {
   display: flex;
   flex-direction: column;
@@ -219,13 +227,30 @@
   list-style: none;
 }
 
+.aiwb-sidebar__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  transition: background-color var(--awb-motion-fast) ease, box-shadow var(--awb-motion-fast) ease;
+}
+
+.aiwb-sidebar__row:hover {
+  background: var(--awb-surface-hover);
+}
+
+.aiwb-sidebar__row[data-active="true"] {
+  background: var(--awb-rail-selected-bg);
+  box-shadow: var(--awb-shadow-1);
+}
+
 .aiwb-sidebar__item {
   position: relative;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   height: 34px;
   border: 0;
@@ -236,20 +261,17 @@
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--awb-motion-fast) ease, color var(--awb-motion-fast) ease,
-    box-shadow var(--awb-motion-fast) ease;
+  transition: background-color var(--awb-motion-fast) ease, color var(--awb-motion-fast) ease;
 }
 
+.aiwb-sidebar__row:hover .aiwb-sidebar__item,
 .aiwb-sidebar__item:hover {
-  background: var(--awb-surface-hover);
   color: var(--awb-text);
 }
 
 .aiwb-sidebar__item[data-active="true"] {
   border-color: transparent;
-  background: var(--awb-rail-selected-bg);
   color: var(--awb-text);
-  box-shadow: var(--awb-shadow-1);
 }
 
 .aiwb-sidebar__item[data-active="true"] .aiwb-sidebar__item-title {
@@ -260,6 +282,15 @@
 .aiwb-sidebar__item[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
+}
+
+.aiwb-sidebar__item-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--awb-accent-strong);
+  opacity: 0.85;
 }
 
 .aiwb-sidebar__item-title {
@@ -281,6 +312,99 @@
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   white-space: nowrap;
+  transition: opacity 140ms ease-out;
+}
+
+.aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):hover .aiwb-sidebar__item-time,
+.aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):focus-within .aiwb-sidebar__item-time {
+  opacity: 0;
+}
+
+.aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):hover .aiwb-sidebar__item,
+.aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):focus-within .aiwb-sidebar__item {
+  padding-right: 60px;
+}
+
+.aiwb-sidebar__row-actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+.aiwb-sidebar__row:hover .aiwb-sidebar__row-actions,
+.aiwb-sidebar__row:focus-within .aiwb-sidebar__row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .aiwb-sidebar__row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions) .aiwb-sidebar__item {
+    padding-right: 60px;
+  }
+
+  .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions) .aiwb-sidebar__item-time {
+    opacity: 0;
+  }
+}
+
+.aiwb-sidebar__action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--awb-border);
+  border-radius: 6px;
+  background: var(--awb-surface);
+  color: var(--awb-text-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out,
+    color 140ms ease-out, transform 150ms ease-out;
+}
+
+.aiwb-sidebar__action-btn svg {
+  display: block;
+}
+
+.aiwb-sidebar__action-btn--pin:not(:disabled):hover {
+  border-color: var(--awb-accent-line);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-sidebar__action-btn--pin[data-pinned="true"] {
+  border-color: var(--awb-accent-line);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-sidebar__action-btn--delete:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--awb-danger) 40%, var(--awb-border));
+  background: var(--awb-danger-soft);
+  color: var(--awb-danger-strong);
+}
+
+.aiwb-sidebar__action-btn:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+.aiwb-sidebar__action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* 底部预留：后续「定时任务」等功能挂载点，本轮保持空（去底部分割线）。 */
@@ -656,26 +780,48 @@
   box-sizing: border-box;
   flex: 1;
   min-height: 0;
-  padding: 28px 40px 52px;
+  padding: 28px 40px 56px;
   overflow-y: auto;
+  scroll-padding-bottom: 52px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--aiwb-stream-fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--aiwb-stream-fade-bottom)),
+    transparent 100%
+  );
+  transition: --aiwb-stream-fade-bottom 160ms ease-out;
+}
+
+.aiwb-stream[data-fade-bottom="true"] {
+  --aiwb-stream-fade-bottom: 44px;
 }
 
 .aiwb-scroll-bottom-slot {
-  flex-shrink: 0;
-  height: 40px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--awb-bg);
+  pointer-events: none;
 }
 
 .aiwb-scroll-bottom {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 30px;
   padding: 0 13px;
-  border: 0;
+  border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius-pill);
   background: var(--awb-composer-bg);
   box-shadow: var(--awb-shadow-1), 0 4px 14px rgba(43, 37, 30, 0.08);
@@ -686,12 +832,17 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--awb-motion-fast) ease, color var(--awb-motion-fast) ease,
-    transform var(--awb-motion-fast) ease;
+    border-color var(--awb-motion-fast) ease, transform 150ms ease-out;
 }
 
 .aiwb-scroll-bottom:hover {
+  border-color: var(--awb-border-strong);
   background: var(--awb-surface-hover);
   color: var(--awb-accent-strong);
+}
+
+.aiwb-scroll-bottom:not(:disabled):active {
+  transform: scale(0.96);
 }
 
 .aiwb-thread {
@@ -1138,15 +1289,16 @@
 
 .aiwb-trace__steps {
   margin: 0;
-  padding: 2px 0 0 16px;
+  padding: 2px 0 2px 16px;
   list-style: none;
   display: flex;
   flex-direction: column;
   row-gap: 8px;
-  border-left: 1px solid var(--awb-divider);
+  border-left: 1.5px solid var(--awb-divider);
 }
 
 .aiwb-trace__step {
+  position: relative;
   display: flex;
   flex-direction: column;
   row-gap: 6px;
@@ -1160,13 +1312,20 @@
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 2px 4px 2px 0;
+  border-radius: var(--awb-radius-btn);
   font-family: inherit;
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 12.5px;
+  line-height: 18px;
   text-align: left;
   color: var(--awb-text-muted);
   cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+div.aiwb-trace__steprow,
+.aiwb-trace__steprow--static {
+  cursor: default;
 }
 
 button.aiwb-trace__steprow:hover {
@@ -1180,6 +1339,7 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-trace__icon {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -1191,17 +1351,94 @@ button.aiwb-trace__steprow:focus-visible {
   color: var(--awb-accent-strong);
 }
 
+.aiwb-trace__step[data-step-kind="tool"] .aiwb-trace__icon {
+  border: 1px solid var(--awb-border);
+  background: var(--awb-surface);
+  color: var(--awb-text-muted);
+}
+
+.aiwb-trace__step[data-status="running"] .aiwb-trace__icon {
+  border-color: var(--awb-accent-line);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-trace__live-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--awb-primary);
+}
+
 .aiwb-trace__icon svg {
   display: block;
 }
 
 .aiwb-trace__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
   min-width: 0;
+  font-weight: 500;
+}
+
+.aiwb-trace__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface-soft);
+  color: var(--awb-text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.aiwb-trace__status--running {
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-trace__status--pending {
+  background: var(--awb-warn-soft);
+  color: var(--awb-warn-strong);
+}
+
+.aiwb-trace__status--failed,
+.aiwb-trace__status--blocked {
+  background: var(--awb-danger-soft);
+  color: var(--awb-danger-strong);
+}
+
+.aiwb-trace__tooldetail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.aiwb-trace__tooldetail-text {
+  margin: 0;
+  color: var(--awb-text-body);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.aiwb-trace__tooldetail-meta {
+  color: var(--awb-text-faint);
+  font-size: 11.5px;
+  line-height: 16px;
 }
 
 .aiwb-trace__detail {
-  margin-left: 6px;
+  margin-left: 4px;
   color: var(--awb-text-faint);
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1353,6 +1590,242 @@ button.aiwb-trace__steprow:focus-visible {
 .aiwb-avatar--user {
   background: var(--awb-surface-soft);
   color: var(--awb-accent-strong);
+}
+
+/* ---------- 回复下方行内工作成果卡片（替代顶部大横条） ---------- */
+
+.aiwb-done-card {
+  width: 100%;
+  border: 1px solid var(--awb-border);
+  border-left: 3px solid var(--awb-primary);
+  border-radius: var(--awb-radius-panel);
+  background: var(--awb-surface);
+  box-shadow: var(--awb-shadow-1);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 160ms ease-out, background-color 160ms ease-out;
+}
+
+.aiwb-done-card[data-all-undone="true"] {
+  border-left-color: var(--awb-border-strong);
+  background: var(--awb-surface-soft);
+}
+
+.aiwb-done-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.aiwb-done-card__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.aiwb-done-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-done-card[data-all-undone="true"] .aiwb-done-card__icon {
+  background: var(--awb-surface);
+  color: var(--awb-text-faint);
+}
+
+.aiwb-done-card__title {
+  color: var(--awb-text-title);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.aiwb-done-card__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.aiwb-done-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aiwb-done-card__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-btn);
+  background: var(--awb-surface-soft);
+  min-width: 0;
+}
+
+.aiwb-done-card__item[data-undone="true"] {
+  opacity: 0.72;
+}
+
+.aiwb-done-card__kind {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--awb-radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+.aiwb-done-card__kind--create,
+.aiwb-done-card__kind--restore {
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-done-card__kind--update {
+  background: color-mix(in srgb, var(--awb-text) 7%, var(--awb-surface));
+  color: var(--awb-text);
+}
+
+.aiwb-done-card__kind--delete {
+  background: var(--awb-danger-soft);
+  color: var(--awb-danger-strong);
+}
+
+.aiwb-done-card__kind--action {
+  background: var(--awb-surface);
+  color: var(--awb-text-muted);
+}
+
+.aiwb-done-card__summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--awb-text);
+  font-size: 13px;
+  line-height: 19px;
+  word-break: break-word;
+}
+
+.aiwb-done-card__item[data-undone="true"] .aiwb-done-card__summary {
+  color: var(--awb-text-faint);
+  text-decoration: line-through;
+}
+
+.aiwb-done-card__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--awb-border-strong);
+  border-radius: var(--awb-radius-btn);
+  background: var(--awb-surface);
+  color: var(--awb-text-body);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out,
+    color 140ms ease-out, transform 150ms ease-out;
+}
+
+.aiwb-done-card__btn:not(:disabled):hover {
+  border-color: var(--awb-accent-line);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-done-card__btn:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+.aiwb-done-card__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.aiwb-done-card__badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface);
+  border: 1px solid var(--awb-border);
+  color: var(--awb-text-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.aiwb-done-card__badge--done {
+  background: var(--awb-accent-soft);
+  border-color: transparent;
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-done-card__foot {
+  display: flex;
+  align-items: center;
+}
+
+.aiwb-done-card__btn--toggle {
+  border-radius: var(--awb-radius-pill);
+  background: var(--awb-surface-soft);
+  border-color: var(--awb-border);
+  color: var(--awb-text-muted);
+}
+
+.aiwb-done-card__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--awb-motion-enter) ease;
+}
+
+.aiwb-done-card__chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+html[data-color-mode='dark'] .aiwb-done-card {
+  background: var(--awb-surface);
+  box-shadow: var(--awb-shadow-1);
+}
+
+html[data-color-mode='dark'] .aiwb-done-card[data-all-undone="true"] {
+  background: var(--awb-surface-soft);
+}
+
+html[data-color-mode='dark'] .aiwb-done-card__item {
+  background: var(--awb-surface-soft);
+}
+
+html[data-color-mode='dark'] .aiwb-done-card__btn {
+  background: var(--awb-surface-elevated);
+}
+
+html[data-color-mode='dark'] .aiwb-sidebar__action-btn {
+  background: var(--awb-surface-elevated);
 }
 
 /* ---------- 规格 AREA-07/08/09/10：流内卡片族 ---------- */
@@ -4533,7 +5006,10 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
 
 .aiwb-sidebar__new:focus-visible,
 .aiwb-sidebar__item:focus-visible,
+.aiwb-sidebar__action-btn:focus-visible,
 .aiwb-sidebar-toggle:focus-visible,
+.aiwb-done-card__btn:focus-visible,
+.aiwb-done-card__toggle:focus-visible,
 .aiwb-top-action:focus-visible,
 .aiwb-top-link:focus-visible,
 .aiwb-rail__tab:focus-visible,
@@ -4598,20 +5074,46 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
   }
 }
 
+@keyframes awb-stream-fade-in {
+  from {
+    opacity: 0.16;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aiwb-stream-seg {
+    animation: awb-stream-fade-in 180ms ease-out both;
+  }
+
+  .aiwb-trace__live-dot {
+    animation: awb-dot-pulse 1.2s ease-in-out infinite;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aiwb-msg--user,
   .aiwb-msg--assistant,
   .aiwb-startup-card,
   .aiwb-model-menu,
-  .aiwb-composer-menu {
+  .aiwb-composer-menu,
+  .aiwb-stream-seg {
     animation: none;
     transition: none;
   }
 
-  .aiwb-pending__dots span {
+  .aiwb-pending__dots span,
+  .aiwb-trace__live-dot {
     animation: none;
   }
 
+  .aiwb-stream,
+  .aiwb-done-card,
+  .aiwb-done-card__btn,
+  .aiwb-done-card__chevron,
   .aiwb-panel,
   .aiwb-panel__detail,
   .aiwb-resizer,
@@ -4642,7 +5144,11 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
 
   .aiwb-sidebar,
   .aiwb-sidebar__new,
+  .aiwb-sidebar__row,
   .aiwb-sidebar__item,
+  .aiwb-sidebar__item-time,
+  .aiwb-sidebar__row-actions,
+  .aiwb-sidebar__action-btn,
   .aiwb-sidebar-toggle {
     transition: none;
   }
