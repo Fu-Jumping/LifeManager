@@ -462,6 +462,13 @@ export const mapAgentRunResultToChatTurn = (
     blocks.push({ kind: 'warning', warnings: [errorText] });
   }
 
+  const resolvedDurationMs =
+    typeof result.usageSummary?.durationMs === 'number'
+    && Number.isFinite(result.usageSummary.durationMs)
+    && result.usageSummary.durationMs > 0
+      ? Math.round(result.usageSummary.durationMs)
+      : undefined;
+
   const assistantMessage: AIChatMessage = {
     id: assistantMessageId,
     sessionId,
@@ -471,6 +478,7 @@ export const mapAgentRunResultToChatTurn = (
     blocks,
     status: result.status === 'error' ? 'failed' : 'complete',
     ...(errorText ? { errorMessage: errorText } : {}),
+    ...(resolvedDurationMs !== undefined ? { durationMs: resolvedDurationMs } : {}),
   };
 
   let pendingRun: AgentPendingRunSummary | undefined;

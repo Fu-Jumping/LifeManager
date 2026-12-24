@@ -192,3 +192,78 @@ export const toChatMessageQuickMode = (
   label: mode.label,
   skillName: mode.skillName,
 });
+
+export interface TimeAwareWelcomeConfig {
+  greeting: string;
+  modes: readonly AIQuickTaskModeDefinition[];
+}
+
+const pickWelcomeModes = (
+  ids: readonly AIQuickTaskModeId[],
+): readonly AIQuickTaskModeDefinition[] =>
+  ids
+    .map((id) => MODE_BY_ID.get(id))
+    .filter((mode): mode is AIQuickTaskModeDefinition => Boolean(mode));
+
+/**
+ * 按当前本地时段与工作日/周末，生成自然单行问候与场景优先的 4 张欢迎卡片。
+ * 所有时段均保留「本周复盘」与「快速记录」，其余两项随晨间排期/晚间日结/午后陪跑动态切换。
+ */
+export const getTimeAwareWelcomeConfig = (now: Date = new Date()): TimeAwareWelcomeConfig => {
+  const hour = now.getHours();
+  const day = now.getDay();
+  const isWeekend = day === 0 || day === 6;
+
+  if (hour >= 5 && hour < 12) {
+    return {
+      greeting: '早上好，今天想先推进哪件事？',
+      modes: pickWelcomeModes(
+        isWeekend
+          ? ['weekly-reflection', 'energy-planning', 'quick-capture', 'local-recall']
+          : ['energy-planning', 'quick-capture', 'academic-coaching', 'weekly-reflection'],
+      ),
+    };
+  }
+
+  if (hour >= 12 && hour < 14) {
+    return {
+      greeting: '中午好，需要记录或整理一下吗？',
+      modes: pickWelcomeModes(
+        isWeekend
+          ? ['weekly-reflection', 'quick-capture', 'local-recall', 'academic-coaching']
+          : ['quick-capture', 'energy-planning', 'academic-coaching', 'weekly-reflection'],
+      ),
+    };
+  }
+
+  if (hour >= 14 && hour < 18) {
+    return {
+      greeting: '下午好，接下来想推进什么？',
+      modes: pickWelcomeModes(
+        isWeekend
+          ? ['weekly-reflection', 'quick-capture', 'local-recall', 'academic-coaching']
+          : ['quick-capture', 'academic-coaching', 'local-recall', 'weekly-reflection'],
+      ),
+    };
+  }
+
+  if (hour >= 18 && hour < 22) {
+    return {
+      greeting: '晚上好，来收尾今天还是聊聊想法？',
+      modes: pickWelcomeModes(
+        isWeekend
+          ? ['weekly-reflection', 'daily-checkin', 'quick-capture', 'local-recall']
+          : ['daily-checkin', 'quick-capture', 'weekly-reflection', 'local-recall'],
+      ),
+    };
+  }
+
+  return {
+    greeting: '夜深了，简单收个尾或记下想法吧。',
+    modes: pickWelcomeModes(
+      isWeekend
+        ? ['weekly-reflection', 'daily-checkin', 'quick-capture', 'local-recall']
+        : ['daily-checkin', 'weekly-reflection', 'local-recall', 'quick-capture'],
+    ),
+  };
+};

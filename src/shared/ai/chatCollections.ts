@@ -51,6 +51,7 @@ export type ChatMessagePatch = Partial<Omit<AIChatMessage, 'id' | 'sessionId'>>;
 
 export type ChatCollectionMutation =
   | { type: 'saveSession'; session: AIChatSession }
+  | { type: 'renameSession'; sessionId: string; title: string }
   | { type: 'setSessionPinned'; sessionId: string; pinned: boolean; pinnedAt: string | null }
   | { type: 'archiveSession'; sessionId: string; archivedAt: string }
   | { type: 'markContextCleared'; sessionId: string; clearedAt: string }
@@ -417,6 +418,7 @@ export const getChatMutationReturnCollectionKeys = (
 ): readonly ChatCollectionKey[] => {
   switch (mutationType) {
     case 'saveSession':
+    case 'renameSession':
     case 'setSessionPinned':
     case 'archiveSession':
       return ['aiChatSessions'];
@@ -473,6 +475,24 @@ export const applyChatCollectionMutation = (
         upsertChatItemById(currentSessions, clonedSession),
         retentionArchivedAt,
       );
+      break;
+    }
+
+    case 'renameSession': {
+      const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      const normalizedTitle = Array.from(requireNonEmptyString(mutation.title, 'title').trim())
+        .slice(0, 40)
+        .join('');
+      const dedupedSessions = dedupeChatItemsById(currentSessions);
+      // 重命名刻意保留原 updatedAt，避免修改标题后改变会话所在时间分组。
+      nextSessions = dedupedSessions.map((session) => (
+        session.id === sessionId
+          ? {
+              ...session,
+              title: normalizedTitle,
+            }
+          : session
+      ));
       break;
     }
 

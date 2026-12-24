@@ -566,6 +566,7 @@ export interface AIChatMessage {
   clearedAt?: string | null;
   streamStatus?: string;
   quickMode?: AIChatMessageQuickMode;
+  durationMs?: number;
 }
 
 export interface AIActionPreview {

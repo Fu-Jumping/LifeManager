@@ -32,6 +32,7 @@ export interface AIChatRepository {
   readExecutions(sessionId: string): Promise<AIActionExecution[]>;
   readAllExecutions(): Promise<AIActionExecution[]>;
   saveSession(session: AIChatSession): Promise<AIChatSession[]>;
+  renameSession(sessionId: string, title: string): Promise<AIChatSession[]>;
   setSessionPinned(sessionId: string, pinned: boolean, pinnedAt?: string | null): Promise<AIChatSession[]>;
   archiveSession(sessionId: string, archivedAt: string): Promise<AIChatSession[]>;
   markContextCleared(sessionId: string, clearedAt: string): Promise<{
@@ -238,6 +239,25 @@ export const createAIChatRepository = (
       const result = applyChatCollectionMutation(
         { aiChatSessions: sessions },
         { type: 'saveSession', session },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatSessions;
+    },
+    renameSession: async (sessionId, title) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'renameSession',
+          sessionId,
+          title,
+        });
+        return ensureChatArray(result.collections.aiChatSessions);
+      }
+
+      const sessions = await readAllSessions();
+      const result = applyChatCollectionMutation(
+        { aiChatSessions: sessions },
+        { type: 'renameSession', sessionId, title },
       );
       await writeChangedViaAppRepo(result.changedKeys, result.collections);
       return result.collections.aiChatSessions;

@@ -492,4 +492,27 @@ describe('electron/storage/chatCollections', () => {
     expect(archivedRecord?.pinned).toBe(false);
     expect(archivedRecord?.pinnedAt).toBeNull();
   });
+
+  it('renames a session without mutating updatedAt and caps long titles at 40 code points', async () => {
+    const { store } = createMemoryStore({
+      aiChatSessions: [
+        createSession('s-rename', {
+          title: '旧标题',
+          updatedAt: '2026-04-01T08:00:00.000Z',
+        }),
+      ],
+    });
+
+    const longTitle = '这是一个超过四十个字符限制的测试对话标题用来验证截断逻辑是否安全不拆分字符🚀🌟✨🎉🔥';
+    await mutateChatCollections(store, {
+      type: 'renameSession',
+      sessionId: 's-rename',
+      title: `  ${longTitle}  `,
+    });
+
+    const renamed = readChatCollection(store, { target: 'activeSessions' })[0];
+    expect(renamed?.id).toBe('s-rename');
+    expect(Array.from(renamed?.title ?? '')).toHaveLength(40);
+    expect(renamed?.updatedAt).toBe('2026-04-01T08:00:00.000Z');
+  });
 });
