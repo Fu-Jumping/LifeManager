@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DailyWater, DietFavorite, DietRecord, SleepRecord } from '../types';
-import { createWellnessCommands } from './wellness';
+import {
+  createWellnessCommands,
+  DietFavoriteDuplicateNameError,
+  normalizeFavoriteNameKey,
+} from './wellness';
 
 const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
   id: 'sleep-1',
@@ -554,5 +558,99 @@ describe('wellness commands', () => {
 
     expect(result.created).toBe(true);
     expect(result.records.map((item) => item.id)).toEqual(['diet-1', 'diet-2']);
+  });
+
+  it('HLTHSTAT-7: enforces case-insensitive trimmed diet favorite uniqueness on create and rename without wiping metadata', async () => {
+    expect(normalizeFavoriteNameKey('  Coffee   Latte ')).toBe('coffee latte');
+
+    const coffee = createDietFavorite({
+      id: 'fav-coffee',
+      name: 'Coffee',
+      icons: ['FaMugHot'],
+      tags: ['homemade'],
+      feeling: 'light',
+    });
+    const tea = createDietFavorite({
+      id: 'fav-tea',
+      name: 'Tea',
+      icons: ['FaLeaf'],
+      tags: ['homemade'],
+      feeling: 'perfect',
+    });
+    let store: DietFavorite[] = [coffee, tea];
+    const writeDietFavorites = vi.fn(async (records: DietFavorite[]) => {
+      store = records;
+      return records;
+    });
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (records) => records,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => store,
+        writeDietFavorites,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    // 新增时 rejectIfDuplicateName 拒绝大小写/空白变体，不覆写原有 icons/tags/feeling
+    await expect(
+      commands.saveDietFavorite(
+        createDietFavorite({
+          id: 'fav-new',
+          name: '  coffee  ',
+          icons: [],
+          tags: [],
+          feeling: undefined,
+        }),
+        '2026-03-02T08:00:00.000Z',
+        { rejectIfDuplicateName: true },
+      ),
+    ).rejects.toBeInstanceOf(DietFavoriteDuplicateNameError);
+    expect(writeDietFavorites).not.toHaveBeenCalled();
+    expect(store[0]).toMatchObject({
+      id: 'fav-coffee',
+      name: 'Coffee',
+      icons: ['FaMugHot'],
+      tags: ['homemade'],
+      feeling: 'light',
+    });
+
+    // 重命名另一条常吃到大小写冲突名称时必须拒绝
+    await expect(
+      commands.saveDietFavorite(
+        { ...tea, name: 'coffee' },
+        '2026-03-02T08:05:00.000Z',
+      ),
+    ).rejects.toBeInstanceOf(DietFavoriteDuplicateNameError);
+    expect(writeDietFavorites).not.toHaveBeenCalled();
+
+    // 默认按名合并写入（无 rejectIfDuplicateName）传入空图标/空标签时，也不应抹掉已有元数据
+    const merged = await commands.saveDietFavorite(
+      createDietFavorite({
+        id: 'fav-upsert-from-timeline',
+        name: 'coffee',
+        icons: [],
+        tags: [],
+        feeling: undefined,
+      }),
+      '2026-03-02T08:10:00.000Z',
+    );
+    expect(merged.created).toBe(false);
+    expect(merged.record).toMatchObject({
+      id: 'fav-coffee',
+      icons: ['FaMugHot'],
+      tags: ['homemade'],
+      feeling: 'light',
+    });
+
+    // 同一常吃自身仅调整大小写允许通过
+    const selfRenamed = await commands.saveDietFavorite(
+      { ...merged.record, name: 'Coffee' },
+      '2026-03-02T08:15:00.000Z',
+    );
+    expect(selfRenamed.record.name).toBe('Coffee');
   });
 });

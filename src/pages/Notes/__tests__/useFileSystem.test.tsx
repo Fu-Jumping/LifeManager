@@ -835,4 +835,116 @@ describe('useFileSystem', () => {
     expect(writeFileMock).not.toHaveBeenCalled();
     expect(result.current.activeFile).toBeNull();
   });
+
+  it('NOTES-8: unlocks openingTargetPathRef and updates activeFile when renameNode completes during an in-flight openFile', async () => {
+    vi.useRealTimers();
+    let resolveReadB!: (res: { success: boolean; content: string }) => void;
+    readFileMock.mockImplementation((filePath: string) => {
+      if (filePath.endsWith('a.md')) {
+        return Promise.resolve({ success: true, content: 'A-content' });
+      }
+      if (filePath.endsWith('b.md')) {
+        return new Promise((resolve) => {
+          resolveReadB = resolve;
+        });
+      }
+      return Promise.resolve({ success: true, content: 'B-renamed-disk' });
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    // Start async openFile(b.md) -> openingTargetPathRef is now C:\notes\b.md
+    let openBPromise!: Promise<boolean>;
+    act(() => {
+      openBPromise = result.current.openFile('C:\\notes\\b.md');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Concurrently rename b.md -> b2.md while openFile(b.md) is still awaiting readFile
+    await act(async () => {
+      const renamed = await result.current.renameNode('C:\\notes\\b.md', 'C:\\notes\\b2.md');
+      expect(renamed).toBe(true);
+    });
+
+    // In-flight readFile(b.md) completes (read beat disk rename)
+    await act(async () => {
+      resolveReadB({ success: true, content: 'B-content' });
+      const opened = await openBPromise;
+      expect(opened).toBe(true);
+    });
+
+    expect(result.current.activeFile).toBe('C:\\notes\\b2.md');
+    expect(result.current.draftContent).toBe('B-content');
+
+    // Subsequent typing on b2.md must NOT be silently dropped by a leaked openingTargetPathRef
+    writeFileMock.mockClear();
+    act(() => {
+      result.current.updateDraft('C:\\notes\\b2.md', 'B-edited-after-rename');
+    });
+    expect(result.current.draftContent).toBe('B-edited-after-rename');
+
+    await act(async () => {
+      const flushed = await result.current.flushPendingSave('manual');
+      expect(flushed).toBe(true);
+    });
+    expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\b2.md', 'B-edited-after-rename');
+  });
+
+  it('NOTES-8: retries readFile on relocated path when moveNode wins on disk during an in-flight openFile', async () => {
+    vi.useRealTimers();
+    let resolveReadOld!: (res: { success: boolean; content?: string; error?: string }) => void;
+    readFileMock.mockImplementation((filePath: string) => {
+      if (filePath.endsWith('folder\\c.md')) {
+        return new Promise((resolve) => {
+          resolveReadOld = resolve;
+        });
+      }
+      if (filePath.endsWith('moved\\c.md')) {
+        return Promise.resolve({ success: true, content: 'C-moved-content' });
+      }
+      return Promise.resolve({ success: true, content: 'init' });
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    let openCPromise!: Promise<boolean>;
+    act(() => {
+      openCPromise = result.current.openFile('C:\\notes\\folder\\c.md');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Concurrently move folder -> moved while readFile(folder\c.md) is in flight
+    await act(async () => {
+      const moved = await result.current.moveNode('C:\\notes\\folder', 'C:\\notes\\moved');
+      expect(moved).toBe(true);
+    });
+
+    // Old path read fails with ENOENT because move won on disk -> hook retries moved\c.md cleanly
+    await act(async () => {
+      resolveReadOld({ success: false, error: 'ENOENT' });
+      const opened = await openCPromise;
+      expect(opened).toBe(true);
+    });
+
+    expect(result.current.activeFile).toBe('C:\\notes\\moved\\c.md');
+    expect(result.current.draftContent).toBe('C-moved-content');
+
+    writeFileMock.mockClear();
+    act(() => {
+      result.current.updateDraft('C:\\notes\\moved\\c.md', 'C-typed-after-move');
+    });
+    await act(async () => {
+      const flushed = await result.current.flushPendingSave('manual');
+      expect(flushed).toBe(true);
+    });
+    expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\moved\\c.md', 'C-typed-after-move');
+  });
 });

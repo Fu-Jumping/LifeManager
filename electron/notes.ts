@@ -1060,7 +1060,11 @@ export const setupNotesHandlers = () => {
         assertNoBackupInFlight();
         await assertValidMoveTarget(safeOldPath, safeNewPath);
         await renameWithRetry(safeOldPath, safeNewPath);
-        await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
+        try {
+          await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
+        } catch (metaError) {
+          console.warn('[notes] Metadata migration after rename failed:', metaError);
+        }
         const renamedStat = await fs.stat(safeNewPath).catch(() => null);
         if (renamedStat?.isDirectory()) {
           await syncAllNotesFtsBestEffort(root);
@@ -1146,7 +1150,11 @@ export const setupNotesHandlers = () => {
         assertNoBackupInFlight();
         await assertValidMoveTarget(safeSourcePath, safeTargetPath);
         await renameWithRetry(safeSourcePath, safeTargetPath);
-        await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
+        try {
+          await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
+        } catch (metaError) {
+          console.warn('[notes] Metadata migration after move failed:', metaError);
+        }
         const movedStat = await fs.stat(safeTargetPath).catch(() => null);
         if (movedStat?.isDirectory()) {
           await syncAllNotesFtsBestEffort(root);

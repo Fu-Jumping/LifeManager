@@ -27,15 +27,20 @@ const {
   saveDietRecordMock: vi.fn(async (record: unknown) => ({ record, created: true })),
 }));
 
-vi.mock('../../../commands/wellness', () => ({
-  saveDietFavorite: saveDietFavoriteMock,
-  softDeleteDietFavorite: softDeleteDietFavoriteMock,
-  markDietFavoriteUsed: markDietFavoriteUsedMock,
-  saveDietRecord: saveDietRecordMock,
-}));
+vi.mock('../../../commands/wellness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../commands/wellness')>();
+  return {
+    ...actual,
+    saveDietFavorite: saveDietFavoriteMock,
+    softDeleteDietFavorite: softDeleteDietFavoriteMock,
+    markDietFavoriteUsed: markDietFavoriteUsedMock,
+    saveDietRecord: saveDietRecordMock,
+  };
+});
 
 vi.mock('../../../services/db', () => ({
   getDB: getDBMock,
+  updateDB: vi.fn(async () => ({})),
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
@@ -203,6 +208,8 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     await waitFor(() => {
       expect(saveDietFavoriteMock).toHaveBeenCalledWith(
         expect.objectContaining({ name: '番茄鸡蛋面' }),
+        expect.any(String),
+        { rejectIfDuplicateName: true },
       );
     });
     expect(screen.getByTestId('health-toast').textContent).toContain('已加入常吃菜谱');
@@ -282,6 +289,8 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     await waitFor(() => {
       expect(saveDietFavoriteMock).toHaveBeenCalledWith(
         expect.objectContaining({ name: '牛油果鸡肉卷' }),
+        expect.any(String),
+        { rejectIfDuplicateName: true },
       );
     });
     // 添加后浮层保持开启，且「最近用过」文字拆入独立 span 防止标签被截断
@@ -307,5 +316,46 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
       4,
     );
     expect(map.get('酸奶')).toBe('snack');
+  });
+
+  it('HLTHSTAT-7: rejects case-variant and whitespace-variant duplicate adds and renames cleanly', async () => {
+    getDBMock.mockResolvedValue({
+      dietFavorites: [
+        favorite({
+          id: 'fav-coffee',
+          name: 'Coffee Latte',
+          icons: ['FaMugHot'],
+          tags: ['homemade'],
+          feeling: 'light',
+        }),
+        favorite({ id: 'fav-tea', name: 'Green Tea', feeling: 'perfect' }),
+      ],
+    });
+
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    // 添加大小写及多余空格变体 → 直接拦截，绝不调用 saveDietFavorite 覆写元数据
+    const addInput = await screen.findByLabelText('新增常吃菜名');
+    fireEvent.change(addInput, { target: { value: '  coffee   latte ' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
+
+    // 重命名另一条常吃到大小写变体 → 同样拦截
+    fireEvent.click(await screen.findByTestId('fav-rename-fav-tea'));
+    const renameInput = await screen.findByDisplayValue('Green Tea');
+    fireEvent.change(renameInput, { target: { value: 'coffee latte' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
 });

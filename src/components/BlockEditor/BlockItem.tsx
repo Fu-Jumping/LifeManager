@@ -119,10 +119,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const pendingShortcutCaretRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
+  const prevBlockIdRef = useRef(block.id);
   const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.src);
 
   // Set initial content and update if block.id changes (recycling component)
   useLayoutEffect(() => {
+    if (prevBlockIdRef.current !== block.id) {
+      prevBlockIdRef.current = block.id;
+      isComposingRef.current = false;
+    }
     if (block.type === 'image') return;
     const el = contentRef.current;
     if (!el) return;
@@ -132,7 +138,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const isActive = document.activeElement === el;
       const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
 
-      if (!isActive || isEmpty || hasPendingShortcutCaret) {
+      if (!isComposingRef.current && (!isActive || isEmpty || hasPendingShortcutCaret)) {
         el.innerHTML = block.content;
         const nextEmpty = !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '';
         el.setAttribute('data-empty', nextEmpty ? 'true' : 'false');
@@ -147,17 +153,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   }, [block.id, block.type, block.content]);
 
-  const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
-    if (readOnly) return;
+  const commitContentFromElement = (target: HTMLDivElement) => {
     // Only update content if it actually changed to avoid cursor jumping
     // (React sometimes triggers onInput for other reasons)
-    const newContent = e.currentTarget.innerHTML;
+    const newContent = target.innerHTML;
 
     // Update data-empty attribute dynamically for immediate CSS feedback
     const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
-    e.currentTarget.setAttribute('data-empty', isEmpty ? 'true' : 'false');
+    target.setAttribute('data-empty', isEmpty ? 'true' : 'false');
 
-    const text = e.currentTarget.textContent || '';
+    const text = target.textContent || '';
 
     if (block.type === 'p') {
       const shortcut = matchParagraphShortcut(text);
@@ -167,9 +172,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
           const selection = window.getSelection();
           if (selection && selection.rangeCount > 0) {
             const range = selection.getRangeAt(0);
-            if (range?.endContainer && e.currentTarget.contains(range.endContainer)) {
+            if (range?.endContainer && target.contains(range.endContainer)) {
               const preRange = range.cloneRange();
-              preRange.selectNodeContents(e.currentTarget);
+              preRange.selectNodeContents(target);
               preRange.setEnd(range.endContainer, range.endOffset);
               caretOffset = preRange.toString().length;
             }
@@ -181,9 +186,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
         const nextCaretOffset = Math.max(0, caretOffset - shortcut.prefixLength);
         const escapedContent = escapeHtml(shortcut.content);
         pendingShortcutCaretRef.current = nextCaretOffset;
-        e.currentTarget.textContent = shortcut.content;
-        e.currentTarget.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
-        placeCaretAtOffset(e.currentTarget, nextCaretOffset);
+        target.textContent = shortcut.content;
+        target.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
+        placeCaretAtOffset(target, nextCaretOffset);
 
         updateBlock(block.id, {
           type: shortcut.type,
@@ -199,9 +204,40 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
+  const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const target = e.currentTarget;
+    const newContent = target.innerHTML;
+    const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
+    target.setAttribute('data-empty', isEmpty ? 'true' : 'false');
+
+    // NOTES-10: 输入法组字期间禁止触发块快捷转换或防抖保存，避免未上屏拼音污染 DOM/落库。
+    const nativeEvent = e.nativeEvent as InputEvent & { inputType?: string };
+    if (
+      isComposingRef.current
+      || Boolean(nativeEvent?.isComposing)
+      || nativeEvent?.inputType === 'insertCompositionText'
+    ) {
+      return;
+    }
+
+    commitContentFromElement(target);
+  };
+
+  const handleCompositionStart = () => {
+    if (readOnly) return;
+    isComposingRef.current = true;
+  };
+
+  const handleCompositionEnd = (e: React.CompositionEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    isComposingRef.current = false;
+    commitContentFromElement(e.currentTarget);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
-    if (isImeComposingEvent(e)) return;
+    if (isComposingRef.current || isImeComposingEvent(e)) return;
     if (block.type === 'image') {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -480,6 +516,8 @@ const BlockItem: React.FC<BlockItemProps> = ({
     contentEditable: !readOnly,
     className: `block-content-editable block-${block.type}`,
     onInput: handleInput,
+    onCompositionStart: handleCompositionStart,
+    onCompositionEnd: handleCompositionEnd,
     onPaste: handlePaste,
     onKeyDown: handleKeyDown,
     suppressContentEditableWarning: true,

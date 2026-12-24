@@ -9,8 +9,13 @@ import { HealthToastProvider } from './HealthToast';
 import { HealthCsvProvider } from './HealthPageChrome';
 import { DB_UPDATED_EVENT } from '../../../services/db';
 
-const { getDBMock } = vi.hoisted(() => ({
+const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
+  saveSleepRecordMock: vi.fn(async (record: SleepRecord) => ({
+    record,
+    records: [record],
+    created: true,
+  })),
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -19,11 +24,7 @@ vi.mock('../../../services/db', () => ({
 }));
 
 vi.mock('../../../commands/wellness', () => ({
-  saveSleepRecord: vi.fn(async (record: SleepRecord) => ({
-    record,
-    records: [record],
-    created: true,
-  })),
+  saveSleepRecord: saveSleepRecordMock,
 }));
 
 vi.mock('../../../components/Sleep/SleepRecordModal', () => ({
@@ -139,5 +140,54 @@ describe('SleepHealthSection refresh behavior', () => {
     expect(await screen.findByTestId('sleep-nap-only-summary')).toBeInTheDocument();
     expect(screen.getByTestId('sleep-nap-total-duration')).toHaveTextContent('0h 30m');
     expect(screen.getByTestId('sleep-nap-list')).toHaveTextContent('13:00 → 13:30');
+  });
+
+  it('HLTHSTAT-6: flushes pending typed memo for the previous date on non-blurring date transition within 600ms', async () => {
+    const day1 = dayjs('2026-05-10');
+    const day2 = dayjs('2026-05-11');
+    const rec1 = createSleepRecord({ id: 'sleep-day-1', date: '2026-05-10', memo: '旧备注' });
+    const rec2 = createSleepRecord({ id: 'sleep-day-2', date: '2026-05-11', memo: '次日备注' });
+    getDBMock.mockResolvedValue({ sleepRecords: [rec1, rec2] });
+
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={day1} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const memoInput = await screen.findByTestId('sleep-note-input');
+    expect(memoInput).toHaveValue('旧备注');
+
+    // 输入新备注但不失焦、不等待 600ms 防抖结束，直接切换 selectedDate
+    fireEvent.change(memoInput, { target: { value: '切日前刚打的备注' } });
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={day2} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    // 必须先把上一日的未保存备注落库，同时界面切到次日备注
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-day-1',
+          date: '2026-05-10',
+          memo: '切日前刚打的备注',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+    expect(screen.getByTestId('sleep-note-input')).toHaveValue('次日备注');
   });
 });

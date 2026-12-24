@@ -701,4 +701,131 @@ describe('NotesPage UI', () => {
       await Promise.resolve();
     });
   });
+
+  it('NOTES-7: early rename and delete before initial readMeta resolves migrate disk metadata without writing stale old paths', async () => {
+    // Part A: early rename before initial readMeta finishes
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\old.md';
+    hookState.fileTree = [
+      { key: 'C:\\notes\\old.md', title: 'old.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\other.md', title: 'other.md', isLeaf: true, type: 'file' },
+    ];
+    hookState.renameNode.mockReset();
+    hookState.renameNode.mockResolvedValue(true);
+
+    let resolveInitialMeta!: (res: {
+      success: boolean;
+      meta: { version: 1; docs: Record<string, { tags: string[]; starred?: boolean }> };
+    }) => void;
+    readMetaMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveInitialMeta = resolve;
+      }),
+    );
+
+    const { unmount } = render(<NotesPage />);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    // Rename old.md -> renamed.md BEFORE initial readMeta resolves
+    const titleInput = screen.getByLabelText('文档标题');
+    fireEvent.change(titleInput, { target: { value: 'renamed' } });
+    fireEvent.blur(titleInput);
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith('C:\\notes\\old.md', 'C:\\notes\\renamed.md');
+    });
+    expect(writeMetaMock).not.toHaveBeenCalled();
+
+    // Now initial readMeta resolves with stale pre-rename disk snapshot containing 'old.md'
+    await act(async () => {
+      resolveInitialMeta({
+        success: true,
+        meta: {
+          version: 1,
+          docs: {
+            'old.md': { tags: ['核心'], starred: true },
+            'other.md': { tags: ['保留'] },
+          },
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledTimes(1);
+    });
+    expect(writeMetaMock).toHaveBeenCalledWith({
+      version: 1,
+      docs: {
+        'renamed.md': { tags: ['核心'], starred: true },
+        'other.md': { tags: ['保留'] },
+      },
+      expectedRootPath: 'C:\\notes',
+    });
+    unmount();
+
+    // Part B: early delete before initial readMeta finishes must not resurrect deleted note metadata
+    writeMetaMock.mockClear();
+    readMetaMock.mockClear();
+    hookState.activeFile = 'C:\\notes\\gone.md';
+    hookState.fileTree = [
+      { key: 'C:\\notes\\gone.md', title: 'gone.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\keep.md', title: 'keep.md', isLeaf: true, type: 'file' },
+    ];
+    hookState.deleteNode.mockReset();
+    hookState.deleteNode.mockResolvedValue(true);
+
+    let resolveDeleteInitialMeta!: (res: {
+      success: boolean;
+      meta: { version: 1; docs: Record<string, { tags: string[]; starred?: boolean }> };
+    }) => void;
+    readMetaMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveDeleteInitialMeta = resolve;
+      }),
+    );
+
+    render(<NotesPage />);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('删除此文档'));
+    const confirmDeleteBtn = await screen.findByRole('button', { name: /删\s*除/ });
+    fireEvent.click(confirmDeleteBtn);
+
+    await waitFor(() => {
+      expect(hookState.deleteNode).toHaveBeenCalledWith('C:\\notes\\gone.md');
+    });
+
+    await act(async () => {
+      resolveDeleteInitialMeta({
+        success: true,
+        meta: {
+          version: 1,
+          docs: {
+            'gone.md': { tags: ['已删'], starred: true },
+            'keep.md': { tags: ['常驻'] },
+          },
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledTimes(1);
+    });
+    expect(writeMetaMock).toHaveBeenCalledWith({
+      version: 1,
+      docs: {
+        'keep.md': { tags: ['常驻'] },
+      },
+      expectedRootPath: 'C:\\notes',
+    });
+  });
 });

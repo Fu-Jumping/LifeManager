@@ -158,4 +158,60 @@ describe('sleepImport', () => {
       memo: '午睡',
     });
   });
+
+  it('HLTHSTAT-4: treats unquoted mid-field quotes literally without swallowing subsequent rows', () => {
+    const csv = [
+      '日期,入睡时间,起床时间,睡眠质量,备注',
+      '2026-05-01,23:00,07:00,4,看27"显示器太晚',
+      '2026-05-02,23:10,07:10,5,看27"和32"双屏后早睡',
+      '2026-05-03,22:50,06:50,4,正常作息',
+    ].join('\n');
+
+    const table = parseCsvTable(csv);
+    expect(table.warnings).toEqual([]);
+    expect(table.rows).toHaveLength(3);
+    expect(table.rows[0]['备注']).toBe('看27"显示器太晚');
+    expect(table.rows[1]['备注']).toBe('看27"和32"双屏后早睡');
+    expect(table.rows[2]['备注']).toBe('正常作息');
+
+    const drafts = parseMappedSleepCsv(table, {
+      date: '日期',
+      bedTime: '入睡时间',
+      wakeTime: '起床时间',
+      quality: '睡眠质量',
+      memo: '备注',
+    });
+    expect(drafts).toHaveLength(3);
+    expect(drafts.map((item) => item.date)).toEqual(['2026-05-01', '2026-05-02', '2026-05-03']);
+  });
+
+  it('HLTHSTAT-4: recovers subsequent rows and emits a warning on unclosed opening quotes', () => {
+    const eofUnclosedCsv = [
+      '日期,入睡时间,起床时间,睡眠质量,备注',
+      '2026-05-01,23:00,07:00,4,"忘记闭合引号',
+      '2026-05-02,23:15,07:15,5,正常记录A',
+      '2026-05-03,22:45,06:45,4,正常记录B',
+    ].join('\n');
+
+    const table1 = parseCsvTable(eofUnclosedCsv);
+    expect(table1.warnings?.length).toBeGreaterThan(0);
+    expect(table1.warnings?.[0]).toContain('第 2 行');
+    expect(table1.rows).toHaveLength(3);
+    expect(table1.rows[1]['日期']).toBe('2026-05-02');
+    expect(table1.rows[1]['备注']).toBe('正常记录A');
+    expect(table1.rows[2]['日期']).toBe('2026-05-03');
+
+    const unclosedBeforeQuotedCsv = [
+      '日期,入睡时间,起床时间,睡眠质量,备注',
+      '2026-05-01,23:00,07:00,4,"忘记闭合引号',
+      '2026-05-02,23:15,07:15,5,"正常带逗号,备注"',
+    ].join('\n');
+
+    const table2 = parseCsvTable(unclosedBeforeQuotedCsv);
+    expect(table2.warnings?.length).toBeGreaterThan(0);
+    expect(table2.warnings?.[0]).toContain('第 2 行');
+    expect(table2.rows).toHaveLength(2);
+    expect(table2.rows[1]['日期']).toBe('2026-05-02');
+    expect(table2.rows[1]['备注']).toBe('正常带逗号,备注');
+  });
 });

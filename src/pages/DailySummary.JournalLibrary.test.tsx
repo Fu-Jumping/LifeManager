@@ -471,4 +471,65 @@ describe('DailySummary journal library integration', () => {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
     }
   });
+
+  it('NOTES-10: does not clobber concurrent fast typing when createIfMissing auto-init resolves with existing DB entry', async () => {
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({ journals: {} }),
+    );
+
+    let resolveCreateIfMissing!: (res: {
+      success: boolean;
+      journal: { date: string; lifeLog: string };
+      journals: Record<string, { date: string; lifeLog: string }>;
+      filePath: string;
+    }) => void;
+
+    upsertEntryMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveCreateIfMissing = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '',
+        createIfMissing: true,
+      });
+    });
+
+    // User immediately starts typing before createIfMissing resolves
+    fireEvent.change(editor, { target: { value: '用户抢先输入的新日记' } });
+    expect(editor).toHaveValue('用户抢先输入的新日记');
+
+    // Now createIfMissing returns an older entry that existed on disk
+    await act(async () => {
+      resolveCreateIfMissing({
+        success: true,
+        journal: { date: '2026-03-18', lifeLog: '后端旧记录不应覆盖' },
+        journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '后端旧记录不应覆盖' } },
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Editor must preserve the user's concurrent typing, NOT revert to the old DB snapshot
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('用户抢先输入的新日记');
+
+    // Debounced save then persists the user's typed content
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '用户抢先输入的新日记',
+      });
+    });
+  });
 });

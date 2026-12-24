@@ -588,32 +588,50 @@ export const useFileSystem = () => {
           }
         }
 
-        const res = await api.readFile(path);
+        // NOTES-8: 若在途期间发生了 renameNode/moveNode，openingTargetPathRef 会同步改写为新路径；
+        // 读取与落态均以当前追踪路径为准，并在失败时沿新路径重试，finally 仅校验 requestId 以彻底防止锁死。
+        let currentTargetPath = openingTargetPathRef.current ?? path;
+        let res = await api.readFile(currentTargetPath);
+        let relocateReadRetries = 0;
+        while (
+          requestId === openRequestIdRef.current
+          && (!res.success || typeof res.content !== 'string')
+          && openingTargetPathRef.current
+          && !isSamePath(openingTargetPathRef.current, currentTargetPath)
+          && relocateReadRetries < MAX_RELOCATED_WRITE_RETRIES
+        ) {
+          relocateReadRetries += 1;
+          currentTargetPath = openingTargetPathRef.current;
+          res = await api.readFile(currentTargetPath);
+        }
         if (requestId !== openRequestIdRef.current) {
           return false;
         }
 
+        const resolvedPath = openingTargetPathRef.current ?? currentTargetPath;
+        const resolvedPathKey = normalizePathKey(resolvedPath);
+
         if (res.success && typeof res.content === 'string') {
           syncMissingTarget(null);
-          syncActiveFile(path);
+          syncActiveFile(resolvedPath);
           syncDraftContent(res.content);
           syncPersistedContent(res.content);
-          const hasPending = pendingSaveRef.current.has(pathKey);
+          const hasPending = pendingSaveRef.current.has(resolvedPathKey);
           setSaveState(hasPending ? 'dirty' : 'idle');
           if (!hasPending && pendingSaveRef.current.size === 0) {
             clearRendererDirty('notes-editor');
           }
           if (!isFigmaNotesPreview()) {
-            writeLastActiveFile('notes', path);
+            writeLastActiveFile('notes', resolvedPath);
           }
           if (pushHistory) {
             updateNavigation((prev) => {
               const prefix = prev.stack.slice(0, prev.index + 1);
               const lastPath = prefix[prefix.length - 1];
-              if (lastPath && isSamePath(lastPath, path)) {
+              if (lastPath && isSamePath(lastPath, resolvedPath)) {
                 return prev;
               }
-              const stack = [...prefix, path];
+              const stack = [...prefix, resolvedPath];
               return { stack, index: stack.length - 1 };
             });
           }
@@ -629,7 +647,7 @@ export const useFileSystem = () => {
         message.error(toAppUserFriendlyError(error, '读取笔记内容失败'));
         return false;
       } finally {
-        if (requestId === openRequestIdRef.current && openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+        if (requestId === openRequestIdRef.current) {
           openingTargetPathRef.current = null;
         }
       }

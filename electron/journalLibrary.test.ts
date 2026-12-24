@@ -651,4 +651,123 @@ describe('journal library backend', () => {
       memDb.close();
     }
   });
+
+  it('NOTES-9: serializes mkdir inside mirrorQueue and reads latest DB state so concurrent write/read/reconcile never revert .md mirror', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    const root = 'C:\\Documents\\LifeManager\\Journals';
+    const filePath = path.join(root, '2026', '2026-03', '2026-03-18.md');
+    const writtenContents: string[] = [];
+    let latestDiskMirror = '';
+    const tempContents = new Map<string, string>();
+
+    fsMock.writeFile.mockImplementation(async (target: string, content: string) => {
+      tempContents.set(path.resolve(target), content);
+    });
+    fsMock.rename.mockImplementation(async (src: string, dest: string) => {
+      const content = tempContents.get(path.resolve(src)) ?? '';
+      tempContents.delete(path.resolve(src));
+      if (path.resolve(dest) === path.resolve(filePath)) {
+        latestDiskMirror = content;
+        writtenContents.push(content);
+      }
+    });
+
+    // Case 1: write-file v1 pauses on mkdir while write-file v2 commits to DB -> mirror must NEVER revert to v1
+    let releaseFirstMkdir!: () => void;
+    let mkdirCalls = 0;
+    fsMock.mkdir.mockImplementation(async () => {
+      mkdirCalls += 1;
+      if (mkdirCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstMkdir = resolve;
+        });
+      }
+    });
+
+    const writeHandler = handlers.get('journal-library:write-file')!;
+    const upsertHandler = handlers.get('journal-library:upsert-entry')!;
+    const readHandler = handlers.get('journal-library:read-file')!;
+
+    const writeV1Promise = writeHandler({}, filePath, 'v1-old');
+    await vi.waitFor(() => {
+      expect(mkdirCalls).toBe(1);
+    });
+
+    // While v1's mirror mkdir is blocked inside mirrorQueue, v2 commits to main DB
+    const writeV2Promise = writeHandler({}, filePath, 'v2-latest');
+    await vi.waitFor(() => {
+      expect(journalsState.data.journals['2026-03-18']?.lifeLog).toBe('v2-latest');
+    });
+
+    releaseFirstMkdir();
+    await Promise.all([writeV1Promise, writeV2Promise]);
+
+    expect(latestDiskMirror).toBe('v2-latest');
+    expect(writtenContents.every((content) => content === 'v2-latest')).toBe(true);
+
+    // Case 2: read-file pauses on mkdir while upsert-entry updates DB to v3 -> read-file must NEVER overwrite mirror with stale v2
+    writtenContents.length = 0;
+    mkdirCalls = 0;
+    let releaseReadMkdir!: () => void;
+    fsMock.mkdir.mockImplementation(async () => {
+      mkdirCalls += 1;
+      if (mkdirCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseReadMkdir = resolve;
+        });
+      }
+    });
+
+    const readPromise = readHandler({}, filePath);
+    await vi.waitFor(() => {
+      expect(mkdirCalls).toBe(1);
+    });
+
+    const upsertV3Promise = upsertHandler({}, {
+      date: '2026-03-18',
+      lifeLog: 'v3-from-upsert',
+      showInLibrary: true,
+    });
+    await vi.waitFor(() => {
+      expect(journalsState.data.journals['2026-03-18']?.lifeLog).toBe('v3-from-upsert');
+    });
+
+    releaseReadMkdir();
+    const [readRes, upsertRes] = await Promise.all([readPromise, upsertV3Promise]);
+    expect(readRes).toEqual({ success: true, content: 'v2-latest' });
+    expect(upsertRes.success).toBe(true);
+    expect(latestDiskMirror).toBe('v3-from-upsert');
+    expect(writtenContents.every((content) => content === 'v3-from-upsert')).toBe(true);
+
+    // Case 3: DB swapped & reconcileJournalLibraryMirror runs while an earlier mirror task is paused -> mirror reflects restored v4
+    writtenContents.length = 0;
+    mkdirCalls = 0;
+    let releaseRestoreMkdir!: () => void;
+    fsMock.mkdir.mockImplementation(async () => {
+      mkdirCalls += 1;
+      if (mkdirCalls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseRestoreMkdir = resolve;
+        });
+      }
+    });
+    fsMock.readdir.mockResolvedValue([]);
+
+    const preRestoreWrite = writeHandler({}, filePath, 'v3-before-restore');
+    await vi.waitFor(() => {
+      expect(mkdirCalls).toBe(1);
+    });
+
+    journalsState.data.journals = {
+      '2026-03-18': { date: '2026-03-18', lifeLog: 'v4-restored', showInLibrary: true },
+    };
+    const reconcilePromise = mod.reconcileJournalLibraryMirror(root, journalsState.data.journals);
+
+    releaseRestoreMkdir();
+    await Promise.all([preRestoreWrite, reconcilePromise]);
+    expect(latestDiskMirror).toBe('v4-restored');
+    expect(writtenContents.every((content) => content === 'v4-restored')).toBe(true);
+  });
 });

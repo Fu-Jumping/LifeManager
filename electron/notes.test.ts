@@ -865,4 +865,72 @@ describe('electron notes handlers', () => {
       ]),
     );
   });
+
+  it('NOTES-7: treats transient note-meta.json write lock as non-fatal warning after rename/move already succeeded on disk', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const existingMeta = {
+        version: 1,
+        docs: {
+          'draft.md': { tags: ['重点'], starred: true },
+          'renamed.md': { tags: ['重点'], starred: true },
+        },
+      };
+
+      fsMock.access.mockImplementation(async (targetPath: string) => {
+        if (targetPath.endsWith('renamed.md') || targetPath.endsWith('archive\\renamed.md')) {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+        return undefined;
+      });
+      fsMock.stat.mockImplementation(async (targetPath: string) => {
+        if (targetPath.endsWith('\\Notes') || targetPath.endsWith('\\Notes\\archive')) {
+          return { isDirectory: () => true, isFile: () => false };
+        }
+        return { isDirectory: () => false, isFile: () => true };
+      });
+      fsMock.readFile.mockResolvedValue(JSON.stringify(existingMeta));
+      fsMock.rename.mockResolvedValue(undefined);
+      // Simulate AV/cloud sync locking .lifemanager/note-meta.json while note rename/move itself succeeds
+      fsMock.writeFile.mockRejectedValue(Object.assign(new Error('EBUSY: note-meta locked'), { code: 'EBUSY' }));
+
+      const renameHandler = handlers.get('notes:rename')!;
+      const renameRes = await renameHandler(
+        {},
+        'C:\\Documents\\LifeManager\\Notes\\draft.md',
+        'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+      );
+      expect(renameRes).toEqual({ success: true });
+      expect(fsMock.rename).toHaveBeenCalledWith(
+        'C:\\Documents\\LifeManager\\Notes\\draft.md',
+        'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[notes] Metadata migration after rename failed:',
+        expect.objectContaining({ code: 'EBUSY' }),
+      );
+
+      warnSpy.mockClear();
+      const moveHandler = handlers.get('notes:move')!;
+      const moveRes = await moveHandler(
+        {},
+        'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+        'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
+      );
+      expect(moveRes).toEqual({ success: true });
+      expect(fsMock.rename).toHaveBeenCalledWith(
+        'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+        'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[notes] Metadata migration after move failed:',
+        expect.objectContaining({ code: 'EBUSY' }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

@@ -81,7 +81,7 @@ export interface WellnessCommands {
   saveDietFavorite: (
     favorite: DietFavorite,
     nowIso?: string,
-    options?: { rejectIfDeleted?: boolean },
+    options?: { rejectIfDeleted?: boolean; rejectIfDuplicateName?: boolean },
   ) => Promise<SaveDietFavoriteResult>;
   softDeleteDietFavorite: (
     favoriteId: string,
@@ -125,28 +125,23 @@ const resolveExistingSleepIndex = (records: SleepRecord[], draft: SleepRecord): 
 const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): number =>
   records.findIndex((record) => record.id === draft.id);
 
-const normalizeFavoriteNameKey = (name: string): string =>
-  name.trim().replace(/\s+/g, ' ').toLowerCase();
+export const DIET_FAVORITE_DUPLICATE_NAME_MESSAGE = '这道菜已经在常吃列表里了';
 
-const resolveExistingDietFavoriteIndex = (
-  favorites: DietFavorite[],
-  draft: DietFavorite,
-): number => {
-  const byId = favorites.findIndex((favorite) => favorite.id === draft.id);
-  if (byId >= 0) {
-    return byId;
+export class DietFavoriteDuplicateNameError extends Error {
+  readonly code = 'DUPLICATE_DIET_FAVORITE_NAME';
+
+  constructor(message = DIET_FAVORITE_DUPLICATE_NAME_MESSAGE) {
+    super(message);
+    this.name = 'DietFavoriteDuplicateNameError';
   }
-  if (draft.deletedAt) {
-    return -1;
-  }
-  const nameKey = normalizeFavoriteNameKey(draft.name);
-  if (!nameKey) {
-    return -1;
-  }
-  return favorites.findIndex(
-    (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === nameKey,
-  );
-};
+}
+
+export const isDietFavoriteDuplicateNameError = (error: unknown): boolean =>
+  error instanceof DietFavoriteDuplicateNameError
+  || (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'DUPLICATE_DIET_FAVORITE_NAME');
+
+export const normalizeFavoriteNameKey = (name: string): string =>
+  name.trim().replace(/\s+/g, ' ').toLowerCase();
 
 const normalizeSleepRecord = (
   record: SleepRecord,
@@ -210,12 +205,24 @@ const normalizeDietFavorite = (
   nowIso: string,
   existing?: DietFavorite,
 ): DietFavorite => {
+  const isNameMatchedUpsert = Boolean(existing && existing.id !== favorite.id);
+  const resolvedIcons = isNameMatchedUpsert
+    ? (favorite.icons && favorite.icons.length > 0 ? favorite.icons : (existing?.icons ?? []))
+    : (favorite.icons ?? existing?.icons ?? []);
+  const resolvedTags = isNameMatchedUpsert
+    ? (favorite.tags && favorite.tags.length > 0 ? favorite.tags : (existing?.tags ?? []))
+    : (favorite.tags ?? existing?.tags ?? []);
+  const resolvedFeeling = isNameMatchedUpsert
+    ? (favorite.feeling !== undefined ? favorite.feeling : existing?.feeling)
+    : favorite.feeling;
+
   const normalized: DietFavorite = {
     ...(existing ?? {}),
     ...favorite,
     id: existing?.id ?? favorite.id,
-    icons: favorite.icons ?? existing?.icons ?? [],
-    tags: favorite.tags ?? existing?.tags ?? [],
+    icons: resolvedIcons,
+    tags: resolvedTags,
+    feeling: resolvedFeeling,
     createdAt: favorite.createdAt ?? existing?.createdAt ?? nowIso,
     updatedAt: nowIso,
     lastUsedAt:
@@ -380,14 +387,34 @@ export const createWellnessCommands = (
   const saveDietFavorite = (
     favorite: DietFavorite,
     nowIso = new Date().toISOString(),
-    options?: { rejectIfDeleted?: boolean },
+    options?: { rejectIfDeleted?: boolean; rejectIfDuplicateName?: boolean },
   ): Promise<SaveDietFavoriteResult> => enqueueCollectionOp('dietFavorites', async () => {
     const favorites = await wellnessRepo.readDietFavorites();
-    const existingIndex = resolveExistingDietFavoriteIndex(favorites, favorite);
-    const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
-    if (options?.rejectIfDeleted && existingFavorite?.deletedAt) {
+    const byIdIndex = favorites.findIndex((item) => item.id === favorite.id);
+    const existingById = byIdIndex >= 0 ? favorites[byIdIndex] : undefined;
+    if (options?.rejectIfDeleted && existingById?.deletedAt) {
       throw new Error('该常吃项已被删除');
     }
+
+    const nameKey = !favorite.deletedAt ? normalizeFavoriteNameKey(favorite.name) : '';
+    const conflictingByNameIndex = nameKey
+      ? favorites.findIndex(
+        (item) => !item.deletedAt
+          && item.id !== favorite.id
+          && normalizeFavoriteNameKey(item.name) === nameKey,
+      )
+      : -1;
+
+    if (byIdIndex >= 0 && conflictingByNameIndex >= 0) {
+      throw new DietFavoriteDuplicateNameError();
+    }
+
+    if (byIdIndex < 0 && conflictingByNameIndex >= 0 && options?.rejectIfDuplicateName) {
+      throw new DietFavoriteDuplicateNameError();
+    }
+
+    const existingIndex = byIdIndex >= 0 ? byIdIndex : conflictingByNameIndex;
+    const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
     const normalizedFavorite = normalizeDietFavorite(favorite, nowIso, existingFavorite);
     const created = existingIndex < 0;
     const nextFavorites = sortDietFavorites(

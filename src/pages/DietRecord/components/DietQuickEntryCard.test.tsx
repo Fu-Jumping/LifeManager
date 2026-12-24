@@ -32,15 +32,20 @@ const {
   getDBMock: vi.fn(async () => ({ dietFavorites: [] })),
 }));
 
-vi.mock('../../../commands/wellness', () => ({
-  saveDietRecord: saveDietRecordMock,
-  saveDietFavorite: saveDietFavoriteMock,
-  softDeleteDietFavorite: softDeleteDietFavoriteMock,
-  markDietFavoriteUsed: markDietFavoriteUsedMock,
-}));
+vi.mock('../../../commands/wellness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../commands/wellness')>();
+  return {
+    ...actual,
+    saveDietRecord: saveDietRecordMock,
+    saveDietFavorite: saveDietFavoriteMock,
+    softDeleteDietFavorite: softDeleteDietFavoriteMock,
+    markDietFavoriteUsed: markDietFavoriteUsedMock,
+  };
+});
 
 vi.mock('../../../services/db', () => ({
   getDB: getDBMock,
+  updateDB: vi.fn(async () => ({})),
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
@@ -184,6 +189,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           tags: [],
         }),
         expect.any(String),
+        { rejectIfDuplicateName: true },
       );
     });
   });
@@ -624,5 +630,58 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     expect(screen.getByTestId('diet-type-chip-breakfast')).toHaveClass('is-on');
     expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:00');
     view3.unmount();
+  });
+
+  it('HLTHSTAT-7: blocks case-insensitive duplicate favorite saves and renames in quick entry card', async () => {
+    const coffeeFav: DietFavorite = {
+      id: 'fav-coffee',
+      name: 'Coffee',
+      icons: ['FaMugHot'],
+      tags: ['homemade'],
+      feeling: 'light',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
+    const teaFav: DietFavorite = {
+      id: 'fav-tea',
+      name: 'Tea',
+      icons: [],
+      tags: [],
+      feeling: 'perfect',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
+    getDBMock.mockResolvedValue({ dietFavorites: [coffeeFav, teaFav] });
+
+    // 新建常吃输入小写变体 "coffee" → 拦截
+    const { rerender } = renderCard({ activeFavorite: null });
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: 'coffee' } });
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast')).toHaveTextContent('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
+
+    // 更新现有常吃 "Tea" 改名为 "COFFEE" → 同样拦截
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" activeFavorite={teaFav} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await screen.findByDisplayValue('Tea');
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '  COFFEE  ' } });
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast')).toHaveTextContent('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
 });

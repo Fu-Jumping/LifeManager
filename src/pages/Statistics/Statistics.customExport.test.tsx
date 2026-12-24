@@ -5,10 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import Statistics from './index';
 
-const { runExportWithDefaultPathMock, captureElementToPngDataUrlMock, capturedWeeklyProps } = vi.hoisted(() => ({
+const {
+  runExportWithDefaultPathMock,
+  captureElementToPngDataUrlMock,
+  capturedWeeklyProps,
+  capturedMonthlyProps,
+  capturedRangeProps,
+} = vi.hoisted(() => ({
   runExportWithDefaultPathMock: vi.fn(async () => undefined),
   captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
   capturedWeeklyProps: [] as Record<string, any>[],
+  capturedMonthlyProps: [] as Record<string, any>[],
+  capturedRangeProps: [] as Record<string, any>[],
 }));
 
 vi.mock('../../utils/defaultExportPathFlow', () => ({
@@ -48,11 +56,17 @@ vi.mock('../../components/WeeklySummaryExport', () => ({
 }));
 
 vi.mock('../../components/MonthlySummaryExport', () => ({
-  default: () => <div data-testid="monthly-summary-export" />,
+  default: (props: Record<string, any>) => {
+    capturedMonthlyProps.push(props);
+    return <div data-testid="monthly-summary-export" />;
+  },
 }));
 
 vi.mock('../../components/RangeSummaryExport', () => ({
-  default: () => <div data-testid="range-summary-export">区间总结</div>,
+  default: (props: Record<string, any>) => {
+    capturedRangeProps.push(props);
+    return <div data-testid="range-summary-export">区间总结</div>;
+  },
 }));
 
 vi.mock('recharts', () => ({
@@ -105,6 +119,8 @@ describe('Statistics custom export', () => {
     runExportWithDefaultPathMock.mockClear();
     captureElementToPngDataUrlMock.mockClear();
     capturedWeeklyProps.length = 0;
+    capturedMonthlyProps.length = 0;
+    capturedRangeProps.length = 0;
 
     const db: any = {
       tasks: [],
@@ -239,6 +255,210 @@ describe('Statistics custom export', () => {
           expect.objectContaining({
             reviewContent: '本周深度复盘内容',
             nextWeekPlan: '下周核心计划',
+          }),
+        );
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('HLTHSTAT-8: weekly export deduplicates sleep, subtracts latency, excludes nap-only records, and passes dayStartHour', async () => {
+    const RealDate = Date;
+    const fixed = new RealDate('2026-04-12T12:00:00');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixed);
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.settings.schedule = { startOfWeek: 1, dayStartHour: 4 };
+      baseDb.sleepRecords = [
+        // 同日旧记录（应被去重）
+        {
+          id: 'sleep-old',
+          date: '2026-04-08',
+          bedTime: '22:00',
+          wakeTime: '06:20',
+          duration: 500,
+          sleepLatencyMinutes: 0,
+          quality: 5,
+          tags: [],
+          createdAt: '2026-04-08T07:00:00Z',
+          updatedAt: '2026-04-08T07:00:00Z',
+          deletedAt: null,
+        },
+        // 同日新记录（净睡眠 = 480 - 30 = 450）
+        {
+          id: 'sleep-new',
+          date: '2026-04-08',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          sleepLatencyMinutes: 30,
+          quality: 4,
+          tags: [],
+          createdAt: '2026-04-08T08:00:00Z',
+          updatedAt: '2026-04-08T09:00:00Z',
+          deletedAt: null,
+        },
+        // 纯午睡记录（duration: 0，不应拉低平均夜间睡眠）
+        {
+          id: 'sleep-nap-only',
+          date: '2026-04-09',
+          bedTime: '',
+          wakeTime: '',
+          duration: 0,
+          quality: 3,
+          tags: [],
+          naps: [{ id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+          createdAt: '2026-04-09T14:00:00Z',
+          updatedAt: '2026-04-09T14:00:00Z',
+          deletedAt: null,
+        },
+      ];
+
+      const view1 = render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedWeeklyProps.at(-1)).toEqual(
+          expect.objectContaining({
+            dayStartHour: 4,
+            sleepStats: expect.objectContaining({
+              avgDuration: 450,
+              avgQuality: 4,
+              totalRecords: 1,
+            }),
+          }),
+        );
+      });
+      view1.unmount();
+
+      // 仅有纯午睡记录时，sleepStats 应为 undefined（渲染为「暂无记录」而非 0m）
+      capturedWeeklyProps.length = 0;
+      runExportWithDefaultPathMock.mockClear();
+      baseDb.sleepRecords = [baseDb.sleepRecords[2]];
+
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedWeeklyProps.length).toBeGreaterThan(0);
+      });
+      expect(capturedWeeklyProps.at(-1)?.sleepStats).toBeUndefined();
+      expect(capturedWeeklyProps.at(-1)?.dayStartHour).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('HLTHSTAT-8: annual and monthly exports divide avgFocus/avgWater by elapsed days up to logicalToday and pass dayStartHour', async () => {
+    const RealDate = Date;
+    // 2026-01-11 02:00 在 dayStartHour=4 下逻辑日期仍是 2026-01-10（已过 10 天）
+    const fixed = new RealDate(2026, 0, 11, 2, 0, 0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixed);
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.settings.schedule = { startOfWeek: 1, dayStartHour: 4 };
+      baseDb.focusLogs = Array.from({ length: 10 }, (_, index) => ({
+        id: `f-${index + 1}`,
+        date: `2026-01-${String(index + 1).padStart(2, '0')}`,
+        startTime: '09:00',
+        endTime: '11:00',
+        duration: 120,
+        tag: '学习',
+        createdAt: '',
+        updatedAt: '',
+      }));
+      baseDb.waterRecords = Array.from({ length: 10 }, (_, index) => ({
+        id: `w-${index + 1}`,
+        date: `2026-01-${String(index + 1).padStart(2, '0')}`,
+        amount: 2000,
+        goal: 2000,
+        createdAt: '',
+        updatedAt: '',
+      }));
+
+      const view = render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /本年/ }));
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedRangeProps.at(-1)).toEqual(
+          expect.objectContaining({
+            dayStartHour: 4,
+            stats: expect.objectContaining({
+              totalFocus: 1200,
+              avgFocus: 120,
+            }),
+            dietStats: expect.objectContaining({
+              totalWater: 20000,
+              avgWater: 2000,
+            }),
+          }),
+        );
+      });
+      view.unmount();
+
+      // 月末导出 MonthlySummaryExport 同样接收 dayStartHour
+      runExportWithDefaultPathMock.mockClear();
+      vi.setSystemTime(new RealDate(2026, 3, 30, 12, 0, 0));
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /本月/ }));
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedMonthlyProps.at(-1)).toEqual(
+          expect.objectContaining({
+            dayStartHour: 4,
           }),
         );
       });

@@ -15,6 +15,10 @@ import {
   getWeeklyProjectCollections,
 } from '../../services/projectCollections';
 import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
+import {
+  calculateSleepTrendMetricsFromRecords,
+  dedupeSleepRecordsByDate,
+} from '../../services/wellnessTrends';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
@@ -419,6 +423,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         monthlySummaryExportComponent={monthlySummaryExportComponentRef.current}
         rangeSummaryExportComponent={rangeSummaryExportComponentRef.current}
         theme={currentTheme}
+        dayStartHour={dayStartHour}
+        logicalToday={logicalToday}
       />
     </>
   );
@@ -433,6 +439,8 @@ const HiddenExportArea: React.FC<{
   monthlySummaryExportComponent: MonthlySummaryExportComponentType | null;
   rangeSummaryExportComponent: RangeSummaryExportComponentType | null;
   theme: unknown;
+  dayStartHour: number;
+  logicalToday: string;
 }> = ({
   activeExportRequest,
   data,
@@ -442,6 +450,8 @@ const HiddenExportArea: React.FC<{
   monthlySummaryExportComponent,
   rangeSummaryExportComponent,
   theme,
+  dayStartHour,
+  logicalToday,
 }) => {
   if (!activeExportRequest) {
     return null;
@@ -462,8 +472,11 @@ const HiddenExportArea: React.FC<{
       log.date >= startStr && log.date <= endStr && isActiveFocusLog(log)
     ));
     const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
-    const daysDiff = Math.max(1, rangeEnd.startOf('day').diff(rangeStart.startOf('day'), 'day') + 1);
-    const avgFocus = Math.round(focusTime / daysDiff);
+    const effectiveEndStr = endStr > logicalToday ? logicalToday : endStr;
+    const elapsedDaysCount = effectiveEndStr < startStr
+      ? 0
+      : dayjs(effectiveEndStr).startOf('day').diff(rangeStart.startOf('day'), 'day') + 1;
+    const avgFocus = elapsedDaysCount > 0 ? Math.round(focusTime / elapsedDaysCount) : 0;
     const taskSummary = buildNonProjectTaskRangeSummary(data, {
       startDate: startStr,
       endDate: endStr,
@@ -495,24 +508,29 @@ const HiddenExportArea: React.FC<{
       })
       .sort((a, b) => b.completedDays - a.completedDays);
 
-    const sleepRecords = (data.sleepRecords || []).filter(
-      (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+    const dedupedSleepRecords = dedupeSleepRecordsByDate(
+      (data.sleepRecords || []).filter(
+        (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+      ),
     );
-    const avgSleepDuration = sleepRecords.length > 0
-      ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length)
+    const nightSleepRecords = dedupedSleepRecords.filter(
+      (record) => Number.isFinite(record.duration) && record.duration > 0,
+    );
+    const nightSleepMetrics = calculateSleepTrendMetricsFromRecords(nightSleepRecords);
+    const avgSleepDuration = nightSleepMetrics.averageDurationMinutes !== null
+      ? Math.round(nightSleepMetrics.averageDurationMinutes)
       : 0;
-    const avgSleepQuality = sleepRecords.length > 0
-      ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
-      : 0;
+    const avgSleepQuality = nightSleepMetrics.averageQuality ?? 0;
 
     let sleepInfluence: {
       positive: Array<{ name: string; impact: number }>;
       negative: Array<{ name: string; impact: number }>;
     } | undefined;
 
-    if (sleepRecords.length >= 5) {
+    if (nightSleepRecords.length >= 5) {
       const factorStats: Record<string, { totalQuality: number; count: number }> = {};
-      sleepRecords.forEach((record) => {
+      nightSleepRecords.forEach((record) => {
+        if (!Number.isFinite(record.quality) || record.quality <= 0) return;
         (record.tags || []).forEach((tag) => {
           factorStats[tag] = factorStats[tag] || { totalQuality: 0, count: 0 };
           factorStats[tag].totalQuality += record.quality;
@@ -598,7 +616,7 @@ const HiddenExportArea: React.FC<{
       (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
     );
     const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
-    const avgWater = Math.round(totalWater / daysDiff);
+    const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
     const totalCost = Math.round(
       relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100,
     ) / 100;
@@ -612,19 +630,24 @@ const HiddenExportArea: React.FC<{
       (review) => !review.deletedAt && review.startDate === startStr && review.endDate === endStr,
     );
 
+    const sleepStats = nightSleepRecords.length > 0
+      ? {
+          avgDuration: avgSleepDuration,
+          avgQuality: avgSleepQuality,
+          totalRecords: nightSleepRecords.length,
+          influence: sleepInfluence,
+        }
+      : undefined;
+
     return {
       startDate: startStr,
       endDate: endStr,
+      dayStartHour,
       stats: { totalFocus: focusTime, avgFocus, completionRate: `${completionRate}%` },
       dailyFocus,
       tagDistribution,
       habits: habitStats,
-      sleepStats: {
-        avgDuration: avgSleepDuration,
-        avgQuality: avgSleepQuality,
-        totalRecords: sleepRecords.length,
-        influence: sleepInfluence,
-      },
+      sleepStats,
       dietStats: {
         totalWater,
         avgWater,

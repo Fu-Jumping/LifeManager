@@ -182,6 +182,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const flushJournalSaveRef = useRef<() => Promise<void>>(async () => undefined);
+  const dayRolloverFlushingRef = useRef(false);
+  const mountedRef = useRef(true);
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
   const clearConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
@@ -214,13 +217,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [templateContent, setTemplateContent] = useState('');
   const [showExportContent, setShowExportContent] = useState(false);
 
-  useEffect(() => () => {
-    fetchRequestIdRef.current += 1;
-    clearConfirmRef.current?.destroy();
-    clearConfirmRef.current = null;
-    templateDiscardConfirmRef.current?.destroy();
-    templateDiscardConfirmRef.current = null;
-    clearRendererDirty('daily-summary-journal');
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchRequestIdRef.current += 1;
+      clearConfirmRef.current?.destroy();
+      clearConfirmRef.current = null;
+      templateDiscardConfirmRef.current?.destroy();
+      templateDiscardConfirmRef.current = null;
+      clearRendererDirty('daily-summary-journal');
+    };
   }, []);
 
   useEffect(() => {
@@ -256,7 +263,25 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       const nowMs = Date.now();
       const crossedDay = formatLogicalDate(nowMs, dayStartHour) !== logicalToday;
       const crossedMinute = Math.floor(nowMs / 60_000) !== Math.floor(clockTick / 60_000);
-      if (crossedDay || crossedMinute) {
+      if (crossedDay) {
+        // NOTES-10: 跨逻辑日（含 dayStartHour 切换）前先冲洗待保存的日记草稿，再推进逻辑日期。
+        if (pendingJournalSaveRef.current.size > 0 || journalSaveQueueRef.current.size > 0) {
+          if (dayRolloverFlushingRef.current) return;
+          dayRolloverFlushingRef.current = true;
+          void flushJournalSaveRef.current()
+            .catch(() => undefined)
+            .finally(() => {
+              dayRolloverFlushingRef.current = false;
+              if (mountedRef.current) {
+                setClockTick(Math.max(nowMs, Date.now()));
+              }
+            });
+          return;
+        }
+        setClockTick(nowMs);
+        return;
+      }
+      if (crossedMinute) {
         setClockTick(nowMs);
       }
     };
@@ -393,7 +418,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           content: '此操作将清除当前输入的所有内容。',
           onOk: () => {
             clearConfirmRef.current = null;
-            handleLifeLogChange('');
+            handleLifeLogChange('', targetDate);
           },
           onCancel: () => {
             clearConfirmRef.current = null;
@@ -519,6 +544,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       throw firstFailure;
     }
   }, [message, persistJournalEntry]);
+  flushJournalSaveRef.current = flushJournalSave;
 
   const handleStartHabitFocus = React.useCallback((habit: Habit) => {
     if (localStorage.getItem('focus_active') === '1') {
@@ -742,23 +768,25 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       updatedAt: new Date().toISOString(),
     };
 
-    const nextJournals = {
-      ...data.journals,
-      [currentDate]: newJournal,
-    };
-
-    setData((prev) => (
-      prev
-        ? {
-            ...prev,
-            journals: nextJournals,
-          }
-        : prev
-    ));
-    if (dataRef.current) {
+    setData((prev) => {
+      if (!prev || prev.journals[currentDate]) return prev;
+      const merged = {
+        ...prev,
+        journals: {
+          ...prev.journals,
+          [currentDate]: newJournal,
+        },
+      };
+      dataRef.current = merged;
+      return merged;
+    });
+    if (dataRef.current && !dataRef.current.journals[currentDate]) {
       dataRef.current = {
         ...dataRef.current,
-        journals: nextJournals,
+        journals: {
+          ...dataRef.current.journals,
+          [currentDate]: newJournal,
+        },
       };
     }
 
@@ -769,24 +797,28 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     void persistJournalEntry(newJournal, { createIfMissing: true })
       .then((result) => {
         const persisted = result?.journal;
-        if (persisted && persisted.date === newJournal.date && persisted.lifeLog !== newJournal.lifeLog) {
-          setData((prev) => (
-            prev
-              ? { ...prev, journals: { ...prev.journals, [persisted.date]: persisted } }
-              : prev
-          ));
-          if (dataRef.current) {
-            dataRef.current = {
-              ...dataRef.current,
-              journals: { ...dataRef.current.journals, [persisted.date]: persisted },
-            };
-          }
+        if (!persisted || persisted.date !== newJournal.date || persisted.lifeLog === newJournal.lifeLog) {
+          return;
         }
+        // NOTES-10: 自动初始化返回时，若用户在途已有新输入或待落盘写入，绝不覆写并发草稿。
+        if (
+          pendingJournalSaveRef.current.has(persisted.date)
+          || inFlightJournalSavesRef.current.has(persisted.date)
+        ) {
+          return;
+        }
+        patchData((prev) => ({
+          ...prev,
+          journals: mergeJournalsPreservingPending({
+            ...prev.journals,
+            [persisted.date]: persisted,
+          }),
+        }));
       })
       .catch((error) => {
         console.error('Failed to initialize today journal', error);
       });
-  }, [currentDate, data, persistJournalEntry, viewMode]);
+  }, [currentDate, data, mergeJournalsPreservingPending, patchData, persistJournalEntry, viewMode]);
 
   // Sync viewingTask with data.tasks
   useEffect(() => {
@@ -893,7 +925,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     pendingJournalSaveRef.current.set(journal.date, entry);
   };
 
-  const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog'>>) => {
+  const updateCurrentJournal = (
+    patch: Partial<Pick<DailyJournal, 'lifeLog'>>,
+    targetDateOverride?: string,
+  ) => {
     if (isExternalAgentWriteBlocked()) {
       message.warning({
         key: 'external-agent-write-blocked',
@@ -903,8 +938,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
     const currentData = dataRef.current;
     if (!currentData) return;
-    const currentJournal = currentData.journals[currentDate] || {
-      date: currentDate,
+    const targetDate = targetDateOverride || currentDate;
+    const currentJournal = currentData.journals[targetDate] || {
+      date: targetDate,
       lifeLog: '',
       updatedAt: new Date().toISOString(),
     };
@@ -917,14 +953,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       ...prev,
       journals: {
         ...prev.journals,
-        [currentDate]: nextJournal,
+        [targetDate]: nextJournal,
       },
     }));
     scheduleJournalsUpdate(nextJournal);
   };
 
-  const handleLifeLogChange = (val: string) => {
-    updateCurrentJournal({ lifeLog: val });
+  const handleLifeLogChange = (val: string, targetDate?: string) => {
+    updateCurrentJournal({ lifeLog: val }, targetDate);
   };
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {

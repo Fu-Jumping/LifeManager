@@ -173,13 +173,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     [records, selectedDateText],
   );
 
-  useEffect(() => {
-    window.clearTimeout(memoTimerRef.current);
-    memoTimerRef.current = 0;
-    pendingMemoRef.current = null;
-    setMemoDraft(null);
-  }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
-
   /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
   const commitSleepPatch = useCallback((patchOrUpdater: SleepPatchInput, targetRecordOverride?: SleepRecord) => {
     const baseCandidate = targetRecordOverride ?? selectedRecord;
@@ -240,15 +233,29 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     });
   }, [fetchSleepRecords, message, selectedRecord]);
 
+  const commitSleepPatchRef = useRef(commitSleepPatch);
+  commitSleepPatchRef.current = commitSleepPatch;
+
   useEffect(() => {
+    window.clearTimeout(memoTimerRef.current);
+    memoTimerRef.current = 0;
     const pendingMemo = pendingMemoRef.current;
+    pendingMemoRef.current = null;
     if (pendingMemo && pendingMemo.record.date !== selectedDateText) {
-      window.clearTimeout(memoTimerRef.current);
-      memoTimerRef.current = 0;
-      pendingMemoRef.current = null;
-      commitSleepPatch({ memo: pendingMemo.value.trim() || undefined }, pendingMemo.record);
+      const nextMemo = pendingMemo.value.trim() || undefined;
+      const base =
+        pendingRecordRef.current
+        && pendingRecordRef.current.id === pendingMemo.record.id
+        && pendingRecordRef.current.date === pendingMemo.record.date
+          ? pendingRecordRef.current
+          : pendingMemo.record;
+      const prevMemo = base.memo?.trim() || undefined;
+      if (nextMemo !== prevMemo) {
+        commitSleepPatchRef.current({ memo: nextMemo }, base);
+      }
     }
-  }, [commitSleepPatch, selectedDateText]);
+    setMemoDraft(null);
+  }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
 
   const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
     commitSleepPatch(patch);

@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import dayjs from 'dayjs';
 
 import type {
   DailySummarySections,
@@ -16,6 +17,14 @@ import HomeJournalModal from './HomeJournalModal';
 import HomeSleepCard from './HomeSleepCard';
 import HomeSummaryScene from './HomeSummaryScene';
 import { buildHomeSummaryModel } from './homeModel';
+
+const HOME_MODAL_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+const formatPinnedModalDateLabel = (dateText: string): string => {
+  const parsed = dayjs(dateText);
+  if (!parsed.isValid()) return dateText;
+  return `${parsed.year()} 年 ${parsed.month() + 1} 月 ${parsed.date()} 日 ${HOME_MODAL_WEEKDAYS[parsed.day()] ?? ''}`.trim();
+};
 
 type HomeDailySummaryPageProps = {
   data: DBData;
@@ -44,7 +53,7 @@ type HomeDailySummaryPageProps = {
   onExportJournal: () => void;
   onClearJournal: () => void;
   onOpenJournalTemplate: () => void;
-  onJournalChange: (value: string) => void;
+  onJournalChange: (value: string, targetDate?: string) => void;
   onFlushJournalSave: () => Promise<void>;
 };
 
@@ -79,6 +88,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onFlushJournalSave,
 }) => {
   const [journalModalOpen, setJournalModalOpen] = useState(false);
+  const [journalModalDate, setJournalModalDate] = useState<string | null>(null);
   const [journalSaving, setJournalSaving] = useState(false);
   const journalSavingRef = useRef(false);
 
@@ -87,11 +97,26 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     [currentDate, data, nowMs],
   );
 
+  // NOTES-10: 放大编辑弹窗打开期间钉住打开时的目标日期，跨 dayStartHour 不把同一段文字拆到两天。
+  const modalTargetDate = journalModalOpen && journalModalDate ? journalModalDate : currentDate;
+  const modalDateLabel = modalTargetDate === currentDate
+    ? `${model.dateLabel} ${model.weekdayLabel}`
+    : formatPinnedModalDateLabel(modalTargetDate);
+  const modalJournalValue = modalTargetDate === currentDate
+    ? model.journal.value
+    : (data.journals[modalTargetDate]?.lifeLog ?? '');
+  const modalJournalChars = modalJournalValue.length;
+
   const openHealth = () => onNavigate?.('8');
 
   const handleHabitToggle = (habit: Habit, recordId?: string) => {
     const view = model.habits.find((item) => item.id === habit.id);
     onSetHabitValue(habit, view?.completed ? 0 : habit.goal, recordId);
+  };
+
+  const handleJournalExpand = () => {
+    setJournalModalDate(currentDate);
+    setJournalModalOpen(true);
   };
 
   const handleJournalClose = async () => {
@@ -101,6 +126,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     try {
       await onFlushJournalSave();
       setJournalModalOpen(false);
+      setJournalModalDate(null);
     } catch {
       // 错误提示已由 onFlushJournalSave 弹出，保留弹窗供用户重试
     } finally {
@@ -177,8 +203,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             <HomeJournalCard
               view={model.journal}
               modalOpen={journalModalOpen}
-              onChange={onJournalChange}
-              onExpand={() => setJournalModalOpen(true)}
+              onChange={(value) => onJournalChange(value, currentDate)}
+              onExpand={handleJournalExpand}
               onExport={onExportJournal}
               onClear={onClearJournal}
               onTemplate={onOpenJournalTemplate}
@@ -189,11 +215,11 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
 
       <HomeJournalModal
         open={journalModalOpen}
-        dateLabel={`${model.dateLabel} ${model.weekdayLabel}`}
-        value={model.journal.value}
-        chars={model.journal.chars}
+        dateLabel={modalDateLabel}
+        value={modalJournalValue}
+        chars={modalJournalChars}
         saving={journalSaving}
-        onChange={onJournalChange}
+        onChange={(value) => onJournalChange(value, modalTargetDate)}
         onClose={() => { void handleJournalClose(); }}
       />
     </>

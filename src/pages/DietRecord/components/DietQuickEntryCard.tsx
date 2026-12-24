@@ -12,6 +12,8 @@ import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { v4 as uuidv4 } from 'uuid';
 import {
+  isDietFavoriteDuplicateNameError,
+  normalizeFavoriteNameKey,
   saveDietFavorite,
   saveDietRecord,
 } from '../../../commands/wellness';
@@ -574,7 +576,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       }
 
       const trimmedName = String(values.name ?? '').trim();
-      if (!trimmedName) {
+      const targetKey = normalizeFavoriteNameKey(trimmedName);
+      if (!targetKey) {
         message.warning('请输入常吃名称');
         return;
       }
@@ -582,10 +585,16 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const db = await getDB();
       const activeId = effectiveActiveFavorite?.id;
       const hasDuplicateInState = favoritesApi.favorites.some(
-        (favorite) => favorite.id !== activeId && !favorite.deletedAt && favorite.name === trimmedName,
+        (favorite) =>
+          favorite.id !== activeId
+          && !favorite.deletedAt
+          && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
       const hasDuplicateInDb = (db.dietFavorites ?? []).some(
-        (favorite) => favorite.id !== activeId && !favorite.deletedAt && favorite.name === trimmedName,
+        (favorite) =>
+          favorite.id !== activeId
+          && !favorite.deletedAt
+          && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
       if (hasDuplicateInState || hasDuplicateInDb) {
         showToast('这道菜已经在常吃列表里了');
@@ -606,8 +615,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       };
 
       const result = effectiveActiveFavorite
-        ? await saveDietFavorite(favorite, nowIso, { rejectIfDeleted: true })
-        : await saveDietFavorite(favorite, nowIso);
+        ? await saveDietFavorite(favorite, nowIso, { rejectIfDeleted: true, rejectIfDuplicateName: true })
+        : await saveDietFavorite(favorite, nowIso, { rejectIfDuplicateName: true });
       message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
       skipNextFavoriteHydrateIdRef.current = result.record.id;
       if (!onFavoriteSaved) {
@@ -615,6 +624,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       }
       onFavoriteSaved?.(result.record);
     } catch (error) {
+      if (isDietFavoriteDuplicateNameError(error)) {
+        showToast('这道菜已经在常吃列表里了');
+        return;
+      }
       console.error('Failed to save diet favorite:', error);
       message.error('保存常吃失败');
     } finally {

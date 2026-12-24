@@ -64,6 +64,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   const vendorRef = useRef<SleepImportVendor>(importVendor);
   vendorRef.current = importVendor;
   const [importReport, setImportReport] = useState<string>('');
+  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const mappingScrollbar = useTransientScrollbar();
   const previewScrollbar = useTransientScrollbar();
@@ -106,7 +107,9 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     setParsedTable(null);
     setPendingDrafts([]);
     setMappingMode(false);
+    setColumnMapping({ date: '', bedTime: '', wakeTime: '' });
     setImportReport('');
+    setParseWarnings([]);
     setPickedFileName('');
   };
 
@@ -122,19 +125,21 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     setParsedTable(null);
     setPendingDrafts([]);
     setMappingMode(false);
+    setParseWarnings([]);
     setImportReport('正在读取 CSV 文件…');
     try {
       const text = await file.text();
       if (!isOpenRef.current || seq !== fileLoadSeqRef.current) return;
       const table = parseCsvTable(text);
       if (table.headers.length === 0 || table.rows.length === 0) {
-        message.error('CSV 内容为空或格式无效');
+        message.error(table.warnings?.[0] || 'CSV 内容为空或格式无效');
         clearImportSession();
         return;
       }
 
       const activeVendor = vendorRef.current;
       setParsedTable(table);
+      setParseWarnings(table.warnings ?? []);
       setColumnMapping(buildInitialMapping(table.headers));
       const vendorDrafts = activeVendor === 'mapped'
         ? []
@@ -161,18 +166,33 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     }
   };
 
+  const handleColumnMappingChange = <K extends keyof SleepImportColumnMapping>(
+    key: K,
+    value: SleepImportColumnMapping[K],
+  ) => {
+    setColumnMapping((current) => ({ ...current, [key]: value }));
+    setPendingDrafts([]);
+    if (pendingDrafts.length > 0) {
+      setImportReport('列对应已修改，请重新点击「生成预览」后再导入。');
+    }
+  };
+
   const buildMappedPreview = () => {
-    if (!parsedTable) {
+    if (!parsedTable || importingRef.current) {
       return;
     }
 
     if (!columnMapping.date || !columnMapping.bedTime || !columnMapping.wakeTime) {
+      setPendingDrafts([]);
+      setImportReport('请先完成日期、入睡时间、起床时间列的对应后再生成预览。');
       message.warning('请先完成日期、入睡时间、起床时间列的对应');
       return;
     }
 
     const drafts = parseMappedSleepCsv(parsedTable, columnMapping);
     if (drafts.length === 0) {
+      setPendingDrafts([]);
+      setImportReport('按当前列对应没有识别到有效睡眠记录，请调整列对应后重试。');
       message.warning('按当前列对应没有识别到有效睡眠记录');
       return;
     }
@@ -256,6 +276,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
               <Select<SleepImportVendor>
                 id="sleep-csv-vendor"
                 value={importVendor}
+                disabled={importing || loadingFile}
                 classNames={selectClassNames}
                 style={{ width: '100%' }}
                 onChange={(value) => {
@@ -298,6 +319,14 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
             </div>
 
             {importReport ? <Alert type="info" showIcon title={importReport} /> : null}
+            {parseWarnings.length > 0 ? (
+              <Alert
+                type="warning"
+                showIcon
+                title={parseWarnings.join('；')}
+                data-testid="sleep-csv-parse-warning"
+              />
+            ) : null}
 
             {mappingMode && parsedTable ? (
               <div
@@ -306,68 +335,85 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
               >
                 <div className="sleep-csv-mapping-grid">
                   <Select
+                    allowClear
+                    disabled={importing}
                     placeholder="日期列"
                     value={columnMapping.date || undefined}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, date: value }))}
+                    onChange={(value) => handleColumnMappingChange('date', value ?? '')}
                   />
                   <Select
+                    allowClear
+                    disabled={importing}
                     placeholder="入睡时间列"
                     value={columnMapping.bedTime || undefined}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, bedTime: value }))}
+                    onChange={(value) => handleColumnMappingChange('bedTime', value ?? '')}
                   />
                   <Select
+                    allowClear
+                    disabled={importing}
                     placeholder="起床时间列"
                     value={columnMapping.wakeTime || undefined}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeTime: value }))}
+                    onChange={(value) => handleColumnMappingChange('wakeTime', value ?? '')}
                   />
                   <Select
                     allowClear
+                    disabled={importing}
                     placeholder="质量列"
                     value={columnMapping.quality}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, quality: value }))}
+                    onChange={(value) => handleColumnMappingChange('quality', value)}
                   />
                   <Select
                     allowClear
+                    disabled={importing}
                     placeholder="精力列"
                     value={columnMapping.wakeEnergy}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeEnergy: value }))}
+                    onChange={(value) => handleColumnMappingChange('wakeEnergy', value)}
                   />
                   <Select
                     allowClear
+                    disabled={importing}
                     placeholder="入睡耗时"
                     value={columnMapping.sleepLatencyMinutes}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, sleepLatencyMinutes: value }))}
+                    onChange={(value) => handleColumnMappingChange('sleepLatencyMinutes', value)}
                   />
                   <Select
                     allowClear
+                    disabled={importing}
                     placeholder="夜醒次数"
                     value={columnMapping.nightAwakenings}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
+                    onChange={(value) => handleColumnMappingChange('nightAwakenings', value)}
                   />
                   <Select
                     allowClear
+                    disabled={importing}
                     placeholder="备注列"
                     value={columnMapping.memo}
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, memo: value }))}
+                    onChange={(value) => handleColumnMappingChange('memo', value)}
                   />
                 </div>
-                <DSButton mode="outlined" intent="solid" onClick={buildMappedPreview} data-testid="sleep-csv-build-preview">
+                <DSButton
+                  mode="outlined"
+                  intent="solid"
+                  disabled={importing || loadingFile}
+                  onClick={buildMappedPreview}
+                  data-testid="sleep-csv-build-preview"
+                >
                   生成预览
                 </DSButton>
               </div>

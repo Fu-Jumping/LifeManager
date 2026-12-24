@@ -230,4 +230,121 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     });
     expect(getDBMock.mock.calls.length).toBeGreaterThan(callsBeforeConfirm);
   });
+
+  it('HLTHSTAT-4: parses mid-field quotes without row loss and surfaces warning banner on unclosed quotes', async () => {
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+
+    const midQuoteCsv = [
+      '日期,入睡时间,起床时间,睡眠质量,备注',
+      '2026-05-08,23:00,07:00,4,看27"显示器太晚',
+      '2026-05-09,23:10,07:10,5,正常睡觉',
+    ].join('\n');
+    await loadCsv(midQuoteCsv);
+
+    expect(await screen.findByText(/已按华为格式自动识别出 2 条记录/)).toBeInTheDocument();
+    expect(screen.queryByTestId('sleep-csv-parse-warning')).not.toBeInTheDocument();
+
+    const unclosedQuoteCsv = [
+      '日期,入睡时间,起床时间,睡眠质量,备注',
+      '2026-05-08,23:00,07:00,4,"未闭合引号',
+      '2026-05-09,23:10,07:10,5,恢复的正常记录',
+    ].join('\n');
+    await loadCsv(unclosedQuoteCsv);
+
+    expect(await screen.findByText(/已按华为格式自动识别出 2 条记录/)).toBeInTheDocument();
+    expect(await screen.findByTestId('sleep-csv-parse-warning')).toHaveTextContent('第 2 行');
+  });
+
+  it('HLTHSTAT-5: immediately clears pendingDrafts when column mappings change or preview validation fails', async () => {
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+
+    const mappedCsv = [
+      '睡眠日期,入睡时刻,醒来时刻,纯文字栏',
+      '2026-05-09,23:00,06:30,非日期文本',
+    ].join('\n');
+    await loadCsv(mappedCsv);
+
+    await waitFor(() => {
+      expect(document.querySelector('.sleep-csv-mapping-grid')).not.toBeNull();
+    });
+
+    // 先生成有效预览 → 导入按钮变为可用
+    fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
+    expect(await screen.findByTestId('sleep-csv-import-preview')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).not.toBeDisabled();
+
+    // 任一列映射变更后，必须立即清空旧预览并禁用导入按钮
+    const mappingSelects = Array.from(
+      document.querySelectorAll('.sleep-csv-mapping-grid .ant-select'),
+    ) as HTMLElement[];
+    expect(mappingSelects).toHaveLength(8);
+
+    const pickOptionFromSelect = async (selectEl: HTMLElement, optionText: string) => {
+      const target = (selectEl.querySelector('.ant-select-selector') as HTMLElement | null) ?? selectEl;
+      const beforeCount = document.querySelectorAll('.ant-select-dropdown').length;
+      fireEvent.mouseDown(target);
+      let option: HTMLElement | undefined;
+      await waitFor(() => {
+        const allDropdowns = Array.from(
+          document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
+        ) as HTMLElement[];
+        expect(allDropdowns.length).toBeGreaterThan(beforeCount);
+        const targetDropdown = allDropdowns[allDropdowns.length - 1];
+        const visibleOptions = Array.from(
+          targetDropdown.querySelectorAll('.ant-select-item-option'),
+        ) as HTMLElement[];
+        option = visibleOptions.find((node) => node.textContent?.trim() === optionText);
+        expect(option).toBeTruthy();
+      });
+      fireEvent.click(option!);
+    };
+
+    // 修改「备注列」（第 8 个 Select）也必须立即作废旧预览
+    await pickOptionFromSelect(mappingSelects[7], '纯文字栏');
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
+
+    // 重新生成有效预览后再把「日期列」改到无有效日期的「纯文字栏」并点击生成预览 → 预览保持为空、导入禁用
+    fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
+    expect(await screen.findByTestId('sleep-csv-import-preview')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).not.toBeDisabled();
+
+    await pickOptionFromSelect(mappingSelects[0], '纯文字栏');
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
+    });
+    expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
+    expect(await screen.findByText('按当前列对应没有识别到有效睡眠记录')).toBeInTheDocument();
+    expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
+
+    // 清除必填「日期列」后点击生成预览 → 同样保持禁用且不导入
+    const dateClearBtn = mappingSelects[0].querySelector('.ant-select-clear') as HTMLElement | null;
+    expect(dateClearBtn).not.toBeNull();
+    fireEvent.mouseDown(dateClearBtn!);
+    fireEvent.click(dateClearBtn!);
+    fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
+    expect(await screen.findByText('请先完成日期、入睡时间、起床时间列的对应')).toBeInTheDocument();
+    expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
+    expect(saveSleepRecordsBatchMock).not.toHaveBeenCalled();
+  });
 });

@@ -571,4 +571,51 @@ describe('BlockEditor Interaction', () => {
     expect(blockEditorCss).toMatch(/\.block-content-editable\[data-empty="true"\]:before[\s\S]*var\(--lm-paper-text-tertiary\)/);
   });
 
+  it('NOTES-10: suppresses handleInput saves and markdown shortcuts during IME composition until compositionEnd commits', async () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value="" onChange={onChange} />);
+    const editable = container.querySelector('[data-block-id]') as HTMLElement;
+    expect(editable).toBeTruthy();
+
+    // 1) Start IME composition and type a shortcut-like prefix ("# zhong")
+    act(() => {
+      editable.focus();
+      fireEvent.compositionStart(editable);
+      editable.textContent = '# zhong';
+      fireEvent.input(editable);
+    });
+
+    // Mid-composition input must NOT fire onChange or mutate DOM into an H1 block
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container.querySelector('.block-h1')).toBeNull();
+    expect(editable.textContent).toBe('# zhong');
+
+    // 2) Commit IME composition -> shortcut converts cleanly and emits final text
+    act(() => {
+      editable.textContent = '# 中文标题';
+      fireEvent.compositionEnd(editable);
+    });
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith('# 中文标题');
+      const h1Editable = container.querySelector('.block-h1') as HTMLElement;
+      expect(h1Editable).toBeTruthy();
+      expect(h1Editable.textContent).toBe('中文标题');
+    });
+
+    // 3) Native InputEvent with isComposing=true is also guarded even without prior compositionStart
+    onChange.mockClear();
+    const { container: container2 } = render(<BlockEditor value="" onChange={onChange} />);
+    const editable2 = container2.querySelector('[data-block-id]') as HTMLElement;
+    act(() => {
+      editable2.focus();
+      editable2.textContent = '- pinyin';
+      const nativeComposingInput = new Event('input', { bubbles: true });
+      Object.defineProperty(nativeComposingInput, 'isComposing', { value: true });
+      editable2.dispatchEvent(nativeComposingInput);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(container2.querySelector('.block-ul')).toBeNull();
+  });
+
 });

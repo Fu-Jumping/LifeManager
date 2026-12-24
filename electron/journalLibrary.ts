@@ -549,13 +549,27 @@ const getJournalEntryByDate = (date: string): DailyJournal | undefined => {
   return db.data.journals?.[date];
 };
 
+const syncLatestJournalMirror = (
+  rootPath: string,
+  date: string,
+  options?: { skipIfBackupInFlight?: boolean },
+): Promise<string> => mirrorQueue(async () => {
+  if (options?.skipIfBackupInFlight && isBackupOperationInFlightSafe()) {
+    return getJournalMirrorPath(rootPath, date);
+  }
+  await fs.mkdir(rootPath, { recursive: true });
+  const latest = getJournalEntryByDate(date);
+  const safeLifeLog = typeof latest?.lifeLog === 'string' ? latest.lifeLog : '';
+  return syncJournalMirrorUnlocked(rootPath, date, safeLifeLog, {
+    showInLibrary: latest?.showInLibrary,
+  });
+});
+
 const ensureMirrorForEntry = async (rootPath: string, date: string, entry: DailyJournal | undefined) => {
   if (!isJournalVisibleInLibrary(entry)) {
     throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
   }
-  const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
-  await ensureJournalRootExists();
-  await syncJournalMirror(rootPath, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
+  await syncLatestJournalMirror(rootPath, date);
 };
 
 export const setupJournalLibraryHandlers = () => {
@@ -580,8 +594,7 @@ export const setupJournalLibraryHandlers = () => {
       const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
       if (!isBackupOperationInFlightSafe()) {
         try {
-          await ensureJournalRootExists();
-          await syncJournalMirror(root, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
+          await syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
         } catch (mirrorError) {
           console.warn('[journal-library] read-file mirror sync failed:', mirrorError);
         }
@@ -600,13 +613,13 @@ export const setupJournalLibraryHandlers = () => {
       const date = getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
-      const nextJournals = await runSerializedDBWrite(async () => {
+      const { updatedJournals, mirrorPromise } = await runSerializedDBWrite(async () => {
         assertNoExternalWriteLease('journal-library:write-file');
         assertNoBackupInFlight();
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         const previousJournals = db.data.journals;
-        const updatedJournals: JournalMap = {
+        const nextJournalsMap: JournalMap = {
           ...previousJournals,
           [date]: {
             date,
@@ -617,23 +630,26 @@ export const setupJournalLibraryHandlers = () => {
             updatedAt: nowIso,
           },
         };
-        db.data.journals = updatedJournals;
+        db.data.journals = nextJournalsMap;
         try {
           await db.write();
         } catch (error) {
           db.data.journals = previousJournals;
           throw error;
         }
-        return updatedJournals;
+        // NOTES-9: 在 DB 锁内顺序入队 mirrorQueue（不阻塞锁释放），并在队列内执行 mkdir 与重读最新主库记录，
+        // 避免解锁后未串行化的 mkdir 间隙导致旧版本倒灌覆盖 .md 镜像。
+        const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+        queuedMirror.catch(() => undefined);
+        return { updatedJournals: nextJournalsMap, mirrorPromise: queuedMirror };
       });
-      notifyJournalsUpdated(nextJournals);
+      notifyJournalsUpdated(updatedJournals);
       syncJournalsFtsSafely(getMainDB().data);
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
       try {
-        await ensureJournalRootExists();
-        await syncJournalMirror(root, date, content, { showInLibrary });
+        await mirrorPromise;
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
@@ -667,10 +683,13 @@ export const setupJournalLibraryHandlers = () => {
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         if (payload?.createIfMissing === true && hasVisibleJournalEntry(previous)) {
+          const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+          queuedMirror.catch(() => undefined);
           return {
             mutated: false as const,
             journal: previous,
             journals: db.data.journals || {},
+            mirrorPromise: queuedMirror,
           };
         }
 
@@ -696,10 +715,13 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
+        const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+        queuedMirror.catch(() => undefined);
         return {
           mutated: true as const,
           journal: nextEntry,
           journals: updatedJournals,
+          mirrorPromise: queuedMirror,
         };
       });
 
@@ -711,10 +733,7 @@ export const setupJournalLibraryHandlers = () => {
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
       try {
-        await ensureJournalRootExists();
-        filePath = await syncJournalMirror(root, date, outcome.journal.lifeLog, {
-          showInLibrary: outcome.journal.showInLibrary,
-        });
+        filePath = await outcome.mirrorPromise;
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
@@ -851,7 +870,7 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle('journal-library:reveal', async (_event, filePath: string) => {
     try {
-      const root = await ensureJournalRootExists();
+      const root = getJournalRoot();
       const date = getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
       await ensureMirrorForEntry(root, date, entry);

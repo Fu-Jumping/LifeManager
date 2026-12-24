@@ -180,6 +180,59 @@ const filterTreeByPaths = (nodes: FileNode[], paths: Set<string>): FileNode[] =>
   return walk(nodes);
 };
 
+const relocateMetaPath = (entryPath: string, oldPath: string, newPath: string | null): string | null => {
+  if (isSamePath(entryPath, oldPath)) {
+    return newPath;
+  }
+  if (isDescendantPath(entryPath, oldPath)) {
+    if (!newPath) return null;
+    const sep = getPathSeparator(entryPath);
+    const normalizedEntry = entryPath.replace(/[\\/]+/g, sep);
+    const normalizedOld = oldPath.replace(/[\\/]+$/, '').replace(/[\\/]+/g, sep);
+    return `${newPath.replace(/[\\/]+$/, '')}${normalizedEntry.slice(normalizedOld.length)}`;
+  }
+  return entryPath;
+};
+
+const applyPathMigrationsToMeta = (
+  tagsMap: Record<string, string[]>,
+  starredSet: Set<string>,
+  migrations: ReadonlyArray<{ oldPath: string; newPath: string | null }>,
+): { tags: Record<string, string[]>; starred: Set<string> } => {
+  let currentTags = tagsMap;
+  let currentStarred = starredSet;
+  for (const { oldPath, newPath } of migrations) {
+    const nextTags: Record<string, string[]> = {};
+    Object.entries(currentTags).forEach(([key, tags]) => {
+      const nextKey = relocateMetaPath(key, oldPath, newPath);
+      if (nextKey) nextTags[nextKey] = tags;
+    });
+    const nextStarred = new Set<string>();
+    currentStarred.forEach((item) => {
+      const nextItem = relocateMetaPath(item, oldPath, newPath);
+      if (nextItem) nextStarred.add(nextItem);
+    });
+    currentTags = nextTags;
+    currentStarred = nextStarred;
+  }
+  return { tags: currentTags, starred: currentStarred };
+};
+
+const relocateNormalizedPathKeySet = (
+  keys: Set<string>,
+  oldPath: string,
+  newPath: string | null,
+): Set<string> => {
+  const nextKeys = new Set<string>();
+  keys.forEach((entryKey) => {
+    const relocated = relocateMetaPath(entryKey, oldPath, newPath);
+    if (relocated) {
+      nextKeys.add(normalizePathKey(relocated));
+    }
+  });
+  return nextKeys;
+};
+
 const getRelativePath = (fullPath: string | null, rootPath: string): string | null => {
   if (!fullPath || !rootPath) return null;
   if (!isDescendantPath(fullPath, rootPath)) {
@@ -280,6 +333,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const metaLoadedRef = useRef(false);
   const metaReadPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const loadedDiskMetaRef = useRef<{ tags: Record<string, string[]>; starred: Set<string> } | null>(null);
+  const pendingMetaPathMigrationsRef = useRef<Array<{ oldPath: string; newPath: string | null }>>([]);
+  const preLoadEditedTagKeysRef = useRef<Set<string>>(new Set());
+  const preLoadEditedStarKeysRef = useRef<Set<string>>(new Set());
   const pendingMetaWritesRef = useRef(0);
   const metaReadSeqRef = useRef(0);
   const skipInlineFolderBlurRef = useRef(false);
@@ -328,6 +384,39 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return [];
   }, [activeFile, noteTags]);
 
+  const buildNoteMetaDocs = useCallback(
+    (tagsMap: Record<string, string[]>, starredSet: Set<string>, targetRootPath: string) => {
+      const normalizedTagsMap = new Map<string, { path: string; tags: string[] }>();
+      Object.entries(tagsMap).forEach(([absolutePath, tags]) => {
+        normalizedTagsMap.set(normalizePathKey(absolutePath), { path: absolutePath, tags });
+      });
+      const normalizedStarredMap = new Map<string, string>();
+      starredSet.forEach((absolutePath) => {
+        normalizedStarredMap.set(normalizePathKey(absolutePath), absolutePath);
+      });
+      const allKeys = new Set([
+        ...Array.from(normalizedTagsMap.keys()),
+        ...Array.from(normalizedStarredMap.keys()),
+      ]);
+      const docs: Record<string, { tags: string[]; starred?: boolean }> = {};
+      allKeys.forEach((key) => {
+        const absolutePath = normalizedTagsMap.get(key)?.path ?? normalizedStarredMap.get(key);
+        if (!absolutePath) return;
+        const relativePath = getRelativePath(absolutePath, targetRootPath);
+        if (!relativePath) return;
+        const tags = normalizedTagsMap.get(key)?.tags ?? [];
+        const starred = normalizedStarredMap.has(key);
+        if (tags.length === 0 && !starred) return;
+        docs[relativePath] = {
+          tags,
+          ...(starred ? { starred: true } : {}),
+        };
+      });
+      return docs;
+    },
+    [],
+  );
+
   const persistNoteMeta = useCallback(
     async (
       nextTags: Record<string, string[]>,
@@ -344,35 +433,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       setNoteTags(nextTags);
       setStarredPaths(nextStarred);
       if (!rootPath || !notesAPI.writeMeta) return;
-      const buildDocs = (tagsMap: Record<string, string[]>, starredSet: Set<string>) => {
-        const normalizedTagsMap = new Map<string, { path: string; tags: string[] }>();
-        Object.entries(tagsMap).forEach(([absolutePath, tags]) => {
-          normalizedTagsMap.set(normalizePathKey(absolutePath), { path: absolutePath, tags });
-        });
-        const normalizedStarredMap = new Map<string, string>();
-        starredSet.forEach((absolutePath) => {
-          normalizedStarredMap.set(normalizePathKey(absolutePath), absolutePath);
-        });
-        const allKeys = new Set([
-          ...Array.from(normalizedTagsMap.keys()),
-          ...Array.from(normalizedStarredMap.keys()),
-        ]);
-        const docs: Record<string, { tags: string[]; starred?: boolean }> = {};
-        allKeys.forEach((key) => {
-          const absolutePath = normalizedTagsMap.get(key)?.path ?? normalizedStarredMap.get(key);
-          if (!absolutePath) return;
-          const relativePath = getRelativePath(absolutePath, rootPath);
-          if (!relativePath) return;
-          const tags = normalizedTagsMap.get(key)?.tags ?? [];
-          const starred = normalizedStarredMap.has(key);
-          if (tags.length === 0 && !starred) return;
-          docs[relativePath] = {
-            tags,
-            ...(starred ? { starred: true } : {}),
-          };
-        });
-        return docs;
-      };
       const capturedRootPath = rootPath;
       const capturedEpoch = metaWorkspaceEpochRef.current;
       const wasLoadedBeforeMutation = metaLoadedRef.current;
@@ -388,36 +448,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           ) {
             return;
           }
-          let mergedTags = nextTags;
-          let mergedStarred = nextStarred;
-          const diskMeta = loadedDiskMetaRef.current;
-          if (!wasLoadedBeforeMutation && diskMeta) {
-            const localTagKeys = new Set(Object.keys(nextTags).map((p) => normalizePathKey(p)));
-            const localPrevTagKeys = new Set(Object.keys(prevTagsSnapshot).map((p) => normalizePathKey(p)));
-            const localStarKeys = new Set(Array.from(nextStarred).map((p) => normalizePathKey(p)));
-            const localPrevStarKeys = new Set(Array.from(prevStarredSnapshot).map((p) => normalizePathKey(p)));
-            const nextMergedTags: Record<string, string[]> = { ...nextTags };
-            Object.entries(diskMeta.tags).forEach(([absPath, tags]) => {
-              const key = normalizePathKey(absPath);
-              if (!localTagKeys.has(key) && !localPrevTagKeys.has(key)) {
-                nextMergedTags[absPath] = tags;
-              }
-            });
-            const nextMergedStarred = new Set(nextStarred);
-            diskMeta.starred.forEach((absPath) => {
-              const key = normalizePathKey(absPath);
-              if (!localStarKeys.has(key) && !localPrevStarKeys.has(key)) {
-                nextMergedStarred.add(absPath);
-              }
-            });
-            mergedTags = nextMergedTags;
-            mergedStarred = nextMergedStarred;
-            noteTagsRef.current = mergedTags;
-            starredPathsRef.current = mergedStarred;
-            setNoteTags(mergedTags);
-            setStarredPaths(mergedStarred);
-          }
-          const docs = buildDocs(mergedTags, mergedStarred);
+          // NOTES-7: 初始 readMeta 完成时已将待迁移路径与首载前本地修改合并进当前 ref；
+          // 因此在首载前排队的写入直接使用已水合后的最新 ref，避免覆盖路径迁移结果。
+          const mergedTags = wasLoadedBeforeMutation ? nextTags : noteTagsRef.current;
+          const mergedStarred = wasLoadedBeforeMutation ? nextStarred : starredPathsRef.current;
+          const docs = buildNoteMetaDocs(mergedTags, mergedStarred, capturedRootPath);
           const res = await notesAPI.writeMeta!({
             version: 1,
             docs,
@@ -435,10 +470,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             metaWorkspaceEpochRef.current === capturedEpoch
             && metaReadSeqRef.current === mutationSeq
           ) {
-            noteTagsRef.current = prevTagsSnapshot;
-            starredPathsRef.current = prevStarredSnapshot;
-            setNoteTags(prevTagsSnapshot);
-            setStarredPaths(prevStarredSnapshot);
+            const rollbackTags = wasLoadedBeforeMutation
+              ? prevTagsSnapshot
+              : (loadedDiskMetaRef.current?.tags ?? prevTagsSnapshot);
+            const rollbackStarred = wasLoadedBeforeMutation
+              ? prevStarredSnapshot
+              : new Set(loadedDiskMetaRef.current?.starred ?? prevStarredSnapshot);
+            noteTagsRef.current = rollbackTags;
+            starredPathsRef.current = rollbackStarred;
+            setNoteTags(rollbackTags);
+            setStarredPaths(rollbackStarred);
           }
           messageApi.error(toAppUserFriendlyError(error, '保存标签或星标失败'));
         } finally {
@@ -448,47 +489,94 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       metaQueueRef.current = metaQueueRef.current.then(task, task);
       await metaQueueRef.current;
     },
-    [messageApi, notesAPI, rootPath],
+    [buildNoteMetaDocs, messageApi, notesAPI, rootPath],
   );
 
   const migrateMetaForPathChange = useCallback(
     (oldPath: string, newPath: string | null) => {
-      const relocate = (entryPath: string): string | null => {
-        if (isSamePath(entryPath, oldPath)) {
-          return newPath;
-        }
-        if (isDescendantPath(entryPath, oldPath)) {
-          if (!newPath) return null;
-          const sep = getPathSeparator(entryPath);
-          const normalizedEntry = entryPath.replace(/[\\/]+/g, sep);
-          const normalizedOld = oldPath.replace(/[\\/]+$/, '').replace(/[\\/]+/g, sep);
-          return `${newPath.replace(/[\\/]+$/, '')}${normalizedEntry.slice(normalizedOld.length)}`;
-        }
-        return entryPath;
-      };
-
       const prevTags = noteTagsRef.current;
       const prevStarred = starredPathsRef.current;
-      const nextTags: Record<string, string[]> = {};
-      Object.entries(prevTags).forEach(([key, tags]) => {
-        const nextKey = relocate(key);
-        if (nextKey) nextTags[nextKey] = tags;
-      });
+      const { tags: nextTags, starred: nextStarred } = applyPathMigrationsToMeta(
+        prevTags,
+        prevStarred,
+        [{ oldPath, newPath }],
+      );
 
-      const nextStarred = new Set<string>();
-      prevStarred.forEach((item) => {
-        const nextItem = relocate(item);
-        if (nextItem) nextStarred.add(nextItem);
-      });
+      if (!metaLoadedRef.current) {
+        // NOTES-7: 首载尚未结束时记录路径迁移日志；等 readMeta 返回后对磁盘快照应用全部迁移，
+        // 避免用首载前的旧路径覆盖主进程已迁移好的 note-meta.json。
+        pendingMetaPathMigrationsRef.current.push({ oldPath, newPath });
+        preLoadEditedTagKeysRef.current = relocateNormalizedPathKeySet(
+          preLoadEditedTagKeysRef.current,
+          oldPath,
+          newPath,
+        );
+        preLoadEditedStarKeysRef.current = relocateNormalizedPathKeySet(
+          preLoadEditedStarKeysRef.current,
+          oldPath,
+          newPath,
+        );
+        noteTagsRef.current = nextTags;
+        starredPathsRef.current = nextStarred;
+        setNoteTags(nextTags);
+        setStarredPaths(nextStarred);
+        if (isSwitchingRootRef.current || !rootPath || !notesAPI.writeMeta) return;
+        const capturedRootPath = rootPath;
+        const capturedEpoch = metaWorkspaceEpochRef.current;
+        metaReadSeqRef.current += 1;
+        pendingMetaWritesRef.current += 1;
+        const task = async () => {
+          try {
+            await metaReadPromiseRef.current;
+            if (
+              metaWorkspaceEpochRef.current !== capturedEpoch
+              || !isSamePath(rootPathRef.current, capturedRootPath)
+            ) {
+              return;
+            }
+            if (
+              loadedDiskMetaRef.current === null
+              && Object.keys(noteTagsRef.current).length === 0
+              && starredPathsRef.current.size === 0
+            ) {
+              return;
+            }
+            const currentTags = noteTagsRef.current;
+            const currentStarred = starredPathsRef.current;
+            const docs = buildNoteMetaDocs(currentTags, currentStarred, capturedRootPath);
+            const res = await notesAPI.writeMeta!({
+              version: 1,
+              docs,
+              expectedRootPath: capturedRootPath,
+            });
+            if (res && typeof res === 'object' && 'code' in res && res.code === 'STALE_NOTES_ROOT') {
+              return;
+            }
+            if (res && typeof res === 'object' && 'success' in res && !res.success) {
+              throw new Error((res as { error?: string }).error || '保存笔记元数据失败');
+            }
+            loadedDiskMetaRef.current = { tags: currentTags, starred: new Set(currentStarred) };
+          } catch (error) {
+            messageApi.error(toAppUserFriendlyError(error, '保存标签或星标失败'));
+          } finally {
+            pendingMetaWritesRef.current = Math.max(0, pendingMetaWritesRef.current - 1);
+          }
+        };
+        metaQueueRef.current = metaQueueRef.current.then(task, task);
+        return;
+      }
 
       void persistNoteMeta(nextTags, nextStarred, prevTags, prevStarred);
     },
-    [persistNoteMeta],
+    [buildNoteMetaDocs, messageApi, notesAPI, persistNoteMeta, rootPath],
   );
 
   const updateActiveTags = (updater: (tags: string[]) => string[]) => {
     if (!activeFile) return;
     const activeKey = normalizePathKey(activeFile);
+    if (!metaLoadedRef.current) {
+      preLoadEditedTagKeysRef.current.add(activeKey);
+    }
     const prevTags = noteTagsRef.current;
     const prevStarred = starredPathsRef.current;
     let currentActiveTags: string[] = [];
@@ -554,6 +642,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const capturedEpoch = ++metaWorkspaceEpochRef.current;
     metaLoadedRef.current = false;
     loadedDiskMetaRef.current = null;
+    pendingMetaPathMigrationsRef.current = [];
+    preLoadEditedTagKeysRef.current.clear();
+    preLoadEditedStarKeysRef.current.clear();
     const seq = ++metaReadSeqRef.current;
     noteTagsRef.current = {};
     starredPathsRef.current = new Set();
@@ -571,46 +662,89 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return undefined;
     }
 
-    const applyReadMeta = async (expectedSeq: number) => {
+    const applyReadMeta = async (expectedSeq: number, isInitial: boolean) => {
       try {
         const result = await notesAPI.readMeta!();
         if (cancelled || capturedEpoch !== metaWorkspaceEpochRef.current || !result.success || !result.meta) return;
-        const nextTags: Record<string, string[]> = {};
-        const nextStarred = new Set<string>();
+        const rawTags: Record<string, string[]> = {};
+        const rawStarred = new Set<string>();
         Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
           const absPath = joinPath(rootPath, relativePath);
           if (!isDescendantPath(absPath, rootPath)) {
             return;
           }
           if (entry.tags?.length) {
-            nextTags[absPath] = entry.tags;
+            rawTags[absPath] = entry.tags;
           }
           if (entry.starred) {
-            nextStarred.add(absPath);
+            rawStarred.add(absPath);
           }
         });
-        loadedDiskMetaRef.current = { tags: nextTags, starred: new Set(nextStarred) };
-        if (expectedSeq !== metaReadSeqRef.current) return;
-        noteTagsRef.current = nextTags;
-        starredPathsRef.current = nextStarred;
-        setNoteTags(nextTags);
-        setStarredPaths(nextStarred);
+
+        if (isInitial) {
+          const pendingMigrations = pendingMetaPathMigrationsRef.current;
+          pendingMetaPathMigrationsRef.current = [];
+          const { tags: migratedTags, starred: migratedStarred } = pendingMigrations.length > 0
+            ? applyPathMigrationsToMeta(rawTags, rawStarred, pendingMigrations)
+            : { tags: rawTags, starred: rawStarred };
+          loadedDiskMetaRef.current = { tags: migratedTags, starred: new Set(migratedStarred) };
+
+          const localTags = noteTagsRef.current;
+          const localStarred = starredPathsRef.current;
+          const localTagKeys = new Set(Object.keys(localTags).map((p) => normalizePathKey(p)));
+          const localStarKeys = new Set(Array.from(localStarred).map((p) => normalizePathKey(p)));
+          const editedTagKeys = preLoadEditedTagKeysRef.current;
+          const editedStarKeys = preLoadEditedStarKeysRef.current;
+
+          const mergedTags: Record<string, string[]> = { ...localTags };
+          Object.entries(migratedTags).forEach(([absPath, tags]) => {
+            const key = normalizePathKey(absPath);
+            if (!localTagKeys.has(key) && !editedTagKeys.has(key)) {
+              mergedTags[absPath] = tags;
+            }
+          });
+          const mergedStarred = new Set(localStarred);
+          migratedStarred.forEach((absPath) => {
+            const key = normalizePathKey(absPath);
+            if (!localStarKeys.has(key) && !editedStarKeys.has(key)) {
+              mergedStarred.add(absPath);
+            }
+          });
+
+          editedTagKeys.clear();
+          editedStarKeys.clear();
+          noteTagsRef.current = mergedTags;
+          starredPathsRef.current = mergedStarred;
+          setNoteTags(mergedTags);
+          setStarredPaths(mergedStarred);
+          return;
+        }
+
+        if (expectedSeq !== metaReadSeqRef.current || pendingMetaWritesRef.current > 0) return;
+        loadedDiskMetaRef.current = { tags: rawTags, starred: new Set(rawStarred) };
+        noteTagsRef.current = rawTags;
+        starredPathsRef.current = rawStarred;
+        setNoteTags(rawTags);
+        setStarredPaths(rawStarred);
       } catch {
         // 忽略读取元信息时的瞬时错误
       } finally {
-        if (!cancelled) {
+        if (!cancelled && isInitial) {
+          pendingMetaPathMigrationsRef.current = [];
+          preLoadEditedTagKeysRef.current.clear();
+          preLoadEditedStarKeysRef.current.clear();
           metaLoadedRef.current = true;
         }
       }
     };
 
-    const initialPromise = applyReadMeta(seq);
+    const initialPromise = applyReadMeta(seq, true);
     metaReadPromiseRef.current = initialPromise;
 
     const unsubscribeChanged = notesAPI.onChanged?.(() => {
-      if (cancelled || pendingMetaWritesRef.current > 0) return;
+      if (cancelled || !metaLoadedRef.current || pendingMetaWritesRef.current > 0) return;
       const refreshSeq = ++metaReadSeqRef.current;
-      void applyReadMeta(refreshSeq);
+      void applyReadMeta(refreshSeq, false);
     });
 
     return () => {
@@ -1409,6 +1543,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const toggleActiveStar = () => {
     if (!activeFile) return;
     const activeKey = normalizePathKey(activeFile);
+    if (!metaLoadedRef.current) {
+      preLoadEditedStarKeysRef.current.add(activeKey);
+    }
     const prevTags = noteTagsRef.current;
     const prevStarred = starredPathsRef.current;
     const next = new Set<string>();

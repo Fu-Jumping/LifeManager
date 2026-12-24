@@ -53,6 +53,10 @@ interface NotesEditableMdxSurfaceProps {
   onSwitchToSourceMode?: () => void;
 }
 
+const hasEffectiveMarkdownChange = (nextMarkdown: string, prevMarkdown: string): boolean => (
+  nextMarkdown.trim() !== prevMarkdown.trim()
+);
+
 const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   markdown,
   fileName,
@@ -67,6 +71,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
 }) => {
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
   const [parseError, setParseError] = useState<string | null>(null);
+  const [editorInstanceKey, setEditorInstanceKey] = useState(0);
+  const parseErrorRef = useRef<string | null>(null);
   const activeEditorRef = useRef<LexicalEditor | null>(null);
   const lastSyncedMarkdownRef = useRef(markdown);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
@@ -82,37 +88,29 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
       lastSessionKeyRef.current = effectiveSessionKey;
       lastSyncedMarkdownRef.current = markdown;
       savedScrollTopRef.current = 0;
+      parseErrorRef.current = null;
       setParseError(null);
+      wasHiddenRef.current = hidden;
       return;
     }
 
-    // N-04: 隐藏态（如源码模式输入中途）不同步 setMarkdown，避免未闭合标签触发解析错误冻结保存。
-    if (hidden) {
-      return;
-    }
-
-    if (markdown !== lastSyncedMarkdownRef.current) {
-      editorRef.current?.setMarkdown?.(markdown);
-      lastSyncedMarkdownRef.current = markdown;
-      setParseError(null);
-      // N-07: 外部刷新后清空 Lexical 撤销栈，防止 Ctrl+Z 覆盖外部修改。
-      if (!wasHiddenRef.current) {
-        clearUndoHistory();
-      }
-    }
-  }, [editorRef, effectiveSessionKey, hidden, markdown]);
-
-  useLayoutEffect(() => {
     if (wasHiddenRef.current && !hidden) {
-      if (markdown !== lastSyncedMarkdownRef.current) {
-        editorRef.current?.setMarkdown?.(markdown);
+      // NOTES-6: @mdxeditor/editor 的 setMarkdown$ 会忽略 trim() 相同的仅空白改动；
+      // 处于语法错误态时仅空白变更不得清除错误横幅，非空白恢复则强制干净重挂编辑器实例以重置内部错误态。
+      if (hasEffectiveMarkdownChange(markdown, lastSyncedMarkdownRef.current)) {
         lastSyncedMarkdownRef.current = markdown;
-        setParseError(null);
+        if (parseErrorRef.current !== null) {
+          parseErrorRef.current = null;
+          setParseError(null);
+          setEditorInstanceKey((prev) => prev + 1);
+        } else {
+          editorRef.current?.setMarkdown?.(markdown);
+        }
       }
       const scrollContainer = surfaceInnerRef.current?.querySelector<HTMLElement>(
         "[class*='rootContentEditableWrapper']",
@@ -122,7 +120,38 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       }
     }
     wasHiddenRef.current = hidden;
-  }, [editorRef, hidden, markdown]);
+  }, [editorRef, effectiveSessionKey, hidden, markdown]);
+
+  useEffect(() => {
+    if (lastSessionKeyRef.current !== effectiveSessionKey) {
+      lastSessionKeyRef.current = effectiveSessionKey;
+      lastSyncedMarkdownRef.current = markdown;
+      savedScrollTopRef.current = 0;
+      parseErrorRef.current = null;
+      setParseError(null);
+      return;
+    }
+
+    // N-04: 隐藏态（如源码模式输入中途）不同步 setMarkdown，避免未闭合标签触发解析错误冻结保存。
+    if (hidden) {
+      return;
+    }
+
+    if (hasEffectiveMarkdownChange(markdown, lastSyncedMarkdownRef.current)) {
+      lastSyncedMarkdownRef.current = markdown;
+      if (parseErrorRef.current !== null) {
+        parseErrorRef.current = null;
+        setParseError(null);
+        setEditorInstanceKey((prev) => prev + 1);
+      } else {
+        editorRef.current?.setMarkdown?.(markdown);
+        // N-07: 外部刷新后清空 Lexical 撤销栈，防止 Ctrl+Z 覆盖外部修改。
+        if (!wasHiddenRef.current) {
+          clearUndoHistory();
+        }
+      }
+    }
+  }, [editorRef, effectiveSessionKey, hidden, markdown]);
 
   return (
     <div
@@ -191,15 +220,21 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       ) : null}
       <MDXEditor
         ref={editorRef}
-        key={effectiveSessionKey}
+        key={`${effectiveSessionKey}::${editorInstanceKey}`}
         markdown={markdown}
         onError={(payload) => {
-          setParseError(payload?.error || 'Markdown 解析失败');
+          const nextError = payload?.error || 'Markdown 解析失败';
+          parseErrorRef.current = nextError;
+          setParseError(nextError);
         }}
         onChange={(nextMarkdown, initialMarkdownNormalize) => {
           lastSyncedMarkdownRef.current = nextMarkdown;
           if (initialMarkdownNormalize === true) {
             return;
+          }
+          if (parseErrorRef.current !== null) {
+            parseErrorRef.current = null;
+            setParseError(null);
           }
           onChange(nextMarkdown);
         }}

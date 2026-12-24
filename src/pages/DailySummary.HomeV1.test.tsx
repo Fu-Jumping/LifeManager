@@ -576,4 +576,89 @@ describe('DailySummary home v1 layout', () => {
       expect(screen.getByTestId('home-habits-card')).toHaveTextContent('6/3 杯');
     });
   });
+
+  it('NOTES-10: flushes pending journal before dayStartHour rollover and pins opened date inside HomeJournalModal', async () => {
+    let currentTime = new RealDate(2026, 2, 18, 3, 59, 30);
+    class MutableClockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) return new RealDate(currentTime.getTime());
+        return new RealDate(...args);
+      }
+      static now() {
+        return currentTime.getTime();
+      }
+    }
+    globalThis.Date = MutableClockDate as unknown as DateConstructor;
+
+    const base = buildHomeV1FixtureDb();
+    currentDb = {
+      ...base,
+      journals: {
+        '2026-03-17': {
+          date: '2026-03-17',
+          lifeLog: '旧内容',
+          updatedAt: '2026-03-17T23:00:00+08:00',
+        },
+      },
+      settings: {
+        ...base.settings!,
+        schedule: {
+          ...base.settings!.schedule,
+          dayStartHour: 4,
+        },
+      },
+    };
+
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+    // 03:59 with dayStartHour=4 -> logical today is 2026-03-17
+    expect(screen.getByTestId('home-summary-date-button')).toHaveTextContent('2026 年 3 月 17 日');
+
+    // Open HomeJournalModal on 2026-03-17 and type (within 400ms debounce, not saved yet)
+    fireEvent.click(screen.getByTestId('home-journal-expand'));
+    const modalEditor = await getEditor();
+    expect(modalEditor).toHaveValue('旧内容');
+    upsertEntryMock.mockClear();
+
+    fireEvent.change(modalEditor, { target: { value: '凌晨四点前写下的前半段' } });
+    expect(upsertEntryMock).not.toHaveBeenCalled();
+
+    // Advance clock past dayStartHour=4 -> logical today becomes 2026-03-18, trigger rollover check via focus
+    currentTime = new RealDate(2026, 2, 18, 4, 0, 5);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    // Pending draft for 2026-03-17 must be flushed immediately on rollover
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-17',
+        lifeLog: '凌晨四点前写下的前半段',
+      });
+    });
+
+    // Background page rolls over to 2026-03-18, while the open modal stays pinned to 2026-03-17!
+    await waitFor(() => {
+      expect(screen.getByTestId('home-summary-date-button')).toHaveTextContent('2026 年 3 月 18 日');
+    });
+    expect(screen.getByTestId('home-journal-modal')).toHaveTextContent('2026 年 3 月 17 日');
+    expect(await getEditor()).toHaveValue('凌晨四点前写下的前半段');
+
+    // Continuing to type in the open modal writes to 2026-03-17, NOT 2026-03-18
+    upsertEntryMock.mockClear();
+    fireEvent.change(await getEditor(), { target: { value: '凌晨四点前写下的前半段，跨点后继续写完' } });
+    fireEvent.click(screen.getByTestId('home-journal-close'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-17',
+        lifeLog: '凌晨四点前写下的前半段，跨点后继续写完',
+      });
+    });
+    expect(
+      upsertEntryMock.mock.calls.some(
+        ([payload]) => payload?.date === '2026-03-18' && String(payload?.lifeLog ?? '').includes('跨点后继续写完'),
+      ),
+    ).toBe(false);
+  });
 });

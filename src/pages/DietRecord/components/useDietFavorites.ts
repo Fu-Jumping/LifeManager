@@ -4,7 +4,9 @@ import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
 import type { DietFavorite, DietRecord, FoodSource, MealType } from '../../../types';
 import {
+  isDietFavoriteDuplicateNameError,
   markDietFavoriteUsed,
+  normalizeFavoriteNameKey,
   saveDietFavorite,
   saveDietRecord,
   softDeleteDietFavorite,
@@ -146,7 +148,18 @@ export const useDietFavorites = ({
 
   const favoriteCount = favorites.length;
   const isDuplicateName = useCallback(
-    (name: string) => favorites.some((favorite) => favorite.name === name),
+    (name: string, excludeId?: string) => {
+      const targetKey = normalizeFavoriteNameKey(name);
+      if (!targetKey) {
+        return false;
+      }
+      return favorites.some(
+        (favorite) =>
+          favorite.id !== excludeId
+          && !favorite.deletedAt
+          && normalizeFavoriteNameKey(favorite.name) === targetKey,
+      );
+    },
     [favorites],
   );
 
@@ -158,23 +171,27 @@ export const useDietFavorites = ({
     });
   }, [onApplyFavorite]);
 
-  /** 新增常吃（重名拦截照原型 JS 32537-32548）。 */
+  /** 新增常吃（重名拦截照原型 JS 32537-32548，与命令层统一忽略大小写和多余空白）。 */
   const addFavorite = useCallback(async (rawName: string, feeling?: DietFavorite['feeling']) => {
     if (addingRef.current) {
       return false;
     }
     const trimmed = rawName.trim();
-    if (!trimmed) {
+    const targetKey = normalizeFavoriteNameKey(trimmed);
+    if (!targetKey) {
       message.warning('请输入常吃名称');
       return false;
     }
     addingRef.current = true;
     try {
       const db = await getDB();
-      const existing = (db.dietFavorites ?? []).find(
-        (favorite) => !favorite.deletedAt && favorite.name === trimmed,
+      const existingInState = favorites.find(
+        (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
-      if (existing) {
+      const existingInDb = (db.dietFavorites ?? []).find(
+        (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === targetKey,
+      );
+      if (existingInState || existingInDb) {
         showToast('这道菜已经在常吃列表里了');
         return false;
       }
@@ -189,18 +206,22 @@ export const useDietFavorites = ({
         updatedAt: nowIso,
         deletedAt: null,
         lastUsedAt: null,
-      });
+      }, nowIso, { rejectIfDuplicateName: true });
       showToast('已加入常吃菜谱');
       await fetchFavorites();
       return true;
     } catch (error) {
+      if (isDietFavoriteDuplicateNameError(error)) {
+        showToast('这道菜已经在常吃列表里了');
+        return false;
+      }
       console.error('Failed to add diet favorite:', error);
       message.error('保存常吃失败');
       return false;
     } finally {
       addingRef.current = false;
     }
-  }, [fetchFavorites, message, showToast]);
+  }, [favorites, fetchFavorites, message, showToast]);
 
   /** 重命名（现状能力保留，决策 H-8）。 */
   const beginRename = useCallback((favorite: DietFavorite) => {
@@ -213,7 +234,8 @@ export const useDietFavorites = ({
       return;
     }
     const nextName = renameValue.trim();
-    if (!nextName) {
+    const nextKey = normalizeFavoriteNameKey(nextName);
+    if (!nextKey) {
       message.warning('请输入常吃名称');
       return;
     }
@@ -227,10 +249,10 @@ export const useDietFavorites = ({
     try {
       const db = await getDB();
       const hasDuplicateInState = favorites.some(
-        (item) => item.id !== favorite.id && !item.deletedAt && item.name === nextName,
+        (item) => item.id !== favorite.id && !item.deletedAt && normalizeFavoriteNameKey(item.name) === nextKey,
       );
       const hasDuplicateInDb = (db.dietFavorites ?? []).some(
-        (item) => item.id !== favorite.id && !item.deletedAt && item.name === nextName,
+        (item) => item.id !== favorite.id && !item.deletedAt && normalizeFavoriteNameKey(item.name) === nextKey,
       );
       if (hasDuplicateInState || hasDuplicateInDb) {
         showToast('这道菜已经在常吃列表里了');
@@ -242,6 +264,10 @@ export const useDietFavorites = ({
       setRenamingId(null);
       setRenameValue('');
     } catch (error) {
+      if (isDietFavoriteDuplicateNameError(error)) {
+        showToast('这道菜已经在常吃列表里了');
+        return;
+      }
       console.error('Failed to rename diet favorite:', error);
       message.error('重命名失败');
     } finally {

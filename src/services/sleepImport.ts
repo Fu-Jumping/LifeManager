@@ -13,6 +13,7 @@ import { formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../util
 export interface ParsedCsvTable {
   headers: string[];
   rows: Record<string, string>[];
+  warnings?: string[];
 }
 
 export interface SleepImportColumnMapping {
@@ -29,16 +30,32 @@ export interface SleepImportColumnMapping {
 const normalizeHeader = (value: string): string =>
   value.trim().toLowerCase().replace(/\s+/g, '');
 
-const parseCsvRecords = (csvText: string): string[][] => {
+const isClosingQuoteDelimiter = (input: string, startIndex: number): boolean => {
+  let pos = startIndex;
+  while (pos < input.length && (input[pos] === ' ' || input[pos] === '\t')) {
+    pos += 1;
+  }
+  return pos >= input.length || input[pos] === ',' || input[pos] === '\r' || input[pos] === '\n';
+};
+
+const parseCsvRecords = (csvText: string): { records: string[][]; warnings: string[] } => {
   const input = csvText.replace(/^\uFEFF/, '');
   const records: string[][] = [];
+  const warnings: string[] = [];
+  const warnedLines = new Set<number>();
   let currentRow: string[] = [];
   let currentField = '';
   let inQuotes = false;
+  let atFieldStart = true;
+  let quoteStartIndex = -1;
+  let quoteStartLine = 1;
+  let hasNewlineInQuotedField = false;
+  let currentLine = 1;
 
   const pushField = () => {
     currentRow.push(currentField.trim());
     currentField = '';
+    atFieldStart = true;
   };
 
   const pushRowIfNonEmpty = () => {
@@ -48,39 +65,119 @@ const parseCsvRecords = (csvText: string): string[][] => {
     currentRow = [];
   };
 
-  for (let index = 0; index < input.length; index += 1) {
+  const rewindUnclosedQuote = (): number => {
+    if (!warnedLines.has(quoteStartLine)) {
+      warnedLines.add(quoteStartLine);
+      warnings.push(`第 ${quoteStartLine} 行存在未闭合的双引号，已按逐行方式恢复解析，请检查预览结果`);
+    }
+    const resumeFrom = quoteStartIndex;
+    currentField = '"';
+    inQuotes = false;
+    atFieldStart = false;
+    hasNewlineInQuotedField = false;
+    currentLine = quoteStartLine;
+    quoteStartIndex = -1;
+    return resumeFrom;
+  };
+
+  let index = 0;
+  while (index <= input.length) {
+    if (index === input.length) {
+      if (inQuotes) {
+        index = rewindUnclosedQuote() + 1;
+        continue;
+      }
+      break;
+    }
+
     const char = input[index];
 
-    if (char === '"') {
-      if (inQuotes && input[index + 1] === '"') {
+    if (inQuotes) {
+      if (char === '"') {
+        if (input[index + 1] === '"') {
+          currentField += '"';
+          index += 2;
+          continue;
+        }
+        if (isClosingQuoteDelimiter(input, index + 1)) {
+          inQuotes = false;
+          quoteStartIndex = -1;
+          hasNewlineInQuotedField = false;
+          index += 1;
+          continue;
+        }
+        if (hasNewlineInQuotedField) {
+          index = rewindUnclosedQuote() + 1;
+          continue;
+        }
         currentField += '"';
         index += 1;
-      } else {
-        inQuotes = !inQuotes;
+        continue;
       }
+
+      if (char === '\r') {
+        hasNewlineInQuotedField = true;
+        if (input[index + 1] !== '\n') {
+          currentLine += 1;
+        }
+        currentField += char;
+        index += 1;
+        continue;
+      }
+
+      if (char === '\n') {
+        hasNewlineInQuotedField = true;
+        currentLine += 1;
+        currentField += char;
+        index += 1;
+        continue;
+      }
+
+      currentField += char;
+      index += 1;
       continue;
     }
 
-    if (char === ',' && !inQuotes) {
+    if (char === '"') {
+      if (atFieldStart) {
+        inQuotes = true;
+        atFieldStart = false;
+        quoteStartIndex = index;
+        quoteStartLine = currentLine;
+        hasNewlineInQuotedField = false;
+      } else {
+        currentField += '"';
+        atFieldStart = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (char === ',') {
       pushField();
+      index += 1;
       continue;
     }
 
-    if ((char === '\r' || char === '\n') && !inQuotes) {
+    if (char === '\r' || char === '\n') {
       if (char === '\r' && input[index + 1] === '\n') {
         index += 1;
       }
+      currentLine += 1;
       pushField();
       pushRowIfNonEmpty();
+      index += 1;
       continue;
     }
 
     currentField += char;
+    atFieldStart = false;
+    index += 1;
   }
 
   pushField();
   pushRowIfNonEmpty();
-  return records;
+  return { records, warnings };
 };
 
 const normalizeCsvHeaders = (rawHeaders: string[]): string[] => {
@@ -94,9 +191,9 @@ const normalizeCsvHeaders = (rawHeaders: string[]): string[] => {
 };
 
 export const parseCsvTable = (csvText: string): ParsedCsvTable => {
-  const records = parseCsvRecords(csvText);
+  const { records, warnings } = parseCsvRecords(csvText);
   if (records.length < 2) {
-    return { headers: [], rows: [] };
+    return { headers: [], rows: [], warnings };
   }
 
   const headers = normalizeCsvHeaders(records[0]);
@@ -108,7 +205,7 @@ export const parseCsvTable = (csvText: string): ParsedCsvTable => {
     return row;
   });
 
-  return { headers, rows };
+  return { headers, rows, warnings };
 };
 
 const MIN_UNIX_SECONDS = 946_684_800; // 2000-01-01T00:00:00Z
