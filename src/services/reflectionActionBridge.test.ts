@@ -119,46 +119,45 @@ describe('applyReflectionProposal* write-backs', () => {
     listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
 
-  it('writes confirmed status with task and undo handles', async () => {
+  it('writes confirmed status with task and undo handles and clears rewrittenTitle', async () => {
     await applyReflectionProposalConfirmed({
       letterId: 'letter-1',
       execution: createExecution(),
       nowIso: '2026-03-15T21:00:01.000Z',
     });
 
-    expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
-      'letter-1',
-      {
-        status: 'confirmed',
-        confirmedTaskId: 'task-1',
-        actionExecutionId: 'execution-1',
-      },
-      '2026-03-15T21:00:01.000Z',
-    );
+    const [, patch, iso] = updateReflectionLetterActionMock.mock.calls[0];
+    expect(iso).toBe('2026-03-15T21:00:01.000Z');
+    expect(patch).toStrictEqual({
+      status: 'confirmed',
+      rewrittenTitle: undefined,
+      confirmedTaskId: 'task-1',
+      actionExecutionId: 'execution-1',
+    });
   });
 
-  it('writes rejected status', async () => {
+  it('writes rejected status and clears rewrittenTitle', async () => {
     await applyReflectionProposalRejected('letter-1', '2026-03-15T21:00:02.000Z');
 
-    expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
-      'letter-1',
-      { status: 'rejected' },
-      '2026-03-15T21:00:02.000Z',
-    );
+    const [, patch, iso] = updateReflectionLetterActionMock.mock.calls[0];
+    expect(iso).toBe('2026-03-15T21:00:02.000Z');
+    expect(patch).toStrictEqual({
+      status: 'rejected',
+      rewrittenTitle: undefined,
+    });
   });
 
-  it('clears handles and returns to suggested on undo write-back', async () => {
+  it('clears handles and rewrittenTitle and returns to suggested on undo write-back', async () => {
     await applyReflectionProposalUndone('letter-1', '2026-03-16T09:00:00.000Z');
 
-    expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
-      'letter-1',
-      {
-        status: 'suggested',
-        confirmedTaskId: undefined,
-        actionExecutionId: undefined,
-      },
-      '2026-03-16T09:00:00.000Z',
-    );
+    const [, patch, iso] = updateReflectionLetterActionMock.mock.calls[0];
+    expect(iso).toBe('2026-03-16T09:00:00.000Z');
+    expect(patch).toStrictEqual({
+      status: 'suggested',
+      rewrittenTitle: undefined,
+      confirmedTaskId: undefined,
+      actionExecutionId: undefined,
+    });
   });
 });
 
@@ -196,10 +195,17 @@ describe('confirmReflectionLetterAction', () => {
       }),
       '2026-03-15T21:00:00.000Z',
     );
+    const [, confirmPatch] = updateReflectionLetterActionMock.mock.calls[0];
+    expect(confirmPatch).toStrictEqual({
+      status: 'confirmed',
+      rewrittenTitle: undefined,
+      confirmedTaskId: 'task-1',
+    });
     expect(updateReflectionLetterActionMock).toHaveBeenCalledWith(
       'letter-1',
       {
         status: 'confirmed',
+        rewrittenTitle: undefined,
         confirmedTaskId: 'task-1',
       },
       '2026-03-15T21:00:00.000Z',
@@ -510,5 +516,55 @@ describe('commands/reflectionLetters expected precondition guard (AIFE-7)', () =
       { status: 'suggested' },
     );
     expect(deletedRes).toMatchObject({ changed: false, reason: 'not_found' });
+  });
+
+  it('CAL-4: clears rewrittenTitle in stored letter when undoing a rewritten action and re-confirming original or rejecting', async () => {
+    const actual = await vi.importActual<typeof import('../commands/reflectionLetters')>(
+      '../commands/reflectionLetters',
+    );
+    let stored: ReflectionLetter[] = [
+      createLetter({
+        suggestedAction: {
+          title: '每天 23:00 前放下手机',
+          rewrittenTitle: '每天 23:30 关电脑',
+          status: 'rewritten',
+          confirmedTaskId: 'task-1',
+        },
+      }),
+    ];
+    const commands = actual.createReflectionLetterCommands({
+      repository: {
+        readAll: async () => stored,
+        writeAll: async (letters) => {
+          stored = letters;
+          return letters;
+        },
+      },
+    });
+
+    await commands.updateReflectionLetterAction(
+      'letter-1',
+      {
+        status: 'suggested',
+        rewrittenTitle: undefined,
+        confirmedTaskId: undefined,
+        actionExecutionId: undefined,
+      },
+      '2026-03-16T08:00:00.000Z',
+    );
+    expect(stored[0]?.suggestedAction.status).toBe('suggested');
+    expect(stored[0]?.suggestedAction.rewrittenTitle).toBeUndefined();
+
+    await commands.updateReflectionLetterAction(
+      'letter-1',
+      {
+        status: 'confirmed',
+        rewrittenTitle: undefined,
+        confirmedTaskId: 'task-2',
+      },
+      '2026-03-16T08:05:00.000Z',
+    );
+    expect(stored[0]?.suggestedAction.status).toBe('confirmed');
+    expect(stored[0]?.suggestedAction.rewrittenTitle).toBeUndefined();
   });
 });

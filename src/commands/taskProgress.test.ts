@@ -922,4 +922,164 @@ describe('task progress commands', () => {
       (window as unknown as { electronAPI?: unknown }).electronAPI = prevElectronApi;
     }
   });
+
+  it('PC-1: past-date applyTaskProgress stamps record.date without truncating cumulative day-unit currentCount to the past date', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'day-past-1',
+        title: '连续早起打卡',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-10T08:00:00.000Z',
+        progressConfig: {
+          type: 'count',
+          total: 21,
+          unit: '天',
+          currentCount: 10,
+        },
+        projectMeta: {
+          kind: 'continuous',
+          status: 'in_progress',
+        },
+      },
+    ];
+    let records: ProgressRecord[] = [];
+    const writeTasks = vi.fn(async (next: Task[]) => {
+      tasks = next;
+      return next;
+    });
+    const writeProgress = vi.fn(async (next: ProgressRecord[]) => {
+      records = next;
+      return next;
+    });
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: writeTasks,
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: writeProgress,
+      },
+    });
+
+    // 今天是 2026-05-10（最多可记 10 天），对历史日期 2026-05-05 调用 +1 不得把 currentCount 截断为 5
+    const blockedPastPlus = await commands.applyTaskProgress(
+      {
+        taskId: 'day-past-1',
+        date: '2026-05-05',
+        mode: 'delta',
+        value: 1,
+        source: 'detail',
+      },
+      '2026-05-10T12:00:00.000Z',
+    );
+    expect(blockedPastPlus.changed).toBe(false);
+    expect(tasks[0].progressConfig?.currentCount).toBe(10);
+    expect(writeTasks).not.toHaveBeenCalled();
+
+    // 对历史日期 2026-05-05 调用 -1：仅扣减 1 天（10 -> 9），而非误截断到 4，且流水落到 2026-05-05
+    const pastMinus = await commands.applyTaskProgress(
+      {
+        taskId: 'day-past-1',
+        date: '2026-05-05',
+        mode: 'delta',
+        value: -1,
+        source: 'detail',
+      },
+      '2026-05-10T12:01:00.000Z',
+    );
+    expect(pastMinus.changed).toBe(true);
+    expect(tasks[0].progressConfig?.currentCount).toBe(9);
+    expect(pastMinus.record).toEqual(expect.objectContaining({
+      date: '2026-05-05',
+      delta: -1,
+      unitType: 'day',
+    }));
+
+    // 9 天未满今天 10 天上限，对历史日期 2026-05-05 补录 +1 可成功加回 10 且流水日期为 2026-05-05
+    const pastBackfill = await commands.applyTaskProgress(
+      {
+        taskId: 'day-past-1',
+        date: '2026-05-05',
+        mode: 'delta',
+        value: 1,
+        source: 'detail',
+      },
+      '2026-05-10T12:02:00.000Z',
+    );
+    expect(pastBackfill.changed).toBe(true);
+    expect(tasks[0].progressConfig?.currentCount).toBe(10);
+    expect(pastBackfill.record).toEqual(expect.objectContaining({
+      date: '2026-05-05',
+      delta: 1,
+      unitType: 'day',
+    }));
+  });
+
+  it('PC-7: clears manual paused override back to schedule-driven not_started for future-start projects and avoids no-op writes once cleared', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'future-paused',
+        title: '未来搁置项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-06-01',
+        endDate: '2026-06-30',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-05T00:00:00.000Z',
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '套',
+          currentCount: 0,
+        },
+        projectMeta: {
+          kind: 'stage',
+          status: 'paused',
+          manualStatus: 'paused',
+        },
+      },
+    ];
+    const writeTasks = vi.fn(async (next: Task[]) => {
+      tasks = next;
+      return next;
+    });
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: writeTasks,
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => records,
+      },
+    });
+
+    // 首次请求切到 in_progress：解除 manualStatus='paused'，落回按排期的 not_started
+    const resumed = await commands.setProjectTaskStatus(
+      { taskId: 'future-paused', date: '2026-05-10', status: 'in_progress' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(resumed.changed).toBe(true);
+    expect(resumed.task?.projectMeta?.manualStatus).toBeNull();
+    expect(resumed.task?.projectMeta?.status).toBe('not_started');
+    expect(writeTasks).toHaveBeenCalledTimes(1);
+
+    // 再次请求切到 in_progress：已无手动覆盖，因未到 startDate 返回 changed=false 且不再写库
+    const secondTry = await commands.setProjectTaskStatus(
+      { taskId: 'future-paused', date: '2026-05-10', status: 'in_progress' },
+      '2026-05-10T10:01:00.000Z',
+    );
+    expect(secondTry.changed).toBe(false);
+    expect(writeTasks).toHaveBeenCalledTimes(1);
+  });
 });

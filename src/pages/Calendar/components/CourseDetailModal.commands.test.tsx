@@ -7,10 +7,12 @@ import { updateDB } from '../../../services/db';
 
 const {
   setTaskCompletedMock,
+  setProjectTaskStatusMock,
   saveCourseExceptionMock,
   softDeleteCourseExceptionMock,
 } = vi.hoisted(() => ({
   setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
+  setProjectTaskStatusMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   saveCourseExceptionMock: vi.fn(async (courseException) => ({
     created: true,
     courseException,
@@ -24,6 +26,10 @@ const {
 
 vi.mock('../../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
+}));
+
+vi.mock('../../../commands/taskProgress', () => ({
+  setProjectTaskStatus: setProjectTaskStatusMock,
 }));
 
 vi.mock('../../../commands/calendar', () => ({
@@ -607,5 +613,184 @@ describe('CourseDetailModal command wiring', () => {
         }),
       );
     });
+  });
+
+  it('CAL-2: routes progress project task toggling through setProjectTaskStatus and warns on reopening 100%-reached projects', async () => {
+    const onRefresh = vi.fn();
+    const projectInProgress = {
+      id: 'proj-1',
+      title: '课程实验项目',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress' as const,
+      startDate: '2026-03-01',
+      endDate: '2026-04-30',
+      progressConfig: { type: 'count' as const, total: 10, currentCount: 2, unit: '章' },
+      projectMeta: { kind: 'stage' as const, status: 'in_progress' as const, manualStatus: null },
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+    };
+    const projectFull = {
+      id: 'proj-full',
+      title: '已满进度项目',
+      status: 'completed' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress' as const,
+      startDate: '2026-03-01',
+      endDate: '2026-04-30',
+      progressConfig: { type: 'count' as const, total: 5, currentCount: 5, unit: '次' },
+      projectMeta: { kind: 'stage' as const, status: 'completed' as const, manualStatus: null, completedAt: '2026-03-15' },
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-15T00:00:00.000Z',
+    };
+
+    render(
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Software Engineering',
+            color: '#1677ff',
+            linkedTaskIds: ['proj-1', 'proj-full'],
+            schedule: [],
+            semesterId: 'semester-1',
+            createdAt: '2026-03-01T00:00:00.000Z',
+          }}
+          schedule={{
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '09:00',
+            endTime: '10:00',
+            weekType: 'all',
+            startWeek: 1,
+            endWeek: 20,
+          }}
+          date="2026-03-16"
+          exceptions={[]}
+          tasks={[projectInProgress, projectFull]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={onRefresh}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('course-detail-task-toggle-proj-1'));
+    await waitFor(() => {
+      expect(setProjectTaskStatusMock).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'proj-1',
+        status: 'completed',
+      }));
+    });
+    expect(setTaskCompletedMock).not.toHaveBeenCalled();
+    expect(onRefresh).toHaveBeenCalled();
+
+    setProjectTaskStatusMock.mockClear();
+    fireEvent.click(screen.getByTestId('course-detail-task-toggle-proj-full'));
+    expect(await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标')).toBeInTheDocument();
+    expect(setProjectTaskStatusMock).not.toHaveBeenCalled();
+    expect(setTaskCompletedMock).not.toHaveBeenCalled();
+  });
+
+  it('CAL-12 & CAL-20: surfaces linked recurring tasks via occurrenceMeta matching and recomputes recurring tasks when startOfWeek changes', async () => {
+    const baseProps = {
+      visible: true,
+      onCancel: () => undefined,
+      course: {
+        id: 'course-rec',
+        name: 'Probability',
+        color: '#1677ff',
+        linkedTaskIds: ['rec-daily', 'rec-friday'],
+        schedule: [],
+        semesterId: 'semester-1',
+        createdAt: '2026-03-01T00:00:00.000Z',
+      },
+      schedule: {
+        id: 'schedule-sun',
+        dayOfWeek: 7,
+        startTime: '09:00',
+        endTime: '10:00',
+        weekType: 'all' as const,
+        startWeek: 1,
+        endWeek: 20,
+      },
+      date: '2026-03-15',
+      exceptions: [],
+      tasks: [
+        {
+          id: 'rec-daily',
+          title: '每日刷题',
+          status: 'todo' as const,
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring' as const,
+          startDate: '2026-03-01',
+          recurringRule: { frequency: 'daily' as const, interval: 1 },
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+        },
+        {
+          id: 'rec-friday',
+          title: '周五固定测验',
+          status: 'todo' as const,
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring' as const,
+          startDate: '2026-03-06',
+          recurringRule: { frequency: 'weekly' as const, interval: 1, byDay: [5] },
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+        },
+        {
+          id: 'rec-biweekly',
+          title: '隔周周日研讨',
+          status: 'todo' as const,
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'recurring' as const,
+          startDate: '2026-03-07',
+          startTime: '09:15',
+          endTime: '09:45',
+          recurringRule: { frequency: 'weekly' as const, interval: 2, byDay: [0] },
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+        },
+      ],
+      onEditCourse: () => undefined,
+      onAddTask: () => undefined,
+      onRefresh: () => undefined,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CourseDetailModal {...baseProps} startOfWeek={1} />
+      </AntdApp>,
+    );
+
+    // CAL-12: Linked daily recurring task appears once (today's occurrence, not duplicated with yesterday) and toggles occurrence ID
+    expect(await screen.findAllByText('每日刷题')).toHaveLength(1);
+    const dailyToggle = screen.getByTestId('course-detail-task-toggle-rec-daily:2026-03-15');
+    fireEvent.click(dailyToggle);
+    await waitFor(() => {
+      expect(setTaskCompletedMock).toHaveBeenCalledWith('rec-daily:2026-03-15', true);
+    });
+
+    // Linked recurring template without an occurrence on Sunday still renders (disabled checkbox) rather than vanishing
+    expect(screen.getByText('周五固定测验')).toBeInTheDocument();
+    expect(screen.getByTestId('course-detail-task-toggle-rec-friday')).toBeDisabled();
+
+    // CAL-20: Under startOfWeek=1, 2026-03-07 (Sat) and 2026-03-15 (Sun) are 1 week apart (odd -> absent);
+    // switching startOfWeek to 0 puts them 2 weeks apart (even -> appears immediately)
+    expect(screen.queryByText('隔周周日研讨')).not.toBeInTheDocument();
+    rerender(
+      <AntdApp>
+        <CourseDetailModal {...baseProps} startOfWeek={0} />
+      </AntdApp>,
+    );
+    expect(await screen.findByText('隔周周日研讨')).toBeInTheDocument();
   });
 });

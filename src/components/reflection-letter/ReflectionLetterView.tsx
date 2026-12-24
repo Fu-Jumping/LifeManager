@@ -29,6 +29,10 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   const generatedDateLabel = parsedGeneratedAt.isValid()
     ? parsedGeneratedAt.format('YYYY-MM-DD')
     : letter.generatedAt.slice(0, 10);
+  const displayActionTitle =
+    letter.suggestedAction.status === 'rewritten' && letter.suggestedAction.rewrittenTitle
+      ? letter.suggestedAction.rewrittenTitle
+      : letter.suggestedAction.title;
 
   return (
     <article className="weekly-reflection-letter" data-testid="weekly-reflection-letter">
@@ -49,7 +53,7 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
       >
         <strong>本周的一个小行动</strong>
         <p className="weekly-reflection-observation-text">
-          {letter.suggestedAction.rewrittenTitle ?? letter.suggestedAction.title}
+          {displayActionTitle}
         </p>
         {letter.suggestedAction.note && (
           <p className="weekly-reflection-observation-note">{letter.suggestedAction.note}</p>
@@ -61,7 +65,7 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
               data-testid="weekly-reflection-action-proposal-summary"
             >
               <span>
-                将创建任务：{letter.suggestedAction.rewrittenTitle ?? letter.suggestedAction.title}
+                将创建任务：{displayActionTitle}
               </span>
               <span className="weekly-reflection-action-proposal__meta">
                 计划日期 {actionPlanDate} · 低风险 · 可撤销

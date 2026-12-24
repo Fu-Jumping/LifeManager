@@ -89,11 +89,18 @@ const formatDeltaText = (record: ProgressRecord, task?: Task): string => {
   return `${value > 0 ? '+' : ''}${value} ${unit}`;
 };
 
+const isHourProject = (task: Task): boolean =>
+  task.progressConfig?.type === 'time' && task.progressConfig.unit === '小时';
+
 /** 行内步进器默认步长（原型行 33468：分钟型 30，其余 1）。 */
 const defaultStepFor = (task: Task): number => (task.progressConfig?.unit === '分钟' ? 30 : 1);
 
-/** 步进器加减幅度（原型行 33507：分钟型 ±15，其余 ±1）。 */
-const stepDeltaFor = (task: Task): number => (task.progressConfig?.unit === '分钟' ? 15 : 1);
+/** 步进器加减幅度（原型行 33507：分钟型 ±15，小时型 ±0.5，其余 ±1）。 */
+const stepDeltaFor = (task: Task): number => {
+  if (task.progressConfig?.unit === '分钟') return 15;
+  if (isHourProject(task)) return 0.5;
+  return 1;
+};
 
 /** 自定义推进浮层快捷档位：按目标上限过滤并去重。 */
 const quickAdvancePresetsFor = (task: Task): number[] => {
@@ -150,7 +157,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const sortedRecords = useMemo(() => progressRecords
     .filter((record) => !record.deletedAt && projectTaskIds.has(record.taskId))
     .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), [progressRecords, projectTaskIds]);
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), [progressRecords, projectTaskIds]);
 
   const filteredTasks = useMemo(
     () => projectTasks.filter((task) => filter === 'all' || getProjectStatus(task, today, dayStartHour) === filter),
@@ -206,6 +213,13 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   }, [lastSavedStep]);
 
   const clampStepFor = (task: Task, raw: number) => {
+    if (isHourProject(task)) {
+      const totalHours = task.progressConfig?.total || 1;
+      const maxMinutes = Math.max(1, Math.round(totalHours * 60));
+      const requestedMinutes = raw <= 0 ? Math.min(maxMinutes, 30) : Math.max(1, Math.round(raw * 60));
+      const clampedMinutes = Math.min(maxMinutes, requestedMinutes);
+      return fromMinutes(clampedMinutes, '小时');
+    }
     const total = Math.max(1, task.progressConfig?.total || 1);
     return Math.min(total, Math.max(1, Math.round(raw)));
   };
@@ -257,10 +271,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         if (!beginTaskAction(task.id)) return;
         try {
           const undoResult = await softDeleteProgressRecord(recordId);
-          if (previousManualStatus === 'paused' || previousManualStatus === 'not_started') {
-            await setProjectTaskStatus({ taskId: task.id, date: today, status: previousManualStatus });
-          }
           if (undoResult.changed) {
+            if (previousManualStatus === 'paused' || previousManualStatus === 'not_started') {
+              await setProjectTaskStatus({ taskId: task.id, date: today, status: previousManualStatus });
+            }
             showPcToast(`已撤销「${task.title}」的本次推进`);
             onTaskRefresh();
           }
@@ -327,14 +341,19 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   };
 
   const nudgeCustomAmountDraft = (task: Task, delta: number) => {
-    const parsed = Number.parseInt(customAmountDraft, 10);
-    const base = Number.isNaN(parsed) ? getStep(task) : parsed;
+    const parsed = isHourProject(task)
+      ? Number.parseFloat(customAmountDraft)
+      : Number.parseInt(customAmountDraft, 10);
+    const base = Number.isFinite(parsed) ? parsed : getStep(task);
     setCustomAmountDraft(String(clampStepFor(task, base + delta)));
   };
 
   const handleCustomAdvanceSubmit = (task: Task) => {
-    const parsed = Number.parseInt(customAmountDraft, 10);
-    const amount = Number.isNaN(parsed) ? getStep(task) : clampStepFor(task, parsed);
+    const trimmed = customAmountDraft.trim();
+    const parsed = isHourProject(task)
+      ? Number.parseFloat(trimmed)
+      : Number.parseInt(trimmed, 10);
+    const amount = !Number.isFinite(parsed) ? getStep(task) : clampStepFor(task, parsed);
     void handleAdvance(task, amount);
   };
 
@@ -656,6 +675,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                               </div>
                               <form
                                 className="pc-advance-popover__custom"
+                                noValidate
                                 onSubmit={(event) => {
                                   event.preventDefault();
                                   handleCustomAdvanceSubmit(task);
@@ -674,7 +694,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                                   <input
                                     type="number"
                                     className="pc-stepper__input"
-                                    min={1}
+                                    min={isHourProject(task) ? 0.5 : 1}
+                                    step={isHourProject(task) ? '0.5' : '1'}
                                     max={Math.max(1, task.progressConfig?.total || 1)}
                                     value={customAmountDraft}
                                     disabled={rowControlsDisabled}

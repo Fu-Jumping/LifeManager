@@ -6,6 +6,7 @@ import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { isValidCalendarDate, resolveLogicalDate } from '../../../utils/logicalDate';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
+  DEFAULT_CALENDAR_TASK_MINUTES,
   findFirstAvailableSlot,
   formatCalendarTime,
   getSemesterWeek,
@@ -15,6 +16,7 @@ import {
   parseTimeToMinutes,
   resolveActiveCourseSessionsForWeek,
   resolveCourseExceptionsForDate,
+  resolveCourseSessionAnchorForWeek,
   resolveEffectiveTimeRange,
   resolveQuickSlotMinStartMinutes,
   resolveTaskIntervalsOnDate,
@@ -277,43 +279,22 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     () => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))),
     [weekDays],
   );
-  const activeSchedule = useMemo(() => (
+  const courseAnchor = useMemo(() => (
     course
-      ? course.schedule.find((schedule) => schedule.id === selected.scheduleId) ?? course.schedule[0]
-      : undefined
-  ), [course, selected.scheduleId]);
-  const scheduleDate = useMemo(() => {
-    if (!activeSchedule) return undefined;
-    if (selected.sessionDate && isValidCalendarDate(selected.sessionDate)) {
-      return dayjs(selected.sessionDate);
-    }
-    const isoDay = activeSchedule.dayOfWeek;
-    const regularDay = weekDays.find((day) => {
-      const dayIso = ((day.day() + 6) % 7) + 1;
-      return dayIso === isoDay || (dayIso === 7 && isoDay === 0);
-    });
-    if (regularDay && isCourseScheduleActiveInSemesterWeek(activeSchedule, weekNum, activeSemester)) {
-      return regularDay;
-    }
-    if (course) {
-      const incoming = resolveActiveCourseSessionsForWeek(
-        [course],
-        weekDays,
-        weekNum,
-        courseExceptions,
-        activeSemester,
-        undefined,
-        startOfWeek,
-      ).find((session) => (
-        session.isRescheduledIn
-        && (session.schedule.id === activeSchedule.id || session.schedule.startTime === activeSchedule.startTime)
-      ));
-      if (incoming?.originalDate && isValidCalendarDate(incoming.originalDate)) {
-        return dayjs(incoming.originalDate);
-      }
-    }
-    return regularDay;
-  }, [activeSchedule, activeSemester, course, courseExceptions, selected.sessionDate, startOfWeek, weekDays, weekNum]);
+      ? resolveCourseSessionAnchorForWeek({
+          course,
+          scheduleId: selected.scheduleId,
+          sessionDate: selected.sessionDate,
+          weekDays,
+          weekNum,
+          courseExceptions,
+          semester: activeSemester,
+          startOfWeek,
+        })
+      : { schedule: undefined, sessionDate: undefined }
+  ), [activeSemester, course, courseExceptions, selected.scheduleId, selected.sessionDate, startOfWeek, weekDays, weekNum]);
+  const activeSchedule = courseAnchor.schedule;
+  const scheduleDate = courseAnchor.sessionDate;
   const resolvedCourseException = useMemo(() => {
     if (!course || !scheduleDate) return undefined;
     return resolveCourseExceptionsForDate(
@@ -353,7 +334,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
 
   const quickSlot = useMemo(() => {
     if (!task || task.startTime) return null;
-    const duration = Math.max(15, Math.min(180, Math.round(task.estimatedTime || 45)));
+    const duration = Math.max(15, Math.min(180, Math.round(task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES)));
     const activeSessions = [
       ...resolveActiveCourseSessionsForWeek(
         courses,
@@ -723,7 +704,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             <span>{sceneLabel(task)}</span>
             <span aria-hidden="true">·</span>
             {isBacklog ? (
-              <span>{`预计 ${task.estimatedTime || 30} 分钟`}</span>
+              <span>{`预计 ${task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES} 分钟`}</span>
             ) : (
               <>
                 <span data-testid="cal-insp-task-date">{dateStr || '未排期'}</span>
@@ -762,7 +743,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               ))}
             </span>
           </div>
-          <div className="cal-prop"><span className="cal-prop__label">预计</span><span className="cal-prop__value">{task.estimatedTime || 30} 分钟</span></div>
+          <div className="cal-prop"><span className="cal-prop__label">预计</span><span className="cal-prop__value">{task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES} 分钟</span></div>
           <div className="cal-prop"><span className="cal-prop__label">已投入</span><span className={`cal-prop__value${task.timeSpent ? '' : ' is-muted'}`}>{task.timeSpent || 0} 分钟</span></div>
           <div className="cal-prop"><span className="cal-prop__label">优先级</span><span className="cal-prop__value">{QUADRANT_LABELS[task.quadrant ?? 'q3']}</span></div>
           <div className="cal-prop"><span className="cal-prop__label">日期</span><span className="cal-prop__value">{dateStr || '未排期'}</span></div>

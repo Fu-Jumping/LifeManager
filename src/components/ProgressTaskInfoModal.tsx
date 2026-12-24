@@ -75,6 +75,8 @@ const TEXT = {
   cancel: '\u53d6\u6d88',
   projectDescription: '\u9879\u76ee\u8bf4\u660e',
   progressFullBlock: '进度已满，如需重新开启请先调低进度或调大目标',
+  futureStartCannotInProgress: '项目尚未到达开始日期，暂无法设为进行中',
+  resumedToNotStartedBeforeStart: '已恢复自动排期，项目尚未到达开始日期，当前为未开始',
   beforeStart: '项目尚未开始',
   dayLimitReached: '今日天数已记录',
   progressValueOverflow: '输入数值超出允许范围',
@@ -168,6 +170,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     progressMetrics && progressMetrics.totalBase > 0 && progressMetrics.currentBase >= progressMetrics.totalBase,
   );
   const startDate = currentTask ? resolveProjectStartDate(currentTask, dayStartHour) : undefined;
+  const isFutureStart = Boolean(startDate && dayjs(effectiveToday).isBefore(dayjs(startDate), 'day'));
   const isDayProgress = progressMetrics?.isDayProgress ?? config?.unit === '天';
   const maxDays = isDayProgress ? maxDaysInclusive(startDate, effectiveToday) : Infinity;
   const isBeforeStart = isDayProgress && maxDays === 0;
@@ -258,10 +261,19 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       if (!result.changed || !result.task) {
         if (nextStatus !== 'completed' && hasReachedTarget) {
           message.warning(TEXT.progressFullBlock);
+        } else if (nextStatus === 'in_progress' && isFutureStart) {
+          message.info(TEXT.futureStartCannotInProgress);
         }
         return;
       }
       setCurrentTask(result.task);
+      if (
+        nextStatus === 'in_progress'
+        && isFutureStart
+        && result.task.projectMeta?.status === 'not_started'
+      ) {
+        message.info(TEXT.resumedToNotStartedBeforeStart);
+      }
       onChanged?.();
     } catch (error) {
       console.error('Failed to change project status:', error);
@@ -328,6 +340,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         deltaNote: TEXT.editDelta,
       });
       if (!result.changed || !result.task) {
+        if (isDayProgress && isDayBlocked && projectedBase > currentBase) {
+          message.info(dayBlockedMessage);
+        }
         setIsSupplementOpen(false);
         return;
       }
@@ -409,6 +424,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       const parsedRaw = Number(rawText);
       if (!Number.isFinite(parsedRaw) || parsedRaw > MAX_SAFE_PROGRESS_VALUE) {
         message.warning(TEXT.progressValueOverflow);
+        setCountDraft(currentBase);
+        lastSubmittedCountRef.current = currentBase;
+        countRawTextRef.current = null;
+        return;
+      }
+      if (isDayProgress && isDayBlocked && Math.round(parsedRaw) > currentBase) {
+        message.info(dayBlockedMessage);
         setCountDraft(currentBase);
         lastSubmittedCountRef.current = currentBase;
         countRawTextRef.current = null;
@@ -571,7 +593,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
             {!readonly && (
               <div className="progress-task-paper__progress-actions">
-                {isTime ? (
+                {isTime && !isDayProgress ? (
                   <DSButton
                     intent="solid"
                     mode="outlined"
@@ -691,7 +713,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 </div>
                 <InputNumber
                   min={supplementMode === 'absolute' ? 0 : -maxSupplementInput}
-                  max={maxSupplementInput}
+                  max={isDayProgress && supplementMode === 'absolute' && Number.isFinite(maxDays) ? maxDays : maxSupplementInput}
+                  precision={isDayProgress ? 0 : undefined}
                   changeOnBlur={false}
                   aria-label={supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                   placeholder={supplementMode === 'delta' ? '请输入增量' : undefined}

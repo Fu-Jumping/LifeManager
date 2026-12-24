@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import dayjs from 'dayjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Habit, HabitRecord } from '../../types';
+import { MAX_SAFE_PROGRESS_VALUE } from '../../utils/progressTime';
 import HabitTrackerScene from './HabitTrackerScene';
 
 const nodeFs = (
@@ -454,5 +456,77 @@ describe('HabitTracker paper scene', () => {
     expect(dueDot).not.toBeDisabled();
     fireEvent.click(dueDot);
     expect(onCheckIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('PC-11: rejects overflowing or non-numeric popover inputs without silently resetting progress to 0, while allowing intentional 0', async () => {
+    const onCheckIn = vi.fn();
+    const numericHabit: Habit = {
+      ...habit2,
+      id: 'h-water',
+      title: '喝水',
+      goal: 8,
+      unit: '杯',
+    };
+    const existingRecord: HabitRecord = {
+      id: 'rec-water',
+      habitId: numericHabit.id,
+      date: '2026-08-17',
+      value: 5,
+      completed: false,
+    };
+
+    render(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[numericHabit]}
+          records={[existingRecord]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => existingRecord}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改喝水进度' }));
+    const input = (await screen.findByRole('spinbutton', { name: '喝水数值' })) as HTMLInputElement;
+    expect(input).toHaveAttribute('aria-valuemax', String(MAX_SAFE_PROGRESS_VALUE));
+
+    // 1. 溢出值 1e309：警告并拦截，不得静默清零为 0
+    fireEvent.change(input, { target: { value: '1e309' } });
+    fireEvent.click(screen.getByRole('button', { name: '确定' }));
+    await waitFor(() => {
+      expect(screen.getByText('输入数值超出允许范围')).toBeInTheDocument();
+    });
+    expect(onCheckIn).not.toHaveBeenCalled();
+
+    // 2. 超大有限值 1e308：同样拦截不落库
+    fireEvent.change(input, { target: { value: '1e308' } });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    expect(onCheckIn).not.toHaveBeenCalled();
+
+    // 3. 无效文本 'abc'：提示有效数值且不把原进度清零
+    fireEvent.change(input, { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: '确定' }));
+    await waitFor(() => {
+      expect(screen.getByText('请输入有效的打卡数值')).toBeInTheDocument();
+    });
+    expect(onCheckIn).not.toHaveBeenCalled();
+
+    // 4. 明确输入 0 并确认：正常提交 0 取消打卡
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '确定' }));
+    expect(onCheckIn).toHaveBeenCalledTimes(1);
+    expect(onCheckIn).toHaveBeenCalledWith(numericHabit, 0);
   });
 });

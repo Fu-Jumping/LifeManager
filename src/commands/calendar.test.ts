@@ -268,4 +268,61 @@ describe('calendar commands', () => {
     expect(delOld.changed).toBe(true);
     expect(state.semesters.find((s) => s.id === 'sem-2025')?.isCurrent).toBe(true);
   });
+
+  it('CAL-15: replacing a same-slot modify exception does not leak stale optional payload fields', async () => {
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [
+        {
+          id: 'exc-old',
+          courseId: 'course-1',
+          originalDate: '2026-04-06',
+          originalStartTime: '08:00',
+          type: 'modify',
+          newDate: '2026-04-10',
+          newStartTime: '14:00',
+          newEndTime: '15:30',
+          newLocation: 'B202',
+          reason: '临时调课',
+          note: '旧备注',
+          createdAt: '2026-04-01T08:00:00.000Z',
+          updatedAt: '2026-04-01T08:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      semesters: [],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+
+    const saved = await commands.saveCourseException(
+      {
+        id: 'exc-new',
+        courseId: 'course-1',
+        originalDate: '2026-04-06',
+        originalStartTime: '08:00',
+        type: 'modify',
+        newStartTime: '10:00',
+        newEndTime: '11:30',
+      },
+      '2026-04-02T09:00:00.000Z',
+    );
+
+    expect(saved.created).toBe(false);
+    expect(saved.courseException).toEqual({
+      id: 'exc-old',
+      courseId: 'course-1',
+      originalDate: '2026-04-06',
+      originalStartTime: '08:00',
+      type: 'modify',
+      newStartTime: '10:00',
+      newEndTime: '11:30',
+      createdAt: '2026-04-01T08:00:00.000Z',
+      updatedAt: '2026-04-02T09:00:00.000Z',
+      deletedAt: null,
+    });
+    expect(state.courseExceptions[0]?.newDate).toBeUndefined();
+    expect(state.courseExceptions[0]?.newLocation).toBeUndefined();
+    expect(state.courseExceptions[0]?.reason).toBeUndefined();
+    expect(state.courseExceptions[0]?.note).toBeUndefined();
+  });
 });

@@ -7,17 +7,19 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
+import { setProjectTaskStatus } from '../../commands/taskProgress';
 import { patchTask, saveTask, setTaskCompleted, updateTaskFields } from '../../commands/tasks';
 import {
   patchCourse,
   saveCourseException,
   softDeleteCourseException,
 } from '../../commands/calendar';
-import { isProjectTask } from '../../services/projectRules';
+import { applyManualProjectStatus, isProjectTask, resolveProjectStartDate } from '../../services/projectRules';
+import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 import type { DBData, Task, TaskStatus, TaskScene, Course, CourseSchedule, CourseException } from '../../types';
-import { resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
+import { buildTaskOccurrenceRecordId, resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
 import WeekView from './components/WeekView';
 import CalendarLeftRail from './components/CalendarLeftRail';
 import { type CalendarLayerKey, layerOfTask } from './components/calendarLayers';
@@ -28,6 +30,7 @@ import {
   buildCalendarTaskScheduleUpdate,
   computeTimeRangeDurationMinutes,
   computeWrappedEndTime,
+  DEFAULT_CALENDAR_TASK_MINUTES,
   findFirstAvailableSlot,
   formatCalendarTime,
   getSemesterWeek,
@@ -38,6 +41,7 @@ import {
   pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
   resolveCourseExceptionsForDate,
+  resolveCourseSessionAnchorForWeek,
   resolveEffectiveTimeRange,
   resolveQuickSlotMinStartMinutes,
 } from './utils';
@@ -364,21 +368,34 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setMiniMonth(date.startOf('month'));
   };
 
+  const clearCourseSessionDateOnWeekChange = (nextDate: dayjs.Dayjs) => {
+    if (!getWeekRange(nextDate, weekStartDay).start.isSame(weekStart, 'day')) {
+      setSelection((prev) => (
+        prev.type === 'course' && prev.sessionDate
+          ? { ...prev, sessionDate: undefined }
+          : prev
+      ));
+    }
+  };
+
   const goPrevWeek = () => {
     hasUserNavigatedRef.current = true;
     const next = currentDate.subtract(1, 'week');
+    clearCourseSessionDateOnWeekChange(next);
     setCurrentDate(next);
     setMiniMonthForDate(next);
   };
   const goNextWeek = () => {
     hasUserNavigatedRef.current = true;
     const next = currentDate.add(1, 'week');
+    clearCourseSessionDateOnWeekChange(next);
     setCurrentDate(next);
     setMiniMonthForDate(next);
   };
   const goToday = () => {
     hasUserNavigatedRef.current = true;
     const today = resolveLogicalDate(undefined, dayStartHour);
+    clearCourseSessionDateOnWeekChange(today);
     setCurrentDate(today);
     setMiniMonthForDate(today);
   };
@@ -395,6 +412,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     if (!isValidCalendarDate(date)) return;
     hasUserNavigatedRef.current = true;
     const next = dayjs(date);
+    clearCourseSessionDateOnWeekChange(next);
     setCurrentDate(next);
     setMiniMonthForDate(next);
     if (isNarrowStage) {
@@ -418,12 +436,64 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     if (!data || checkingTaskIdsRef.current.has(taskId)) return;
-    checkingTaskIdsRef.current.add(taskId);
     const nowIso = new Date().toISOString();
     const isRecurring = taskId.includes(':');
     const [baseTaskId, occurrenceDate] = isRecurring ? taskId.split(':') : ['', ''];
+    const optimisticOccurrenceId = isRecurring && baseTaskId && occurrenceDate
+      ? buildTaskOccurrenceRecordId(baseTaskId, occurrenceDate)
+      : '';
+    const targetTask = !isRecurring
+      ? data.tasks.find((task) => task.id === taskId && !task.deletedAt)
+      : undefined;
+    const isTargetProject = Boolean(targetTask && isProjectTask(targetTask));
+    let projectReopenStatus: 'in_progress' | 'not_started' = 'in_progress';
+
+    if (isTargetProject && targetTask) {
+      const metrics = resolveTaskProgressMetrics(targetTask, logicalTodayStr, dayStartHour);
+      const hasReachedTarget = Boolean(
+        metrics && metrics.totalBase > 0 && metrics.currentBase >= metrics.totalBase,
+      );
+      if (!checked && hasReachedTarget) {
+        message.warning('进度已满，如需重新开启请先调低进度或调大目标');
+        return;
+      }
+      const projectStart = resolveProjectStartDate(targetTask, dayStartHour);
+      if (!checked && projectStart && dayjs(logicalTodayStr).isBefore(dayjs(projectStart), 'day')) {
+        projectReopenStatus = 'not_started';
+      }
+    }
+
+    checkingTaskIdsRef.current.add(taskId);
     let previousTask: Task | undefined;
     let previousOccurrence: NonNullable<DBData['taskOccurrences']>[number] | undefined;
+
+    const revertOptimistic = () => {
+      setData((prev) => {
+        if (!prev) return prev;
+        if (isRecurring && baseTaskId && occurrenceDate) {
+          const occurrences = prev.taskOccurrences ?? [];
+          if (previousOccurrence) {
+            return {
+              ...prev,
+              taskOccurrences: occurrences.map((item) => (
+                item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate ? previousOccurrence! : item
+              )),
+            };
+          }
+          return {
+            ...prev,
+            taskOccurrences: occurrences.filter(
+              (item) => item.id !== optimisticOccurrenceId,
+            ),
+          };
+        }
+        if (!previousTask) return prev;
+        return {
+          ...prev,
+          tasks: prev.tasks.map((task) => (task.id === taskId ? previousTask! : task)),
+        };
+      });
+    };
 
     fetchSeqRef.current += 1;
     setData((prev) => {
@@ -442,7 +512,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           };
         } else {
           occurrences.push({
-            id: `optimistic:${baseTaskId}:${occurrenceDate}`,
+            id: optimisticOccurrenceId,
             taskId: baseTaskId,
             occurrenceDate,
             statusOverride: checked ? 'completed' : 'todo',
@@ -457,6 +527,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         tasks: prev.tasks.map((task) => {
           if (task.id !== taskId) return task;
           previousTask = task;
+          if (isProjectTask(task)) {
+            return {
+              ...applyManualProjectStatus(
+                task,
+                checked ? 'completed' : projectReopenStatus,
+                logicalTodayStr,
+                dayStartHour,
+              ),
+              updatedAt: nowIso,
+            };
+          }
           return {
             ...task,
             status: (checked ? 'completed' : 'todo') as TaskStatus,
@@ -467,33 +548,33 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     });
 
     try {
-      await setTaskCompleted(taskId, checked);
-    } catch (error) {
-      setData((prev) => {
-        if (!prev) return prev;
-        if (isRecurring && baseTaskId && occurrenceDate) {
-          const occurrences = prev.taskOccurrences ?? [];
-          if (previousOccurrence) {
-            return {
-              ...prev,
-              taskOccurrences: occurrences.map((item) => (
-                item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate ? previousOccurrence! : item
-              )),
-            };
-          }
-          return {
-            ...prev,
-            taskOccurrences: occurrences.filter(
-              (item) => item.id !== `optimistic:${baseTaskId}:${occurrenceDate}`,
-            ),
-          };
+      if (isTargetProject && targetTask) {
+        let result = await setProjectTaskStatus({
+          taskId,
+          date: logicalTodayStr,
+          status: checked ? 'completed' : 'in_progress',
+        });
+        if (!checked && !result?.changed && projectReopenStatus === 'not_started') {
+          result = await setProjectTaskStatus({
+            taskId,
+            date: logicalTodayStr,
+            status: 'not_started',
+          });
         }
-        if (!previousTask) return prev;
-        return {
-          ...prev,
-          tasks: prev.tasks.map((task) => (task.id === taskId ? previousTask! : task)),
-        };
-      });
+        if (!result?.changed) {
+          revertOptimistic();
+        } else if (Array.isArray(result.tasks)) {
+          fetchSeqRef.current += 1;
+          setData((prev) => (prev ? { ...prev, tasks: result.tasks } : prev));
+        }
+        return;
+      }
+      const result = await setTaskCompleted(taskId, checked);
+      if (result && !result.changed) {
+        revertOptimistic();
+      }
+    } catch (error) {
+      revertOptimistic();
       console.error(error);
       message.error(toAppUserFriendlyError(error, '更新任务状态失败，请稍后重试'));
     } finally {
@@ -505,18 +586,22 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const today = resolveLogicalDate(now, dayStartHour);
     const baseDateStr = task.startDate || task.planDate;
     if (baseDateStr && isValidCalendarDate(baseDateStr)) {
-      let effectiveEndDate = dayjs(baseDateStr);
-      if (task.dateMode === 'range' && task.endDate && isValidCalendarDate(task.endDate)) {
-        const parsedEnd = dayjs(task.endDate);
-        if (parsedEnd.isAfter(effectiveEndDate, 'day')) {
-          effectiveEndDate = parsedEnd;
+      const hasValidEndDate = Boolean(task.endDate && isValidCalendarDate(task.endDate));
+      const isContinuousProgress = task.dateMode === 'progress' && !hasValidEndDate;
+      if (!isContinuousProgress) {
+        let effectiveEndDate = dayjs(baseDateStr);
+        if ((task.dateMode === 'range' || task.dateMode === 'progress') && hasValidEndDate) {
+          const parsedEnd = dayjs(task.endDate!);
+          if (parsedEnd.isAfter(effectiveEndDate, 'day')) {
+            effectiveEndDate = parsedEnd;
+          }
+        } else if (resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime)?.isOvernight) {
+          effectiveEndDate = effectiveEndDate.add(1, 'day');
         }
-      } else if (resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime)?.isOvernight) {
-        effectiveEndDate = effectiveEndDate.add(1, 'day');
-      }
-      if (effectiveEndDate.isBefore(today, 'day')) {
-        message.warning('无法对今日之前的任务进行计时，请先将任务移至今天或以后');
-        return;
+        if (effectiveEndDate.isBefore(today, 'day')) {
+          message.warning('无法对今日之前的任务进行计时，请先将任务移至今天或以后');
+          return;
+        }
       }
     }
     if (localStorage.getItem('focus_active') === '1') {
@@ -548,7 +633,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         if (time) {
           const durationMin = (latest.startTime && latest.endTime)
             ? Math.max(1, computeTimeRangeDurationMinutes(latest.startTime, latest.endTime))
-            : (typeof latest.estimatedTime === 'number' && latest.estimatedTime > 0 ? latest.estimatedTime : 60);
+            : (typeof latest.estimatedTime === 'number' && latest.estimatedTime > 0 ? latest.estimatedTime : DEFAULT_CALENDAR_TASK_MINUTES);
           return buildCalendarTaskScheduleUpdate(latest, {
             date,
             startTime: time,
@@ -782,6 +867,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '创建日程失败，请稍后重试'));
+      throw error;
     }
   };
 
@@ -884,10 +970,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     return `${first.year()}/${first.month() + 1}–${last.year()}/${last.month() + 1}`;
   }, [weekDays]);
 
-  const activeScheduleForCourse = (course: Course, scheduleId?: string): CourseSchedule | null => (
-    course.schedule.find((schedule) => schedule.id === scheduleId) ?? course.schedule[0] ?? null
-  );
-
   const openWeeklyReflection = () => {
     if (!data) {
       setIsReflectionLauncherVisible(true);
@@ -980,7 +1062,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         const targetDate = occurrenceDateStr && isValidCalendarDate(occurrenceDateStr) && weekDateSet.has(occurrenceDateStr)
           ? dayjs(occurrenceDateStr)
           : (weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0]);
-        const duration = clampNumber(Math.round(latestTask.estimatedTime || 45), 15, 180);
+        const duration = clampNumber(Math.round(latestTask.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES), 15, 180);
         const startHour = latestDb.settings?.schedule.startHour ?? 8;
         const endHour = latestDb.settings?.schedule.endHour ?? 22;
         const dateStr = targetDate.format('YYYY-MM-DD');
@@ -1357,16 +1439,21 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setIsCourseEditModalVisible(true);
             }}
             onCourseDetail={(nextCourse) => {
-              const targetSchedule = activeScheduleForCourse(nextCourse, selection.scheduleId);
-              const targetDay = targetSchedule
-                ? weekDays.find((day) => {
-                    const dayIso = ((day.day() + 6) % 7) + 1;
-                    return dayIso === targetSchedule.dayOfWeek || (dayIso === 7 && targetSchedule.dayOfWeek === 0);
-                  })
-                : undefined;
-              const anchorDate = selection.sessionDate && isValidCalendarDate(selection.sessionDate)
-                ? selection.sessionDate
-                : (targetDay ? targetDay.format('YYYY-MM-DD') : weekStartStr);
+              const resolvedAnchor = resolveCourseSessionAnchorForWeek({
+                course: nextCourse,
+                scheduleId: selection.scheduleId,
+                sessionDate: selection.sessionDate,
+                weekDays,
+                weekNum,
+                courseExceptions: data.courseExceptions || [],
+                semester: currentSemester,
+                semesters: data.semesters,
+                startOfWeek: weekStartDay,
+              });
+              const targetSchedule = resolvedAnchor.schedule ?? null;
+              const anchorDate = resolvedAnchor.sessionDate
+                ? resolvedAnchor.sessionDate.format('YYYY-MM-DD')
+                : weekStartStr;
               const resolved = resolveCourseExceptionsForDate(
                 data.courseExceptions || [],
                 nextCourse.id,
@@ -1503,6 +1590,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             tasks={data.tasks}
             taskOccurrences={data.taskOccurrences || []}
             startOfWeek={weekStartDay}
+            dayStartHour={dayStartHour}
             timeFormat={timeFormat}
             onEditCourse={(course) => {
               setIsCourseDetailModalVisible(false);

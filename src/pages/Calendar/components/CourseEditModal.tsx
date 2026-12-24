@@ -70,6 +70,8 @@ const WEEK_TYPE_OPTIONS = [
 const DEFAULT_COURSE_START_WEEK = 1;
 const DEFAULT_COURSE_END_WEEK = 16;
 
+const HiddenScheduleIdField: React.FC<{ value?: string }> = () => null;
+
 const CourseEditModal: React.FC<CourseEditModalProps> = ({
   visible,
   onCancel,
@@ -136,6 +138,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
             return {
               ...schedule,
+              dayOfWeek: schedule.dayOfWeek === 0 ? 7 : schedule.dayOfWeek,
               timeRange: [
                 dayjs(schedule.startTime, 'HH:mm'),
                 dayjs(schedule.endTime, 'HH:mm'),
@@ -446,6 +449,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                 <div className="course-edit-schedule-stack">
                   {fields.map(({ key, name, ...restField }) => (
                     <div key={key} className="course-edit-paper-schedule-card">
+                      <Form.Item {...restField} name={[name, 'id']} noStyle>
+                        <HiddenScheduleIdField />
+                      </Form.Item>
                       {fields.length > 1 ? (
                         <DSButton
                           size="sm"

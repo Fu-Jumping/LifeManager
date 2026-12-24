@@ -254,37 +254,30 @@ export function syncProjectTask(
 export function applyManualProjectStatus(
   task: Task,
   status: ProjectStatus,
-  date = dayjs().format('YYYY-MM-DD'),
+  date?: string,
   dayStartHour = 0,
 ): Task {
   if (!isProjectTask(task)) return task;
+
+  const effectiveDate = date ?? formatLogicalDate(undefined, dayStartHour);
+  const wasCompleted = task.projectMeta?.status === 'completed' || task.status === 'completed';
 
   const nextMeta: ProjectMeta = {
     kind: getProjectKind(task),
     status,
     manualStatus: status === 'not_started' || status === 'paused' ? status : null,
-    completedAt: task.projectMeta?.completedAt,
-    reopenedAt: task.projectMeta?.reopenedAt,
-    completionSource: task.projectMeta?.completionSource,
-    ...(task.projectMeta?.completedProgressSnapshot
-      ? { completedProgressSnapshot: task.projectMeta.completedProgressSnapshot }
-      : {}),
+    completedAt: status === 'completed' ? effectiveDate : undefined,
+    reopenedAt: status !== 'completed' && wasCompleted ? effectiveDate : task.projectMeta?.reopenedAt,
+    completionSource: status === 'completed' ? 'manual' : undefined,
   };
 
   if (status === 'completed') {
-    const snap = getProjectTargetSnapshot(task, date, dayStartHour);
-    nextMeta.completedAt = date;
-    nextMeta.completionSource = 'manual';
+    const snap = getProjectTargetSnapshot(task, effectiveDate, dayStartHour);
     nextMeta.manualStatus = null;
     nextMeta.completedProgressSnapshot = {
       currentBase: snap.currentBase,
       totalBase: snap.totalBase,
     };
-  }
-
-  if (status === 'in_progress') {
-    nextMeta.manualStatus = null;
-    delete nextMeta.completedProgressSnapshot;
   }
 
   return {

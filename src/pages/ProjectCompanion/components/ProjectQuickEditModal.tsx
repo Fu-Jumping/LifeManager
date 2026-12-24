@@ -160,6 +160,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     if (!open) return;
     savingRef.current = false;
     deletingRef.current = false;
+    formDirtyRef.current = false;
     setSaving(false);
     setDeleting(false);
     setSnapshotTask(task ?? null);
@@ -205,6 +206,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     const defaults = kindDefaults(kind);
     prevTimeUnitRef.current = normalizeTimeUnit(defaults.unit);
     form.setFieldsValue({ kind, ...defaults });
+    form.setFields([{ name: 'unit', errors: [] }]);
   };
 
   // 分钟 <-> 小时单位切换时，自动换算合理的默认总量与步长。
@@ -274,6 +276,9 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       ? baseFromDraft
       : (typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) ? rawCurrent : min);
     const next = clampNumber(base + delta, min, max);
+    if (next !== rawCurrent || rawDraft !== undefined) {
+      formDirtyRef.current = true;
+    }
     setNumberDrafts((prev) => {
       if (!(name in prev)) return prev;
       const copy = { ...prev };
@@ -284,6 +289,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   };
 
   const handleDraftChange = (name: NumberFieldName, nextDraft: string) => {
+    formDirtyRef.current = true;
     setNumberDrafts((prev) => ({ ...prev, [name]: nextDraft }));
   };
 
@@ -528,7 +534,20 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               options={PROJECT_ADVANCE_KINDS.map((kind) => ({ value: kind, label: kind }))}
             />
           </Form.Item>
-          <Form.Item name="unit" label="单位" rules={[{ required: true, whitespace: true, message: '请输入单位' }]}>
+          <Form.Item
+            name="unit"
+            label="单位"
+            rules={[
+              { required: true, whitespace: true, message: '请输入单位' },
+              {
+                validator: async (_, value: string | undefined) => {
+                  if (form.getFieldValue('kind') === '计数推进' && value?.trim() === '天') {
+                    throw new Error('计数推进不能使用「天」作为单位，请将推进方式切换为「天数坚持」');
+                  }
+                },
+              },
+            ]}
+          >
             {currentKind === '时长累计' ? (
               <Select
                 classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
@@ -537,7 +556,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               />
             ) : (
               <DSInput
-                placeholder="套 / 分钟 / 天"
+                placeholder="套 / 页 / 题 / 章"
                 maxLength={8}
                 disabled={saving || deleting || currentKind === '天数坚持'}
                 onPressEnter={() => void handleSave()}

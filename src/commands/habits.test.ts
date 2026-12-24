@@ -451,4 +451,70 @@ describe('habit commands', () => {
     expect(created.record.id).not.toMatch(/^optimistic:/);
     expect(created.records).toHaveLength(2);
   });
+
+  it('PC-2: upsertHabitRecord preserves existing HabitRecord.note when note is omitted and updates it when explicitly provided', async () => {
+    let records: HabitRecord[] = [
+      {
+        id: 'rec-with-note',
+        habitId: 'habit-1',
+        date: '2026-05-10',
+        value: 2,
+        completed: false,
+        note: '晨间AI助手记录的备注',
+        createdAt: '2026-05-10T08:00:00.000Z',
+        updatedAt: '2026-05-10T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => [
+          {
+            id: 'habit-1',
+            title: '喝水',
+            type: 'count',
+            goal: 8,
+            unit: '杯',
+            frequency: { type: 'daily' },
+            archived: false,
+            createdAt: '2026-05-01T08:00:00.000Z',
+            updatedAt: '2026-05-01T08:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+        writeHabits: async (habits) => habits,
+        readHabitRecords: async () => records,
+        writeHabitRecords: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    // 省略 note 更新数值时保留原有 note
+    const preserved = await commands.upsertHabitRecord(
+      {
+        id: 'rec-with-note',
+        habitId: 'habit-1',
+        date: '2026-05-10',
+        value: 3,
+      },
+      '2026-05-10T09:00:00.000Z',
+    );
+    expect(preserved.record.value).toBe(3);
+    expect(preserved.record.note).toBe('晨间AI助手记录的备注');
+
+    // 显式传入 note 时覆盖更新
+    const updated = await commands.upsertHabitRecord(
+      {
+        id: 'rec-with-note',
+        habitId: 'habit-1',
+        date: '2026-05-10',
+        value: 4,
+        note: '更新后的备注',
+      },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(updated.record.note).toBe('更新后的备注');
+  });
 });

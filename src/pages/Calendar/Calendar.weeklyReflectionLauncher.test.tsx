@@ -341,7 +341,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     expect(submitBtn).toBeDisabled();
   });
 
-  it('CAL-02 & CAL-04: preserves lastPromptedDate when toggling schedule and renders generatedAt in local date', async () => {
+  it('CAL-02 & CAL-04 & CAL-9: omits lastPromptedDate when toggling schedule so command layer preserves newer value, and renders generatedAt in local date', async () => {
     const localMorningIso = new Date(2026, 2, 16, 7, 30, 0).toISOString();
     listActiveReflectionLettersMock.mockResolvedValue([
       createLetter({ generatedAt: localMorningIso }),
@@ -388,11 +388,38 @@ describe('CalendarPage weekly reflection launcher', () => {
           weeklyReflectionSchedule: {
             enabled: false,
             weekday: 'sunday',
-            lastPromptedDate: '2026-03-15',
           },
         },
       });
     });
+    const patchArg = updateDeviceSettingsMock.mock.calls[0]?.[0];
+    expect('lastPromptedDate' in patchArg.ai.weeklyReflectionSchedule).toBe(false);
+  });
+
+  it('CAL-4: ignores stale rewrittenTitle when opening confirm modal for a suggested letter', async () => {
+    listActiveReflectionLettersMock.mockResolvedValue([
+      createLetter({
+        suggestedAction: {
+          title: '原始行动建议',
+          rewrittenTitle: '已撤销的改写草稿',
+          status: 'suggested',
+        },
+      }),
+    ]);
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
+    fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
+
+    const input = await screen.findByTestId('weekly-reflection-launcher-action-title-input');
+    expect(input).toHaveValue('原始行动建议');
   });
 
   it('CAL-05: uses logical today rather than selected weekday when opening weekly reflection', async () => {

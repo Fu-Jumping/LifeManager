@@ -5,6 +5,12 @@ import dayjs from 'dayjs';
 import { describe, expect, it, vi } from 'vitest';
 import CalendarInspector from './components/CalendarInspector';
 import CalendarLeftRail from './components/CalendarLeftRail';
+import {
+  DEFAULT_CALENDAR_TASK_MINUTES,
+  findFirstAvailableSlot,
+  resolveCourseSessionAnchorForWeek,
+  resolveQuickSlotMinStartMinutes,
+} from './utils';
 import { createCalendarCommands } from '../../commands/calendar';
 import type { Course, CourseException, CourseSchedule, Task } from '../../types';
 
@@ -740,5 +746,179 @@ describe('CalendarInspector', () => {
     })} />);
     expect(screen.getByText('学期外')).toBeInTheDocument();
     expect(screen.getByText('本周无课')).toBeInTheDocument();
+  });
+
+  it('CAL-1: ignores stale sessionDate from a previous week when inspecting another week while keeping cross-week makeup anchored', () => {
+    const onToggleCourseSkip = vi.fn();
+    const semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-05-04',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const week1Cancel: CourseException = {
+      id: 'exc-w1-cancel',
+      courseId: 'course-1',
+      originalDate: '2026-05-04',
+      originalStartTime: '08:00',
+      type: 'cancel',
+      reason: '第一周调休',
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const week2Days = Array.from({ length: 7 }, (_, i) => dayjs('2026-05-11').add(i, 'day'));
+
+    renderInspector({
+      weekDays: week2Days,
+      weekNum: 2,
+      currentSemester: semester,
+      selected: { type: 'course', id: 'course-1', scheduleId: 'schedule-1', sessionDate: '2026-05-04' },
+      courseExceptions: [week1Cancel],
+      onToggleCourseSkip,
+    });
+
+    // Week 2 should NOT display Week 1's cancel status; clicking 本周调休 must target Week 2 (2026-05-11)
+    expect(screen.getByText('第 2 周')).toBeInTheDocument();
+    expect(screen.getByText('正常行课')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '本周调休' }));
+    expect(onToggleCourseSkip).toHaveBeenCalledWith(course, '2026-05-11', false, undefined, '08:00');
+  });
+
+  it('CAL-11: resolves synthetic rescheduled-in course sessions (exception-slot-*) in CalendarInspector and anchor helper', () => {
+    const onToggleCourseSkip = vi.fn();
+    const semester = {
+      id: 'sem-2w',
+      name: '短学期',
+      startDate: '2026-05-04',
+      totalWeeks: 2,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const noSlotCourse = {
+      ...course,
+      id: 'course-syn',
+      schedule: [],
+    } as unknown as Course;
+    const makeupException: CourseException = {
+      id: 'ex-syn',
+      courseId: 'course-syn',
+      originalDate: '2026-05-04',
+      originalStartTime: '08:00',
+      type: 'modify',
+      newDate: '2026-05-18',
+      newStartTime: '15:00',
+      newEndTime: '16:40',
+      newLocation: 'D404',
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const week3Days = Array.from({ length: 7 }, (_, i) => dayjs('2026-05-18').add(i, 'day'));
+
+    renderInspector({
+      weekDays: week3Days,
+      weekNum: 3,
+      currentSemester: semester,
+      courses: [noSlotCourse],
+      courseExceptions: [makeupException],
+      selected: {
+        type: 'course',
+        id: 'course-syn',
+        scheduleId: 'exception-slot-ex-syn',
+        sessionDate: '2026-05-04',
+      },
+      onToggleCourseSkip,
+    });
+
+    expect(screen.queryByText('未设置上课时段')).not.toBeInTheDocument();
+    expect(screen.queryByText('本周无课')).not.toBeInTheDocument();
+    expect(screen.getByText('已调课（05/18 15:00–16:40）')).toBeInTheDocument();
+    expect(screen.getByText('D404')).toBeInTheDocument();
+    const skipBtn = screen.getByRole('button', { name: '本周调休' });
+    expect(skipBtn).toBeEnabled();
+    fireEvent.click(skipBtn);
+    expect(onToggleCourseSkip).toHaveBeenCalledWith(noSlotCourse, '2026-05-04', false, undefined, '08:00');
+
+    // Anchor helper also resolves non-null schedule so CourseDetailModal opens cleanly
+    const anchor = resolveCourseSessionAnchorForWeek({
+      course: noSlotCourse,
+      scheduleId: 'exception-slot-ex-syn',
+      sessionDate: '2026-05-04',
+      weekDays: week3Days,
+      weekNum: 3,
+      courseExceptions: [makeupException],
+      semester,
+    });
+    expect(anchor.schedule?.id).toBe('exception-slot-ex-syn');
+    expect(anchor.schedule?.startTime).toBe('08:00');
+    expect(anchor.sessionDate?.format('YYYY-MM-DD')).toBe('2026-05-04');
+  });
+
+  it('CAL-7: blocks elapsed slots on logicalToday after midnight before dayStartHour instead of recommending yesterday morning', () => {
+    // dayStartHour=4, wall clock 2026-05-05 01:30 -> logicalToday is 2026-05-04
+    const afterMidnight = dayjs('2026-05-05 01:30');
+    const minStart = resolveQuickSlotMinStartMinutes({
+      dateStr: '2026-05-04',
+      logicalTodayStr: '2026-05-04',
+      now: afterMidnight,
+      startHour: 8,
+    });
+    expect(minStart).toBe(24 * 60);
+    expect(findFirstAvailableSlot({
+      dateStr: '2026-05-04',
+      durationMinutes: 45,
+      startHour: 8,
+      endHour: 22,
+      courseSessions: [],
+      tasks: [],
+      minStartMinutes: minStart,
+    })).toBeNull();
+
+    // wallDate < logicalTodayStr leaves search unbounded from startHour
+    expect(resolveQuickSlotMinStartMinutes({
+      dateStr: '2026-05-04',
+      logicalTodayStr: '2026-05-04',
+      now: dayjs('2026-05-03 23:00'),
+      startHour: 8,
+    })).toBeUndefined();
+
+    renderInspector({
+      selected: { type: 'task', id: 'task-2' },
+      dayStartHour: 4,
+      logicalToday: dayjs('2026-05-04'),
+      now: afterMidnight,
+    });
+    expect(screen.getByRole('button', { name: '今日剩余时段已排满' })).toBeInTheDocument();
+  });
+
+  it('CAL-18: displays and quick-schedules the same default duration when backlog task has no estimatedTime', () => {
+    const noEstimateBacklog = {
+      id: 'task-no-est',
+      title: '无预估待排',
+      status: 'todo',
+      dateMode: 'single',
+      scene: 'life',
+      quadrant: 'q3',
+      timeSpent: 0,
+    } as Task;
+    renderInspector({
+      selected: { type: 'task', id: 'task-no-est' },
+      courses: [],
+      weekTasks: [],
+      allTasks: [noEstimateBacklog],
+      logicalToday: dayjs('2026-05-04'),
+      now: dayjs('2026-05-04 07:00'),
+    });
+
+    expect(screen.getByText(`预计 ${DEFAULT_CALENDAR_TASK_MINUTES} 分钟`)).toBeInTheDocument();
+    expect(screen.getByText(`${DEFAULT_CALENDAR_TASK_MINUTES} 分钟`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /排入 05\/04 08:00–08:45/ })).toBeInTheDocument();
   });
 });

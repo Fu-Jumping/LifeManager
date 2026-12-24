@@ -134,7 +134,7 @@ export const createHabitCommands = (
               date: input.date,
               value: safeValue,
               completed,
-              note: input.note,
+              note: input.note !== undefined ? input.note : existing.note,
               createdAt: existing.createdAt ?? nowIso,
               updatedAt: nowIso,
               deletedAt: null,

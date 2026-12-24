@@ -1323,7 +1323,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             <ProgressTaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={currentDate}
+              todayDate={logicalToday}
               dayStartHour={dayStartHour}
               onClose={() => setViewingTask(null)}
               onEdit={(t) => {

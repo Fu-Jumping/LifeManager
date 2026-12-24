@@ -92,7 +92,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const [actionError, setActionError] = useState<string | null>(null);
     const [scheduleEnabled, setScheduleEnabled] = useState(false);
     const [scheduleWeekday, setScheduleWeekday] = useState<ReflectionScheduleWeekday>('sunday');
-    const [scheduleLastPromptedDate, setScheduleLastPromptedDate] = useState<string | null>(null);
     const [scheduleSaving, setScheduleSaving] = useState(false);
     const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number | undefined>(dayStartHour);
     const actionBusyRef = useRef(false);
@@ -178,7 +177,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 const schedule = settings.ai.weeklyReflectionSchedule;
                 setScheduleEnabled(schedule?.enabled ?? false);
                 setScheduleWeekday(schedule?.weekday ?? 'sunday');
-                setScheduleLastPromptedDate(schedule?.lastPromptedDate ?? null);
                 if (typeof settings.schedule?.dayStartHour === 'number') {
                     setResolvedDayStartHour(settings.schedule.dayStartHour);
                 }
@@ -231,7 +229,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         setActionError(null);
         actionModalLetterRef.current = letter;
         setActionDraftTitle(
-            letter.suggestedAction.rewrittenTitle ?? letter.suggestedAction.title,
+            letter.suggestedAction.status === 'rewritten' && letter.suggestedAction.rewrittenTitle
+                ? letter.suggestedAction.rewrittenTitle
+                : letter.suggestedAction.title,
         );
         setActionModalOpen(true);
     };
@@ -345,7 +345,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     weeklyReflectionSchedule: {
                         enabled: nextEnabled,
                         weekday: nextWeekday,
-                        ...(scheduleLastPromptedDate ? { lastPromptedDate: scheduleLastPromptedDate } : {}),
                     },
                 },
             });
@@ -357,7 +356,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 const settings = await readSettingsSnapshot();
                 setScheduleEnabled(settings.ai.weeklyReflectionSchedule?.enabled ?? false);
                 setScheduleWeekday(settings.ai.weeklyReflectionSchedule?.weekday ?? 'sunday');
-                setScheduleLastPromptedDate(settings.ai.weeklyReflectionSchedule?.lastPromptedDate ?? null);
             } catch (rereadError) {
                 console.error('Failed to reread reflection schedule:', rereadError);
             }

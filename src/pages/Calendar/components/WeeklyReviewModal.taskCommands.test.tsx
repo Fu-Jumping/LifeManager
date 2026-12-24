@@ -5,14 +5,19 @@ import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import WeeklyReviewModal from './WeeklyReviewModal';
 
-const { setTaskCompletedMock, softDeleteTaskMock } = vi.hoisted(() => ({
+const { setTaskCompletedMock, setProjectTaskStatusMock, softDeleteTaskMock } = vi.hoisted(() => ({
   setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
+  setProjectTaskStatusMock: vi.fn(async () => ({ changed: true, tasks: [] })),
   softDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
 }));
 
 vi.mock('../../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
   softDeleteTask: softDeleteTaskMock,
+}));
+
+vi.mock('../../../commands/taskProgress', () => ({
+  setProjectTaskStatus: setProjectTaskStatusMock,
 }));
 
 describe('WeeklyReviewModal task command wiring', () => {
@@ -108,5 +113,68 @@ describe('WeeklyReviewModal task command wiring', () => {
     await waitFor(() => {
       expect(softDeleteTaskMock).toHaveBeenCalledWith('next-week-task');
     });
+  });
+
+  it('CAL-2: routes progress project toggling in next-week plan through setProjectTaskStatus and blocks reopening 100%-reached projects', async () => {
+    const db = await (window as any).electronAPI.dbRead();
+    db.tasks.push(
+      {
+        id: 'next-week-project',
+        title: '下周阶段项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-03-16',
+        planDate: '2026-03-16',
+        endDate: '2026-04-01',
+        progressConfig: { type: 'count', total: 10, currentCount: 2, unit: '章' },
+        projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-03-09T00:00:00.000Z',
+        updatedAt: '2026-03-09T00:00:00.000Z',
+      },
+      {
+        id: 'next-week-project-full',
+        title: '已满进度下周项目',
+        status: 'completed',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-03-16',
+        planDate: '2026-03-16',
+        endDate: '2026-04-01',
+        progressConfig: { type: 'count', total: 5, currentCount: 5, unit: '次' },
+        projectMeta: { kind: 'stage', status: 'completed', manualStatus: null, completedAt: '2026-03-15' },
+        createdAt: '2026-03-09T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+      },
+    );
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click((await screen.findAllByRole('tab'))[1]);
+    fireEvent.click(await screen.findByTestId('weekly-review-plan-toggle-next-week-project'));
+
+    await waitFor(() => {
+      expect(setProjectTaskStatusMock).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'next-week-project',
+        status: 'completed',
+      }));
+    });
+    expect(setTaskCompletedMock).not.toHaveBeenCalled();
+
+    setProjectTaskStatusMock.mockClear();
+    fireEvent.click(screen.getByTestId('weekly-review-plan-toggle-next-week-project-full'));
+    expect(await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标')).toBeInTheDocument();
+    expect(setProjectTaskStatusMock).not.toHaveBeenCalled();
   });
 });

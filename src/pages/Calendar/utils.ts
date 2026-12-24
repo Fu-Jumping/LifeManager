@@ -12,6 +12,7 @@ export const DEFAULT_START_HOUR = 7;
 export const DEFAULT_END_HOUR = 23;
 export const HOUR_HEIGHT = 60;
 export const TIME_COLUMN_WIDTH = 60;
+export const DEFAULT_CALENDAR_TASK_MINUTES = 45;
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -463,7 +464,7 @@ export const resolveActiveCourseSessionsForWeek = (
             const syntheticSchedule: CourseSchedule = {
                 id: `exception-slot-${ex.id}`,
                 dayOfWeek: targetWeekday,
-                startTime: ex.newStartTime || ex.originalStartTime || '08:00',
+                startTime: ex.originalStartTime || ex.newStartTime || '08:00',
                 endTime: ex.newEndTime || '09:30',
                 location: ex.newLocation || course.defaultLocation || '',
                 weekType: 'all',
@@ -517,6 +518,100 @@ export const resolveActiveCourseSessionsForWeek = (
     return sessions;
 };
 
+export const resolveCourseSessionAnchorForWeek = (params: {
+    course: Course;
+    scheduleId?: string;
+    sessionDate?: string;
+    weekDays: dayjs.Dayjs[];
+    weekNum: number;
+    courseExceptions: CourseException[];
+    semester?: Semester | null;
+    semesters?: Semester[] | null;
+    startOfWeek?: 0 | 1;
+}): {
+    schedule: CourseSchedule | undefined;
+    sessionDate: dayjs.Dayjs | undefined;
+} => {
+    const {
+        course,
+        scheduleId,
+        sessionDate,
+        weekDays,
+        weekNum,
+        courseExceptions,
+        semester,
+        semesters,
+        startOfWeek = 1,
+    } = params;
+    const weekSessions = resolveActiveCourseSessionsForWeek(
+        [course],
+        weekDays,
+        weekNum,
+        courseExceptions,
+        semester,
+        semesters,
+        startOfWeek,
+    );
+    const matchedSession = scheduleId
+        ? weekSessions.find((session) => session.schedule.id === scheduleId)
+        : undefined;
+    const schedule =
+        (scheduleId ? course.schedule.find((item) => item.id === scheduleId) : undefined)
+        ?? matchedSession?.schedule
+        ?? course.schedule[0]
+        ?? weekSessions[0]?.schedule;
+
+    if (!schedule) {
+        return { schedule: undefined, sessionDate: undefined };
+    }
+
+    const weekDateStrSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
+    if (sessionDate && isValidCalendarDate(sessionDate)) {
+        if (weekDateStrSet.has(sessionDate)) {
+            return { schedule, sessionDate: dayjs(sessionDate) };
+        }
+        const resolved = resolveCourseExceptionsForDate(
+            courseExceptions,
+            course.id,
+            sessionDate,
+            schedule.startTime,
+        );
+        if (
+            resolved.modify?.newDate
+            && isValidCalendarDate(resolved.modify.newDate)
+            && weekDateStrSet.has(resolved.modify.newDate)
+        ) {
+            return { schedule, sessionDate: dayjs(sessionDate) };
+        }
+    }
+
+    if (schedule.id.startsWith('exception-slot-')) {
+        const syntheticSession = weekSessions.find((session) => session.schedule.id === schedule.id);
+        if (syntheticSession?.originalDate && isValidCalendarDate(syntheticSession.originalDate)) {
+            return { schedule, sessionDate: dayjs(syntheticSession.originalDate) };
+        }
+    }
+
+    const isoDay = schedule.dayOfWeek;
+    const regularDay = weekDays.find((day) => {
+        const dayIso = ((day.day() + 6) % 7) + 1;
+        return dayIso === isoDay || (dayIso === 7 && isoDay === 0);
+    });
+    if (regularDay && isCourseScheduleActiveInSemesterWeek(schedule, weekNum, semester)) {
+        return { schedule, sessionDate: regularDay };
+    }
+
+    const incoming = weekSessions.find((session) => (
+        session.isRescheduledIn
+        && (session.schedule.id === schedule.id || session.schedule.startTime === schedule.startTime)
+    ));
+    if (incoming?.originalDate && isValidCalendarDate(incoming.originalDate)) {
+        return { schedule, sessionDate: dayjs(incoming.originalDate) };
+    }
+
+    return { schedule, sessionDate: regularDay };
+};
+
 export const buildCalendarTaskScheduleUpdate = (
     latest: Task,
     options: {
@@ -543,12 +638,53 @@ export const buildCalendarTaskScheduleUpdate = (
     }
 
     if (latest.dateMode === 'progress') {
+        const hasValidRange = Boolean(
+            latest.startDate
+            && latest.endDate
+            && isValidCalendarDate(latest.startDate)
+            && isValidCalendarDate(latest.endDate)
+            && latest.endDate >= latest.startDate,
+        );
+        if (hasValidRange) {
+            const insideRange = options.date >= latest.startDate! && options.date <= latest.endDate!;
+            if (insideRange) {
+                return {
+                    ...latest,
+                    startDate: options.date,
+                    planDate: options.date,
+                    dateMode: 'progress',
+                    endDate: latest.endDate,
+                    ...timeFields,
+                    updatedAt: nowIso,
+                };
+            }
+            const spanDays = dayjs(latest.endDate!).diff(dayjs(latest.startDate!), 'day');
+            const nextEndDate = isValidCalendarDate(options.date)
+                ? dayjs(options.date).add(Math.max(0, spanDays), 'day').format('YYYY-MM-DD')
+                : latest.endDate;
+            return {
+                ...latest,
+                startDate: options.date,
+                planDate: options.date,
+                dateMode: 'progress',
+                endDate: nextEndDate,
+                ...timeFields,
+                updatedAt: nowIso,
+            };
+        }
+        const safeEndDate =
+            latest.endDate
+            && isValidCalendarDate(latest.endDate)
+            && isValidCalendarDate(options.date)
+            && options.date > latest.endDate
+                ? options.date
+                : latest.endDate;
         return {
             ...latest,
             startDate: options.date,
             planDate: options.date,
             dateMode: 'progress',
-            endDate: latest.endDate,
+            endDate: safeEndDate,
             ...timeFields,
             updatedAt: nowIso,
         };
@@ -653,7 +789,14 @@ export const resolveQuickSlotMinStartMinutes = (params: {
     stepMinutes?: number;
 }): number | undefined => {
     const { dateStr, logicalTodayStr, now, startHour, stepMinutes = 15 } = params;
-    if (dateStr !== logicalTodayStr || now.format('YYYY-MM-DD') !== logicalTodayStr) {
+    if (dateStr !== logicalTodayStr) {
+        return undefined;
+    }
+    const wallDateStr = now.format('YYYY-MM-DD');
+    if (wallDateStr > logicalTodayStr) {
+        return MINUTES_PER_DAY;
+    }
+    if (wallDateStr < logicalTodayStr) {
         return undefined;
     }
     const nowMinutes = (now.hour() * 60) + now.minute();

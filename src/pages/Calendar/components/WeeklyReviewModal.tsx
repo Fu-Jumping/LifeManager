@@ -9,12 +9,14 @@ import {
     markRendererDirty,
 } from '../../../services/externalAgentLeaseState';
 import { updateDeviceSettings } from '../../../commands/settings';
+import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { saveWeeklyReview } from '../../../commands/weeklyReviews';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
-import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META, resolveProjectStartDate } from '../../../services/projectRules';
+import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../../services/recurringTaskRangeSummary';
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { PaperModal } from '../../../components/paper/Paper';
@@ -119,7 +121,11 @@ const buildNextWeekPlanDocument = (tasks: Task[], notes: string): string => {
         return taskDraft;
     }
 
-    return trimmedNotes;
+    if (trimmedNotes) {
+        return `${NEXT_WEEK_PLAN_NOTES_HEADER}\n${trimmedNotes}`;
+    }
+
+    return '';
 };
 
 const parseNextWeekPlanTaskDrafts = (value?: string): SavedNextWeekTaskDraft[] => {
@@ -211,8 +217,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         currentViewStart.isBefore(realCurrentWeekStart, 'day')
         || currentViewStart.isBefore(startDate, 'day');
     const weeklyProjects = useMemo(
-        () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr) : []),
-        [data, endStr, startStr],
+        () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr, resolvedDayStartHour) : []),
+        [data, endStr, resolvedDayStartHour, startStr],
     );
     const currentViewReview = useMemo(
         () => findActiveWeeklyReview(data?.weeklyReviews, startStr, endStr) ?? null,
@@ -512,9 +518,43 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const handleTaskStatusChange = async (taskId: string, checked: boolean) => {
         if (!data || pendingTaskIdsRef.current.has(taskId)) return;
+        const targetTask = nextWeekTasks.find((item) => item.id === taskId)
+            ?? data.tasks.find((item) => item.id === taskId && !item.deletedAt);
+        const logicalTodayStr = logicalToday.format('YYYY-MM-DD');
+        if (targetTask && isProjectTask(targetTask)) {
+            const metrics = resolveTaskProgressMetrics(targetTask, logicalTodayStr, resolvedDayStartHour);
+            const hasReachedTarget = Boolean(
+                metrics && metrics.totalBase > 0 && metrics.currentBase >= metrics.totalBase,
+            );
+            if (!checked && hasReachedTarget) {
+                message.warning('进度已满，如需重新开启请先调低进度或调大目标');
+                return;
+            }
+        }
         pendingTaskIdsRef.current.add(taskId);
         setPendingTaskIds(new Set(pendingTaskIdsRef.current));
         try {
+            if (targetTask && isProjectTask(targetTask)) {
+                let result = await setProjectTaskStatus({
+                    taskId,
+                    date: logicalTodayStr,
+                    status: checked ? 'completed' : 'in_progress',
+                });
+                if (!checked && !result.changed) {
+                    const projectStart = resolveProjectStartDate(targetTask, resolvedDayStartHour);
+                    if (projectStart && dayjs(logicalTodayStr).isBefore(dayjs(projectStart), 'day')) {
+                        result = await setProjectTaskStatus({
+                            taskId,
+                            date: logicalTodayStr,
+                            status: 'not_started',
+                        });
+                    }
+                }
+                if (result.changed) {
+                    await loadData({ preserveDraft: true });
+                }
+                return;
+            }
             await setTaskCompleted(taskId, checked);
             await loadData({ preserveDraft: true });
         } catch (error) {
@@ -822,9 +862,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
             reviewContent,
             nextWeekPlan: nextWeekPlanStr,
-            progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr)
+            progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr, resolvedDayStartHour)
         };
-    }, [data, currentViewStart, isCurrentWeek, resolvedStartOfWeek]);
+    }, [data, currentViewStart, isCurrentWeek, resolvedDayStartHour, resolvedStartOfWeek]);
 
     const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
         if (!weeklySummaryExportComponentRef.current) {
@@ -1319,6 +1359,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 {...lastWeekExportData}
                                 theme={currentTheme}
                                 username={data?.settings?.general?.username || '用户'}
+                                dayStartHour={resolvedDayStartHour}
                             />
                         ) : (
                             <WeeklySummaryExportComponent
@@ -1338,6 +1379,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 progressTasks={weeklyProjects}
                                 theme={currentTheme}
                                 username={data?.settings?.general?.username || '用户'}
+                                dayStartHour={resolvedDayStartHour}
                             />
                         )}
                     </div>
@@ -1370,6 +1412,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             open={!!viewingTask}
                             task={viewingTask}
                             todayDate={logicalToday.format('YYYY-MM-DD')}
+                            dayStartHour={resolvedDayStartHour}
                             onClose={() => setViewingTask(null)}
                             onEdit={(t) => {
                                 setViewingTask(null);

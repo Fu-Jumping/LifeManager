@@ -218,10 +218,12 @@ export const createTaskProgressCommands = (
   const resolveEffectiveContext = async (
     explicitDate: string | undefined,
     nowIso: string,
-  ): Promise<{ date: string; dayStartHour: number }> => {
+  ): Promise<{ date: string; logicalToday: string; dayStartHour: number }> => {
     const dayStartHour = await readDayStartHour();
+    const logicalToday = formatLogicalDate(nowIso, dayStartHour);
     return {
-      date: explicitDate ?? formatLogicalDate(nowIso, dayStartHour),
+      date: explicitDate ?? logicalToday,
+      logicalToday,
       dayStartHour,
     };
   };
@@ -232,7 +234,8 @@ export const createTaskProgressCommands = (
         if (!deps.taskRepo && !deps.progressRepo) {
           invalidateRawDbSnapshot();
         }
-        const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
+        const { date: recordDate, logicalToday, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
+        const clampDate = recordDate > logicalToday ? recordDate : logicalToday;
         const [tasks, progressRecords] = await Promise.all([
           taskRepo.readAll(),
           progressRepo.readAll(),
@@ -249,7 +252,7 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const snapshot = getTaskProgressSnapshot(task, effectiveDate, dayStartHour);
+      const snapshot = getTaskProgressSnapshot(task, clampDate, dayStartHour);
       if (!snapshot) {
         return {
           changed: false,
@@ -296,7 +299,7 @@ export const createTaskProgressCommands = (
       }
 
       const nextBase = snapshot.isDayProgress
-        ? clampDaysCount(Math.max(0, rawNextBase), resolveProjectStartDate(task, dayStartHour), effectiveDate)
+        ? clampDaysCount(Math.max(0, rawNextBase), resolveProjectStartDate(task, dayStartHour), clampDate)
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
       if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {
@@ -325,7 +328,7 @@ export const createTaskProgressCommands = (
         task,
         delta === 0 ? snapshot.currentBase : nextBase,
         snapshot.totalBase,
-        effectiveDate,
+        clampDate,
         nowIso,
         dayStartHour,
       );
@@ -345,7 +348,7 @@ export const createTaskProgressCommands = (
       const record: ProgressRecord = {
         id: uuidv4(),
         taskId: task.id,
-        date: effectiveDate,
+        date: recordDate,
         unitType: snapshot.unitType,
         delta,
         note: input.mode === 'absolute' ? input.absoluteNote : input.deltaNote,
@@ -381,7 +384,9 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, effectiveDate, dayStartHour);
+      const prevManualStatus = task.projectMeta?.manualStatus ?? null;
+      const prevStatus = getProjectStatus(task, effectiveDate, dayStartHour);
+      let manuallyUpdatedTask = applyManualProjectStatus(task, input.status, effectiveDate, dayStartHour);
 
       if (input.status !== 'completed') {
         const effectiveStatus = getProjectStatus(
@@ -393,14 +398,32 @@ export const createTaskProgressCommands = (
           dayStartHour,
         );
 
-        if (
-          (input.status === 'in_progress' && effectiveStatus !== 'in_progress') ||
-          effectiveStatus === 'completed'
-        ) {
+        if (effectiveStatus === 'completed') {
           return {
             changed: false,
             task,
             tasks,
+          };
+        }
+
+        if (input.status === 'in_progress' && effectiveStatus !== 'in_progress') {
+          const canClearManualOrReopen =
+            prevManualStatus !== null || prevStatus === 'completed';
+          if (!canClearManualOrReopen) {
+            return {
+              changed: false,
+              task,
+              tasks,
+            };
+          }
+          manuallyUpdatedTask = {
+            ...manuallyUpdatedTask,
+            projectMeta: manuallyUpdatedTask.projectMeta
+              ? {
+                  ...manuallyUpdatedTask.projectMeta,
+                  status: effectiveStatus,
+                }
+              : manuallyUpdatedTask.projectMeta,
           };
         }
       }

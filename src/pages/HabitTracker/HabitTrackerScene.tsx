@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { DatePicker, InputNumber, Popconfirm } from 'antd';
+import React, { useMemo, useRef, useState } from 'react';
+import { App, DatePicker, InputNumber, Popconfirm } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { createPortal } from 'react-dom';
 import { type Dayjs } from 'dayjs';
@@ -8,6 +8,7 @@ import { DSButton, DSSegmented, FigmaIcon, type DSSegmentedOption } from '../../
 import { PaperPopover, paperFloatingPanelClassNames } from '../../components/paper';
 import type { Habit, HabitRecord } from '../../types';
 import { resolveLogicalDate } from '../../utils/logicalDate';
+import { MAX_SAFE_PROGRESS_VALUE } from '../../utils/progressTime';
 import { isActiveHabit } from '../../utils/syncFilters';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
@@ -89,11 +90,55 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   railNode = null,
   railVisible = false,
 }) => {
+  const { message } = App.useApp();
   const listScrollbar = useTransientScrollbar();
   const manageScrollbar = useTransientScrollbar();
   const [habitFilter, setHabitFilter] = useState<'all' | 'todo' | 'done'>('all');
   const [valuePopoverHabitId, setValuePopoverHabitId] = useState<string | null>(null);
   const [valuePopoverInput, setValuePopoverInput] = useState<number | null>(null);
+  const valuePopoverRawTextRef = useRef<string | null>(null);
+
+  const warnInvalidValue = (text: string) => {
+    if (typeof message?.warning === 'function') {
+      message.warning(text);
+    }
+  };
+
+  const handleSubmitValuePopover = (habit: Habit) => {
+    const rawText = valuePopoverRawTextRef.current?.trim() ?? null;
+    let submittedValue: number;
+
+    if (rawText !== null) {
+      if (rawText.length === 0) {
+        warnInvalidValue('请输入有效的打卡数值');
+        return;
+      }
+      const parsedRaw = Number(rawText);
+      if (Number.isNaN(parsedRaw)) {
+        warnInvalidValue('请输入有效的打卡数值');
+        return;
+      }
+      if (!Number.isFinite(parsedRaw) || parsedRaw < 0 || parsedRaw > MAX_SAFE_PROGRESS_VALUE) {
+        warnInvalidValue('输入数值超出允许范围');
+        return;
+      }
+      submittedValue = parsedRaw;
+    } else if (
+      typeof valuePopoverInput === 'number'
+      && Number.isFinite(valuePopoverInput)
+      && valuePopoverInput >= 0
+      && valuePopoverInput <= MAX_SAFE_PROGRESS_VALUE
+    ) {
+      submittedValue = valuePopoverInput;
+    } else {
+      warnInvalidValue('请输入有效的打卡数值');
+      return;
+    }
+
+    valuePopoverRawTextRef.current = null;
+    setValuePopoverHabitId(null);
+    void onCheckIn(habit, submittedValue);
+  };
   const logicalToday = resolveLogicalDate(undefined, dayStartHour);
   const isSelectedToday = selectedDate.isSame(logicalToday, 'day');
   const dayLabel = isSelectedToday ? '今日' : '当日';
@@ -302,9 +347,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 open={isValuePopoverOpen && !isMainDisabled}
                 onOpenChange={(nextOpen) => {
                   if (nextOpen && !isMainDisabled) {
+                    valuePopoverRawTextRef.current = null;
                     setValuePopoverHabitId(habit.id);
                     setValuePopoverInput(currentValue);
                   } else {
+                    valuePopoverRawTextRef.current = null;
                     setValuePopoverHabitId(null);
                   }
                 }}
@@ -313,14 +360,21 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                     <div className="progress-task-inline-editor-paper__row">
                       <InputNumber
                         min={0}
+                        max={MAX_SAFE_PROGRESS_VALUE}
+                        changeOnBlur={false}
                         step={habit.type === 'time' ? 5 : 1}
                         aria-label={`${habit.title}数值`}
                         value={valuePopoverInput}
+                        onInput={(text) => {
+                          valuePopoverRawTextRef.current = text;
+                        }}
                         onChange={(val) => setValuePopoverInput(typeof val === 'number' && Number.isFinite(val) ? val : null)}
+                        onStep={() => {
+                          valuePopoverRawTextRef.current = null;
+                        }}
                         onPressEnter={(event) => {
                           if (isImeComposingEvent(event)) return;
-                          setValuePopoverHabitId(null);
-                          void onCheckIn(habit, valuePopoverInput ?? 0);
+                          handleSubmitValuePopover(habit);
                         }}
                       />
                       <DSButton
@@ -328,10 +382,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                         mode="primary"
                         size="sm"
                         className="progress-task-inline-editor-paper__actions"
-                        onClick={() => {
-                          setValuePopoverHabitId(null);
-                          void onCheckIn(habit, valuePopoverInput ?? 0);
-                        }}
+                        onClick={() => handleSubmitValuePopover(habit)}
                       >
                         确定
                       </DSButton>

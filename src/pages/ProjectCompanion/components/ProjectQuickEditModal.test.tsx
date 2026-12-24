@@ -350,4 +350,43 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
     expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
   });
+
+  it('PC-5: prompts unsaved-changes confirmation when closing after editing 目标总量 or 单步步长 via QuickEditStepper', async () => {
+    const { onClose } = renderModal(projectTask);
+
+    // 仅点目标总量「+」按钮后点取消：必须触发未保存确认，不直接关闭
+    fireEvent.click(screen.getByRole('button', { name: '增加目标总量' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 点「直接关闭」后才调用 onClose
+    fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    // 另起一次：仅在单步步长输入框键入新值（未失焦）点取消，同样触发未保存确认
+    const { onClose: onClose2 } = renderModal(projectTask);
+    const stepInputs = screen.getAllByLabelText('单步步长');
+    fireEvent.change(stepInputs[stepInputs.length - 1], { target: { value: '3' } });
+    const cancelBtns = screen.getAllByRole('button', { name: '取消' });
+    fireEvent.click(cancelBtns[cancelBtns.length - 1]);
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？', undefined, { timeout: 5000 })).length).toBeGreaterThan(0);
+    expect(onClose2).not.toHaveBeenCalled();
+  });
+
+  it('PC-6: rejects unit "天" in 计数推进 mode so it cannot silently morph into 天数坚持 or wipe progress records', async () => {
+    renderModal(projectTask);
+
+    const unitInput = screen.getByLabelText('单位') as HTMLInputElement;
+    expect(unitInput.placeholder).toBe('套 / 页 / 题 / 章');
+
+    fireEvent.change(unitInput, { target: { value: '天' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(
+      await screen.findByText('计数推进不能使用「天」作为单位，请将推进方式切换为「天数坚持」', undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(saveTask).not.toHaveBeenCalled();
+    expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
+  });
 });

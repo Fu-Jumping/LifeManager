@@ -16,7 +16,7 @@ import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../ut
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
 import { PaperModal } from '../components/paper';
-import { FigmaIcon } from '../components/design-system';
+import { DSGhostButton } from '../components/design-system';
 import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
@@ -288,8 +288,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
   const handleDateChange = useCallback((date: Dayjs) => {
     const currentLogicalToday = dayjs(logicalTodayStr);
     const normalized = date.startOf('day');
-    hasUserChangedDateRef.current = true;
-    setSelectedDate(normalized.isAfter(currentLogicalToday, 'day') ? currentLogicalToday : normalized);
+    const clamped = normalized.isAfter(currentLogicalToday, 'day') ? currentLogicalToday : normalized;
+    hasUserChangedDateRef.current = !clamped.isSame(currentLogicalToday, 'day');
+    setSelectedDate(clamped);
   }, [logicalTodayStr]);
 
   const handleCheckIn = async (habit: Habit, value?: number, date?: Dayjs) => {
@@ -496,18 +497,18 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
             <div className="habit-stats-section-head">
               <span>打卡日历</span>
               <div className="habit-stats-month-nav">
-                <button
-                  type="button"
-                  className="pc-icon-btn"
+                <DSGhostButton
+                  size="sm"
+                  iconOnly
+                  icon="chevron-left"
                   aria-label="统计上个月"
                   onClick={() => setStatsMonth((prev) => prev.subtract(1, 'month'))}
-                >
-                  <FigmaIcon name="chevron-left" size={13} aria-hidden />
-                </button>
+                />
                 <span className="habit-stats-month-label">{statsMonth.format('YYYY年M月')}</span>
-                <button
-                  type="button"
-                  className="pc-icon-btn"
+                <DSGhostButton
+                  size="sm"
+                  iconOnly
+                  icon="chevron-right"
                   aria-label="统计下个月"
                   disabled={!canGoNextStatsMonth}
                   onClick={() => {
@@ -515,9 +516,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
                     const nextMonth = statsMonth.add(1, 'month');
                     setStatsMonth(nextMonth.isAfter(logicalToday, 'month') ? logicalToday.startOf('month') : nextMonth);
                   }}
-                >
-                  <FigmaIcon name="chevron-right" size={13} aria-hidden />
-                </button>
+                />
               </div>
             </div>
             <ConfigProvider locale={statsCalendarLocale}>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
 import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './calendarLayers';
-import { getSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { DEFAULT_CALENDAR_TASK_MINUTES, getSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
 import { clearActiveTaskDragPayload, setActiveTaskDragPayload } from '../utils/taskDragState';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
@@ -264,7 +264,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
               onDragStart={(event) => {
                 const payload = {
                   taskId: task.id,
-                  duration: clampNumber(Math.round(task.estimatedTime || 45), 15, 180),
+                  duration: clampNumber(Math.round(task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES), 15, 180),
                   title: task.title,
                 };
                 setActiveTaskDragPayload(payload);
@@ -284,7 +284,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
               <span className="cal-backlog-card__body">
                 <span className="cal-backlog-card__title">{task.title}</span>
                 <span className="cal-backlog-card__meta">
-                  {sceneLabel(task.scene)} · {task.estimatedTime || 30} 分钟
+                  {sceneLabel(task.scene)} · {task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES} 分钟
                   {task.planDate || task.startDate ? ` · ${(task.planDate || task.startDate || '').slice(5).replace('-', '/')}` : ''}
                 </span>
               </span>

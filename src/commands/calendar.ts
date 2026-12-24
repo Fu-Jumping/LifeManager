@@ -133,8 +133,8 @@ const normalizeCourseExceptionForSave = (
   existingCourseException?: CourseException,
 ): CourseException => {
   const normalized: CourseException = {
-    ...(existingCourseException ?? {}),
     ...courseException,
+    id: courseException.id || existingCourseException?.id || uuidv4(),
     createdAt: courseException.createdAt ?? existingCourseException?.createdAt ?? nowIso,
     updatedAt: nowIso,
     deletedAt: courseException.deletedAt !== undefined

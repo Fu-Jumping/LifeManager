@@ -329,4 +329,64 @@ describe('CourseEditModal command wiring', () => {
     expect(await screen.findByDisplayValue('02:00 PM')).toBeInTheDocument();
     expect(screen.getByDisplayValue('03:30 PM')).toBeInTheDocument();
   });
+
+  it('CAL-3 & CAL-19: preserves CourseSchedule.id across edits and normalizes legacy Sunday dayOfWeek 0 to 7', async () => {
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-preserve-ids',
+            name: 'Operating Systems',
+            teacher: 'Prof. Zhang',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '08:00',
+                endTime: '09:40',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+              {
+                id: 'schedule-sun',
+                dayOfWeek: 0,
+                startTime: '14:00',
+                endTime: '15:40',
+                location: 'B202',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('Operating Systems');
+    // Legacy dayOfWeek === 0 renders as 周日 instead of raw "0"
+    expect(screen.getByText('周日')).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(saveCourseMock).toHaveBeenCalledTimes(1);
+    });
+    const savedCourse = saveCourseMock.mock.calls[0]?.[0];
+    expect(savedCourse.schedule[0].id).toBe('schedule-1');
+    expect(savedCourse.schedule[1].id).toBe('schedule-sun');
+    expect(savedCourse.schedule[1].dayOfWeek).toBe(7);
+  });
 });

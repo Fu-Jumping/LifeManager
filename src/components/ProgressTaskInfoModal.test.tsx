@@ -417,4 +417,95 @@ describe('ProgressTaskInfoModal', () => {
     expect((window as any).__test_db__.tasks[0].timeSpent).toBe(60);
     expect((window as any).__test_db__.progressRecords).toHaveLength(0);
   });
+
+  it('PC-7: clears paused override on future-start project with feedback and surfaces message when already schedule-driven not_started', async () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const futureStart = dayjs(today).add(10, 'day').format('YYYY-MM-DD');
+    const pausedFutureTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-future-paused',
+      title: '未来搁置项目',
+      startDate: futureStart,
+      endDate: dayjs(today).add(20, 'day').format('YYYY-MM-DD'),
+      progressConfig: { type: 'count', total: 10, unit: '套', currentCount: 0 },
+      projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+    };
+    (window as any).__test_db__.tasks = [pausedFutureTask];
+    const onChanged = vi.fn();
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={pausedFutureTask}
+          todayDate={today}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+
+    // 1. 搁置的未来项目切「进行中」：解除搁置，回到排期驱动的「未开始」并给清晰提示
+    fireEvent.click(screen.getByRole('button', { name: '切换项目状态' }));
+    fireEvent.click(await screen.findByText('进行中'));
+
+    await waitFor(() => {
+      expect(document.querySelector('.project-detail-status-pill')).toHaveTextContent('未开始');
+      expect(screen.getByText('已恢复自动排期，项目尚未到达开始日期，当前为未开始')).toBeInTheDocument();
+    });
+    expect((window as any).__test_db__.tasks[0].projectMeta.manualStatus).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    // 2. 再次点「进行中」：因未到开始日期不能进入进行中，明确提示而非静默无反馈
+    fireEvent.click(screen.getByRole('button', { name: '切换项目状态' }));
+    fireEvent.click(await screen.findByText('进行中'));
+
+    await waitFor(() => {
+      expect(screen.getByText('项目尚未到达开始日期，暂无法设为进行中')).toBeInTheDocument();
+    });
+  });
+
+  it('PC-13: routes type=time unit=天 projects to day quick-change controls with day-limit disable and feedback', async () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const timeDayTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-time-day',
+      title: '每日练习天数',
+      startDate: today,
+      endDate: undefined,
+      progressConfig: { type: 'time', total: 21, unit: '天', currentCount: 1 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+    (window as any).__test_db__.tasks = [timeDayTask];
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={timeDayTask}
+          todayDate={today}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    // 不走绕开天数拦截的「补录」入口，改走带今日上限保护的天数快捷控件
+    expect(screen.queryByTestId('project-detail-supplement-trigger')).not.toBeInTheDocument();
+    const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+
+    // 手动输入超出当日上限的天数并回车：提示「今日天数已记录」且不写库
+    const input = screen.getByRole('spinbutton', { name: '当前进度数值' });
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect(screen.getByText('今日天数已记录')).toBeInTheDocument();
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+  });
 });

@@ -1,6 +1,7 @@
 import type { Task } from '../types';
 import { formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
 import { getProjectKind, isProjectTask, syncProjectTask } from './projectRules';
+import { resolveTaskProgressMetrics } from './taskProgressMetrics';
 
 export function migrateTasksToProjectModel(
   tasks: Task[],
@@ -15,20 +16,36 @@ export function migrateTasksToProjectModel(
     if (task.projectMeta) return task;
 
     changed = true;
+    const isCompleted = task.status === 'completed';
+    const metrics = isCompleted
+      ? resolveTaskProgressMetrics(task, effectiveToday, dayStartHour)
+      : null;
+    const currentBase = metrics?.currentBase ?? 0;
+    const totalBase = metrics && Number.isFinite(metrics.totalBase) ? metrics.totalBase : 0;
+    const reachedTarget = totalBase > 0 && currentBase >= totalBase;
+
     return syncProjectTask(
       {
         ...task,
         projectMeta: {
           kind: getProjectKind(task),
-          status: task.status === 'completed' ? 'completed' : 'not_started',
+          status: isCompleted ? 'completed' : 'not_started',
           manualStatus: null,
-          ...(task.status === 'completed'
+          ...(isCompleted
             ? {
                 completedAt:
                   formatLocalDateFromIso(task.updatedAt, dayStartHour) ||
                   formatLocalDateFromIso(task.createdAt, dayStartHour) ||
                   effectiveToday,
-                completionSource: 'manual' as const,
+                completionSource: reachedTarget ? ('auto' as const) : ('manual' as const),
+                ...(reachedTarget
+                  ? {}
+                  : {
+                      completedProgressSnapshot: {
+                        currentBase,
+                        totalBase,
+                      },
+                    }),
               }
             : {}),
         },

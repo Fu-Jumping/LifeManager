@@ -439,4 +439,72 @@ describe('WeekView native drag contracts', () => {
     fireEvent.pointerUp(window, { clientY: 87 });
     expect(onTaskResize).toHaveBeenCalledExactlyOnceWith('late-resize-task', '22:00', '23:45');
   });
+
+  it('CAL-16: suppresses synthetic click on event block immediately after shrink-resize without blocking subsequent normal clicks', async () => {
+    const onTaskResize = vi.fn();
+    const onTaskClick = vi.fn();
+    const data = buildData();
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={onTaskClick}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const block = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"] .cal-event-block')!;
+    const bottomHandle = block.querySelector<HTMLElement>('.cal-ev__resize[data-resize="bottom"]')!;
+
+    fireEvent.pointerDown(bottomHandle, { clientY: 150 });
+    fireEvent.pointerMove(window, { clientY: 124 }); // shrink by 30 min
+    fireEvent.pointerUp(window, { clientY: 124 });
+    // Chromium fires synthetic click on lowest common ancestor (.cal-event-block) right after pointerup
+    fireEvent.click(block);
+
+    expect(onTaskResize).toHaveBeenCalledTimes(1);
+    expect(onTaskClick).not.toHaveBeenCalled();
+
+    // After the microtask/macrotask tick, normal clicks on the block work again
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    fireEvent.click(block);
+    expect(onTaskClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('CAL-22: restores inline composer and typed draft when onQuickCreate rejects', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onQuickCreate = vi.fn().mockRejectedValueOnce(new Error('DB write blocked'));
+    try {
+      const { container } = render(
+        <WeekView
+          date={dayjs('2026-05-04')}
+          data={buildData()}
+          onTaskCheck={vi.fn()}
+          onTaskClick={vi.fn()}
+          onCourseClick={vi.fn()}
+          onTaskDrop={vi.fn()}
+          onQuickCreate={onQuickCreate}
+        />,
+      );
+
+      const addAllDayBtn = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-04"] .cal-allday-plus')!;
+      fireEvent.click(addAllDayBtn);
+
+      const input = container.querySelector<HTMLInputElement>('.cal-composer input')!;
+      fireEvent.change(input, { target: { value: '保留我的草稿标题' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const restoredInput = container.querySelector<HTMLInputElement>('.cal-composer input');
+      expect(onQuickCreate).toHaveBeenCalledTimes(1);
+      expect(restoredInput).not.toBeNull();
+      expect(restoredInput?.value).toBe('保留我的草稿标题');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });

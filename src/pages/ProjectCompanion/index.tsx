@@ -56,6 +56,8 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const lastNarrowRef = useRef<boolean>(isNarrow);
   const toastHideTimerRef = useRef<number | null>(null);
   const toastClearTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const sectionScrollTopRef = useRef<Record<ProjectCompanionSectionKey, number>>({
     progress: 0,
     habits: 0,
@@ -63,6 +65,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   });
 
   const showPcToast = useCallback((message: string, options?: ProjectCompanionToastOptions) => {
+    const seq = ++toastSeqRef.current;
     const nextAction = options?.actionLabel && options?.onAction
       ? { label: options.actionLabel, onAction: options.onAction }
       : null;
@@ -75,13 +78,17 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
     // 到时后先淡出，再清空文案，避免淡出动画中途文字突然消失。
     toastHideTimerRef.current = window.setTimeout(() => {
-      setToastVisible(false);
+      if (toastSeqRef.current === seq) {
+        setToastVisible(false);
+      }
       toastHideTimerRef.current = null;
     }, durationMs);
     toastClearTimerRef.current = window.setTimeout(() => {
-      setToastText('');
-      setToastAction(null);
-      setToastActionBusy(false);
+      if (toastSeqRef.current === seq) {
+        setToastText('');
+        setToastAction(null);
+        setToastActionBusy(false);
+      }
       toastClearTimerRef.current = null;
     }, durationMs + 200);
   }, []);
@@ -89,6 +96,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const handleToastActionClick = useCallback(async () => {
     if (!toastAction || toastActionBusy) return;
     const run = toastAction.onAction;
+    const seqBefore = toastSeqRef.current;
     setToastActionBusy(true);
     if (toastHideTimerRef.current) {
       window.clearTimeout(toastHideTimerRef.current);
@@ -100,14 +108,33 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     }
     try {
       await run();
+    } catch (error) {
+      console.error('ProjectCompanion toast action failed:', error);
     } finally {
-      setToastActionBusy(false);
+      if (mountedRef.current) {
+        setToastActionBusy(false);
+        if (toastSeqRef.current === seqBefore) {
+          setToastVisible(false);
+          toastClearTimerRef.current = window.setTimeout(() => {
+            if (mountedRef.current && toastSeqRef.current === seqBefore) {
+              setToastText('');
+              setToastAction(null);
+              setToastActionBusy(false);
+            }
+            toastClearTimerRef.current = null;
+          }, 200);
+        }
+      }
     }
   }, [toastAction, toastActionBusy]);
 
-  useEffect(() => () => {
-    if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
-    if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (toastHideTimerRef.current) window.clearTimeout(toastHideTimerRef.current);
+      if (toastClearTimerRef.current) window.clearTimeout(toastClearTimerRef.current);
+    };
   }, []);
 
   const handleSectionChange = (nextSection: ProjectCompanionSectionKey) => {

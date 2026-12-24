@@ -111,4 +111,59 @@ describe('ReflectionLetterView and WeeklyReflectionScene tokens', () => {
 
     expect(screen.getByText(/2026-03-16/)).toBeInTheDocument();
   });
+
+  it('CAL-4: only renders rewrittenTitle when suggestedAction.status is rewritten', () => {
+    const { rerender } = render(
+      <ReflectionLetterView
+        letter={createSampleLetter({
+          suggestedAction: {
+            title: '每天 23:00 前放下手机',
+            rewrittenTitle: '已废弃的改写版本',
+            status: 'confirmed',
+            confirmedTaskId: 'task-1',
+          },
+        })}
+        onOpenActionModal={vi.fn()}
+        onUndoAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('每天 23:00 前放下手机')).toBeInTheDocument();
+    expect(screen.queryByText('已废弃的改写版本')).not.toBeInTheDocument();
+
+    rerender(
+      <ReflectionLetterView
+        letter={createSampleLetter({
+          suggestedAction: {
+            title: '每天 23:00 前放下手机',
+            rewrittenTitle: '已废弃的改写版本',
+            status: 'suggested',
+          },
+        })}
+        onOpenActionModal={vi.fn()}
+        onUndoAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('每天 23:00 前放下手机')).toBeInTheDocument();
+    expect(screen.getByText('将创建任务：每天 23:00 前放下手机')).toBeInTheDocument();
+    expect(screen.queryByText(/已废弃的改写版本/)).not.toBeInTheDocument();
+
+    rerender(
+      <ReflectionLetterView
+        letter={createSampleLetter({
+          suggestedAction: {
+            title: '每天 23:00 前放下手机',
+            rewrittenTitle: '每天 23:30 关电脑',
+            status: 'rewritten',
+            confirmedTaskId: 'task-2',
+          },
+        })}
+        onOpenActionModal={vi.fn()}
+        onUndoAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('每天 23:30 关电脑')).toBeInTheDocument();
+  });
 });

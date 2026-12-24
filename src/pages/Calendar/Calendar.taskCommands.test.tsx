@@ -3,11 +3,14 @@ import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CalendarPage from './index';
+import { buildCalendarTaskScheduleUpdate } from './utils';
 import { buildTaskOccurrenceRecordId } from '../../services/recurringTasks';
 
-const { setTaskCompletedMock, saveTaskMock, patchTaskMock, dbTasksRef } = vi.hoisted(() => {
+const { setTaskCompletedMock, setProjectTaskStatusMock, saveTaskMock, patchTaskMock, dbTasksRef, lastCourseDetailPropsRef, lastQuickCreateResultRef } = vi.hoisted(() => {
   const saveTask = vi.fn(async (task: any) => ({ task, tasks: [task], created: false }));
   const dbTasks: { current: any[] } = { current: [] };
+  const lastCourseDetailProps: { current: any } = { current: null };
+  const lastQuickCreateResult: { current: { rejected?: boolean } } = { current: {} };
   const patchTask = vi.fn(async (taskId: string, updater: (latest: any) => any) => {
     const base = dbTasks.current.find((t) => t.id === taskId)
       ?? (taskId.includes(':')
@@ -36,9 +39,17 @@ const { setTaskCompletedMock, saveTaskMock, patchTaskMock, dbTasksRef } = vi.hoi
   });
   return {
     setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
+    setProjectTaskStatusMock: vi.fn(async ({ taskId, status }: any) => {
+      const updated = dbTasks.current.map((t) => (
+        t.id === taskId ? { ...t, status: status === 'completed' ? 'completed' : 'todo' } : t
+      ));
+      return { changed: true, task: updated.find((t) => t.id === taskId), tasks: updated };
+    }),
     saveTaskMock: saveTask,
     patchTaskMock: patchTask,
     dbTasksRef: dbTasks,
+    lastCourseDetailPropsRef: lastCourseDetailProps,
+    lastQuickCreateResultRef: lastQuickCreateResult,
   };
 });
 
@@ -46,6 +57,10 @@ vi.mock('../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
   saveTask: saveTaskMock,
   patchTask: patchTaskMock,
+}));
+
+vi.mock('../../commands/taskProgress', () => ({
+  setProjectTaskStatus: setProjectTaskStatusMock,
 }));
 
 vi.mock('./components/WeekView', () => ({
@@ -144,6 +159,83 @@ vi.mock('./components/WeekView', () => ({
         data-testid="calendar-drop-range-allday"
         onClick={() => props.onTaskDrop('range-timed', '2026-03-16')}
       />
+      <button
+        data-testid="calendar-check-project-task"
+        onClick={() => props.onTaskCheck('progress-timed', true)}
+      />
+      <button
+        data-testid="calendar-uncheck-project-full"
+        onClick={() => props.onTaskCheck('progress-full', false)}
+      />
+      <button
+        data-testid="calendar-check-recurring-occ"
+        onClick={() => props.onTaskCheck(buildTaskOccurrenceRecordId('recurring-task', '2026-03-16'), true)}
+      />
+      <div data-testid="calendar-occ-ids">
+        {(props.data?.taskOccurrences ?? []).map((o: any) => `${o.id}:${o.statusOverride}`).join(',')}
+      </div>
+      <button
+        data-testid="calendar-start-focus-progress-stage"
+        onClick={() => props.onStartFocus?.({
+          id: 'progress-stage-active',
+          title: '进行中阶段项目',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'progress',
+          startDate: '2026-03-10',
+          endDate: '2026-03-30',
+        })}
+      />
+      <button
+        data-testid="calendar-start-focus-progress-continuous"
+        onClick={() => props.onStartFocus?.({
+          id: 'progress-continuous-active',
+          title: '持续型项目',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'progress',
+          startDate: '2026-03-10',
+        })}
+      />
+      <button
+        data-testid="calendar-start-focus-progress-expired"
+        onClick={() => props.onStartFocus?.({
+          id: 'progress-stage-expired',
+          title: '已过期阶段项目',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'progress',
+          startDate: '2026-03-01',
+          endDate: '2026-03-12',
+        })}
+      />
+      <button
+        data-testid="calendar-click-course-w1"
+        onClick={() => {
+          const course = props.data?.courses?.[0];
+          if (course && course.schedule?.[0]) {
+            props.onCourseClick?.(course, course.schedule[0], '2026-03-16');
+          }
+        }}
+      />
+      <button
+        data-testid="calendar-quick-create-trigger"
+        onClick={() => {
+          lastQuickCreateResultRef.current = {};
+          Promise.resolve(props.onQuickCreate?.({
+            title: '新建失败测试日程',
+            date: '2026-03-16',
+            startTime: '10:00',
+            endTime: '11:00',
+          })).then(
+            () => { lastQuickCreateResultRef.current = { rejected: false }; },
+            () => { lastQuickCreateResultRef.current = { rejected: true }; },
+          );
+        }}
+      />
     </div>
   ),
 }));
@@ -152,7 +244,12 @@ vi.mock('../../components/TaskEditModal', () => ({ default: () => null }));
 vi.mock('../../components/TaskInfoModal', () => ({ default: () => null }));
 vi.mock('../../components/ProgressTaskInfoModal', () => ({ default: () => null }));
 vi.mock('./components/CourseEditModal', () => ({ default: () => null }));
-vi.mock('./components/CourseDetailModal', () => ({ default: () => null }));
+vi.mock('./components/CourseDetailModal', () => ({
+  default: (props: any) => {
+    lastCourseDetailPropsRef.current = props;
+    return props.visible ? <div data-testid="mock-course-detail">{`${props.date}|${props.originalDate}|${props.schedule?.id}`}</div> : null;
+  },
+}));
 vi.mock('./components/WeeklyReviewModal', () => ({ default: () => null }));
 vi.mock('./components/SemesterConfigModal', () => ({ default: () => null }));
 vi.mock('../../components/CustomLoading', () => ({ default: () => <div>loading</div> }));
@@ -241,6 +338,21 @@ describe('CalendarPage task command wiring', () => {
             endTime: '10:00',
             projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
             progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'progress-full',
+            title: '已满进度项目',
+            status: 'completed',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            endDate: '2026-04-30',
+            projectMeta: { kind: 'stage', status: 'completed', manualStatus: null, completedAt: '2026-03-15' },
+            progressConfig: { type: 'count', total: 5, unit: '章', currentCount: 5 },
             createdAt: '2026-03-15T00:00:00.000Z',
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
@@ -780,5 +892,182 @@ describe('CalendarPage task command wiring', () => {
       startTime: undefined,
       endTime: undefined,
     }));
+  });
+
+  it('CAL-2: routes progress task check in CalendarPage to setProjectTaskStatus and warns on reopening 100%-reached project', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-check-project-task'));
+    await waitFor(() => {
+      expect(setProjectTaskStatusMock).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'progress-timed',
+        status: 'completed',
+      }));
+    });
+    expect(setTaskCompletedMock).not.toHaveBeenCalled();
+
+    setProjectTaskStatusMock.mockClear();
+    fireEvent.click(screen.getByTestId('calendar-uncheck-project-full'));
+    expect(await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标')).toBeInTheDocument();
+    expect(setProjectTaskStatusMock).not.toHaveBeenCalled();
+  });
+
+  it('CAL-6: shifts endDate by spanDays when dragging a stage progress task outside its range so startDate never exceeds endDate', () => {
+    const stageProject: any = {
+      id: 'stage-1',
+      title: '阶段项目',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-04-06',
+      planDate: '2026-04-06',
+      endDate: '2026-04-08',
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 2 },
+    };
+
+    const movedPastEnd = buildCalendarTaskScheduleUpdate(stageProject, {
+      date: '2026-04-10',
+      startTime: '09:00',
+      endTime: '10:00',
+    });
+    expect(movedPastEnd.startDate).toBe('2026-04-10');
+    expect(movedPastEnd.endDate).toBe('2026-04-12');
+
+    const movedBeforeStart = buildCalendarTaskScheduleUpdate(stageProject, {
+      date: '2026-04-04',
+      startTime: '09:00',
+      endTime: '10:00',
+    });
+    expect(movedBeforeStart.startDate).toBe('2026-04-04');
+    expect(movedBeforeStart.endDate).toBe('2026-04-06');
+
+    const movedInside = buildCalendarTaskScheduleUpdate(stageProject, {
+      date: '2026-04-07',
+      startTime: '09:00',
+      endTime: '10:00',
+    });
+    expect(movedInside.startDate).toBe('2026-04-07');
+    expect(movedInside.endDate).toBe('2026-04-08');
+  });
+
+  it('CAL-8: allows starting focus on active stage and continuous progress projects while blocking expired stage projects', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+    try {
+      vi.setSystemTime(new Date(2026, 2, 16, 10, 0, 0));
+      localStorage.removeItem('focus_active');
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByTestId('calendar-start-focus-progress-stage'));
+      fireEvent.click(screen.getByTestId('calendar-start-focus-progress-continuous'));
+      fireEvent.click(screen.getByTestId('calendar-start-focus-progress-expired'));
+
+      const focusEvents = dispatchSpy.mock.calls.filter(([event]) => event.type === 'start-focus-task');
+      expect(focusEvents).toHaveLength(2);
+      expect(await screen.findByText('无法对今日之前的任务进行计时，请先将任务移至今天或以后')).toBeInTheDocument();
+    } finally {
+      dispatchSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('CAL-17: uses canonical TaskOccurrenceRecord id for optimistic recurring toggle and reverts when changed is false', async () => {
+    let resolveToggle!: (value: any) => void;
+    setTaskCompletedMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveToggle = resolve;
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-check-recurring-occ'));
+    // Optimistic state uses canonical "${taskId}:${occurrenceDate}" (not "optimistic:...")
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-occ-ids')).toHaveTextContent('recurring-task:2026-03-16:completed');
+    });
+    expect(screen.getByTestId('calendar-occ-ids').textContent).not.toContain('optimistic:');
+
+    // When command resolves { changed: false }, optimistic occurrence record is reverted cleanly
+    resolveToggle({ changed: false });
+    await waitFor(() => {
+      expect(screen.getByTestId('calendar-occ-ids')).toHaveTextContent('');
+    });
+  });
+
+  it('CAL-1: clears stale course sessionDate when navigating weeks so CourseDetailModal opens anchored to the new week', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      ...baseDb,
+      semesters: [
+        {
+          id: 'sem-1',
+          name: '2026 春',
+          startDate: '2026-03-16',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+      ],
+      courses: [
+        {
+          id: 'course-nav',
+          name: '编译原理',
+          color: '#3d6cb9',
+          semesterId: 'sem-1',
+          schedule: [
+            { id: 'slot-1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+          ],
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-click-course-w1'));
+    fireEvent.click(screen.getByTestId('calendar-next-week-button'));
+    fireEvent.click(await screen.findByRole('button', { name: '完整详情' }));
+
+    expect(await screen.findByTestId('mock-course-detail')).toHaveTextContent('2026-03-23|2026-03-23|slot-1');
+  });
+
+  it('CAL-22: rethrows error from handleQuickCreate after showing error message so WeekView can restore composer draft', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    saveTaskMock.mockRejectedValueOnce(new Error('写入被外部租约阻塞'));
+    try {
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByTestId('calendar-quick-create-trigger'));
+      await waitFor(() => {
+        expect(lastQuickCreateResultRef.current.rejected).toBe(true);
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

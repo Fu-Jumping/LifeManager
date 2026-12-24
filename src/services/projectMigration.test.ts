@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '../types';
 import { migrateTasksToProjectModel } from './projectMigration';
+import { syncProjectTask } from './projectRules';
 
 function makeTask(partial: Partial<Task>): Task {
   return {
@@ -111,5 +112,58 @@ describe('projectMigration', () => {
 
     const { tasks } = migrateTasksToProjectModel([completedLegacy], '2026-05-10', 4);
     expect(tasks[0].projectMeta?.completedAt).toBe('2026-05-10');
+  });
+
+  it('PC-8: populates completedProgressSnapshot or auto completionSource on migrated completed projects so regression reopens them', () => {
+    const legacyBelowTarget = makeTask({
+      id: 'legacy-manual-done',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      updatedAt: '2026-05-08T10:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 5,
+      },
+    });
+    const legacyFullTarget = makeTask({
+      id: 'legacy-auto-done',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      updatedAt: '2026-05-08T10:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 10,
+      },
+    });
+
+    const { tasks } = migrateTasksToProjectModel([legacyBelowTarget, legacyFullTarget], '2026-05-10');
+    const [migratedManual, migratedAuto] = tasks;
+
+    expect(migratedManual.projectMeta?.completionSource).toBe('manual');
+    expect(migratedManual.projectMeta?.completedProgressSnapshot).toEqual({ currentBase: 5, totalBase: 10 });
+    expect(migratedAuto.projectMeta?.completionSource).toBe('auto');
+
+    // 进度调低（5 -> 3）或调大目标（10 -> 15）都能自动重开为进行中
+    const reopenedManual = syncProjectTask(
+      { ...migratedManual, progressConfig: { ...migratedManual.progressConfig!, currentCount: 3 } },
+      '2026-05-11',
+    );
+    expect(reopenedManual.reopened).toBe(true);
+    expect(reopenedManual.task.projectMeta?.status).toBe('in_progress');
+    expect(reopenedManual.task.status).toBe('todo');
+
+    const reopenedAuto = syncProjectTask(
+      { ...migratedAuto, progressConfig: { ...migratedAuto.progressConfig!, total: 15 } },
+      '2026-05-11',
+    );
+    expect(reopenedAuto.reopened).toBe(true);
+    expect(reopenedAuto.task.projectMeta?.status).toBe('in_progress');
+    expect(reopenedAuto.task.status).toBe('todo');
   });
 });

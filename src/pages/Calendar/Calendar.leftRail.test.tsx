@@ -313,4 +313,27 @@ describe('CalendarLeftRail', () => {
       vi.useRealTimers();
     }
   });
+
+  it('CAL-18: uses the same default duration (45 min) for backlog card metadata and drag payload when estimatedTime is unset', () => {
+    const noEstimateTask = {
+      ...unslottedTask,
+      id: 'task-no-est',
+      title: '无预估时长任务',
+      estimatedTime: undefined,
+    } as Task;
+    const { container } = renderRail({ backlogTasks: [noEstimateTask], weekTasks: [noEstimateTask] });
+
+    expect(screen.getByText(/学习 · 45 分钟/)).toBeInTheDocument();
+
+    const store = new Map<string, string>();
+    const card = container.querySelector('.cal-backlog-card')!;
+    fireEvent.dragStart(card, {
+      dataTransfer: {
+        effectAllowed: '',
+        setData: (type: string, value: string) => store.set(type, value),
+      },
+    });
+    const payload = JSON.parse(store.get('application/x-lifemanager-task') || '{}');
+    expect(payload.duration).toBe(45);
+  });
 });

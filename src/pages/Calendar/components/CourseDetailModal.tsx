@@ -7,8 +7,12 @@ import {
   saveCourseException,
   softDeleteCourseException,
 } from '../../../commands/calendar';
+import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted } from '../../../commands/tasks';
+import { isProjectTask, resolveProjectStartDate } from '../../../services/projectRules';
+import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import {
   courseExceptionMatchesSlot,
   formatCalendarTime,
@@ -38,6 +42,7 @@ interface CourseDetailModalProps {
   tasks?: Task[];
   taskOccurrences?: TaskOccurrenceRecord[];
   startOfWeek?: 0 | 1;
+  dayStartHour?: number;
   timeFormat?: '12h' | '24h';
   onEditCourse: (course: Course) => void;
   onAddTask: (date: string, startTime: string, endTime: string) => void;
@@ -55,6 +60,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   tasks = [],
   taskOccurrences = [],
   startOfWeek = 1,
+  dayStartHour,
   timeFormat,
   onEditCourse,
   onAddTask,
@@ -170,19 +176,44 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       }
     });
 
-    return Array.from(byId.values()).filter((task) => {
+    const matchedLinkedTemplateIds = new Set<string>();
+    const matched = Array.from(byId.values()).filter((task) => {
       if (linkedSet.has(task.id)) {
         return true;
+      }
+      if (task.occurrenceMeta && linkedSet.has(task.occurrenceMeta.taskId)) {
+        const effectiveDate = task.startDate || task.planDate || task.occurrenceMeta.effectiveDate;
+        if (effectiveDate === date) {
+          matchedLinkedTemplateIds.add(task.occurrenceMeta.taskId);
+          return true;
+        }
       }
       if (!task.startTime || courseIntervals.length === 0) {
         return false;
       }
       const taskIntervals = resolveTaskIntervalsOnDate(task, date, prevDateStr);
-      return taskIntervals.some(([tStart, tEnd]) => (
+      const overlaps = taskIntervals.some(([tStart, tEnd]) => (
         courseIntervals.some(([cStart, cEnd]) => tStart < cEnd && tEnd > cStart)
       ));
+      if (overlaps && task.occurrenceMeta && linkedSet.has(task.occurrenceMeta.taskId)) {
+        matchedLinkedTemplateIds.add(task.occurrenceMeta.taskId);
+      }
+      return overlaps;
     });
-  }, [course, date, effectiveEndTime, effectiveStartTime, schedule, taskOccurrences, tasks]);
+
+    tasks.forEach((task) => {
+      if (
+        !task.deletedAt
+        && task.dateMode === 'recurring'
+        && linkedSet.has(task.id)
+        && !matchedLinkedTemplateIds.has(task.id)
+      ) {
+        matched.push(task);
+      }
+    });
+
+    return matched;
+  }, [course, date, effectiveEndTime, effectiveStartTime, schedule, startOfWeek, taskOccurrences, tasks]);
 
   const handleSaveNote = async () => {
     if (!visible || !course || !date || !effectiveExceptionDate || savingNoteRef.current) {
@@ -229,9 +260,47 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     if (pendingTaskIdsRef.current.has(taskId)) return;
+    const targetTask = courseTasks.find((item) => item.id === taskId)
+      ?? tasks.find((item) => item.id === taskId && !item.deletedAt);
+    if (targetTask && targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
+      return;
+    }
+    const logicalTodayStr = formatLogicalDate(undefined, dayStartHour);
+    if (targetTask && isProjectTask(targetTask)) {
+      const metrics = resolveTaskProgressMetrics(targetTask, logicalTodayStr, dayStartHour);
+      const hasReachedTarget = Boolean(
+        metrics && metrics.totalBase > 0 && metrics.currentBase >= metrics.totalBase,
+      );
+      if (!checked && hasReachedTarget) {
+        message.warning('进度已满，如需重新开启请先调低进度或调大目标');
+        return;
+      }
+    }
+
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
+      if (targetTask && isProjectTask(targetTask)) {
+        let result = await setProjectTaskStatus({
+          taskId,
+          date: logicalTodayStr,
+          status: checked ? 'completed' : 'in_progress',
+        });
+        if (!checked && !result.changed) {
+          const projectStart = resolveProjectStartDate(targetTask, dayStartHour);
+          if (projectStart && dayjs(logicalTodayStr).isBefore(dayjs(projectStart), 'day')) {
+            result = await setProjectTaskStatus({
+              taskId,
+              date: logicalTodayStr,
+              status: 'not_started',
+            });
+          }
+        }
+        if (result.changed) {
+          onRefresh();
+        }
+        return;
+      }
       await setTaskCompleted(taskId, checked);
       onRefresh();
     } catch (error) {
@@ -432,7 +501,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                       <li key={task.id} className="course-detail-task-row">
                         <DSCheckbox
                           checked={done}
-                          disabled={pendingTaskIds.has(task.id)}
+                          disabled={pendingTaskIds.has(task.id) || (task.dateMode === 'recurring' && !task.occurrenceMeta)}
                           data-testid={`course-detail-task-toggle-${task.id}`}
                           aria-label={`标记完成 ${task.title}`}
                           onChange={(next) => handleTaskCheck(task.id, next)}

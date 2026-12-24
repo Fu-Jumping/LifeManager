@@ -84,6 +84,19 @@ describe('verifyReflectionLetterNumbers', () => {
 
     expect(mismatches).toEqual([]);
   });
+
+  it('CAL-5: does not match pre-midnight or before-bedtime clock times against lateBedtimeCount', () => {
+    const pack = createPackWithSummaries();
+
+    expect(verifyReflectionLetterNumbers('本周 23:30 前入睡 5 天，只有 1 天在凌晨 0 点后入睡。', pack)).toEqual([]);
+    expect(verifyReflectionLetterNumbers('23:30 前入睡 5 天，睡眠节奏整体很稳。', pack)).toEqual([]);
+    expect(verifyReflectionLetterNumbers('20:00 后入睡 5 天，00:30 前入睡 4 天。', pack)).toEqual([]);
+    expect(verifyReflectionLetterNumbers('凌晨 1 点前入睡 5 天。', pack)).toEqual([]);
+
+    // Post-midnight after-qualifiers still detect real mismatches against expected 1
+    expect(verifyReflectionLetterNumbers('00:30 后入睡 3 天。', pack)).toHaveLength(1);
+    expect(verifyReflectionLetterNumbers('02:00 才入睡 3 天。', pack)).toHaveLength(1);
+  });
 });
 
 const createBaseSnapshot = (): DBData => ({
@@ -541,6 +554,12 @@ describe('detectReflectionExcludedDomains', () => {
     expect(detectReflectionExcludedDomains('日记先别写进去')).toContain('journal');
     expect(detectReflectionExcludedDomains('任务部分请忽略')).toContain('task');
   });
+
+  it('CAL-14: excludes water independently when user mentions 饮水/喝水/补水', () => {
+    expect(detectReflectionExcludedDomains('帮我做本周复盘，别提我的饮水')).toEqual(['water']);
+    expect(detectReflectionExcludedDomains('这次复盘不要提喝水')).toEqual(['water']);
+    expect(detectReflectionExcludedDomains('补水部分忽略')).toEqual(['water']);
+  });
 });
 
 describe('buildWeeklyReflectionPack excludedDomains', () => {
@@ -634,5 +653,87 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     expect(pack.sleepSummary).toContain('记录天数 1');
     expect(pack.waterSummary).toContain('记录天数 1');
     expect(pack.dietSummary).toContain('早餐有记录 1 天');
+  });
+
+  it('CAL-13: excludes zero-amount water records from coverage.water and derivedFrom to stay consistent with waterSummary', () => {
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      waterRecords: [
+        {
+          id: 'water-zero-1',
+          date: '2026-03-10',
+          amount: 0,
+          goal: 2000,
+          createdAt: '2026-03-10T00:00:00.000Z',
+          updatedAt: '2026-03-10T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'water-zero-2',
+          date: '2026-03-11',
+          amount: 0,
+          goal: 2500,
+          createdAt: '2026-03-11T00:00:00.000Z',
+          updatedAt: '2026-03-11T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+    });
+
+    expect(pack.waterSummary).toContain('记录天数 0');
+    expect(pack.coverage.water).toBe(0);
+    expect(pack.derivedFrom).not.toContain('waterRecords');
+  });
+
+  it('CAL-4: ignores stale rewrittenTitle on lastWeek action when action status is not rewritten', () => {
+    const confirmedWithStaleRewrite: ReflectionLetter = {
+      id: 'letter-prev',
+      weekStart: '2026-03-02',
+      weekEnd: '2026-03-08',
+      generatedAt: '2026-03-08T20:00:00.000Z',
+      observations: [],
+      suggestedAction: {
+        title: '每天 23:00 前放下手机',
+        rewrittenTitle: '已撤销的改写标题',
+        status: 'confirmed',
+        confirmedTaskId: 'task-prev',
+      },
+      encouragement: '继续加油',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['tasks'],
+      createdAt: '2026-03-08T20:00:00.000Z',
+      updatedAt: '2026-03-08T20:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      tasks: [
+        {
+          id: 'task-prev',
+          title: '每天 23:00 前放下手机',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-03-09',
+          startDate: '2026-03-09',
+          createdAt: '2026-03-08T20:00:00.000Z',
+          updatedAt: '2026-03-08T20:00:00.000Z',
+        },
+      ],
+      reflectionLetters: [confirmedWithStaleRewrite],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+    });
+
+    expect(pack.lastWeek?.actionTitle).toBe('每天 23:00 前放下手机');
+    expect(pack.lastWeek?.audit.notDoneItems).toEqual(['每天 23:00 前放下手机']);
   });
 });

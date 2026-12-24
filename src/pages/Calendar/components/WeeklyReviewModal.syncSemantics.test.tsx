@@ -707,4 +707,54 @@ describe('WeeklyReviewModal sync semantics', () => {
     fireEvent.click(discardButtons[discardButtons.length - 1]);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it('CAL-21: preserves supplemental notes starting with - [待定] or - [MM-DD] when nextWeekTasks is empty', async () => {
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined,
+    });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click((await screen.findAllByRole('tab'))[1]);
+    const notesInput = await screen.findByTestId('weekly-review-plan-notes');
+    const noteText = '- [待定] 整理书桌\n- [03-20] 复查实验数据';
+    fireEvent.change(notesInput, { target: { value: noteText } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nextWeekPlan: `补充说明：\n${noteText}`,
+        }),
+        expect.any(String),
+      );
+    });
+
+    // 保存后补充说明输入框保持完整，不被 parseNextWeekPlanNotes 误删
+    expect(screen.getByTestId('weekly-review-plan-notes')).toHaveValue(noteText);
+  });
 });

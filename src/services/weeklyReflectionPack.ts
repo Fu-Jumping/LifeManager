@@ -46,7 +46,7 @@ const REFLECTION_NUMBER_CLAIMS: readonly ReflectionNumberClaim[] = [
     label: '凌晨0点后入睡天数',
     sourceSummary: 'sleepSummary',
     packPattern: /凌晨\s*0\s*点后入睡\s*(\d+)\s*天/,
-    letterPattern: /凌晨[^。；\n]{0,12}?入睡[^。；\n]{0,8}?(\d+)\s*天|(?:\d{1,2}[:：]\d{2})[^。；\n]{0,10}?入睡[^。；\n]{0,8}?(\d+)\s*天/,
+    letterPattern: /凌晨[^。；\n前]{0,12}?入睡[^。；\n]{0,8}?(\d+)\s*天|(?<!\d)0?[0-4][:：]\d{2}\s*(?:后|以后|之后|才)[^。；\n前]{0,6}?入睡[^。；\n]{0,8}?(\d+)\s*天/,
   },
   {
     label: '少于7小时天数',
@@ -184,12 +184,19 @@ const isTaskCreateRollbackPayload = (
     && payload.recordId === confirmedTaskId;
 };
 
+const getEffectiveReflectionActionTitle = (
+  action: ReflectionLetter['suggestedAction'],
+): string => (
+  action.status === 'rewritten' && action.rewrittenTitle
+    ? action.rewrittenTitle
+    : action.title
+);
+
 const resolveLastWeekAudit = (
   snapshot: DBData,
   lastLetter: ReflectionLetter,
 ): AIReflectionLastWeekAudit => {
-  const actionTitle = lastLetter.suggestedAction.rewrittenTitle
-    ?? lastLetter.suggestedAction.title;
+  const actionTitle = getEffectiveReflectionActionTitle(lastLetter.suggestedAction);
   const actionStatus = lastLetter.suggestedAction.status;
   const confirmedTaskId = lastLetter.suggestedAction.confirmedTaskId;
   const confirmed = (actionStatus === 'confirmed' || actionStatus === 'rewritten')
@@ -241,6 +248,7 @@ const REFLECTION_DOMAIN_KEYWORDS: {
   keywords: string[];
 }[] = [
   { domain: 'diet', aliases: ['water'], keywords: ['饮食', '吃饭', '三餐'] },
+  { domain: 'water', aliases: [], keywords: ['饮水', '喝水', '补水'] },
   { domain: 'sleep', aliases: [], keywords: ['睡眠', '睡觉', '入睡'] },
   { domain: 'focus', aliases: [], keywords: ['专注'] },
   { domain: 'habit', aliases: [], keywords: ['习惯', '打卡'] },
@@ -325,7 +333,7 @@ export const buildWeeklyReflectionPack = (
   const lastWeek: AIReflectionLastWeek | null = lastLetter
     ? {
       letterId: lastLetter.id,
-      actionTitle: lastLetter.suggestedAction.rewrittenTitle ?? lastLetter.suggestedAction.title,
+      actionTitle: getEffectiveReflectionActionTitle(lastLetter.suggestedAction),
       actionStatus: lastLetter.suggestedAction.status,
       ...(lastLetter.suggestedAction.confirmedTaskId
         ? { confirmedTaskId: lastLetter.suggestedAction.confirmedTaskId }
@@ -354,7 +362,9 @@ export const buildWeeklyReflectionPack = (
     ),
     water: roundCoverage(
       countDistinctDaysInWeek(
-        (snapshot.waterRecords ?? []).filter((record) => !record.deletedAt).map((record) => record.date),
+        (snapshot.waterRecords ?? [])
+          .filter((record) => !record.deletedAt && Number.isFinite(record.amount) && record.amount > 0)
+          .map((record) => record.date),
         weekStart,
         weekEnd,
       ) / 7,

@@ -306,4 +306,38 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     renderHabitForm({ initialValues: monthlyEndHabit });
     expect(await screen.findByText(/自动贴到当月最后一天触发/)).toBeInTheDocument();
   });
+
+  it('PC-4: interactively toggles monthly 29-31 month-end clamping hint when frequencyDays changes', async () => {
+    renderHabitForm();
+
+    // 切换到每月模式：初始未选日期，不显示月末吸附提示
+    const frequencySelect = screen.getAllByRole('combobox')[1];
+    await selectAntdOption(frequencySelect, '每月');
+    expect(await screen.findByText('选择日期', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText(/自动贴到当月最后一天触发/)).not.toBeInTheDocument();
+
+    // 交互选中 31日：提示立即出现
+    const daysSelect = screen.getAllByRole('combobox')[2];
+    fireEvent.mouseDown(daysSelect);
+    fireEvent.change(daysSelect, { target: { value: '31' } });
+    await waitFor(() => {
+      const opt31 = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+        (node) => node.textContent?.trim() === '31日',
+      );
+      expect(opt31).toBeTruthy();
+    });
+    const opt31 = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+      (node) => node.textContent?.trim() === '31日',
+    ) as HTMLElement;
+    fireEvent.click(opt31);
+    expect(await screen.findByText(/自动贴到当月最后一天触发/)).toBeInTheDocument();
+
+    // 移除已选中的 31日 标签：提示立即消失
+    const removeBtn = document.querySelector('.ant-select-selection-item-remove') as HTMLElement | null;
+    expect(removeBtn).toBeTruthy();
+    fireEvent.click(removeBtn!);
+    await waitFor(() => {
+      expect(screen.queryByText(/自动贴到当月最后一天触发/)).not.toBeInTheDocument();
+    });
+  });
 });

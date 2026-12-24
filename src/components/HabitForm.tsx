@@ -316,7 +316,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                             <div>
                             <Form.Item
                                 noStyle
-                                shouldUpdate={(prev, curr) => prev.frequencyType !== curr.frequencyType}
+                                shouldUpdate={(prev, curr) =>
+                                    prev.frequencyType !== curr.frequencyType || prev.frequencyDays !== curr.frequencyDays
+                                }
                             >
                                 {({ getFieldValue }) => {
                                     const type = getFieldValue('frequencyType');

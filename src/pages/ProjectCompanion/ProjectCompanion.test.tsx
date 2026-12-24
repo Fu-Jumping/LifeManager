@@ -342,4 +342,58 @@ describe('ProjectCompanion', () => {
       expect(screen.getByTestId('project-companion-toast')).toHaveTextContent('已撤销「整理作品集」的本次推进');
     });
   });
+
+  it('PC-10: dismisses interactive undo toast instead of freezing on screen when undo fails or returns changed=false', async () => {
+    database = {
+      tasks: [projectTask('整理作品集')],
+      progressRecords: [],
+      habits: [],
+      habitRecords: [],
+      countdowns: [],
+    };
+
+    render(
+      <AntdApp>
+        <ProjectCompanion />
+      </AntdApp>,
+    );
+
+    const quickBtn = await screen.findByTestId('project-companion-quick-advance-整理作品集');
+    fireEvent.click(quickBtn);
+
+    const undoBtn = await screen.findByTestId('project-companion-toast-action');
+    const toast = screen.getByTestId('project-companion-toast');
+    expect(toast).toHaveClass('is-show', 'is-interactive');
+
+    // 模拟待撤销的记录已被提前软删除，使撤销操作变成 no-op（不触发新 showPcToast）
+    database = {
+      ...database,
+      progressRecords: (database.progressRecords ?? []).map((record) => ({
+        ...record,
+        deletedAt: '2026-08-01T09:00:00.000Z',
+      })),
+    };
+
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(toast).not.toHaveClass('is-show');
+      expect(toast).not.toHaveClass('is-interactive');
+    });
+
+    // 再次推进，模拟撤销写入失败（updateDB reject）同样正常收起轻提示，不永久卡死
+    fireEvent.click(quickBtn);
+    const undoBtn2 = await screen.findByTestId('project-companion-toast-action');
+    expect(toast).toHaveClass('is-show');
+
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    updateDB.mockRejectedValueOnce(new Error('sqlite busy'));
+    try {
+      fireEvent.click(undoBtn2);
+      await waitFor(() => {
+        expect(toast).not.toHaveClass('is-show');
+      });
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
 });

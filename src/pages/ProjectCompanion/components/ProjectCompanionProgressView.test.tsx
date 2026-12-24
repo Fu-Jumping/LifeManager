@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProgressRecord, Task } from '../../../types';
 import { applyTaskProgress, setProjectTaskStatus, softDeleteProgressRecord } from '../../../commands/taskProgress';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { ProjectCompanionToastContext, type ProjectCompanionToastOptions } from '../pcToastContext';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
@@ -497,7 +498,7 @@ describe('ProjectCompanionProgressView', () => {
   });
 
   it('PRJ-08: disables detail stepper/note for completed projects and blocks day-limit projects', () => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = formatLogicalDate(undefined, 0);
     const completedTask: Task = {
       ...task('done-1', '已完成详情禁用测试', 10),
       status: 'completed',
@@ -679,5 +680,121 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByText('当前筛选下没有项目')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看全部项目' }));
     expect(screen.getAllByTestId('project-companion-progress-row')).toHaveLength(2);
+  });
+
+  it('PC-10: does not revert manualStatus when undo softDeleteProgressRecord returns changed=false', async () => {
+    const pausedTask: Task = {
+      ...task('paused-undo', '搁置撤回测试', 2),
+      projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+    };
+    const toastSpy = vi.fn<(msg: string, opts?: ProjectCompanionToastOptions) => void>();
+    vi.mocked(softDeleteProgressRecord).mockResolvedValueOnce({ changed: false, progressRecords: [] });
+
+    render(
+      <AntdApp>
+        <ProjectCompanionToastContext.Provider value={toastSpy}>
+          <ProjectCompanionProgressView
+            tasks={[pausedTask]}
+            progressRecords={[]}
+            onTaskRefresh={vi.fn()}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+          />
+        </ProjectCompanionToastContext.Provider>
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByTestId('project-companion-quick-advance-paused-undo'));
+    await waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+    });
+    vi.mocked(setProjectTaskStatus).mockClear();
+
+    const undoAction = toastSpy.mock.calls[0]?.[1]?.onAction;
+    await act(async () => {
+      await undoAction?.();
+    });
+
+    expect(softDeleteProgressRecord).toHaveBeenCalledTimes(1);
+    expect(setProjectTaskStatus).not.toHaveBeenCalled();
+  });
+
+  it('PC-12: supports fractional hours (0.5 / 1.5) and > total clamping consistently via both 确认推进 button and Enter key', async () => {
+    const hourTask: Task = {
+      ...task('hour-1', '专业课精听', 0),
+      timeSpent: 60,
+      progressConfig: { type: 'time', total: 10, currentCount: 60, unit: '小时' },
+    };
+
+    renderView([hourTask]);
+
+    // 1. 点击「确认推进」按钮提交 0.5 小时（form 带 noValidate，不被原生整数校验拦截）
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-hour-1'));
+    const popover = await screen.findByTestId('project-companion-custom-advance-popover-hour-1');
+    const form = popover.querySelector('form.pc-advance-popover__custom') as HTMLFormElement;
+    expect(form).toHaveAttribute('novalidate');
+
+    const input = within(popover).getByLabelText('自定义推进数量 专业课精听') as HTMLInputElement;
+    expect(input).toHaveAttribute('step', '0.5');
+    fireEvent.change(input, { target: { value: '0.5' } });
+    fireEvent.click(within(popover).getByRole('button', { name: '确认推进' }));
+
+    await waitFor(() => {
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'hour-1',
+        mode: 'delta',
+        value: 0.5,
+      }));
+    });
+
+    // 2. 按 Enter 提交 1.5 小时：不再被 parseInt 截断为 1
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-hour-1'));
+    const popover2 = await screen.findByTestId('project-companion-custom-advance-popover-hour-1');
+    const input2 = within(popover2).getByLabelText('自定义推进数量 专业课精听') as HTMLInputElement;
+    fireEvent.change(input2, { target: { value: '1.5' } });
+    fireEvent.keyDown(input2, { key: 'Enter', code: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'hour-1',
+        mode: 'delta',
+        value: 1.5,
+      }));
+    });
+
+    // 3. 输入超过 total (20 > 10) 点击「确认推进」：夹取到 10 正常推进
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-hour-1'));
+    const popover3 = await screen.findByTestId('project-companion-custom-advance-popover-hour-1');
+    const input3 = within(popover3).getByLabelText('自定义推进数量 专业课精听') as HTMLInputElement;
+    fireEvent.change(input3, { target: { value: '20' } });
+    fireEvent.click(within(popover3).getByRole('button', { name: '确认推进' }));
+
+    await waitFor(() => {
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'hour-1',
+        mode: 'delta',
+        value: 10,
+      }));
+    });
+  });
+
+  it('PC-16: keeps stable order for progress records sharing the exact same createdAt timestamp', () => {
+    const speaking = task('speaking', '同时间戳排序', 4);
+    const sameTs = '2026-08-18T10:00:00.000Z';
+    const records: ProgressRecord[] = [
+      { id: 'r-first', taskId: 'speaking', date: '2026-08-18', unitType: 'count', delta: 1, note: '第一条同毫秒', source: 'manager', createdAt: sameTs },
+      { id: 'r-second', taskId: 'speaking', date: '2026-08-18', unitType: 'count', delta: 2, note: '第二条同毫秒', source: 'manager', createdAt: sameTs },
+      { id: 'r-third', taskId: 'speaking', date: '2026-08-18', unitType: 'count', delta: 3, note: '第三条同毫秒', source: 'manager', createdAt: sameTs },
+    ];
+
+    renderView([speaking], records);
+
+    const logRows = screen.getAllByTestId('project-companion-progress-log-row');
+    expect(logRows.map((row) => row.querySelector('.pc-log-row__note')?.textContent)).toEqual([
+      '第一条同毫秒',
+      '第二条同毫秒',
+      '第三条同毫秒',
+    ]);
   });
 });

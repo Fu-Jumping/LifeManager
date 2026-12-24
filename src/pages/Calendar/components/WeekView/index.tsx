@@ -8,6 +8,7 @@ import { isImeComposingEvent } from '../../../../utils/interactionGuards';
 import {
   computeTimeRangeDurationMinutes,
   computeWrappedEndTime,
+  DEFAULT_CALENDAR_TASK_MINUTES,
   formatCalendarHourTick,
   formatCalendarTime,
   formatMinutesToHHMM,
@@ -183,6 +184,8 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
   const composerClosingRef = useRef(false);
   const isResizingRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
   const draftCleanupRef = useRef<(() => void) | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -345,7 +348,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     const resolvedPayload = payload?.taskId ? payload : activePayload;
     const taskId = typeof resolvedPayload?.taskId === 'string' ? resolvedPayload.taskId.trim() : '';
     if (!taskId) return;
-    const duration = clamp(snapMinutes(Number(resolvedPayload?.duration) || 45), 15, (24 * 60) - 15);
+    const duration = clamp(snapMinutes(Number(resolvedPayload?.duration) || DEFAULT_CALENDAR_TASK_MINUTES), 15, (24 * 60) - 15);
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
     const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
     const start = clamp(anchor, startHour * 60, maxStart);
@@ -364,18 +367,18 @@ const WeekView: React.FC<WeekViewProps> = ({
     if (!types.includes(TASK_DRAG_MIME) && !activePayload) return;
     event.preventDefault();
     event.currentTarget.classList.add('is-drop-target');
-    let duration = activePayload?.duration ?? 45;
+    let duration = activePayload?.duration ?? DEFAULT_CALENDAR_TASK_MINUTES;
     let title = activePayload?.title || '任务';
     if (!activePayload) {
       try {
         const payload = JSON.parse(event.dataTransfer.getData(TASK_DRAG_MIME));
-        duration = clamp(snapMinutes(Number(payload.duration) || 45), 15, (24 * 60) - 15);
+        duration = clamp(snapMinutes(Number(payload.duration) || DEFAULT_CALENDAR_TASK_MINUTES), 15, (24 * 60) - 15);
         title = payload.title || title;
       } catch {
         // 拖拽数据在 dragover 阶段可能不可读，使用默认值。
       }
     } else {
-      duration = clamp(snapMinutes(Number(duration) || 45), 15, (24 * 60) - 15);
+      duration = clamp(snapMinutes(Number(duration) || DEFAULT_CALENDAR_TASK_MINUTES), 15, (24 * 60) - 15);
     }
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
     const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
@@ -498,6 +501,11 @@ const WeekView: React.FC<WeekViewProps> = ({
   useEffect(() => () => {
     draftCleanupRef.current?.();
     resizeCleanupRef.current?.();
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+    suppressNextClickRef.current = false;
     clearActiveTaskDragPayload();
     isResizingRef.current = false;
     document.body.classList.remove('is-cal-resizing');
@@ -530,6 +538,11 @@ const WeekView: React.FC<WeekViewProps> = ({
     let nextEnd = end0;
     let finished = false;
     isResizingRef.current = true;
+    suppressNextClickRef.current = true;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
     document.body.classList.add('is-cal-resizing');
     setResizingPreview({ taskId: task.id, startMin: start0, endMin: end0 });
 
@@ -558,6 +571,13 @@ const WeekView: React.FC<WeekViewProps> = ({
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onCancel);
       isResizingRef.current = false;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+      }
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+        suppressClickTimerRef.current = null;
+      }, 0);
       document.body.classList.remove('is-cal-resizing');
       setResizingPreview(null);
       if (resizeCleanupRef.current === cleanup) {
@@ -683,7 +703,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                         snapMinutes(
                           typeof task.estimatedTime === 'number' && task.estimatedTime > 0
                             ? task.estimatedTime
-                            : 45,
+                            : DEFAULT_CALENDAR_TASK_MINUTES,
                         ),
                         15,
                         (24 * 60) - 15,
@@ -1004,6 +1024,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   } as React.CSSProperties & { '--ev-color': string };
 
                   const handleBlockClick = () => {
+                    if (isResizingRef.current || suppressNextClickRef.current) return;
                     if (item.kind === 'course' && item.course && item.schedule) {
                       onCourseClick(item.course, item.schedule, item.sessionDate ?? day.dateStr);
                     } else if (item.task) {

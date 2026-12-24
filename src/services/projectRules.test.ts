@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
 import {
   applyManualProjectStatus,
@@ -361,5 +361,47 @@ describe('projectRules', () => {
     expect(regressed.task.status).toBe('todo');
     expect(regressed.task.projectMeta?.status).toBe('in_progress');
     expect(regressed.reopened).toBe(true);
+  });
+
+  it('PC-9: applyManualProjectStatus clears stale completion metadata when leaving completed and respects dayStartHour for default date', () => {
+    const manualCompleted = applyManualProjectStatus(
+      makeProjectTask({
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 3 },
+      }),
+      'completed',
+      '2026-05-05',
+    );
+    expect(manualCompleted.projectMeta?.completedAt).toBe('2026-05-05');
+    expect(manualCompleted.projectMeta?.completionSource).toBe('manual');
+    expect(manualCompleted.projectMeta?.completedProgressSnapshot).toEqual({ currentBase: 3, totalBase: 10 });
+
+    for (const nextStatus of ['paused', 'not_started', 'in_progress'] as const) {
+      const transitioned = applyManualProjectStatus(manualCompleted, nextStatus, '2026-05-10');
+      expect(transitioned.status).toBe('todo');
+      expect(transitioned.projectMeta?.status).toBe(nextStatus);
+      expect(transitioned.projectMeta?.completedAt).toBeUndefined();
+      expect(transitioned.projectMeta?.completionSource).toBeUndefined();
+      expect(transitioned.projectMeta?.completedProgressSnapshot).toBeUndefined();
+      expect(transitioned.projectMeta?.reopenedAt).toBe('2026-05-10');
+    }
+
+    // 凌晨 02:30 在 dayStartHour=4 下不传 date 时应使用逻辑日期 2026-05-10 而非物理日期 2026-05-11
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 4, 11, 2, 30, 0));
+      const completedEarlyMorning = applyManualProjectStatus(
+        makeProjectTask({
+          startDate: '2026-05-01',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+        }),
+        'completed',
+        undefined,
+        4,
+      );
+      expect(completedEarlyMorning.projectMeta?.completedAt).toBe('2026-05-10');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

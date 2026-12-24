@@ -108,6 +108,7 @@ export const applyReflectionProposalConfirmed = async (
     input.letterId,
     {
       status: 'confirmed',
+      rewrittenTitle: undefined,
       ...(confirmedTaskId ? { confirmedTaskId } : {}),
       actionExecutionId: input.execution.id,
     },
@@ -138,10 +139,14 @@ export const applyReflectionProposalRejected = async (
   expected?: UpdateReflectionLetterActionExpected,
 ): Promise<UpdateReflectionLetterActionResult> => {
   const iso = nowIso ?? new Date().toISOString();
+  const patch = {
+    status: 'rejected' as const,
+    rewrittenTitle: undefined,
+  };
   if (expected) {
-    return updateReflectionLetterAction(letterId, { status: 'rejected' }, iso, expected);
+    return updateReflectionLetterAction(letterId, patch, iso, expected);
   }
-  return updateReflectionLetterAction(letterId, { status: 'rejected' }, iso);
+  return updateReflectionLetterAction(letterId, patch, iso);
 };
 
 export const applyReflectionProposalUndone = async (
@@ -152,6 +157,7 @@ export const applyReflectionProposalUndone = async (
   const iso = nowIso ?? new Date().toISOString();
   const patch = {
     status: 'suggested' as const,
+    rewrittenTitle: undefined,
     confirmedTaskId: undefined,
     actionExecutionId: undefined,
   };
@@ -255,6 +261,7 @@ export const confirmReflectionLetterAction = async (
         }
         : {
           status: 'confirmed',
+          rewrittenTitle: undefined,
           confirmedTaskId,
         },
       context.nowIso,

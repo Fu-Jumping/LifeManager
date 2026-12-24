@@ -338,9 +338,9 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
     expect(screen.getByRole('button', { name: /取消深度阅读打卡/ })).toBeInTheDocument();
   });
 
-  it('HAB-03: 当选中日期跨越 dayStartHour 逻辑边界为未来日期时，打卡入口拦截写入', async () => {
+  it('HAB-03 & PC-14: 点击「今天」后保持自动跟进逻辑日期；手动锁定旧日期后若因跨界成为未来日期仍拦截打卡', async () => {
     vi.useFakeTimers();
-    // 开始时 dayStartHour=0，选中 2026-12-17；随后 settings 同步更新为 dayStartHour=4，此时 02:30 逻辑今天回退为 2026-12-16
+    // 场景 1（PC-14）：开始时 dayStartHour=0，点击「今天」后切换 dayStartHour=4，应自动同步到新的逻辑今天 2026-12-16
     vi.setSystemTime(new Date(2026, 11, 17, 2, 30, 0));
 
     (window as any).__test_db__.habits = [
@@ -365,11 +365,38 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
       await Promise.resolve();
     });
 
-    // 用户先点「今天」（此时 dayStartHour=0 -> 12-17），标记 hasUserChangedDateRef=true
+    // 先切到过去日期 12-15，再点「今天」回到 12-17：应恢复自动跟进
+    fireEvent.click(screen.getByRole('button', { name: '12月15日' }));
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年12月15日');
     fireEvent.click(screen.getByRole('button', { name: /今天/ }));
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年12月17日');
 
-    // 随后设置变更为 dayStartHour=4，导致 12-17 成为未来日期
+    // 设置变更为 dayStartHour=4：因已点回「今天」，自动跟进至新逻辑今天 2026-12-16
     act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+        detail: {
+          key: 'settings',
+          value: { schedule: { dayStartHour: 4 } },
+        },
+      }));
+    });
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年12月16日');
+
+    // 场景 2（HAB-03）：先处于 12-17 10:00 手动选中昨日 12-16（锁定非今天），若时钟与 dayStartHour 边界使 12-16 变为未来日期，按钮禁用并拦截写库
+    act(() => {
+      vi.setSystemTime(new Date(2026, 11, 17, 10, 0, 0));
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+        detail: {
+          key: 'settings',
+          value: { schedule: { dayStartHour: 0 } },
+        },
+      }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: '12月16日' }));
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年12月16日');
+
+    act(() => {
+      vi.setSystemTime(new Date(2026, 11, 16, 2, 30, 0));
       window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
         detail: {
           key: 'settings',
@@ -483,5 +510,66 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
 
     const dateInput = screen.getByLabelText('选择日期') as HTMLInputElement;
     expect(dateInput.value).toBe('2026年5月1日');
+  });
+
+  it('PC-3 & PC-14: stats modal month buttons use DSGhostButton (styled outside .pc-shell) and clicking 今天 keeps auto day rollover working', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 3, 30, 23, 55, 0));
+
+    (window as any).__test_db__.habits = [
+      {
+        id: 'h-rollover',
+        title: '晚间拉伸',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-04-01T00:00:00.000Z',
+      },
+    ];
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitTracker active />
+      </AntdApp>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // PC-3: 习惯统计弹窗挂载在 PaperModal portal 下（不在 .pc-shell 内），翻月按钮使用 DSGhostButton 而非裸 .pc-icon-btn
+    fireEvent.click(screen.getByRole('button', { name: '晚间拉伸统计' }));
+    const statsModal = screen.getByTestId('habit-stats-modal');
+    const prevMonthBtn = within(statsModal).getByRole('button', { name: '统计上个月' });
+    const nextMonthBtn = within(statsModal).getByRole('button', { name: '统计下个月' });
+    expect(prevMonthBtn).toHaveClass('lm-ds-ghost-btn');
+    expect(nextMonthBtn).toHaveClass('lm-ds-ghost-btn');
+    expect(prevMonthBtn).not.toHaveClass('pc-icon-btn');
+    expect(nextMonthBtn).not.toHaveClass('pc-icon-btn');
+    fireEvent.click(within(statsModal).getByRole('button', { name: '关闭习惯统计' }));
+
+    // PC-14: 先选昨天 4月29日，再点「今天」回到 4月30日，跨零点切回 active 时应自动滚到 5月1日
+    fireEvent.click(screen.getByRole('button', { name: '4月29日' }));
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年4月29日');
+    fireEvent.click(screen.getByRole('button', { name: /今天/ }));
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年4月30日');
+
+    rerender(
+      <AntdApp>
+        <HabitTracker active={false} />
+      </AntdApp>,
+    );
+    act(() => {
+      vi.setSystemTime(new Date(2026, 4, 1, 0, 5, 0));
+    });
+    rerender(
+      <AntdApp>
+        <HabitTracker active />
+      </AntdApp>,
+    );
+
+    expect((screen.getByLabelText('选择日期') as HTMLInputElement).value).toBe('2026年5月1日');
   });
 });
