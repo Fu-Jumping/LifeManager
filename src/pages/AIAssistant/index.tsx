@@ -20,8 +20,9 @@ import { PaperModal } from '../../components/paper/PaperModal';
 import {
   AI_QUICK_TASK_MODES,
   COMPOSER_TOOLS_QUICK_MODES,
-  WELCOME_QUICK_TASK_MODES,
+  getTimeAwareWelcomeConfig,
 } from '../../shared/ai/quickTaskModes';
+import type { CompletedActionTarget } from '../../components/AIAssistant/completedActionTargets';
 import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatModelOptions';
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
 import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
@@ -59,6 +60,7 @@ export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
   isSurfaceActive?: boolean;
   onOpenSettings?: () => void;
+  onNavigateToPage?: (pageKey: string) => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
 }
@@ -71,6 +73,7 @@ interface PageChromeState {
   memoryModalOpen: boolean;
   composerPopoverOpen: boolean;
   collapsePopoversSignal: number;
+  searchFocusSignal: number;
   savingNoteMessageIds: ReadonlySet<string>;
   pendingDeleteSession: AIChatSession | null;
   deletingSession: boolean;
@@ -83,6 +86,7 @@ type PageChromeAction =
   | { type: 'SET_MEMORY_MODAL_OPEN'; open: boolean }
   | { type: 'SET_COMPOSER_POPOVER_OPEN'; open: boolean }
   | { type: 'COLLAPSE_POPOVERS' }
+  | { type: 'FOCUS_SIDEBAR_SEARCH' }
   | { type: 'SET_SAVING_NOTE'; messageId: string; saving: boolean }
   | { type: 'SET_PENDING_DELETE_SESSION'; session: AIChatSession | null }
   | { type: 'SET_DELETING_SESSION'; deleting: boolean };
@@ -111,6 +115,8 @@ const pageChromeReducer = (
         : { ...state, composerPopoverOpen: action.open };
     case 'COLLAPSE_POPOVERS':
       return { ...state, collapsePopoversSignal: state.collapsePopoversSignal + 1 };
+    case 'FOCUS_SIDEBAR_SEARCH':
+      return { ...state, searchFocusSignal: state.searchFocusSignal + 1 };
     case 'SET_SAVING_NOTE': {
       const next = new Set(state.savingNoteMessageIds);
       if (action.saving) {
@@ -135,6 +141,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
   isSurfaceActive = true,
   onOpenSettings,
+  onNavigateToPage,
   onReturnToSource,
   entryContext = null,
 }) => {
@@ -146,6 +153,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     memoryModalOpen: false,
     composerPopoverOpen: false,
     collapsePopoversSignal: 0,
+    searchFocusSignal: 0,
     savingNoteMessageIds: new Set<string>(),
     pendingDeleteSession: null,
     deletingSession: false,
@@ -442,6 +450,73 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [chrome.memoryModalOpen, memoryCenter]);
 
+  const memoryCenterAvailable = memoryCenter.available;
+  const refreshMemoryCenter = memoryCenter.refreshMemory;
+  const handleNavigateToExecutionTarget = useCallback((target: CompletedActionTarget) => {
+    if (target.kind === 'page') {
+      onNavigateToPage?.(target.pageKey);
+      return;
+    }
+    if (target.kind === 'memory') {
+      dispatchChrome({ type: 'SET_MEMORY_MODAL_OPEN', open: true });
+      if (memoryCenterAvailable) {
+        void refreshMemoryCenter();
+      }
+      return;
+    }
+    if (target.kind === 'settings') {
+      onOpenSettings?.();
+    }
+  }, [memoryCenterAvailable, onNavigateToPage, onOpenSettings, refreshMemoryCenter]);
+
+  const handleNewConversation = sessionStore.handleNewConversation;
+  const openSidebar = sessionStore.openSidebar;
+  useEffect(() => {
+    if (!isSurfaceActive || isDrawerSurface) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        chrome.memoryModalOpen
+        || Boolean(chrome.pendingDeleteSession)
+        || Boolean(approvalStore.pendingUndoConflict)
+      ) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === 'n') {
+        event.preventDefault();
+        if (!turnRunner.chatBusy) {
+          handleNewConversation();
+        }
+        return;
+      }
+      if (!event.shiftKey && key === 'k') {
+        event.preventDefault();
+        openSidebar();
+        dispatchChrome({ type: 'FOCUS_SIDEBAR_SEARCH' });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    approvalStore.pendingUndoConflict,
+    chrome.memoryModalOpen,
+    chrome.pendingDeleteSession,
+    handleNewConversation,
+    isDrawerSurface,
+    isSurfaceActive,
+    openSidebar,
+    turnRunner.chatBusy,
+  ]);
+
+  const welcomeConfig = useMemo(() => getTimeAwareWelcomeConfig(new Date()), [logicalToday]);
+
   const latestUserMessageId = useMemo(() => {
     for (let index = sessionStore.messages.length - 1; index >= 0; index -= 1) {
       if (sessionStore.messages[index].role === 'user') {
@@ -535,10 +610,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             sessions={sessionStore.sessions}
             activeSessionId={sessionStore.activeSession?.id ?? null}
             busy={turnRunner.chatBusy}
+            searchFocusSignal={chrome.searchFocusSignal}
             onSelectSession={(session) => {
               void sessionStore.handleSelectConversation(session);
             }}
             onNewConversation={sessionStore.handleNewConversation}
+            onRenameSession={(session, nextTitle) => {
+              void sessionStore.handleRenameConversation(session.id, nextTitle).catch((error) => {
+                handleWriteFeedback({
+                  type: 'error',
+                  text: toUserFriendlyErrorMessage(error, '重命名对话失败'),
+                });
+              });
+            }}
             onTogglePinSession={(session) => {
               void sessionStore.handleTogglePinConversation(session.id).catch((error) => {
                 handleWriteFeedback({
@@ -629,7 +713,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 data-testid="ai-topbar-inspector-toggle"
                 aria-expanded={sessionStore.inspectorOpen}
                 aria-label={sessionStore.inspectorOpen ? '收起工作台' : '展开工作台'}
-                title={sessionStore.inspectorOpen ? '收起工作台' : '工作台（候选、动作、依据与历史）'}
+                title={sessionStore.inspectorOpen ? '收起工作台' : '工作台（待确认、依据与历史）'}
                 onClick={handleToggleWorkbench}
               >
                 <WorkbenchIcon size={16} strokeWidth={1.9} active={sessionStore.inspectorOpen} />
@@ -650,17 +734,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               data-testid="ai-startup-emblem-slot"
               aria-hidden="true"
             />
-            <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
-            <p className="aiwb-startup__hint">
-              {sourceLabel
-                ? `已了解你在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`
-                : '可以直接记录、提问，或从下面的快捷入口开始。'}
-            </p>
+            <p className="aiwb-startup__greeting">{welcomeConfig.greeting}</p>
+            {sourceLabel ? (
+              <p className="aiwb-startup__hint">
+                {`已了解你在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`}
+              </p>
+            ) : null}
           </div>
         )}
         startupSuggestions={(
           <div className="aiwb-startup__cards">
-            {WELCOME_QUICK_TASK_MODES.map((mode) => {
+            {welcomeConfig.modes.map((mode) => {
               const isModeActive = sessionStore.activeQuickMode?.id === mode.id;
               return (
                 <button
@@ -694,6 +778,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onInspect={sessionStore.openInspector}
             onUndoExecution={approvalStore.handleUndoExecution}
             onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
+            onNavigateToExecutionTarget={
+              onNavigateToPage || onOpenSettings ? handleNavigateToExecutionTarget : undefined
+            }
             onAnswerClarification={turnRunner.handleAnswerClarification}
             clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
             onRetry={turnRunner.handleRetryChatMessage}

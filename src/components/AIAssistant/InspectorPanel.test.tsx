@@ -61,7 +61,7 @@ describe('InspectorPanel 依据页签通用证据与历史文案（侧边栏#2/#
 });
 
 describe('InspectorPanel', () => {
-  it('renders 4 tabs and falls back to candidatesContent in candidates tab', () => {
+  it('renders 3 streamlined tabs (待确认 / 依据 / 历史) and normalizes legacy candidates selection to actions', () => {
     render(
       <InspectorPanel
         open
@@ -70,13 +70,13 @@ describe('InspectorPanel', () => {
       />,
     );
 
-    expect(screen.getAllByText('候选').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('动作').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('依据').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('tab', { name: '候选' })).toBeNull();
+    expect(screen.getByRole('tab', { name: '待确认' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '依据' })).toBeInTheDocument();
     expect(screen.queryByText('工具')).toBeNull();
-    expect(screen.getAllByText('历史').length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('tab')).toHaveLength(4);
-    expect(screen.getByText('页面级候选草稿')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '历史' })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getByText('暂无待确认操作')).toBeInTheDocument();
   });
 });
 
@@ -114,16 +114,16 @@ describe('InspectorPanel memo（流式#2 右栏隔离）', () => {
     );
 
     expect(aiAssistantRenderCounters.inspectorPanel).toBe(1);
-    expect(screen.getByText('暂无动作提案')).toBeInTheDocument();
+    expect(screen.getByText('暂无待确认操作')).toBeInTheDocument();
   });
 });
 
 describe('InspectorPanel 头部页签与展开/折叠开关', () => {
   const baseProps = {
-    selection: { tab: 'candidates' as const },
+    selection: { tab: 'actions' as const },
   };
 
-  it('places all 4 tabs inside the top header without duplicate collapse or back buttons', () => {
+  it('places all 3 tabs inside the top header without duplicate collapse or back buttons', () => {
     render(
       <InspectorPanel
         {...baseProps}
@@ -134,7 +134,7 @@ describe('InspectorPanel 头部页签与展开/折叠开关', () => {
 
     const header = document.querySelector('.aiwb-panel__head') as HTMLElement;
     expect(header).not.toBeNull();
-    expect(within(header).getAllByRole('tab')).toHaveLength(4);
+    expect(within(header).getAllByRole('tab')).toHaveLength(3);
     expect(screen.queryByRole('button', { name: '收起详情' })).toBeNull();
     expect(screen.queryByTestId('ai-inspector-expand-toggle')).toBeNull();
     expect(screen.queryByTestId('ai-inspector-collapse-toggle')).toBeNull();

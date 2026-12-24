@@ -140,6 +140,7 @@ type SessionStoreAction =
   | { type: 'SET_REPLY_LENGTH'; replyLength: AIReplyLength }
   | { type: 'SET_TOOL_STATE'; toolState: AIAssistantDefaultToolState }
   | { type: 'TOGGLE_SIDEBAR' }
+  | { type: 'SET_SIDEBAR_OPEN'; open: boolean }
   | { type: 'OPEN_INSPECTOR'; selection: AIInspectorSelection }
   | { type: 'SELECT_INSPECTOR_TAB'; tab: AIInspectorTab }
   | { type: 'CLOSE_INSPECTOR' }
@@ -261,6 +262,10 @@ const sessionStoreReducer = (
       return { ...state, chatToolState: action.toolState };
     case 'TOGGLE_SIDEBAR':
       return { ...state, sidebarOpen: !state.sidebarOpen };
+    case 'SET_SIDEBAR_OPEN':
+      return state.sidebarOpen === action.open
+        ? state
+        : { ...state, sidebarOpen: action.open };
     case 'OPEN_INSPECTOR':
       return {
         ...state,
@@ -1169,6 +1174,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     writeAIChatSidebarCollapsed(!nextOpen);
   }, []);
 
+  const openSidebar = useCallback(() => {
+    dispatch({ type: 'SET_SIDEBAR_OPEN', open: true });
+    writeAIChatSidebarCollapsed(false);
+  }, []);
+
   const handleSelectConversation = useCallback(async (session: AIChatSession) => {
     const cur = latestRef.current;
     if (isTurnBusy() || session.id === cur.state.activeSession?.id) {
@@ -1294,6 +1304,69 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       }
     }
   }, [isTurnBusy]);
+
+  const handleRenameConversation = useCallback(async (
+    sessionId: string,
+    rawTitle: string,
+  ): Promise<void> => {
+    const trimmedTitle = Array.from(rawTitle.trim()).slice(0, 40).join('');
+    if (!trimmedTitle) {
+      return;
+    }
+    if (isTurnBusy()) {
+      return;
+    }
+
+    const cur = latestRef.current;
+    if (cur.state.incognito && cur.state.activeSession?.id === sessionId) {
+      dispatch({
+        type: 'UPDATE_ACTIVE_SESSION',
+        updater: (current) => (
+          current && current.id === sessionId
+            ? { ...current, title: trimmedTitle }
+            : current
+        ),
+      });
+      return;
+    }
+
+    const updatedSessions = await aiChatRepository.renameSession(sessionId, trimmedTitle);
+
+    let nextActiveSessions: AIChatSession[];
+    try {
+      const activeSessions = await aiChatRepository.readActiveSessions();
+      nextActiveSessions = Array.isArray(activeSessions)
+        ? activeSessions
+        : updatedSessions
+            .filter((session) => !session.archivedAt)
+            .sort(compareChatSessionOrder);
+    } catch {
+      nextActiveSessions = updatedSessions
+        .filter((session) => !session.archivedAt)
+        .sort(compareChatSessionOrder);
+    }
+
+    dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
+    if (latestRef.current.state.activeSession?.id === sessionId) {
+      dispatch({
+        type: 'UPDATE_ACTIVE_SESSION',
+        updater: (current) => (
+          current && current.id === sessionId
+            ? { ...current, title: trimmedTitle }
+            : current
+        ),
+      });
+    }
+
+    markSyncTriggeredThisTurn();
+    if (
+      typeof window !== 'undefined'
+      && typeof window.dispatchEvent === 'function'
+      && typeof CustomEvent === 'function'
+    ) {
+      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+    }
+  }, [isTurnBusy, markSyncTriggeredThisTurn]);
 
   const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
     const cur = latestRef.current;
@@ -1688,8 +1761,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     handleQuickPhrase,
     handleEditUserMessage,
     handleToggleSidebar,
+    openSidebar,
     handleSelectConversation,
     handleNewConversation,
+    handleRenameConversation,
     handleTogglePinConversation,
     handleDeleteConversation,
     handleToggleIncognito,

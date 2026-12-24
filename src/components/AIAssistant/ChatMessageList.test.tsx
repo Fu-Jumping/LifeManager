@@ -789,7 +789,7 @@ describe('ChatMessageList 思考过程步骤', () => {
       />,
     );
 
-    expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
+    expect(screen.getByText('正在处理…')).toBeInTheDocument();
     // 生成中最新回复自动展开：外层与思考步骤默认展开，预览行不渲染。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
@@ -799,7 +799,7 @@ describe('ChatMessageList 思考过程步骤', () => {
       .toHaveTextContent('再去本地记录里找证据');
     expect(screen.queryByText('先判断这是回忆类问题')).not.toBeInTheDocument();
 
-    // 生成完成后自动收起为单行摘要。
+    // 生成完成后自动收起为单行摘要并切换为稳定的「工作过程 · 2 步」。
     rerender(
       <ChatMessageList
         {...baseProps}
@@ -807,6 +807,7 @@ describe('ChatMessageList 思考过程步骤', () => {
         onInspect={vi.fn()}
       />,
     );
+    expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('先判断这是回忆类问题')).toBeInTheDocument();
   });
@@ -1917,5 +1918,125 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
 
     fireEvent.click(within(card).getByTestId('ai-completed-actions-undo-all'));
     expect(onUndoMultipleExecutions).toHaveBeenCalledWith(['exec-create-1', 'exec-update-2']);
+  });
+
+  it('shows dynamic streaming header without duplicate pending pill, freezes duration on completion, and renders regenerate & open-target actions', () => {
+    const onRetry = vi.fn();
+    const onNavigateToExecutionTarget = vi.fn();
+    const userMsg: AIChatMessage = {
+      id: 'u-r2-1',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'complete',
+      text: '帮我记一下今天喝水 500ml 并建个复习待办',
+      blocks: [{ kind: 'text', text: '帮我记一下今天喝水 500ml 并建个复习待办' }],
+    };
+    const streamingAssistant: AIChatMessage = {
+      id: 'a-r2-1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:01.000Z',
+      status: 'streaming',
+      streamStatus: '正在记录饮水…',
+      text: '',
+      blocks: [
+        { kind: 'thinking', step: 0, text: '先检查今日饮水与任务列表。' },
+        {
+          kind: 'tool-call',
+          step: 0,
+          toolCalls: [
+            {
+              id: 'tc-live-1',
+              toolName: 'water.setAmount',
+              status: 'running',
+              step: 0,
+              startedAt: '2026-12-24T10:00:01.000Z',
+            },
+          ],
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, streamingAssistant]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+        onNavigateToExecutionTarget={onNavigateToExecutionTarget}
+      />,
+    );
+
+    // 已有工作过程步骤时不再重复显示底部「正在生成…」占位条
+    expect(screen.queryByTestId('ai-chat-streaming-empty')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('data-streaming', 'true');
+    expect(screen.queryByTestId('ai-msg-regenerate')).not.toBeInTheDocument();
+
+    const completedExecutions: AIActionExecution[] = [
+      {
+        id: 'exec-open-task',
+        proposalId: 'agent-call:open-task',
+        sessionId: 'session-1',
+        messageId: 'a-r2-1',
+        executedAt: '2026-12-24T10:00:05.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建待办「高数复习」',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-delete-task',
+        proposalId: 'agent-call:del-task',
+        sessionId: 'session-1',
+        messageId: 'a-r2-1',
+        executedAt: '2026-12-24T10:00:05.000Z',
+        executor: 'auto',
+        commandName: 'task.softDelete',
+        resultSummary: '已删除旧待办',
+        undoAvailable: true,
+      },
+    ];
+
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        executions={completedExecutions}
+        messages={[
+          userMsg,
+          {
+            ...streamingAssistant,
+            status: 'complete',
+            durationMs: 4200,
+            text: '已经帮你完成记录与待办创建。',
+            blocks: [
+              ...streamingAssistant.blocks,
+              { kind: 'text', text: '已经帮你完成记录与待办创建。' },
+            ],
+          },
+        ]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+        onNavigateToExecutionTarget={onNavigateToExecutionTarget}
+      />,
+    );
+
+    // 完成后恢复稳定的「工作过程 · N 步」并附带耗时
+    expect(screen.getByText('工作过程 · 2 步')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-trace-duration')).toHaveTextContent('4 秒');
+
+    // 最新已完成回复展示「重新生成」按钮并复用前序用户输入
+    const regenBtn = screen.getByTestId('ai-msg-regenerate');
+    fireEvent.click(regenBtn);
+    expect(onRetry).toHaveBeenCalledWith('帮我记一下今天喝水 500ml 并建个复习待办');
+
+    // 非删除操作提供「去查看」直达按钮，删除类操作不显示直达按钮
+    const openTaskBtn = screen.getByTestId('ai-completed-action-open-exec-open-task');
+    fireEvent.click(openTaskBtn);
+    expect(onNavigateToExecutionTarget).toHaveBeenCalledWith(
+      { kind: 'page', pageKey: '2', label: '去查看' },
+      completedExecutions[0],
+    );
+    expect(screen.queryByTestId('ai-completed-action-open-exec-delete-task')).not.toBeInTheDocument();
   });
 });

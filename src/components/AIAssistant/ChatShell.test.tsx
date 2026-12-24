@@ -401,7 +401,57 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     expect(stream).not.toHaveAttribute('data-fade-bottom');
 
     expect(aiAssistantCss).toMatch(/@property\s+--aiwb-stream-fade-bottom/);
+    expect(aiAssistantCss).toMatch(/@property\s+--aiwb-stream-fade-top/);
     expect(aiAssistantCss).toMatch(/\.aiwb-stream\s*\{[^}]*mask-image:\s*linear-gradient/s);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream\[data-fade-top="true"\]\s*\{[^}]*--aiwb-stream-fade-top:/s);
     expect(aiAssistantCss).toMatch(/\.aiwb-stream\[data-fade-bottom="true"\]\s*\{[^}]*--aiwb-stream-fade-bottom:/s);
+  });
+
+  it('toggles top-edge feathering data-fade-top and immediately unlocks auto-scroll on upward wheel during streaming', () => {
+    const { rerender } = render(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Streaming Content</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen={false}
+        sessionKey="session-wheel-lock"
+        scrollSignal="1:busy:1"
+      />,
+    );
+
+    const stream = screen.getByTestId('ai-chat-stream');
+    Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+    Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 780 });
+
+    fireEvent.scroll(stream);
+    expect(stream).toHaveAttribute('data-fade-top', 'true');
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+
+    // 用户即使距离底部不足 120px，只要向上拨动滚轮（deltaY < 0）就立刻解除自动贴底
+    fireEvent.wheel(stream, { deltaY: -40 });
+    stream.scrollTop = 740;
+    fireEvent.scroll(stream);
+    expect(screen.getByRole('button', { name: '回到底部' })).toBeInTheDocument();
+
+    // 后续流式更新不得强制拉回底部
+    rerender(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Streaming Content More</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen={false}
+        sessionKey="session-wheel-lock"
+        scrollSignal="1:busy:2"
+      />,
+    );
+    expect(stream.scrollTop).toBe(740);
+
+    // 滚回顶部后上边缘羽化关闭
+    stream.scrollTop = 0;
+    fireEvent.scroll(stream);
+    expect(stream).not.toHaveAttribute('data-fade-top');
   });
 });

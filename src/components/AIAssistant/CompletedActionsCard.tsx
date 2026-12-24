@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AIActionExecution } from '../../types/ai';
-import { CheckCircleIcon, ChevronDownIcon, UndoIcon } from './aiWorkbenchIcons';
+import { ArrowRightIcon, CheckCircleIcon, ChevronDownIcon, UndoIcon } from './aiWorkbenchIcons';
+import { resolveCompletedActionTarget, type CompletedActionTarget } from './completedActionTargets';
 
 const DEFAULT_VISIBLE_COUNT = 3;
 
@@ -35,6 +36,7 @@ export interface CompletedActionsCardProps {
   busyExecutionIds?: ReadonlySet<string>;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
+  onNavigateToTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
 }
 
 /**
@@ -47,6 +49,7 @@ export const CompletedActionsCard = ({
   busyExecutionIds,
   onUndoExecution,
   onUndoMultipleExecutions,
+  onNavigateToTarget,
 }: CompletedActionsCardProps) => {
   const [expanded, setExpanded] = useState(false);
 
@@ -116,6 +119,7 @@ export const CompletedActionsCard = ({
           const undone = Boolean(exec.undoneAt);
           const isBusy = Boolean(busyExecutionIds?.has(exec.id));
           const { kind, label: kindLabel } = classifyCompletedAction(exec.commandName);
+          const target = undone ? null : resolveCompletedActionTarget(exec.commandName);
 
           return (
             <li
@@ -128,35 +132,55 @@ export const CompletedActionsCard = ({
                 {kindLabel}
               </span>
               <span className="aiwb-done-card__summary">{exec.resultSummary}</span>
-              {undone ? (
-                <span
-                  className="aiwb-done-card__badge"
-                  data-testid={`ai-completed-action-undone-${exec.id}`}
-                >
-                  已撤销
-                </span>
-              ) : exec.undoAvailable ? (
-                <button
-                  type="button"
-                  className="aiwb-done-card__btn aiwb-done-card__btn--undo"
-                  data-testid={`ai-completed-action-undo-${exec.id}`}
-                  aria-label={`撤销 ${exec.resultSummary}`}
-                  disabled={isBusy}
-                  onClick={() => {
-                    if (isBusy) {
-                      return;
-                    }
-                    onUndoExecution(exec.id);
-                  }}
-                >
-                  <UndoIcon size={12} />
-                  <span>撤销</span>
-                </button>
-              ) : (
-                <span className="aiwb-done-card__badge aiwb-done-card__badge--done">
-                  已完成
-                </span>
-              )}
+              <span className="aiwb-done-card__item-actions">
+                {target && onNavigateToTarget ? (
+                  <button
+                    type="button"
+                    className="aiwb-done-card__btn aiwb-done-card__btn--open"
+                    data-testid={`ai-completed-action-open-${exec.id}`}
+                    aria-label={`去查看 ${exec.resultSummary}`}
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (isBusy) {
+                        return;
+                      }
+                      onNavigateToTarget(target, exec);
+                    }}
+                  >
+                    <span>{target.label}</span>
+                    <ArrowRightIcon size={11} strokeWidth={2.2} />
+                  </button>
+                ) : null}
+                {undone ? (
+                  <span
+                    className="aiwb-done-card__badge"
+                    data-testid={`ai-completed-action-undone-${exec.id}`}
+                  >
+                    已撤销
+                  </span>
+                ) : exec.undoAvailable ? (
+                  <button
+                    type="button"
+                    className="aiwb-done-card__btn aiwb-done-card__btn--undo"
+                    data-testid={`ai-completed-action-undo-${exec.id}`}
+                    aria-label={`撤销 ${exec.resultSummary}`}
+                    disabled={isBusy}
+                    onClick={() => {
+                      if (isBusy) {
+                        return;
+                      }
+                      onUndoExecution(exec.id);
+                    }}
+                  >
+                    <UndoIcon size={12} />
+                    <span>撤销</span>
+                  </button>
+                ) : (
+                  <span className="aiwb-done-card__badge aiwb-done-card__badge--done">
+                    已完成
+                  </span>
+                )}
+              </span>
             </li>
           );
         })}

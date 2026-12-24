@@ -246,7 +246,10 @@ export function useAIAssistantInspectorContent({
       chatCloseInspector();
       return;
     }
-    const targetTab = chatInspectorSelection?.tab
+    const normalizedTab = chatInspectorSelection?.tab === 'candidates'
+      ? undefined
+      : chatInspectorSelection?.tab;
+    const targetTab = normalizedTab
       ?? (pendingAgentRunCount > 0 ? 'actions' : 'history');
     handleInspectorTabSelect(targetTab);
   }, [

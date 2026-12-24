@@ -135,8 +135,10 @@ export const ComposerBar = memo(function ComposerBar({
   const composerRef = useRef<HTMLElement | null>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const slashTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draft, setDraft] = useState(value);
   const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | null>(null);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [modelOpen, setModelOpen] = useState(false);
 
   const draftRef = useRef(draft);
@@ -247,6 +249,29 @@ export const ComposerBar = memo(function ComposerBar({
   );
   const showClearContextInSlash =
     !slashFilterKeyword || '清空上下文'.toLowerCase().includes(slashFilterKeyword);
+  const slashItemCount = slashModes
+    ? filteredSlashModes.length + (showClearContextInSlash ? 1 : 0)
+    : quickPhrases.length + 1;
+  const clampedSlashIndex = slashItemCount > 0
+    ? Math.min(Math.max(slashActiveIndex, 0), slashItemCount - 1)
+    : 0;
+
+  useEffect(() => {
+    setSlashActiveIndex((current) => (current === 0 ? current : 0));
+  }, [activeMenu, slashQuery]);
+
+  useEffect(() => {
+    setSlashActiveIndex((current) => (
+      slashItemCount <= 0 || current >= slashItemCount ? 0 : current
+    ));
+  }, [slashItemCount]);
+
+  useEffect(() => {
+    if (activeMenu !== 'slash' || slashItemCount <= 0) {
+      return;
+    }
+    slashItemRefs.current[clampedSlashIndex]?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeMenu, clampedSlashIndex, slashItemCount]);
 
   const submitDraft = () => {
     if (!canSubmit) {
@@ -274,7 +299,7 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     setActiveMenu(null);
-    if (draft.startsWith('/')) {
+    if (draft.trim().startsWith('/')) {
       commitDraft('');
     }
     if (onSelectQuickMode) {
@@ -290,6 +315,48 @@ export const ComposerBar = memo(function ComposerBar({
     textareaRef.current?.focus();
   };
 
+  const handleQuickPhraseSelect = (phrase: string) => {
+    if (busy) {
+      return;
+    }
+    setActiveMenu(null);
+    if (draft.trim().startsWith('/')) {
+      commitDraft('');
+    }
+    onQuickPhrase(phrase);
+    textareaRef.current?.focus();
+  };
+
+  const handleClearContextSelect = () => {
+    if (busy) {
+      return;
+    }
+    setActiveMenu(null);
+    if (draft.trim().startsWith('/')) {
+      commitDraft('');
+    }
+    onClearContext();
+    textareaRef.current?.focus();
+  };
+
+  const confirmActiveSlashItem = () => {
+    if (slashModes) {
+      if (clampedSlashIndex < filteredSlashModes.length) {
+        handleQuickModeSelect(filteredSlashModes[clampedSlashIndex]);
+        return;
+      }
+      if (showClearContextInSlash) {
+        handleClearContextSelect();
+      }
+      return;
+    }
+    if (clampedSlashIndex < quickPhrases.length) {
+      handleQuickPhraseSelect(quickPhrases[clampedSlashIndex]);
+      return;
+    }
+    handleClearContextSelect();
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.nativeEvent.isComposing
@@ -297,6 +364,34 @@ export const ComposerBar = memo(function ComposerBar({
       || event.key === 'Process'
     ) {
       return;
+    }
+    if (activeMenu === 'slash' && slashItemCount > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setSlashActiveIndex((current) => {
+          const base = current >= 0 && current < slashItemCount ? current : 0;
+          return (base + 1) % slashItemCount;
+        });
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setSlashActiveIndex((current) => {
+          const base = current >= 0 && current < slashItemCount ? current : 0;
+          return (base - 1 + slashItemCount) % slashItemCount;
+        });
+        return;
+      }
+      if (event.key === 'Home') {
+        event.preventDefault();
+        setSlashActiveIndex(0);
+        return;
+      }
+      if (event.key === 'End') {
+        event.preventDefault();
+        setSlashActiveIndex(slashItemCount - 1);
+        return;
+      }
     }
     if (
       event.key === 'Backspace'
@@ -313,42 +408,17 @@ export const ComposerBar = memo(function ComposerBar({
     if (event.repeat || event.key !== 'Enter' || event.shiftKey) {
       return;
     }
-    if (slashModes && draft.trim().startsWith('/') && activeMenu === 'slash') {
-      if (filteredSlashModes.length > 0) {
-        event.preventDefault();
-        handleQuickModeSelect(filteredSlashModes[0]);
-        return;
-      }
-      if (showClearContextInSlash && slashFilterKeyword) {
-        event.preventDefault();
-        handleClearContextSelect();
-        return;
-      }
+    if (
+      activeMenu === 'slash'
+      && slashItemCount > 0
+      && (draft.trim().startsWith('/') || !draft.trim())
+    ) {
+      event.preventDefault();
+      confirmActiveSlashItem();
+      return;
     }
     event.preventDefault();
     submitDraft();
-  };
-
-  const handleQuickPhraseSelect = (phrase: string) => {
-    if (busy) {
-      return;
-    }
-    setActiveMenu(null);
-    if (draft.startsWith('/')) {
-      commitDraft('');
-    }
-    onQuickPhrase(phrase);
-  };
-
-  const handleClearContextSelect = () => {
-    if (busy) {
-      return;
-    }
-    setActiveMenu(null);
-    if (draft.startsWith('/')) {
-      commitDraft('');
-    }
-    onClearContext();
   };
 
   const hasActiveFlags = Boolean(toolState.webSearch || incognito);
@@ -577,18 +647,23 @@ export const ComposerBar = memo(function ComposerBar({
               >
                 {slashModes ? (
                   <>
-                    {filteredSlashModes.map((mode) => {
+                    {filteredSlashModes.map((mode, idx) => {
                       const isModeActive = activeQuickMode?.id === mode.id;
                       return (
                         <button
                           key={mode.id}
+                          ref={(el) => {
+                            slashItemRefs.current[idx] = el;
+                          }}
                           type="button"
                           className="aiwb-composer-menu__item"
                           role="menuitem"
                           aria-label={mode.label}
                           data-mode-id={mode.id}
                           data-active={isModeActive || undefined}
+                          data-highlighted={idx === clampedSlashIndex ? 'true' : undefined}
                           disabled={busy}
+                          onMouseEnter={() => setSlashActiveIndex(idx)}
                           onClick={() => handleQuickModeSelect(mode)}
                         >
                           <span className="aiwb-composer-menu__lead">
@@ -606,10 +681,15 @@ export const ComposerBar = memo(function ComposerBar({
                       <>
                         {filteredSlashModes.length > 0 ? <div className="aiwb-composer-menu__sep" /> : null}
                         <button
+                          ref={(el) => {
+                            slashItemRefs.current[filteredSlashModes.length] = el;
+                          }}
                           type="button"
                           className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
                           role="menuitem"
+                          data-highlighted={filteredSlashModes.length === clampedSlashIndex ? 'true' : undefined}
                           disabled={busy}
+                          onMouseEnter={() => setSlashActiveIndex(filteredSlashModes.length)}
                           onClick={handleClearContextSelect}
                         >
                           <span className="aiwb-composer-menu__lead">
@@ -622,13 +702,18 @@ export const ComposerBar = memo(function ComposerBar({
                   </>
                 ) : (
                   <>
-                    {quickPhrases.map((phrase) => (
+                    {quickPhrases.map((phrase, idx) => (
                       <button
                         key={phrase}
+                        ref={(el) => {
+                          slashItemRefs.current[idx] = el;
+                        }}
                         type="button"
                         className="aiwb-composer-menu__item"
                         role="menuitem"
+                        data-highlighted={idx === clampedSlashIndex ? 'true' : undefined}
                         disabled={busy}
+                        onMouseEnter={() => setSlashActiveIndex(idx)}
                         onClick={() => handleQuickPhraseSelect(phrase)}
                       >
                         <span className="aiwb-composer-menu__lead">
@@ -639,10 +724,15 @@ export const ComposerBar = memo(function ComposerBar({
                     ))}
                     <div className="aiwb-composer-menu__sep" />
                     <button
+                      ref={(el) => {
+                        slashItemRefs.current[quickPhrases.length] = el;
+                      }}
                       type="button"
                       className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
                       role="menuitem"
+                      data-highlighted={quickPhrases.length === clampedSlashIndex ? 'true' : undefined}
                       disabled={busy}
+                      onMouseEnter={() => setSlashActiveIndex(quickPhrases.length)}
                       onClick={handleClearContextSelect}
                     >
                       <span className="aiwb-composer-menu__lead">

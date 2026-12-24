@@ -100,4 +100,55 @@ describe('ConversationSidebar', () => {
     expect(onTogglePin).not.toHaveBeenCalled();
     expect(onRequestDelete).not.toHaveBeenCalled();
   });
+
+  it('supports inline rename via hover button and double-click, cancels on Escape, and focuses search on searchFocusSignal', () => {
+    const onRename = vi.fn();
+    const session = makeSession({ id: 'sess-rename', title: '原始会话标题' });
+
+    const { rerender } = render(
+      <ConversationSidebar
+        open
+        sessions={[session]}
+        activeSessionId={session.id}
+        searchFocusSignal={0}
+        onSelectSession={vi.fn()}
+        onNewConversation={vi.fn()}
+        onRenameSession={onRename}
+      />,
+    );
+
+    // 点击悬浮重命名按钮进入编辑态，Enter 提交新标题
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-rename'));
+    const renameInput = screen.getByTestId('ai-chat-sidebar-rename-input') as HTMLInputElement;
+    expect(renameInput.value).toBe('原始会话标题');
+    fireEvent.change(renameInput, { target: { value: '  考研英语冲刺计划  ' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(onRename).toHaveBeenCalledWith(session, '考研英语冲刺计划');
+    expect(screen.queryByTestId('ai-chat-sidebar-rename-input')).not.toBeInTheDocument();
+
+    // 双击对话项进入编辑态，Escape 取消不提交
+    fireEvent.doubleClick(screen.getByTestId('ai-chat-sidebar-item'));
+    const secondInput = screen.getByTestId('ai-chat-sidebar-rename-input');
+    fireEvent.change(secondInput, { target: { value: '不应该保存的标题' } });
+    fireEvent.keyDown(secondInput, { key: 'Escape' });
+
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ai-chat-sidebar-rename-input')).not.toBeInTheDocument();
+
+    // searchFocusSignal 递增时自动聚焦搜索输入框
+    rerender(
+      <ConversationSidebar
+        open
+        sessions={[session]}
+        activeSessionId={session.id}
+        searchFocusSignal={1}
+        onSelectSession={vi.fn()}
+        onNewConversation={vi.fn()}
+        onRenameSession={onRename}
+      />,
+    );
+    expect(document.activeElement).toBe(screen.getByTestId('ai-chat-sidebar-search'));
+  });
 });

@@ -1573,6 +1573,7 @@ const AppInner: React.FC = () => {
           entryContext={aiAssistantEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onReturnToSource={handleReturnFromAIAssistant}
+          onNavigateToPage={handleNavigate}
         />
       );
     }
@@ -2063,6 +2064,10 @@ const AppInner: React.FC = () => {
             entryContext={aiAssistantEntry}
             onOpenSettings={handleOpenAIDrawerSettings}
             onReturnToSource={handleReturnFromAIAssistant}
+            onNavigateToPage={(pageKey) => {
+              handleCloseAIDrawer();
+              handleNavigate(pageKey);
+            }}
           />
         </Suspense>
       </Drawer>

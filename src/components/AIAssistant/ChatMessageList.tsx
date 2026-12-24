@@ -29,6 +29,7 @@ import {
   type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
 import { CompletedActionsCard } from './CompletedActionsCard';
+import type { CompletedActionTarget } from './completedActionTargets';
 import { renderChatMarkdown } from './chatMarkdown';
 import {
   ClarificationCard,
@@ -93,6 +94,7 @@ export interface ChatMessageListProps {
   onInspect: (selection: AIInspectorSelection) => void;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
+  onNavigateToExecutionTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /**
    * 澄清状态表（questionId → pending/answered + 答案摘要）：命中的问题在流内渲染
@@ -140,6 +142,7 @@ export interface ChatMessageRowSharedProps {
   onInspect: (selection: AIInspectorSelection) => void;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
+  onNavigateToExecutionTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
@@ -603,20 +606,100 @@ const buildProcessSteps = (
   return steps;
 };
 
+const MAX_LIVE_START_SKEW_MS = 5 * 60 * 1000;
+
+const resolveLiveStartTimestamp = (startedAtIso?: string): number => {
+  const now = Date.now();
+  if (startedAtIso) {
+    const parsed = Date.parse(startedAtIso);
+    if (Number.isFinite(parsed) && parsed <= now && now - parsed <= MAX_LIVE_START_SKEW_MS) {
+      return parsed;
+    }
+  }
+  return now;
+};
+
 /**
  * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（多步思考/工作概要/摘要/查看内容）各自开合。
  * 最新一条流式 AI 回复自动展开最新思考步骤，旧回复自动收回；用户手动操作过后只尊重手动状态。
  * memo 化（流式#7）：steps 由 ChatMessageItem 以 useMemo 稳定引用，行内状态变化不牵动时间线重渲染。
  */
-const ActivityTrace = memo(({ steps, autoExpand = false }: {
+const ActivityTrace = memo(({
+  steps,
+  autoExpand = false,
+  isStreaming = false,
+  streamStatus,
+  durationMs,
+  startedAtIso,
+}: {
   steps: ProcessStep[];
   /** 该消息是否为流内最新一条 AI 回复（渲染层初始态语义，不落库）。 */
   autoExpand?: boolean;
+  isStreaming?: boolean;
+  streamStatus?: string;
+  durationMs?: number;
+  startedAtIso?: string;
 }) => {
   const [open, setOpen] = useState(autoExpand);
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [traceTouched, setTraceTouched] = useState(false);
   const [stepsTouched, setStepsTouched] = useState(false);
+  const startTimeRef = useRef<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!isStreaming) {
+      if (startTimeRef.current !== null) {
+        const finalSec = Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000));
+        if (finalSec >= 1) {
+          setElapsedSec((prev) => Math.max(prev, finalSec));
+        }
+        startTimeRef.current = null;
+      }
+      return;
+    }
+    if (startTimeRef.current === null) {
+      startTimeRef.current = resolveLiveStartTimestamp(startedAtIso);
+    }
+    const updateElapsed = () => {
+      const startedAt = startTimeRef.current ?? Date.now();
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    };
+    updateElapsed();
+    const timerId = window.setInterval(updateElapsed, 1000);
+    return () => {
+      window.clearInterval(timerId);
+    };
+  }, [isStreaming, startedAtIso]);
+
+  const settledSec =
+    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 1000
+      ? Math.max(1, Math.round(durationMs / 1000))
+      : elapsedSec >= 1
+        ? elapsedSec
+        : 0;
+  const displaySec = isStreaming ? elapsedSec : settledSec;
+
+  const streamingLabel = useMemo(() => {
+    if (!isStreaming) {
+      return '';
+    }
+    for (let index = steps.length - 1; index >= 0; index -= 1) {
+      if (steps[index].status === 'running') {
+        return steps[index].label;
+      }
+    }
+    const trimmedStatus = streamStatus?.trim();
+    if (trimmedStatus) {
+      return trimmedStatus;
+    }
+    const lastStep = steps[steps.length - 1];
+    if (lastStep?.stepKind === 'thinking') {
+      return '正在思考…';
+    }
+    return '正在处理…';
+  }, [isStreaming, steps, streamStatus]);
+
   const latestThinkingKey = useMemo(() => {
     for (let index = steps.length - 1; index >= 0; index -= 1) {
       if (steps[index].stepKind === 'thinking') {
@@ -687,13 +770,25 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
         ref={toggleRef}
         type="button"
         className="aiwb-trace__toggle"
+        data-streaming={isStreaming ? 'true' : undefined}
         aria-expanded={open}
         aria-controls={traceRevealId}
         aria-label={open ? '收起工作过程' : '展开工作过程'}
         onClick={toggleTrace}
       >
-        <WrenchIcon size={12} strokeWidth={2.1} />
-        <span className="aiwb-trace__summary">{`工作过程 · ${steps.length} 步`}</span>
+        {isStreaming ? (
+          <span className="aiwb-trace__live-dot aiwb-trace__live-dot--toggle" aria-hidden="true" />
+        ) : (
+          <WrenchIcon size={12} strokeWidth={2.1} />
+        )}
+        <span className="aiwb-trace__summary">
+          {isStreaming ? streamingLabel : `工作过程 · ${steps.length} 步`}
+        </span>
+        {displaySec >= 1 ? (
+          <span className="aiwb-trace__duration" data-testid="ai-trace-duration">
+            {` · ${displaySec} 秒`}
+          </span>
+        ) : null}
         <span className="aiwb-trace__chevron" data-open={open || undefined} aria-hidden="true">
           <ChevronDownIcon size={12} strokeWidth={2.4} />
         </span>
@@ -1148,6 +1243,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
           <ActivityTrace
             steps={processSteps}
             autoExpand={isLatest && message.status === 'streaming'}
+            isStreaming={message.status === 'streaming'}
+            streamStatus={message.streamStatus}
+            durationMs={message.durationMs}
+            startedAtIso={message.createdAt}
           />
         ) : null}
         {visibleBlocks.map((block, blockIndex) => (
@@ -1155,7 +1254,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             {renderBlock(block, message, shared)}
           </div>
         ))}
-        {message.status === 'streaming' && (!(message.text ?? '').trim() || Boolean(message.streamStatus)) ? (
+        {message.status === 'streaming' && processSteps.length === 0 && (!(message.text ?? '').trim() || Boolean(message.streamStatus)) ? (
           <div className="aiwb-pending" role="status" data-testid="ai-chat-streaming-empty">
             <span className="aiwb-pending__dots" aria-hidden="true">
               <span />
@@ -1175,6 +1274,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             busyExecutionIds={shared.busyExecutionIds}
             onUndoExecution={shared.onUndoExecution}
             onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
+            onNavigateToTarget={shared.onNavigateToExecutionTarget}
           />
         ) : null}
         <span className="aiwb-msg__foot">
@@ -1231,6 +1331,26 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 <span>重试</span>
               </button>
             ) : null}
+            {isLatest && message.status === 'complete' && shared.onRetry && retryText ? (
+              <button
+                type="button"
+                className="aiwb-msg__action aiwb-msg__action--regenerate aiwb-btn--outline"
+                aria-label="重新生成"
+                data-testid="ai-msg-regenerate"
+                disabled={shared.busy}
+                onClick={() => {
+                  if (shared.busy) return;
+                  if (retryQuickMode) {
+                    shared.onRetry?.(retryText, retryQuickMode);
+                  } else {
+                    shared.onRetry?.(retryText);
+                  }
+                }}
+              >
+                <RetryIcon size={13} strokeWidth={2.1} />
+                <span>重新生成</span>
+              </button>
+            ) : null}
           </span>
         </span>
         {friendlyErrorText ? (
@@ -1279,6 +1399,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onInspect: props.onInspect,
     onUndoExecution: props.onUndoExecution,
     onUndoMultipleExecutions: props.onUndoMultipleExecutions,
+    onNavigateToExecutionTarget: props.onNavigateToExecutionTarget,
     onAnswerClarification: props.onAnswerClarification,
     clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
     onRetry: props.onRetry,
@@ -1300,6 +1421,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onInspect,
     props.onUndoExecution,
     props.onUndoMultipleExecutions,
+    props.onNavigateToExecutionTarget,
     props.onAnswerClarification,
     props.clarificationStatusByQuestionId,
     props.onRetry,
@@ -1434,15 +1556,16 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
   return (
     <div className="aiwb-thread">
       {props.messages.map((message, index) => {
+        const isLatestAssistant = message.role === 'assistant' && message.id === latestAssistantId;
         const retryTurn =
-          message.role === 'assistant' && message.status === 'failed'
+          message.role === 'assistant' && (message.status === 'failed' || (isLatestAssistant && message.status === 'complete'))
             ? findPrecedingUserTurn(props.messages, index)
             : { text: '' };
         return (
         <Fragment key={message.id}>
           <ChatMessageItem
             message={message}
-            isLatest={message.role === 'assistant' && message.id === latestAssistantId}
+            isLatest={isLatestAssistant}
             retryText={retryTurn.text}
             retryQuickMode={retryTurn.quickMode}
             messageExecutions={

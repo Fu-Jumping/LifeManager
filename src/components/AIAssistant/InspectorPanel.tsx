@@ -10,7 +10,6 @@ import { aiAssistantRenderCounters } from './useAIChatController';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from './chatCardUtils';
 import {
   BoltIcon,
-  ClipboardIcon,
   ClockIcon,
   FileTextIcon,
 } from './aiWorkbenchIcons';
@@ -53,23 +52,24 @@ export interface InspectorPanelProps {
   onRefreshAgentConflict?: (runId: string) => void;
 }
 
-const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
-  candidates: '候选',
-  actions: '动作',
+type VisibleInspectorTab = Exclude<AIInspectorSelection['tab'], 'candidates'>;
+
+const VISIBLE_TABS: readonly VisibleInspectorTab[] = ['actions', 'evidence', 'history'];
+
+const TAB_LABELS: Record<VisibleInspectorTab, string> = {
+  actions: '待确认',
   evidence: '依据',
   history: '历史',
 };
 
-const TAB_ICONS: Record<AIInspectorSelection['tab'], typeof ClipboardIcon> = {
-  candidates: ClipboardIcon,
+const TAB_ICONS: Record<VisibleInspectorTab, typeof BoltIcon> = {
   actions: BoltIcon,
   evidence: FileTextIcon,
   history: ClockIcon,
 };
 
-const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
-  candidates: '暂无待确认候选',
-  actions: '暂无动作提案',
+const EMPTY_HINTS: Record<VisibleInspectorTab, string> = {
+  actions: '暂无待确认操作',
   evidence: '暂无依据内容',
   history: '暂无执行记录',
 };
@@ -83,7 +83,6 @@ export const InspectorPanel = memo(function InspectorPanel({
   selection,
   reflectionLetters,
   citations,
-  candidatesContent,
   evidenceContent,
   historyContent,
   onTabSelect,
@@ -101,7 +100,11 @@ export const InspectorPanel = memo(function InspectorPanel({
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
-  const activeKey = selection?.tab ?? 'candidates';
+  const activeKey: VisibleInspectorTab = !selection?.tab
+    ? 'history'
+    : selection.tab === 'candidates'
+      ? 'actions'
+      : selection.tab;
 
   const selectedLetter = selection?.citationId
     ? (reflectionLetters ?? []).find((letter) => letter.id === selection.citationId)
@@ -169,9 +172,8 @@ export const InspectorPanel = memo(function InspectorPanel({
     evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
   );
 
-  const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
-    candidates: candidatesContent ?? <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>,
-    actions: awaitingPendingRuns.length > 0 ? (
+  const tabBodies: Record<VisibleInspectorTab, ReactNode> = {
+    actions: open && awaitingPendingRuns.length > 0 ? (
       <div className="aiwb-card-stack">
         {awaitingPendingRuns.map((run) => (
           <AgentPendingApprovalCard
@@ -203,7 +205,7 @@ export const InspectorPanel = memo(function InspectorPanel({
       <div className="aiwb-panel__inner">
         <header className="aiwb-panel__head">
           <div className="aiwb-rail" role="tablist" aria-label="详情页签">
-            {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
+            {VISIBLE_TABS.map((key) => {
               const Icon = TAB_ICONS[key];
               return (
                 <button

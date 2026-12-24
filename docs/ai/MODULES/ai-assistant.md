@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-24（前端交互五项升级：底部羽化滚动、多步思考与工作概要交错时间线、回复下方工作成果卡片、自适应 rAF 平滑流式与尾块渐入、左侧会话悬浮置顶与删除；此前已完成 Wave 3 架构瘦身与 74 场景真模型评测加固）
+最后更新时间：2026-12-24（桌面端现代交互第二轮 6 项升级：工作过程实时耗时与动态步骤头、工作成果卡片一键直达模块、流式防抢滚轮与上下双边缘羽化、侧栏行内重命名与 Ctrl+K/Ctrl+Shift+N 快捷键、`/` 菜单方向键导航与最新回复重新生成、右侧工作台 3 页签精简与动态时段启动页；此前已完成首轮五项交互升级、Wave 3 架构瘦身与 74 场景真模型评测加固）
 
 ## 1. 模块边界
 
@@ -1526,3 +1526,14 @@ UI 实现注意：
 - **回复下方行内工作成果卡片（替代顶部大横条）**：彻底移除顶栏 `ai-quick-undo-banner`，新增 `CompletedActionsCard.tsx` 紧贴对应助手回复正文下方展示按 `messageId` 归属的完成项（语义操作徽标、中文结果摘要、单条「撤销」、多条时的逆序「全部撤销」与 >3 项折叠），完整复用 `useAgentApprovalAndUndo` 的手动编辑冲突保护弹窗（`ai-undo-conflict-modal`）。
 - **流式输出流畅度与文字渐入**：`streamDeltaPump.ts` 升级为双缓冲自适应 `requestAnimationFrame` 平滑推进泵（UTF-16 代理对安全切分、首帧即时上屏、`getSnapshot()` 保持全量已收正文零丢字）；`chatMarkdown.tsx` 在 `streaming: true` 仅对活跃尾块纯文本做稳定偏移分段 `.aiwb-stream-seg` 淡入（受 `prefers-reduced-motion: no-preference` 守卫），收口后切回零额外节点与完整缓存路径。
 - **左侧对话列表悬浮置顶与删除**：`AIChatSession` 增量扩展 `pinned` / `pinnedAt`，`chatCollections.ts` 新增专用 `setSessionPinned` 变更（保留原 `updatedAt`、置顶优先排序、免于 100 条活跃上限自动归档、`archiveSession` 清空置顶）；`conversationSidebarUtils.ts` 新增顶部「置顶」分组；`ConversationSidebar.tsx` 重构为无嵌套按钮的兄弟行结构，悬停/键盘聚焦/触屏显露「置顶/取消置顶」与「删除」按钮；`useAIChatSessionStore.ts` 与 `index.tsx` 接入跨表面同步及 `PaperModal`（`ai-delete-session-modal`）二次确认、挂起审批清理与活跃会话删除后顺位切换。
+
+### 桌面端现代交互体验第二轮升级（2026-12-24，当前生效形态）
+
+实施计划：`docs/plans/2026-12-24-ai-assistant-desktop-ux-round2-plan.md`：
+
+- **工作过程实时耗时 + 动态当前步骤标题，去除重复状态条**：`AIChatMessage` 新增可选 `durationMs?: number`，由 `aiAgentBridge.ts` 在 `mapAgentRunResultToChatTurn` 时从 `result.usageSummary.durationMs` 落盘；`ActivityTrace` 在流式生成中展示实时秒数计时与当前动态步骤标题（运行中工具概要或「正在思考…」），完成后恢复稳定「工作过程 · N 步」并附带弱化耗时微标；已有过程步骤时隐藏底部重复 `.aiwb-pending` 状态条。
+- **工作成果卡片一键直达对应模块（`去查看`）**：新增 `src/components/AIAssistant/completedActionTargets.ts` 将非删除类工具命令映射为主导航页（任务/每日总结/专注/周历/健康/笔记/项目陪跑）、记忆中心弹窗或设置；`src/App.tsx` 向全屏工作台与侧边抽屉两个 `<AIAssistantPage>` 入口透传 `onNavigateToPage`（抽屉模式先关抽屉再跳转）；`CompletedActionsCard.tsx` 为可直达条目提供「去查看」按钮（`ai-completed-action-open-*`）。
+- **流式防抢滚轮 + 对话区上下双边缘羽化**：`ChatShell.tsx` 监听向上滚轮（`deltaY < 0`）与手动上滚立即解除自动贴底（回到距底 24px 内或点击「回到底部」/发新消息/切会话再恢复），同时追踪 `data-fade-top` 与 `data-fade-bottom`，由 `index.css` 的 `@property --aiwb-stream-fade-top`（`20px`）与 `--aiwb-stream-fade-bottom`（`44px`）驱动双侧平滑透明羽化。
+- **左侧对话列表行内重命名 + 桌面快捷键**：`chatCollections.ts` 与 `aiChatRepository.ts` 新增专用 `renameSession` 变更（40 字码点安全截断，刻意保留原 `updatedAt` 不打乱时间分组）；`ConversationSidebar.tsx` 支持悬浮铅笔按钮与双击标题原位重命名（Enter 保存、Escape 取消、失焦保存）及 `searchFocusSignal` 聚焦搜索；`index.tsx` 为全屏工作台接入 `Ctrl+Shift+N`（新建对话）与 `Ctrl+K`（展开侧栏并聚焦搜索）。
+- **输入框 `/` 菜单方向键导航 + 最新回复一键 `重新生成`**：`ComposerBar.tsx` 为 `/` 快捷指令菜单补齐 `ArrowDown`/`ArrowUp`/`Home`/`End` 键盘高亮导航（含末尾「清空上下文」）与回车确认；`ChatMessageList.tsx` 为最新一条已完成助手回复提供带轮廓的「重新生成」按钮（`ai-msg-regenerate`）。
+- **右侧工作台 3 页签精简 + 动态时段启动页**：`InspectorPanel.tsx` 将可见页签精简为「待确认 / 依据 / 历史」3 项（移除废弃空置的「候选」页签，历史 `'candidates'` 选中状态安全归一到 `'actions'`，折叠态不重复挂载隐藏审批卡）；`quickTaskModes.ts` 新增 `getTimeAwareWelcomeConfig`，空会话启动页按早/中/下午/晚/深夜及周末动态切换单行问候与 4 张场景优先快捷卡。

@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import type { AIChatSession } from '../../types/ai';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 import {
+  PenLineIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
@@ -23,8 +25,10 @@ export interface ConversationSidebarProps {
   busy?: boolean;
   onSelectSession: (session: AIChatSession) => void;
   onNewConversation: () => void;
+  onRenameSession?: (session: AIChatSession, nextTitle: string) => void;
   onTogglePinSession?: (session: AIChatSession) => void;
   onRequestDeleteSession?: (session: AIChatSession) => void;
+  searchFocusSignal?: number;
 }
 
 /** 左侧会话侧边栏：新对话 + 搜索过滤 + 时间分组对话列表。 */
@@ -35,12 +39,79 @@ export const ConversationSidebar = ({
   busy = false,
   onSelectSession,
   onNewConversation,
+  onRenameSession,
   onTogglePinSession,
   onRequestDeleteSession,
+  searchFocusSignal,
 }: ConversationSidebarProps) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameSettledRef = useRef(false);
   const todayKey = useLogicalToday(0);
   const now = useMemo(() => new Date(), [todayKey, sessions]);
+
+  useEffect(() => {
+    if (!searchFocusSignal || searchFocusSignal <= 0) {
+      return;
+    }
+    const input = searchInputRef.current;
+    if (!input) {
+      return;
+    }
+    input.focus();
+    input.select();
+  }, [searchFocusSignal]);
+
+  useEffect(() => {
+    if (!editingSessionId) {
+      return;
+    }
+    const input = renameInputRef.current;
+    if (!input) {
+      return;
+    }
+    input.focus();
+    input.select();
+  }, [editingSessionId]);
+
+  useEffect(() => {
+    if (!editingSessionId) {
+      return;
+    }
+    if (busy || !sessions.some((session) => session.id === editingSessionId)) {
+      renameSettledRef.current = true;
+      setEditingSessionId(null);
+    }
+  }, [busy, editingSessionId, sessions]);
+
+  const startRename = (session: AIChatSession) => {
+    if (busy || !onRenameSession) {
+      return;
+    }
+    renameSettledRef.current = false;
+    setEditingSessionId(session.id);
+    setEditingTitle(session.title || '新对话');
+  };
+
+  const commitRename = (session: AIChatSession) => {
+    if (renameSettledRef.current) {
+      return;
+    }
+    renameSettledRef.current = true;
+    const trimmed = editingTitle.trim();
+    setEditingSessionId(null);
+    if (trimmed && trimmed !== (session.title || '新对话')) {
+      onRenameSession?.(session, trimmed);
+    }
+  };
+
+  const cancelRename = () => {
+    renameSettledRef.current = true;
+    setEditingSessionId(null);
+  };
 
   const filteredSessions = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
@@ -87,6 +158,7 @@ export const ConversationSidebar = ({
           <label className="aiwb-sidebar__search">
             <SearchIcon size={13} strokeWidth={2.1} />
             <input
+              ref={searchInputRef}
               type="search"
               data-testid="ai-chat-sidebar-search"
               aria-label="搜索历史对话"
@@ -111,6 +183,7 @@ export const ConversationSidebar = ({
                   {group.sessions.map((session) => {
                     const isActive = session.id === activeSessionId;
                     const isPinned = session.pinned === true;
+                    const isEditing = editingSessionId === session.id;
                     const displayTitle = session.title || '新对话';
                     const sourceLabel = session.source === 'ai-assistant'
                       ? null
@@ -122,84 +195,135 @@ export const ConversationSidebar = ({
                         className="aiwb-sidebar__row"
                         data-active={isActive || undefined}
                         data-pinned={isPinned || undefined}
+                        data-editing={isEditing ? 'true' : undefined}
                       >
-                        <button
-                          type="button"
-                          className="aiwb-sidebar__item"
-                          data-testid="ai-chat-sidebar-item"
-                          data-session-id={session.id}
-                          data-active={isActive || undefined}
-                          data-pinned={isPinned || undefined}
-                          aria-current={isActive ? 'true' : undefined}
-                          aria-disabled={busy || undefined}
-                          title={sourceLabel ? `${displayTitle} · ${sourceLabel}` : displayTitle}
-                          onClick={() => {
-                            if (busy) {
-                              return;
-                            }
-                            onSelectSession(session);
-                          }}
-                        >
-                          {isPinned ? (
-                            <span className="aiwb-sidebar__item-pin" aria-hidden="true">
-                              <PinIcon size={11} strokeWidth={2} />
-                            </span>
-                          ) : null}
-                          <span className="aiwb-sidebar__item-title">{displayTitle}</span>
-                          <span className="aiwb-sidebar__item-time">
-                            {formatConversationTime(session.updatedAt || session.createdAt, now)}
-                          </span>
-                        </button>
-                        {(onTogglePinSession || onRequestDeleteSession) ? (
-                          <div className="aiwb-sidebar__row-actions">
-                            {onTogglePinSession ? (
-                              <button
-                                type="button"
-                                className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--pin"
-                                data-testid="ai-chat-sidebar-pin"
-                                data-session-id={session.id}
-                                data-pinned={isPinned || undefined}
-                                aria-label={isPinned ? '取消置顶对话' : '置顶对话'}
-                                aria-pressed={isPinned}
-                                title={isPinned ? '取消置顶' : '置顶对话'}
-                                disabled={busy}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (busy) {
-                                    return;
-                                  }
-                                  onTogglePinSession(session);
-                                }}
-                              >
-                                {isPinned ? (
-                                  <PinOffIcon size={13} strokeWidth={1.9} />
-                                ) : (
-                                  <PinIcon size={13} strokeWidth={1.9} />
-                                )}
-                              </button>
+                        {isEditing ? (
+                          <input
+                            ref={renameInputRef}
+                            type="text"
+                            className="aiwb-sidebar__rename-input"
+                            data-testid="ai-chat-sidebar-rename-input"
+                            aria-label="重命名对话标题"
+                            maxLength={40}
+                            value={editingTitle}
+                            onChange={(event) => setEditingTitle(event.target.value)}
+                            onBlur={() => commitRename(session)}
+                            onKeyDown={(event) => {
+                              if (isImeComposingEvent(event)) {
+                                return;
+                              }
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                commitRename(session);
+                              } else if (event.key === 'Escape') {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                cancelRename();
+                              }
+                            }}
+                          />
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="aiwb-sidebar__item"
+                              data-testid="ai-chat-sidebar-item"
+                              data-session-id={session.id}
+                              data-active={isActive || undefined}
+                              data-pinned={isPinned || undefined}
+                              aria-current={isActive ? 'true' : undefined}
+                              aria-disabled={busy || undefined}
+                              title={sourceLabel ? `${displayTitle} · ${sourceLabel}` : displayTitle}
+                              onClick={() => {
+                                if (busy) {
+                                  return;
+                                }
+                                onSelectSession(session);
+                              }}
+                              onDoubleClick={(event) => {
+                                event.stopPropagation();
+                                startRename(session);
+                              }}
+                            >
+                              {isPinned ? (
+                                <span className="aiwb-sidebar__item-pin" aria-hidden="true">
+                                  <PinIcon size={11} strokeWidth={2} />
+                                </span>
+                              ) : null}
+                              <span className="aiwb-sidebar__item-title">{displayTitle}</span>
+                              <span className="aiwb-sidebar__item-time">
+                                {formatConversationTime(session.updatedAt || session.createdAt, now)}
+                              </span>
+                            </button>
+                            {(onRenameSession || onTogglePinSession || onRequestDeleteSession) ? (
+                              <div className="aiwb-sidebar__row-actions">
+                                {onRenameSession ? (
+                                  <button
+                                    type="button"
+                                    className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--rename"
+                                    data-testid="ai-chat-sidebar-rename"
+                                    data-session-id={session.id}
+                                    aria-label="重命名对话"
+                                    title="重命名"
+                                    disabled={busy}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      startRename(session);
+                                    }}
+                                  >
+                                    <PenLineIcon size={13} strokeWidth={1.9} />
+                                  </button>
+                                ) : null}
+                                {onTogglePinSession ? (
+                                  <button
+                                    type="button"
+                                    className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--pin"
+                                    data-testid="ai-chat-sidebar-pin"
+                                    data-session-id={session.id}
+                                    data-pinned={isPinned || undefined}
+                                    aria-label={isPinned ? '取消置顶对话' : '置顶对话'}
+                                    aria-pressed={isPinned}
+                                    title={isPinned ? '取消置顶' : '置顶对话'}
+                                    disabled={busy}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      if (busy) {
+                                        return;
+                                      }
+                                      onTogglePinSession(session);
+                                    }}
+                                  >
+                                    {isPinned ? (
+                                      <PinOffIcon size={13} strokeWidth={1.9} />
+                                    ) : (
+                                      <PinIcon size={13} strokeWidth={1.9} />
+                                    )}
+                                  </button>
+                                ) : null}
+                                {onRequestDeleteSession ? (
+                                  <button
+                                    type="button"
+                                    className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--delete"
+                                    data-testid="ai-chat-sidebar-delete"
+                                    data-session-id={session.id}
+                                    aria-label="删除对话"
+                                    title="删除对话"
+                                    disabled={busy}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      if (busy) {
+                                        return;
+                                      }
+                                      onRequestDeleteSession(session);
+                                    }}
+                                  >
+                                    <TrashIcon size={13} strokeWidth={1.9} />
+                                  </button>
+                                ) : null}
+                              </div>
                             ) : null}
-                            {onRequestDeleteSession ? (
-                              <button
-                                type="button"
-                                className="aiwb-sidebar__action-btn aiwb-sidebar__action-btn--delete"
-                                data-testid="ai-chat-sidebar-delete"
-                                data-session-id={session.id}
-                                aria-label="删除对话"
-                                title="删除对话"
-                                disabled={busy}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (busy) {
-                                    return;
-                                  }
-                                  onRequestDeleteSession(session);
-                                }}
-                              >
-                                <TrashIcon size={13} strokeWidth={1.9} />
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
+                          </>
+                        )}
                       </li>
                     );
                   })}

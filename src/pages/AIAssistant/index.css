@@ -8,6 +8,12 @@
 
 /* ---------- 规格 AREA-01 补充：流式羽化遮罩自定义属性 ---------- */
 
+@property --aiwb-stream-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 @property --aiwb-stream-fade-bottom {
   syntax: '<length>';
   inherits: false;
@@ -322,7 +328,28 @@
 
 .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):hover .aiwb-sidebar__item,
 .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions):focus-within .aiwb-sidebar__item {
-  padding-right: 60px;
+  padding-right: 88px;
+}
+
+.aiwb-sidebar__row[data-editing="true"] {
+  padding: 3px 4px;
+}
+
+.aiwb-sidebar__rename-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--awb-accent-line);
+  border-radius: 7px;
+  background: var(--awb-surface);
+  color: var(--awb-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 26px;
+  outline: none;
+  box-shadow: var(--awb-focus-ring);
 }
 
 .aiwb-sidebar__row-actions {
@@ -352,7 +379,7 @@
   }
 
   .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions) .aiwb-sidebar__item {
-    padding-right: 60px;
+    padding-right: 88px;
   }
 
   .aiwb-sidebar__row:has(.aiwb-sidebar__row-actions) .aiwb-sidebar__item-time {
@@ -785,17 +812,23 @@
   scroll-padding-bottom: 52px;
   -webkit-mask-image: linear-gradient(
     to bottom,
-    #000 0,
+    transparent 0,
+    #000 var(--aiwb-stream-fade-top),
     #000 calc(100% - var(--aiwb-stream-fade-bottom)),
     transparent 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    #000 0,
+    transparent 0,
+    #000 var(--aiwb-stream-fade-top),
     #000 calc(100% - var(--aiwb-stream-fade-bottom)),
     transparent 100%
   );
-  transition: --aiwb-stream-fade-bottom 160ms ease-out;
+  transition: --aiwb-stream-fade-top 160ms ease-out, --aiwb-stream-fade-bottom 160ms ease-out;
+}
+
+.aiwb-stream[data-fade-top="true"] {
+  --aiwb-stream-fade-top: 20px;
 }
 
 .aiwb-stream[data-fade-bottom="true"] {
@@ -1157,6 +1190,22 @@
   padding: 4px 9px;
 }
 
+.aiwb-msg__action--regenerate {
+  border: 1px solid var(--awb-border);
+  background: var(--awb-surface-soft);
+  color: var(--awb-text-body);
+  padding: 3px 9px;
+}
+
+.aiwb-msg__action--regenerate:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+.aiwb-msg__action:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 .aiwb-msg__action:hover,
 .aiwb-msg__action:focus-visible,
 .aiwb-msg__action[data-copied] {
@@ -1248,6 +1297,22 @@
   border-color: var(--awb-border);
   background: var(--awb-surface-soft);
   color: var(--awb-accent-strong);
+}
+
+.aiwb-trace__toggle[data-streaming="true"] {
+  border-color: var(--awb-border);
+  background: var(--awb-surface-soft);
+  color: var(--awb-text-body);
+}
+
+.aiwb-trace__live-dot--toggle {
+  flex-shrink: 0;
+}
+
+.aiwb-trace__duration {
+  color: var(--awb-text-faint);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 .aiwb-trace__toggle svg {
@@ -1727,6 +1792,19 @@ button.aiwb-trace__steprow:focus-visible {
   text-decoration: line-through;
 }
 
+.aiwb-done-card__item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.aiwb-done-card__btn--open {
+  border-color: var(--awb-border);
+  background: var(--awb-surface);
+  color: var(--awb-accent-strong);
+}
+
 .aiwb-done-card__btn {
   display: inline-flex;
   align-items: center;
@@ -1825,6 +1903,10 @@ html[data-color-mode='dark'] .aiwb-done-card__btn {
 }
 
 html[data-color-mode='dark'] .aiwb-sidebar__action-btn {
+  background: var(--awb-surface-elevated);
+}
+
+html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   background: var(--awb-surface-elevated);
 }
 
@@ -2474,8 +2556,14 @@ html[data-color-mode='dark'] .aiwb-sidebar__action-btn {
   cursor: pointer;
 }
 
-.aiwb-composer-menu__item:hover:not(:disabled) {
+.aiwb-composer-menu__item:hover:not(:disabled),
+.aiwb-composer-menu__item[data-highlighted="true"]:not(:disabled) {
   background: var(--awb-surface-soft);
+}
+
+.aiwb-composer-menu__item[data-highlighted="true"]:not(:disabled) {
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
 }
 
 .aiwb-composer-menu__item:disabled {

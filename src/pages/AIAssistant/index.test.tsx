@@ -299,7 +299,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
   });
 
-  it('opens with a chat shell composer, 4 inspector tabs, and compact + tools menu without dead knowledgeBase toggle', async () => {
+  it('opens with a chat shell composer, 3 streamlined inspector tabs, and compact + tools menu without dead knowledgeBase toggle', async () => {
     const dbSnapshot = createEmptyDbSnapshot();
     setupElectronApi(dbSnapshot);
 
@@ -319,11 +319,11 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeInTheDocument();
     expect(screen.queryByText(/本地知识库与日志/)).not.toBeInTheDocument();
 
-    // 展开右侧工作台：4 个页签（候选 / 动作 / 依据 / 历史），没有工具页签
+    // 展开右侧工作台：精简为 3 个页签（待确认 / 依据 / 历史），不再展示废弃的候选与工具页签
     fireEvent.click(screen.getByTestId('ai-topbar-inspector-toggle'));
-    expect(screen.getAllByRole('tab')).toHaveLength(4);
-    expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.queryByRole('tab', { name: '候选' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '待确认' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '依据' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '历史' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: '工具' })).not.toBeInTheDocument();
@@ -1125,5 +1125,91 @@ describe('AIAssistantPage (Agent Runtime)', () => {
       expect(screen.getAllByTestId('ai-chat-sidebar-item')).toHaveLength(1);
     });
     expect(dbSnapshot.aiChatSessions.find((s) => s.id === newerSession.id)?.archivedAt).toBeTruthy();
+  });
+
+  it('supports inline sidebar rename persistence, Ctrl+K/Ctrl+Shift+N shortcuts, and CompletedActionsCard page navigation', async () => {
+    const session = {
+      id: 'sess-ux-r2',
+      title: '初始学习计划',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+      archivedAt: null,
+    };
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-ux-r2-u',
+        sessionId: session.id,
+        role: 'user',
+        createdAt: '2026-12-24T09:00:00.000Z',
+        text: '帮我新建背单词待办',
+        blocks: [{ kind: 'text', text: '帮我新建背单词待办' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-ux-r2-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:02.000Z',
+        text: '已经为你创建了背单词待办。',
+        blocks: [{ kind: 'text', text: '已经为你创建了背单词待办。' }],
+        status: 'complete',
+      },
+    ];
+    dbSnapshot.aiActionExecutions = [
+      {
+        id: 'exec-ux-r2-1',
+        proposalId: 'agent-call:ux-r2-1',
+        sessionId: session.id,
+        messageId: 'msg-ux-r2-a',
+        executedAt: '2026-12-24T09:00:02.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建待办「背单词」',
+        undoAvailable: true,
+      },
+    ];
+
+    setupElectronApi(dbSnapshot);
+    const onNavigateToPage = vi.fn();
+    renderPage({ onNavigateToPage });
+
+    expect(await screen.findByText('已经为你创建了背单词待办。')).toBeInTheDocument();
+
+    // 1. 点击工作成果卡片上的「去查看」直达任务管理页 ('2')
+    fireEvent.click(screen.getByTestId('ai-completed-action-open-exec-ux-r2-1'));
+    expect(onNavigateToPage).toHaveBeenCalledWith('2');
+
+    // 2. 侧边栏原位重命名并持久化（保留原 updatedAt）
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-rename'));
+    const renameInput = screen.getByTestId('ai-chat-sidebar-rename-input');
+    await act(async () => {
+      fireEvent.change(renameInput, { target: { value: '英语背词专项' } });
+      fireEvent.keyDown(renameInput, { key: 'Enter' });
+    });
+
+    await waitFor(() => {
+      expect(dbSnapshot.aiChatSessions.find((s) => s.id === session.id)?.title).toBe('英语背词专项');
+    });
+    expect(dbSnapshot.aiChatSessions.find((s) => s.id === session.id)?.updatedAt).toBe('2026-12-24T09:00:00.000Z');
+
+    // 3. Ctrl+K 自动展开侧边栏并聚焦搜索框
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-toggle'));
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    });
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'true');
+    expect(document.activeElement).toBe(screen.getByTestId('ai-chat-sidebar-search'));
+
+    // 4. Ctrl+Shift+N 快速新建空白会话并切入动态启动页
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+    });
+    expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();
   });
 });

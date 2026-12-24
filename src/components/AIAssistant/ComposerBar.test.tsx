@@ -503,5 +503,63 @@ describe('ComposerBar', () => {
       rerender(<ComposerBar {...props} />);
       expect(aiAssistantRenderCounters.composerBar).toBe(0);
     });
+
+    it('navigates the / slash menu with ArrowDown/ArrowUp/Home/End and confirms the highlighted mode on Enter', () => {
+      const onSelectQuickMode = vi.fn();
+      const onClearContext = vi.fn();
+      render(
+        <ComposerBar
+          value=""
+          model="gpt-test"
+          modelOptions={modelOptions}
+          modelOptionsLoading={false}
+          modelOptionsError={null}
+          modelOptionsNotConfigured={false}
+          reasoningEffort="default"
+          toolState={{
+            localRecords: true,
+            webSearch: false,
+            knowledgeBase: false,
+            mcp: false,
+          }}
+          quickPhrases={['本周复盘', '学业陪跑']}
+          quickModes={COMPOSER_TOOLS_QUICK_MODES}
+          slashModes={AI_QUICK_TASK_MODES}
+          activeQuickMode={null}
+          busy={false}
+          onChange={vi.fn()}
+          onSend={vi.fn()}
+          onModelChange={vi.fn()}
+          onModelOptionsRefresh={vi.fn()}
+          onReasoningEffortChange={vi.fn()}
+          onToolStateChange={vi.fn()}
+          onQuickPhrase={vi.fn()}
+          onSelectQuickMode={onSelectQuickMode}
+          onClearQuickMode={vi.fn()}
+          onClearContext={onClearContext}
+        />,
+      );
+
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+      fireEvent.change(input, { target: { value: '/' } });
+
+      const items = screen.getAllByRole('menuitem');
+      expect(items[0]).toHaveAttribute('data-highlighted', 'true');
+
+      // 按两次下方向键选中第 3 项（index 2）并回车确认
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(screen.getAllByRole('menuitem')[2]).toHaveAttribute('data-highlighted', 'true');
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onSelectQuickMode).toHaveBeenCalledTimes(1);
+      expect(onSelectQuickMode).toHaveBeenCalledWith(AI_QUICK_TASK_MODES[2]);
+
+      // 再次输入 `/` 后按 End 跳至末尾「清空上下文」并回车触发
+      fireEvent.change(input, { target: { value: '/' } });
+      fireEvent.keyDown(input, { key: 'End' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onClearContext).toHaveBeenCalledTimes(1);
+    });
   });
 });
