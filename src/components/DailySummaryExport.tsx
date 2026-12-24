@@ -19,6 +19,11 @@ import {
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import {
+  isNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
+  resolveTotalNapDurationMinutes,
+} from '../services/wellnessTrends';
 import { parseMarkdown, type Block } from '../utils/markdownUtils';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
 import { isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../utils/urlUtils';
@@ -363,7 +368,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       if (end < start) {
         end += 24 * 60;
       } else if (end === start) {
-        return;
+        end = start + duration;
       }
       const span = Math.min(end - start, 24 * 60);
       if (span <= 0) return;
@@ -415,7 +420,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     () => [...regularTasks].sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed')),
     [regularTasks],
   );
-  const progressTasks = getDailyProjectCollections(tasks, date);
+  const progressTasks = getDailyProjectCollections(tasks, date, dayStartHour);
   const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
 
   const statItems = [
@@ -425,31 +430,51 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     { label: '记录字数', value: stats.words },
   ];
 
-  const renderSleep = () => (
-    <ExportSection sectionId="sleep" title="昨夜睡眠" icon={<ExportSectionIcon name="sleep" label="睡眠" />}>
-      {sleep ? (
-        <div className="daily-summary-export-sleep">
-          <div>
-            <div className="daily-summary-export-metric">
-              <strong>{formatDurationText(sleep.duration)}</strong>
-              <span>{QUALITY_OPTIONS.find((quality) => quality.value === sleep.quality)?.label || '未知'}</span>
-            </div>
-            <div className="daily-summary-export-muted">{sleep.bedTime}-{sleep.wakeTime}</div>
-            {sleep.tags?.length ? (
-              <div className="daily-summary-export-tags">
-                {sleep.tags.map((tag) => {
-                  const tagDef = SLEEP_TAGS.find((item) => item.value === tag);
-                  return <span key={tag}>{tagDef ? tagDef.label : tag}</span>;
-                })}
+  const renderSleep = () => {
+    const sleepIsNapOnly = sleep ? isNapOnlySleepRecord(sleep) : false;
+    const sleepDurationMinutes = sleep
+      ? (sleepIsNapOnly ? resolveTotalNapDurationMinutes(sleep) : resolveNetSleepDurationMinutes(sleep))
+      : 0;
+    const napRanges = sleepIsNapOnly && sleep
+      ? (sleep.naps ?? [])
+          .filter((nap) => nap.startTime && nap.endTime)
+          .map((nap) => `${nap.startTime}-${nap.endTime}`)
+          .join(' · ')
+      : '';
+    return (
+      <ExportSection sectionId="sleep" title="昨夜睡眠" icon={<ExportSectionIcon name="sleep" label="睡眠" />}>
+        {sleep ? (
+          <div className="daily-summary-export-sleep">
+            <div>
+              <div className="daily-summary-export-metric">
+                <strong>{formatDurationText(sleepDurationMinutes)}</strong>
+                <span>
+                  {sleepIsNapOnly
+                    ? `午睡 ${(sleep.naps ?? []).length} 次`
+                    : (QUALITY_OPTIONS.find((quality) => quality.value === sleep.quality)?.label || '未知')}
+                </span>
               </div>
-            ) : null}
+              <div className="daily-summary-export-muted">
+                {sleepIsNapOnly
+                  ? (napRanges || `午睡 ${(sleep.naps ?? []).length} 次`)
+                  : `${sleep.bedTime}-${sleep.wakeTime}`}
+              </div>
+              {sleep.tags?.length ? (
+                <div className="daily-summary-export-tags">
+                  {sleep.tags.map((tag) => {
+                    const tagDef = SLEEP_TAGS.find((item) => item.value === tag);
+                    return <span key={tag}>{tagDef ? tagDef.label : tag}</span>;
+                  })}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ) : (
-        <ExportEmpty>未记录</ExportEmpty>
-      )}
-    </ExportSection>
-  );
+        ) : (
+          <ExportEmpty>未记录</ExportEmpty>
+        )}
+      </ExportSection>
+    );
+  };
 
   const renderFocusDistribution = () => (
     <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon name="focusDistribution" label="专注分布" />}>

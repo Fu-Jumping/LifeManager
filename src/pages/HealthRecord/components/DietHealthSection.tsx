@@ -3,7 +3,7 @@ import { App } from 'antd';
 import { type Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { DailyWater, DietFavorite, DietRecord, MealType } from '../../../types';
-import { saveDietFavorite } from '../../../commands/wellness';
+import { normalizeFavoriteNameKey, saveDietFavorite } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { isLogicalToday } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
@@ -249,21 +249,23 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
       const icons = record.icons && record.icons.length > 0
         ? record.icons
         : (record.icon ? [record.icon] : []);
+      const recordKey = normalizeFavoriteNameKey(record.name);
       const existingFavorite = (db.dietFavorites ?? []).find((favorite) => (
         !favorite.deletedAt
-        && favorite.name === record.name
+        && normalizeFavoriteNameKey(favorite.name) === recordKey
       ));
+      const nowIso = new Date().toISOString();
 
       const result = await saveDietFavorite({
         id: existingFavorite?.id ?? uuidv4(),
-        name: record.name,
+        name: existingFavorite?.name ?? record.name.trim(),
         icons,
         tags: record.tags,
         feeling: record.feeling,
-        createdAt: existingFavorite?.createdAt ?? new Date().toISOString(),
-        updatedAt: existingFavorite?.updatedAt ?? new Date().toISOString(),
+        createdAt: existingFavorite?.createdAt ?? nowIso,
+        updatedAt: existingFavorite?.updatedAt ?? nowIso,
         deletedAt: null,
-        lastUsedAt: existingFavorite?.lastUsedAt ?? null,
+        lastUsedAt: existingFavorite?.lastUsedAt,
       });
 
       setActiveFavorite(result.record);

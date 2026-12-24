@@ -242,4 +242,36 @@ describe('包3 G9：日期兜底统一为本地时区 ISO', () => {
     expect(summary.goalMetCount).toBe(1);
     expect(summary.lowIntakeCount).toBe(0);
   });
+
+  it('HLT-3: excludes normalized 00:00/00:00 nap-only sleep records from lateBedtimeCount and regularity while keeping totalNapMinutes', () => {
+    const normalizedNapOnly: SleepRecord = {
+      id: 'nap-only-1',
+      date: '2026-05-10',
+      bedTime: '00:00',
+      wakeTime: '00:00',
+      duration: 0,
+      quality: 3,
+      tags: [],
+      naps: [{ id: 'n1', startTime: '13:00', endTime: '13:45', duration: 45, note: '午休' }],
+      createdAt: iso('2026-05-10'),
+      updatedAt: iso('2026-05-10'),
+      deletedAt: null,
+    };
+    const summary = summarizeSleepTrend(
+      [
+        sleep('night-1', '2026-05-08', '23:00', 4, 480),
+        sleep('night-2', '2026-05-09', '23:00', 4, 480),
+        normalizedNapOnly,
+      ],
+      '2026-05-10',
+    );
+
+    expect(summary.lateBedtimeCount).toBe(0);
+    expect(summary.bedTimeRegularityDeltaMinutes).toBeCloseTo(0, 5);
+    expect(summary.wakeTimeRegularityDeltaMinutes).toBeCloseTo(0, 5);
+    expect(summary.averageDurationMinutes).toBe(480);
+    expect(summary.totalNightMinutes).toBe(960);
+    expect(summary.totalNapMinutes).toBe(45);
+    expect(summary.summary).toContain('凌晨 0 点后入睡 0 天');
+  });
 });

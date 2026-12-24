@@ -174,9 +174,10 @@ const mergeWaterIntake = (left: WaterIntake, right: WaterIntake): WaterIntake =>
   }
 
   const winning = right.updatedAt >= left.updatedAt ? right : left;
-  const deletedAtCandidates = [left.deletedAt, right.deletedAt].filter(
-    (value): value is string => isNonEmptyString(value),
-  );
+  const deletedAtCandidates = [
+    leftDeleteWins ? left.deletedAt : null,
+    rightDeleteWins ? right.deletedAt : null,
+  ].filter((value): value is string => isNonEmptyString(value));
   return {
     ...winning,
     createdAt: minIso(left.createdAt, right.createdAt),

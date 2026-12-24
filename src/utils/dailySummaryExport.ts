@@ -151,7 +151,7 @@ export function buildDailySummaryExportData(
     ),
     ...resolveTasksForDate(data, targetDate, { startOfWeek }),
   ];
-  const displayProjects = getDailyProjectCollections(data.tasks, targetDate);
+  const displayProjects = getDailyProjectCollections(data.tasks, targetDate, resolvedDayStartHour);
   const displayTasks = [...displayRegularTasks, ...displayProjects];
   const tomorrowTasks = getTomorrowPlanTasks(data, targetDate);
 

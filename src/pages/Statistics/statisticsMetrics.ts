@@ -8,8 +8,10 @@ import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import {
   calculateSleepTrendMetricsFromRecords,
   dedupeSleepRecordsByDate,
+  hasMainNightSleepRecord,
   resolveNetSleepDurationMinutes,
 } from '../../services/wellnessTrends';
+import { normalizeFavoriteNameKey } from '../../commands/wellness';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
 import { SLEEP_FACTOR_LABELS } from '../../constants/sleepFactors';
@@ -174,6 +176,7 @@ export type StatisticsViewModel = {
   mealCountDistribution: Array<{ name: string; count: number }>;
   dietFavorites: DietFavoriteRow[];
   takeoutRate: number;
+  diningOutRate: number;
   takeoutSplit: Array<{ name: string; value: number }>;
   dietCostTotal: number;
   dietRecordCount: number;
@@ -663,7 +666,7 @@ export const SLEEP_BED_TIME_BUCKETS = ['23:00 前', '23:00–24:00', '00:00 后'
 
 export const buildBedTimeDistribution = (records: SleepRecord[]): Array<{ label: string; value: number }> => {
   const counts = [0, 0, 0];
-  records.filter(isActiveSyncEntity).forEach((record) => {
+  records.filter((record) => isActiveSyncEntity(record) && hasMainNightSleepRecord(record)).forEach((record) => {
     const minutes = bedTimeMinutes(record.bedTime);
     if (minutes === null) return;
     const index = minutes < 23 * 60 ? 0 : minutes < 24 * 60 ? 1 : 2;
@@ -688,7 +691,7 @@ export const buildSleepTagFrequency = (records: SleepRecord[]): Array<{ name: st
 
 export const buildSleepRegularity = (records: SleepRecord[]): { sd: number; label: string } => {
   const beds = records
-    .filter(isActiveSyncEntity)
+    .filter((record) => isActiveSyncEntity(record) && hasMainNightSleepRecord(record))
     .map((record) => bedTimeMinutes(record.bedTime))
     .filter((value): value is number => value !== null);
   if (beds.length < 2) return { sd: 0, label: '样本不足' };
@@ -743,8 +746,9 @@ export const buildWaterGoalStats = (
   return { goalDays, recordedDays, totalMl };
 };
 
-// 外食比例口径：与导出链一致，仅统计含来源标签（食堂/外卖/自煮/餐馆）的正餐记录。
+// 外卖比例口径（周/月/区间导出「外卖比例」专用）：仅统计含来源标签（食堂/外卖/自煮/餐馆）的记录中「外卖」占比。
 const TAKEOUT_BASE_TAGS = ['canteen', 'takeout', 'homemade', 'restaurant'];
+const DINING_OUT_TAGS = ['takeout', 'canteen', 'restaurant'];
 
 export const buildTakeoutRate = (records: DietRecord[]): number => {
   const active = records.filter(isActiveSyncEntity);
@@ -752,6 +756,31 @@ export const buildTakeoutRate = (records: DietRecord[]): number => {
   if (!baseMeals.length) return 0;
   const takeoutCount = baseMeals.filter((record) => record.tags?.includes('takeout')).length;
   return Math.round((takeoutCount / baseMeals.length) * 100);
+};
+
+// 自煮与外食比例口径（统计页「自煮与外食比例」图与「外食比例」KPI）：
+// 「自制/家常」(homemade) 归为自煮，「外卖 / 食堂 / 堂食」归为外食。
+export const buildDiningOutSplit = (records: DietRecord[]): {
+  homemadeCount: number;
+  diningOutCount: number;
+  diningOutRate: number;
+  split: Array<{ name: string; value: number }>;
+} => {
+  const active = records.filter(isActiveSyncEntity);
+  const homemadeCount = active.filter((record) => record.tags?.includes('homemade')).length;
+  const diningOutCount = active.filter((record) => (
+    !record.tags?.includes('homemade')
+    && record.tags?.some((tag) => DINING_OUT_TAGS.includes(tag))
+  )).length;
+  const total = homemadeCount + diningOutCount;
+  const diningOutRate = total > 0 ? Math.round((diningOutCount / total) * 100) : 0;
+  const split = total > 0
+    ? [
+        { name: '自煮', value: 100 - diningOutRate },
+        { name: '外食', value: diningOutRate },
+      ]
+    : [];
+  return { homemadeCount, diningOutCount, diningOutRate, split };
 };
 
 // ===== 习惯派生 =====
@@ -871,7 +900,8 @@ export const buildStatisticsViewModel = ({
     (record) => !record.deletedAt && activeProjectTaskIds.has(record.taskId),
   );
   const activeSleepRecords = getActiveSleepRecords(data.sleepRecords || [], startStr, endStr);
-  const sleepMetrics = calculateSleepTrendMetricsFromRecords(activeSleepRecords);
+  const mainNightSleepRecords = activeSleepRecords.filter(hasMainNightSleepRecord);
+  const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
   const activeDietRecords = getActiveDietRecords(data.dietRecords || [], startStr, endStr);
   const activeWaterRecords = (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr));
   const totalWater = activeWaterRecords.reduce((sum, record) => sum + record.amount, 0);
@@ -933,7 +963,15 @@ export const buildStatisticsViewModel = ({
     const taskDate = task.startDate || task.planDate || '';
     if (!taskDate) return;
     if (task.status === 'completed') {
-      taskCompletedByDate.set(taskDate, (taskCompletedByDate.get(taskDate) ?? 0) + 1);
+      let bucketDate = taskDate;
+      if (bucketDate < startStr || bucketDate > endStr) {
+        if (task.endDate && task.endDate >= startStr && task.endDate <= endStr) {
+          bucketDate = task.endDate;
+        } else {
+          bucketDate = bucketDate < startStr ? startStr : endStr;
+        }
+      }
+      taskCompletedByDate.set(bucketDate, (taskCompletedByDate.get(bucketDate) ?? 0) + 1);
     } else {
       const overdueAnchor = ((task.dateMode === 'range' || Boolean(task.endDate)) && task.endDate)
         ? task.endDate
@@ -1034,7 +1072,7 @@ export const buildStatisticsViewModel = ({
   // ---- 睡眠 ----
   const sleepMinutesByDate = new Map<string, { totalMinutes: number; count: number }>();
   const validSleepDurations: number[] = [];
-  activeSleepRecords.forEach((record) => {
+  mainNightSleepRecords.forEach((record) => {
     const netMinutes = resolveNetSleepDurationMinutes(record);
     if (netMinutes <= 0) return;
     validSleepDurations.push(netMinutes);
@@ -1061,9 +1099,9 @@ export const buildStatisticsViewModel = ({
   const sleepGoalRate = validSleepDurations.length
     ? Math.round((validSleepDurations.filter((minutes) => minutes >= 420).length / validSleepDurations.length) * 100)
     : 0;
-  const sleepRegularity = buildSleepRegularity(activeSleepRecords);
-  // 原型 KPI 口径：平均入睡（跨午夜环形均值）与平均夜醒次数。
-  const bedMinutesList = activeSleepRecords
+  const sleepRegularity = buildSleepRegularity(mainNightSleepRecords);
+  // 原型 KPI 口径：平均入睡（跨午夜环形均值）与平均夜醒次数（排除纯午睡归一化占位 '00:00'）。
+  const bedMinutesList = mainNightSleepRecords
     .map((record) => bedTimeMinutes(record.bedTime))
     .filter((value): value is number => value !== null);
   const avgBedMinutesRaw = computeCircularMeanMinutes(bedMinutesList);
@@ -1071,15 +1109,15 @@ export const buildStatisticsViewModel = ({
   const avgBedTimeText = avgBedMinutes === null
     ? '—'
     : `${String(Math.floor(avgBedMinutes / 60)).padStart(2, '0')}:${String(avgBedMinutes % 60).padStart(2, '0')}`;
-  const nightAwakeningSamples = activeSleepRecords
+  const nightAwakeningSamples = mainNightSleepRecords
     .filter((record) => typeof record.nightAwakenings === 'number');
   const avgNightAwakenings = nightAwakeningSamples.length
     ? Number((nightAwakeningSamples.reduce((sum, record) => sum + (record.nightAwakenings ?? 0), 0) / nightAwakeningSamples.length).toFixed(1))
     : null;
-  // 入睡分布与标签频次与同页其余卡同口径：只统计所选区间内的睡眠记录。
-  const sleepBedDistribution = buildBedTimeDistribution(activeSleepRecords);
-  const sleepTagFrequency = buildSleepTagFrequency(activeSleepRecords);
-  const sleepQualityDistribution = buildSleepQualityDistribution(activeSleepRecords);
+  // 入睡分布与标签频次与同页其余卡同口径：只统计所选区间内的夜间主睡眠记录。
+  const sleepBedDistribution = buildBedTimeDistribution(mainNightSleepRecords);
+  const sleepTagFrequency = buildSleepTagFrequency(mainNightSleepRecords);
+  const sleepQualityDistribution = buildSleepQualityDistribution(mainNightSleepRecords);
 
   // ---- 饮水与饮食 ----
   const waterByDate = new Map<string, number>();
@@ -1129,41 +1167,36 @@ export const buildStatisticsViewModel = ({
     .map((name) => ({ name, count: mealCountMap.get(name) ?? 0 }))
     .filter((row) => row.count > 0);
   const takeoutRate = buildTakeoutRate(activeDietRecords);
-  const takeoutCount = activeDietRecords.filter((record) => record.tags?.includes('takeout')).length;
-  const homemadeCount = activeDietRecords.filter((record) => (
-    !record.tags?.includes('takeout')
-    && record.tags?.some((tag) => ['canteen', 'homemade', 'restaurant'].includes(tag))
-  )).length;
-  const takeoutTotal = homemadeCount + takeoutCount;
-  const takeoutPct = takeoutTotal > 0 ? Math.round((takeoutCount / takeoutTotal) * 100) : 0;
-  const takeoutSplit = takeoutTotal > 0
-    ? [
-        { name: '自煮', value: 100 - takeoutPct },
-        { name: '外食', value: takeoutPct },
-      ]
-    : [];
+  const diningOutSplit = buildDiningOutSplit(activeDietRecords);
+  const diningOutRate = diningOutSplit.diningOutRate;
+  const takeoutSplit = diningOutSplit.split;
   const dietCostTotal = Math.round(
     activeDietRecords.reduce((sum, record) => sum + (record.cost || 0), 0) * 100,
   ) / 100;
   const favoriteSource = (data.dietFavorites || []).filter((item) => !item.deletedAt);
   const favoriteUseCount = new Map<string, number>();
   activeDietRecords.forEach((record) => {
-    favoriteUseCount.set(record.name, (favoriteUseCount.get(record.name) ?? 0) + 1);
+    const key = normalizeFavoriteNameKey(record.name);
+    if (!key) return;
+    favoriteUseCount.set(key, (favoriteUseCount.get(key) ?? 0) + 1);
   });
   const dietFavorites: DietFavoriteRow[] = favoriteSource
     .slice()
     .sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))
     .slice(0, 6)
-    .map((item) => ({
-      name: item.name,
-      meta: favoriteUseCount.get(item.name) ? `记录 ${favoriteUseCount.get(item.name)} 次` : '常吃清单',
-    }));
+    .map((item) => {
+      const count = favoriteUseCount.get(normalizeFavoriteNameKey(item.name));
+      return {
+        name: item.name,
+        meta: count ? `记录 ${count} 次` : '常吃清单',
+      };
+    });
 
   // ---- 基础趋势 ----
   const focusTrend = buildFocusTrend(activeFocusLogs, dates);
   const habitTrend = buildHabitTrend(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
   const sleepTrend = dates.map((date) => {
-    const record = activeSleepRecords.find((item) => item.date === date);
+    const record = mainNightSleepRecords.find((item) => item.date === date);
     const netMinutes = record ? resolveNetSleepDurationMinutes(record) : 0;
     return {
       date,
@@ -1196,7 +1229,7 @@ export const buildStatisticsViewModel = ({
   });
 
   const factorStats = new Map<string, { totalQuality: number; count: number }>();
-  activeSleepRecords.forEach((record) => {
+  mainNightSleepRecords.forEach((record) => {
     (record.tags || []).forEach((tag) => {
       const stat = factorStats.get(tag) ?? { totalQuality: 0, count: 0 };
       stat.totalQuality += record.quality;
@@ -1299,7 +1332,7 @@ export const buildStatisticsViewModel = ({
     sleepMetrics: [
       { id: 'sleep-duration', label: '平均睡眠时长', value: formatDuration(Math.round(sleepMetrics.averageDurationMinutes ?? 0)), icon: 'progressDuration', tone: 'blue' },
       { id: 'sleep-quality', label: '平均睡眠质量', value: averageSleepQuality.toFixed(1), unit: '/5', icon: 'habitRate', tone: 'yellow' },
-      { id: 'sleep-records', label: '记录天数', value: String(sleepMetrics.recordCount), unit: '天', icon: 'progressDays', tone: 'green' },
+      { id: 'sleep-records', label: '记录天数', value: String(validSleepDurations.length), unit: '天', icon: 'progressDays', tone: 'green' },
     ],
     sleepTrend,
     sleepFactors,
@@ -1357,6 +1390,7 @@ export const buildStatisticsViewModel = ({
     mealCountDistribution,
     dietFavorites,
     takeoutRate,
+    diningOutRate,
     takeoutSplit,
     dietCostTotal,
     dietRecordCount: activeDietRecords.length,

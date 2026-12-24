@@ -50,7 +50,7 @@ const createController = (
   pause: vi.fn(async () => undefined),
   resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
-  reset: vi.fn(),
+  reset: vi.fn(async () => true),
   rejectExternalStartIfBusy: vi.fn(() => false),
   showFloating: vi.fn(async () => true),
   toggleFloating: vi.fn(async () => true),

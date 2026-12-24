@@ -18,5 +18,28 @@ describe('exportPath utils', () => {
     };
     expect(getSelectedDirFromMediaSelect(res)).toBe('C:\\Users\\sky\\Desktop');
   });
+
+  it('HLT-5: preserves Windows drive roots and POSIX root in normalizeExportDir and getSelectedDirFromMediaSelect', () => {
+    expect(normalizeExportDir('E:\\')).toBe('E:\\');
+    expect(normalizeExportDir('E:/')).toBe('E:\\');
+    expect(normalizeExportDir('E:\\\\\\')).toBe('E:\\');
+    expect(normalizeExportDir('D:\\')).toBe('D:\\');
+    expect(normalizeExportDir('/')).toBe('/');
+    expect(normalizeExportDir('///')).toBe('/');
+    expect(normalizeExportDir('E:\\foo.png')).toBe('E:\\');
+    expect(normalizeExportDir('E:/foo.png')).toBe('E:\\');
+    expect(normalizeExportDir('/foo.png')).toBe('/');
+
+    expect(getSelectedDirFromMediaSelect({
+      canceled: false,
+      baseDir: 'E:\\',
+      filePaths: [],
+    })).toBe('E:\\');
+    expect(getSelectedDirFromMediaSelect({
+      canceled: false,
+      baseDir: '/',
+      filePaths: [],
+    })).toBe('/');
+  });
 });
 

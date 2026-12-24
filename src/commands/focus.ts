@@ -373,9 +373,9 @@ const computeHabitRecordsMutation = (
   affectedHabitKeys.forEach((key) => {
     const [habitId, date] = key.split('::');
     const habit = snapshot.habits.find((item) => item.id === habitId);
-    const isHabitActive = Boolean(habit && !habit.deletedAt && !habit.archived);
-    // 已归档、已删除或不存在的习惯一律跳过，避免专注结束/修改时篡改历史打卡记录。
-    if (!isHabitActive) {
+    const isTimeHabitActive = Boolean(habit && !habit.deletedAt && !habit.archived && habit.type === 'time');
+    // 仅对活跃的计时类习惯累加专注分钟数；已归档、已删除、不存在及计次/布尔类习惯一律跳过，避免把分钟数错误写入次数或完成状态。
+    if (!isTimeHabitActive) {
       return;
     }
     const currentRecord = findActiveHabitRecord(updatedHabitRecords, habitId, date);

@@ -181,7 +181,11 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
                   <span className="ssr-dur">{fmtDur(win.net)}</span>
                 </span>
                 <span className="ssr-bot">
-                  <span className="ssr-range">{record.bedTime} → {record.wakeTime}</span>
+                  <span className="ssr-range">
+                    {win.isNapOnly
+                      ? `午睡 ${(record.naps ?? []).length} 次`
+                      : `${record.bedTime} → ${record.wakeTime}`}
+                  </span>
                   <span
                     className="ssr-stars"
                     role="img"

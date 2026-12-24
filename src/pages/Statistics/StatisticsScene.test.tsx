@@ -613,6 +613,69 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     fireEvent.click(screen.getByRole('button', { name: '今日' }));
     expect(onRangeTypeChange).toHaveBeenCalledWith('today');
   });
+
+  it('HLT-8 & HLT-9: classifies canteen/restaurant as dining out in diet KPI & chart, and hides full-day water target line in today mode', () => {
+    const db = createDb();
+    const todayStr = today.format('YYYY-MM-DD');
+    db.dietRecords = [
+      { id: 'd1', date: todayStr, time: '12:00', type: 'lunch', name: '食堂套餐', tags: ['canteen'], cost: 15, createdAt: '', updatedAt: '' },
+      { id: 'd2', date: todayStr, time: '18:30', type: 'dinner', name: '朋友聚餐', tags: ['restaurant'], cost: 80, createdAt: '', updatedAt: '' },
+    ];
+    db.waterRecords = [
+      {
+        id: 'w1',
+        date: todayStr,
+        amount: 2000,
+        goal: 2000,
+        goalUpdatedAt: '',
+        intakes: [
+          { intakeId: 'i1', time: '09:00', amount: 400, createdAt: '', updatedAt: '', deletedAt: null },
+          { intakeId: 'i2', time: '13:00', amount: 1600, createdAt: '', updatedAt: '', deletedAt: null },
+        ],
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    // Today mode -> 2-hour water bars must NOT show full-day target line or "距目标差"
+    const { rerender } = renderScene({
+      data: db,
+      rangeType: 'today',
+      dateRange: [today.startOf('day'), today.endOf('day')],
+      initialCategoryKey: 'diet',
+    });
+
+    const kpiStrip = screen.getByTestId('stat-kpi-strip');
+    expect(kpiStrip).toHaveTextContent('外食比例100%');
+    expect(screen.getByTestId('stat-center-stage')).toHaveTextContent('外食 100%');
+    expect(screen.getByTestId('stat-center-stage')).not.toHaveTextContent('自煮 100%');
+
+    expect(screen.getByTestId('stat-center-stage')).toHaveTextContent('今日累计 2000 / 2000 mL');
+    expect(screen.queryByText(/达标线/)).not.toBeInTheDocument();
+    expect(document.querySelector('.stat-target-line')).toBeNull();
+
+    const waterBar = document.querySelector('.stat-bar-col') as HTMLElement;
+    fireEvent.mouseEnter(waterBar);
+    const tooltip = screen.getByTestId('stat-tooltip');
+    expect(tooltip).toHaveTextContent('数值：400mL');
+    expect(tooltip.textContent).not.toContain('距目标差');
+
+    // Week mode -> daily-average water bars still display full-day target line
+    rerender(
+      <StatisticsScene
+        data={db}
+        rangeType="week"
+        dateRange={[today.startOf('week'), today.endOf('week')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+        initialCategoryKey="diet"
+      />,
+    );
+    expect(screen.getByText('达标线 2000 mL')).toBeInTheDocument();
+    expect(document.querySelector('.stat-target-line')).not.toBeNull();
+  });
 });
 
 function getCssBlock(cssText: string, selectorPattern: RegExp) {

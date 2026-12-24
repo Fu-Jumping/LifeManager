@@ -23,6 +23,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   const { message: messageApi, modal } = App.useApp();
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
+  const baselineContentRef = useRef('');
   const notifyMessage = (type: 'success' | 'error', text: string) => {
     const fn = messageApi?.[type];
     if (typeof fn === 'function') {
@@ -50,6 +51,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       manualForm.resetFields();
       setSelectedDuration(null);
       setManualContent('');
+      baselineContentRef.current = '';
       setLastDurationType('auto');
       setTagDirty(false);
       dateManuallyEditedRef.current = false;
@@ -60,6 +62,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
     submittingRef.current = false;
     setConfirmLoading(false);
+    formDirtyRef.current = false;
+    baselineContentRef.current = '';
     dateManuallyEditedRef.current = false;
     manualForm.resetFields();
     manualForm.setFieldsValue({
@@ -228,7 +232,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Operation failed:', error);
-        notifyMessage('error', '保存失败，请重试');
+        notifyMessage('error', toAppUserFriendlyError(error, '保存失败，请重试'));
       }
     } finally {
       if (!succeeded) {
@@ -256,7 +260,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
   const confirmBeforeClose = () => {
     if (submittingRef.current) return false;
-    if (!formDirtyRef.current && !manualForm.isFieldsTouched()) return true;
+    if (!formDirtyRef.current) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({
         title: '尚未保存补录内容，是否直接关闭？',
@@ -310,13 +314,14 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         <Form
           form={manualForm}
           layout="vertical"
+          disabled={confirmLoading}
           className="paper-form-stack supplementary-focus-paper-form"
           initialValues={{ date: dayjs(), duration: 30, tag: '自主学习', isConcurrent: false, allowCrossMidnight: false }}
           onValuesChange={onValuesChange}
         >
           <section className="paper-section-card">
             <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
-              <DSInput placeholder="例如：高数第四章刷题" />
+              <DSInput placeholder="例如：高数第四章刷题" disabled={confirmLoading} />
             </Form.Item>
           </section>
 
@@ -384,7 +389,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             </Form.Item>
           </div>
           <Form.Item name="allowCrossMidnight" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
-            <DSCheckbox>跨午夜（次日结束）</DSCheckbox>
+            <DSCheckbox disabled={confirmLoading}>跨午夜（次日结束）</DSCheckbox>
           </Form.Item>
           </section>
 
@@ -394,7 +399,36 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             <Form.Item
               name="duration"
               label="时长(分钟)"
-              rules={[{ required: true }]}
+              dependencies={['startTime', 'endTime', 'allowCrossMidnight', 'date']}
+              rules={[
+                { required: true },
+                {
+                  validator: async (_, value) => {
+                    if (typeof value !== 'number' || !Number.isFinite(value)) {
+                      return Promise.resolve();
+                    }
+                    const startTime = manualForm.getFieldValue('startTime');
+                    const endTime = manualForm.getFieldValue('endTime');
+                    if (startTime && endTime) {
+                      const activeDayStartHour = dayStartHourRef.current;
+                      const dateStr = manualForm.getFieldValue('date')?.format?.('YYYY-MM-DD')
+                        || formatLogicalDate(undefined, activeDayStartHour);
+                      const resolved = resolveFocusFormTimeRange({
+                        date: dateStr,
+                        startTime: startTime.format('HH:mm'),
+                        endTime: endTime.format('HH:mm'),
+                        allowCrossMidnight: Boolean(manualForm.getFieldValue('allowCrossMidnight')),
+                        dayStartHour: activeDayStartHour,
+                        dateKind: 'logical',
+                      });
+                      if (resolved.ok && value > resolved.durationMinutes) {
+                        return Promise.reject(new Error('专注时长不能超过起止时间跨度'));
+                      }
+                    }
+                    return Promise.resolve();
+                  },
+                },
+              ]}
             >
               <InputNumber min={1} max={1439} style={{ width: '100%' }} />
             </Form.Item>
@@ -409,7 +443,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                     className={`focus-chip${isActive ? ' is-active' : ''}`}
                     aria-pressed={isActive}
                     data-manual-preset={preset}
+                    disabled={confirmLoading}
                     onClick={() => {
+                      if (confirmLoading) return;
+                      formDirtyRef.current = true;
                       manualForm.setFieldsValue({ duration: preset });
                       setSelectedDuration(preset);
                       setLastDurationType('manual');
@@ -457,13 +494,23 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
           <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
-              <DSCheckbox>允许时间重叠</DSCheckbox>
+              <DSCheckbox disabled={confirmLoading}>允许时间重叠</DSCheckbox>
             </Form.Item>
           </section>
 
           <section className="paper-section-card">
             <Form.Item label="记录内容/笔记" style={{ marginBottom: 0 }}>
-              <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={160} />
+              <MarkdownEditor
+                value={manualContent}
+                onChange={(val) => {
+                  const nextContent = val || '';
+                  setManualContent(nextContent);
+                  if (nextContent !== baselineContentRef.current) {
+                    formDirtyRef.current = true;
+                  }
+                }}
+                height={160}
+              />
             </Form.Item>
           </section>
         </Form>

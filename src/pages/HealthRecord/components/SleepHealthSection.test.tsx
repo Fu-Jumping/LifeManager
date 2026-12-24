@@ -351,4 +351,173 @@ describe('SleepHealthSection refresh behavior', () => {
     expect(kpiStrip.textContent).toContain('很稳定');
     expect(kpiStrip.textContent).toContain('波动 ±0 分');
   });
+
+  it('HLT-1: promotes source from import-* to manual on inline edit and on unmount memo flush', async () => {
+    const importedRecord = createSleepRecord({
+      id: 'sleep-import-1',
+      source: 'import-xiaomi',
+      quality: 3,
+      memo: '导入原备注',
+    });
+    getDBMock.mockResolvedValue({ sleepRecords: [importedRecord] });
+
+    const view = renderSection();
+    fireEvent.click(await screen.findByTestId('sleep-quality-seg-5'));
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'sleep-import-1',
+          quality: 5,
+          source: 'manual',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+    view.unmount();
+
+    // Unmount flush with pending memo also promotes source to manual
+    saveSleepRecordMock.mockClear();
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ id: 'sleep-import-2', source: 'import-huawei', memo: '' })],
+    });
+    const view2 = renderSection();
+    const noteInput = await screen.findByTestId('sleep-note-input');
+    fireEvent.change(noteInput, { target: { value: '手动补充备注' } });
+    view2.unmount();
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-import-2',
+          memo: '手动补充备注',
+          source: 'manual',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+  });
+
+  it('HLT-2: awaits pending memo/inline saveQueue before opening full editor modal (完整编辑 & 补充夜间睡眠)', async () => {
+    let resolvePendingSave: (() => void) | null = null;
+    saveSleepRecordMock.mockImplementationOnce(
+      (record: SleepRecord) => new Promise((resolve) => {
+        resolvePendingSave = () => resolve({ record, records: [record], created: false });
+      }),
+    );
+
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ id: 'sleep-race-1', memo: '旧备注' })],
+    });
+
+    const view1 = renderSection();
+    const noteInput = await screen.findByTestId('sleep-note-input');
+    fireEvent.change(noteInput, { target: { value: '刚编辑的新备注' } });
+    fireEvent.blur(noteInput);
+
+    // Click 完整编辑 while saveSleepRecord is still pending
+    fireEvent.click(screen.getByTestId('sleep-full-edit-button'));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId('mock-sleep-record-modal')).not.toBeInTheDocument();
+
+    // Once the queued save completes, SleepRecordModal opens
+    await act(async () => {
+      resolvePendingSave?.();
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('mock-sleep-record-modal')).toBeInTheDocument();
+    view1.unmount();
+
+    // Nap-only 补充夜间睡眠 also flushes pending memo and awaits saveQueue before opening modal
+    saveSleepRecordMock.mockReset();
+    let resolveNapSave: (() => void) | null = null;
+    saveSleepRecordMock.mockImplementationOnce(
+      (record: SleepRecord) => new Promise((resolve) => {
+        resolveNapSave = () => resolve({ record, records: [record], created: false });
+      }),
+    );
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({
+        id: 'sleep-nap-race',
+        bedTime: '00:00',
+        wakeTime: '00:00',
+        duration: 0,
+        memo: '',
+        naps: [{ id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+      })],
+    });
+
+    renderSection();
+    const napNoteInput = await screen.findByTestId('sleep-note-input');
+    fireEvent.change(napNoteInput, { target: { value: '午睡备注未失焦' } });
+    // Click 补充夜间睡眠 directly without blurring input first
+    fireEvent.click(screen.getByRole('button', { name: /补充夜间睡眠/ }));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sleep-nap-race', memo: '午睡备注未失焦', source: 'manual' }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+    expect(screen.queryByTestId('mock-sleep-record-modal')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveNapSave?.();
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('mock-sleep-record-modal')).toBeInTheDocument();
+  });
+
+  it('HLT-15: renders out-of-range marker for daytime sleep outside 21:00-09:00 and clamps partial edge bars inside chart-slot', async () => {
+    const anchorDate = dayjs('2026-05-11');
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        // Completely after 09:00 window
+        createSleepRecord({ id: 's-day1', date: '2026-05-09', bedTime: '09:30', wakeTime: '17:00', duration: 450 }),
+        // Completely before 21:00 window
+        createSleepRecord({ id: 's-day2', date: '2026-05-10', bedTime: '13:00', wakeTime: '17:00', duration: 240 }),
+        // Partially overlapping near 09:00 bottom edge
+        createSleepRecord({ id: 's-edge', date: '2026-05-11', bedTime: '08:50', wakeTime: '15:00', duration: 370 }),
+      ],
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={anchorDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-sleep-chart');
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    const day1Col = cols.find((col) => col.getAttribute('data-date') === '2026-05-09')!;
+    const day2Col = cols.find((col) => col.getAttribute('data-date') === '2026-05-10')!;
+    const edgeCol = cols.find((col) => col.getAttribute('data-date') === '2026-05-11')!;
+
+    // Out-of-window daytime sleep renders distinct marker instead of phantom/overflow bar, keeping tooltip intact
+    expect(day1Col.querySelector('.chart-bar')).toBeNull();
+    expect(day1Col.querySelector('[data-testid="sleep-chart-out-of-range"]')).not.toBeNull();
+    expect(day2Col.querySelector('.chart-bar')).toBeNull();
+    expect(day2Col.querySelector('[data-testid="sleep-chart-out-of-range"]')).not.toBeNull();
+
+    fireEvent.pointerEnter(day1Col);
+    const tip = await screen.findByTestId('sleep-chart-tip');
+    expect(tip.textContent).toContain('09:30 → 17:00');
+    expect(tip.style.insetBlockStart).toBe('50%');
+
+    // Edge overlap 08:50 -> 15:00 stays strictly within [0%, 100%]
+    const edgeBar = edgeCol.querySelector('.chart-bar') as HTMLElement | null;
+    expect(edgeBar).not.toBeNull();
+    const topPct = Number.parseFloat(edgeBar!.style.insetBlockStart);
+    const sizePct = Number.parseFloat(edgeBar!.style.blockSize);
+    expect(topPct).toBeLessThanOrEqual(97);
+    expect(topPct + sizePct).toBeLessThanOrEqual(100);
+  });
 });

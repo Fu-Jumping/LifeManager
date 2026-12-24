@@ -119,8 +119,15 @@ export const useFocusZenAndShortcuts = (
   }, [leftOpen, railWake, zenAuto, immersive]);
 
   const syncCollapse = React.useCallback((nextLeftOpen: boolean, nextWake: boolean) => {
+    stateRef.current = {
+      ...stateRef.current,
+      leftOpen: nextLeftOpen,
+      railWake: nextWake,
+      zenAuto: false,
+    };
     setLeftOpen(nextLeftOpen);
     setRailWake(nextWake);
+    setZenAuto(false);
   }, []);
 
   /* 开始专注自动收栏；暂停 / 结束还原（原型 30204-30217） */
@@ -133,8 +140,6 @@ export const useFocusZenAndShortcuts = (
     if (becameRunning && stateRef.current.leftOpen) {
       setLeftOpen(false);
       setRailWake(false);
-      setZenAuto(true);
-    } else if (becameRunning) {
       setZenAuto(true);
     }
     if ((becamePaused || becameEnded) && stateRef.current.zenAuto) {

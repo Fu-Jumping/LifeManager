@@ -55,6 +55,28 @@ const canStartFocus = (selection: FocusSelection): boolean => {
   return false;
 };
 
+const isSameSelection = (left: FocusSelection, right: FocusSelection): boolean => {
+  if (left === right) return true;
+  if (!left || !right || left.type !== right.type || left.label !== right.label) return false;
+  if (left.type === 'task' && right.type === 'task') return left.taskId === right.taskId;
+  if (left.type === 'habit' && right.type === 'habit') return left.habitId === right.habitId;
+  return true;
+};
+
+const hasPendingExternalStart = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      window.localStorage.getItem('focus_initial_task')
+      || window.localStorage.getItem('pendingFocusTaskId')
+      || window.localStorage.getItem('focus_initial_habit')
+      || window.localStorage.getItem('pendingFocusHabitId'),
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const useFocusTimerController = (
   options: UseFocusTimerControllerOptions,
 ): UseFocusTimerControllerResult => {
@@ -72,10 +94,12 @@ export const useFocusTimerController = (
   const mode = modeState;
   const snapshot = bridge.snapshot ?? focusSessionFallbackSnapshot;
   const latestSnapshotRef = React.useRef(snapshot);
-
-  React.useEffect(() => {
-    latestSnapshotRef.current = snapshot;
-  }, [snapshot]);
+  latestSnapshotRef.current = snapshot;
+  const optionsSelectionRef = React.useRef(options.selection);
+  optionsSelectionRef.current = options.selection;
+  const onSelectionChangeRef = React.useRef(options.onSelectionChange);
+  onSelectionChangeRef.current = options.onSelectionChange;
+  const hasReconciledHydrationRef = React.useRef(false);
 
   const isSessionLocked = snapshot.status === 'running' || snapshot.status === 'paused';
   const completedKey = snapshot.status === 'completed'
@@ -141,23 +165,49 @@ export const useFocusTimerController = (
   }), [customMinutes, idleInitialTimeSeconds, mode, options.selection]);
 
   React.useEffect(() => {
-    if (!bridge.hydrated || snapshot.status !== 'idle') return;
+    if (!bridge.hydrated) return;
+
+    if (!hasReconciledHydrationRef.current) {
+      hasReconciledHydrationRef.current = true;
+      const hydratedSelection = latestSnapshotRef.current.selection;
+      if (
+        snapshot.status === 'idle'
+        && optionsSelectionRef.current === null
+        && hydratedSelection !== null
+        && !hasPendingExternalStart()
+      ) {
+        onSelectionChangeRef.current(hydratedSelection);
+        return;
+      }
+    }
+
+    if (snapshot.status !== 'idle') return;
+    if (optionsSelectionRef.current === null && hasPendingExternalStart()) return;
     void Promise.resolve(window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload())).catch((error) => {
       console.warn('Failed to update idle focus preview:', error);
     });
   }, [bridge.hydrated, buildIdlePreviewPayload, snapshot.status]);
 
-  const reset = React.useCallback(() => {
-    if (actionInFlightRef.current) return;
-    if (snapshot.status === 'running' || snapshot.status === 'paused') {
-      actionInFlightRef.current = true;
-      void bridge.stop({ save: false })
-        .catch((error) => {
-          options.onError(toAppUserFriendlyError(error, '重置专注失败，请重试'));
-        })
-        .finally(() => {
-          actionInFlightRef.current = false;
-        });
+  React.useEffect(() => {
+    if (!bridge.hydrated || !isSharedSessionVisible || !snapshot.selection) return;
+    if (isSameSelection(optionsSelectionRef.current, snapshot.selection)) return;
+    onSelectionChangeRef.current(snapshot.selection);
+  }, [bridge.hydrated, isSharedSessionVisible, snapshot.selection]);
+
+  const reset = React.useCallback(async (): Promise<boolean> => {
+    if (actionInFlightRef.current) return false;
+    if (snapshot.status !== 'running' && snapshot.status !== 'paused') {
+      return false;
+    }
+    actionInFlightRef.current = true;
+    try {
+      await bridge.stop({ save: false });
+      return true;
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '重置专注失败，请重试'));
+      return false;
+    } finally {
+      actionInFlightRef.current = false;
     }
   }, [bridge, options, snapshot.status]);
 

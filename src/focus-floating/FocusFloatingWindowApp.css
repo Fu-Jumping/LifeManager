@@ -302,6 +302,16 @@ html.focus-floating-window-html body,
   flex-basis: 22px;
 }
 
+.focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__notice {
+  top: 0;
+  bottom: 0;
+  right: 32px;
+  margin-block: auto;
+  max-width: min(136px, calc(100vw - 44px));
+  z-index: 10;
+  background: color-mix(in srgb, var(--floating-paper-accent) 14%, var(--floating-paper-surface));
+}
+
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__ring-svg {
   opacity: 0.9;
 }

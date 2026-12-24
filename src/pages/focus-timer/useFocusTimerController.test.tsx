@@ -580,4 +580,78 @@ describe('useFocusTimerController', () => {
     });
     expect(onInfo).toHaveBeenCalledWith('时间太短，不保存记录');
   });
+
+  it('FOC-7: hydrates selection from main-process snapshot on remount without wiping idle preview, and retains active selection after stop', () => {
+    bridgeHydrated = false;
+    bridgeSnapshot = createSnapshot({
+      status: 'idle',
+      selection: taskSelection,
+    });
+    const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      focusSessionSetIdlePreview,
+    };
+
+    const { result, rerender } = renderController(null);
+    expect(focusSessionSetIdlePreview).not.toHaveBeenCalled();
+
+    // Path A: bridge finishes hydrating while idle with non-null snapshot.selection -> hydrates local selection without sending selection: null
+    bridgeHydrated = true;
+    rerender();
+    expect(result.current.state.selection).toEqual(taskSelection);
+    expect(focusSessionSetIdlePreview).not.toHaveBeenCalledWith(expect.objectContaining({
+      selection: null,
+    }));
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledWith(expect.objectContaining({
+      selection: taskSelection,
+    }));
+
+    // Path B: remount while active with local selection null, then stop -> retains taskSelection instead of falling back to null
+    bridgeHydrated = true;
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+    });
+    const activeHook = renderController(null);
+    expect(activeHook.result.current.state.selection).toEqual(taskSelection);
+
+    bridgeSnapshot = createSnapshot({
+      status: 'idle',
+      hasStarted: false,
+      isActive: false,
+      selection: null,
+      lastEvent: 'stopped',
+    });
+    activeHook.rerender();
+    expect(activeHook.result.current.state.selection).toEqual(taskSelection);
+  });
+
+  it('FOC-16: reset() returns Promise<boolean> reflecting whether bridge.stop({ save: false }) ran and succeeded', async () => {
+    const onError = vi.fn();
+    bridgeSnapshot = createSnapshot({ status: 'idle' });
+    const { result, rerender } = renderController(taskSelection, { onError });
+
+    // Idle state -> returns false without calling bridge.stop
+    await expect(result.current.reset()).resolves.toBe(false);
+    expect(bridgeStop).not.toHaveBeenCalled();
+
+    // Running state -> bridge.stop rejects -> returns false and reports error
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+    });
+    rerender();
+    bridgeStop.mockRejectedValueOnce(new Error('IPC error'));
+    await expect(result.current.reset()).resolves.toBe(false);
+    expect(onError).toHaveBeenCalledWith('重置专注失败，请重试');
+
+    // Running state -> bridge.stop succeeds -> returns true
+    bridgeStop.mockResolvedValueOnce(createSnapshot({ status: 'idle', lastEvent: 'stopped' }));
+    await expect(result.current.reset()).resolves.toBe(true);
+    expect(bridgeStop).toHaveBeenLastCalledWith({ save: false });
+  });
 });

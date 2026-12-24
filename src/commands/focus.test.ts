@@ -752,4 +752,125 @@ describe('focus commands', () => {
     });
     expect(deps.habitRepo.writeHabitRecords).not.toHaveBeenCalled();
   });
+
+  it('FOC-2: keeps FocusLog.habitId metadata without injecting raw focus minutes into count or boolean habit records', async () => {
+    const countHabit: Habit = {
+      id: 'habit-count',
+      title: '喝水',
+      type: 'count',
+      goal: 8,
+      unit: '杯',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-27T00:00:00.000Z',
+      updatedAt: '2026-05-27T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const booleanHabit: Habit = {
+      id: 'habit-bool',
+      title: '早起打卡',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-27T00:00:00.000Z',
+      updatedAt: '2026-05-27T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const timeHabit: Habit = {
+      id: 'habit-time',
+      title: '阅读',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-27T00:00:00.000Z',
+      updatedAt: '2026-05-27T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const existingCountRecord: HabitRecord = {
+      id: 'hr-count',
+      habitId: 'habit-count',
+      date: '2026-05-27',
+      value: 3,
+      completed: false,
+      createdAt: '2026-05-27T08:00:00.000Z',
+      updatedAt: '2026-05-27T08:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const snapshot: DBData = {
+      tasks: [],
+      habits: [countHabit, booleanHabit, timeHabit],
+      habitRecords: [existingCountRecord],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+    const deps = createBaseDeps(snapshot);
+    let seq = 0;
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => `foc2-${++seq}`,
+      now: () => '2026-05-27T10:30:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-05-27',
+      startTime: '09:00',
+      endTime: '09:25',
+      duration: 25,
+      tag: '喝水',
+      habitId: 'habit-count',
+    });
+    expect(deps.focusRepo.writeAll).toHaveBeenLastCalledWith([
+      expect.objectContaining({ habitId: 'habit-count', duration: 25 }),
+    ]);
+    expect(deps.habitRepo.writeHabitRecords).not.toHaveBeenCalled();
+
+    await commands.addFocusSession({
+      date: '2026-05-27',
+      startTime: '10:00',
+      endTime: '10:25',
+      duration: 25,
+      tag: '早起打卡',
+      habitId: 'habit-bool',
+    });
+    expect(deps.focusRepo.writeAll).toHaveBeenLastCalledWith([
+      expect.objectContaining({ habitId: 'habit-bool', duration: 25 }),
+    ]);
+    expect(deps.habitRepo.writeHabitRecords).not.toHaveBeenCalled();
+
+    // Time-based habit still accumulates focus minutes normally
+    await commands.addFocusSession({
+      date: '2026-05-27',
+      startTime: '11:00',
+      endTime: '11:30',
+      duration: 30,
+      tag: '阅读',
+      habitId: 'habit-time',
+    });
+    expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledTimes(1);
+    expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledWith(expect.arrayContaining([
+      existingCountRecord,
+      expect.objectContaining({
+        habitId: 'habit-time',
+        date: '2026-05-27',
+        value: 30,
+        completed: true,
+      }),
+    ]));
+  });
 });

@@ -142,8 +142,11 @@ const useOverflowMarquee = (text: string, enabled: boolean) => {
       const extraMarqueePadding = element.classList.contains('is-marquee') && span
         ? Number.parseFloat(window.getComputedStyle(span).paddingRight || '0') || 0
         : 0;
-      const contentWidth = element.scrollWidth - extraMarqueePadding;
-      setIsOverflowing(contentWidth > element.clientWidth + 1);
+      const intrinsicWidth = Math.max(
+        span?.scrollWidth ?? 0,
+        element.scrollWidth - horizontalPadding,
+      ) - extraMarqueePadding;
+      setIsOverflowing(intrinsicWidth > visibleWidth + 1);
     };
 
     update();

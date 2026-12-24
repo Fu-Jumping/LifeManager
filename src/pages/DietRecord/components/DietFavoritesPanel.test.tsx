@@ -358,4 +358,58 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     });
     expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
+
+  it('HLT-11: matches case/whitespace variants in buildLatestMealTypeMap and favorite quick-log meal type lookup', async () => {
+    const map = buildLatestMealTypeMap(
+      [favorite({ name: 'Coffee Latte' })],
+      [
+        {
+          id: 'r-coffee',
+          date: '2026-03-05',
+          time: '08:15',
+          type: 'breakfast',
+          name: '  coffee   latte ',
+          icons: [],
+          tags: [],
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+      ],
+    );
+    expect(map.get('coffee latte')).toBe('breakfast');
+    expect(map.get('Coffee Latte')).toBe('breakfast');
+
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite({ id: 'fav-coffee', name: 'Coffee Latte' })],
+      dietRecords: [
+        {
+          id: 'r-coffee',
+          date: '2026-03-05',
+          time: '08:15',
+          type: 'breakfast',
+          name: 'coffee   latte',
+          icons: [],
+          tags: [],
+          createdAt: '',
+          updatedAt: '',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderPanel();
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    expect(rows.querySelector('.fav-period-icon')).toHaveAttribute('title', '早餐');
+
+    fireEvent.click(screen.getByTestId('diet-fav-band-log-fav-coffee'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Coffee Latte',
+          type: 'breakfast',
+        }),
+      );
+    });
+  });
 });

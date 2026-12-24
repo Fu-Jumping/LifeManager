@@ -997,11 +997,13 @@ const buildDimensionCharts = (
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}饮水分布（mL）`}
           vals={model.waterBucketSeries}
           labels={bucketLabels}
-          note={`平均 ${model.avgWaterPerDay} mL`}
+          note={model.rangeType === 'today'
+            ? `今日累计 ${model.waterGoalStats.totalMl} / ${model.waterGoal} mL`
+            : `平均 ${model.avgWaterPerDay} mL`}
           unit="mL"
-          // 饮水目标来自健康页真实设置（settings.diet.dailyWaterGoal），对应原型「达标线」虚线。
-          target={model.waterGoal}
-          targetLabel={`达标线 ${model.waterGoal} mL`}
+          // 今日视图柱子为 2 小时分段水量，不叠加全天达标线；其余区间柱子为日均水量，叠加真实日饮水目标线。
+          target={model.rangeType === 'today' ? null : model.waterGoal}
+          targetLabel={model.rangeType === 'today' ? undefined : `达标线 ${model.waterGoal} mL`}
           wide={isWideTrend}
           tip={tip}
         />,
@@ -1148,7 +1150,7 @@ const buildKpiCells = (
       return [
         { label: '日均饮水', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
         { label: '日均餐次', value: <>{model.elapsedDaysCount > 0 ? Math.round((mealCount / model.elapsedDaysCount) * 10) / 10 : 0}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
-        { label: '外食比例', value: `${model.takeoutRate}%`, note: `记录 ${model.dietRecordCount} 餐` },
+        { label: '外食比例', value: `${model.diningOutRate}%`, note: `记录 ${model.dietRecordCount} 餐` },
         { label: '饮食支出', value: <>{model.dietCostTotal}<KpiUnit>元</KpiUnit></>, note: `${short}合计` },
       ];
     }

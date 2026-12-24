@@ -262,10 +262,22 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   }, [favoritesApi.favorites]);
 
   const [isFocusedWithin, setIsFocusedWithin] = useState(false);
+  const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const [tagsSelectOpen, setTagsSelectOpen] = useState(false);
+  const [timeEdited, setTimeEdited] = useState(false);
   const nameValue = Form.useWatch('name', form) ?? '';
+  const tagsValue = Form.useWatch('tags', form) as FoodSource[] | undefined;
+  const costValue = Form.useWatch('cost', form) as number | null | undefined;
+  const hasNonEmptyTags = Array.isArray(tagsValue) && tagsValue.length > 0;
+  const hasNonEmptyCost = typeof costValue === 'number' && Number.isFinite(costValue);
   const isComposerOpen =
     Boolean(String(nameValue).trim())
     || isFocusedWithin
+    || timePickerOpen
+    || tagsSelectOpen
+    || timeEdited
+    || hasNonEmptyTags
+    || hasNonEmptyCost
     || Boolean(editingRecord)
     || Boolean(effectiveActiveFavorite)
     || prefillActive
@@ -277,6 +289,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     hasUserChangedTimeRef.current = false;
     hasUserChangedTypeRef.current = false;
     hasPrefilledSlotRef.current = false;
+    setTimePickerOpen(false);
+    setTagsSelectOpen(false);
+    setTimeEdited(false);
     const now = dayjs();
     form.setFieldsValue({
       time: now,
@@ -333,7 +348,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const keepType = hasPrefilledSlotRef.current || hasUserChangedTypeRef.current;
       const currentTime = form.getFieldValue('time');
       const currentType = form.getFieldValue('type');
-      const latestType = latestMealTypesRef.current.get(effectiveActiveFavorite.name);
+      const latestType =
+        latestMealTypesRef.current.get(normalizeFavoriteNameKey(effectiveActiveFavorite.name))
+        ?? latestMealTypesRef.current.get(effectiveActiveFavorite.name);
       const fallbackType = latestType ?? inferMealTypeByHour(dayjs().hour());
       if (!keepType && latestType) {
         hasUserChangedTypeRef.current = true;
@@ -740,8 +757,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   classNames={timePickerClassNames}
                   aria-label="用餐时间"
                   allowClear={false}
+                  onOpenChange={setTimePickerOpen}
                   onChange={() => {
                     hasUserChangedTimeRef.current = true;
+                    setTimeEdited(true);
                   }}
                 />
               </Form.Item>
@@ -765,6 +784,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   className="composer-ant-select"
                   classNames={selectClassNames}
                   aria-label="这顿饭的标签"
+                  onOpenChange={setTagsSelectOpen}
                 />
               </Form.Item>
             </div>

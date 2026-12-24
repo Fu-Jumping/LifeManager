@@ -32,8 +32,12 @@ export const buildLatestMealTypeMap = (
     if (favorite.deletedAt) {
       return;
     }
+    const favoriteKey = normalizeFavoriteNameKey(favorite.name);
+    if (!favoriteKey) {
+      return;
+    }
     const latest = dietRecords
-      .filter((record) => !record.deletedAt && record.name === favorite.name)
+      .filter((record) => !record.deletedAt && normalizeFavoriteNameKey(record.name) === favoriteKey)
       .sort((left, right) => {
         const dateCmp = right.date.localeCompare(left.date);
         if (dateCmp !== 0) {
@@ -49,7 +53,10 @@ export const buildLatestMealTypeMap = (
         return rightMin - leftMin;
       })[0];
     if (latest) {
-      map.set(favorite.name, latest.type);
+      map.set(favoriteKey, latest.type);
+      if (favorite.name !== favoriteKey) {
+        map.set(favorite.name, latest.type);
+      }
     }
   });
   return map;
@@ -307,8 +314,10 @@ export const useDietFavorites = ({
     }
     quickLoggingIdsRef.current.add(favorite.id);
     const isToday = isLogicalToday(quickLogDate, dayStartHour);
-    const mealType = latestMealTypes.get(favorite.name)
-      ?? (isToday ? inferMealTypeByHour(dayjs().hour()) : 'lunch' as MealType);
+    const mealType = (
+      latestMealTypes.get(normalizeFavoriteNameKey(favorite.name))
+      ?? latestMealTypes.get(favorite.name)
+    ) ?? (isToday ? inferMealTypeByHour(dayjs().hour()) : 'lunch' as MealType);
     const time = isToday ? dayjs().format('HH:mm') : '12:30';
     const nowIso = new Date().toISOString();
     const record: DietRecord = {

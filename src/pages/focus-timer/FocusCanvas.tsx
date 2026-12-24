@@ -174,7 +174,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
     ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
     : '纸面';
   const rotateLabel = media.bgMode === 'random_timer'
-    ? (media.bgTimerInterval < 1 ? `${media.bgTimerInterval * 60}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
+    ? (media.bgTimerInterval < 1 ? `${Math.round(media.bgTimerInterval * 60)}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
     : '';
   const timerText = state.mode === 'pomodoro'
     ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮`
@@ -324,7 +324,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
                 </div>
               ) : null}
               <div className="focus-clock-sub" id="focus-clock-sub" data-testid="focus-clock-sub">
-                {state.hasStarted || timeDisplay.clockMode !== 'timer'
+                {state.hasStarted || state.status === 'completed' || timeDisplay.clockMode !== 'timer'
                   ? timeDisplay.modeStatusText
                   : buildFocusIdleClockSub(
                       state.mode,

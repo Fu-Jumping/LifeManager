@@ -104,6 +104,42 @@ describe('FocusLeftRail 快速输入（原型 24098-24100）', () => {
     renderRail({ targets: { tasks: [], habits: [], activeTab: 'habits', dbLoaded: true } });
     expect(screen.getByText('今天没有打卡习惯。')).toBeInTheDocument();
   });
+
+  it('FOC-13: displays progress subtitle and count column for time-based habits in FocusTargetRow', () => {
+    renderRail({
+      targets: {
+        tasks: [],
+        habits: [
+          {
+            id: 'h-time-1',
+            title: '深度阅读',
+            type: 'time',
+            goal: 30,
+            unit: '分钟',
+            currentValue: 20,
+            completed: false,
+            sourceHabit: {
+              id: 'h-time-1',
+              title: '深度阅读',
+              type: 'time',
+              goal: 30,
+              unit: '分钟',
+              frequency: { type: 'daily' },
+              archived: false,
+              createdAt: '2026-12-06T08:00:00.000Z',
+            },
+          },
+        ],
+        activeTab: 'habits',
+        dbLoaded: true,
+      },
+    });
+
+    const row = screen.getByTestId('focus-target-habit');
+    expect(row).toHaveTextContent('深度阅读');
+    expect(row).toHaveTextContent('20/30 分钟');
+    expect(row.querySelector('.focus-target-flat-row__count')).toHaveTextContent('20/30');
+  });
 });
 
 describe('useFocusRecentResizer 最近记录分隔线（原型 7929-7944）', () => {

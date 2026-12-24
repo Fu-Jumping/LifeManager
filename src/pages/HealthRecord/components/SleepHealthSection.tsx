@@ -20,6 +20,8 @@ import {
   resolveNapMinutes,
   resolveSingleNapMinutes,
   resolveSleepWindow,
+  SLEEP_CHART_SPAN,
+  SLEEP_CHART_START,
   sleepChartPct,
   weekdayLabel,
 } from './healthMetrics';
@@ -61,6 +63,7 @@ const QUICK_RECORD_LATENCY_MINUTES = 15;
 const QUICK_RECORD_MIN_NET_MINUTES = 60;
 const QUICK_RECORD_MAX_DURATION_MINUTES = 1435;
 const QUICK_RECORD_MAX_NET_MINUTES = QUICK_RECORD_MAX_DURATION_MINUTES - QUICK_RECORD_LATENCY_MINUTES;
+const SLEEP_CHART_END = SLEEP_CHART_START + SLEEP_CHART_SPAN;
 
 const formatDuration = (minutes: number): string => fmtDur(minutes);
 const formatTrendRangeLabel = (startDate: string, endDate: string): string =>
@@ -97,6 +100,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const fetchSeqRef = useRef(0);
   const quickRecordingRef = useRef(false);
+  const openingEditorRef = useRef(false);
   const selectedDateRef = useRef(selectedDateText);
   selectedDateRef.current = selectedDateText;
   const pendingMemoRef = useRef<{ value: string; record: SleepRecord } | null>(null);
@@ -161,7 +165,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         const nextRecord: SleepRecord = {
           ...base,
           memo: nextMemo,
-          source: base.source ?? 'manual',
+          source: 'manual',
           sourceUpdatedAt: nowIso,
           updatedAt: nowIso,
         };
@@ -196,7 +200,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     const nextRecord: SleepRecord = {
       ...currentBase,
       ...patch,
-      source: currentBase.source ?? 'manual',
+      source: 'manual',
       sourceUpdatedAt: nowIso,
       updatedAt: nowIso,
     };
@@ -265,6 +269,48 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
     commitSleepPatch(patch);
   }, [commitSleepPatch]);
+
+  const openFullEditor = useCallback(async () => {
+    if (openingEditorRef.current || editorVisible) return;
+    const targetDate = selectedDateRef.current;
+
+    if (pendingMemoRef.current) {
+      window.clearTimeout(memoTimerRef.current);
+      memoTimerRef.current = 0;
+      const pendingMemo = pendingMemoRef.current;
+      pendingMemoRef.current = null;
+      const nextMemo = pendingMemo.value.trim() || undefined;
+      const base =
+        pendingRecordRef.current
+        && pendingRecordRef.current.id === pendingMemo.record.id
+        && pendingRecordRef.current.date === pendingMemo.record.date
+          ? pendingRecordRef.current
+          : pendingMemo.record;
+      const prevMemo = base.memo?.trim() || undefined;
+      if (nextMemo !== prevMemo) {
+        commitSleepPatch({ memo: nextMemo }, base);
+      } else {
+        setMemoDraft(null);
+      }
+    }
+
+    if (inFlightCountRef.current === 0) {
+      setEditorVisible(true);
+      return;
+    }
+
+    openingEditorRef.current = true;
+    try {
+      while (inFlightCountRef.current > 0) {
+        await saveQueueRef.current;
+      }
+    } finally {
+      openingEditorRef.current = false;
+    }
+    if (mountedRef.current && selectedDateRef.current === targetDate) {
+      setEditorVisible(true);
+    }
+  }, [commitSleepPatch, editorVisible]);
 
   useEffect(() => {
     if (!selectedRecord) {
@@ -469,7 +515,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   type="button"
                   className="health-btn health-btn--quiet health-btn--xs"
                   data-testid="sleep-full-edit-button"
-                  onClick={() => setEditorVisible(true)}
+                  onClick={() => void openFullEditor()}
                 >
                   完整编辑
                 </button>
@@ -543,7 +589,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     mode="outlined"
                     intent="themed"
                     icon="edit"
-                    onClick={() => setEditorVisible(true)}
+                    onClick={() => void openFullEditor()}
                   >
                     补充夜间睡眠
                   </DSButton>
@@ -745,7 +791,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               type="button"
               className="health-btn health-btn--quiet"
               data-testid="sleep-empty-record"
-              onClick={() => setEditorVisible(true)}
+              onClick={() => void openFullEditor()}
             >
               记录睡眠
             </button>
@@ -812,8 +858,15 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 const hasNightBar = Boolean(win && !win.isNapOnly && win.inBed > 0);
                 const normalizedBed = hasNightBar && win ? (win.bed < 720 ? win.bed + 1440 : win.bed) : 0;
                 const normalizedWake = hasNightBar && win ? normalizedBed + win.inBed : 0;
-                const top = hasNightBar ? sleepChartPct(normalizedBed) : 0;
-                const bottom = hasNightBar ? sleepChartPct(normalizedWake) : 0;
+                const intersectsChartWindow = hasNightBar
+                  && normalizedWake > SLEEP_CHART_START
+                  && normalizedBed < SLEEP_CHART_END;
+                const rawTop = intersectsChartWindow ? sleepChartPct(normalizedBed) : 0;
+                const rawBottom = intersectsChartWindow ? sleepChartPct(normalizedWake) : 0;
+                const barTop = intersectsChartWindow ? Math.min(rawTop, 97) : 0;
+                const barSize = intersectsChartWindow
+                  ? Math.min(100 - barTop, Math.max(3, rawBottom - barTop))
+                  : 0;
                 const dayLabel = day.date.slice(5).replace('-', '/');
                 const weekday = day.date === resolvedTodayText ? '今天' : weekdayLabel(day.date);
                 const colSummaryLabel = win
@@ -845,10 +898,16 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     }}
                   >
                     <div className="chart-slot">
-                      {hasNightBar ? (
+                      {intersectsChartWindow ? (
                         <div
                           className="chart-bar"
-                          style={{ insetBlockStart: `${top}%`, blockSize: `${Math.max(3, bottom - top)}%` }}
+                          style={{ insetBlockStart: `${barTop}%`, blockSize: `${barSize}%` }}
+                        />
+                      ) : hasNightBar ? (
+                        <span
+                          className="chart-out-of-range"
+                          data-testid="sleep-chart-out-of-range"
+                          aria-hidden="true"
                         />
                       ) : (
                         <span className="chart-missing" />
@@ -868,9 +927,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               const tipWin = resolveSleepWindow(tipRecord);
               const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
               const colCount = chartDays.length || 1;
-              const tipTop = tipWin.isNapOnly
-                ? 50
-                : sleepChartPct(tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed);
+              const tipNormalizedBed = tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed;
+              const tipNormalizedWake = tipNormalizedBed + tipWin.inBed;
+              const tipInWindow = !tipWin.isNapOnly
+                && tipWin.inBed > 0
+                && tipNormalizedWake > SLEEP_CHART_START
+                && tipNormalizedBed < SLEEP_CHART_END;
+              const tipTop = tipInWindow ? sleepChartPct(tipNormalizedBed) : 50;
               const tipQualityText = typeof tipRecord.quality === 'number' && Number.isFinite(tipRecord.quality)
                 ? tipRecord.quality
                 : '-';

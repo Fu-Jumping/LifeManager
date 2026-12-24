@@ -58,7 +58,7 @@ export interface UseFocusTimerControllerResult {
   pause: () => void;
   resume: () => void;
   requestStop: () => void;
-  reset: () => void;
+  reset: () => Promise<boolean>;
   rejectExternalStartIfBusy: () => boolean;
   showFloating: () => Promise<boolean>;
   toggleFloating: () => Promise<boolean>;

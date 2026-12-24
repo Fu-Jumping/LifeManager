@@ -18,9 +18,10 @@ import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRan
 import {
   calculateSleepTrendMetricsFromRecords,
   dedupeSleepRecordsByDate,
+  hasMainNightSleepRecord,
 } from '../../services/wellnessTrends';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
-import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
+import { isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../../utils/syncFilters';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { useTheme } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
@@ -29,10 +30,12 @@ import { DSButton } from '../../components/design-system';
 import StatisticsScene from './StatisticsScene';
 import StatExportModal from './components/StatExportModal';
 import {
+  enumerateDatesInRange,
   resolveInitialStatisticsRange,
   resolveStatisticsRangeForType,
   type StatisticsDateRange,
 } from './statisticsRange';
+import { buildHabitRangeStats } from './statisticsMetrics';
 import {
   buildCountProgressTrend,
   resolveStatisticsExportTarget,
@@ -486,21 +489,23 @@ const HiddenExportArea: React.FC<{
       ? Math.round((taskSummary.completed / taskSummary.total) * 100)
       : 0;
 
-    const habitStats = (data.habits || [])
-      .filter(isActiveHabit)
-      .map((habit) => {
-        const completedDays = (data.habitRecords || []).filter((record) =>
-          record.habitId === habit.id
-          && record.date >= startStr
-          && record.date <= endStr
-          && record.completed
-          && isActiveHabitRecord(record),
-        ).length;
-
+    const elapsedDates = effectiveEndStr < startStr
+      ? []
+      : enumerateDatesInRange([rangeStart.startOf('day'), dayjs(effectiveEndStr).startOf('day')]);
+    const habitRangeStats = buildHabitRangeStats(
+      data.habits || [],
+      data.habitRecords || [],
+      elapsedDates,
+      dayStartHour,
+    );
+    const activeHabitById = new Map((data.habits || []).filter(isActiveHabit).map((habit) => [habit.id, habit]));
+    const habitStats = habitRangeStats.perHabit
+      .map((stat) => {
+        const habit = activeHabitById.get(stat.habitId)!;
         return {
           id: habit.id,
           title: habit.title,
-          completedDays,
+          completedDays: stat.completedDays,
           goal: habit.goal,
           unit: habit.unit,
           color: habit.color,
@@ -513,9 +518,7 @@ const HiddenExportArea: React.FC<{
         (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
       ),
     );
-    const nightSleepRecords = dedupedSleepRecords.filter(
-      (record) => Number.isFinite(record.duration) && record.duration > 0,
-    );
+    const nightSleepRecords = dedupedSleepRecords.filter(hasMainNightSleepRecord);
     const nightSleepMetrics = calculateSleepTrendMetricsFromRecords(nightSleepRecords);
     const avgSleepDuration = nightSleepMetrics.averageDurationMinutes !== null
       ? Math.round(nightSleepMetrics.averageDurationMinutes)
@@ -559,7 +562,7 @@ const HiddenExportArea: React.FC<{
 
     const progressTasks = (targetType === 'month'
       ? getProjectTasksForMonthExport(data.tasks || [])
-      : getWeeklyProjectCollections(data.tasks || [], startStr, endStr))
+      : getWeeklyProjectCollections(data.tasks || [], startStr, endStr, dayStartHour))
       .map((task) => {
         const countTrend = task.progressConfig?.type === 'time'
           ? null

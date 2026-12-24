@@ -731,4 +731,44 @@ describe('SleepRecordModal command wiring', () => {
     expect(await screen.findByText('请选择起床时间')).toBeInTheDocument();
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
   });
+
+  it('HLT-1: promotes source from import-* to manual on explicit user save', async () => {
+    const onSuccess = vi.fn();
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-imported',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          tags: [],
+          source: 'import-huawei',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T07:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal({ onSuccess });
+    await screen.findByText('8h 0m');
+    await waitForSystemValues();
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await clickWithAct(saveButton);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-imported',
+          source: 'manual',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 });

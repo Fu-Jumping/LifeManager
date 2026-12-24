@@ -243,4 +243,50 @@ describe('dailySummaryExport', () => {
       'recurring-tomorrow:2026-12-18',
     ]);
   });
+
+  it('HLT-12: forwards dayStartHour to getDailyProjectCollections for late-night projects without explicit startDate', () => {
+    const lateNightCreatedAt = new Date(2026, 11, 18, 1, 30, 0).toISOString();
+    const dbData: DBData = {
+      tasks: [
+        {
+          id: 'proj-late-night',
+          title: '深夜新建项目',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'progress',
+          progressConfig: { type: 'count', total: 10, currentCount: 2, unit: '章' },
+          projectMeta: { kind: 'continuous', status: 'in_progress' },
+          timeSpent: 0,
+          createdAt: lateNightCreatedAt,
+          updatedAt: lateNightCreatedAt,
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: {
+        general: {},
+        schedule: { startOfWeek: 1, dayStartHour: 4 },
+        focus: {},
+        notifications: {},
+        interface: {},
+        diet: {},
+      } as DBData['settings'],
+    };
+
+    const resultWithDayStart = buildDailySummaryExportData(dbData, '2026-12-17');
+    expect(resultWithDayStart.tasks.map((task) => task.id)).toContain('proj-late-night');
+
+    const resultWithZeroDayStart = buildDailySummaryExportData(dbData, '2026-12-17', 0);
+    expect(resultWithZeroDayStart.tasks.map((task) => task.id)).not.toContain('proj-late-night');
+  });
 });

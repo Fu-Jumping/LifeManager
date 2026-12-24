@@ -155,5 +155,57 @@ describe('runExportWithDefaultPath', () => {
     expect(persist).not.toHaveBeenCalled();
     expect(saveImage).not.toHaveBeenCalled();
   });
+
+  it('HLT-14: distinguishes button click on 本次仅导出 (0 args) from Esc/X dismiss (triggerCancel function arg) and resolves awaitConfirm', async () => {
+    const destroy = vi.fn();
+    let capturedCfg: any;
+    const confirm = vi.fn((cfg: any) => {
+      capturedCfg = cfg;
+      return { destroy };
+    });
+    const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'C:\\temp\\x.png' }));
+    const notify = vi.fn();
+
+    // 1. Esc / close button dismiss: AntD invokes onCancel(() => {}) -> must NOT call saveImage and MUST resolve awaitConfirm
+    const dismissPromise = runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+      awaitConfirm: true,
+    });
+
+    expect(capturedCfg.closable).toBe(true);
+    expect(capturedCfg.maskClosable).toBe(false);
+    expect(capturedCfg.onCancel.length).toBe(0);
+
+    await capturedCfg.onCancel(() => {});
+    await expect(dismissPromise).resolves.toBeUndefined();
+    expect(saveImage).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+
+    // 2. Explicit click on 本次仅导出 button: AntD ActionButton invokes onCancel() with 0 args -> calls saveImage
+    const exportOnlyPromise = runExportWithDefaultPath({
+      exportPath: undefined,
+      confirm,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+      awaitConfirm: true,
+    });
+
+    await capturedCfg.onCancel();
+    await expect(exportOnlyPromise).resolves.toBeUndefined();
+    expect(saveImage).toHaveBeenCalledTimes(1);
+    expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png');
+    expect(notify).toHaveBeenCalledWith('success', '导出成功！');
+  });
 });
 

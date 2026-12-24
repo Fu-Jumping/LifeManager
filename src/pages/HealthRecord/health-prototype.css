@@ -2199,6 +2199,7 @@ select.chip:focus {
 .chart-slot {
   position: relative;
   block-size: var(--slot-h);
+  overflow: hidden;
 }
 
 .chart-bar {
@@ -2218,6 +2219,30 @@ select.chip:focus {
 .chart-col.is-selected .chart-bar {
   background: var(--h-accent);
   box-shadow: 0 0 0 3px var(--h-accent-soft);
+}
+
+.chart-out-of-range {
+  position: absolute;
+  inset-inline: 28%;
+  inset-block-start: 50%;
+  block-size: 10px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  border: 1.5px dashed color-mix(in srgb, var(--h-accent) 68%, var(--h-bg));
+  background: var(--h-accent-soft);
+  box-sizing: border-box;
+  transition: border-color 140ms var(--lm-ease), transform 140ms var(--lm-ease);
+}
+
+.chart-col:hover .chart-out-of-range,
+.chart-col:focus-visible .chart-out-of-range {
+  border-color: var(--h-accent);
+  transform: translateY(-50%) scaleX(1.08);
+}
+
+.chart-col.is-selected .chart-out-of-range {
+  border-color: var(--h-accent);
+  box-shadow: 0 0 0 2px var(--h-accent-soft);
 }
 
 .chart-missing {

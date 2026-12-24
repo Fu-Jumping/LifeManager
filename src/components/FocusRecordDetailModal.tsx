@@ -12,6 +12,7 @@ import {
   isFocusLogDraftInFuture,
   resolveFocusFormTimeRange,
 } from '../utils/focusLogForm';
+import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
 import { formatLogicalDate, resolveLogicalDate } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
@@ -100,6 +101,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const { message: messageApi, modal } = App.useApp();
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
+  const baselineContentRef = useRef('');
   const notifyMessage = (type: 'success' | 'error', text: string) => {
     const fn = messageApi?.[type];
     if (typeof fn === 'function') {
@@ -129,6 +131,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     if (!visible) {
       form.resetFields();
       setContent('');
+      baselineContentRef.current = '';
       setLastDurationType('auto');
       submittingRef.current = false;
       setConfirmLoading(false);
@@ -177,7 +180,9 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
     if (record) {
       const isCrossMidnight = isFocusLogCrossMidnight(record.startTime, record.endTime, dayStartHourRef.current);
-      setContent(record.content || '');
+      const initialContent = record.content || '';
+      baselineContentRef.current = initialContent;
+      setContent(initialContent);
       form.resetFields();
       form.setFieldsValue({
         date: dayjs(record.date),
@@ -192,6 +197,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       });
     } else {
       form.resetFields();
+      baselineContentRef.current = '';
       setContent('');
     }
 
@@ -290,12 +296,29 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       }
 
       if (!values.isConcurrent && latestDb) {
-        const excludeIds = Array.from(new Set([
-          record.id,
-          ...(record.sessionId
-            ? latestDb.focusLogs.filter((item) => item.sessionId === record.sessionId).map((item) => item.id)
-            : []),
-        ]));
+        const excludeIds: string[] = [record.id];
+        if (record.sessionId) {
+          const splitSlices = splitFocusSpanAcrossMidnight(updatedDraft, {
+            dayStartHour: activeDayStartHour,
+            dateKind: 'logical',
+          });
+          if (splitSlices.length > 1) {
+            const extraDatesRemaining = new Map<string, number>();
+            for (const slice of splitSlices.slice(1)) {
+              extraDatesRemaining.set(slice.date, (extraDatesRemaining.get(slice.date) ?? 0) + 1);
+            }
+            for (const item of latestDb.focusLogs) {
+              if (item.id === record.id || item.deletedAt || item.sessionId !== record.sessionId) {
+                continue;
+              }
+              const remaining = extraDatesRemaining.get(item.date) ?? 0;
+              if (remaining > 0) {
+                excludeIds.push(item.id);
+                extraDatesRemaining.set(item.date, remaining - 1);
+              }
+            }
+          }
+        }
         const conflicts = findFocusLogConflicts(updatedDraft, latestDb.focusLogs, {
           excludeIds,
           dayStartHour: activeDayStartHour,
@@ -325,7 +348,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Update failed:', error);
-        notifyMessage('error', '更新失败');
+        notifyMessage('error', toAppUserFriendlyError(error, '更新失败'));
       }
     } finally {
       if (!succeeded) {
@@ -409,7 +432,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
   const confirmBeforeClose = () => {
     if (submittingRef.current) return false;
-    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!formDirtyRef.current) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({
         title: '尚未保存修改，是否直接关闭？',
@@ -546,7 +569,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             </Form.Item>
           </div>
           <Form.Item name="allowCrossMidnight" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
-            <DSCheckbox>跨午夜（次日结束）</DSCheckbox>
+            <DSCheckbox disabled={confirmLoading}>跨午夜（次日结束）</DSCheckbox>
           </Form.Item>
           </section>
 
@@ -556,13 +579,42 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             <Form.Item
               name="duration"
               label="时长(分钟)"
-              rules={[{ required: true }]}
+              dependencies={['startTime', 'endTime', 'allowCrossMidnight', 'date']}
+              rules={[
+                { required: true },
+                {
+                  validator: async (_, value) => {
+                    if (typeof value !== 'number' || !Number.isFinite(value)) {
+                      return Promise.resolve();
+                    }
+                    const startTime = form.getFieldValue('startTime');
+                    const endTime = form.getFieldValue('endTime');
+                    if (startTime && endTime) {
+                      const activeDayStartHour = dayStartHourRef.current;
+                      const dateStr = form.getFieldValue('date')?.format?.('YYYY-MM-DD')
+                        || formatLogicalDate(undefined, activeDayStartHour);
+                      const resolved = resolveFocusFormTimeRange({
+                        date: dateStr,
+                        startTime: startTime.format('HH:mm'),
+                        endTime: endTime.format('HH:mm'),
+                        allowCrossMidnight: Boolean(form.getFieldValue('allowCrossMidnight')),
+                        dayStartHour: activeDayStartHour,
+                        dateKind: 'logical',
+                      });
+                      if (resolved.ok && value > resolved.durationMinutes) {
+                        return Promise.reject(new Error('专注时长不能超过起止时间跨度'));
+                      }
+                    }
+                    return Promise.resolve();
+                  },
+                },
+              ]}
             >
               <InputNumber min={1} max={1439} style={{ width: '100%' }} />
             </Form.Item>
 
             <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
-              <DSInput />
+              <DSInput disabled={confirmLoading} />
             </Form.Item>
           </div>
           </section>
@@ -601,13 +653,23 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
           <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
-              <DSCheckbox>允许时间重叠</DSCheckbox>
+              <DSCheckbox disabled={confirmLoading}>允许时间重叠</DSCheckbox>
             </Form.Item>
           </section>
 
           <section className="paper-section-card">
             <Form.Item label="记录内容/笔记" style={{ marginBottom: 0 }}>
-              <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={160} />
+              <MarkdownEditor
+                value={content}
+                onChange={(val) => {
+                  const nextContent = val || '';
+                  setContent(nextContent);
+                  if (nextContent !== baselineContentRef.current) {
+                    formDirtyRef.current = true;
+                  }
+                }}
+                height={160}
+              />
             </Form.Item>
           </section>
         </Form>

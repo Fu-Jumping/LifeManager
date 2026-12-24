@@ -54,7 +54,7 @@ const createController = (
   pause: vi.fn(async () => undefined),
   resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
-  reset: vi.fn(),
+  reset: vi.fn(async () => true),
   rejectExternalStartIfBusy: vi.fn(() => false),
   showFloating: vi.fn(async () => true),
   toggleFloating: vi.fn(async () => true),
@@ -889,7 +889,7 @@ describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承�
     expect(harness.onOpenDisplayPanel).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the reset ghost while a session is running and keeps phase attributes', () => {
+  it('shows the reset ghost while a session is running and keeps phase attributes', async () => {
     const controller = createController({
       hasStarted: true,
       isActive: true,
@@ -909,7 +909,10 @@ describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承�
     renderFullscreen(controller);
 
     expect(screen.getByTestId('focus-fullscreen-scene')).toHaveAttribute('data-focus-phase', 'shortBreak');
-    fireEvent.click(screen.getByTitle('重置计时'));
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('重置计时'));
+      await Promise.resolve();
+    });
     expect(controller.reset).toHaveBeenCalled();
 
     const stopButton = screen.getByTitle('结束并记录');
@@ -1080,5 +1083,173 @@ describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
     expect(within(dialog).getByLabelText('减少一轮')).toBeDisabled();
     expect(within(dialog).getByLabelText('增加一分钟休息')).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: '25m' })).toBeDisabled();
+  });
+
+  it('FOC-6: displays completed status text instead of idle finish estimate on both canvas and fullscreen scenes', () => {
+    const completedController = createController({
+      mode: 'pomodoro',
+      status: 'completed',
+      hasStarted: false,
+      isActive: false,
+      initialTimeSeconds: 1500,
+      timeSeconds: 0,
+      displayTime: '25:00',
+      statusLabel: '已完成',
+      modeStatusLabel: '番茄钟 · 已完成',
+      selection: { type: 'custom', label: '复盘' },
+      canStart: true,
+    });
+    const completedTimeDisplay = createTimeDisplay({
+      primaryText: '25:00',
+      statusText: '已完成',
+      modeStatusText: '番茄钟 · 已完成',
+      clockMode: 'timer',
+    });
+
+    const { unmount } = render(
+      <FocusCanvas
+        state={completedController.state}
+        controller={completedController}
+        media={createMedia()}
+        timeDisplay={completedTimeDisplay}
+        todayStats={createTodayStats()}
+        achievements={[]}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        tasks={[]}
+        habits={[]}
+        leftHidden={false}
+        onToggleLeftRail={vi.fn()}
+        onFullscreen={vi.fn()}
+        onToggleFloating={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        toastMessage={null}
+        onToast={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('番茄钟 · 已完成');
+    expect(screen.getByTestId('focus-clock-sub')).not.toHaveTextContent('预计');
+    unmount();
+
+    render(
+      <FocusFullscreenScene
+        controller={completedController}
+        media={createMedia()}
+        timeDisplay={completedTimeDisplay}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={vi.fn()}
+      />,
+    );
+    const fullscreenSub = document.querySelector('.focus-fullscreen-scene .focus-clock-sub');
+    expect(fullscreenSub).toHaveTextContent('番茄钟 · 已完成');
+    expect(fullscreenSub).not.toHaveTextContent('预计');
+  });
+
+  it('FOC-16: fullscreen reset only shows success toast after controller.reset() resolves true', async () => {
+    const controller = createController({
+      hasStarted: true,
+      isActive: true,
+      status: 'running',
+      selection: { type: 'custom', label: '重置校验' },
+      canStart: true,
+    });
+    const resetMock = vi.fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    controller.reset = resetMock;
+
+    render(
+      <FocusFullscreenScene
+        controller={controller}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay()}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={vi.fn()}
+      />,
+    );
+
+    // First click: reset rejected/skipped -> resolves false -> toast MUST NOT appear
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('重置计时'));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-fullscreen-toast')).not.toHaveTextContent('已重置当前计时');
+
+    // Second click: reset succeeded -> resolves true -> toast appears
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('重置计时'));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-fullscreen-toast')).toHaveTextContent('已重置当前计时');
+  });
+
+  it('FOC-17: rounds sub-minute custom background rotation seconds in both normal and fullscreen docks', () => {
+    const media = createMedia({
+      bgMode: 'random_timer',
+      bgTimerInterval: 0.57,
+      currentBg: 'default-focus-hourglass-background',
+      selectedAtmosphereBackgroundUrl: '/assets/focus-paper-background.png',
+    });
+
+    const { unmount } = render(
+      <FocusCanvas
+        state={createController().state}
+        controller={createController()}
+        media={media}
+        timeDisplay={createTimeDisplay()}
+        todayStats={createTodayStats()}
+        achievements={[]}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        tasks={[]}
+        habits={[]}
+        leftHidden={false}
+        onToggleLeftRail={vi.fn()}
+        onFullscreen={vi.fn()}
+        onToggleFloating={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        toastMessage={null}
+        onToast={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-dock-bg')).toHaveTextContent('34秒轮播');
+    expect(screen.getByTestId('focus-dock-bg')).not.toHaveTextContent('34.1999');
+    unmount();
+
+    render(
+      <FocusFullscreenScene
+        controller={createController()}
+        media={media}
+        timeDisplay={createTimeDisplay()}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-dock-bg')).toHaveTextContent('34秒轮播');
+    expect(screen.getByTestId('focus-dock-bg')).not.toHaveTextContent('34.1999');
   });
 });

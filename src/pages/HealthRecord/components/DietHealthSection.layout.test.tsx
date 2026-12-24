@@ -22,9 +22,13 @@ const { getDBMock, saveDietFavoriteMock } = vi.hoisted(() => ({
   })),
 }));
 
-vi.mock('../../../commands/wellness', () => ({
-  saveDietFavorite: saveDietFavoriteMock,
-}));
+vi.mock('../../../commands/wellness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../commands/wellness')>();
+  return {
+    ...actual,
+    saveDietFavorite: saveDietFavoriteMock,
+  };
+});
 
 vi.mock('../../../services/db', () => ({
   getDB: getDBMock,
@@ -139,6 +143,25 @@ vi.mock('../../DietRecord/components/DietTimeline', () => ({
         })}
       >
         fav
+      </button>
+      <button
+        type="button"
+        data-testid={`mock-fav-variant-${date}`}
+        onClick={() => onFavoriteRecord?.({
+          id: 'd-coffee-variant',
+          date,
+          time: '09:00',
+          type: 'breakfast',
+          name: '  coffee   latte ',
+          icons: ['FaMugHot'],
+          tags: ['homemade'],
+          feeling: 'light',
+          createdAt: '2026-05-10T00:00:00.000Z',
+          updatedAt: '2026-05-10T00:00:00.000Z',
+          deletedAt: null,
+        })}
+      >
+        fav-variant
       </button>
       <button
         type="button"
@@ -472,5 +495,51 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     });
     expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日饮水');
     expect(screen.getByTestId('health-diet-timeline').textContent).toContain('当日饮食时间线');
+  });
+
+  it('HLT-11: matches existing favorite by normalizeFavoriteNameKey, preserves createdAt/lastUsedAt, and toasts 常吃已更新', async () => {
+    const existingCoffee: DietFavorite = {
+      id: 'fav-coffee-1',
+      name: 'Coffee Latte',
+      icons: [],
+      tags: ['takeout'],
+      feeling: 'perfect',
+      createdAt: '2026-01-10T08:00:00.000Z',
+      updatedAt: '2026-02-10T08:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: '2026-05-09T09:30:00.000Z',
+    };
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      waterRecords: [],
+      dietFavorites: [existingCoffee],
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+    fireEvent.click(screen.getByTestId('mock-fav-variant-2026-05-10'));
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'fav-coffee-1',
+          name: 'Coffee Latte',
+          createdAt: '2026-01-10T08:00:00.000Z',
+          lastUsedAt: '2026-05-09T09:30:00.000Z',
+          icons: ['FaMugHot'],
+          tags: ['homemade'],
+          feeling: 'light',
+        }),
+      );
+    });
+    expect(screen.getByTestId('health-toast')).toHaveTextContent('常吃已更新');
   });
 });

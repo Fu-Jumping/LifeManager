@@ -329,4 +329,36 @@ describe('useFocusZenAndShortcuts', () => {
     popover.remove();
     hiddenModalWrap.remove();
   });
+
+  it('FOC-12: respects manual left-rail collapse across focus start/pause/end and clears zenAuto on manual toggles', () => {
+    const { rerender } = render(<Harness />);
+
+    // 1) User manually collapses left rail BEFORE starting focus -> pausing/ending must NOT force-expand
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    rerender(<Harness hasStarted isActive />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    rerender(<Harness hasStarted isActive={false} />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    rerender(<Harness hasStarted={false} isActive={false} />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    // 2) Open rail -> start focus (auto-collapses) -> manually expand & manually collapse -> pause must keep hidden
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+    rerender(<Harness hasStarted isActive />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    rerender(<Harness hasStarted isActive={false} />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+  });
 });

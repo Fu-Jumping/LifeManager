@@ -466,4 +466,106 @@ describe('Statistics custom export', () => {
       vi.useRealTimers();
     }
   });
+
+  it('HLT-12 & HLT-13: weekly and annual exports forward dayStartHour to project collections and deduplicate/filter habit completedDays via buildHabitRangeStats', async () => {
+    const RealDate = Date;
+    // 2026-04-12 (Sunday) is the last day of week 2026-04-06..2026-04-12, so weekly export is permitted
+    const fixed = new RealDate(2026, 3, 12, 12, 0, 0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixed);
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.settings.schedule = { startOfWeek: 1, dayStartHour: 4 };
+      // Project created at 2026-04-13 01:30 local -> under dayStartHour=4, logical startDate is 2026-04-12 (Sunday, inside week 04-06..04-12)
+      const lateNightSundayCreatedAt = new RealDate(2026, 3, 13, 1, 30, 0).toISOString();
+      baseDb.tasks = [
+        {
+          id: 'proj-late-week',
+          title: '周日凌晨新建项目',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'progress',
+          progressConfig: { type: 'count', total: 10, currentCount: 2, unit: '次' },
+          projectMeta: { kind: 'continuous', status: 'in_progress' },
+          timeSpent: 0,
+          createdAt: lateNightSundayCreatedAt,
+          updatedAt: lateNightSundayCreatedAt,
+        },
+      ];
+      baseDb.habits = [
+        {
+          id: 'h-mwf',
+          title: '周一三五训练',
+          type: 'boolean',
+          goal: 1,
+          unit: '次',
+          frequency: { type: 'weekly', days: [1, 3, 5] },
+          archived: false,
+          createdAt: '2026-04-01T00:00:00.000Z',
+        },
+      ];
+      baseDb.habitRecords = [
+        // Monday 2026-04-06 (due): duplicate active completed rows -> must count ONCE
+        { id: 'hr-mon-1', habitId: 'h-mwf', date: '2026-04-06', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-06T08:00:00Z' },
+        { id: 'hr-mon-2', habitId: 'h-mwf', date: '2026-04-06', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-06T09:00:00Z' },
+        // Tuesday 2026-04-07 (NOT due): must NOT count
+        { id: 'hr-tue', habitId: 'h-mwf', date: '2026-04-07', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-07T08:00:00Z' },
+        // Wednesday 2026-04-08 (due): older completed: true superseded by newer completed: false -> must NOT count
+        { id: 'hr-wed-old', habitId: 'h-mwf', date: '2026-04-08', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-08T08:00:00Z' },
+        { id: 'hr-wed-new', habitId: 'h-mwf', date: '2026-04-08', value: 0, completed: false, createdAt: '', updatedAt: '2026-04-08T09:00:00Z' },
+        // Friday 2026-04-10 (due & elapsed): counts -> weekly total must be 2
+        { id: 'hr-fri', habitId: 'h-mwf', date: '2026-04-10', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-10T08:00:00Z' },
+        // Future Monday 2026-04-13 (after logicalToday 2026-04-12): must NOT count in annual export
+        { id: 'hr-future-mon', habitId: 'h-mwf', date: '2026-04-13', value: 1, completed: true, createdAt: '', updatedAt: '2026-04-13T08:00:00Z' },
+      ];
+
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedWeeklyProps.length).toBeGreaterThan(0);
+      });
+
+      const lastWeeklyProps = capturedWeeklyProps.at(-1)!;
+      expect(lastWeeklyProps.progressTasks.map((t: { id: string }) => t.id)).toContain('proj-late-week');
+      expect(lastWeeklyProps.habits).toEqual([
+        expect.objectContaining({
+          id: 'h-mwf',
+          completedDays: 2,
+        }),
+      ]);
+
+      // Annual (range) export must also exclude future-dated 2026-04-13 habit check-in beyond logicalToday 2026-04-12
+      runExportWithDefaultPathMock.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /本年/ }));
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+        expect(capturedRangeProps.length).toBeGreaterThan(0);
+      });
+      expect(capturedRangeProps.at(-1)?.habits).toEqual([
+        expect.objectContaining({
+          id: 'h-mwf',
+          completedDays: 2,
+        }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

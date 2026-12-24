@@ -44,6 +44,45 @@ const parseTimeToMinutes = (value?: string): number | null => {
   return parsed ? parsed.totalMinutes : null;
 };
 
+export const resolveSingleNapDurationMinutes = (
+  nap: NonNullable<SleepRecord['naps']>[number] | null | undefined,
+): number => {
+  if (!nap) return 0;
+  if (typeof nap.duration === 'number' && Number.isFinite(nap.duration) && nap.duration > 0) {
+    return Math.round(nap.duration);
+  }
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
+  if (start && end && start.totalMinutes !== end.totalMinutes) {
+    let diff = end.totalMinutes - start.totalMinutes;
+    if (diff < 0) diff += 1440;
+    return diff;
+  }
+  return 0;
+};
+
+export const resolveTotalNapDurationMinutes = (record: SleepRecord): number => {
+  if (!Array.isArray(record.naps) || record.naps.length === 0) {
+    return 0;
+  }
+  return record.naps.reduce((sum, nap) => sum + resolveSingleNapDurationMinutes(nap), 0);
+};
+
+export const hasMainNightSleepTime = (record: SleepRecord): boolean => {
+  const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
+  const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
+  return Boolean(parsedBed && parsedWake && parsedBed.totalMinutes !== parsedWake.totalMinutes);
+};
+
+export const isNapOnlySleepRecord = (record: SleepRecord): boolean =>
+  !hasMainNightSleepTime(record) && Array.isArray(record.naps) && record.naps.length > 0;
+
+export const hasMainNightSleepRecord = (record: SleepRecord): boolean =>
+  !isNapOnlySleepRecord(record)
+  && Number.isFinite(record.duration)
+  && record.duration > 0
+  && hasMainNightSleepTime(record);
+
 export const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
   if (!Number.isFinite(record.duration) || record.duration <= 0) {
     return 0;
@@ -373,17 +412,15 @@ export const calculateSleepTrendMetricsFromRecords = (
   records: SleepRecord[],
 ): SleepTrendAggregateMetrics => {
   const relevantRecords = dedupeSleepRecordsByDate(records);
-  const validDurationRecords = relevantRecords.filter(
-    (record) => Number.isFinite(record.duration) && record.duration > 0,
-  );
-  const netDurations = validDurationRecords.map(resolveNetSleepDurationMinutes);
+  const mainNightRecords = relevantRecords.filter(hasMainNightSleepRecord);
+  const netDurations = mainNightRecords.map(resolveNetSleepDurationMinutes);
   const qualities = relevantRecords
     .map((record) => Number(record.quality))
     .filter((value) => Number.isFinite(value) && value > 0);
-  const bedValues = relevantRecords
+  const bedValues = mainNightRecords
     .map((record) => parseTimeToMinutes(record.bedTime))
     .filter((value): value is number => value !== null);
-  const wakeValues = relevantRecords
+  const wakeValues = mainNightRecords
     .map((record) => parseTimeToMinutes(record.wakeTime))
     .filter((value): value is number => value !== null);
   const wakeEnergyValues = relevantRecords
@@ -391,10 +428,7 @@ export const calculateSleepTrendMetricsFromRecords = (
     .filter((value): value is NonNullable<SleepRecord['wakeEnergy']> => value !== undefined && Number.isFinite(value));
   const totalNightMinutes = netDurations.reduce((sum, value) => sum + value, 0);
   const totalNapMinutes = relevantRecords.reduce(
-    (sum, record) => sum + (record.naps ?? []).reduce(
-      (napSum, nap) => napSum + (Number.isFinite(nap.duration) && nap.duration > 0 ? nap.duration : 0),
-      0,
-    ),
+    (sum, record) => sum + resolveTotalNapDurationMinutes(record),
     0,
   );
   const averageDurationMinutes = averageNumber(netDurations);
@@ -411,7 +445,8 @@ export const calculateSleepTrendMetricsFromRecords = (
   // 「晚睡」= 凌晨 00:00–04:59 入睡（分钟 0–299）。此前误用 `>= 60` 把 23:xx 的
   // 正常睡前时段全部判成晚睡，导致反思信反复出现「4 天在 01:00 后入睡」这类
   // 复现性错误数字（评测 F10/F12/F15/F17 同源根因），此处为唯一权威谓词。
-  const lateBedtimeCount = relevantRecords.filter((record) => {
+  // 仅统计含夜间主睡眠的记录，排除纯午睡归一化占位 '00:00' 的污染。
+  const lateBedtimeCount = mainNightRecords.filter((record) => {
     const bedtime = parseTimeToMinutes(record.bedTime);
     return bedtime !== null && bedtime < 300;
   }).length;

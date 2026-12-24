@@ -13,8 +13,12 @@ export type ConfirmConfig = {
   content: string;
   okText?: string;
   cancelText?: string;
+  closable?: boolean;
+  keyboard?: boolean;
+  maskClosable?: boolean;
   onOk?: () => void | Promise<void>;
-  onCancel?: () => void | Promise<void>;
+  onCancel?: (...args: unknown[]) => void | Promise<void>;
+  afterClose?: () => void;
 };
 
 export type ConfirmFn = (config: ConfirmConfig) => { destroy: () => void };
@@ -101,6 +105,12 @@ export async function runExportWithDefaultPath(opts: {
       : '您尚未设置默认图片导出路径。设置后，后续导出将自动保存到该文件夹，不再弹出选择框。是否立即设置？',
     okText: '设置路径',
     cancelText: '本次仅导出',
+    closable: true,
+    keyboard: true,
+    maskClosable: false,
+    afterClose: () => {
+      resolveConfirm?.();
+    },
     onOk: async () => {
       if (actionTaken) return;
       actionTaken = true;
@@ -130,9 +140,16 @@ export async function runExportWithDefaultPath(opts: {
         resolveConfirm?.();
       }
     },
-    onCancel: async () => {
+    onCancel: async (...args: unknown[]) => {
       if (actionTaken) return;
       actionTaken = true;
+      // AntD Modal.confirm 在按 Esc 或点击右上角关闭按钮时，会通过 close({ triggerCancel: true })
+      // 传入一个函数占位参数调用 onCancel(() => {})；而点击「本次仅导出」取消按钮时（函数 length 为 0）
+      // 以无参调用 onCancel()。借此区分“中止关闭”与“本次仅导出”，避免按 Esc 意外弹出系统保存框。
+      if (typeof args[0] === 'function') {
+        resolveConfirm?.();
+        return;
+      }
       try {
         const result = await opts.saveImage(opts.dataUrl, opts.fileName);
         notifySaveImageResult({

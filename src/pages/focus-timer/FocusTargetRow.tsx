@@ -37,9 +37,10 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
       `预估 ${task.estimatedMinutes ?? 25} 分钟`,
     ].filter(Boolean).join(' · ')
     : undefined;
+  const isQuantitativeHabit = habit?.type === 'count' || habit?.type === 'time';
   const subtitle = task
     ? sceneMeta
-    : habit?.type === 'count'
+    : isQuantitativeHabit
       ? `${habit.currentValue}/${habit.goal ?? 1} ${habit.unit ?? ''}`.trim()
       : habit?.unit;
   const fullTaskSubtitle = task
@@ -139,7 +140,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
             }}
           />
         </span>
-      ) : habit?.type === 'count' ? (
+      ) : isQuantitativeHabit ? (
         <span className="focus-target-flat-row__count">
           {habit.currentValue}/{habit.goal ?? 1}
         </span>

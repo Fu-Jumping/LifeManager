@@ -5,8 +5,20 @@ export type MediaSelectResult = {
 };
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+const WINDOWS_DRIVE_ROOT_PATTERN = /^[a-zA-Z]:[\\/]+$/;
+const POSIX_ROOT_PATTERN = /^\/+$/;
+const WINDOWS_ROOT_FILE_PATTERN = /^[a-zA-Z]:[\\/][^\\/]+$/;
+const POSIX_ROOT_FILE_PATTERN = /^\/[^/]+$/;
 
-const trimSlashes = (p: string) => p.replace(/[\\/]+$/, '');
+const trimSlashes = (p: string): string => {
+  if (WINDOWS_DRIVE_ROOT_PATTERN.test(p)) {
+    return `${p.slice(0, 2)}\\`;
+  }
+  if (POSIX_ROOT_PATTERN.test(p)) {
+    return '/';
+  }
+  return p.replace(/[\\/]+$/, '');
+};
 
 export function normalizeExportDir(input?: string | null): string | undefined {
   if (typeof input !== 'string') return undefined;
@@ -18,8 +30,14 @@ export function normalizeExportDir(input?: string | null): string | undefined {
   if (m) {
     const ext = m[1].toLowerCase();
     if (IMAGE_EXTS.has(ext)) {
+      if (WINDOWS_ROOT_FILE_PATTERN.test(cleaned)) {
+        return `${cleaned.slice(0, 2)}\\`;
+      }
+      if (POSIX_ROOT_FILE_PATTERN.test(cleaned)) {
+        return '/';
+      }
       const parent = cleaned.replace(/[\\/][^\\/]+$/, '');
-      return parent || cleaned;
+      return parent ? trimSlashes(parent) : cleaned;
     }
   }
 

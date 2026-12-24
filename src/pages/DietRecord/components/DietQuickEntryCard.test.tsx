@@ -684,4 +684,47 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     });
     expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
+
+  it('HLT-4: keeps composer open while interacting with Select tags or TimePicker popups and after setting tags/cost before typing a name', async () => {
+    renderCard();
+
+    const composer = screen.getByTestId('diet-quick-entry-card');
+    expect(composer).not.toHaveClass('is-open');
+
+    // Focus input -> opens composer
+    const nameInput = screen.getByLabelText('这一餐吃了什么');
+    fireEvent.focus(nameInput);
+    expect(composer).toHaveClass('is-open');
+
+    // Open Select tags popup and blur composer (simulating focus moving into AntD Portal)
+    const tagsSelect = composer.querySelector('.composer-ant-select') as HTMLElement;
+    const selectTrigger = tagsSelect.querySelector('.ant-select-selector') ?? tagsSelect;
+    fireEvent.mouseDown(selectTrigger);
+    fireEvent.blur(composer, { relatedTarget: document.body });
+
+    await waitFor(() => {
+      expect(composer).toHaveClass('is-open');
+    });
+
+    // Pick a tag option from Portal dropdown and verify composer stays open even after dropdown closes
+    const homemadeOption = await screen.findByText('自制/家常');
+    fireEvent.click(homemadeOption);
+    fireEvent.blur(composer, { relatedTarget: document.body });
+    expect(composer).toHaveClass('is-open');
+
+    // Clear resets back to collapsed state
+    fireEvent.click(screen.getByRole('button', { name: /清\s*空/ }));
+    fireEvent.blur(composer, { relatedTarget: document.body });
+    await waitFor(() => {
+      expect(composer).not.toHaveClass('is-open');
+    });
+
+    // Entering cost before typing name also keeps composer open on blur
+    fireEvent.focus(nameInput);
+    fireEvent.change(screen.getByLabelText('花费'), { target: { value: '18' } });
+    fireEvent.blur(composer, { relatedTarget: document.body });
+    await waitFor(() => {
+      expect(composer).toHaveClass('is-open');
+    });
+  });
 });

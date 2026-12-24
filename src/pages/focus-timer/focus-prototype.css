@@ -2028,8 +2028,46 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-timer-panel[data-dark-surface='true'] .focus-background-panel__thumb.is-selected .focus-background-panel__thumb-name {
   color: var(--lm-ds-grey-1);
 }
-.focus-timer-panel[data-dark-surface='true'] .focus-volume-row .ant-slider .ant-slider-rail {
+.focus-timer-panel[data-dark-surface='true'] .ant-slider .ant-slider-rail {
   background: rgba(255, 255, 255, 0.22);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-slider .ant-slider-track {
+  background: var(--lm-paper-accent);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-affix-wrapper {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number:hover,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number:focus-within,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-affix-wrapper:hover,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-affix-wrapper:focus-within {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-input,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-suffix {
+  color: rgba(255, 255, 255, 0.9);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-handler-wrap,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-actions {
+  background: rgba(255, 255, 255, 0.06);
+  border-inline-start-color: rgba(255, 255, 255, 0.14);
+}
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-handler,
+.focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number-action {
+  color: rgba(255, 255, 255, 0.72);
+  border-block-start-color: rgba(255, 255, 255, 0.14);
+}
+.focus-timer-panel[data-dark-surface='true'] .lm-ds-switch:not(.lm-ds-switch--checked) {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.focus-timer-panel[data-dark-surface='true'] .lm-ds-switch:not(.lm-ds-switch--checked):not(.lm-ds-switch--disabled):hover {
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.4);
 }
 
 /* 背景浮层缩略卡（沿用原面板类名，值走纸面 token） */

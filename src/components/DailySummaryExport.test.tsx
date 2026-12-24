@@ -257,4 +257,98 @@ describe('DailySummaryExport', () => {
     expect(chartData[10].value).toBe(30);
     expect(screen.getByText('凌晨隔日习惯')).toBeInTheDocument();
   });
+
+  it('HLT-3 & HLT-7: renders net sleep duration (minus latency) for night sleep and nap summary for normalized nap-only sleep', () => {
+    const { rerender } = render(
+      <DailySummaryExport
+        {...baseProps}
+        sleep={{
+          id: 'sleep-net',
+          date: '2026-03-18',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          sleepLatencyMinutes: 30,
+          quality: 4,
+          tags: [],
+          createdAt: '',
+          updatedAt: '',
+        }}
+      />,
+    );
+
+    const sleepSection = document.querySelector('[data-section-id="sleep"]') as HTMLElement;
+    expect(sleepSection.textContent).toContain('7h 30min');
+    expect(sleepSection.textContent).not.toContain('8h');
+    expect(sleepSection.textContent).toContain('23:00-07:00');
+
+    rerender(
+      <DailySummaryExport
+        {...baseProps}
+        sleep={{
+          id: 'sleep-nap-only',
+          date: '2026-03-18',
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          quality: 3,
+          tags: [],
+          naps: [
+            { id: 'n1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午睡' },
+          ],
+          createdAt: '',
+          updatedAt: '',
+        }}
+      />,
+    );
+
+    const napSection = document.querySelector('[data-section-id="sleep"]') as HTMLElement;
+    expect(napSection.textContent).toContain('35min');
+    expect(napSection.textContent).toContain('午睡 1 次');
+    expect(napSection.textContent).toContain('13:10-13:45');
+    expect(napSection.textContent).not.toContain('00:00-00:00');
+    expect(napSection.textContent).not.toContain('0min');
+  });
+
+  it('HLT-12: forwards dayStartHour to getDailyProjectCollections and keeps same-minute startTime===endTime focus logs in timeline', () => {
+    captured.lineProps = [];
+    const lateNightCreatedAt = new Date(2026, 3, 11, 1, 30, 0).toISOString();
+    render(
+      <DailySummaryExport
+        {...baseProps}
+        date="2026-04-10"
+        dayStartHour={4}
+        focusLogs={[
+          {
+            id: 'same-minute-log',
+            date: '2026-04-10',
+            startTime: '09:05',
+            endTime: '09:05',
+            duration: 20,
+            tag: '速记专注',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ]}
+        tasks={[
+          {
+            id: 'proj-late-night',
+            title: '深夜新建项目',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'progress',
+            progressConfig: { type: 'count', total: 10, currentCount: 3, unit: '章' },
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+            timeSpent: 0,
+            createdAt: lateNightCreatedAt,
+            updatedAt: lateNightCreatedAt,
+          },
+        ]}
+      />,
+    );
+
+    const chartData = captured.lineProps.at(-1)?.data as Array<{ hour: number; value: number }>;
+    expect(chartData[9].value).toBe(20);
+    expect(screen.getByText('深夜新建项目')).toBeInTheDocument();
+  });
 });

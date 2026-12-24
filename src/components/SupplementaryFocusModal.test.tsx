@@ -253,4 +253,110 @@ describe('SupplementaryFocusModal', () => {
     expect((within(reopenedModal).getByTestId('markdown-editor') as HTMLTextAreaElement).value).toBe('');
     expect((within(reopenedModal).getByRole('checkbox', { name: /跨午夜/ }) as HTMLInputElement).checked).toBe(false);
   });
+
+  it('FOC-4: closes without false dirty prompt on unedited close, tracks preset/MarkdownEditor edits, and disables form while saving', async () => {
+    const confirmSpy = vi.fn(() => ({ destroy: vi.fn() }));
+    const onCancel = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: vi.fn(), success: vi.fn() } as any,
+      modal: { confirm: confirmSpy } as any,
+      notification: {} as any,
+    });
+
+    try {
+      const { rerender } = render(
+        <AntdApp>
+          <SupplementaryFocusModal visible onCancel={onCancel} onSuccess={vi.fn()} />
+        </AntdApp>,
+      );
+
+      const modal = await screen.findByRole('dialog');
+      await waitFor(() => expect(getDB).toHaveBeenCalled());
+
+      // Unedited close after mount + getDB hydration must close directly without confirm dialog
+      fireEvent.click(within(modal).getByRole('button', { name: /取\s*消/ }));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      // Clicking a quick duration preset marks dirty
+      onCancel.mockClear();
+      fireEvent.click(within(modal).getByRole('button', { name: '45 分钟' }));
+      fireEvent.click(within(modal).getByRole('button', { name: /取\s*消/ }));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(confirmSpy).toHaveBeenCalledWith(expect.objectContaining({
+        title: '尚未保存补录内容，是否直接关闭？',
+      }));
+      expect(onCancel).not.toHaveBeenCalled();
+
+      // Reopen fresh and edit only MarkdownEditor -> marks dirty
+      confirmSpy.mockClear();
+      rerender(
+        <AntdApp>
+          <SupplementaryFocusModal visible={false} onCancel={onCancel} onSuccess={vi.fn()} />
+        </AntdApp>,
+      );
+      rerender(
+        <AntdApp>
+          <SupplementaryFocusModal visible onCancel={onCancel} onSuccess={vi.fn()} />
+        </AntdApp>,
+      );
+      const reopened = await screen.findByRole('dialog');
+      fireEvent.change(within(reopened).getByTestId('markdown-editor'), { target: { value: '补录笔记' } });
+      fireEvent.click(within(reopened).getByRole('button', { name: /取\s*消/ }));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+      // While addFocusSession is in flight, form fields and quick preset buttons are disabled
+      let resolveAdd!: () => void;
+      (addFocusSession as any).mockImplementationOnce(
+        () => new Promise<void>((resolve) => {
+          resolveAdd = resolve;
+        }),
+      );
+      const timeInputs = within(reopened).getAllByPlaceholderText('选择时间');
+      setTimeInput(timeInputs[0], '10:00');
+      setTimeInput(timeInputs[1], '10:30');
+      fireEvent.click(within(reopened).getByRole('button', { name: /保存记录/ }));
+
+      await waitFor(() => {
+        expect(addFocusSession).toHaveBeenCalledTimes(1);
+      });
+      expect(within(reopened).getByPlaceholderText('例如：高数第四章刷题')).toBeDisabled();
+      expect(within(reopened).getByRole('button', { name: '25 分钟' })).toBeDisabled();
+      resolveAdd();
+    } finally {
+      useAppSpy.mockRestore();
+    }
+  }, 60000);
+
+  it('FOC-9: validates duration <= start/end span and displays actionable Chinese error instead of generic save failure', async () => {
+    const errorSpy = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: errorSpy, success: vi.fn() } as any,
+      modal: { confirm: vi.fn() } as any,
+      notification: {} as any,
+    });
+
+    try {
+      render(
+        <AntdApp>
+          <SupplementaryFocusModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />
+        </AntdApp>,
+      );
+
+      const modal = await screen.findByRole('dialog');
+      const timeInputs = within(modal).getAllByPlaceholderText('选择时间');
+      setTimeInput(timeInputs[0], '10:00');
+      setTimeInput(timeInputs[1], '10:30');
+      fireEvent.click(within(modal).getByRole('button', { name: '60 分钟' }));
+
+      fireEvent.click(within(modal).getByRole('button', { name: /保存记录/ }));
+      await waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith('专注时长不能超过起止时间跨度');
+      });
+      expect(errorSpy).not.toHaveBeenCalledWith('保存失败，请重试');
+      expect(addFocusSession).not.toHaveBeenCalled();
+    } finally {
+      useAppSpy.mockRestore();
+    }
+  });
 });

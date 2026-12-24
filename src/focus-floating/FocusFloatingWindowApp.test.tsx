@@ -854,4 +854,59 @@ describe('FocusFloatingWindowApp', () => {
     expect(dbReadMock).toHaveBeenCalledTimes(2);
     dbSnapshot.resetRawDbSnapshotForTests();
   });
+
+  it('FOC-5: activates marquee from child span scrollWidth when parent target clips in real Chromium and respects horizontal padding', async () => {
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: {
+        type: 'custom',
+        label: '超长任务名称：在真实 Chromium 中由子 span 自身裁切',
+      },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '00:12',
+      statusLabel: '专注中',
+      modeStatusLabel: '正计时 · 专注中',
+    }));
+
+    const target = await screen.findByTestId('focus-floating-target-text');
+    const span = target.firstElementChild as HTMLElement;
+    expect(span).not.toBeNull();
+    expect(target).not.toHaveClass('is-marquee');
+
+    // Simulate Chromium layout where child span has max-width: 100%; overflow: hidden;
+    // so target.scrollWidth === target.clientWidth (120) while span.scrollWidth is 110 (> visibleWidth 94)
+    target.style.paddingRight = '26px';
+    Object.defineProperty(target, 'clientWidth', { configurable: true, value: 120 });
+    Object.defineProperty(target, 'scrollWidth', { configurable: true, value: 120 });
+    Object.defineProperty(span, 'scrollWidth', { configurable: true, value: 110 });
+
+    await act(async () => {
+      resizeObserverCallback?.([], {} as ResizeObserver);
+    });
+
+    expect(target).toHaveClass('is-marquee');
+    expect(target.style.getPropertyValue('--focus-floating-target-width')).toBe('94px');
+
+    // Shrinking text width below visibleWidth (94px) turns marquee off cleanly
+    Object.defineProperty(span, 'scrollWidth', { configurable: true, value: 88 });
+    await act(async () => {
+      resizeObserverCallback?.([], {} as ResizeObserver);
+    });
+    expect(target).not.toHaveClass('is-marquee');
+  });
+
+  it('FOC-14: positions completion notice clear of the close button in bar layout', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/focus-floating/FocusFloatingWindowApp.css', 'utf8') as string;
+
+    const barNoticeMatch = css.match(
+      /\.focus-floating-window\[data-responsive-layout="bar"\]\s+\.focus-floating-window__notice\s*\{([^}]+)\}/,
+    );
+    expect(barNoticeMatch).not.toBeNull();
+    const block = barNoticeMatch![1];
+    expect(block).toContain('right: 32px');
+    expect(block).toContain('z-index: 10');
+  });
 });

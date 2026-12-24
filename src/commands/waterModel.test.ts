@@ -249,4 +249,61 @@ describe('waterModel', () => {
     });
     expect(legacy.intakes.map((item) => item.intakeId)).toEqual(['legacy-9am', 'later-10am']);
   });
+
+  it('HLT-6: lets a newer restored water intake beat an older soft-delete tombstone during merge', async () => {
+    const mod = await import('./waterModel');
+
+    const deletedCopy = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      goal: 2000,
+      goalUpdatedAt: '2026-03-01T08:00:00.000Z',
+      createdAt: '2026-03-01T08:00:00.000Z',
+      updatedAt: '2026-03-01T10:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'intake-restored',
+          time: '09:00',
+          amount: 350,
+          createdAt: '2026-03-01T09:00:00.000Z',
+          updatedAt: '2026-03-01T10:00:00.000Z',
+          deletedAt: '2026-03-01T10:00:00.000Z',
+        },
+      ],
+    });
+    const restoredCopy = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      goal: 2000,
+      goalUpdatedAt: '2026-03-01T08:00:00.000Z',
+      createdAt: '2026-03-01T08:00:00.000Z',
+      updatedAt: '2026-03-01T11:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'intake-restored',
+          time: '09:00',
+          amount: 350,
+          createdAt: '2026-03-01T09:00:00.000Z',
+          updatedAt: '2026-03-01T11:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    const mergedLR = mod.mergeWaterRecords(deletedCopy, restoredCopy);
+    expect(mergedLR.amount).toBe(350);
+    expect(mergedLR.intakes[0]).toMatchObject({
+      intakeId: 'intake-restored',
+      deletedAt: null,
+      updatedAt: '2026-03-01T11:00:00.000Z',
+    });
+
+    const mergedRL = mod.mergeWaterRecords(restoredCopy, deletedCopy);
+    expect(mergedRL.amount).toBe(350);
+    expect(mergedRL.intakes[0]).toMatchObject({
+      intakeId: 'intake-restored',
+      deletedAt: null,
+      updatedAt: '2026-03-01T11:00:00.000Z',
+    });
+  });
 });

@@ -39,6 +39,7 @@ const sleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
   tags: [],
   sleepLatencyMinutes: overrides.sleepLatencyMinutes ?? 15,
   nightAwakenings: overrides.nightAwakenings ?? 1,
+  naps: overrides.naps,
   createdAt: '2026-05-10T00:00:00.000Z',
   updatedAt: '2026-05-10T07:00:00.000Z',
   deletedAt: null,
@@ -279,5 +280,34 @@ describe('HealthRecentRail（左栏最近记录）', () => {
     fireEvent.click(screen.getByRole('radio', { name: '全部' }));
     const allRows = await screen.findAllByTestId('health-side-row');
     expect(allRows).toHaveLength(3);
+  });
+
+  it('HLT-3: renders nap count and nap total duration instead of 00:00 -> 00:00 for normalized nap-only sleep records', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [
+        sleepRecord({
+          id: 's-nap-only',
+          date: '2026-05-10',
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          naps: [
+            { id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 },
+            { id: 'n2', startTime: '16:00', endTime: '16:20', duration: 20 },
+          ],
+        }),
+      ],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('sleep');
+
+    const rows = await screen.findAllByTestId('health-side-row');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain('0h 50m');
+    expect(rows[0].textContent).toContain('午睡 2 次');
+    expect(rows[0].textContent).not.toContain('00:00 → 00:00');
   });
 });

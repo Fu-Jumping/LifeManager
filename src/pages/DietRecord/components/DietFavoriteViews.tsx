@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { App } from 'antd';
 import type { DietFavorite } from '../../../types';
+import { normalizeFavoriteNameKey } from '../../../commands/wellness';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
 import { DSButton, DSGhostButton, DSInput, DSTag, FigmaIcon } from '../../../components/design-system';
@@ -20,18 +21,22 @@ interface FavoriteRowSharedProps {
 
 /* 常吃的餐次展示：真实 DietFavorite 无餐次字段（不加同步字段），从最近一次同名真实饮食记录
    派生（api.latestMealTypes）；无记录时回退原型对未知餐次的四角星（原型 mealPeriodMeta fallback）。 */
+const resolveFavoriteMealType = (api: DietFavoritesApi, favorite: DietFavorite) =>
+  api.latestMealTypes.get(normalizeFavoriteNameKey(favorite.name))
+  ?? api.latestMealTypes.get(favorite.name);
+
 const favoritePeriod = (api: DietFavoritesApi, favorite: DietFavorite) =>
-  mealPeriodOf(api.latestMealTypes.get(favorite.name) ?? 'snack');
+  mealPeriodOf(resolveFavoriteMealType(api, favorite) ?? 'snack');
 
 const favoriteTypeLabel = (api: DietFavoritesApi, favorite: DietFavorite): string => {
-  const mealType = api.latestMealTypes.get(favorite.name);
+  const mealType = resolveFavoriteMealType(api, favorite);
   return mealType ? (MEAL_LABELS[mealType] ?? mealType) : '餐食';
 };
 
 /** 快记带 meta（原型 32237：[fav.type, fav.feeling, fav.source] 过滤后 join(' · ')）。 */
 const buildFavoriteMeta = (api: DietFavoritesApi, favorite: DietFavorite): string => {
   const parts: string[] = [];
-  const mealType = api.latestMealTypes.get(favorite.name);
+  const mealType = resolveFavoriteMealType(api, favorite);
   if (mealType) parts.push(MEAL_LABELS[mealType] ?? mealType);
   if (favorite.feeling) parts.push(FEELING_LABELS[favorite.feeling] ?? favorite.feeling);
   const firstSourceTag = (favorite.tags ?? []).find((tag) => TAG_LABELS[tag]);

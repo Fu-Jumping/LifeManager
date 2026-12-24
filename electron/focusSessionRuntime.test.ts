@@ -708,4 +708,130 @@ describe('focus session runtime', () => {
     expect(failingRuntime.getSnapshot().status).toBe('paused');
     failingRuntime.dispose();
   });
+
+  it('FOC-1: stop({ save: true }) racing with failing finishCountdown persistence never silently drops the record or reports lastStopSaved: true', async () => {
+    // 1) Without onPersistFailed: if both in-flight completion and stop retry reject, stop() rejects and keeps session paused with segments intact for manual retry
+    let rejectFirst!: (err: Error) => void;
+    const addFocusSession = vi.fn()
+      .mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+      )
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY_RETRY'))
+      .mockResolvedValueOnce(undefined);
+
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '竞态不丢数据' },
+      soundsEnabled: false,
+    });
+
+    vi.advanceTimersByTime(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+    const stopPromise = runtime.stop({ save: true });
+    rejectFirst(new Error('SQLITE_BUSY_FIRST'));
+    await expect(stopPromise).rejects.toThrow('SQLITE_BUSY_RETRY');
+
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(runtime.getSnapshot().elapsedMs).toBe(60_000);
+
+    // Subsequent retry persists cleanly and finishes to idle
+    const retried = await runtime.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledTimes(3);
+    expect(retried.status).toBe('idle');
+    expect(retried.lastStopSaved).toBe(true);
+    runtime.dispose();
+
+    // 2) With onPersistFailed accepting deferral: finishCountdown still defers even though stop({ save: true }) incremented sessionGeneration, avoiding double write
+    let rejectDeferred!: (err: Error) => void;
+    const deferredAdd = vi.fn(
+      () => new Promise<void>((_resolve, reject) => {
+        rejectDeferred = reject;
+      }),
+    );
+    const onPersistFailed = vi.fn(() => true);
+    const deferredRuntime = createFocusSessionRuntime({
+      addFocusSession: deferredAdd,
+      onPersistFailed,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await deferredRuntime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'task', taskId: 'task-race-1', label: '备份竞态延后接管' },
+      soundsEnabled: false,
+    });
+
+    vi.advanceTimersByTime(60_000);
+    expect(deferredAdd).toHaveBeenCalledTimes(1);
+
+    const stopDeferredPromise = deferredRuntime.stop({ save: true });
+    rejectDeferred(new Error('BACKUP_IN_PROGRESS'));
+    const stoppedDeferred = await stopDeferredPromise;
+
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(deferredAdd).toHaveBeenCalledTimes(1);
+    expect(stoppedDeferred.status).toBe('idle');
+    expect(stoppedDeferred.lastStopSaved).toBe(true);
+    deferredRuntime.dispose();
+  });
+
+  it('FOC-10: setIdlePreview exits completed state even when preview matches a completed stopwatch session', async () => {
+    const addFocusSession = vi.fn(async () => {});
+    const emitSnapshot = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const selection = { type: 'custom' as const, label: '正计时完成测试' };
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection,
+      soundsEnabled: false,
+    });
+
+    vi.advanceTimersByTime(120_000);
+    const completed = await runtime.stop({ save: true, completed: true });
+    expect(completed.status).toBe('completed');
+    expect(completed.mode).toBe('stopwatch');
+    expect(completed.initialTimeSeconds).toBe(0);
+    expect(completed.timeSeconds).toBe(0);
+
+    emitSnapshot.mockClear();
+    const idleSnap = runtime.setIdlePreview({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection,
+    });
+
+    expect(idleSnap.status).toBe('idle');
+    expect(idleSnap.statusLabel).toBe('未开始');
+    expect(idleSnap.progressPercent).toBe(0);
+    expect(idleSnap.lastEvent).toBe('idle');
+    expect(runtime.getSnapshot().status).toBe('idle');
+    expect(emitSnapshot).toHaveBeenCalledTimes(1);
+    runtime.dispose();
+  });
 });

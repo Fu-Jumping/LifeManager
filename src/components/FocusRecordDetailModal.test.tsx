@@ -547,4 +547,214 @@ describe('FocusRecordDetailModal', () => {
     });
     expect(within(modal).getByTestId('focus-detail-task-select')).not.toHaveTextContent('course:missing-course-99');
   }, 60000);
+
+  it('FOC-4: closes without discard prompt when unedited after hydration, and prompts when MarkdownEditor content changes', async () => {
+    const confirmSpy = vi.fn(() => ({ destroy: vi.fn() }));
+    const onCancel = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: vi.fn(), success: vi.fn() } as any,
+      modal: { confirm: confirmSpy } as any,
+      notification: {} as any,
+    });
+
+    try {
+      const record = {
+        id: 'focus-dirty-check',
+        sessionId: 'session-dirty-check',
+        date: '2026-03-19',
+        startTime: '10:00',
+        endTime: '10:30',
+        duration: 30,
+        tag: 'Study',
+        content: '初始笔记',
+      };
+      render(
+        <AntdApp>
+          <FocusRecordDetailModal
+            visible
+            onCancel={onCancel}
+            onSuccess={vi.fn()}
+            record={record}
+          />
+        </AntdApp>,
+      );
+
+      const modal = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(getDB).toHaveBeenCalled();
+      });
+
+      // Unedited close should NOT open discard confirmation even though mount/hydration called setFieldsValue & setFieldValue
+      fireEvent.click(within(modal).getByRole('button', { name: /取\s*消/ }));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+
+      // Editing MarkdownEditor marks dirty and triggers discard confirmation on cancel
+      onCancel.mockClear();
+      const editor = within(modal).getByTestId('markdown-editor');
+      fireEvent.change(editor, { target: { value: '已修改的笔记' } });
+      fireEvent.click(within(modal).getByRole('button', { name: /取\s*消/ }));
+
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(confirmSpy).toHaveBeenCalledWith(expect.objectContaining({
+        title: '尚未保存修改，是否直接关闭？',
+      }));
+      expect(onCancel).not.toHaveBeenCalled();
+    } finally {
+      useAppSpy.mockRestore();
+    }
+  });
+
+  it('FOC-8: excludes only record.id on single-day edit (catching overlap with pause-split sibling) and only overwritten next-day slice on cross-midnight edit', async () => {
+    const conflictSpy = vi.mocked(findFocusLogConflicts);
+    const seg1 = {
+      id: 'seg-1',
+      sessionId: 'sess-pause',
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:15',
+      duration: 15,
+      tag: '分段专注',
+    };
+    const seg2 = {
+      id: 'seg-2',
+      sessionId: 'sess-pause',
+      date: '2026-03-19',
+      startTime: '10:20',
+      endTime: '10:40',
+      duration: 20,
+      tag: '分段专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [seg1, seg2],
+    });
+
+    const { rerender } = render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={seg1}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    await waitFor(() => expect(getDB).toHaveBeenCalled());
+    fireEvent.click(within(modal).getByRole('button', { name: /更\s*新/ }));
+
+    await waitFor(() => {
+      expect(conflictSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        [seg1, seg2],
+        expect.objectContaining({ excludeIds: ['seg-1'] }),
+      );
+    });
+
+    // Cross-midnight edit splitting into 2026-03-19 + 2026-03-20: excludes seg-1 and next-day sibling slice-next, but NOT same-day sibling slice-early
+    conflictSpy.mockClear();
+    const sliceEarly = {
+      id: 'slice-early',
+      sessionId: 'sess-night',
+      date: '2026-03-19',
+      startTime: '22:00',
+      endTime: '22:20',
+      duration: 20,
+      tag: '夜间专注',
+    };
+    const sliceMain = {
+      id: 'slice-main',
+      sessionId: 'sess-night',
+      date: '2026-03-19',
+      startTime: '23:30',
+      endTime: '00:30',
+      duration: 60,
+      tag: '夜间专注',
+    };
+    const sliceNext = {
+      id: 'slice-next',
+      sessionId: 'sess-night',
+      date: '2026-03-20',
+      startTime: '00:00',
+      endTime: '00:20',
+      duration: 20,
+      tag: '夜间专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [sliceEarly, sliceMain, sliceNext],
+    });
+
+    rerender(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={sliceMain}
+        />
+      </AntdApp>,
+    );
+
+    const crossModal = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(crossModal).getByRole('checkbox', { name: /跨午夜/ })).toBeChecked());
+    fireEvent.click(within(crossModal).getByRole('button', { name: /更\s*新/ }));
+
+    await waitFor(() => {
+      expect(conflictSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        [sliceEarly, sliceMain, sliceNext],
+        expect.objectContaining({ excludeIds: ['slice-main', 'slice-next'] }),
+      );
+    });
+  }, 60000);
+
+  it('FOC-9: validates duration <= time span and surfaces actionable Chinese error messages instead of generic update failure', async () => {
+    const errorSpy = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: errorSpy, success: vi.fn() } as any,
+      modal: { confirm: vi.fn() } as any,
+      notification: {} as any,
+    });
+
+    try {
+      render(
+        <AntdApp>
+          <FocusRecordDetailModal
+            visible
+            onCancel={vi.fn()}
+            onSuccess={vi.fn()}
+            record={{
+              id: 'focus-1',
+              sessionId: 'session-1',
+              date: '2026-03-19',
+              startTime: '10:00',
+              endTime: '10:30',
+              duration: 30,
+              tag: 'Study',
+            }}
+          />
+        </AntdApp>,
+      );
+
+      const modal = await screen.findByRole('dialog');
+      const durationInput = within(modal).getByRole('spinbutton');
+      fireEvent.change(durationInput, { target: { value: '60' } });
+      fireEvent.blur(durationInput);
+
+      fireEvent.click(within(modal).getByRole('button', { name: /更\s*新/ }));
+
+      await waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith('专注时长不能超过起止时间跨度');
+      });
+      expect(errorSpy).not.toHaveBeenCalledWith('更新失败');
+      expect(replaceFocusSession).not.toHaveBeenCalled();
+    } finally {
+      useAppSpy.mockRestore();
+    }
+  });
 });

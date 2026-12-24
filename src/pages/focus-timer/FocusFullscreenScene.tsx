@@ -141,10 +141,12 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     timerPopover.toggle(event);
   };
 
-  const handleReset = () => {
-    controller.reset();
-    showToast('已重置当前计时');
-  };
+  const handleReset = React.useCallback(async () => {
+    const didReset = await controller.reset();
+    if (didReset) {
+      showToast('已重置当前计时');
+    }
+  }, [controller, showToast]);
 
   const currentTrackName = media.noises.find((noise) => noise.id === media.currentNoise)?.name;
   const audioLabel = !media.isPlayingNoise
@@ -156,7 +158,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
     : '纸面';
   const rotateLabel = media.bgMode === 'random_timer'
-    ? (media.bgTimerInterval < 1 ? `${media.bgTimerInterval * 60}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
+    ? (media.bgTimerInterval < 1 ? `${Math.round(media.bgTimerInterval * 60)}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
     : '';
   const timerText = state.mode === 'pomodoro'
     ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮`
@@ -231,7 +233,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
                 <div className="focus-clock-secondary">{timeDisplay.secondaryText}</div>
               ) : null}
               <div className="focus-clock-sub">
-                {state.hasStarted || timeDisplay.clockMode !== 'timer'
+                {state.hasStarted || state.status === 'completed' || timeDisplay.clockMode !== 'timer'
                   ? timeDisplay.modeStatusText
                   : buildFocusIdleClockSub(
                       state.mode,
@@ -252,7 +254,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             onPrimary={handleCenterControl}
             onPrimaryUnavailable={onStartUnavailable}
             onStop={controller.requestStop}
-            onReset={handleReset}
+            onReset={() => { void handleReset(); }}
           />
         </div>
       </div>

@@ -6,6 +6,7 @@ import {
   accumulateFocusMinutesByHour,
   buildBedTimeDistribution,
   buildDayBuckets,
+  buildDiningOutSplit,
   buildFocusHourDistribution,
   buildFocusHourSlotDistribution,
   buildFocusTagDistribution,
@@ -937,5 +938,162 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
       dayjs('2026-06-21'),
     );
     expect(cells.find((cell) => cell.date === '2026-06-20')?.level).toBe(4);
+  });
+
+  it('HLT-3: excludes normalized 00:00/00:00 nap-only sleep records from bedtime distribution, regularity, avgBedTime, and sleep-records count', () => {
+    const normalizedNapOnly: SleepRecord = {
+      id: 'nap-normalized',
+      date: '2026-06-18',
+      bedTime: '00:00',
+      wakeTime: '00:00',
+      duration: 0,
+      quality: 3,
+      tags: [],
+      naps: [{ id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+      createdAt: '',
+      updatedAt: '',
+    };
+    const validNight: SleepRecord = {
+      id: 'night-1',
+      date: '2026-06-17',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 5,
+      tags: [],
+      createdAt: '',
+      updatedAt: '',
+    };
+
+    expect(buildBedTimeDistribution([validNight, normalizedNapOnly])).toEqual([
+      { label: '23:00 前', value: 0 },
+      { label: '23:00–24:00', value: 1 },
+      { label: '00:00 后', value: 0 },
+    ]);
+    expect(buildSleepRegularity([validNight, normalizedNapOnly])).toEqual({ sd: 0, label: '样本不足' });
+
+    const model = buildStatisticsViewModel({
+      data: baseDb({ sleepRecords: [validNight, normalizedNapOnly] }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.sleepAvgBedTimeText).toBe('23:00');
+    expect(model.sleepRegularity).toEqual({ sd: 0, label: '样本不足' });
+    expect(model.sleepRecordedNights).toBe(1);
+    expect(model.sleepMetrics.find((m) => m.id === 'sleep-records')?.value).toBe('1');
+    expect(model.sleepBedDistribution.find((row) => row.label === '00:00 后')?.value).toBe(0);
+  });
+
+  it('HLT-8: keeps buildTakeoutRate takeout-only while classifying canteen and restaurant as dining out in Statistics split & KPI', () => {
+    const canteenAndRestaurant: DietRecord[] = [
+      { id: 'd1', date: '2026-06-16', time: '12:00', type: 'lunch', name: '食堂盖饭', tags: ['canteen'], createdAt: '', updatedAt: '' },
+      { id: 'd2', date: '2026-06-17', time: '19:00', type: 'dinner', name: '火锅聚餐', tags: ['restaurant'], createdAt: '', updatedAt: '' },
+    ];
+    expect(buildTakeoutRate(canteenAndRestaurant)).toBe(0);
+    expect(buildDiningOutSplit(canteenAndRestaurant)).toMatchObject({
+      homemadeCount: 0,
+      diningOutCount: 2,
+      diningOutRate: 100,
+      split: [
+        { name: '自煮', value: 0 },
+        { name: '外食', value: 100 },
+      ],
+    });
+
+    const mixed: DietRecord[] = [
+      ...canteenAndRestaurant,
+      { id: 'd3', date: '2026-06-18', time: '12:00', type: 'lunch', name: '家常菜', tags: ['homemade'], createdAt: '', updatedAt: '' },
+      { id: 'd4', date: '2026-06-19', time: '12:00', type: 'lunch', name: '外卖粉', tags: ['takeout'], createdAt: '', updatedAt: '' },
+    ];
+    expect(buildTakeoutRate(mixed)).toBe(25);
+
+    const model = buildStatisticsViewModel({
+      data: baseDb({ dietRecords: mixed }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+    expect(model.takeoutRate).toBe(25);
+    expect(model.diningOutRate).toBe(75);
+    expect(model.takeoutSplit).toEqual([
+      { name: '自煮', value: 25 },
+      { name: '外食', value: 75 },
+    ]);
+  });
+
+  it('HLT-10: clamps completed multi-day range tasks starting before the period into taskBucketCompleted so bars reconcile with taskSummary.completed', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 'range-ends-in-period',
+            title: '跨月已完成任务',
+            status: 'completed',
+            isDailyPlan: false,
+            dateMode: 'range',
+            startDate: '2026-11-28',
+            endDate: '2026-12-03',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+          {
+            id: 'range-spans-entire-period',
+            title: '贯穿全月已完成任务',
+            status: 'completed',
+            isDailyPlan: false,
+            dateMode: 'range',
+            startDate: '2026-11-20',
+            endDate: '2027-01-05',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      }),
+      dateRange: [dayjs('2026-12-01'), dayjs('2026-12-31')],
+      rangeLabel: '2026 年 12 月',
+      rangeType: 'month',
+      today: dayjs('2026-12-31'),
+    });
+
+    expect(model.taskSummary.completed).toBe(2);
+    expect(model.taskBucketCompleted.reduce((sum, v) => sum + v, 0)).toBe(2);
+    expect(model.taskBucketCompleted[0]).toBe(2);
+  });
+
+  it('HLT-11: matches case/whitespace-variant diet records to dietFavorites via normalizeFavoriteNameKey', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        dietFavorites: [
+          {
+            id: 'fav-coffee',
+            name: 'Coffee Latte',
+            icons: [],
+            tags: [],
+            createdAt: '2026-06-01T00:00:00Z',
+            updatedAt: '2026-06-01T00:00:00Z',
+            deletedAt: null,
+            lastUsedAt: '2026-06-18T08:00:00Z',
+          },
+        ],
+        dietRecords: [
+          { id: 'd1', date: '2026-06-16', time: '08:00', type: 'breakfast', name: 'coffee latte', tags: [], createdAt: '', updatedAt: '' },
+          { id: 'd2', date: '2026-06-18', time: '08:30', type: 'breakfast', name: '  COFFEE   Latte ', tags: [], createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.dietFavorites).toEqual([
+      { name: 'Coffee Latte', meta: '记录 2 次' },
+    ]);
   });
 });

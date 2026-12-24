@@ -445,4 +445,17 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
     expect(unsubscribeFullscreen).toHaveBeenCalledTimes(1);
   });
+
+  it('FOC-11: defines dark-surface contrast overrides for Display panel sliders, InputNumbers, and unchecked switches in Light Mode photo backdrops', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const focusPrototypeCss = readFileSync(
+      'src/pages/focus-timer/focus-prototype.css',
+      'utf8',
+    );
+
+    expect(focusPrototypeCss).toContain(".focus-timer-panel[data-dark-surface='true'] .ant-slider .ant-slider-rail");
+    expect(focusPrototypeCss).toContain(".focus-timer-panel[data-dark-surface='true'] .focus-display-size-ctrl .ant-input-number");
+    expect(focusPrototypeCss).toContain(".focus-timer-panel[data-dark-surface='true'] .lm-ds-switch:not(.lm-ds-switch--checked)");
+  });
 });

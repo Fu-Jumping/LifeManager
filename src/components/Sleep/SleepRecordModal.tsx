@@ -447,7 +447,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         nightAwakenings: normalizeOptionalNumber(values.nightAwakenings),
         wakeEnergy: normalizeOptionalNumber(values.wakeEnergy) as SleepRecord['wakeEnergy'],
         naps,
-        source: existingRecord?.source ?? 'manual',
+        source: 'manual',
         sourceUpdatedAt: nowIso,
         createdAt: existingRecord?.createdAt || nowIso,
         updatedAt: nowIso,

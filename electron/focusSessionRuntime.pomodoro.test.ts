@@ -393,4 +393,45 @@ describe('focus session runtime - pomodoro cycle', () => {
     expect(runtime.getPendingPersistenceCount()).toBe(0);
     runtime.dispose();
   });
+
+  it('FOC-1: cycle stop({ save: true }) racing with failing finishCountdown retries without duplicating or dropping the focus round', async () => {
+    let rejectFirst!: (err: Error) => void;
+    const addFocusSession = vi.fn()
+      .mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2,
+      sets: 1,
+      shortBreakMinutes: 1,
+      longBreakMinutes: 0,
+      autoStartNext: true,
+    }));
+
+    vi.advanceTimersByTime(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+    const stopPromise = runtime.stop({ save: true });
+    rejectFirst(new Error('SQLITE_BUSY'));
+    const stopped = await stopPromise;
+
+    // Retried once via stop({ save: true }) without queuing a duplicate into pendingPersistFailures
+    expect(addFocusSession).toHaveBeenCalledTimes(2);
+    expect(runtime.getPendingPersistenceCount()).toBe(0);
+    expect(stopped.status).toBe('idle');
+    expect(stopped.lastStopSaved).toBe(true);
+    expect(stopped.cycle).toBeNull();
+    runtime.dispose();
+  });
 });
