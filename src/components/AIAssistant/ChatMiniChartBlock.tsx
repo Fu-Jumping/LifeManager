@@ -84,6 +84,7 @@ const parseSeriesItem = (item: unknown): AgentMiniChartSeries | null => {
 
 const parseDataRecord = (
   row: unknown,
+  seriesKeys: ReadonlySet<string>,
 ): Record<string, string | number | null> | null => {
   if (!isPlainObject(row)) {
     return null;
@@ -94,7 +95,16 @@ const parseDataRecord = (
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       continue;
     }
-    if (
+    if (seriesKeys.has(key)) {
+      if (value === undefined) {
+        continue;
+      }
+      if (value === null || (typeof value === 'number' && Number.isFinite(value))) {
+        normalized[key] = value;
+      } else {
+        return null;
+      }
+    } else if (
       value === null
       || typeof value === 'string'
       || (typeof value === 'number' && Number.isFinite(value))
@@ -167,11 +177,13 @@ export const parseAgentMiniChartSpec = (
   }
 
   const series: AgentMiniChartSeries[] = [];
+  const seriesKeys = new Set<string>();
   for (const rawSeries of parsed.series) {
     const validSeries = parseSeriesItem(rawSeries);
-    if (!validSeries) {
+    if (!validSeries || seriesKeys.has(validSeries.key)) {
       return null;
     }
+    seriesKeys.add(validSeries.key);
     series.push(validSeries);
   }
 
@@ -181,7 +193,7 @@ export const parseAgentMiniChartSpec = (
 
   const data: Array<Record<string, string | number | null>> = [];
   for (const rawRow of parsed.data) {
-    const validRow = parseDataRecord(rawRow);
+    const validRow = parseDataRecord(rawRow, seriesKeys);
     if (!validRow) {
       return null;
     }
@@ -218,6 +230,12 @@ export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
       unitByKey.set(item.key, item.unit);
     }
   }
+  const hasFiniteSeriesValue = spec.data.some((row) =>
+    spec.series.some((seriesItem) => {
+      const rawValue = row[seriesItem.key];
+      return typeof rawValue === 'number' && Number.isFinite(rawValue);
+    }),
+  );
 
   const formatTooltipValue = (
     value: unknown,
@@ -298,7 +316,7 @@ export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
         ) : null}
       </div>
 
-      {spec.data.length === 0 ? (
+      {!hasFiniteSeriesValue ? (
         <p className="aiwb-minichart__empty" role="status">
           暂无可视化数据
         </p>

@@ -34,9 +34,12 @@ export interface CompletedActionsCardProps {
   messageId: string;
   executions: readonly AIActionExecution[];
   busyExecutionIds?: ReadonlySet<string>;
+  /** 回合进行中禁用会卸载工作台的页面跳转，避免打断流式回复。 */
+  busy?: boolean;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onNavigateToTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
+  canNavigateToTarget?: (target: CompletedActionTarget) => boolean;
 }
 
 /**
@@ -47,9 +50,11 @@ export const CompletedActionsCard = ({
   messageId,
   executions,
   busyExecutionIds,
+  busy = false,
   onUndoExecution,
   onUndoMultipleExecutions,
   onNavigateToTarget,
+  canNavigateToTarget,
 }: CompletedActionsCardProps) => {
   const [expanded, setExpanded] = useState(false);
 
@@ -119,7 +124,11 @@ export const CompletedActionsCard = ({
           const undone = Boolean(exec.undoneAt);
           const isBusy = Boolean(busyExecutionIds?.has(exec.id));
           const { kind, label: kindLabel } = classifyCompletedAction(exec.commandName);
-          const target = undone ? null : resolveCompletedActionTarget(exec.commandName);
+          const resolvedTarget = undone ? null : resolveCompletedActionTarget(exec.commandName);
+          const target = resolvedTarget && (!canNavigateToTarget || canNavigateToTarget(resolvedTarget))
+            ? resolvedTarget
+            : null;
+          const isNavigateDisabled = isBusy || Boolean(busy && target?.kind === 'page');
 
           return (
             <li
@@ -139,9 +148,9 @@ export const CompletedActionsCard = ({
                     className="aiwb-done-card__btn aiwb-done-card__btn--open"
                     data-testid={`ai-completed-action-open-${exec.id}`}
                     aria-label={`去查看 ${exec.resultSummary}`}
-                    disabled={isBusy}
+                    disabled={isNavigateDisabled}
                     onClick={() => {
-                      if (isBusy) {
+                      if (isNavigateDisabled) {
                         return;
                       }
                       onNavigateToTarget(target, exec);

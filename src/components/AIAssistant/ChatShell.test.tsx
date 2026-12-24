@@ -455,3 +455,352 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     expect(stream).not.toHaveAttribute('data-fade-top');
   });
 });
+
+describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / ResizeObserver / 窄窗动态钳制 / 统一遮罩）', () => {
+  it('prevents trackpad scroll-fight near bottom and only re-arms on downward scroll', () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    try {
+      const { rerender } = render(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={<div>Streaming Content</div>}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+          sessionKey="session-trackpad"
+          scrollSignal="1:busy:1"
+        />,
+      );
+
+      const stream = screen.getByTestId('ai-chat-stream');
+      Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+      Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 800 });
+      fireEvent.scroll(stream);
+
+      // 触控板微弱上滚（仅离底 10px <= REARM_BOTTOM_THRESHOLD 24px）不得在随后的 scroll 中被重新拉回底部。
+      fireEvent.wheel(stream, { deltaY: -10 });
+      stream.scrollTop = 790;
+      fireEvent.scroll(stream);
+      expect(screen.getByRole('button', { name: '回到底部' })).toBeInTheDocument();
+
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={<div>Streaming Content Updated</div>}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+          sessionKey="session-trackpad"
+          scrollSignal="1:busy:2"
+        />,
+      );
+      while (rafQueue.length > 0) {
+        const cb = rafQueue.shift();
+        cb?.(performance.now());
+      }
+      expect(stream.scrollTop).toBe(790);
+      expect(screen.getByRole('button', { name: '回到底部' })).toBeInTheDocument();
+
+      // 用户主动向下滚回距底 <= 24px 才重新启用贴底跟随并隐藏浮标。
+      stream.scrollTop = 796;
+      fireEvent.scroll(stream);
+      expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
+
+  it('ignores upward wheel on short non-scrollable threads and scrollable inner code blocks', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(performance.now());
+      return 1;
+    });
+
+    try {
+      const { rerender } = render(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={(
+            <div className="aiwb-thread">
+              <pre data-testid="inner-code-scroller">code</pre>
+            </div>
+          )}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+          sessionKey="session-inner-wheel"
+          scrollSignal="1:busy:1"
+        />,
+      );
+
+      const stream = screen.getByTestId('ai-chat-stream');
+      let streamScrollHeight = 300;
+      Object.defineProperty(stream, 'scrollHeight', {
+        configurable: true,
+        get: () => streamScrollHeight,
+      });
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+      Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 0 });
+
+      // 1) 短对话不可滚动时向上滚轮不应破坏后续溢出时的自动贴底。
+      fireEvent.wheel(stream, { deltaY: -30 });
+      expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+
+      streamScrollHeight = 1200;
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={(
+            <div className="aiwb-thread">
+              <pre data-testid="inner-code-scroller">code grown</pre>
+            </div>
+          )}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+          sessionKey="session-inner-wheel"
+          scrollSignal="1:busy:2"
+        />,
+      );
+      expect(stream.scrollTop).toBe(1200);
+
+      // 2) 在可向上滚动的内层代码块上拨动向上滚轮，不得解除外层主对话流贴底。
+      const innerPre = screen.getByTestId('inner-code-scroller');
+      Object.defineProperty(innerPre, 'scrollHeight', { configurable: true, value: 600 });
+      Object.defineProperty(innerPre, 'clientHeight', { configurable: true, value: 200 });
+      Object.defineProperty(innerPre, 'scrollTop', { configurable: true, writable: true, value: 120 });
+
+      fireEvent.wheel(innerPre, { deltaY: -40 });
+      expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
+  it('observes both stream and inner thread via ResizeObserver to re-pin bottom or clear stale scrolledUp', () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    class TrackingResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = TrackingResizeObserver as unknown as typeof ResizeObserver;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(performance.now());
+      return 1;
+    });
+
+    try {
+      render(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={<div className="aiwb-thread" data-testid="inner-thread">Thread</div>}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+          sessionKey="session-ro"
+        />,
+      );
+
+      const stream = screen.getByTestId('ai-chat-stream');
+      const innerThread = screen.getByTestId('inner-thread');
+      const streamObserver = observers.find((obs) => obs.targets.includes(stream));
+      expect(streamObserver).toBeDefined();
+      expect(streamObserver?.targets).toContain(innerThread);
+
+      let streamScrollHeight = 1400;
+      Object.defineProperty(stream, 'scrollHeight', {
+        configurable: true,
+        get: () => streamScrollHeight,
+      });
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+      Object.defineProperty(stream, 'scrollTop', { configurable: true, writable: true, value: 0 });
+
+      // 贴底态下内层内容增高（如 Mermaid 异步渲染完成）应自动重贴底部。
+      act(() => {
+        streamObserver?.callback([], {} as ResizeObserver);
+      });
+      expect(stream.scrollTop).toBe(1400);
+
+      // 上翻出现「回到底部」后，若内容折叠/窗口变高导致不再可滚动，应立即清除浮标。
+      stream.scrollTop = 100;
+      fireEvent.scroll(stream);
+      expect(screen.getByRole('button', { name: '回到底部' })).toBeInTheDocument();
+
+      streamScrollHeight = 320;
+      act(() => {
+        streamObserver?.callback([], {} as ResizeObserver);
+      });
+      expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      rafSpy.mockRestore();
+    }
+  });
+
+  it('dynamically clamps rendered pane widths to fit bodyWidth without clobbering localStorage prefs', () => {
+    window.localStorage.setItem(AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY, '360');
+    window.localStorage.setItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY, '520');
+
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    class TrackingResizeObserver {
+      private record: { callback: ResizeObserverCallback; targets: Element[] };
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [] };
+        observers.push(this.record);
+      }
+      observe(target: Element) {
+        this.record.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = TrackingResizeObserver as unknown as typeof ResizeObserver;
+
+    let currentBodyWidth = 930;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('aiwb-workbench-body')) {
+        return {
+          width: currentBodyWidth,
+          height: 700,
+          top: 0,
+          left: 0,
+          right: currentBodyWidth,
+          bottom: 700,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      }
+      return {
+        width: 0,
+        height: 0,
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+
+    try {
+      render(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<aside>Sidebar</aside>}
+          sidebarOpen
+          stream={<div>Stream</div>}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          composer={<div>Composer</div>}
+        />,
+      );
+
+      const leftResizer = screen.getByTestId('ai-sidebar-resizer');
+      const body = leftResizer.parentElement as HTMLElement;
+      const renderedLeft = Number.parseInt(body.style.getPropertyValue('--aiwb-sidebar-width'), 10);
+      const renderedRight = Number.parseInt(body.style.getPropertyValue('--aiwb-inspector-width'), 10);
+
+      expect(renderedLeft + renderedRight + 340).toBeLessThanOrEqual(930);
+      // 不覆盖用户保存在 localStorage 中的偏好宽度。
+      expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe('360');
+      expect(window.localStorage.getItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY)).toBe('520');
+
+      // 窗口放大恢复宽屏后自动还原偏好宽度。
+      const bodyObserver = observers.find((obs) => obs.targets.includes(body));
+      currentBodyWidth = 1400;
+      act(() => {
+        bodyObserver?.callback([], {} as ResizeObserver);
+      });
+      expect(body.style.getPropertyValue('--aiwb-sidebar-width')).toBe('360px');
+      expect(body.style.getPropertyValue('--aiwb-inspector-width')).toBe('520px');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('renders a single unified backdrop prioritizing inspector, elevates main when popover opens, and isolates startup scroll wrapper', () => {
+    const onCloseSidebar = vi.fn();
+    const onCloseInspector = vi.fn();
+
+    const { rerender, container } = render(
+      <ChatShell
+        header={<div>Header</div>}
+        sidebar={<aside>Sidebar</aside>}
+        sidebarOpen
+        onCloseSidebar={onCloseSidebar}
+        onCloseInspector={onCloseInspector}
+        composerPopoverOpen
+        isEmpty
+        startup={<div>Startup</div>}
+        startupBackground={<div data-testid="bg-slot" />}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        inspectorOpen
+        composer={<div>Composer</div>}
+      />,
+    );
+
+    // 统一单遮罩：双栏同时打开时只渲染一个遮罩，点击先关右侧详情栏。
+    const backdrops = container.querySelectorAll('.aiwb-pane-backdrop');
+    expect(backdrops).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('ai-inspector-backdrop'));
+    expect(onCloseInspector).toHaveBeenCalledTimes(1);
+    expect(onCloseSidebar).not.toHaveBeenCalled();
+
+    // 弹层开启时在 .aiwb-workspace__main 上标注 data-popover-open="true" 以压过分隔条。
+    const main = container.querySelector('.aiwb-workspace__main');
+    expect(main).toHaveAttribute('data-popover-open', 'true');
+
+    // 启动态背景位于外层 .aiwb-startup-shell，内容包裹在独立 .aiwb-startup-scroll 中。
+    const startupShell = container.querySelector('.aiwb-startup-shell');
+    const startupScroll = startupShell?.querySelector('.aiwb-startup-scroll');
+    expect(startupScroll).not.toBeNull();
+    expect(startupShell?.firstElementChild).toHaveAttribute('data-testid', 'bg-slot');
+    expect(startupScroll?.querySelector('.aiwb-startup-stage')).not.toBeNull();
+
+    // 关闭详情栏后仅剩侧栏遮罩，点击关闭左侧栏；关闭弹层后移除 data-popover-open。
+    rerender(
+      <ChatShell
+        header={<div>Header</div>}
+        sidebar={<aside>Sidebar</aside>}
+        sidebarOpen
+        onCloseSidebar={onCloseSidebar}
+        onCloseInspector={onCloseInspector}
+        composerPopoverOpen={false}
+        isEmpty
+        startup={<div>Startup</div>}
+        startupBackground={<div data-testid="bg-slot" />}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        inspectorOpen={false}
+        composer={<div>Composer</div>}
+      />,
+    );
+
+    expect(container.querySelectorAll('.aiwb-pane-backdrop')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('ai-sidebar-backdrop'));
+    expect(onCloseSidebar).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.aiwb-workspace__main')).not.toHaveAttribute('data-popover-open');
+  });
+});

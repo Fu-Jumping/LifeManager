@@ -27,7 +27,7 @@ import './chatRichContent.css';
 
 const INLINE_TOKEN_SOURCE = [
   '`[^`\\n]+`',
-  '\\[[^\\]\\n]+\\]\\((?:[^()\\s]+|\\([^()\\s]*\\))+\\)',
+  '\\[[^\\]\\n]+\\]\\((?:[^()\\s]|\\([^()\\s]*\\))+\\)',
   '\\*\\*\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*\\*\\*',
   '\\*\\*(?!\\s)(?:[^*\\n]|\\*(?!\\*))+?(?<!\\s)\\*\\*',
   '(?<!\\*)\\*(?!\\*)(?!\\s)[^*\\n]+?(?<!\\s)\\*(?!\\*)',
@@ -35,15 +35,16 @@ const INLINE_TOKEN_SOURCE = [
   '(?<!\\\\)(?<!\\$)\\$(?!\\$)(?!\\s)(?:[^$\\n\\\\]|\\\\.)+?(?<!\\s)(?<!\\\\)\\$(?!\\$)(?!\\d)',
 ].join('|');
 
-const LINK_PATTERN = /^\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)$/;
+const LINK_PATTERN = /^\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)$/;
 const HEADING_PATTERN = /^(#{1,4})\s+(.*)$/;
 const HR_PATTERN = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const BLOCKQUOTE_PATTERN = /^\s*>\s?(.*)$/;
 const BULLET_LINE_PATTERN = /^(\s*)[-*•]\s+(.*)$/;
 const ORDERED_LINE_PATTERN = /^(\s*)\d+[.、)]\s+(.*)$/;
-const FENCE_PATTERN = /^\s*```/;
-/** 围栏开栏行语言解析：``` 后到行尾的首个非空白词（小写归一），无词返回 null。 */
-const FENCE_LANGUAGE_PATTERN = /^\s*```\s*(\S+)/;
+const FENCE_OPEN_PATTERN = /^\s*(`{3,})/;
+const FENCE_CLOSE_PATTERN = /^\s*(`{3,})\s*$/;
+/** 围栏开栏行语言解析：3 个及以上反引号后到行尾的首个非空白词（小写归一），无词返回 null。 */
+const FENCE_LANGUAGE_PATTERN = /^\s*`{3,}\s*(\S+)/;
 
 const SINGLE_LINE_MATH_BLOCK_PATTERN = /^\s*\$\$(.+)\$\$\s*$/;
 const MULTI_LINE_MATH_OPEN_PATTERN = /^\s*\$\$(?!.*\$\$)/;
@@ -84,6 +85,16 @@ interface ListNode {
   indent: number;
   items: ListItemNode[];
 }
+
+const getFenceOpenLength = (line: string): number => {
+  const match = line.match(FENCE_OPEN_PATTERN);
+  return match ? match[1].length : 0;
+};
+
+const isFenceCloseLine = (line: string, openLength: number): boolean => {
+  const match = line.match(FENCE_CLOSE_PATTERN);
+  return Boolean(match && match[1].length >= openLength);
+};
 
 const parseFenceLanguage = (fenceLine: string): string | null => {
   const match = fenceLine.match(FENCE_LANGUAGE_PATTERN);
@@ -374,7 +385,7 @@ const parseSeparatorAlignments = (
 const isCandidateTableHeader = (line: string): boolean =>
   Boolean(line.trim())
   && line.includes('|')
-  && !FENCE_PATTERN.test(line)
+  && getFenceOpenLength(line) === 0
   && !HEADING_PATTERN.test(line)
   && !BLOCKQUOTE_PATTERN.test(line)
   && !HR_PATTERN.test(line)
@@ -401,7 +412,7 @@ const isTableStart = (lines: string[], index: number): boolean => {
 const isTableBodyRow = (line: string): boolean =>
   Boolean(line.trim())
   && line.includes('|')
-  && !FENCE_PATTERN.test(line)
+  && getFenceOpenLength(line) === 0
   && !HEADING_PATTERN.test(line)
   && !BLOCKQUOTE_PATTERN.test(line)
   && !HR_PATTERN.test(line)
@@ -418,7 +429,7 @@ const isBlockBoundary = (
   const line = lines[index];
   return (
     !line.trim()
-    || FENCE_PATTERN.test(line)
+    || getFenceOpenLength(line) > 0
     || isSingleLineMathBlock(line)
     || isMultiLineMathOpen(line)
     || (depth < MAX_NESTED_BLOCK_DEPTH && DETAILS_OPEN_PATTERN.test(line))
@@ -445,12 +456,13 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
     }
 
     let currentChunkLines: string[];
-    if (FENCE_PATTERN.test(line)) {
+    const fenceOpenLength = getFenceOpenLength(line);
+    if (fenceOpenLength > 0) {
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
       currentChunkLines.push(line);
       cursor += 1;
-      while (cursor < lines.length && !FENCE_PATTERN.test(lines[cursor])) {
+      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpenLength)) {
         currentChunkLines.push(lines[cursor]);
         cursor += 1;
       }
@@ -719,10 +731,11 @@ const parseChatChunkUncached = (
       continue;
     }
 
-    if (FENCE_PATTERN.test(line)) {
+    const fenceOpenLength = getFenceOpenLength(line);
+    if (fenceOpenLength > 0) {
       const codeLines: string[] = [];
       cursor += 1;
-      while (cursor < lines.length && !FENCE_PATTERN.test(lines[cursor])) {
+      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpenLength)) {
         codeLines.push(lines[cursor]);
         cursor += 1;
       }
@@ -977,6 +990,7 @@ const parseChatChunkUncached = (
 const parseChunkWithCache = (
   cacheKey: string,
   chunk: string,
+  cacheLimit = CHUNK_CACHE_LIMIT,
 ): ReactElement | null => {
   const cached = chunkCache.get(cacheKey);
   if (cached) {
@@ -989,11 +1003,12 @@ const parseChunkWithCache = (
   const parsed = parseChatChunkUncached(chunk);
   if (parsed) {
     chunkCache.set(cacheKey, parsed);
-    if (chunkCache.size > CHUNK_CACHE_LIMIT) {
+    while (chunkCache.size > cacheLimit) {
       const oldestKey = chunkCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        chunkCache.delete(oldestKey);
+      if (oldestKey === undefined) {
+        break;
       }
+      chunkCache.delete(oldestKey);
     }
   }
   return parsed;
@@ -1089,26 +1104,6 @@ const splitTextByStreamCuts = (
   return nodes;
 };
 
-const estimateNodeTextLength = (node: ReactNode): number => {
-  if (typeof node === 'string') {
-    return node.length;
-  }
-  if (typeof node === 'number') {
-    return String(node).length;
-  }
-  if (Array.isArray(node)) {
-    return node.reduce<number>((sum, item) => sum + estimateNodeTextLength(item), 0);
-  }
-  if (isValidElement(node)) {
-    if (node.type === 'br') {
-      return 1;
-    }
-    const props = node.props as { children?: ReactNode };
-    return props.children !== undefined ? estimateNodeTextLength(props.children) : 1;
-  }
-  return 0;
-};
-
 const flattenReactNodes = (children: ReactNode): ReactNode[] => {
   const result: ReactNode[] = [];
   const walk = (node: ReactNode) => {
@@ -1122,6 +1117,55 @@ const flattenReactNodes = (children: ReactNode): ReactNode[] => {
   };
   walk(children);
   return result;
+};
+
+/**
+ * 计算与 decorateStreamingTailBlock 完全一致的可见字符偏移长度：
+ * 行内语法（**加粗** / [文字](链接) / `代码`）只按渲染后的可见文本计量，
+ * 列表项与引用块内子块分别按相同步长累加，避免 streamCuts 与节点偏移错位。
+ */
+const measureStreamingNodeLength = (node: ReactNode): number => {
+  if (typeof node === 'string') {
+    return node.length;
+  }
+  if (typeof node === 'number') {
+    return String(node).length;
+  }
+  if (Array.isArray(node)) {
+    return node.reduce<number>((sum, item) => sum + measureStreamingNodeLength(item), 0);
+  }
+  if (isValidElement(node)) {
+    if (node.type === 'br') {
+      return 1;
+    }
+    const props = node.props as { children?: ReactNode };
+    if (node.type === 'ul' || node.type === 'ol') {
+      const items = flattenReactNodes(props.children);
+      let total = 0;
+      for (const item of items) {
+        if (isValidElement(item) && item.type === 'li') {
+          const liProps = item.props as { children?: ReactNode };
+          total += measureStreamingNodeLength(liProps.children) + 1;
+        } else {
+          total += measureStreamingNodeLength(item);
+        }
+      }
+      return total;
+    }
+    if (node.type === 'blockquote') {
+      const inner = flattenReactNodes(props.children);
+      let total = 0;
+      for (let idx = 0; idx < inner.length; idx += 1) {
+        total += measureStreamingNodeLength(inner[idx]);
+        if (idx < inner.length - 1) {
+          total += 1;
+        }
+      }
+      return total;
+    }
+    return props.children !== undefined ? measureStreamingNodeLength(props.children) : 1;
+  }
+  return 0;
 };
 
 const decorateStreamingContainerChildren = (
@@ -1139,11 +1183,12 @@ const decorateStreamingContainerChildren = (
         offset += child.length;
       }
     } else if (isValidElement(child) && (child.type === 'ul' || child.type === 'ol')) {
-      nextChildren.push(decorateStreamingTailBlock(child, offset, cuts));
-      offset += Math.max(1, estimateNodeTextLength(child));
+      const decorated = decorateStreamingTailBlock(child, offset, cuts);
+      nextChildren.push(decorated.element);
+      offset = decorated.nextOffset;
     } else {
       nextChildren.push(child);
-      offset += Math.max(1, estimateNodeTextLength(child));
+      offset += measureStreamingNodeLength(child);
     }
   }
   return { nodes: nextChildren, nextOffset: offset };
@@ -1154,14 +1199,24 @@ const decorateStreamingTailBlock = (
   element: ReactElement,
   chunkBaseOffset: number,
   cuts: readonly number[] | undefined,
-): ReactElement => {
+): { element: ReactElement; nextOffset: number } => {
   const props = element.props as { className?: string; children?: ReactNode };
   if (element.type === 'p') {
     if (props.className?.includes('aiwb-md__math')) {
-      return element;
+      return {
+        element,
+        nextOffset: chunkBaseOffset + measureStreamingNodeLength(element),
+      };
     }
-    const { nodes } = decorateStreamingContainerChildren(props.children, chunkBaseOffset, cuts);
-    return cloneElement(element, undefined, nodes);
+    const { nodes, nextOffset } = decorateStreamingContainerChildren(
+      props.children,
+      chunkBaseOffset,
+      cuts,
+    );
+    return {
+      element: cloneElement(element, undefined, nodes),
+      nextOffset,
+    };
   }
   if (element.type === 'ul' || element.type === 'ol') {
     const items = flattenReactNodes(props.children);
@@ -1173,20 +1228,83 @@ const decorateStreamingTailBlock = (
         offset = res.nextOffset + 1;
         return cloneElement(item, undefined, res.nodes);
       }
+      offset += measureStreamingNodeLength(item);
       return item;
     });
-    return cloneElement(element, undefined, nextItems);
+    return {
+      element: cloneElement(element, undefined, nextItems),
+      nextOffset: offset,
+    };
   }
   if (element.type === 'blockquote') {
     const inner = flattenReactNodes(props.children);
-    const nextInner = inner.map((child, idx) =>
-      idx === inner.length - 1 && isValidElement(child)
-        ? decorateStreamingTailBlock(child, chunkBaseOffset, cuts)
-        : child,
-    );
-    return cloneElement(element, undefined, nextInner);
+    let offset = chunkBaseOffset;
+    const nextInner = inner.map((child, idx) => {
+      if (idx === inner.length - 1 && isValidElement(child)) {
+        const res = decorateStreamingTailBlock(child, offset, cuts);
+        offset = res.nextOffset;
+        return res.element;
+      }
+      offset += measureStreamingNodeLength(child) + (idx < inner.length - 1 ? 1 : 0);
+      return child;
+    });
+    return {
+      element: cloneElement(element, undefined, nextInner),
+      nextOffset: offset,
+    };
   }
-  return element;
+  return {
+    element,
+    nextOffset: chunkBaseOffset + measureStreamingNodeLength(element),
+  };
+};
+
+/**
+ * 流式渲染专用入口：一次解析同时返回块级元素与可见文本总长度（用于帧间 streamCuts 对齐）。
+ */
+export const renderChatMarkdownStreaming = (
+  source: string,
+  streamCuts?: readonly number[],
+): { blocks: ReactNode[]; visibleLength: number } => {
+  const normalizedSource = source.replace(/\r\n/g, '\n');
+  const chunks = splitChatMarkdownChunks(normalizedSource);
+  const chunkCacheLimit = Math.max(CHUNK_CACHE_LIMIT, chunks.length + 64);
+  const blocks: ReactNode[] = [];
+  const occurrenceCounts = new Map<string, number>();
+  const lastChunkIndex = chunks.length - 1;
+  let visibleOffset = 0;
+
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index];
+    const occurrence = occurrenceCounts.get(chunk) ?? 0;
+    occurrenceCounts.set(chunk, occurrence + 1);
+
+    if (index === lastChunkIndex) {
+      const parsed = parseChatChunkUncached(chunk);
+      if (parsed) {
+        const { element, nextOffset } = decorateStreamingTailBlock(
+          parsed,
+          visibleOffset,
+          streamCuts,
+        );
+        blocks.push(cloneElement(element, { key: `md-${blocks.length}` }));
+        visibleOffset = nextOffset;
+      }
+      continue;
+    }
+
+    const parsed = parseChunkWithCache(
+      occurrence === 0 ? chunk : `${occurrence} ${chunk}`,
+      chunk,
+      chunkCacheLimit,
+    );
+    if (parsed) {
+      blocks.push(cloneElement(parsed, { key: `md-${blocks.length}` }));
+      visibleOffset += measureStreamingNodeLength(parsed) + 1;
+    }
+  }
+
+  return { blocks, visibleLength: visibleOffset };
 };
 
 /** 将一段 markdown 源文本解析为块级 React 元素数组（整段 + chunk 两级 LRU 缓存；streaming 模式仅对活跃尾块注入渐入分段）。 */
@@ -1195,53 +1313,42 @@ export const renderChatMarkdown = (
   options?: { streaming?: boolean; streamCuts?: readonly number[] },
 ): ReactNode[] => {
   const streaming = options?.streaming === true;
-  if (!streaming) {
-    const cached = markdownCache.get(source);
-    if (cached) {
-      markdownCache.delete(source);
-      markdownCache.set(source, cached);
-      return cached;
-    }
+  if (streaming) {
+    return renderChatMarkdownStreaming(source, options?.streamCuts).blocks;
+  }
+
+  const cached = markdownCache.get(source);
+  if (cached) {
+    markdownCache.delete(source);
+    markdownCache.set(source, cached);
+    return cached;
   }
 
   const chunks = splitChatMarkdownChunks(source);
+  const chunkCacheLimit = Math.max(CHUNK_CACHE_LIMIT, chunks.length + 64);
   const blocks: ReactNode[] = [];
   const occurrenceCounts = new Map<string, number>();
-  const lastChunkIndex = chunks.length - 1;
-  let chunkStartOffset = 0;
 
   for (let index = 0; index < chunks.length; index += 1) {
     const chunk = chunks[index];
     const occurrence = occurrenceCounts.get(chunk) ?? 0;
     occurrenceCounts.set(chunk, occurrence + 1);
 
-    if (streaming && index === lastChunkIndex) {
-      const parsed = parseChatChunkUncached(chunk);
-      if (parsed) {
-        const decorated = decorateStreamingTailBlock(parsed, chunkStartOffset, options?.streamCuts);
-        blocks.push(cloneElement(decorated, { key: `md-${blocks.length}` }));
-      }
-      chunkStartOffset += chunk.length + 1;
-      continue;
-    }
-
     const parsed = parseChunkWithCache(
       occurrence === 0 ? chunk : `${occurrence} ${chunk}`,
       chunk,
+      chunkCacheLimit,
     );
     if (parsed) {
       blocks.push(cloneElement(parsed, { key: `md-${blocks.length}` }));
     }
-    chunkStartOffset += chunk.length + 1;
   }
 
-  if (!streaming) {
-    markdownCache.set(source, blocks);
-    if (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
-      const oldestKey = markdownCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        markdownCache.delete(oldestKey);
-      }
+  markdownCache.set(source, blocks);
+  if (markdownCache.size > MARKDOWN_CACHE_LIMIT) {
+    const oldestKey = markdownCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      markdownCache.delete(oldestKey);
     }
   }
   return blocks;

@@ -30,7 +30,8 @@ import {
 } from './AgentPendingApprovalCard';
 import { CompletedActionsCard } from './CompletedActionsCard';
 import type { CompletedActionTarget } from './completedActionTargets';
-import { renderChatMarkdown } from './chatMarkdown';
+import { renderChatMarkdown, renderChatMarkdownStreaming } from './chatMarkdown';
+import { truncateUtf16Safe } from '../../shared/textTruncate';
 import {
   ClarificationCard,
   ClarificationStaticCard,
@@ -95,6 +96,7 @@ export interface ChatMessageListProps {
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onNavigateToExecutionTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
+  canNavigateToExecutionTarget?: (target: CompletedActionTarget) => boolean;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /**
    * 澄清状态表（questionId → pending/answered + 答案摘要）：命中的问题在流内渲染
@@ -143,6 +145,7 @@ export interface ChatMessageRowSharedProps {
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onNavigateToExecutionTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
+  canNavigateToExecutionTarget?: (target: CompletedActionTarget) => boolean;
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
@@ -265,8 +268,20 @@ const THINKING_PREVIEW_MAX_CHARS = 80;
 const firstNonEmptyLine = (text: string): string => {
   const line = text.split('\n').map((item) => item.trim()).find(Boolean) ?? '';
   return line.length > THINKING_PREVIEW_MAX_CHARS
-    ? `${line.slice(0, THINKING_PREVIEW_MAX_CHARS)}…`
+    ? truncateUtf16Safe(line, THINKING_PREVIEW_MAX_CHARS, '…')
     : line;
+};
+
+const sliceTailUtf16Safe = (text: string, maxChars: number): string => {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  let start = text.length - maxChars;
+  const firstCode = text.charCodeAt(start);
+  if (firstCode >= 0xdc00 && firstCode <= 0xdfff) {
+    start += 1;
+  }
+  return text.slice(start);
 };
 
 /** 思考全文渐进披露：超长时默认收拢（底部渐隐），展开后限高内部滚动。 */
@@ -292,7 +307,7 @@ const ThinkingContent = ({
   // 每次思考 delta flush 只替换小体积文本节点；展开后渲染全量原文。
   const displayText = expanded || mainText.length <= THINKING_TAIL_CHARS
     ? mainText
-    : `……${mainText.slice(-THINKING_TAIL_CHARS)}`;
+    : `……${sliceTailUtf16Safe(mainText, THINKING_TAIL_CHARS)}`;
 
   // 高度测量抽为共用函数：初次渲染、文本变化、宽度变化、字体就绪四条路径共用。
   const measureOverflow = useCallback(() => {
@@ -606,18 +621,11 @@ const buildProcessSteps = (
   return steps;
 };
 
-const MAX_LIVE_START_SKEW_MS = 5 * 60 * 1000;
-
-const resolveLiveStartTimestamp = (startedAtIso?: string): number => {
-  const now = Date.now();
-  if (startedAtIso) {
-    const parsed = Date.parse(startedAtIso);
-    if (Number.isFinite(parsed) && parsed <= now && now - parsed <= MAX_LIVE_START_SKEW_MS) {
-      return parsed;
-    }
-  }
-  return now;
-};
+const getMonotonicNowMs = (): number => (
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+);
 
 /**
  * 工作过程时间线：外层开关控制步骤列表显隐，单个步骤（多步思考/工作概要/摘要/查看内容）各自开合。
@@ -630,7 +638,6 @@ const ActivityTrace = memo(({
   isStreaming = false,
   streamStatus,
   durationMs,
-  startedAtIso,
 }: {
   steps: ProcessStep[];
   /** 该消息是否为流内最新一条 AI 回复（渲染层初始态语义，不落库）。 */
@@ -638,46 +645,58 @@ const ActivityTrace = memo(({
   isStreaming?: boolean;
   streamStatus?: string;
   durationMs?: number;
-  startedAtIso?: string;
 }) => {
   const [open, setOpen] = useState(autoExpand);
   const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
   const [traceTouched, setTraceTouched] = useState(false);
   const [stepsTouched, setStepsTouched] = useState(false);
-  const startTimeRef = useRef<number | null>(null);
+  const streamAnchorMsRef = useRef<number | null>(null);
+  const baseDurationSecRef = useRef(0);
   const [elapsedSec, setElapsedSec] = useState(0);
+
+  const hasExplicitDuration = typeof durationMs === 'number' && Number.isFinite(durationMs);
+  const baseDurationSec = hasExplicitDuration && durationMs >= 1000
+    ? Math.max(1, Math.round(durationMs / 1000))
+    : 0;
 
   useEffect(() => {
     if (!isStreaming) {
-      if (startTimeRef.current !== null) {
-        const finalSec = Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000));
-        if (finalSec >= 1) {
-          setElapsedSec((prev) => Math.max(prev, finalSec));
-        }
-        startTimeRef.current = null;
+      if (streamAnchorMsRef.current !== null) {
+        const finalSec =
+          baseDurationSecRef.current
+          + Math.max(0, Math.floor((getMonotonicNowMs() - streamAnchorMsRef.current) / 1000));
+        setElapsedSec(finalSec);
+        streamAnchorMsRef.current = null;
       }
       return;
     }
-    if (startTimeRef.current === null) {
-      startTimeRef.current = resolveLiveStartTimestamp(startedAtIso);
+
+    // 每次进入流式阶段使用单调时钟锚定起点，并叠加已有累计耗时，避免审批等待或系统校时导致跳表。
+    if (streamAnchorMsRef.current === null) {
+      baseDurationSecRef.current = baseDurationSec;
+      streamAnchorMsRef.current = getMonotonicNowMs();
+      setElapsedSec(baseDurationSec);
     }
+
     const updateElapsed = () => {
-      const startedAt = startTimeRef.current ?? Date.now();
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      const anchor = streamAnchorMsRef.current;
+      if (anchor === null) {
+        return;
+      }
+      const nextSec =
+        baseDurationSecRef.current
+        + Math.max(0, Math.floor((getMonotonicNowMs() - anchor) / 1000));
+      setElapsedSec(nextSec);
     };
-    updateElapsed();
     const timerId = window.setInterval(updateElapsed, 1000);
     return () => {
       window.clearInterval(timerId);
     };
-  }, [isStreaming, startedAtIso]);
+  }, [isStreaming, baseDurationSec]);
 
-  const settledSec =
-    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 1000
-      ? Math.max(1, Math.round(durationMs / 1000))
-      : elapsedSec >= 1
-        ? elapsedSec
-        : 0;
+  const settledSec = hasExplicitDuration
+    ? baseDurationSec
+    : (elapsedSec >= 1 ? elapsedSec : 0);
   const displaySec = isStreaming ? elapsedSec : settledSec;
 
   const streamingLabel = useMemo(() => {
@@ -805,7 +824,7 @@ const ActivityTrace = memo(({
                   <StepIcon size={12} strokeWidth={2.1} />
                 </span>
                 <span className="aiwb-trace__label">
-                  {step.label}
+                  <span className="aiwb-trace__label-text">{step.label}</span>
                   {step.detail && !stepOpen ? (
                     <span className="aiwb-trace__detail">{step.detail}</span>
                   ) : null}
@@ -919,35 +938,62 @@ const CopyButton = ({
  */
 const AssistantMarkdownBlock = memo(
   ({ text, streaming = false }: { text: string; streaming?: boolean }) => {
-    const [streamTracker, setStreamTracker] = useState<{ prevText: string; cuts: number[] }>(() => ({
-      prevText: text,
-      cuts: streaming && text.length > 0 ? [text.length] : [],
-    }));
-
-    let activeCuts: readonly number[] | undefined;
-    if (streaming) {
-      if (text !== streamTracker.prevText) {
-        const nextCuts =
-          text.startsWith(streamTracker.prevText) && text.length > streamTracker.prevText.length
-            ? [...streamTracker.cuts, text.length].slice(-24)
-            : text.length > 0
-              ? [text.length]
-              : [];
-        setStreamTracker({ prevText: text, cuts: nextCuts });
-        activeCuts = nextCuts;
-      } else {
-        activeCuts = streamTracker.cuts;
+    const normalizedText = text.replace(/\r\n/g, '\n');
+    const [streamTracker, setStreamTracker] = useState<{
+      streaming: boolean;
+      prevText: string;
+      cuts: number[];
+    }>(() => {
+      if (!streaming || normalizedText.length === 0) {
+        return { streaming, prevText: normalizedText, cuts: [] };
       }
-    } else if (streamTracker.cuts.length > 0) {
-      setStreamTracker({ prevText: text, cuts: [] });
+      const initialLen = renderChatMarkdownStreaming(normalizedText).visibleLength;
+      return {
+        streaming: true,
+        prevText: normalizedText,
+        cuts: initialLen > 0 ? [initialLen] : [],
+      };
+    });
+
+    if (!streaming) {
+      if (streamTracker.streaming || streamTracker.cuts.length > 0) {
+        setStreamTracker({ streaming: false, prevText: '', cuts: [] });
+      }
+      return (
+        <div className="aiwb-msg__rich">
+          {renderChatMarkdown(text)}
+        </div>
+      );
+    }
+
+    const isContinuation =
+      streamTracker.streaming
+      && normalizedText.startsWith(streamTracker.prevText)
+      && normalizedText.length > streamTracker.prevText.length;
+    const renderCuts =
+      normalizedText === streamTracker.prevText && streamTracker.streaming
+        ? streamTracker.cuts
+        : isContinuation
+          ? streamTracker.cuts
+          : undefined;
+
+    const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts);
+
+    if (!streamTracker.streaming || normalizedText !== streamTracker.prevText) {
+      const priorCuts = isContinuation
+        ? streamTracker.cuts.filter((cut) => cut < visibleLength)
+        : [];
+      const nextCuts = visibleLength > 0 ? [...priorCuts, visibleLength].slice(-24) : [];
+      setStreamTracker({
+        streaming: true,
+        prevText: normalizedText,
+        cuts: nextCuts,
+      });
     }
 
     return (
       <div className="aiwb-msg__rich">
-        {renderChatMarkdown(
-          text,
-          streaming ? { streaming: true, streamCuts: activeCuts } : undefined,
-        )}
+        {blocks}
       </div>
     );
   },
@@ -1047,12 +1093,16 @@ const renderBlock = (
   return null;
 };
 
-/** 查找失败回复之前最近一条用户消息文本与当时所选快捷模式（重试原样重发）。 */
+/** 查找失败回复之前最近一条用户消息文本与当时所选快捷模式（重试原样重发；不跨越已清空上下文边界）。 */
 const findPrecedingUserTurn = (
   messages: AIChatMessage[],
   endIndex: number,
 ): { text: string; quickMode?: AIChatMessageQuickMode } => {
+  const targetExcluded = Boolean(messages[endIndex]?.contextExcluded);
   for (let index = endIndex - 1; index >= 0; index -= 1) {
+    if (Boolean(messages[index]?.contextExcluded) !== targetExcluded) {
+      break;
+    }
     if (messages[index].role === 'user') {
       return {
         text: messages[index].text ?? '',
@@ -1246,11 +1296,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             isStreaming={message.status === 'streaming'}
             streamStatus={message.streamStatus}
             durationMs={message.durationMs}
-            startedAtIso={message.createdAt}
           />
         ) : null}
         {visibleBlocks.map((block, blockIndex) => (
-          <div key={`${message.id}-${block.kind}-${blockIndex}`}>
+          <div key={`${message.id}-${block.kind}-${blockIndex}`} className="aiwb-msg__block">
             {renderBlock(block, message, shared)}
           </div>
         ))}
@@ -1272,9 +1321,11 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             messageId={message.id}
             executions={completedCardExecutions}
             busyExecutionIds={shared.busyExecutionIds}
+            busy={shared.busy}
             onUndoExecution={shared.onUndoExecution}
             onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
             onNavigateToTarget={shared.onNavigateToExecutionTarget}
+            canNavigateToTarget={shared.canNavigateToExecutionTarget}
           />
         ) : null}
         <span className="aiwb-msg__foot">
@@ -1296,7 +1347,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             {canSaveToNote ? (
               <button
                 type="button"
-                className="aiwb-msg__action aiwb-msg__action--save aiwb-btn--outline"
+                className="aiwb-msg__action aiwb-msg__action--save"
                 aria-label="存入笔记"
                 data-testid="ai-msg-save-to-note"
                 disabled={Boolean(shared.busy || shared.savingNoteMessageIds?.has(message.id))}
@@ -1331,10 +1382,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 <span>重试</span>
               </button>
             ) : null}
-            {isLatest && message.status === 'complete' && shared.onRetry && retryText ? (
+            {isLatest && !message.contextExcluded && message.status === 'complete' && shared.onRetry && retryText ? (
               <button
                 type="button"
-                className="aiwb-msg__action aiwb-msg__action--regenerate aiwb-btn--outline"
+                className="aiwb-msg__action aiwb-msg__action--regenerate"
                 aria-label="重新生成"
                 data-testid="ai-msg-regenerate"
                 disabled={shared.busy}
@@ -1400,6 +1451,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onUndoExecution: props.onUndoExecution,
     onUndoMultipleExecutions: props.onUndoMultipleExecutions,
     onNavigateToExecutionTarget: props.onNavigateToExecutionTarget,
+    canNavigateToExecutionTarget: props.canNavigateToExecutionTarget,
     onAnswerClarification: props.onAnswerClarification,
     clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
     onRetry: props.onRetry,
@@ -1422,6 +1474,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onUndoExecution,
     props.onUndoMultipleExecutions,
     props.onNavigateToExecutionTarget,
+    props.canNavigateToExecutionTarget,
     props.onAnswerClarification,
     props.clarificationStatusByQuestionId,
     props.onRetry,
@@ -1517,11 +1570,11 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
 
   // 「最新回复」按角色判定（非列表末位）：乐观用户消息入列不再让上一条 AI 回复
   // 闪收；新的 assistant 消息（含流式占位）入列成为最新时，旧回复照常自动收回。
-  // 消息为空或没有 assistant 消息时无最新回复（全部不自动展开）。
+  // 已清空上下文（contextExcluded）的历史回复不再作为最新回复展示「重新生成」。
   const latestAssistantId = useMemo(() => {
     for (let index = props.messages.length - 1; index >= 0; index -= 1) {
       const message = props.messages[index];
-      if (message.role === 'assistant') {
+      if (message.role === 'assistant' && message.contextExcluded !== true) {
         return message.id;
       }
     }

@@ -73,32 +73,37 @@ const getDocumentColorMode = (): ColorMode => {
     : 'light';
 };
 
-/** 模块级单例加载 mermaid，并按需在明暗模式变化时同步 initialize 配置。 */
+/** 模块级单例加载 mermaid，并通过串行队列保护全局 initialize + parse + render。 */
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 let initializedColorMode: ColorMode | null = null;
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
 
-const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
+const loadMermaidModule = (): Promise<Mermaid> => {
   if (!mermaidModulePromise) {
-    mermaidModulePromise = import('mermaid').then((module) => module.default);
+    mermaidModulePromise = import('mermaid')
+      .then((module) => module.default)
+      .catch((cause) => {
+        mermaidModulePromise = null;
+        throw cause;
+      });
   }
-  const instance = await mermaidModulePromise;
-  if (initializedColorMode !== colorMode) {
-    instance.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: 'base',
-      themeVariables:
-        colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
-    });
-    initializedColorMode = colorMode;
-  }
-  return instance;
+  return mermaidModulePromise;
+};
+
+const enqueueMermaidRender = <T,>(task: () => Promise<T>): Promise<T> => {
+  const run = mermaidRenderQueue.then(task, task);
+  // 保持队列永不滞留在 rejected 态，单次渲染失败不影响后续图表排队执行。
+  mermaidRenderQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 };
 
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
-/** 为弹窗复制一份独立的 SVG ID 前缀，避免同一文档出现重复 DOM id。 */
+/** 为弹窗复制一份独立的 SVG ID 前缀，避免同一文档出现重复 DOM id 并保留内部样式与引用。 */
 const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   const ids = new Set<string>();
   const idPattern = /\bid="([^"]+)"/g;
@@ -111,12 +116,27 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
     return svgMarkup;
   }
   let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_full, id: string) => `id="${prefix}${id}"`);
-  next = next.replace(/url\(#([^)]+)\)/g, (full, id: string) => (
-    ids.has(id) ? `url(#${prefix}${id})` : full
-  ));
+  next = next.replace(
+    /url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g,
+    (full, quote: string, id: string) => (
+      ids.has(id) ? `url(${quote}#${prefix}${id}${quote})` : full
+    ),
+  );
   next = next.replace(/(xlink:href|href)="#([^"]+)"/g, (full, attr: string, id: string) => (
     ids.has(id) ? `${attr}="#${prefix}${id}"` : full
   ));
+  next = next.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_styleFull, openTag: string, cssBody: string, closeTag: string) => {
+      const rewrittenCss = cssBody.replace(
+        /(?<!\\)#([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])/g,
+        (full, id: string) => (
+          ids.has(id) ? `#${prefix}${id}` : full
+        ),
+      );
+      return `${openTag}${rewrittenCss}${closeTag}`;
+    },
+  );
   return next;
 };
 
@@ -165,33 +185,51 @@ export const ChatMermaidBlock = ({
     setError(null);
     const renderId = `ai-chat-mermaid-svg-${(mermaidRenderSeq += 1)}`;
 
-    const run = async () => {
-      const mermaid = await loadMermaid(colorMode);
+    const run = () => enqueueMermaidRender(async () => {
       if (!active) {
-        return;
+        return null;
+      }
+      const mermaid = await loadMermaidModule();
+      if (!active) {
+        return null;
+      }
+      if (initializedColorMode !== colorMode) {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          suppressErrorRendering: true,
+          theme: 'base',
+          themeVariables:
+            colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
+        });
+        initializedColorMode = colorMode;
       }
       if (typeof mermaid.parse === 'function') {
         await mermaid.parse(source);
       }
       if (!active) {
-        return;
+        return null;
       }
       const result = await mermaid.render(renderId, source);
-      if (!active) {
-        // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
-        return;
-      }
-      setSvg(result.svg);
-      setError(null);
-    };
-
-    run().catch((cause: unknown) => {
-      if (!active) {
-        return;
-      }
-      setSvg(null);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      return result.svg;
     });
+
+    run()
+      .then((renderedSvg) => {
+        if (!active || renderedSvg === null) {
+          // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
+          return;
+        }
+        setSvg(renderedSvg);
+        setError(null);
+      })
+      .catch((cause: unknown) => {
+        if (!active) {
+          return;
+        }
+        setSvg(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      });
 
     return () => {
       active = false;

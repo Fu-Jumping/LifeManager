@@ -88,6 +88,9 @@ const loadHljs = (): Promise<HljsCore> => {
       core.default.registerLanguage('rust', rust.default);
       core.default.registerLanguage('yaml', yaml.default);
       return core.default;
+    }).catch((cause) => {
+      hljsPromise = null;
+      throw cause;
     });
     hljsPromise = loaded;
     return loaded;
@@ -127,6 +130,12 @@ export const ChatCodeBlock = ({
       setHighlightedHtml(null);
       return;
     }
+    const normalizedLang = language.trim().toLowerCase();
+    const resolvedLang = LANGUAGE_LABELS[normalizedLang] ?? normalizedLang;
+    if (!resolvedLang) {
+      setHighlightedHtml(null);
+      return;
+    }
     let cancelled = false;
     setHighlightedHtml(null);
     loadHljs()
@@ -135,10 +144,10 @@ export const ChatCodeBlock = ({
           return;
         }
         // 未注册语言退回纯文本，不使用自动检测（避免整段高亮噪音）。
-        if (!hljs.getLanguage(language)) {
+        if (!hljs.getLanguage(resolvedLang)) {
           return;
         }
-        setHighlightedHtml(hljs.highlight(code, { language }).value);
+        setHighlightedHtml(hljs.highlight(code, { language: resolvedLang }).value);
       })
       .catch(() => {
         // 高亮加载/执行失败保持纯文本渲染，不阻塞、不报错。
@@ -156,7 +165,10 @@ export const ChatCodeBlock = ({
     setCopyStatus(ok ? 'copied' : 'failed');
   };
 
-  const badgeLabel = language ? (LANGUAGE_LABELS[language] ?? language) : '代码';
+  const normalizedBadgeLang = language?.trim().toLowerCase();
+  const badgeLabel = normalizedBadgeLang
+    ? (LANGUAGE_LABELS[normalizedBadgeLang] ?? language?.trim() ?? '代码')
+    : '代码';
 
   return (
     <figure className="aiwb-codeblock">

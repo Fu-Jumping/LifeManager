@@ -292,8 +292,15 @@ export const StartupDotMatrixBackground = () => {
     }
 
     const host = canvas.parentElement;
-    const reducedMotion = typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const innerScroll = host?.querySelector('.aiwb-startup-scroll');
+    const scrollContainer: HTMLElement | null = innerScroll instanceof HTMLElement
+      ? innerScroll
+      : host;
+    const usesInnerScroll = Boolean(scrollContainer && host && scrollContainer !== host);
+    const motionQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    let reducedMotion = Boolean(motionQuery?.matches);
 
     let palette = readThemePalette();
     let width = 0;
@@ -315,18 +322,30 @@ export const StartupDotMatrixBackground = () => {
     let destroyed = false;
     let observedSlot: Element | null = null;
 
+    const getCanvasOriginRect = (): DOMRect | null => {
+      const canvasRect = canvas.getBoundingClientRect();
+      if (canvasRect.width > 0 || canvasRect.height > 0) {
+        return canvasRect;
+      }
+      return host ? host.getBoundingClientRect() : null;
+    };
+
     const measureEmblemRect = () => {
       if (!host) {
         return;
       }
-      const hostRect = host.getBoundingClientRect();
+      const originRect = getCanvasOriginRect();
+      if (!originRect) {
+        return;
+      }
       const slot = host.querySelector('[data-testid="ai-startup-emblem-slot"]');
       if (slot) {
         const slotRect = slot.getBoundingClientRect();
         const size = Math.max(88, Math.min(slotRect.width, slotRect.height));
+        const scrollTop = usesInnerScroll && scrollContainer ? scrollContainer.scrollTop : 0;
         emblemRect = {
-          left: slotRect.left - hostRect.left + (slotRect.width - size) * 0.5,
-          top: slotRect.top - hostRect.top + host.scrollTop + (slotRect.height - size) * 0.5,
+          left: slotRect.left - originRect.left + (slotRect.width - size) * 0.5,
+          top: slotRect.top - originRect.top + scrollTop + (slotRect.height - size) * 0.5,
           size,
         };
       } else {
@@ -346,7 +365,9 @@ export const StartupDotMatrixBackground = () => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const scrollOffset = host ? host.scrollTop : 0;
+      // 仅当画布锚定在非滚动外层、由内层 .aiwb-startup-scroll 滚动时扣除 scrollTop；
+      // 避免画布随滚动容器本身上移后再二次扣除造成 2 倍位移。
+      const scrollOffset = usesInnerScroll && scrollContainer ? scrollContainer.scrollTop : 0;
       const bgSpacing = width < 640 ? 20 : 22;
       const ambientRadius = Math.max(130, Math.min(190, width * 0.18));
       const ambientRadiusSq = ambientRadius * ambientRadius;
@@ -568,7 +589,10 @@ export const StartupDotMatrixBackground = () => {
       if (reducedMotion || !host) {
         return;
       }
-      const rect = host.getBoundingClientRect();
+      const rect = getCanvasOriginRect();
+      if (!rect) {
+        return;
+      }
       pointer.tx = event.clientX - rect.left;
       pointer.ty = event.clientY - rect.top;
       pointer.targetStrength = 1;
@@ -581,6 +605,22 @@ export const StartupDotMatrixBackground = () => {
     };
 
     const handleScroll = () => {
+      draw();
+    };
+
+    const handleMotionPreferenceChange = (event?: MediaQueryListEvent) => {
+      reducedMotion = typeof event?.matches === 'boolean'
+        ? event.matches
+        : Boolean(motionQuery?.matches);
+      if (reducedMotion) {
+        stopLoop();
+        pointer.targetStrength = 0;
+        pointer.strength = 0;
+        pointer.tx = -9999;
+        pointer.ty = -9999;
+        pointer.x = -9999;
+        pointer.y = -9999;
+      }
       draw();
     };
 
@@ -606,11 +646,18 @@ export const StartupDotMatrixBackground = () => {
     resize();
 
     window.addEventListener('resize', resize);
+    if (scrollContainer) {
+      scrollContainer.addEventListener('scroll', handleScroll, { passive: true });
+    }
     if (host) {
-      host.addEventListener('scroll', handleScroll, { passive: true });
-      if (!reducedMotion) {
-        host.addEventListener('pointermove', handlePointerMove, { passive: true });
-        host.addEventListener('pointerleave', handlePointerLeave, { passive: true });
+      host.addEventListener('pointermove', handlePointerMove, { passive: true });
+      host.addEventListener('pointerleave', handlePointerLeave, { passive: true });
+    }
+    if (motionQuery) {
+      if (typeof motionQuery.addEventListener === 'function') {
+        motionQuery.addEventListener('change', handleMotionPreferenceChange);
+      } else if (typeof motionQuery.addListener === 'function') {
+        motionQuery.addListener(handleMotionPreferenceChange);
       }
     }
 
@@ -632,10 +679,19 @@ export const StartupDotMatrixBackground = () => {
       resizeObserver?.disconnect();
       themeObserver?.disconnect();
       window.removeEventListener('resize', resize);
+      if (scrollContainer) {
+        scrollContainer.removeEventListener('scroll', handleScroll);
+      }
       if (host) {
-        host.removeEventListener('scroll', handleScroll);
         host.removeEventListener('pointermove', handlePointerMove);
         host.removeEventListener('pointerleave', handlePointerLeave);
+      }
+      if (motionQuery) {
+        if (typeof motionQuery.removeEventListener === 'function') {
+          motionQuery.removeEventListener('change', handleMotionPreferenceChange);
+        } else if (typeof motionQuery.removeListener === 'function') {
+          motionQuery.removeListener(handleMotionPreferenceChange);
+        }
       }
     };
   }, []);

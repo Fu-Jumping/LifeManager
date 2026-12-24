@@ -177,6 +177,7 @@ describe('ChatMermaidBlock', () => {
       expect.objectContaining({
         startOnLoad: false,
         securityLevel: 'strict',
+        suppressErrorRendering: true,
         theme: 'base',
         themeVariables: expect.objectContaining({
           background: '#1e1c1a',
@@ -184,5 +185,115 @@ describe('ChatMermaidBlock', () => {
         }),
       }),
     );
+  });
+
+  it('rewrites #id CSS selectors inside <style> (with identifier boundaries) and quoted url("#...") in zoom modal', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="mermaid-1" data-testid="mock-mermaid-svg">',
+        '<style>#mermaid-1{fill:#f6f3ee;}svg#mermaid-1 .node{stroke:#d6d1c9;}#mermaid-10 .other{fill:#fff;}</style>',
+        '<defs><marker id="arrow-head" /></defs>',
+        '<path marker-end=\'url("#arrow-head")\' style=\'marker-start:url("#arrow-head")\' />',
+        '</svg>',
+      ].join(''),
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放大查看图表' }));
+    const dialog = screen.getByRole('dialog');
+    const modalStyle = dialog.querySelector('style')?.textContent ?? '';
+    expect(modalStyle).toContain('#aiwb-mermaid-modal-mermaid-1{fill:#f6f3ee;}');
+    expect(modalStyle).toContain('svg#aiwb-mermaid-modal-mermaid-1 .node{stroke:#d6d1c9;}');
+    // 标识符边界守卫：#mermaid-10 不会被误改为 #aiwb-mermaid-modal-mermaid-10。
+    expect(modalStyle).toContain('#mermaid-10 .other{fill:#fff;}');
+
+    const modalPath = dialog.querySelector('.aiwb-mermaid__modal-body path');
+    expect(modalPath?.getAttribute('marker-end')).toBe('url("#aiwb-mermaid-modal-arrow-head")');
+    expect(modalPath?.getAttribute('style')).toContain('url("#aiwb-mermaid-modal-arrow-head")');
+  });
+
+  it('serializes concurrent mermaid renders through the module queue', async () => {
+    const events: string[] = [];
+    let releaseFirst!: () => void;
+
+    mermaidRender
+      .mockImplementationOnce(async () => {
+        events.push('start-1');
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        events.push('end-1');
+        return { svg: '<svg data-testid="svg-1" />', bindFunctions: undefined };
+      })
+      .mockImplementationOnce(async () => {
+        events.push('start-2');
+        events.push('end-2');
+        return { svg: '<svg data-testid="svg-2" />', bindFunctions: undefined };
+      });
+
+    render(
+      <>
+        <ChatMermaidBlock source={'graph TD\nA-->B'} />
+        <ChatMermaidBlock source={'graph TD\nC-->D'} />
+      </>,
+    );
+
+    await waitFor(() => expect(events).toEqual(['start-1']));
+    // 第一个渲染未结束前，第二个渲染绝不能并发进入 mermaid.render。
+    expect(mermaidRender).toHaveBeenCalledTimes(1);
+
+    releaseFirst();
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="svg-1"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="svg-2"]')).not.toBeNull();
+    });
+    expect(events).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
+  });
+
+  it('recovers after a transient dynamic import failure for mermaid', async () => {
+    vi.resetModules();
+    let shouldFail = true;
+    const isolatedInitialize = vi.fn();
+    const isolatedRender = vi.fn(async () => ({
+      svg: '<svg data-testid="recovered-mermaid-svg" />',
+      bindFunctions: undefined,
+    }));
+
+    vi.doMock('mermaid', () => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error('transient mermaid load error');
+      }
+      return {
+        default: {
+          initialize: isolatedInitialize,
+          render: isolatedRender,
+        },
+      };
+    });
+
+    try {
+      const { ChatMermaidBlock: IsolatedMermaidBlock } = await import('./ChatMermaidBlock');
+      const first = render(<IsolatedMermaidBlock source={'graph TD\nA-->B'} />);
+      await waitFor(() => expect(screen.getByText('图表渲染失败')).toBeInTheDocument());
+      first.unmount();
+
+      const second = render(<IsolatedMermaidBlock source={'graph TD\nA-->B'} />);
+      await waitFor(() => {
+        expect(second.container.querySelector('[data-testid="recovered-mermaid-svg"]')).not.toBeNull();
+      });
+      expect(isolatedInitialize).toHaveBeenCalledWith(
+        expect.objectContaining({ suppressErrorRendering: true }),
+      );
+      second.unmount();
+    } finally {
+      vi.doUnmock('mermaid');
+      vi.resetModules();
+    }
   });
 });

@@ -98,4 +98,53 @@ describe('ChatCodeBlock 语法高亮（highlight.js 异步加载）', () => {
     expect(container.querySelector('code')?.textContent).toBe('const a = 1;');
     highlightSpy.mockRestore();
   });
+
+  it('resolves language aliases like shell to bash before querying hljs', async () => {
+    const { container } = render(
+      <ChatCodeBlock code={'if [ -f "a.txt" ]; then echo "ok"; fi'} language="shell" />,
+    );
+
+    expect(container.querySelector('.aiwb-codeblock__lang')?.textContent).toBe('bash');
+    await waitFor(() => {
+      expect(container.querySelector('[class*="hljs-"]')).not.toBeNull();
+    });
+    expect(container.querySelector('code')?.textContent).toBe(
+      'if [ -f "a.txt" ]; then echo "ok"; fi',
+    );
+  });
+
+  it('resets cached hljsPromise after a transient load failure so later mounts recover', async () => {
+    vi.resetModules();
+    let shouldFail = true;
+    vi.doMock('highlight.js/lib/core', async () => {
+      if (shouldFail) {
+        shouldFail = false;
+        throw new Error('transient chunk load error');
+      }
+      const actual = await vi.importActual<typeof import('highlight.js/lib/core')>(
+        'highlight.js/lib/core',
+      );
+      return actual;
+    });
+
+    try {
+      const { ChatCodeBlock: IsolatedCodeBlock } = await import('./ChatCodeBlock');
+      const first = render(<IsolatedCodeBlock code="const a = 1;" language="typescript" />);
+      await waitFor(() => {
+        expect(first.container.querySelector('code')?.textContent).toBe('const a = 1;');
+      });
+      // 首次动态加载失败降级为纯文本，但不能永久污染后续高亮。
+      expect(first.container.querySelector('[class*="hljs-"]')).toBeNull();
+      first.unmount();
+
+      const second = render(<IsolatedCodeBlock code="const b = 2;" language="typescript" />);
+      await waitFor(() => {
+        expect(second.container.querySelector('.hljs-keyword')).not.toBeNull();
+      });
+      second.unmount();
+    } finally {
+      vi.doUnmock('highlight.js/lib/core');
+      vi.resetModules();
+    }
+  });
 });
