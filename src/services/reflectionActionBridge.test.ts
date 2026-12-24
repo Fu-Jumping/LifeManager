@@ -170,6 +170,7 @@ describe('confirmReflectionLetterAction', () => {
       tasks: [{ ...task, id: 'task-1' }],
       created: true,
     }));
+    softDeleteTaskMock.mockResolvedValue({ changed: true });
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
     listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
   });
@@ -202,14 +203,21 @@ describe('confirmReflectionLetterAction', () => {
         confirmedTaskId: 'task-1',
       },
       '2026-03-15T21:00:00.000Z',
+      {
+        status: 'suggested',
+        generatedAt: '2026-03-15T20:00:00.000Z',
+        updatedAt: '2026-03-15T20:00:00.000Z',
+      },
     );
   });
 
   it('marks rewritten status and forwards note as task description when the title differs', async () => {
+    const notedLetter = createLetter({
+      suggestedAction: { title: '本周尝试 23:30 前入睡', note: '只写行为本身', status: 'suggested' },
+    });
+    listActiveReflectionLettersMock.mockResolvedValueOnce([notedLetter]);
     await confirmReflectionLetterAction(
-      createLetter({
-        suggestedAction: { title: '本周尝试 23:30 前入睡', note: '只写行为本身', status: 'suggested' },
-      }),
+      notedLetter,
       '改成更合适的版本',
       {
         sessionId: 'reflection-letter',
@@ -234,6 +242,11 @@ describe('confirmReflectionLetterAction', () => {
         confirmedTaskId: 'task-1',
       },
       '2026-03-15T21:00:00.000Z',
+      {
+        status: 'suggested',
+        generatedAt: '2026-03-15T20:00:00.000Z',
+        updatedAt: '2026-03-15T20:00:00.000Z',
+      },
     );
   });
 
@@ -289,25 +302,79 @@ describe('confirmReflectionLetterAction', () => {
     expect(alreadyConfirmed.ok).toBe(false);
     expect(saveTaskMock).toHaveBeenCalledTimes(1);
   });
+
+  it('AIFE-7: rejects confirming when the target letter was soft-deleted instead of creating an orphan task', async () => {
+    listActiveReflectionLettersMock.mockResolvedValueOnce([]);
+
+    const result = await confirmReflectionLetterAction(createLetter(), '本周尝试 23:30 前入睡', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T21:05:00.000Z',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('删除');
+    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: rejects confirming when the same-week letter was regenerated with a newer generatedAt', async () => {
+    listActiveReflectionLettersMock.mockResolvedValueOnce([
+      createLetter({
+        generatedAt: '2026-03-15T22:00:00.000Z',
+        updatedAt: '2026-03-15T22:00:00.000Z',
+        suggestedAction: { title: '新版复盘建议', status: 'suggested' },
+      }),
+    ]);
+
+    const result = await confirmReflectionLetterAction(createLetter(), '旧版复盘建议', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T22:01:00.000Z',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('重新生成');
+    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: rolls back newly created task if updateReflectionLetterAction reports changed: false mid-flight', async () => {
+    updateReflectionLetterActionMock.mockResolvedValueOnce({ changed: false, reason: 'not_found' });
+
+    const result = await confirmReflectionLetterAction(createLetter(), '本周尝试 23:30 前入睡', {
+      sessionId: 'reflection-letter',
+      messageId: 'letter-1',
+      nowIso: '2026-03-15T21:10:00.000Z',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('删除');
+    expect(saveTaskMock).toHaveBeenCalledTimes(1);
+    expect(softDeleteTaskMock).toHaveBeenCalledWith('task-1', '2026-03-15T21:10:00.000Z');
+  });
 });
 
 describe('undoReflectionLetterAction', () => {
+  const confirmedLetter = createLetter({
+    suggestedAction: {
+      title: '行动',
+      status: 'confirmed',
+      confirmedTaskId: 'task-1',
+      actionExecutionId: 'exec-1',
+    },
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     softDeleteTaskMock.mockResolvedValue({ changed: true });
     updateReflectionLetterActionMock.mockResolvedValue({ changed: true });
-    listActiveReflectionLettersMock.mockResolvedValue([createLetter()]);
+    listActiveReflectionLettersMock.mockResolvedValue([confirmedLetter]);
   });
 
   it('soft-deletes the confirmed task directly and returns the letter to suggested', async () => {
     const result = await undoReflectionLetterAction(
-      createLetter({
-        suggestedAction: {
-          title: '行动',
-          status: 'confirmed',
-          confirmedTaskId: 'task-1',
-        },
-      }),
+      confirmedLetter,
       '2026-03-16T09:00:01.000Z',
     );
 
@@ -321,6 +388,13 @@ describe('undoReflectionLetterAction', () => {
         actionExecutionId: undefined,
       },
       '2026-03-16T09:00:01.000Z',
+      {
+        status: 'confirmed',
+        confirmedTaskId: 'task-1',
+        actionExecutionId: 'exec-1',
+        generatedAt: '2026-03-15T20:00:00.000Z',
+        updatedAt: '2026-03-15T20:00:00.000Z',
+      },
     );
   });
 
@@ -329,5 +403,112 @@ describe('undoReflectionLetterAction', () => {
 
     expect(result.ok).toBe(false);
     expect(softDeleteTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: rejects undo when target letter was soft-deleted without deleting task or mutating DB', async () => {
+    listActiveReflectionLettersMock.mockResolvedValueOnce([]);
+
+    const result = await undoReflectionLetterAction(confirmedLetter, '2026-03-16T09:00:01.000Z');
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('删除');
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: rejects undo when same-week letter was regenerated (same id, reset action) or actionExecutionId mismatches', async () => {
+    listActiveReflectionLettersMock.mockResolvedValueOnce([
+      createLetter({
+        generatedAt: '2026-03-16T08:00:00.000Z',
+        updatedAt: '2026-03-16T08:00:00.000Z',
+        suggestedAction: { title: '重生成的新行动', status: 'suggested' },
+      }),
+    ]);
+
+    const regeneratedResult = await undoReflectionLetterAction(
+      confirmedLetter,
+      '2026-03-16T09:00:01.000Z',
+    );
+    expect(regeneratedResult.ok).toBe(false);
+    expect(regeneratedResult.reason).toContain('重新生成');
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+
+    listActiveReflectionLettersMock.mockResolvedValueOnce([
+      createLetter({
+        suggestedAction: {
+          title: '行动',
+          status: 'confirmed',
+          confirmedTaskId: 'task-1',
+          actionExecutionId: 'exec-other',
+        },
+      }),
+    ]);
+
+    const mismatchedExecResult = await undoReflectionLetterAction(
+      confirmedLetter,
+      '2026-03-16T09:00:02.000Z',
+    );
+    expect(mismatchedExecResult.ok).toBe(false);
+    expect(mismatchedExecResult.reason).toContain('执行记录');
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: skips softDeleteTask if atomic updateReflectionLetterAction returns changed: false', async () => {
+    updateReflectionLetterActionMock.mockResolvedValueOnce({ changed: false, reason: 'stale' });
+
+    const result = await undoReflectionLetterAction(confirmedLetter, '2026-03-16T09:00:01.000Z');
+
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain('更新');
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('commands/reflectionLetters expected precondition guard (AIFE-7)', () => {
+  it('blocks updateReflectionLetterAction when letter is deleted or regenerated/stale', async () => {
+    const actual = await vi.importActual<typeof import('../commands/reflectionLetters')>(
+      '../commands/reflectionLetters',
+    );
+    let stored: ReflectionLetter[] = [
+      createLetter({
+        generatedAt: '2026-03-15T22:00:00.000Z',
+        updatedAt: '2026-03-15T22:00:00.000Z',
+        suggestedAction: { title: '新版行动', status: 'suggested' },
+      }),
+    ];
+    const commands = actual.createReflectionLetterCommands({
+      repository: {
+        readAll: async () => stored,
+        writeAll: async (letters) => {
+          stored = letters;
+          return letters;
+        },
+      },
+    });
+
+    const staleRes = await commands.updateReflectionLetterAction(
+      'letter-1',
+      { status: 'confirmed', confirmedTaskId: 'task-stale' },
+      '2026-03-15T22:05:00.000Z',
+      {
+        status: 'suggested',
+        generatedAt: '2026-03-15T20:00:00.000Z',
+        updatedAt: '2026-03-15T20:00:00.000Z',
+      },
+    );
+    expect(staleRes).toMatchObject({ changed: false, reason: 'stale' });
+    expect(stored[0]?.suggestedAction.status).toBe('suggested');
+    expect(stored[0]?.suggestedAction.confirmedTaskId).toBeUndefined();
+
+    stored = [{ ...stored[0]!, deletedAt: '2026-03-15T22:06:00.000Z' }];
+    const deletedRes = await commands.updateReflectionLetterAction(
+      'letter-1',
+      { status: 'rejected' },
+      '2026-03-15T22:07:00.000Z',
+      { status: 'suggested' },
+    );
+    expect(deletedRes).toMatchObject({ changed: false, reason: 'not_found' });
   });
 });

@@ -499,6 +499,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   const lifecycleRef = useRef({
     mounted: true,
     sessionLoadSeq: 0,
+    sessionListSeq: 0,
+    mutatingSessionIds: new Set<string>(),
+    deletingSessionIds: new Set<string>(),
+    inFlightSessionMutations: new Map<string, Promise<void>>(),
     hasExplicitSessionModel: false,
     userSelectedModel: false,
     hasExplicitSessionReplyLength: false,
@@ -779,6 +783,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
     const lc = lifecycleRef.current;
     const seq = ++lc.sessionLoadSeq;
+    const listSeq = ++lc.sessionListSeq;
     try {
       const sessions = await aiChatRepository.readActiveSessions();
       if (seq !== lc.sessionLoadSeq || isTurnBusy() || latestRef.current.state.incognito) {
@@ -816,7 +821,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         ?? currentActive;
 
       if (!targetSession) {
-        dispatch({ type: 'SET_SESSIONS', sessions });
+        if (listSeq === lc.sessionListSeq) {
+          dispatch({ type: 'SET_SESSIONS', sessions });
+        }
         return;
       }
 
@@ -836,7 +843,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       latestRef.current.options.bridgeCallbacksRef?.current?.setPendingRuns(pendingRuns);
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
-        sessions,
+        ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
         session: targetSession,
         messages,
         executions,
@@ -908,6 +915,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
       const hydrateChatState = async () => {
         const seq = ++lc.sessionLoadSeq;
+        const listSeq = ++lc.sessionListSeq;
         try {
           const [sessions, allExecutions] = await Promise.all([
             aiChatRepository.readActiveSessions(),
@@ -920,7 +928,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             return;
           }
           if (latestRef.current.state.incognito) {
-            dispatch({ type: 'SET_SESSIONS', sessions });
+            if (listSeq === lc.sessionListSeq) {
+              dispatch({ type: 'SET_SESSIONS', sessions });
+            }
             completed = true;
             return;
           }
@@ -964,7 +974,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             return;
           }
           if (latestRef.current.state.incognito) {
-            dispatch({ type: 'SET_SESSIONS', sessions });
+            if (listSeq === lc.sessionListSeq) {
+              dispatch({ type: 'SET_SESSIONS', sessions });
+            }
             completed = true;
             return;
           }
@@ -1037,7 +1049,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
           dispatch({
             type: 'HYDRATE_SESSION_BUNDLE',
-            sessions,
+            ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
             session: resolvedSession,
             messages,
             executions,
@@ -1165,20 +1177,22 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const refreshSessionsAndExecutions = useCallback(async () => {
     const cur = latestRef.current;
-    if (!lifecycleRef.current.mounted || !cur.options.isSurfaceActive || cur.state.incognito) {
+    const lc = lifecycleRef.current;
+    if (!lc.mounted || !cur.options.isSurfaceActive || cur.state.incognito) {
       return;
     }
+    const listSeq = ++lc.sessionListSeq;
     try {
       const [sessions, allExecutions] = await Promise.all([
         aiChatRepository.readActiveSessions(),
         aiChatRepository.readAllExecutions().catch(() => null),
       ]);
-      if (!lifecycleRef.current.mounted || latestRef.current.state.incognito) {
+      if (!lc.mounted || latestRef.current.state.incognito) {
         return;
       }
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
-        sessions,
+        ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
         ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
       });
     } catch {
@@ -1373,51 +1387,86 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
     const cur = latestRef.current;
-    if (isTurnBusy() || cur.state.incognito || isIncognitoChatSessionId(sessionId)) {
+    const lc = lifecycleRef.current;
+    if (
+      isTurnBusy()
+      || cur.state.incognito
+      || isIncognitoChatSessionId(sessionId)
+      || lc.mutatingSessionIds.has(sessionId)
+      || lc.deletingSessionIds.has(sessionId)
+    ) {
       return;
     }
 
-    const updatedSessions = await aiChatRepository.renameSession(sessionId, trimmedTitle);
+    lc.mutatingSessionIds.add(sessionId);
+    const task = (async () => {
+      const updatedSessions = await aiChatRepository.renameSession(sessionId, trimmedTitle);
+      const listSeq = ++lc.sessionListSeq;
 
-    let nextActiveSessions: AIChatSession[];
+      let nextActiveSessions: AIChatSession[];
+      try {
+        const activeSessions = await aiChatRepository.readActiveSessions();
+        nextActiveSessions = Array.isArray(activeSessions)
+          ? activeSessions
+          : updatedSessions
+              .filter((session) => !session.archivedAt)
+              .sort(compareChatSessionOrder);
+      } catch {
+        nextActiveSessions = updatedSessions
+          .filter((session) => !session.archivedAt)
+          .sort(compareChatSessionOrder);
+      }
+
+      if (!lc.mounted || latestRef.current.state.incognito) {
+        return;
+      }
+      if (listSeq === lc.sessionListSeq) {
+        dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
+      }
+      if (
+        latestRef.current.state.activeSession?.id === sessionId
+        && !lc.deletingSessionIds.has(sessionId)
+        && nextActiveSessions.some((session) => session.id === sessionId)
+      ) {
+        dispatch({
+          type: 'UPDATE_ACTIVE_SESSION',
+          updater: (current) => (
+            current && current.id === sessionId
+              ? { ...current, title: trimmedTitle }
+              : current
+          ),
+        });
+      }
+
+      markSyncTriggeredThisTurn();
+      if (
+        typeof window !== 'undefined'
+        && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function'
+      ) {
+        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      }
+    })();
+
+    lc.inFlightSessionMutations.set(sessionId, task.catch(() => undefined));
     try {
-      const activeSessions = await aiChatRepository.readActiveSessions();
-      nextActiveSessions = Array.isArray(activeSessions)
-        ? activeSessions
-        : updatedSessions
-            .filter((session) => !session.archivedAt)
-            .sort(compareChatSessionOrder);
-    } catch {
-      nextActiveSessions = updatedSessions
-        .filter((session) => !session.archivedAt)
-        .sort(compareChatSessionOrder);
-    }
-
-    dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
-    if (latestRef.current.state.activeSession?.id === sessionId) {
-      dispatch({
-        type: 'UPDATE_ACTIVE_SESSION',
-        updater: (current) => (
-          current && current.id === sessionId
-            ? { ...current, title: trimmedTitle }
-            : current
-        ),
-      });
-    }
-
-    markSyncTriggeredThisTurn();
-    if (
-      typeof window !== 'undefined'
-      && typeof window.dispatchEvent === 'function'
-      && typeof CustomEvent === 'function'
-    ) {
-      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      await task;
+    } finally {
+      lc.mutatingSessionIds.delete(sessionId);
+      lc.inFlightSessionMutations.delete(sessionId);
     }
   }, [isTurnBusy, markSyncTriggeredThisTurn]);
 
   const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
     const cur = latestRef.current;
-    if (isTurnBusy() || cur.state.incognito || isIncognitoChatSessionId(sessionId)) {
+    const lc = lifecycleRef.current;
+    if (
+      isTurnBusy()
+      || cur.state.incognito
+      || isIncognitoChatSessionId(sessionId)
+      || lc.mutatingSessionIds.has(sessionId)
+      || lc.deletingSessionIds.has(sessionId)
+    ) {
       return;
     }
 
@@ -1427,155 +1476,210 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
 
-    const nextPinned = !(target.pinned === true);
-    const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
-    const updatedSessions = await aiChatRepository.setSessionPinned(
-      sessionId,
-      nextPinned,
-      nextPinnedAt,
-    );
+    lc.mutatingSessionIds.add(sessionId);
+    const task = (async () => {
+      const nextPinned = !(target.pinned === true);
+      const nextPinnedAt = nextPinned ? new Date().toISOString() : null;
+      const updatedSessions = await aiChatRepository.setSessionPinned(
+        sessionId,
+        nextPinned,
+        nextPinnedAt,
+      );
+      const listSeq = ++lc.sessionListSeq;
 
-    let nextActiveSessions: AIChatSession[];
+      let nextActiveSessions: AIChatSession[];
+      try {
+        const activeSessions = await aiChatRepository.readActiveSessions();
+        nextActiveSessions = Array.isArray(activeSessions)
+          ? activeSessions
+          : updatedSessions
+              .filter((session) => !session.archivedAt)
+              .sort(compareChatSessionOrder);
+      } catch {
+        nextActiveSessions = updatedSessions
+          .filter((session) => !session.archivedAt)
+          .sort(compareChatSessionOrder);
+      }
+
+      if (!lc.mounted || latestRef.current.state.incognito) {
+        return;
+      }
+      if (listSeq === lc.sessionListSeq) {
+        dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
+      }
+      if (
+        latestRef.current.state.activeSession?.id === sessionId
+        && !lc.deletingSessionIds.has(sessionId)
+        && nextActiveSessions.some((session) => session.id === sessionId)
+      ) {
+        dispatch({
+          type: 'UPDATE_ACTIVE_SESSION',
+          updater: (current) => (
+            current && current.id === sessionId
+              ? {
+                  ...current,
+                  pinned: nextPinned,
+                  pinnedAt: nextPinnedAt,
+                }
+              : current
+          ),
+        });
+      }
+
+      markSyncTriggeredThisTurn();
+      if (
+        typeof window !== 'undefined'
+        && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function'
+      ) {
+        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      }
+    })();
+
+    lc.inFlightSessionMutations.set(sessionId, task.catch(() => undefined));
     try {
-      const activeSessions = await aiChatRepository.readActiveSessions();
-      nextActiveSessions = Array.isArray(activeSessions)
-        ? activeSessions
-        : updatedSessions
-            .filter((session) => !session.archivedAt)
-            .sort(compareChatSessionOrder);
-    } catch {
-      nextActiveSessions = updatedSessions
-        .filter((session) => !session.archivedAt)
-        .sort(compareChatSessionOrder);
-    }
-
-    dispatch({ type: 'SET_SESSIONS', sessions: nextActiveSessions });
-    if (latestRef.current.state.activeSession?.id === sessionId) {
-      dispatch({
-        type: 'UPDATE_ACTIVE_SESSION',
-        updater: (current) => (
-          current && current.id === sessionId
-            ? {
-                ...current,
-                pinned: nextPinned,
-                pinnedAt: nextPinnedAt,
-              }
-            : current
-        ),
-      });
-    }
-
-    markSyncTriggeredThisTurn();
-    if (
-      typeof window !== 'undefined'
-      && typeof window.dispatchEvent === 'function'
-      && typeof CustomEvent === 'function'
-    ) {
-      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      await task;
+    } finally {
+      lc.mutatingSessionIds.delete(sessionId);
+      lc.inFlightSessionMutations.delete(sessionId);
     }
   }, [isTurnBusy, markSyncTriggeredThisTurn]);
 
   const handleDeleteConversation = useCallback(async (sessionId: string): Promise<void> => {
-    if (isTurnBusy() || latestRef.current.state.incognito || isIncognitoChatSessionId(sessionId)) {
+    const lc = lifecycleRef.current;
+    if (
+      isTurnBusy()
+      || latestRef.current.state.incognito
+      || isIncognitoChatSessionId(sessionId)
+      || lc.deletingSessionIds.has(sessionId)
+    ) {
       return;
     }
 
-    if (isAgentRuntimeAvailable()) {
-      try {
-        const pendingRuns = await listPendingAgentRuns(sessionId);
-        await Promise.all(
-          pendingRuns.map((run) => rejectAgentRun({ runId: run.runId }).catch(() => undefined)),
-        );
-      } catch {
-        // 最佳努力清理被删会话挂起审批单，不阻断删除流程
-      }
-    }
-
-    await aiChatRepository.archiveSession(sessionId, new Date().toISOString());
-    latestRef.current.options.bridgeCallbacksRef?.current?.clearPersistRetryForSession?.(sessionId);
-
-    let nextSessions: AIChatSession[];
+    lc.deletingSessionIds.add(sessionId);
     try {
-      const activeSessions = await aiChatRepository.readActiveSessions();
-      nextSessions = (Array.isArray(activeSessions)
-        ? activeSessions
-        : latestRef.current.state.sessions
-      ).filter((session) => session.id !== sessionId);
-    } catch {
-      nextSessions = latestRef.current.state.sessions.filter(
-        (session) => session.id !== sessionId,
-      );
-    }
+      const priorMutation = lc.inFlightSessionMutations.get(sessionId);
+      if (priorMutation) {
+        await priorMutation;
+      }
+      if (!lc.mounted || isTurnBusy() || latestRef.current.state.incognito) {
+        return;
+      }
+      lc.mutatingSessionIds.add(sessionId);
 
-    const latest = latestRef.current;
-    const lc = lifecycleRef.current;
-    if (lc.preIncognitoSession?.id === sessionId) {
-      lc.preIncognitoSession = null;
-    }
+      if (isAgentRuntimeAvailable()) {
+        try {
+          const pendingRuns = await listPendingAgentRuns(sessionId);
+          await Promise.all(
+            pendingRuns.map((run) => rejectAgentRun({ runId: run.runId }).catch(() => undefined)),
+          );
+        } catch {
+          // 最佳努力清理被删会话挂起审批单，不阻断删除流程
+        }
+      }
 
-    const deletingActiveSession = latest.state.activeSession?.id === sessionId;
-    if (!deletingActiveSession) {
-      if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
-        writeAIChatActiveSessionId(latest.chatTopicKey, null);
-      }
-      if (readLastWorkbenchAIChatSessionId() === sessionId) {
-        writeLastWorkbenchAIChatSessionId(null);
-      }
-      dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
-    } else {
-      if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
-        writeAIChatActiveSessionId(latest.chatTopicKey, null);
-      }
-      if (readLastWorkbenchAIChatSessionId() === sessionId) {
-        writeLastWorkbenchAIChatSessionId(null);
-      }
-      dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+      await aiChatRepository.archiveSession(sessionId, new Date().toISOString());
+      latestRef.current.options.bridgeCallbacksRef?.current?.clearPersistRetryForSession?.(sessionId);
+      const listSeq = ++lc.sessionListSeq;
 
-      if (nextSessions.length > 0) {
-        await handleSelectConversation(nextSessions[0]!);
+      let nextSessions: AIChatSession[];
+      try {
+        const activeSessions = await aiChatRepository.readActiveSessions();
+        nextSessions = (Array.isArray(activeSessions)
+          ? activeSessions
+          : latestRef.current.state.sessions
+        ).filter((session) => session.id !== sessionId);
+      } catch {
+        nextSessions = latestRef.current.state.sessions.filter(
+          (session) => session.id !== sessionId,
+        );
+      }
+
+      if (!lc.mounted || latestRef.current.state.incognito) {
+        return;
+      }
+
+      const latest = latestRef.current;
+      if (lc.preIncognitoSession?.id === sessionId) {
+        lc.preIncognitoSession = null;
+      }
+
+      const isLatestList = listSeq === lc.sessionListSeq;
+      const effectiveRemainingSessions = isLatestList
+        ? nextSessions
+        : latest.state.sessions.filter((session) => session.id !== sessionId);
+
+      const deletingActiveSession = latest.state.activeSession?.id === sessionId;
+      if (!deletingActiveSession) {
+        if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
+          writeAIChatActiveSessionId(latest.chatTopicKey, null);
+        }
+        if (readLastWorkbenchAIChatSessionId() === sessionId) {
+          writeLastWorkbenchAIChatSessionId(null);
+        }
+        if (isLatestList) {
+          dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+        }
       } else {
-        lc.sessionLoadSeq += 1;
-        const nextSession = createTransientAIChatSession({
-          id: createEphemeralAIChatSessionId(latest.chatTopicKey),
-          topicKey: latest.chatTopicKey,
-          activeDate: latest.effectiveActiveDate,
-          runtimeSettings: {
-            ...latest.chatRuntimeSettings,
-            ...(latest.options.normalizedModel ? { model: latest.options.normalizedModel } : {}),
-            modelSource: 'global',
-            ...(latest.options.providerPreset ? { providerPreset: latest.options.providerPreset } : {}),
-          },
-          toolState: latest.state.chatToolState,
-        });
-        lc.hasExplicitSessionModel = false;
-        lc.userSelectedModel = false;
-        lc.hasExplicitSessionReplyLength = false;
-        lc.userSelectedReplyLength = false;
+        if (readAIChatActiveSessionId(latest.chatTopicKey) === sessionId) {
+          writeAIChatActiveSessionId(latest.chatTopicKey, null);
+        }
+        if (readLastWorkbenchAIChatSessionId() === sessionId) {
+          writeLastWorkbenchAIChatSessionId(null);
+        }
+        if (isLatestList) {
+          dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+        }
 
-        latest.options.bridgeCallbacksRef?.current?.resetTransientState();
-        dispatch({
-          type: 'HYDRATE_SESSION_BUNDLE',
-          sessions: nextSessions,
-          session: nextSession,
-          messages: [],
-          executions: [],
-          clarifications: [],
-          composerText: '',
-          inspectorSelection: null,
-          ...(latest.options.normalizedModel ? { chatModel: latest.options.normalizedModel } : {}),
-          chatReplyLength: latest.options.defaultReplyLength,
-        });
-        dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+        if (effectiveRemainingSessions.length > 0) {
+          await handleSelectConversation(effectiveRemainingSessions[0]!);
+        } else {
+          lc.sessionLoadSeq += 1;
+          const nextSession = createTransientAIChatSession({
+            id: createEphemeralAIChatSessionId(latest.chatTopicKey),
+            topicKey: latest.chatTopicKey,
+            activeDate: latest.effectiveActiveDate,
+            runtimeSettings: {
+              ...latest.chatRuntimeSettings,
+              ...(latest.options.normalizedModel ? { model: latest.options.normalizedModel } : {}),
+              modelSource: 'global',
+              ...(latest.options.providerPreset ? { providerPreset: latest.options.providerPreset } : {}),
+            },
+            toolState: latest.state.chatToolState,
+          });
+          lc.hasExplicitSessionModel = false;
+          lc.userSelectedModel = false;
+          lc.hasExplicitSessionReplyLength = false;
+          lc.userSelectedReplyLength = false;
+
+          latest.options.bridgeCallbacksRef?.current?.resetTransientState();
+          dispatch({
+            type: 'HYDRATE_SESSION_BUNDLE',
+            ...(isLatestList ? { sessions: nextSessions } : {}),
+            session: nextSession,
+            messages: [],
+            executions: [],
+            clarifications: [],
+            composerText: '',
+            inspectorSelection: null,
+            ...(latest.options.normalizedModel ? { chatModel: latest.options.normalizedModel } : {}),
+            chatReplyLength: latest.options.defaultReplyLength,
+          });
+          dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+        }
       }
-    }
 
-    markSyncTriggeredThisTurn();
-    if (
-      typeof window !== 'undefined'
-      && typeof window.dispatchEvent === 'function'
-      && typeof CustomEvent === 'function'
-    ) {
-      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      markSyncTriggeredThisTurn();
+      if (
+        typeof window !== 'undefined'
+        && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function'
+      ) {
+        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+      }
+    } finally {
+      lc.mutatingSessionIds.delete(sessionId);
+      lc.deletingSessionIds.delete(sessionId);
     }
   }, [handleSelectConversation, isTurnBusy, markSyncTriggeredThisTurn]);
 

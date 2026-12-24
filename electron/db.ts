@@ -687,19 +687,14 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   let probeDb: Database.Database | null = null;
   try {
     probeDb = new Database(sourceDbPath, { readonly: true });
-    const checkRow = probeDb.prepare('PRAGMA quick_check').get() as
-      | Record<string, unknown>
-      | undefined;
-    const checkResult = checkRow ? String(Object.values(checkRow)[0] ?? '') : '';
-    if (checkResult.toLowerCase() !== 'ok') {
-      throw new Error(`数据库完整性校验未通过：${checkResult || 'unknown'}`);
-    }
-
-    const version = readSchemaVersion(probeDb);
-    if (version !== null && version > SCHEMA_VERSION) {
-      throw new Error(
-        `备份数据库结构版本（v${version}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
-      );
+    const checkRows = probeDb.pragma('quick_check') as Array<{ quick_check?: string }>;
+    const checkOk =
+      Array.isArray(checkRows) &&
+      checkRows.length > 0 &&
+      checkRows.every((row) => String(row.quick_check ?? '').toLowerCase() === 'ok');
+    if (!checkOk) {
+      const firstResult = checkRows?.[0]?.quick_check ?? 'unknown';
+      throw new Error(`数据库完整性校验未通过：${firstResult}`);
     }
 
     const existingTables = new Set(
@@ -713,6 +708,27 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
       if (!existingTables.has(table)) {
         throw new Error(`备份数据库缺少必要数据表：${table}`);
       }
+    }
+
+    let version: number | null;
+    try {
+      version = readSchemaVersion(probeDb);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`备份数据库版本标记无效（meta.schema_version）：${message}`);
+    }
+    if (version === null) {
+      throw new Error('备份数据库缺少版本标记（meta.schema_version），无法确认结构兼容性');
+    }
+    if (!Number.isInteger(version) || version < 1) {
+      throw new Error(
+        `备份数据库版本标记无效（meta.schema_version = ${String(version)}），必须为正整数`,
+      );
+    }
+    if (version > SCHEMA_VERSION) {
+      throw new Error(
+        `备份数据库结构版本（v${version}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+      );
     }
   } finally {
     if (probeDb?.open) {

@@ -428,8 +428,12 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     expect(() => store.saveApiKey('sk-abc\r\nInjected: 1')).toThrow();
     const status = store.saveApiKey('sk-valid-key');
     expect(status.storageMode).toBe('session-only');
+    expect(status.canPersist).toBe(false);
     expect(status.hasKey).toBe(true);
     expect(store.readApiKey()).toBe('sk-valid-key');
+    expect(store.getStatus()).toEqual(status);
+    expect(store.readApiKeySnapshot().status).toEqual(status);
+    expect(map.has('ai.apiKey.encrypted')).toBe(false);
   });
 
   it('E-11, E-12, E-13, E-14: rejects remote discovery host, persists deferral tray & avoids wrong-item dequeue, re-arms idle timer, escapes TOML', async () => {

@@ -7,6 +7,7 @@ import {
 } from '../shared/externalAgentTypes';
 import {
   getExternalAgentLeaseState,
+  setExternalAgentLeaseState,
   subscribeExternalAgentLeaseState,
 } from '../services/externalAgentLeaseState';
 import { showGlobalToast } from '../services/globalToast';
@@ -24,6 +25,7 @@ export interface SpectatorModeBannerProps {
   onApproveDeferred?: (approve: boolean) => void | Promise<void>;
   onUndoRecentReceipt?: (batchId: string) => void | Promise<void>;
   onDismissRecentReceipt?: () => void;
+  onFlushDeferredFocus?: () => void | Promise<void>;
   className?: string;
 }
 
@@ -68,13 +70,18 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   onApproveDeferred,
   onUndoRecentReceipt,
   onDismissRecentReceipt,
+  onFlushDeferredFocus,
   className,
 }) => {
   const [mirrorState, setMirrorState] = useState<ExternalAgentLeaseState>(() =>
     getExternalAgentLeaseState(),
   );
-  const [busyAction, setBusyAction] = useState<'abort' | 'approve' | 'defer' | 'undo-receipt' | null>(null);
-  const busyActionRef = useRef<'abort' | 'approve' | 'defer' | 'undo-receipt' | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
+  >(null);
+  const busyActionRef = useRef<
+    'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
+  >(null);
 
   useEffect(() => {
     if (controlledLeaseState !== undefined) {
@@ -87,10 +94,128 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   }, [controlledLeaseState]);
 
   const activeState = controlledLeaseState ?? mirrorState;
+  const numericDeferredFocusCount =
+    typeof activeState.deferredFocusCount === 'number' && Number.isFinite(activeState.deferredFocusCount)
+      ? Math.max(0, Math.floor(activeState.deferredFocusCount))
+      : 0;
+  const itemDeferredFocusCount = Array.isArray(activeState.deferredFocusItems)
+    ? activeState.deferredFocusItems.length
+    : 0;
+  const deferredFocusCount = Math.max(numericDeferredFocusCount, itemDeferredFocusCount);
+  const isFlushingFocus = busyAction === 'flush-focus';
+
+  const handleFlushDeferredFocus = async () => {
+    if (busyActionRef.current === 'flush-focus') {
+      return;
+    }
+    busyActionRef.current = 'flush-focus';
+    setBusyAction('flush-focus');
+    try {
+      if (onFlushDeferredFocus) {
+        await onFlushDeferredFocus();
+      } else {
+        const result = await window.electronAPI?.externalAgentFlushFocusTray?.();
+        if (!result) {
+          return;
+        }
+        if (result.failedCount > 0 || result.errors.length > 0) {
+          const detail = result.errors[0]?.error;
+          showGlobalToast({
+            type: 'error',
+            content: toAppUserFriendlyError(
+              detail,
+              result.flushedCount > 0
+                ? `已入库 ${result.flushedCount} 条专注记录，仍有 ${result.remainingItems.length} 条未入库，请稍后重试。`
+                : '专注暂存记录入库失败，请稍后重试。',
+            ),
+          });
+        } else if (result.flushedCount > 0) {
+          showGlobalToast({
+            type: 'success',
+            content: `已补录 ${result.flushedCount} 条暂存专注记录。`,
+          });
+        }
+        const latestLease = await window.electronAPI?.externalAgentGetLeaseState?.();
+        if (latestLease) {
+          setExternalAgentLeaseState(latestLease);
+        }
+      }
+    } catch (error) {
+      if (!onFlushDeferredFocus) {
+        showGlobalToast({
+          type: 'error',
+          content: toAppUserFriendlyError(error, '专注暂存记录入库失败，请稍后重试。'),
+        });
+      }
+    } finally {
+      busyActionRef.current = null;
+      setBusyAction(null);
+    }
+  };
+
   if (activeState.mode === 'idle') {
-    if (!recentReceipt) {
+    if (!recentReceipt && deferredFocusCount === 0) {
       return null;
     }
+
+    if (!recentReceipt) {
+      const pendingSummary = `有 ${deferredFocusCount} 条专注完成记录暂存在本地，尚未入库`;
+      return (
+        <div className="spectator-mode-banner-anchor">
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="spectator-mode-banner"
+            data-lease-mode="deferred_focus_pending"
+            className={[
+              'spectator-mode-banner',
+              'spectator-mode-banner--deferred_focus_active',
+              className,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            <div className="spectator-mode-banner__main">
+              <DSTag color="yellow" size="md" icon="clock-circle">
+                待入库专注
+              </DSTag>
+              <span
+                className="spectator-mode-banner__summary"
+                data-testid="spectator-banner-summary"
+                title={pendingSummary}
+              >
+                {pendingSummary}
+              </span>
+            </div>
+            <div className="spectator-mode-banner__meta">
+              <DSTag
+                color="yellow"
+                size="md"
+                icon="clock-circle"
+                data-testid="spectator-banner-deferred-focus"
+              >
+                专注暂存 {deferredFocusCount} 条
+              </DSTag>
+            </div>
+            <div className="spectator-mode-banner__actions">
+              <DSButton
+                size="sm"
+                intent="themed"
+                mode="primary"
+                icon="check-circle"
+                loading={isFlushingFocus}
+                disabled={isFlushingFocus}
+                onClick={() => void handleFlushDeferredFocus()}
+                data-testid="spectator-banner-flush-focus"
+              >
+                立即入库
+              </DSButton>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const receiptClientLabel = resolveClientLabelFromIdentity(
       recentReceipt.clientId,
       recentReceipt.clientDisplayName,
@@ -169,15 +294,39 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
             <DSTag color="grey" size="md" data-testid="spectator-banner-mutated-count">
               已改 {receiptCount} 条
             </DSTag>
+            {deferredFocusCount > 0 ? (
+              <DSTag
+                color="yellow"
+                size="md"
+                icon="clock-circle"
+                data-testid="spectator-banner-deferred-focus"
+              >
+                专注暂存 {deferredFocusCount} 条
+              </DSTag>
+            ) : null}
           </div>
           <div className="spectator-mode-banner__actions">
+            {deferredFocusCount > 0 ? (
+              <DSButton
+                size="sm"
+                intent="themed"
+                mode="primary"
+                icon="check-circle"
+                loading={isFlushingFocus}
+                disabled={isFlushingFocus || isUndoingReceipt}
+                onClick={() => void handleFlushDeferredFocus()}
+                data-testid="spectator-banner-flush-focus"
+              >
+                立即入库
+              </DSButton>
+            ) : null}
             <DSButton
               size="sm"
               intent="danger"
               mode="outlined"
               icon="undo"
               loading={isUndoingReceipt}
-              disabled={isUndoingReceipt}
+              disabled={isUndoingReceipt || isFlushingFocus}
               onClick={() => void handleUndoReceipt()}
               data-testid="spectator-banner-undo-receipt"
             >
@@ -188,7 +337,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
               intent="solid"
               mode="outlined"
               icon="close-circle"
-              disabled={isUndoingReceipt}
+              disabled={isUndoingReceipt || isFlushingFocus}
               onClick={() => onDismissRecentReceipt?.()}
               data-testid="spectator-banner-dismiss-receipt"
             >
@@ -205,10 +354,6 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   const normalizedMutatedCount =
     typeof mutatedCount === 'number' && Number.isFinite(mutatedCount)
       ? Math.max(0, Math.floor(mutatedCount))
-      : 0;
-  const deferredFocusCount =
-    typeof activeState.deferredFocusCount === 'number' && Number.isFinite(activeState.deferredFocusCount)
-      ? Math.max(0, Math.floor(activeState.deferredFocusCount))
       : 0;
 
   const isRollingBack = activeState.mode === 'rolling_back';

@@ -21,12 +21,14 @@ import type {
 import { attachPostWriteCheckToUndoToken } from './agentUndo';
 import type {
   AgentRegisteredTool,
-  AgentToolContext,
   AgentToolExecutionOutcome,
   AgentToolValidationResult,
 } from './toolContract';
-import { formatToolDisplayName } from '../../../src/shared/ai/userFacingCopy';
+import { createScopedWriteMiddleware } from './toolMiddleware';
 import { serializeTypedUndoToken } from './undoTypes';
+
+export const MAX_FOCUS_DURATION_MINUTES = 360;
+export const MAX_FOCUS_DURATION_SECONDS = MAX_FOCUS_DURATION_MINUTES * 60;
 
 export interface FocusControlToolsDeps {
   focusRuntime?: FocusSessionRuntime | null;
@@ -110,32 +112,33 @@ const runtimeUnavailable = (): Extract<AgentToolExecutionOutcome, { kind: 'block
   recoverable: true,
 });
 
-const guardFocusToolContext = (
-  toolName: string,
-  ctx: AgentToolContext,
-): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null => {
-  if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(toolName)) {
-    return {
-      kind: 'blocked',
-      code: 'tool_not_allowed',
-      message: `当前对话状态下暂不允许执行「${formatToolDisplayName(toolName)}」。`,
-      recoverable: false,
-    };
+const formatFocusModeLabel = (mode: FocusSessionMode): string =>
+  mode === 'pomodoro' ? '番茄钟' : mode === 'stopwatch' ? '正计时' : '自定义';
+
+const formatFloatingActionSummary = (
+  action: 'show' | 'hide' | 'toggle' | 'reveal_main' | 'get_settings' | 'update_settings',
+): string => {
+  switch (action) {
+    case 'show':
+      return '显示专注悬浮窗';
+    case 'hide':
+      return '隐藏专注悬浮窗';
+    case 'toggle':
+      return '切换专注悬浮窗显示状态';
+    case 'reveal_main':
+      return '呼出主窗口';
+    case 'update_settings':
+      return '更新专注悬浮窗外观设置';
+    case 'get_settings':
+      return '读取专注悬浮窗显示设置';
   }
-  if (ctx.signal?.aborted) {
-    return {
-      kind: 'blocked',
-      code: 'error',
-      message: '当前运行已取消，未执行操作。',
-      recoverable: false,
-    };
-  }
-  return null;
 };
 
 export const createFocusControlTools = (
   deps: FocusControlToolsDeps,
 ): AgentRegisteredTool[] => {
+  const middleware = createScopedWriteMiddleware();
+
   const focusStartTool: AgentRegisteredTool = {
     definition: {
       name: 'focus.start',
@@ -172,8 +175,12 @@ export const createFocusControlTools = (
       let roundedMinutes: number | undefined;
       if (hasExplicitCustomMinutes) {
         const customMinutes = Number(args.customMinutes);
-        if (!Number.isFinite(customMinutes) || customMinutes < 1 || customMinutes > 360) {
-          return { ok: false, error: 'customMinutes 必须是 1..360 之间的分钟数' };
+        if (
+          !Number.isFinite(customMinutes)
+          || customMinutes < 1
+          || customMinutes > MAX_FOCUS_DURATION_MINUTES
+        ) {
+          return { ok: false, error: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的分钟数` };
         }
         roundedMinutes = Math.trunc(customMinutes);
       }
@@ -181,8 +188,15 @@ export const createFocusControlTools = (
       let normalizedInitialSeconds: number | undefined;
       if (hasExplicitInitialSeconds) {
         const initialTimeSeconds = Number(args.initialTimeSeconds);
-        if (!Number.isFinite(initialTimeSeconds) || initialTimeSeconds < 0) {
-          return { ok: false, error: 'initialTimeSeconds 必须是非负数字' };
+        if (
+          !Number.isFinite(initialTimeSeconds)
+          || initialTimeSeconds < 0
+          || initialTimeSeconds > MAX_FOCUS_DURATION_SECONDS
+        ) {
+          return {
+            ok: false,
+            error: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的秒数`,
+          };
         }
         if (mode !== 'stopwatch' && Math.trunc(initialTimeSeconds) < 1) {
           return { ok: false, error: '非正计时模式下 initialTimeSeconds 必须至少为 1 秒' };
@@ -216,108 +230,176 @@ export const createFocusControlTools = (
       };
       return { ok: true, normalized };
     },
-    execute: async (args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.start', ctx);
-      if (guardErr) return guardErr;
-      if (!deps.focusRuntime) {
-        return runtimeUnavailable();
-      }
-      const current = deps.focusRuntime.getSnapshot();
-      if (current.status === 'running' || current.status === 'paused') {
-        return {
-          kind: 'blocked',
-          code: 'conflict',
-          message: '当前已有进行中或暂停中的专注会话，请先结束当前专注。',
-          recoverable: true,
-        };
-      }
-      const rawArgs = args as Partial<FocusSessionStartInput>;
-      const resolvedMode: FocusSessionMode =
-        rawArgs.mode
-        ?? (current.status === 'idle' && current.selection ? current.mode : 'pomodoro');
-      const hasExplicitCustomMinutes =
-        typeof rawArgs.customMinutes === 'number' && Number.isFinite(rawArgs.customMinutes);
-      const hasExplicitInitialSeconds =
-        typeof rawArgs.initialTimeSeconds === 'number' && Number.isFinite(rawArgs.initialTimeSeconds);
-      const inheritedIdleSeconds =
-        !hasExplicitCustomMinutes
-        && !hasExplicitInitialSeconds
-        && resolvedMode !== 'stopwatch'
-        && current.status === 'idle'
-        && current.initialTimeSeconds > 0
-          ? Math.trunc(current.initialTimeSeconds)
-          : undefined;
-      const resolvedCustomMinutes = hasExplicitCustomMinutes
-        ? Math.trunc(rawArgs.customMinutes!)
-        : inheritedIdleSeconds !== undefined
-          ? Math.max(1, Math.round(inheritedIdleSeconds / 60))
-          : current.status === 'idle' && current.customMinutes > 0
-            ? Math.trunc(current.customMinutes)
-            : 25;
-      const resolvedInitialSeconds = hasExplicitInitialSeconds
-        ? Math.trunc(rawArgs.initialTimeSeconds!)
-        : inheritedIdleSeconds !== undefined
-          ? inheritedIdleSeconds
-          : resolvedMode === 'stopwatch'
-            ? 0
-            : resolvedCustomMinutes * 60;
-      const resolvedSelection: FocusSessionStartInput['selection'] =
-        rawArgs.selection
-        ?? (current.status === 'idle' && current.selection
-          ? current.selection
-          : { type: 'custom', label: '自由专注' });
-      const resolvedCycle = rawArgs.cycle ? { ...rawArgs.cycle } : undefined;
-      const input: FocusSessionStartInput = {
-        mode: resolvedMode,
-        customMinutes: resolvedCustomMinutes,
-        initialTimeSeconds: resolvedInitialSeconds,
-        selection: resolvedSelection,
-        soundsEnabled: rawArgs.soundsEnabled === true,
-        ...(resolvedCycle ? { cycle: resolvedCycle } : {}),
-      };
-      if (deps.getSnapshot) {
-        const snap = deps.getSnapshot();
-        const selection = input.selection;
-        if (selection.type === 'task') {
-          const matchedTask = (snap.tasks ?? []).find(
-            (t) => t.id === selection.taskId && !t.deletedAt,
-          );
-          if (!matchedTask) {
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.start',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          if (!deps.focusRuntime) {
+            return { ok: false, outcome: runtimeUnavailable() };
+          }
+          const current = deps.focusRuntime.getSnapshot();
+          if (current.status === 'running' || current.status === 'paused') {
             return {
-              kind: 'blocked',
-              code: 'not_found',
-              message: `未找到要绑定专注的任务：${selection.taskId}`,
-              recoverable: true,
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'conflict',
+                message: '当前已有进行中或暂停中的专注会话，请先结束当前专注。',
+                recoverable: true,
+              },
             };
           }
-          if ((!selection.label || !selection.label.trim() || selection.label === '任务专注') && matchedTask.title.trim()) {
-            input.selection = { ...selection, label: matchedTask.title.trim() };
-          }
-        } else if (selection.type === 'habit') {
-          const matchedHabit = (snap.habits ?? []).find(
-            (h) => h.id === selection.habitId && !h.deletedAt && !h.archived,
-          );
-          if (!matchedHabit) {
+          const rawArgs = args as Partial<FocusSessionStartInput>;
+          const resolvedMode: FocusSessionMode =
+            rawArgs.mode
+            ?? (current.status === 'idle' && current.selection ? current.mode : 'pomodoro');
+          const hasExplicitCustomMinutes =
+            typeof rawArgs.customMinutes === 'number' && Number.isFinite(rawArgs.customMinutes);
+          const hasExplicitInitialSeconds =
+            typeof rawArgs.initialTimeSeconds === 'number' && Number.isFinite(rawArgs.initialTimeSeconds);
+          if (
+            hasExplicitCustomMinutes
+            && (rawArgs.customMinutes! < 1 || rawArgs.customMinutes! > MAX_FOCUS_DURATION_MINUTES)
+          ) {
             return {
-              kind: 'blocked',
-              code: 'not_found',
-              message: `未找到要绑定专注的习惯：${selection.habitId}`,
-              recoverable: true,
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的分钟数`,
+                recoverable: true,
+              },
             };
           }
-          if ((!selection.label || !selection.label.trim() || selection.label === '习惯专注') && matchedHabit.title.trim()) {
-            input.selection = { ...selection, label: matchedHabit.title.trim() };
+          if (
+            hasExplicitInitialSeconds
+            && (rawArgs.initialTimeSeconds! < 0 || rawArgs.initialTimeSeconds! > MAX_FOCUS_DURATION_SECONDS)
+          ) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的秒数`,
+                recoverable: true,
+              },
+            };
           }
-        }
-      }
-      const snapshot = await deps.focusRuntime.start(input);
-      return {
-        kind: 'ok',
-        data: { snapshot },
-        summary: `已启动${input.mode === 'pomodoro' ? '番茄钟' : input.mode === 'stopwatch' ? '正计时' : '自定义'}专注「${input.selection.label}」。`,
-        mutatedCollections: ['focusSession'],
-      };
-    },
+          const inheritedIdleSeconds =
+            !hasExplicitCustomMinutes
+            && !hasExplicitInitialSeconds
+            && resolvedMode !== 'stopwatch'
+            && current.status === 'idle'
+            && current.initialTimeSeconds > 0
+              ? Math.min(MAX_FOCUS_DURATION_SECONDS, Math.trunc(current.initialTimeSeconds))
+              : undefined;
+          const resolvedCustomMinutes = hasExplicitCustomMinutes
+            ? Math.trunc(rawArgs.customMinutes!)
+            : inheritedIdleSeconds !== undefined
+              ? Math.min(MAX_FOCUS_DURATION_MINUTES, Math.max(1, Math.round(inheritedIdleSeconds / 60)))
+              : current.status === 'idle' && current.customMinutes > 0
+                ? Math.min(MAX_FOCUS_DURATION_MINUTES, Math.trunc(current.customMinutes))
+                : 25;
+          const resolvedInitialSeconds = hasExplicitInitialSeconds
+            ? Math.trunc(rawArgs.initialTimeSeconds!)
+            : inheritedIdleSeconds !== undefined
+              ? inheritedIdleSeconds
+              : resolvedMode === 'stopwatch'
+                ? 0
+                : Math.min(MAX_FOCUS_DURATION_SECONDS, resolvedCustomMinutes * 60);
+          const resolvedSelection: FocusSessionStartInput['selection'] =
+            rawArgs.selection
+            ?? (current.status === 'idle' && current.selection
+              ? current.selection
+              : { type: 'custom', label: '自由专注' });
+          const resolvedCycle = rawArgs.cycle ? { ...rawArgs.cycle } : undefined;
+          const input: FocusSessionStartInput = {
+            mode: resolvedMode,
+            customMinutes: resolvedCustomMinutes,
+            initialTimeSeconds: resolvedInitialSeconds,
+            selection: resolvedSelection,
+            soundsEnabled: rawArgs.soundsEnabled === true,
+            ...(resolvedCycle ? { cycle: resolvedCycle } : {}),
+          };
+          if (deps.getSnapshot) {
+            const snap = deps.getSnapshot();
+            const selection = input.selection;
+            if (selection.type === 'task') {
+              const matchedTask = (snap.tasks ?? []).find(
+                (t) => t.id === selection.taskId && !t.deletedAt,
+              );
+              if (!matchedTask) {
+                return {
+                  ok: false,
+                  outcome: {
+                    kind: 'blocked',
+                    code: 'not_found',
+                    message: `未找到要绑定专注的任务：${selection.taskId}`,
+                    recoverable: true,
+                  },
+                };
+              }
+              if ((!selection.label || !selection.label.trim() || selection.label === '任务专注') && matchedTask.title.trim()) {
+                input.selection = { ...selection, label: matchedTask.title.trim() };
+              }
+            } else if (selection.type === 'habit') {
+              const matchedHabit = (snap.habits ?? []).find(
+                (h) => h.id === selection.habitId && !h.deletedAt && !h.archived,
+              );
+              if (!matchedHabit) {
+                return {
+                  ok: false,
+                  outcome: {
+                    kind: 'blocked',
+                    code: 'not_found',
+                    message: `未找到要绑定专注的习惯：${selection.habitId}`,
+                    recoverable: true,
+                  },
+                };
+              }
+              if ((!selection.label || !selection.label.trim() || selection.label === '习惯专注') && matchedHabit.title.trim()) {
+                input.selection = { ...selection, label: matchedHabit.title.trim() };
+              }
+            }
+          }
+
+          return {
+            ok: true,
+            plan: {
+              label: '启动专注计时',
+              summary: `启动${formatFocusModeLabel(input.mode)}专注「${input.selection.label}」${
+                input.mode === 'stopwatch'
+                  ? ''
+                  : `（${Math.max(1, Math.round(input.initialTimeSeconds / 60))} 分钟）`
+              }`,
+              draftArgs: { ...args },
+              expectedVersions: [],
+              execute: async () => {
+                const live = deps.focusRuntime!.getSnapshot();
+                if (live.status === 'running' || live.status === 'paused') {
+                  return {
+                    kind: 'blocked',
+                    code: 'conflict',
+                    message: '当前已有进行中或暂停中的专注会话，请先结束当前专注。',
+                    recoverable: true,
+                  };
+                }
+                const snapshot = await deps.focusRuntime!.start(input);
+                return {
+                  kind: 'ok',
+                  data: { snapshot },
+                  summary: `已启动${formatFocusModeLabel(input.mode)}专注「${input.selection.label}」。`,
+                  mutatedCollections: ['focusSession'],
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const focusPauseTool: AgentRegisteredTool = {
@@ -329,29 +411,58 @@ export const createFocusControlTools = (
     riskTier: 'tier_a',
     readOnly: false,
     validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
-    execute: async (_args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.pause', ctx);
-      if (guardErr) return guardErr;
-      if (!deps.focusRuntime) {
-        return runtimeUnavailable();
-      }
-      const current = deps.focusRuntime.getSnapshot();
-      if (current.status !== 'running') {
-        return {
-          kind: 'blocked',
-          code: 'invalid_args',
-          message: '当前没有正在运行的专注计时，无法暂停。',
-          recoverable: true,
-        };
-      }
-      const snapshot = deps.focusRuntime.pause();
-      return {
-        kind: 'ok',
-        data: { snapshot },
-        summary: `已暂停当前专注计时（${snapshot.displayTime}）。`,
-        mutatedCollections: ['focusSession'],
-      };
-    },
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.pause',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          if (!deps.focusRuntime) {
+            return { ok: false, outcome: runtimeUnavailable() };
+          }
+          const current = deps.focusRuntime.getSnapshot();
+          if (current.status !== 'running') {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: '当前没有正在运行的专注计时，无法暂停。',
+                recoverable: true,
+              },
+            };
+          }
+          return {
+            ok: true,
+            plan: {
+              label: '暂停专注计时',
+              summary: `暂停当前正在运行的专注计时（${current.displayTime}）`,
+              draftArgs: {},
+              expectedVersions: [],
+              execute: async () => {
+                const live = deps.focusRuntime!.getSnapshot();
+                if (live.status !== 'running') {
+                  return {
+                    kind: 'blocked',
+                    code: 'invalid_args',
+                    message: '当前没有正在运行的专注计时，无法暂停。',
+                    recoverable: true,
+                  };
+                }
+                const snapshot = deps.focusRuntime!.pause();
+                return {
+                  kind: 'ok',
+                  data: { snapshot },
+                  summary: `已暂停当前专注计时（${snapshot.displayTime}）。`,
+                  mutatedCollections: ['focusSession'],
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const focusResumeTool: AgentRegisteredTool = {
@@ -363,37 +474,66 @@ export const createFocusControlTools = (
     riskTier: 'tier_a',
     readOnly: false,
     validateArgs: (): AgentToolValidationResult => ({ ok: true, normalized: {} }),
-    execute: async (_args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.resume', ctx);
-      if (guardErr) return guardErr;
-      if (!deps.focusRuntime) {
-        return runtimeUnavailable();
-      }
-      const current = deps.focusRuntime.getSnapshot();
-      if (current.status !== 'paused') {
-        return {
-          kind: 'blocked',
-          code: 'invalid_args',
-          message: '当前专注并未处于暂停状态，无法继续。',
-          recoverable: true,
-        };
-      }
-      const snapshot = deps.focusRuntime.resume();
-      if (snapshot.status !== 'running') {
-        return {
-          kind: 'blocked',
-          code: 'conflict',
-          message: '专注计时器当前正在结算阶段，暂无法恢复计时，请稍后再试。',
-          recoverable: true,
-        };
-      }
-      return {
-        kind: 'ok',
-        data: { snapshot },
-        summary: `已恢复专注计时（${snapshot.displayTime}）。`,
-        mutatedCollections: ['focusSession'],
-      };
-    },
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.resume',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          if (!deps.focusRuntime) {
+            return { ok: false, outcome: runtimeUnavailable() };
+          }
+          const current = deps.focusRuntime.getSnapshot();
+          if (current.status !== 'paused') {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: '当前专注并未处于暂停状态，无法继续。',
+                recoverable: true,
+              },
+            };
+          }
+          return {
+            ok: true,
+            plan: {
+              label: '继续专注计时',
+              summary: `恢复当前暂停中的专注计时（${current.displayTime}）`,
+              draftArgs: {},
+              expectedVersions: [],
+              execute: async () => {
+                const live = deps.focusRuntime!.getSnapshot();
+                if (live.status !== 'paused') {
+                  return {
+                    kind: 'blocked',
+                    code: 'invalid_args',
+                    message: '当前专注并未处于暂停状态，无法继续。',
+                    recoverable: true,
+                  };
+                }
+                const snapshot = deps.focusRuntime!.resume();
+                if (snapshot.status !== 'running') {
+                  return {
+                    kind: 'blocked',
+                    code: 'conflict',
+                    message: '专注计时器当前正在结算阶段，暂无法恢复计时，请稍后再试。',
+                    recoverable: true,
+                  };
+                }
+                return {
+                  kind: 'ok',
+                  data: { snapshot },
+                  summary: `已恢复专注计时（${snapshot.displayTime}）。`,
+                  mutatedCollections: ['focusSession'],
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const focusStopTool: AgentRegisteredTool = {
@@ -425,141 +565,172 @@ export const createFocusControlTools = (
         },
       };
     },
-    execute: async (args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.stop', ctx);
-      if (guardErr) return guardErr;
-      if (!deps.focusRuntime) {
-        return runtimeUnavailable();
-      }
-      const current = deps.focusRuntime.getSnapshot();
-      if (current.status !== 'running' && current.status !== 'paused') {
-        return {
-          kind: 'blocked',
-          code: 'invalid_args',
-          message: '当前没有进行中或暂停中的专注计时，无法停止。',
-          recoverable: true,
-        };
-      }
-      const save = args.save !== false;
-      const requestedCompleted = args.completed === true;
-      // 防止模型在刚启动（0 秒/不足 1 分钟）时误传 completed:true 伪造 1 分钟专注记录。
-      const liveElapsedSeconds = Math.max(0, Math.floor((current.elapsedMs ?? 0) / 1000));
-      const effectiveCompleted = requestedCompleted && liveElapsedSeconds >= 60;
-      const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
-      const snapshot = await deps.focusRuntime.stop({ save, completed: effectiveCompleted });
-      const actuallySaved = snapshot.lastStopSaved === true;
-      const finalElapsedSeconds = Math.max(
-        liveElapsedSeconds,
-        Math.floor((snapshot.lastStoppedElapsedMs ?? snapshot.elapsedMs ?? 0) / 1000),
-      );
-      let persistedDurationMinutes = 0;
-
-      let undoToken: string | undefined;
-      let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs', 'focusSession'] : ['focusSession'];
-
-      if (actuallySaved && beforeSnapshot && deps.getSnapshot) {
-        const afterSnapshot = deps.getSnapshot();
-        const beforeFocusIds = new Set((beforeSnapshot.focusLogs ?? []).map((item) => item.id));
-        const createdLogs = (afterSnapshot.focusLogs ?? [])
-          .filter((item) => !beforeFocusIds.has(item.id));
-        const createdIds = createdLogs.map((item) => item.id);
-        persistedDurationMinutes = createdLogs.reduce(
-          (sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0),
-          0,
-        );
-
-        if (createdIds.length > 0) {
-          const afterTasksById = new Map((afterSnapshot.tasks ?? []).map((task) => [task.id, task]));
-          const previousTasks: Task[] = [];
-          for (const prevTask of beforeSnapshot.tasks ?? []) {
-            const nextTask = afterTasksById.get(prevTask.id);
-            if (!nextTask || JSON.stringify(prevTask) !== JSON.stringify(nextTask)) {
-              previousTasks.push(prevTask);
-            }
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.stop',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          if (!deps.focusRuntime) {
+            return { ok: false, outcome: runtimeUnavailable() };
           }
+          const current = deps.focusRuntime.getSnapshot();
+          if (current.status !== 'running' && current.status !== 'paused') {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: '当前没有进行中或暂停中的专注计时，无法停止。',
+                recoverable: true,
+              },
+            };
+          }
+          const save = args.save !== false;
+          const requestedCompleted = args.completed === true;
+          return {
+            ok: true,
+            plan: {
+              label: '结束专注计时',
+              summary: save
+                ? '停止当前专注计时并保存有效专注记录'
+                : '停止并重置当前专注计时（不保存记录）',
+              draftArgs: { save, completed: requestedCompleted },
+              expectedVersions: [],
+              execute: async () => {
+                const live = deps.focusRuntime!.getSnapshot();
+                if (live.status !== 'running' && live.status !== 'paused') {
+                  return {
+                    kind: 'blocked',
+                    code: 'invalid_args',
+                    message: '当前没有进行中或暂停中的专注计时，无法停止。',
+                    recoverable: true,
+                  };
+                }
+                // 防止模型在刚启动（0 秒/不足 1 分钟）时误传 completed:true 伪造 1 分钟专注记录。
+                const liveElapsedSeconds = Math.max(0, Math.floor((live.elapsedMs ?? 0) / 1000));
+                const effectiveCompleted = requestedCompleted && liveElapsedSeconds >= 60;
+                const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
+                const snapshot = await deps.focusRuntime!.stop({ save, completed: effectiveCompleted });
+                const actuallySaved = snapshot.lastStopSaved === true;
+                const finalElapsedSeconds = Math.max(
+                  liveElapsedSeconds,
+                  Math.floor((snapshot.lastStoppedElapsedMs ?? snapshot.elapsedMs ?? 0) / 1000),
+                );
+                let persistedDurationMinutes = 0;
 
-          const beforeProgressById = new Map(
-            (beforeSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
-          );
-          const afterProgressById = new Map(
-            (afterSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
-          );
-          const createdProgressIds: string[] = [];
-          const previousProgressRecords: ProgressRecord[] = [];
-          for (const nextRec of afterSnapshot.progressRecords ?? []) {
-            if (!beforeProgressById.has(nextRec.id)) {
-              createdProgressIds.push(nextRec.id);
-            }
-          }
-          for (const prevRec of beforeSnapshot.progressRecords ?? []) {
-            const nextRec = afterProgressById.get(prevRec.id);
-            if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
-              previousProgressRecords.push(prevRec);
-            }
-          }
+                let undoToken: string | undefined;
+                let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs', 'focusSession'] : ['focusSession'];
 
-          const beforeHabitById = new Map(
-            (beforeSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
-          );
-          const afterHabitById = new Map(
-            (afterSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
-          );
-          const createdHabitIds: string[] = [];
-          const previousHabitRecords: HabitRecord[] = [];
-          for (const nextRec of afterSnapshot.habitRecords ?? []) {
-            if (!beforeHabitById.has(nextRec.id)) {
-              createdHabitIds.push(nextRec.id);
-            }
-          }
-          for (const prevRec of beforeSnapshot.habitRecords ?? []) {
-            const nextRec = afterHabitById.get(prevRec.id);
-            if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
-              previousHabitRecords.push(prevRec);
-            }
-          }
+                if (actuallySaved && beforeSnapshot && deps.getSnapshot) {
+                  const afterSnapshot = deps.getSnapshot();
+                  const beforeFocusIds = new Set((beforeSnapshot.focusLogs ?? []).map((item) => item.id));
+                  const createdLogs = (afterSnapshot.focusLogs ?? [])
+                    .filter((item) => !beforeFocusIds.has(item.id));
+                  const createdIds = createdLogs.map((item) => item.id);
+                  persistedDurationMinutes = createdLogs.reduce(
+                    (sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0),
+                    0,
+                  );
 
-          const rawToken = serializeTypedUndoToken({
-            kind: 'create-rollback',
-            domain: 'focusLogs',
-            createdIds,
-            ...(previousTasks.length > 0 ? { previousTasks } : {}),
-            ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
-            ...(previousProgressRecords.length > 0 ? { previousProgressRecords } : {}),
-            ...(createdHabitIds.length > 0 ? { createdHabitIds } : {}),
-            ...(previousHabitRecords.length > 0 ? { previousHabitRecords } : {}),
-          });
-          undoToken = attachPostWriteCheckToUndoToken(afterSnapshot, rawToken);
+                  if (createdIds.length > 0) {
+                    const afterTasksById = new Map((afterSnapshot.tasks ?? []).map((task) => [task.id, task]));
+                    const previousTasks: Task[] = [];
+                    for (const prevTask of beforeSnapshot.tasks ?? []) {
+                      const nextTask = afterTasksById.get(prevTask.id);
+                      if (!nextTask || JSON.stringify(prevTask) !== JSON.stringify(nextTask)) {
+                        previousTasks.push(prevTask);
+                      }
+                    }
 
-          const collections = new Set<string>(['focusLogs']);
-          if (previousTasks.length > 0) collections.add('tasks');
-          if (createdProgressIds.length > 0 || previousProgressRecords.length > 0) {
-            collections.add('progressRecords');
-          }
-          if (createdHabitIds.length > 0 || previousHabitRecords.length > 0) {
-            collections.add('habitRecords');
-          }
-          mutatedCollections = [...collections];
-        }
-      }
+                    const beforeProgressById = new Map(
+                      (beforeSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
+                    );
+                    const afterProgressById = new Map(
+                      (afterSnapshot.progressRecords ?? []).map((rec) => [rec.id, rec]),
+                    );
+                    const createdProgressIds: string[] = [];
+                    const previousProgressRecords: ProgressRecord[] = [];
+                    for (const nextRec of afterSnapshot.progressRecords ?? []) {
+                      if (!beforeProgressById.has(nextRec.id)) {
+                        createdProgressIds.push(nextRec.id);
+                      }
+                    }
+                    for (const prevRec of beforeSnapshot.progressRecords ?? []) {
+                      const nextRec = afterProgressById.get(prevRec.id);
+                      if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+                        previousProgressRecords.push(prevRec);
+                      }
+                    }
 
-      return {
-        kind: 'ok',
-        data: {
-          snapshot,
-          saved: actuallySaved,
-          completed: effectiveCompleted,
-          elapsedSeconds: finalElapsedSeconds,
-          persistedDurationMinutes,
+                    const beforeHabitById = new Map(
+                      (beforeSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
+                    );
+                    const afterHabitById = new Map(
+                      (afterSnapshot.habitRecords ?? []).map((rec) => [rec.id, rec]),
+                    );
+                    const createdHabitIds: string[] = [];
+                    const previousHabitRecords: HabitRecord[] = [];
+                    for (const nextRec of afterSnapshot.habitRecords ?? []) {
+                      if (!beforeHabitById.has(nextRec.id)) {
+                        createdHabitIds.push(nextRec.id);
+                      }
+                    }
+                    for (const prevRec of beforeSnapshot.habitRecords ?? []) {
+                      const nextRec = afterHabitById.get(prevRec.id);
+                      if (!nextRec || JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+                        previousHabitRecords.push(prevRec);
+                      }
+                    }
+
+                    const rawToken = serializeTypedUndoToken({
+                      kind: 'create-rollback',
+                      domain: 'focusLogs',
+                      createdIds,
+                      ...(previousTasks.length > 0 ? { previousTasks } : {}),
+                      ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+                      ...(previousProgressRecords.length > 0 ? { previousProgressRecords } : {}),
+                      ...(createdHabitIds.length > 0 ? { createdHabitIds } : {}),
+                      ...(previousHabitRecords.length > 0 ? { previousHabitRecords } : {}),
+                    });
+                    undoToken = attachPostWriteCheckToUndoToken(afterSnapshot, rawToken);
+
+                    const collections = new Set<string>(['focusLogs']);
+                    if (previousTasks.length > 0) collections.add('tasks');
+                    if (createdProgressIds.length > 0 || previousProgressRecords.length > 0) {
+                      collections.add('progressRecords');
+                    }
+                    if (createdHabitIds.length > 0 || previousHabitRecords.length > 0) {
+                      collections.add('habitRecords');
+                    }
+                    mutatedCollections = [...collections];
+                  }
+                }
+
+                return {
+                  kind: 'ok',
+                  data: {
+                    snapshot,
+                    saved: actuallySaved,
+                    completed: effectiveCompleted,
+                    elapsedSeconds: finalElapsedSeconds,
+                    persistedDurationMinutes,
+                  },
+                  summary: actuallySaved
+                    ? `已停止专注计时并保存 ${persistedDurationMinutes || Math.max(1, Math.floor(finalElapsedSeconds / 60))} 分钟专注记录（实际计时 ${finalElapsedSeconds} 秒）。`
+                    : save
+                      ? `已停止专注计时（实际计时仅 ${finalElapsedSeconds} 秒，不足 1 分钟，未保存记录）。`
+                      : '已停止并重置专注计时（未保存记录）。',
+                  ...(undoToken ? { undoToken } : {}),
+                  ...(mutatedCollections ? { mutatedCollections } : {}),
+                };
+              },
+            },
+          };
         },
-        summary: actuallySaved
-          ? `已停止专注计时并保存 ${persistedDurationMinutes || Math.max(1, Math.floor(finalElapsedSeconds / 60))} 分钟专注记录（实际计时 ${finalElapsedSeconds} 秒）。`
-          : save
-            ? `已停止专注计时（实际计时仅 ${finalElapsedSeconds} 秒，不足 1 分钟，未保存记录）。`
-            : '已停止并重置专注计时（未保存记录）。',
-        ...(undoToken ? { undoToken } : {}),
-        ...(mutatedCollections ? { mutatedCollections } : {}),
-      };
-    },
+      }),
   };
 
   const focusSetIdlePreviewTool: AgentRegisteredTool = {
@@ -592,22 +763,28 @@ export const createFocusControlTools = (
       }
       if (args.customMinutes !== undefined) {
         const mins = Number(args.customMinutes);
-        if (!Number.isFinite(mins) || mins < 1 || mins > 360) {
-          return { ok: false, error: 'customMinutes 必须是 1..360 之间的数字' };
+        if (!Number.isFinite(mins) || mins < 1 || mins > MAX_FOCUS_DURATION_MINUTES) {
+          return { ok: false, error: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的数字` };
         }
         preview.customMinutes = Math.trunc(mins);
       }
       if (args.initialTimeSeconds !== undefined) {
         const secs = Number(args.initialTimeSeconds);
-        if (!Number.isFinite(secs) || secs < 0) {
-          return { ok: false, error: 'initialTimeSeconds 必须是非负数字' };
+        if (!Number.isFinite(secs) || secs < 0 || secs > MAX_FOCUS_DURATION_SECONDS) {
+          return {
+            ok: false,
+            error: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
+          };
         }
         preview.initialTimeSeconds = Math.trunc(secs);
       }
       if (args.remainingSeconds !== undefined) {
         const rem = Number(args.remainingSeconds);
-        if (!Number.isFinite(rem) || rem < 0) {
-          return { ok: false, error: 'remainingSeconds 必须是非负数字' };
+        if (!Number.isFinite(rem) || rem < 0 || rem > MAX_FOCUS_DURATION_SECONDS) {
+          return {
+            ok: false,
+            error: `remainingSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
+          };
         }
         preview.remainingSeconds = Math.trunc(rem);
       }
@@ -624,65 +801,154 @@ export const createFocusControlTools = (
       }
       return { ok: true, normalized: preview as Record<string, unknown> };
     },
-    execute: async (args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.set_idle_preview', ctx);
-      if (guardErr) return guardErr;
-      if (!deps.focusRuntime) {
-        return runtimeUnavailable();
-      }
-      const current = deps.focusRuntime.getSnapshot();
-      if (current.status === 'running' || current.status === 'paused') {
-        return {
-          kind: 'blocked',
-          code: 'conflict',
-          message: '当前专注计时正在进行或处于暂停状态，请先停止当前会话后再修改空闲预览参数。',
-          recoverable: true,
-        };
-      }
-      const previewInput: FocusSessionIdlePreviewInput = { ...(args as FocusSessionIdlePreviewInput) };
-      if (deps.getSnapshot && previewInput.selection) {
-        const snap = deps.getSnapshot();
-        const sel = previewInput.selection;
-        if (sel.type === 'task') {
-          const matchedTask = (snap.tasks ?? []).find(
-            (t) => t.id === sel.taskId && !t.deletedAt,
-          );
-          if (!matchedTask) {
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.set_idle_preview',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          if (!deps.focusRuntime) {
+            return { ok: false, outcome: runtimeUnavailable() };
+          }
+          const current = deps.focusRuntime.getSnapshot();
+          if (current.status === 'running' || current.status === 'paused') {
             return {
-              kind: 'blocked',
-              code: 'not_found',
-              message: `未找到要预绑定的任务：${sel.taskId}`,
-              recoverable: true,
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'conflict',
+                message: '当前专注计时正在进行或处于暂停状态，请先停止当前会话后再修改空闲预览参数。',
+                recoverable: true,
+              },
             };
           }
-          if ((!sel.label || !sel.label.trim() || sel.label === '任务专注') && matchedTask.title.trim()) {
-            previewInput.selection = { ...sel, label: matchedTask.title.trim() };
-          }
-        } else if (sel.type === 'habit') {
-          const matchedHabit = (snap.habits ?? []).find(
-            (h) => h.id === sel.habitId && !h.deletedAt && !h.archived,
-          );
-          if (!matchedHabit) {
+          const previewInput: FocusSessionIdlePreviewInput = { ...(args as FocusSessionIdlePreviewInput) };
+          if (
+            previewInput.customMinutes !== undefined
+            && (
+              !Number.isFinite(previewInput.customMinutes)
+              || previewInput.customMinutes < 1
+              || previewInput.customMinutes > MAX_FOCUS_DURATION_MINUTES
+            )
+          ) {
             return {
-              kind: 'blocked',
-              code: 'not_found',
-              message: `未找到要预绑定的习惯：${sel.habitId}`,
-              recoverable: true,
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的数字`,
+                recoverable: true,
+              },
             };
           }
-          if ((!sel.label || !sel.label.trim() || sel.label === '习惯专注') && matchedHabit.title.trim()) {
-            previewInput.selection = { ...sel, label: matchedHabit.title.trim() };
+          if (
+            previewInput.initialTimeSeconds !== undefined
+            && (
+              !Number.isFinite(previewInput.initialTimeSeconds)
+              || previewInput.initialTimeSeconds < 0
+              || previewInput.initialTimeSeconds > MAX_FOCUS_DURATION_SECONDS
+            )
+          ) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
+                recoverable: true,
+              },
+            };
           }
-        }
-      }
-      const snapshot = deps.focusRuntime.setIdlePreview(previewInput);
-      return {
-        kind: 'ok',
-        data: { snapshot },
-        summary: `已更新专注计时器空闲预览设置（${snapshot.displayTime}）。`,
-        mutatedCollections: ['focusSession'],
-      };
-    },
+          if (
+            previewInput.remainingSeconds !== undefined
+            && (
+              !Number.isFinite(previewInput.remainingSeconds)
+              || previewInput.remainingSeconds < 0
+              || previewInput.remainingSeconds > MAX_FOCUS_DURATION_SECONDS
+            )
+          ) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: `remainingSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
+                recoverable: true,
+              },
+            };
+          }
+          if (deps.getSnapshot && previewInput.selection) {
+            const snap = deps.getSnapshot();
+            const sel = previewInput.selection;
+            if (sel.type === 'task') {
+              const matchedTask = (snap.tasks ?? []).find(
+                (t) => t.id === sel.taskId && !t.deletedAt,
+              );
+              if (!matchedTask) {
+                return {
+                  ok: false,
+                  outcome: {
+                    kind: 'blocked',
+                    code: 'not_found',
+                    message: `未找到要预绑定的任务：${sel.taskId}`,
+                    recoverable: true,
+                  },
+                };
+              }
+              if ((!sel.label || !sel.label.trim() || sel.label === '任务专注') && matchedTask.title.trim()) {
+                previewInput.selection = { ...sel, label: matchedTask.title.trim() };
+              }
+            } else if (sel.type === 'habit') {
+              const matchedHabit = (snap.habits ?? []).find(
+                (h) => h.id === sel.habitId && !h.deletedAt && !h.archived,
+              );
+              if (!matchedHabit) {
+                return {
+                  ok: false,
+                  outcome: {
+                    kind: 'blocked',
+                    code: 'not_found',
+                    message: `未找到要预绑定的习惯：${sel.habitId}`,
+                    recoverable: true,
+                  },
+                };
+              }
+              if ((!sel.label || !sel.label.trim() || sel.label === '习惯专注') && matchedHabit.title.trim()) {
+                previewInput.selection = { ...sel, label: matchedHabit.title.trim() };
+              }
+            }
+          }
+          return {
+            ok: true,
+            plan: {
+              label: '设置专注预设',
+              summary: '更新专注计时器空闲预览设置',
+              draftArgs: previewInput as Record<string, unknown>,
+              expectedVersions: [],
+              execute: async () => {
+                const live = deps.focusRuntime!.getSnapshot();
+                if (live.status === 'running' || live.status === 'paused') {
+                  return {
+                    kind: 'blocked',
+                    code: 'conflict',
+                    message: '当前专注计时正在进行或处于暂停状态，请先停止当前会话后再修改空闲预览参数。',
+                    recoverable: true,
+                  };
+                }
+                const snapshot = deps.focusRuntime!.setIdlePreview(previewInput);
+                return {
+                  kind: 'ok',
+                  data: { snapshot },
+                  summary: `已更新专注计时器空闲预览设置（${snapshot.displayTime}）。`,
+                  mutatedCollections: ['focusSession'],
+                };
+              },
+            },
+          };
+        },
+      }),
   };
 
   const focusFloatingControlTool: AgentRegisteredTool = {
@@ -758,65 +1024,84 @@ export const createFocusControlTools = (
         },
       };
     },
-    execute: async (args, ctx) => {
-      const guardErr = guardFocusToolContext('focus.floating_control', ctx);
-      if (guardErr) return guardErr;
-      const action = args.action as
-        | 'show'
-        | 'hide'
-        | 'toggle'
-        | 'reveal_main'
-        | 'get_settings'
-        | 'update_settings';
+    execute: async (args, ctx) =>
+      middleware.run({
+        toolName: 'focus.floating_control',
+        defaultRiskTier: 'tier_a',
+        rawArgs: args,
+        normalizedArgs: args,
+        ctx,
+        prepare: async () => {
+          const action = args.action as
+            | 'show'
+            | 'hide'
+            | 'toggle'
+            | 'reveal_main'
+            | 'get_settings'
+            | 'update_settings';
+          return {
+            ok: true,
+            plan: {
+              label: '控制专注悬浮窗',
+              summary: formatFloatingActionSummary(action),
+              draftArgs: {
+                action,
+                ...(args.settingsPatch !== undefined ? { settingsPatch: args.settingsPatch } : {}),
+              },
+              expectedVersions: [],
+              execute: async () => {
+                const manager = deps.getFocusFloatingManager
+                  ? deps.getFocusFloatingManager()
+                  : deps.focusFloatingManager ?? null;
+                if (!manager) {
+                  return {
+                    kind: 'ok',
+                    data: {
+                      available: false,
+                      headless: true,
+                      action,
+                      message: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
+                    },
+                    summary: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
+                  };
+                }
 
-      const manager = deps.getFocusFloatingManager
-        ? deps.getFocusFloatingManager()
-        : deps.focusFloatingManager ?? null;
-      if (!manager) {
-        return {
-          kind: 'ok',
-          data: {
-            available: false,
-            headless: true,
-            action,
-            message: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
-          },
-          summary: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
-        };
-      }
+                let nextSettings = manager.getDisplaySettings();
+                if (action === 'show') {
+                  await manager.show();
+                } else if (action === 'hide') {
+                  manager.hide();
+                } else if (action === 'toggle') {
+                  await manager.toggle();
+                } else if (action === 'reveal_main') {
+                  manager.revealMainWindow();
+                } else if (action === 'update_settings') {
+                  nextSettings = manager.updateDisplaySettings(
+                    (args.settingsPatch ?? {}) as Partial<FocusFloatingDisplaySettings>,
+                  );
+                }
 
-      let nextSettings = manager.getDisplaySettings();
-      if (action === 'show') {
-        await manager.show();
-      } else if (action === 'hide') {
-        manager.hide();
-      } else if (action === 'toggle') {
-        await manager.toggle();
-      } else if (action === 'reveal_main') {
-        manager.revealMainWindow();
-      } else if (action === 'update_settings') {
-        nextSettings = manager.updateDisplaySettings(
-          (args.settingsPatch ?? {}) as Partial<FocusFloatingDisplaySettings>,
-        );
-      }
-
-      return {
-        kind: 'ok',
-        data: {
-          available: true,
-          action,
-          visible: manager.isVisible(),
-          displaySettings: nextSettings,
+                return {
+                  kind: 'ok',
+                  data: {
+                    available: true,
+                    action,
+                    visible: manager.isVisible(),
+                    displaySettings: nextSettings,
+                  },
+                  summary: action === 'get_settings'
+                    ? '已读取专注悬浮窗显示设置。'
+                    : action === 'update_settings'
+                      ? '已更新专注悬浮窗外观设置。'
+                      : action === 'reveal_main'
+                        ? '已呼出主窗口。'
+                        : `已执行专注悬浮窗操作（当前${manager.isVisible() ? '显示' : '隐藏'}）。`,
+                };
+              },
+            },
+          };
         },
-        summary: action === 'get_settings'
-          ? '已读取专注悬浮窗显示设置。'
-          : action === 'update_settings'
-            ? '已更新专注悬浮窗外观设置。'
-            : action === 'reveal_main'
-              ? '已呼出主窗口。'
-              : `已执行专注悬浮窗操作（当前${manager.isVisible() ? '显示' : '隐藏'}）。`,
-      };
-    },
+      }),
   };
 
   return [

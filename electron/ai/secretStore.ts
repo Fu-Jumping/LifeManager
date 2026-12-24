@@ -119,6 +119,11 @@ export const createAiSecretStore = (deps: {
       ? 'safe-storage'
       : 'session-only';
 
+  const getSlotStorageMode = (slot: SecretSlot): AISecretStorageMode =>
+    slot.sessionValue !== null
+      ? 'session-only'
+      : getStorageMode();
+
   const readPersistedValue = (slot: SecretSlot): string | null => {
     if (!canPersistSafely(persistentStore, safeStorageImpl)) {
       return null;
@@ -155,13 +160,20 @@ export const createAiSecretStore = (deps: {
     return hasPersistedValue ? 1 : 0;
   };
 
-  const getCurrentSecretVersion = (slot: SecretSlot): number => {
+  const getCurrentSecretVersion = (
+    slot: SecretSlot,
+    precomputedPersistedValue?: string | null,
+  ): number => {
     const persistedVersion = persistentStore
       ? normalizeSecretVersion(persistentStore.get(slot.versionKey))
       : null;
 
     if (canPersistSafely(persistentStore, safeStorageImpl)) {
-      const persistedValue = readPersistedValue(slot);
+      const persistedValue = slot.sessionValue !== null
+        ? null
+        : precomputedPersistedValue !== undefined
+          ? precomputedPersistedValue
+          : readPersistedValue(slot);
       const safeVersion = readPersistedSecretVersion(slot, Boolean(persistedValue));
       return Math.max(safeVersion, slot.sessionVersion);
     }
@@ -175,14 +187,16 @@ export const createAiSecretStore = (deps: {
   const readValue = (slot: SecretSlot): string | null => slot.sessionValue ?? readPersistedValue(slot);
 
   const buildSnapshot = (slot: SecretSlot): AISecretValueSnapshot => {
-    const value = readValue(slot);
+    const persistedValue = slot.sessionValue !== null ? null : readPersistedValue(slot);
+    const value = slot.sessionValue ?? persistedValue;
+    const storageMode = getSlotStorageMode(slot);
     return {
       apiKey: value,
       status: {
         hasKey: Boolean(value),
-        storageMode: getStorageMode(),
-        canPersist: getStorageMode() === 'safe-storage',
-        secretVersion: getCurrentSecretVersion(slot),
+        storageMode,
+        canPersist: storageMode === 'safe-storage',
+        secretVersion: getCurrentSecretVersion(slot, persistedValue),
       },
     };
   };
@@ -207,6 +221,16 @@ export const createAiSecretStore = (deps: {
       } catch {
         slot.sessionValue = normalized;
         slot.sessionVersion = nextSecretVersion;
+        try {
+          persistentStore?.delete(slot.valueKey);
+        } catch {
+          // Ignore stale ciphertext cleanup failure while keeping session-only fallback active.
+        }
+        try {
+          persistentStore?.set(slot.versionKey, nextSecretVersion);
+        } catch {
+          // Ignore version persistence failure while keeping monotonic sessionVersion.
+        }
         return {
           hasKey: true,
           storageMode: 'session-only',
@@ -219,6 +243,13 @@ export const createAiSecretStore = (deps: {
     const nextSessionVersion = getNextSecretVersion(getCurrentSecretVersion(slot));
     slot.sessionValue = normalized;
     slot.sessionVersion = nextSessionVersion;
+    if (persistentStore && persistentStore.get(slot.valueKey) !== undefined) {
+      try {
+        persistentStore.delete(slot.valueKey);
+      } catch {
+        // Ignore stale ciphertext cleanup failure when safe storage is unavailable.
+      }
+    }
     return {
       hasKey: true,
       storageMode: 'session-only',
@@ -236,12 +267,19 @@ export const createAiSecretStore = (deps: {
       : currentVersion;
 
     slot.sessionValue = null;
-    persistentStore?.delete(slot.valueKey);
+    slot.sessionVersion = nextSecretVersion;
+    try {
+      persistentStore?.delete(slot.valueKey);
+    } catch {
+      // Ignore cleanup failure when clearing key.
+    }
 
     if (storageMode === 'safe-storage') {
-      persistentStore?.set(slot.versionKey, nextSecretVersion);
-    } else {
-      slot.sessionVersion = nextSecretVersion;
+      try {
+        persistentStore?.set(slot.versionKey, nextSecretVersion);
+      } catch {
+        // Ignore version persistence failure while keeping monotonic sessionVersion.
+      }
     }
 
     return {
@@ -255,21 +293,7 @@ export const createAiSecretStore = (deps: {
   return {
     readApiKey: () => readValue(mainKeySlot),
     readApiKeySnapshot: () => buildSnapshot(mainKeySlot),
-    getStatus: () => {
-      const storageMode = getStorageMode();
-      const persistedApiKey = storageMode === 'safe-storage'
-        ? readPersistedValue(mainKeySlot)
-        : null;
-
-      return {
-        hasKey: Boolean(mainKeySlot.sessionValue ?? persistedApiKey),
-        storageMode,
-        canPersist: storageMode === 'safe-storage',
-        secretVersion: storageMode === 'safe-storage'
-          ? readPersistedSecretVersion(mainKeySlot, Boolean(persistedApiKey))
-          : getCurrentSecretVersion(mainKeySlot),
-      };
-    },
+    getStatus: () => buildSnapshot(mainKeySlot).status,
     saveApiKey: (apiKey) => saveValue(mainKeySlot, apiKey),
     clearApiKey: () => clearValue(mainKeySlot),
     readSearchApiKey: () => readValue(searchKeySlot),

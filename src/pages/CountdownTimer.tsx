@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App } from 'antd';
-import dayjs from 'dayjs';
 import type { AppSettings, Countdown, DBData } from '../types';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { countdownRepository } from '../repositories/countdownRepository';
 import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../commands/countdowns';
 import { parseCountdownTarget } from '../services/countdownMetrics';
+import { isActiveSyncEntity } from '../utils/syncFilters';
 import CountdownFormModal from '../components/countdown/CountdownFormModal';
 import CountdownTimerScene from './CountdownTimer/CountdownTimerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
@@ -17,7 +17,7 @@ interface CountdownTimerProps {
   railVisible?: boolean;
 }
 
-const sortCountdowns = (items: Countdown[]) => items.filter((item) => !item.deletedAt).sort((left, right) => {
+const sortCountdowns = (items: Countdown[]) => items.filter(isActiveSyncEntity).sort((left, right) => {
   const leftMs = parseCountdownTarget(left.targetDate).valueOf();
   const rightMs = parseCountdownTarget(right.targetDate).valueOf();
   const leftValid = Number.isFinite(leftMs);
@@ -76,7 +76,8 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       }
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
         countdownsSeqRef.current += 1;
-        const nextItems = sortCountdowns(detail.value as Countdown[]);
+        const activeItems = (detail.value as Countdown[]).filter(isActiveSyncEntity);
+        const nextItems = sortCountdowns(activeItems);
         setCountdowns(nextItems);
         setEditingCountdown((prev) => {
           if (prev && !nextItems.some((item) => item.id === prev.id)) {
@@ -143,7 +144,9 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
 
   const handleSave = useCallback(async (input: CountdownSaveInput) => {
     try {
-      const result = await saveCountdown(input);
+      const result = await saveCountdown(input, undefined, {
+        rejectIfDeleted: Boolean(input.id),
+      });
       countdownsSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns));
       if (result.created) {

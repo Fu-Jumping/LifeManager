@@ -349,6 +349,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     mounted: boolean;
     chatBusy: boolean;
     generation: number;
+    sessionEpoch: number;
+    cancelResumeRefreshTimer: number | null;
+    cancelResumeRefreshSeq: number;
     activeExecution: ActiveExecutionHandle | null;
     clearingContext: boolean;
     clarificationSubmitting: boolean;
@@ -359,6 +362,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     mounted: true,
     chatBusy: false,
     generation: 0,
+    sessionEpoch: 0,
+    cancelResumeRefreshTimer: null,
+    cancelResumeRefreshSeq: 0,
     activeExecution: null,
     clearingContext: false,
     clarificationSubmitting: false,
@@ -367,11 +373,44 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     incognitoAssistantMessageIds: new Set(),
   });
 
+  const cancelPendingCancelResumeRefresh = useCallback(() => {
+    const rt = runtimeRef.current;
+    if (rt.cancelResumeRefreshTimer !== null) {
+      window.clearTimeout(rt.cancelResumeRefreshTimer);
+      rt.cancelResumeRefreshTimer = null;
+    }
+    rt.cancelResumeRefreshSeq += 1;
+  }, []);
+
+  const invalidateCancelResumeRefresh = useCallback(() => {
+    runtimeRef.current.sessionEpoch += 1;
+    cancelPendingCancelResumeRefresh();
+  }, [cancelPendingCancelResumeRefresh]);
+
+  const activeSessionId = options.sessionStore.chatSession.id;
+  const activeIncognito = options.sessionStore.incognito;
+  const prevSessionBindingRef = useRef<{ sessionId: string; incognito: boolean }>({
+    sessionId: activeSessionId,
+    incognito: activeIncognito,
+  });
+
+  useEffect(() => {
+    const prev = prevSessionBindingRef.current;
+    if (prev.sessionId !== activeSessionId || prev.incognito !== activeIncognito) {
+      prevSessionBindingRef.current = {
+        sessionId: activeSessionId,
+        incognito: activeIncognito,
+      };
+      invalidateCancelResumeRefresh();
+    }
+  }, [activeIncognito, activeSessionId, invalidateCancelResumeRefresh]);
+
   useEffect(() => {
     const rt = runtimeRef.current;
     rt.mounted = true;
     return () => {
       rt.mounted = false;
+      invalidateCancelResumeRefresh();
       const active = rt.activeExecution;
       active?.clearFlushTimer();
       active?.unsubscribeStream();
@@ -383,7 +422,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         void invokeCancelRun(active.runId);
       }
     };
-  }, []);
+  }, [invalidateCancelResumeRefresh]);
 
   const syncPersistWarningState = useCallback(() => {
     const rt = runtimeRef.current;
@@ -750,6 +789,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
 
     rt.chatBusy = true;
+    cancelPendingCancelResumeRefresh();
     dispatch({ type: 'SET_BUSY', busy: true });
 
     const turnId = `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
@@ -791,10 +831,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     };
 
     // 发送时同步清空已发送草稿（单源输入文本 + 清除已发送 localStorage 草稿，无痕态不触碰 localStorage）。
+    // 显式传入 fromComposer: false（如「存入笔记」等非输入框发起的动作）时保留用户未发送草稿与本地备份。
     const shouldClearComposer =
-      typeof overrideText !== 'string'
-      || sendOptions?.fromComposer === true
-      || rawText === snap.state.composerText;
+      sendOptions?.fromComposer === false
+        ? false
+        : (
+            typeof overrideText !== 'string'
+            || sendOptions?.fromComposer === true
+            || rawText === snap.state.composerText
+          );
     if (shouldClearComposer) {
       cur.sessionStore.setComposerText('');
       if (!isIncognitoTurn) {
@@ -1222,7 +1267,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         }
       }
     }
-  }, [persistChatTurnResult]);
+  }, [cancelPendingCancelResumeRefresh, persistChatTurnResult]);
 
   /**
    * 审批恢复执行（与 run 共享单一 chatBusy 互斥锁与流式泵）：
@@ -1244,6 +1289,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
 
     rt.chatBusy = true;
+    cancelPendingCancelResumeRefresh();
     dispatch({ type: 'SET_BUSY', busy: true });
 
     const snap = cur.sessionStore.getSnapshot();
@@ -1254,6 +1300,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       snap.state.incognito
       || cur.approvalStore.isIncognitoPendingRun(approveInput.runId)
       || isIncognitoChatSessionId(targetSessionIdFallback);
+    const originSessionEpoch = rt.sessionEpoch;
     const targetAssistantMsgId = targetPending?.assistantMessageId || '';
     const originalAssistantMsg = targetAssistantMsgId
       ? snap.state.messages.find((msg) => msg.id === targetAssistantMsgId)
@@ -1309,60 +1356,78 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     executionHandle.onCancel = () => {
       pump.clearTimer();
       cur.approvalStore.releaseRunLock(approveInput.runId);
-      if (!targetAssistantMsgId) {
-        return;
+      if (targetAssistantMsgId) {
+        const streamSnapshot = pump.getSnapshot();
+        const hasPartialText = streamSnapshot.text.trim().length > 0;
+        const processBlocks = streamSnapshot.blocks.filter((block) => block.kind !== 'text');
+        const cancelledBlocks: AIChatBlock[] = [
+          ...processBlocks,
+          ...(hasPartialText
+            ? [
+                { kind: 'text' as const, text: streamSnapshot.text },
+                { kind: 'warning' as const, warnings: ['已手动停止生成'] },
+              ]
+            : [
+                {
+                  kind: 'text' as const,
+                  text: originalAssistantMsg?.text?.trim() || '已手动停止本次生成。',
+                },
+                { kind: 'warning' as const, warnings: ['已手动停止生成'] },
+              ]),
+        ];
+        const cancelledText = hasPartialText
+          ? streamSnapshot.text
+          : (originalAssistantMsg?.text?.trim() || '已手动停止本次生成。');
+        latestRef.current.sessionStore.updateMessages(
+          (current) => current.map((msg) => (
+            msg.id === targetAssistantMsgId
+              ? {
+                  ...msg,
+                  createdAt: originalAssistantMsg?.createdAt ?? msg.createdAt,
+                  ...(originalAssistantMsg?.quickMode ? { quickMode: originalAssistantMsg.quickMode } : {}),
+                  status: 'complete',
+                  streamStatus: undefined,
+                  text: cancelledText,
+                  blocks: cancelledBlocks,
+                }
+              : msg
+          )),
+          true,
+        );
+        if (!isIncognitoRun) {
+          void aiChatRepository.patchMessage(targetAssistantMsgId, {
+            text: cancelledText,
+            blocks: cancelledBlocks,
+            status: 'complete',
+          }).catch(() => undefined);
+        }
       }
-      const streamSnapshot = pump.getSnapshot();
-      const hasPartialText = streamSnapshot.text.trim().length > 0;
-      const processBlocks = streamSnapshot.blocks.filter((block) => block.kind !== 'text');
-      const cancelledBlocks: AIChatBlock[] = [
-        ...processBlocks,
-        ...(hasPartialText
-          ? [
-              { kind: 'text' as const, text: streamSnapshot.text },
-              { kind: 'warning' as const, warnings: ['已手动停止生成'] },
-            ]
-          : [
-              {
-                kind: 'text' as const,
-                text: originalAssistantMsg?.text?.trim() || '已手动停止本次生成。',
-              },
-              { kind: 'warning' as const, warnings: ['已手动停止生成'] },
-            ]),
-      ];
-      const cancelledText = hasPartialText
-        ? streamSnapshot.text
-        : (originalAssistantMsg?.text?.trim() || '已手动停止本次生成。');
-      latestRef.current.sessionStore.updateMessages(
-        (current) => current.map((msg) => (
-          msg.id === targetAssistantMsgId
-            ? {
-                ...msg,
-                createdAt: originalAssistantMsg?.createdAt ?? msg.createdAt,
-                ...(originalAssistantMsg?.quickMode ? { quickMode: originalAssistantMsg.quickMode } : {}),
-                status: 'complete',
-                streamStatus: undefined,
-                text: cancelledText,
-                blocks: cancelledBlocks,
-              }
-            : msg
-        )),
-        true,
-      );
-      if (!isIncognitoRun) {
-        void aiChatRepository.patchMessage(targetAssistantMsgId, {
-          text: cancelledText,
-          blocks: cancelledBlocks,
-          status: 'complete',
-        }).catch(() => undefined);
-      }
-      // 取消恢复后重新同步待确认列表：若后台在写入前成功取消并回退为 awaiting_approval，重新展示审批卡（严格遵守无痕与会话边界）。
+      // 取消恢复后重新同步待确认列表：绑定来源会话 ID、无痕标志与单调会话切换代际（sessionEpoch），
+      // 并在切换会话、切换无痕或卸载时立即清理定时器，防止 Session A 审批卡覆盖 Session B 或无痕态。
       if (isAgentRuntimeAvailable() && !isIncognitoRun) {
+        cancelPendingCancelResumeRefresh();
         const targetSessionId = targetSessionIdFallback;
-        window.setTimeout(() => {
-          if (!rt.mounted || rt.chatBusy) return;
+        const capturedIncognito = isIncognitoRun;
+        const capturedEpoch = originSessionEpoch;
+        const capturedRefreshSeq = rt.cancelResumeRefreshSeq;
+        const capturedGeneration = generation;
+        rt.cancelResumeRefreshTimer = window.setTimeout(() => {
+          rt.cancelResumeRefreshTimer = null;
+          if (
+            !rt.mounted
+            || rt.chatBusy
+            || rt.generation !== capturedGeneration
+            || rt.sessionEpoch !== capturedEpoch
+            || rt.cancelResumeRefreshSeq !== capturedRefreshSeq
+          ) {
+            return;
+          }
           const liveSnap = latestRef.current.sessionStore.getSnapshot();
-          if (liveSnap.state.incognito || liveSnap.chatSession.id !== targetSessionId) {
+          if (
+            liveSnap.state.incognito !== capturedIncognito
+            || liveSnap.state.incognito
+            || liveSnap.chatSession.id !== targetSessionId
+          ) {
             return;
           }
           void listPendingAgentRuns(targetSessionId)
@@ -1371,6 +1436,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
               if (
                 rt.mounted
                 && !rt.chatBusy
+                && rt.generation === capturedGeneration
+                && rt.sessionEpoch === capturedEpoch
+                && rt.cancelResumeRefreshSeq === capturedRefreshSeq
+                && afterSnap.state.incognito === capturedIncognito
                 && !afterSnap.state.incognito
                 && afterSnap.chatSession.id === targetSessionId
               ) {
@@ -1674,7 +1743,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         }
       }
     }
-  }, [persistResumePatchEntry]);
+  }, [cancelPendingCancelResumeRefresh, persistResumePatchEntry]);
 
   /** 停止当前在途执行（统一支持 run 与 resume 中途停止）。 */
   const cancelActiveRun = useCallback(() => {
@@ -1771,11 +1840,12 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
   const handleSendComposerMessage = useCallback((
     rawText: string,
-    sendOpts?: { ignoreActiveQuickMode?: boolean },
+    sendOpts?: { ignoreActiveQuickMode?: boolean; fromComposer?: boolean },
   ) => {
     const cur = latestRef.current;
     const snap = cur.sessionStore.getSnapshot();
     const ignoreMode = sendOpts?.ignoreActiveQuickMode === true;
+    const fromComposer = sendOpts?.fromComposer !== false;
     const currentMode = ignoreMode ? null : snap.state.activeQuickMode;
     const trimmed = rawText.trim();
     const hasUserSupplement = trimmed.length > 0;
@@ -1797,9 +1867,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         ? {
             quickMode: toChatMessageQuickMode(currentMode),
             hasUserSupplement,
-            fromComposer: true,
+            fromComposer,
           }
-        : { fromComposer: true },
+        : { fromComposer },
     );
   }, [sendMessage]);
 
@@ -1831,6 +1901,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     handleAnswerClarification,
     retryChatPersist,
     clearPersistRetryForSession,
+    invalidateCancelResumeRefresh,
   };
 }
 

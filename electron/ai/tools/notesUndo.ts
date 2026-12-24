@@ -12,11 +12,18 @@ import {
 } from '../../shared/notesFsCore';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
 import {
+  assertNoSymlinkSegments,
+  assertRealRelativePathSafe,
+} from './notes/notesSecurity';
+import {
   collectMarkdownFilesRecursive,
   computeSha256,
   deriveNoteTitle,
+  ensureSafeNotesParentDir,
   isWithinResolvedRoot,
+  MAX_NOTE_FILE_BYTES,
   normalizeTargetSegmentValidation,
+  NoteFileTooLargeError,
   NOTES_TRASH_MANIFEST_FILE,
   NOTES_UNDO_SNAPSHOT_DIR,
   pathExists,
@@ -149,9 +156,13 @@ const readSidecarSnapshotContent = async (
   if (stat.isSymbolicLink() || !stat.isFile()) {
     return { ok: false, message: '撤销快照文件异常，已拒绝读取。' };
   }
+  if (stat.size > MAX_NOTE_FILE_BYTES) {
+    return { ok: false, message: '历史内容快照体积超过安全上限，已拒绝读取。' };
+  }
   const realRoot = await fs.realpath(resolvedRoot);
+  const realSnapshotDir = await fs.realpath(snapshotDir);
   const realSnapshot = await fs.realpath(snapshotFile);
-  if (!isWithinResolvedRoot(realSnapshot, realRoot)) {
+  if (!isWithinResolvedRoot(realSnapshot, realRoot) || !isWithinResolvedRoot(realSnapshot, realSnapshotDir)) {
     return { ok: false, message: '撤销快照经过符号链接越界，已拒绝读取。' };
   }
   const content = await fs.readFile(snapshotFile, 'utf8');
@@ -213,6 +224,9 @@ export const executeNotesUndoToken = async (
     const expectedHash =
       typeof token.expectedPostWriteHash === 'string' ? token.expectedPostWriteHash : null;
     if (!force && expectedHash) {
+      if (stat.size > MAX_NOTE_FILE_BYTES) {
+        return { ok: false, message: '目标笔记文件体积过大，出于安全上限已拒绝读取校验。' };
+      }
       const currentContent = await fs.readFile(resolved.resolvedPath, 'utf8');
       const currentHash = computeSha256(currentContent);
       if (currentHash !== expectedHash) {
@@ -250,12 +264,14 @@ export const executeNotesUndoToken = async (
     }
 
     let fileExists = false;
+    let existingSize = 0;
     try {
       const stat = await fs.lstat(resolved.resolvedPath);
       if (stat.isSymbolicLink() || !stat.isFile()) {
         return { ok: false, message: `目标路径不是普通笔记文件：${resolved.relativePath}` };
       }
       fileExists = true;
+      existingSize = stat.size;
     } catch {
       fileExists = false;
     }
@@ -270,6 +286,9 @@ export const executeNotesUndoToken = async (
         );
       }
     } else if (!force && expectedHash) {
+      if (existingSize > MAX_NOTE_FILE_BYTES) {
+        return { ok: false, message: '目标笔记文件体积过大，出于安全上限已拒绝读取校验。' };
+      }
       const currentContent = await fs.readFile(resolved.resolvedPath, 'utf8');
       if (computeSha256(currentContent) !== expectedHash) {
         return conflictResult(
@@ -281,6 +300,9 @@ export const executeNotesUndoToken = async (
     let previousContent: string;
     let sidecarToCleanup: string | null = null;
     if (typeof token.previousContent === 'string') {
+      if (Buffer.byteLength(token.previousContent, 'utf8') > MAX_NOTE_FILE_BYTES) {
+        return { ok: false, message: '撤销快照内容体积超过安全上限，已拒绝恢复。' };
+      }
       previousContent = token.previousContent;
     } else if (typeof token.previousContentSnapshotId === 'string') {
       const sidecar = await readSidecarSnapshotContent(
@@ -296,12 +318,16 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: '缺少修改前的笔记内容快照，暂时无法恢复。' };
     }
 
-    await fs.mkdir(resolved.rootPath, { recursive: true });
-    await fs.mkdir(path.dirname(resolved.resolvedPath), { recursive: true });
-    const realRoot = await fs.realpath(resolved.rootPath);
-    const realParent = await fs.realpath(path.dirname(resolved.resolvedPath));
-    if (!isWithinResolvedRoot(realParent, realRoot)) {
-      return { ok: false, message: '目标父目录经过符号链接越界，已拒绝恢复。' };
+    const parentSafe = await ensureSafeNotesParentDir(resolved.rootPath, resolved.resolvedPath);
+    if (!parentSafe.ok) {
+      return { ok: false, message: parentSafe.reason };
+    }
+    const targetSymlinkCheck = await assertNoSymlinkSegments(
+      resolved.rootPath,
+      resolved.resolvedPath,
+    );
+    if (!targetSymlinkCheck.ok) {
+      return { ok: false, message: targetSymlinkCheck.reason };
     }
 
     await atomicWriteFileSafe(resolved.resolvedPath, previousContent);
@@ -361,7 +387,7 @@ export const executeNotesUndoToken = async (
 
     try {
       const stat = await fs.lstat(resolved.resolvedPath);
-      if (!stat.isSymbolicLink() && stat.isFile()) {
+      if (!stat.isSymbolicLink() && stat.isFile() && stat.size <= MAX_NOTE_FILE_BYTES) {
         const content = await fs.readFile(resolved.resolvedPath, 'utf8');
         deps.ftsRepo?.upsertNoteIndex({
           notePath: resolved.relativePath,
@@ -466,11 +492,19 @@ export const executeNotesUndoToken = async (
     }
 
     const realRoot = await fs.realpath(sourceResolved.rootPath);
-    const currentFiles = await collectMarkdownFilesRecursive(
-      targetResolved.resolvedPath,
-      targetResolved.rootPath,
-      realRoot,
-    );
+    let currentFiles;
+    try {
+      currentFiles = await collectMarkdownFilesRecursive(
+        targetResolved.resolvedPath,
+        targetResolved.rootPath,
+        realRoot,
+      );
+    } catch (error) {
+      if (error instanceof NoteFileTooLargeError) {
+        return { ok: false, message: error.message };
+      }
+      throw error;
+    }
 
     const sourceOccupied =
       (await pathExists(sourceResolved.resolvedPath))
@@ -497,10 +531,19 @@ export const executeNotesUndoToken = async (
       );
     }
 
-    await fs.mkdir(path.dirname(sourceResolved.resolvedPath), { recursive: true });
-    const realParent = await fs.realpath(path.dirname(sourceResolved.resolvedPath));
-    if (!isWithinResolvedRoot(realParent, realRoot)) {
-      return { ok: false, message: '目标父目录经过符号链接越界，已拒绝撤回移动。' };
+    const parentSafe = await ensureSafeNotesParentDir(
+      sourceResolved.rootPath,
+      sourceResolved.resolvedPath,
+    );
+    if (!parentSafe.ok) {
+      return { ok: false, message: parentSafe.reason };
+    }
+    const sourceSymlinkCheck = await assertNoSymlinkSegments(
+      sourceResolved.rootPath,
+      sourceResolved.resolvedPath,
+    );
+    if (!sourceSymlinkCheck.ok) {
+      return { ok: false, message: sourceSymlinkCheck.reason };
     }
 
     await fs.rename(targetResolved.resolvedPath, sourceResolved.resolvedPath);
@@ -602,10 +645,32 @@ export const executeNotesUndoToken = async (
       );
     }
 
-    await fs.mkdir(path.dirname(targetResolved.resolvedPath), { recursive: true });
-    const realParent = await fs.realpath(path.dirname(targetResolved.resolvedPath));
-    if (!isWithinResolvedRoot(realParent, realRoot)) {
-      return { ok: false, message: '恢复目标父目录经过符号链接越界，已拒绝还原。' };
+    const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
+    if (!payloadStat || payloadStat.isSymbolicLink()) {
+      return { ok: false, message: '回收记录中的目标文件异常或包含符号链接，已拒绝还原。' };
+    }
+    if (payloadStat.isFile() && payloadStat.size > MAX_NOTE_FILE_BYTES) {
+      return { ok: false, message: '回收记录中的笔记文件体积超过安全上限，已拒绝还原。' };
+    }
+    const realBucketDir = await fs.realpath(matched.bucketDir);
+    const realPayload = await fs.realpath(matched.payloadPath);
+    if (!isWithinResolvedRoot(realPayload, realBucketDir)) {
+      return { ok: false, message: '回收记录中的目标路径越界，已拒绝还原。' };
+    }
+
+    const parentSafe = await ensureSafeNotesParentDir(
+      targetResolved.rootPath,
+      targetResolved.resolvedPath,
+    );
+    if (!parentSafe.ok) {
+      return { ok: false, message: parentSafe.reason };
+    }
+    const targetSymlinkCheck = await assertNoSymlinkSegments(
+      targetResolved.rootPath,
+      targetResolved.resolvedPath,
+    );
+    if (!targetSymlinkCheck.ok) {
+      return { ok: false, message: targetSymlinkCheck.reason };
     }
 
     await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
@@ -675,11 +740,24 @@ export const executeNotesUndoToken = async (
     }
 
     const realRoot = await fs.realpath(resolved.rootPath);
-    const currentFiles = await collectMarkdownFilesRecursive(
-      resolved.resolvedPath,
-      resolved.rootPath,
-      realRoot,
-    );
+    const realTarget = await fs.realpath(resolved.resolvedPath);
+    const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+    if (!realCheck.ok) {
+      return { ok: false, message: realCheck.reason };
+    }
+    let currentFiles;
+    try {
+      currentFiles = await collectMarkdownFilesRecursive(
+        resolved.resolvedPath,
+        resolved.rootPath,
+        realRoot,
+      );
+    } catch (error) {
+      if (error instanceof NoteFileTooLargeError) {
+        return { ok: false, message: error.message };
+      }
+      throw error;
+    }
 
     const expectedFiles = parseExpectedPostWriteFiles(token.expectedPostWriteFiles);
     if (!force && expectedFiles !== null && !fileHashesMatch(expectedFiles, currentFiles)) {

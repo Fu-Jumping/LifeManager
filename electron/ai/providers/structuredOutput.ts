@@ -18,9 +18,31 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const looksLikeSsePayload = (text: string): boolean => /(^|\n)(event:|data:)/.test(text);
 
+/**
+ * SSE 流在收到合法结束标记（Chat Completions 的 `finish_reason` / `[DONE]` 或
+ * Responses API 的 `response.completed` / `response.incomplete`）之前发生连接 EOF 截断时抛出，
+ * 避免半截回复或半截工具调用被静默伪装成 `finishReason: 'stop'`。
+ */
+export class ProviderStreamTruncatedError extends Error {
+  readonly surface: AIValidationSurface;
+  readonly code = 'stream-truncated' as const;
+  reasoning?: string;
+
+  constructor(
+    surface: AIValidationSurface,
+    message = '模型回复在传输中途意外中断，内容不完整',
+  ) {
+    super(message);
+    this.name = 'ProviderStreamTruncatedError';
+    this.surface = surface;
+  }
+}
+
 interface ParsedSseEvent {
   event: string;
   data: string;
+  /** 是否来自流尾缺少 `\n\n` 分隔符的残留片段。 */
+  trailingRemainder?: boolean;
 }
 
 const readNonEmptyString = (value: unknown): string =>
@@ -1014,7 +1036,7 @@ class IncrementalSseBlockDecoder {
       this.sseBuffer = '';
       const parsed = parseSingleSseBlock(remainder);
       if (parsed) {
-        this.onEvent(parsed);
+        this.onEvent({ ...parsed, trailingRemainder: true });
       }
     } else if (flushRemainder) {
       this.sseBuffer = '';
@@ -1184,6 +1206,10 @@ const parseNonSseChatStructured = (text: string): StructuredBodyWithReasoning =>
   }
 };
 
+export interface SseFinalizeStructuredOptions {
+  requireStreamTerminator?: boolean;
+}
+
 /**
  * Chat Completions 单遍 SSE 状态累积器：
  * 逐事件派发实时回调并就地累积正文、思考、工具调用、结束原因、用量与扩展元数据，
@@ -1196,6 +1222,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
   private accumulatedText = '';
   private reasoningText = '';
   private finishReason = '';
+  private sawStreamTerminator = false;
   private usage: AgentPromptCacheMetrics | undefined;
   private extraContent: Record<string, unknown> | undefined;
   private lastMessageFallback: Record<string, unknown> | null = null;
@@ -1209,12 +1236,40 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     return this.decoder.isSse;
   }
 
+  get hasStreamTerminator(): boolean {
+    return !this.decoder.isSse || this.sawStreamTerminator;
+  }
+
+  private assertStreamTerminated(): void {
+    if (this.decoder.isSse && !this.sawStreamTerminator) {
+      throw attachReasoningToError(
+        new ProviderStreamTruncatedError('chat-completions'),
+        this.reasoningText,
+      );
+    }
+  }
+
   private handleEvent(event: ParsedSseEvent): void {
-    if (!event.data || event.data === '[DONE]') {
+    if (!event.data) {
+      return;
+    }
+    if (event.data === '[DONE]') {
+      this.sawStreamTerminator = true;
       return;
     }
 
-    const payload = parseJsonPayload(event.data, 'chat-completions');
+    let payload: unknown;
+    try {
+      payload = parseJsonPayload(event.data, 'chat-completions');
+    } catch (error) {
+      if (event.trailingRemainder && !this.sawStreamTerminator) {
+        throw attachReasoningToError(
+          new ProviderStreamTruncatedError('chat-completions'),
+          this.reasoningText,
+        );
+      }
+      throw error;
+    }
     if (
       event.event === 'error'
       || (isPlainObject(payload) && isPlainObject(payload.error) && !Array.isArray(payload.choices))
@@ -1254,6 +1309,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
         const chunkFinish = readNonEmptyString(firstChoice.finish_reason);
         if (chunkFinish) {
           this.finishReason = chunkFinish;
+          this.sawStreamTerminator = true;
         }
         if (isPlainObject(firstChoice.delta)) {
           this.extraContent = mergePlainExtraContent(
@@ -1286,6 +1342,8 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     if (nonSsePayload !== null) {
       return parseNonSseChatAgentStep(nonSsePayload);
     }
+
+    this.assertStreamTerminated();
 
     if (
       this.toolCallAccumulator.size() === 0
@@ -1328,6 +1386,8 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       return parseNonSseChatPlainText(nonSsePayload);
     }
 
+    this.assertStreamTerminated();
+
     try {
       if (!this.accumulatedText.trim()) {
         throw new ProviderValidationHttpError(
@@ -1346,11 +1406,15 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     }
   }
 
-  finalizeStructured(): StructuredBodyWithReasoning {
+  finalizeStructured(options?: SseFinalizeStructuredOptions): StructuredBodyWithReasoning {
     this.end();
     const nonSsePayload = this.decoder.getNonSsePayload();
     if (nonSsePayload !== null) {
       return parseNonSseChatStructured(nonSsePayload);
+    }
+
+    if (options?.requireStreamTerminator === true) {
+      this.assertStreamTerminated();
     }
 
     try {
@@ -1453,6 +1517,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
   private accumulatedText = '';
   private reasoningText = '';
   private completedPayload: unknown = null;
+  private sawStreamTerminator = false;
   private usage: AgentPromptCacheMetrics | undefined;
 
   constructor(callbacks?: AgentStepStreamCallbacks) {
@@ -1464,12 +1529,36 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     return this.decoder.isSse;
   }
 
+  get hasStreamTerminator(): boolean {
+    return !this.decoder.isSse || this.sawStreamTerminator;
+  }
+
+  private assertStreamTerminated(): void {
+    if (this.decoder.isSse && !this.sawStreamTerminator) {
+      throw attachReasoningToError(
+        new ProviderStreamTruncatedError('responses'),
+        this.reasoningText,
+      );
+    }
+  }
+
   private handleEvent(event: ParsedSseEvent): void {
     if (!event.data || event.data === '[DONE]') {
       return;
     }
 
-    const payload = parseJsonPayload(event.data, 'responses');
+    let payload: unknown;
+    try {
+      payload = parseJsonPayload(event.data, 'responses');
+    } catch (error) {
+      if (event.trailingRemainder && !this.sawStreamTerminator) {
+        throw attachReasoningToError(
+          new ProviderStreamTruncatedError('responses'),
+          this.reasoningText,
+        );
+      }
+      throw error;
+    }
     const effectiveEventName = resolveResponsesEventName(event.event, payload);
 
     if (
@@ -1491,6 +1580,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
 
     if (effectiveEventName === 'response.completed' || effectiveEventName === 'response.incomplete') {
       this.completedPayload = payload;
+      this.sawStreamTerminator = true;
       return;
     }
 
@@ -1530,6 +1620,8 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     if (nonSsePayload !== null) {
       return parseNonSseResponsesAgentStep(nonSsePayload);
     }
+
+    this.assertStreamTerminated();
 
     const completedTarget = isPlainObject(this.completedPayload) && isPlainObject(this.completedPayload.response)
       ? this.completedPayload.response
@@ -1575,6 +1667,8 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       return parseNonSseResponsesPlainText(nonSsePayload);
     }
 
+    this.assertStreamTerminated();
+
     if (!this.reasoningText.trim() && this.completedPayload) {
       this.reasoningText = getResponsesOutputReasoning(this.completedPayload);
     }
@@ -1607,11 +1701,15 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     }
   }
 
-  finalizeStructured(): StructuredBodyWithReasoning {
+  finalizeStructured(options?: SseFinalizeStructuredOptions): StructuredBodyWithReasoning {
     this.end();
     const nonSsePayload = this.decoder.getNonSsePayload();
     if (nonSsePayload !== null) {
       return parseNonSseResponsesStructured(nonSsePayload);
+    }
+
+    if (options?.requireStreamTerminator === true) {
+      this.assertStreamTerminated();
     }
 
     if (!this.reasoningText.trim() && this.completedPayload) {

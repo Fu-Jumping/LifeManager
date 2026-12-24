@@ -36,6 +36,8 @@ import {
 } from '../../services/aiSecretStore';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantEntryContext,
@@ -55,6 +57,8 @@ import { useAgentApprovalAndUndo } from './stores/useAgentApprovalAndUndo';
 import { useAgentTurnRunner } from './stores/useAgentTurnRunner';
 import '../../styles/ai-workbench-tokens.css';
 import './index.css';
+
+const SAVE_TO_NOTE_MAX_CHARS = 20_000;
 
 export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
@@ -363,6 +367,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       isTurnBusy: turnRunner.isBusy,
       setPendingRuns: approvalStore.setPendingRuns,
       resetTransientState: () => {
+        turnRunner.invalidateCancelResumeRefresh();
         approvalStore.resetTransientState();
         resetEvidenceSearch();
         dispatchChrome({ type: 'SET_ERROR_FEEDBACK', text: null });
@@ -392,10 +397,20 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (turnRunner.isBusy()) {
         return;
       }
-      const snippet = trimmed.length > 1500 ? truncateUtf16Safe(trimmed, 1500, '\n...') : trimmed;
-      turnRunner.handleSendComposerMessage(
+      const wasTruncated = trimmed.length > SAVE_TO_NOTE_MAX_CHARS;
+      const snippet = wasTruncated
+        ? truncateUtf16Safe(trimmed, SAVE_TO_NOTE_MAX_CHARS, '\n...')
+        : trimmed;
+      if (wasTruncated) {
+        showGlobalToast({
+          type: 'warning',
+          content: '内容超过 20,000 字，仅截取前 20,000 字用于整理存入笔记',
+          duration: 3.5,
+        });
+      }
+      void turnRunner.sendMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
-        { ignoreActiveQuickMode: true },
+        { fromComposer: false },
       );
       return;
     }
@@ -482,9 +497,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
-        chrome.memoryModalOpen
+        event.defaultPrevented
+        || event.repeat
+        || isImeComposingEvent(event)
+        || chrome.memoryModalOpen
         || Boolean(chrome.pendingDeleteSession)
         || Boolean(approvalStore.pendingUndoConflict)
+        || hasVisibleAntdOverlay()
+        || hasVisibleAntdOverlay('[role="dialog"][aria-modal="true"]')
       ) {
         return;
       }

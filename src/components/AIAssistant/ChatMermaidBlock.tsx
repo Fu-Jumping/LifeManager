@@ -86,6 +86,7 @@ const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
     instance.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
+      suppressErrorRendering: true,
       theme: 'base',
       themeVariables:
         colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
@@ -95,10 +96,27 @@ const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
   return instance;
 };
 
+/** 清理 mermaid.render() 异常或中途卸载后可能残留在 document.body 上的临时/报错节点。 */
+const cleanupMermaidTempElements = (renderId: string): void => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  for (const tempId of [`d${renderId}`, `i${renderId}`, renderId]) {
+    const element = document.getElementById(tempId);
+    if (
+      element
+      && !element.closest('.aiwb-mermaid__canvas')
+      && !element.closest('.aiwb-mermaid__modal-body')
+    ) {
+      element.remove();
+    }
+  }
+};
+
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
-/** 为弹窗复制一份独立的 SVG ID 前缀，避免同一文档出现重复 DOM id。 */
+/** 为弹窗复制一份独立的 SVG ID 前缀，同时改写内嵌 <style> 中的 #id 作用域选择器，避免主题样式失效。 */
 const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   const ids = new Set<string>();
   const idPattern = /\bid="([^"]+)"/g;
@@ -111,12 +129,28 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
     return svgMarkup;
   }
   let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_full, id: string) => `id="${prefix}${id}"`);
-  next = next.replace(/url\(#([^)]+)\)/g, (full, id: string) => (
-    ids.has(id) ? `url(#${prefix}${id})` : full
-  ));
-  next = next.replace(/(xlink:href|href)="#([^"]+)"/g, (full, attr: string, id: string) => (
-    ids.has(id) ? `${attr}="#${prefix}${id}"` : full
-  ));
+  next = next.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_full, openTag: string, cssBody: string, closeTag: string) => {
+      const rewrittenCss = cssBody.replace(
+        /#([^\s{},.>~+[\]();:"'/*\\]+)/g,
+        (token, id: string) => (ids.has(id) ? `#${prefix}${id}` : token),
+      );
+      return `${openTag}${rewrittenCss}${closeTag}`;
+    },
+  );
+  next = next.replace(
+    /url\(\s*(['"]?)#([^)'"]+)\1\s*\)/g,
+    (full, quote: string, id: string) => (
+      ids.has(id) ? `url(${quote}#${prefix}${id}${quote})` : full
+    ),
+  );
+  next = next.replace(
+    /(xlink:href|href)="#([^"]+)"/g,
+    (full, attr: string, id: string) => (
+      ids.has(id) ? `${attr}="#${prefix}${id}"` : full
+    ),
+  );
   return next;
 };
 
@@ -177,6 +211,7 @@ export const ChatMermaidBlock = ({
         return;
       }
       const result = await mermaid.render(renderId, source);
+      cleanupMermaidTempElements(renderId);
       if (!active) {
         // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
         return;
@@ -186,6 +221,7 @@ export const ChatMermaidBlock = ({
     };
 
     run().catch((cause: unknown) => {
+      cleanupMermaidTempElements(renderId);
       if (!active) {
         return;
       }
@@ -195,6 +231,7 @@ export const ChatMermaidBlock = ({
 
     return () => {
       active = false;
+      cleanupMermaidTempElements(renderId);
     };
   }, [source, closed, colorMode]);
 

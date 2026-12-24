@@ -24,6 +24,8 @@ import type {
 } from './bridgeContract';
 import { createExternalAuditStore } from './auditStore';
 import { createBatchUndoManager } from './batchUndoManager';
+import { createBridgeAuthManager } from './bridgeAuth';
+import { createExternalBridgeServer } from './bridgeServer';
 import { createFocusDeferralTray } from './focusDeferralTray';
 import { createExternalAgentLeaseManager } from './leaseManager';
 import { createExternalSnapshotService } from './snapshotService';
@@ -712,6 +714,9 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
 
       if (url.includes('/mcp')) {
         if (init?.method === 'DELETE') {
+          expect(headers.get('x-lm-client-id')).toBe('antigravity');
+          expect(headers.get('x-lm-scope')).toBe('write_r2_trusted_snapshot');
+          expect(headers.get('mcp-session-id')).toBe('sess-proxy-1');
           return new Response('', { status: 200 });
         }
         seenSessionIds.push(headers.get('mcp-session-id'));
@@ -1949,6 +1954,103 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     } finally {
       mcpHandler.close();
       leaseManager.dispose();
+    }
+  });
+
+  it('SHELL-6: mcpStdioProxy sends X-LM-Client-Id on shutdown DELETE /mcp so bridgeServer closes the session instead of returning 403', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-shell6-proxy-'));
+    tempDirs.push(tmpDir);
+
+    const harness = createInMemoryBridgeHarness();
+    const authManager = createBridgeAuthManager();
+    const mcpHandler = createMcpHttpHandler({
+      executor: harness.executor,
+      toolBus: harness.toolBus,
+      resolveClientPolicy: (clientId) => authManager.getClientPolicy(clientId),
+    });
+
+    const bridgeServer = createExternalBridgeServer({
+      userDataDir: tmpDir,
+      mode: 'gui',
+      authManager,
+      executor: harness.executor,
+      mcpHandler: (req, res, ctx) =>
+        mcpHandler.handleHttpRequest(req, res, {
+          clientId: ctx.clientId,
+          scope: ctx.scope,
+          allowedGroups: ctx.allowedGroups,
+        }),
+    });
+
+    const started = await bridgeServer.start();
+    const observedDeleteStatuses: number[] = [];
+    const observedDeleteClientIds: Array<string | null> = [];
+    let capturedSessionId: string | null = null;
+
+    const trackingFetch: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = String(input);
+      if (url.includes('/mcp')) {
+        const returnedSid = response.headers.get('mcp-session-id');
+        if (returnedSid) {
+          capturedSessionId = returnedSid;
+        }
+        if (init?.method === 'DELETE') {
+          observedDeleteStatuses.push(response.status);
+          observedDeleteClientIds.push(new Headers(init.headers).get('x-lm-client-id'));
+        }
+      }
+      return response;
+    };
+
+    try {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+
+      const proxyPromise = runMcpStdioProxy({
+        discoveryPath: started.discoveryPath,
+        userDataDir: tmpDir,
+        clientId: 'codex',
+        scope: 'write_r1',
+        fetchFn: trackingFetch,
+        inputStream: stdin,
+        outputStream: stdout,
+        errorStream: stderr,
+      });
+
+      stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-11-25', clientInfo: { name: 'codex', version: '1.0.0' } },
+        })}\n`,
+      );
+      stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' })}\n`);
+      stdin.end();
+
+      await proxyPromise;
+
+      expect(capturedSessionId).toBeTruthy();
+      expect(observedDeleteClientIds).toEqual(['codex']);
+      expect(observedDeleteStatuses).toEqual([200]);
+
+      // Confirm session was genuinely closed on mcpServer (not leaked via 403)
+      const afterCloseRes = await fetch(`${started.baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'codex',
+          'Mcp-Session-Id': capturedSessionId!,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }),
+      });
+      expect(afterCloseRes.status).toBe(404);
+    } finally {
+      mcpHandler.close();
+      await bridgeServer.stop();
     }
   });
 });

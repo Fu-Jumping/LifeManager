@@ -22,8 +22,14 @@ import { compactConversationHistory } from './agent/contextHygiene';
 import { ResponsesSseAccumulator } from './providers/structuredOutput';
 import { resolveScheduledCoursesForDate } from './tools/sharedCourseSchedule';
 import { assertRealRelativePathSafe } from './tools/notes/notesSecurity';
+import { createOccVersionService } from './runtime/occVersionService';
+import { createNotesTools, MAX_NOTE_FILE_BYTES } from './tools/notesTools';
+import { executeNotesUndoToken } from './tools/notesUndo';
 import { createMemoryTools } from './tools/memoryTools';
-import { createFocusControlTools } from './tools/focusControlTools';
+import {
+  createFocusControlTools,
+  MAX_FOCUS_DURATION_SECONDS,
+} from './tools/focusControlTools';
 import { createFocusSessionRuntime } from '../focusSessionRuntime';
 import { createAgentToolRegistry } from './tools/toolRegistry';
 import { classifyExternalRisk } from '../external/riskEngine';
@@ -1584,5 +1590,276 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       );
       expect(res.ok).toBe(true);
     }
+  });
+
+  it('AIBE-7: hardens occVersionService against symlink/hidden-dir escapes and oversized files, and blocks .lifemanager/ + oversized reads in notesTools & notesUndo', async () => {
+    const notesRoot = await makeTempDir('lm-aibe7-notes-');
+    const outsideDir = await makeTempDir('lm-aibe7-outside-');
+    const metaDir = path.join(notesRoot, '.lifemanager');
+    await fs.mkdir(metaDir, { recursive: true });
+    await fs.writeFile(path.join(metaDir, 'note-meta.json'), '{"version":1,"docs":{}}', 'utf8');
+    await fs.writeFile(path.join(outsideDir, 'secret.md'), '# OUTSIDE SECRET', 'utf8');
+    await fs.writeFile(path.join(notesRoot, 'normal.md'), '# Normal\nhello', 'utf8');
+
+    // Create oversized (> 5 MiB) markdown file
+    const oversizedPath = path.join(notesRoot, 'huge.md');
+    const oversizedBuf = Buffer.alloc(MAX_NOTE_FILE_BYTES + 1024, 0x61);
+    await fs.writeFile(oversizedPath, oversizedBuf);
+
+    // Try creating directory junctions (works on Windows without elevation) to outsideDir and .lifemanager
+    const outsideLinkDir = path.join(notesRoot, 'link-outside');
+    const metaLinkDir = path.join(notesRoot, 'link-meta');
+    let junctionsCreated = false;
+    try {
+      await fs.symlink(outsideDir, outsideLinkDir, 'junction');
+      await fs.symlink(metaDir, metaLinkDir, 'junction');
+      junctionsCreated = true;
+    } catch {
+      junctionsCreated = false;
+    }
+
+    const occ = createOccVersionService({
+      getSnapshot: () => normalizeStoredDBSnapshot({}),
+      resolveNotesRoot: async () => notesRoot,
+      getMemoryRepo: () => null,
+    });
+
+    // 1. Direct .lifemanager/ path rejected by occVersionService
+    expect(await occ.readNoteContentHash('.lifemanager/note-meta.json')).toBeNull();
+    const metaVerify = await occ.verifyForResume([
+      { collection: 'notes', entityId: '.lifemanager/note-meta.json', notePath: '.lifemanager/note-meta.json', expectedContentHash: null },
+    ]);
+    expect(metaVerify.ok).toBe(false);
+
+    // 2. Oversized file rejected BEFORE fs.readFile in occVersionService
+    const readFileSpy = vi.spyOn(fs, 'readFile');
+    try {
+      expect(await occ.readNoteContentHash('huge.md')).toBeNull();
+      const hugeVerify = await occ.verifyForResume([
+        { collection: 'notes', entityId: 'huge.md', notePath: 'huge.md', expectedContentHash: null },
+      ]);
+      expect(hugeVerify.ok).toBe(false);
+      const hugeRefresh = await occ.refreshForPending([
+        { collection: 'notes', entityId: 'huge.md', notePath: 'huge.md', expectedContentHash: 'old-hash' },
+      ]);
+      expect(hugeRefresh[0]?.expectedContentHash).toBeNull();
+      const hugeReadCalls = readFileSpy.mock.calls.filter(([p]) => String(p).endsWith('huge.md'));
+      expect(hugeReadCalls).toHaveLength(0);
+    } finally {
+      readFileSpy.mockRestore();
+    }
+
+    // 3. Symlink / junction targets (outside root & intra-root .lifemanager) rejected by occVersionService
+    if (junctionsCreated) {
+      expect(await occ.readNoteContentHash('link-outside/secret.md')).toBeNull();
+      expect(await occ.readNoteContentHash('link-meta/note-meta.json')).toBeNull();
+
+      const outsideVerify = await occ.verifyForResume([
+        { collection: 'notes', entityId: 'link-outside/secret.md', notePath: 'link-outside/secret.md', expectedContentHash: null },
+      ]);
+      expect(outsideVerify.ok).toBe(false);
+
+      const metaLinkVerify = await occ.verifyForResume([
+        { collection: 'notes', entityId: 'link-meta/note-meta.json', notePath: 'link-meta/note-meta.json', expectedContentHash: null },
+      ]);
+      expect(metaLinkVerify.ok).toBe(false);
+
+      // refreshForPending must NOT persist hash of symlink target
+      const refreshed = await occ.refreshForPending([
+        { collection: 'notes', entityId: 'link-outside/secret.md', notePath: 'link-outside/secret.md', expectedContentHash: 'old' },
+        { collection: 'notes', entityId: 'link-meta/note-meta.json', notePath: 'link-meta/note-meta.json', expectedContentHash: 'old' },
+      ]);
+      expect(refreshed[0]?.expectedContentHash).toBeNull();
+      expect(refreshed[1]?.expectedContentHash).toBeNull();
+    }
+
+    // 4. notesTools blocks oversized note read/append/update/create BEFORE loading full file
+    const bus = createAgentToolRegistry(createNotesTools({ getNotesRoot: () => notesRoot }));
+    const ctx: AgentToolContext = {
+      runId: 'run-aibe7',
+      sessionId: 'sess-aibe7',
+      nowIso: NOW,
+      userInput: '读取超大笔记',
+      bypassHitlWithSnapshot: true,
+    };
+
+    const readSpyTools = vi.spyOn(fs, 'readFile');
+    try {
+      const readHuge = await bus.executeToolCall({ id: 'a7-read', name: 'notes.read', args: { relativePath: 'huge.md' } }, ctx);
+      expect(readHuge).toMatchObject({ kind: 'blocked', code: 'validation_error', recoverable: false });
+
+      const appendHuge = await bus.executeToolCall(
+        { id: 'a7-append', name: 'notes.append_to_note', args: { relativePath: 'huge.md', content: 'tail' } },
+        ctx,
+      );
+      expect(appendHuge).toMatchObject({ kind: 'blocked', code: 'validation_error', recoverable: false });
+
+      const updateHuge = await bus.executeToolCall(
+        { id: 'a7-update', name: 'notes.update_note', args: { relativePath: 'huge.md', content: 'short' } },
+        ctx,
+      );
+      expect(updateHuge).toMatchObject({ kind: 'blocked', code: 'validation_error', recoverable: false });
+
+      const hugeToolReads = readSpyTools.mock.calls.filter(([p]) => String(p).endsWith('huge.md'));
+      expect(hugeToolReads).toHaveLength(0);
+    } finally {
+      readSpyTools.mockRestore();
+    }
+
+    // 5. notes.create_note & notesUndo refuse to mkdir/write through a junction into .lifemanager/
+    if (junctionsCreated) {
+      const createIntoMeta = await bus.executeToolCall(
+        { id: 'a7-create-meta', name: 'notes.create_note', args: { relativePath: 'link-meta/injected-dir/evil.md', content: '# x' } },
+        ctx,
+      );
+      expect(createIntoMeta).toMatchObject({ kind: 'blocked', code: 'path_denied' });
+      await expect(fs.access(path.join(metaDir, 'injected-dir'))).rejects.toThrow();
+
+      const undoRestoreIntoMeta = await executeNotesUndoToken(
+        {
+          kind: 'notes-restore-content',
+          domain: 'notes',
+          relativePath: 'link-meta/undo-injected/evil.md',
+          previousContent: '# evil',
+        },
+        { getNotesRoot: () => notesRoot, force: true, nowIso: NOW },
+      );
+      expect(undoRestoreIntoMeta.ok).toBe(false);
+      await expect(fs.access(path.join(metaDir, 'undo-injected'))).rejects.toThrow();
+    }
+  });
+
+  it('AIBE-8: requires HITL approval for focus.* proactive suggestions and caps initialTimeSeconds / remainingSeconds at 21600s', async () => {
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async () => undefined,
+      now: () => new Date(NOW).getTime(),
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    try {
+      const bus = createAgentToolRegistry(createFocusControlTools({ focusRuntime: runtime }));
+      const proactiveCtx: AgentToolContext = {
+        runId: 'run-aibe8',
+        sessionId: 'sess-aibe8',
+        nowIso: NOW,
+        userInput: '主动建议专注',
+        isProactiveSuggestion: true,
+      };
+
+      // Unapproved proactive focus.start -> needs_approval, runtime stays idle
+      const startPaused = await bus.executeToolCall(
+        { id: 'a8-start', name: 'focus.start', args: { mode: 'pomodoro', customMinutes: 25 } },
+        proactiveCtx,
+      );
+      expect(startPaused.kind).toBe('needs_approval');
+      expect(runtime.getSnapshot().status).toBe('idle');
+
+      // Approved proactive focus.start -> ok
+      const startApproved = await bus.executeToolCall(
+        { id: 'a8-start', name: 'focus.start', args: { mode: 'pomodoro', customMinutes: 25 } },
+        { ...proactiveCtx, approvedToolCallIds: new Set(['a8-start']) },
+      );
+      expect(startApproved.kind).toBe('ok');
+      expect(runtime.getSnapshot().status).toBe('running');
+
+      // Unapproved proactive focus.stop -> needs_approval, runtime stays running
+      const stopPaused = await bus.executeToolCall(
+        { id: 'a8-stop', name: 'focus.stop', args: { save: true } },
+        proactiveCtx,
+      );
+      expect(stopPaused.kind).toBe('needs_approval');
+      expect(runtime.getSnapshot().status).toBe('running');
+
+      // Approved stop returns to idle
+      const stopApproved = await bus.executeToolCall(
+        { id: 'a8-stop', name: 'focus.stop', args: { save: false } },
+        { ...proactiveCtx, approvedToolCallIds: new Set(['a8-stop']) },
+      );
+      expect(stopApproved.kind).toBe('ok');
+      expect(runtime.getSnapshot().status).toBe('idle');
+
+      // Extreme initialTimeSeconds & remainingSeconds rejected (> 21600s)
+      const hugeStart = await bus.executeToolCall(
+        { id: 'a8-huge-start', name: 'focus.start', args: { mode: 'custom', initialTimeSeconds: 1e15 } },
+        { runId: 'run-aibe8-bounds', sessionId: 'sess-aibe8', nowIso: NOW, userInput: '开始' },
+      );
+      expect(hugeStart).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const overMaxPreviewInit = await bus.executeToolCall(
+        { id: 'a8-over-init', name: 'focus.set_idle_preview', args: { mode: 'custom', initialTimeSeconds: MAX_FOCUS_DURATION_SECONDS + 1 } },
+        { runId: 'run-aibe8-bounds', sessionId: 'sess-aibe8', nowIso: NOW, userInput: '预设' },
+      );
+      expect(overMaxPreviewInit).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      const overMaxPreviewRem = await bus.executeToolCall(
+        { id: 'a8-over-rem', name: 'focus.set_idle_preview', args: { mode: 'custom', remainingSeconds: 1e15 } },
+        { runId: 'run-aibe8-bounds', sessionId: 'sess-aibe8', nowIso: NOW, userInput: '预设' },
+      );
+      expect(overMaxPreviewRem).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // Boundary 21600s (360 min) is accepted
+      const exactMaxPreview = await bus.executeToolCall(
+        {
+          id: 'a8-exact-max',
+          name: 'focus.set_idle_preview',
+          args: { mode: 'custom', initialTimeSeconds: MAX_FOCUS_DURATION_SECONDS, remainingSeconds: MAX_FOCUS_DURATION_SECONDS },
+        },
+        { runId: 'run-aibe8-bounds', sessionId: 'sess-aibe8', nowIso: NOW, userInput: '预设' },
+      );
+      expect(exactMaxPreview.kind).toBe('ok');
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('CALFOC-9: clamps semester totalWeeks <= 0 to default 20 in sharedCourseSchedule and matches fallback startDate DESC selection', async () => {
+    const { selectActiveSemesterForRead, normalizeSemesterTotalWeeks } = await import('./tools/sharedCourseSchedule');
+    const zeroWeekSemester = {
+      id: 'sem-zero',
+      name: '导入零周学期',
+      startDate: '2026-09-07',
+      totalWeeks: 0,
+      isCurrent: false,
+      createdAt: '2026-09-01T00:00:00Z',
+      updatedAt: '2026-09-01T00:00:00Z',
+      deletedAt: null,
+    };
+    const olderSemester = {
+      id: 'sem-older',
+      name: '2025秋',
+      startDate: '2025-09-01',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00Z',
+      updatedAt: '2025-09-01T00:00:00Z',
+      deletedAt: null,
+    };
+
+    expect(normalizeSemesterTotalWeeks(0)).toBe(20);
+    expect(normalizeSemesterTotalWeeks(-3)).toBe(20);
+    expect(selectActiveSemesterForRead([olderSemester, zeroWeekSemester])?.id).toBe('sem-zero');
+
+    const db = makeDbHarness({
+      semesters: [olderSemester, zeroWeekSemester],
+      courses: [
+        {
+          id: 'c-zero-sem',
+          name: '高等数学',
+          semesterId: 'sem-zero',
+          color: '#3b82f6',
+          schedule: [
+            { id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', location: 'A101', weekType: 'all', startWeek: 1, endWeek: 25 },
+          ],
+          createdAt: '2026-09-01T00:00:00Z',
+          updatedAt: '2026-09-01T00:00:00Z',
+          deletedAt: null,
+        },
+      ],
+    }).getDb();
+
+    // Week 20 (2027-01-18): within clamped 20-week semester -> course returned
+    expect(resolveScheduledCoursesForDate(db, '2027-01-18')).toHaveLength(1);
+    // Week 21 (2027-01-25): outside clamped 20-week semester -> no longer unbounded
+    expect(resolveScheduledCoursesForDate(db, '2027-01-25')).toHaveLength(0);
   });
 });

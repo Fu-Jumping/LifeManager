@@ -5,6 +5,8 @@ import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 import {
   listActiveReflectionLetters,
   updateReflectionLetterAction,
+  type UpdateReflectionLetterActionExpected,
+  type UpdateReflectionLetterActionResult,
 } from '../commands/reflectionLetters';
 import { saveTask, softDeleteTask } from '../commands/tasks';
 
@@ -133,27 +135,30 @@ export const applyReflectionProposalRewritten = async (
 export const applyReflectionProposalRejected = async (
   letterId: string,
   nowIso?: string,
-): Promise<void> => {
-  await updateReflectionLetterAction(
-    letterId,
-    { status: 'rejected' },
-    nowIso ?? new Date().toISOString(),
-  );
+  expected?: UpdateReflectionLetterActionExpected,
+): Promise<UpdateReflectionLetterActionResult> => {
+  const iso = nowIso ?? new Date().toISOString();
+  if (expected) {
+    return updateReflectionLetterAction(letterId, { status: 'rejected' }, iso, expected);
+  }
+  return updateReflectionLetterAction(letterId, { status: 'rejected' }, iso);
 };
 
 export const applyReflectionProposalUndone = async (
   letterId: string,
   nowIso?: string,
-): Promise<void> => {
-  await updateReflectionLetterAction(
-    letterId,
-    {
-      status: 'suggested',
-      confirmedTaskId: undefined,
-      actionExecutionId: undefined,
-    },
-    nowIso ?? new Date().toISOString(),
-  );
+  expected?: UpdateReflectionLetterActionExpected,
+): Promise<UpdateReflectionLetterActionResult> => {
+  const iso = nowIso ?? new Date().toISOString();
+  const patch = {
+    status: 'suggested' as const,
+    confirmedTaskId: undefined,
+    actionExecutionId: undefined,
+  };
+  if (expected) {
+    return updateReflectionLetterAction(letterId, patch, iso, expected);
+  }
+  return updateReflectionLetterAction(letterId, patch, iso);
 };
 
 export interface ConfirmReflectionLetterActionResult {
@@ -197,8 +202,20 @@ export const confirmReflectionLetterAction = async (
     if (typeof listActiveReflectionLetters === 'function') {
       const latestLetters = await listActiveReflectionLetters();
       const latestLetter = latestLetters.find((item) => item.id === letter.id);
-      if (latestLetter && latestLetter.suggestedAction.status !== 'suggested') {
+      if (!latestLetter) {
+        return { ok: false, reason: '这份复盘已不存在或已被删除，无法写入任务' };
+      }
+      if (latestLetter.generatedAt !== letter.generatedAt) {
+        return { ok: false, reason: '本周复盘已被重新生成替换，请刷新后查看最新复盘再确认' };
+      }
+      if (latestLetter.suggestedAction.status !== 'suggested') {
         return { ok: false, reason: '这份复盘的行动已经处理过了' };
+      }
+      if (
+        latestLetter.updatedAt !== letter.updatedAt
+        || latestLetter.suggestedAction.title !== letter.suggestedAction.title
+      ) {
+        return { ok: false, reason: '这份复盘内容已变化，请刷新后再确认' };
       }
     }
 
@@ -223,7 +240,12 @@ export const confirmReflectionLetterAction = async (
     );
     const confirmedTaskId = saved?.task?.id ?? taskId;
 
-    await updateReflectionLetterAction(
+    const expected: UpdateReflectionLetterActionExpected = {
+      status: 'suggested',
+      generatedAt: letter.generatedAt,
+      updatedAt: letter.updatedAt,
+    };
+    const updateResult = await updateReflectionLetterAction(
       letter.id,
       isRewritten
         ? {
@@ -236,7 +258,17 @@ export const confirmReflectionLetterAction = async (
           confirmedTaskId,
         },
       context.nowIso,
+      expected,
     );
+    if (!updateResult?.changed) {
+      await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso)).catch(() => undefined);
+      return {
+        ok: false,
+        reason: updateResult?.reason === 'not_found'
+          ? '这份复盘在写入期间已被删除，已自动撤销刚创建的任务'
+          : '这份复盘在写入期间已被更新或替换，已自动撤销刚创建的任务，请刷新后再确认',
+      };
+    }
 
     return { ok: true, taskId: confirmedTaskId };
   } finally {
@@ -244,7 +276,7 @@ export const confirmReflectionLetterAction = async (
   }
 };
 
-/** 周复盘中心的完整撤销流程：直接软删关联任务并将信件回退到 suggested。 */
+/** 周复盘中心的完整撤销流程：先校验最新信件未删未替换，再原子回退信件状态并软删关联任务。 */
 export const undoReflectionLetterAction = async (
   letter: ReflectionLetter,
   nowIso?: string,
@@ -259,9 +291,75 @@ export const undoReflectionLetterAction = async (
 
   inFlightLetterActionIds.add(letter.id);
   try {
+    if (typeof listActiveReflectionLetters === 'function') {
+      const latestLetters = await listActiveReflectionLetters();
+      const latestLetter = latestLetters.find((item) => item.id === letter.id);
+      if (!latestLetter) {
+        return { ok: false, reason: '这份复盘已不存在或已被删除，无法撤销' };
+      }
+      if (latestLetter.generatedAt !== letter.generatedAt) {
+        return { ok: false, reason: '本周复盘已被重新生成替换，无法撤销旧版复盘的行动写入' };
+      }
+      if (
+        latestLetter.suggestedAction.status !== 'confirmed'
+        && latestLetter.suggestedAction.status !== 'rewritten'
+      ) {
+        return { ok: false, reason: '这份复盘的行动当前不是已写入状态，无法撤销' };
+      }
+      if (latestLetter.suggestedAction.confirmedTaskId !== confirmedTaskId) {
+        return { ok: false, reason: '这份复盘关联的任务记录已变化，请刷新后再操作' };
+      }
+      if (
+        letter.suggestedAction.actionExecutionId !== undefined
+        && latestLetter.suggestedAction.actionExecutionId !== letter.suggestedAction.actionExecutionId
+      ) {
+        return { ok: false, reason: '这份复盘的执行记录已变化，请刷新后再操作' };
+      }
+      if (latestLetter.updatedAt !== letter.updatedAt) {
+        return { ok: false, reason: '这份复盘状态已变化，请刷新后再操作' };
+      }
+    }
+
     const undoIso = nowIso ?? new Date().toISOString();
-    await softDeleteTask(confirmedTaskId, undoIso);
-    await applyReflectionProposalUndone(letter.id, undoIso);
+    const expected: UpdateReflectionLetterActionExpected = {
+      status: letter.suggestedAction.status,
+      confirmedTaskId,
+      ...(letter.suggestedAction.actionExecutionId !== undefined
+        ? { actionExecutionId: letter.suggestedAction.actionExecutionId }
+        : {}),
+      generatedAt: letter.generatedAt,
+      updatedAt: letter.updatedAt,
+    };
+    const updateResult = await applyReflectionProposalUndone(letter.id, undoIso, expected);
+    if (!updateResult?.changed) {
+      return {
+        ok: false,
+        reason: updateResult?.reason === 'not_found'
+          ? '这份复盘已不存在或已被删除，无法撤销'
+          : '这份复盘在撤销期间已被更新或替换，未能完成撤销，请刷新列表',
+      };
+    }
+    try {
+      await softDeleteTask(confirmedTaskId, undoIso);
+    } catch (error) {
+      await Promise.resolve(
+        updateReflectionLetterAction(
+          letter.id,
+          {
+            status: letter.suggestedAction.status,
+            confirmedTaskId,
+            ...(letter.suggestedAction.rewrittenTitle !== undefined
+              ? { rewrittenTitle: letter.suggestedAction.rewrittenTitle }
+              : {}),
+            ...(letter.suggestedAction.actionExecutionId !== undefined
+              ? { actionExecutionId: letter.suggestedAction.actionExecutionId }
+              : {}),
+          },
+          undoIso,
+        ),
+      ).catch(() => undefined);
+      throw error;
+    }
     return { ok: true, taskId: confirmedTaskId };
   } finally {
     inFlightLetterActionIds.delete(letter.id);

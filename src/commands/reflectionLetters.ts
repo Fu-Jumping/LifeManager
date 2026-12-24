@@ -33,9 +33,18 @@ export interface SaveReflectionLetterResult {
   created: boolean;
 }
 
+export interface UpdateReflectionLetterActionExpected {
+  status?: ReflectionLetterAction['status'];
+  confirmedTaskId?: string;
+  actionExecutionId?: string;
+  generatedAt?: string;
+  updatedAt?: string;
+}
+
 export interface UpdateReflectionLetterActionResult {
   changed: boolean;
   letter?: ReflectionLetter;
+  reason?: 'not_found' | 'stale';
 }
 
 export interface ReflectionLetterCommands {
@@ -54,6 +63,7 @@ export interface ReflectionLetterCommands {
       'status' | 'confirmedTaskId' | 'rewrittenTitle' | 'actionExecutionId'
     >>,
     nowIso?: string,
+    expected?: UpdateReflectionLetterActionExpected,
   ) => Promise<UpdateReflectionLetterActionResult>;
   softDeleteReflectionLetter: (
     letterId: string,
@@ -132,39 +142,67 @@ export const createReflectionLetterCommands = (
         };
       }),
     getReflectionLetterByWeek: async (weekStart) => {
+      if (!deps.repository) {
+        invalidateRawDbSnapshot();
+      }
       const letters = await repository.readAll();
       return letters.find((letter) => isActiveLetter(letter) && isSameWeek(letter, weekStart));
     },
     listActiveReflectionLetters: async () => {
+      if (!deps.repository) {
+        invalidateRawDbSnapshot();
+      }
       const letters = await repository.readAll();
       return letters
         .filter(isActiveLetter)
         .sort((a, b) => b.weekStart.localeCompare(a.weekStart));
     },
-    updateReflectionLetterAction: (letterId, patch, nowIso = new Date().toISOString()) =>
+    updateReflectionLetterAction: (
+      letterId,
+      patch,
+      nowIso = new Date().toISOString(),
+      expected,
+    ) =>
       enqueueCollectionOp('reflectionLetters', async () => {
         if (!deps.repository) {
           invalidateRawDbSnapshot();
         }
         const letters = await repository.readAll();
-      let updatedLetter: ReflectionLetter | undefined;
-
-      const nextLetters = letters.map((letter) => {
-        if (letter.id !== letterId || letter.deletedAt) {
-          return letter;
+        const existingLetter = letters.find((letter) => letter.id === letterId && !letter.deletedAt);
+        if (!existingLetter) {
+          return { changed: false, reason: 'not_found' as const };
+        }
+        if (expected) {
+          const mismatch =
+            (expected.generatedAt !== undefined && existingLetter.generatedAt !== expected.generatedAt)
+            || (expected.updatedAt !== undefined && existingLetter.updatedAt !== expected.updatedAt)
+            || (expected.status !== undefined && existingLetter.suggestedAction.status !== expected.status)
+            || ('confirmedTaskId' in expected
+              && existingLetter.suggestedAction.confirmedTaskId !== expected.confirmedTaskId)
+            || ('actionExecutionId' in expected
+              && existingLetter.suggestedAction.actionExecutionId !== expected.actionExecutionId);
+          if (mismatch) {
+            return { changed: false, letter: existingLetter, reason: 'stale' as const };
+          }
         }
 
-        updatedLetter = {
-          ...letter,
-          suggestedAction: { ...letter.suggestedAction, ...patch },
-          updatedAt: nowIso,
-        };
-        return updatedLetter;
-      });
+        let updatedLetter: ReflectionLetter | undefined;
+        const nextLetters = letters.map((letter) => {
+          if (letter.id !== letterId || letter.deletedAt) {
+            return letter;
+          }
 
-      if (updatedLetter) {
-        await repository.writeAll(nextLetters);
-      }
+          updatedLetter = {
+            ...letter,
+            suggestedAction: { ...letter.suggestedAction, ...patch },
+            updatedAt: nowIso,
+          };
+          return updatedLetter;
+        });
+
+        if (updatedLetter) {
+          await repository.writeAll(nextLetters);
+        }
 
         return { changed: Boolean(updatedLetter), letter: updatedLetter };
       }),

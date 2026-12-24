@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Countdown } from '../types';
 import { createCountdownCommands } from './countdowns';
-import type { CountdownRepository } from '../repositories/countdownRepository';
+import {
+  createCountdownRepository,
+  type CountdownRepository,
+} from '../repositories/countdownRepository';
+import type { AppRepository } from '../repositories/appRepository';
 
 const buildCountdown = (overrides: Partial<Countdown> = {}): Countdown => ({
   id: 'countdown-1',
@@ -16,14 +20,15 @@ const buildCountdown = (overrides: Partial<Countdown> = {}): Countdown => ({
 const createFakeRepository = (initial: Countdown[] = []) => {
   let countdowns = [...initial];
   const repository: CountdownRepository = {
-    readAll: vi.fn(async () => countdowns),
+    readAll: vi.fn(async () => countdowns.filter((item) => !item.deletedAt)),
+    readAllRaw: vi.fn(async () => [...countdowns]),
     writeAll: vi.fn(async (next) => {
       countdowns = next;
       return next;
     }),
-    findById: vi.fn(async (id) => countdowns.find((item) => item.id === id)),
+    findById: vi.fn(async (id) => countdowns.find((item) => item.id === id && !item.deletedAt)),
   };
-  return repository;
+  return { repository, getStored: () => countdowns };
 };
 
 describe('countdown commands', () => {
@@ -33,7 +38,7 @@ describe('countdown commands', () => {
   });
 
   it('creates a countdown and generates id and createdAt', async () => {
-    const repository = createFakeRepository();
+    const { repository } = createFakeRepository();
     const commands = createCountdownCommands({ countdownRepo: repository });
 
     const result = await commands.saveCountdown({
@@ -50,7 +55,7 @@ describe('countdown commands', () => {
 
   it('keeps createdAt when editing an existing countdown', async () => {
     const existing = buildCountdown();
-    const repository = createFakeRepository([existing]);
+    const { repository } = createFakeRepository([existing]);
     const commands = createCountdownCommands({ countdownRepo: repository });
 
     const result = await commands.saveCountdown({
@@ -67,7 +72,7 @@ describe('countdown commands', () => {
 
   it('does not duplicate a repeated save and preserves unknown fields', async () => {
     const existing = buildCountdown({ color: '#123456' });
-    const repository = createFakeRepository([existing]);
+    const { repository } = createFakeRepository([existing]);
     const commands = createCountdownCommands({ countdownRepo: repository });
 
     const result = await commands.saveCountdown({
@@ -83,7 +88,7 @@ describe('countdown commands', () => {
 
   it('returns unchanged data when deleting an unknown id', async () => {
     const existing = buildCountdown();
-    const repository = createFakeRepository([existing]);
+    const { repository } = createFakeRepository([existing]);
     const commands = createCountdownCommands({ countdownRepo: repository });
 
     const result = await commands.deleteCountdown('missing');
@@ -95,7 +100,7 @@ describe('countdown commands', () => {
 
   // 决策 P-2：一句话备忘（motto）仅本地存储，保存往返不丢；清空后从条目移除。
   it('keeps the local motto through a save round trip and drops it when cleared', async () => {
-    const repository = createFakeRepository();
+    const { repository } = createFakeRepository();
     const commands = createCountdownCommands({ countdownRepo: repository });
 
     const created = await commands.saveCountdown({
@@ -159,6 +164,11 @@ describe('countdown commands', () => {
     let countdowns: Countdown[] = [];
     const repository: CountdownRepository = {
       readAll: vi.fn(async () => {
+        const snapshot = countdowns.filter((item) => !item.deletedAt);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return snapshot;
+      }),
+      readAllRaw: vi.fn(async () => {
         const snapshot = [...countdowns];
         await new Promise((resolve) => setTimeout(resolve, 10));
         return snapshot;
@@ -167,7 +177,7 @@ describe('countdown commands', () => {
         countdowns = next;
         return next;
       }),
-      findById: vi.fn(async (id) => countdowns.find((item) => item.id === id)),
+      findById: vi.fn(async (id) => countdowns.find((item) => item.id === id && !item.deletedAt)),
     };
     const commands = createCountdownCommands({ countdownRepo: repository });
 
@@ -187,5 +197,94 @@ describe('countdown commands', () => {
     ]);
 
     expect(countdowns.map((item) => item.id)).toEqual(['cd-1', 'cd-2']);
+  });
+
+  it('STOR-9: preserves soft-deleted tombstones on create, update, and soft-delete writes while returning only active items', async () => {
+    const aiDeletedTombstone = buildCountdown({
+      id: 'cd-ai-deleted',
+      title: 'AI 软删倒数日',
+      updatedAt: '2026-08-01T07:30:00.000Z',
+      deletedAt: '2026-08-01T07:30:00.000Z',
+    });
+    const activeExisting = buildCountdown({
+      id: 'cd-active',
+      title: '进行中倒数日',
+      updatedAt: '2026-08-01T07:00:00.000Z',
+      deletedAt: null,
+    });
+    const { repository, getStored } = createFakeRepository([aiDeletedTombstone, activeExisting]);
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    // 1. 新建倒数日：写入保留已有墓碑，返回结果仅含有效项
+    const created = await commands.saveCountdown({
+      id: 'cd-created',
+      title: '新建倒数日',
+      targetDate: '2026-08-25 00:00:00',
+      category: 'Life',
+    }, '2026-08-01T08:10:00.000Z');
+    expect(created.countdowns.map((item) => item.id)).toEqual(['cd-active', 'cd-created']);
+    expect(getStored().find((item) => item.id === 'cd-ai-deleted')).toEqual(aiDeletedTombstone);
+
+    // 2. 编辑已有倒数日：写入保留已有墓碑，返回结果仅含有效项
+    const updated = await commands.saveCountdown({
+      id: 'cd-active',
+      title: '进行中倒数日（已更新）',
+      targetDate: activeExisting.targetDate,
+      category: activeExisting.category,
+    }, '2026-08-01T08:20:00.000Z');
+    expect(updated.countdowns.map((item) => item.id)).toEqual(['cd-active', 'cd-created']);
+    expect(getStored().find((item) => item.id === 'cd-ai-deleted')).toEqual(aiDeletedTombstone);
+
+    // 3. 删除有效倒数日：写入软删标记 deletedAt 并保留原有墓碑
+    const deleted = await commands.deleteCountdown('cd-active', '2026-08-01T08:30:00.000Z');
+    expect(deleted.changed).toBe(true);
+    expect(deleted.countdown?.deletedAt).toBe('2026-08-01T08:30:00.000Z');
+    expect(deleted.countdowns.map((item) => item.id)).toEqual(['cd-created']);
+    expect(getStored().find((item) => item.id === 'cd-active')).toMatchObject({
+      id: 'cd-active',
+      updatedAt: '2026-08-01T08:30:00.000Z',
+      deletedAt: '2026-08-01T08:30:00.000Z',
+    });
+    expect(getStored().find((item) => item.id === 'cd-ai-deleted')).toEqual(aiDeletedTombstone);
+
+    // 4. 重复删除已软删墓碑：不改写原墓碑时间戳（保护 AI 撤销指纹）
+    const writeCountBefore = (repository.writeAll as ReturnType<typeof vi.fn>).mock.calls.length;
+    const repeatedDelete = await commands.deleteCountdown('cd-ai-deleted', '2026-08-01T09:00:00.000Z');
+    expect(repeatedDelete.changed).toBe(false);
+    expect(repeatedDelete.countdowns.map((item) => item.id)).toEqual(['cd-created']);
+    expect((repository.writeAll as ReturnType<typeof vi.fn>).mock.calls.length).toBe(writeCountBefore);
+    expect(getStored().find((item) => item.id === 'cd-ai-deleted')).toEqual(aiDeletedTombstone);
+
+    // 5. rejectIfDeleted=true 时拒绝覆盖已软删墓碑
+    await expect(
+      commands.saveCountdown(
+        {
+          id: 'cd-ai-deleted',
+          title: '不应复活',
+          targetDate: '2026-08-20 00:00:00',
+          category: 'Exam',
+        },
+        '2026-08-01T09:10:00.000Z',
+        { rejectIfDeleted: true },
+      ),
+    ).rejects.toThrow('该倒数日已被删除');
+    expect(getStored().find((item) => item.id === 'cd-ai-deleted')).toEqual(aiDeletedTombstone);
+  });
+
+  it('STOR-9: countdownRepository.readAllRaw returns tombstones while readAll and findById filter them out', async () => {
+    const rawItems: Countdown[] = [
+      buildCountdown({ id: 'cd-live', deletedAt: null }),
+      buildCountdown({ id: 'cd-tombstone', deletedAt: '2026-08-01T07:00:00.000Z' }),
+    ];
+    const appRepo = {
+      readCollection: vi.fn(async () => rawItems),
+      writeCollection: vi.fn(async () => ({ countdowns: rawItems })),
+    } as unknown as AppRepository;
+
+    const repo = createCountdownRepository({ appRepo });
+    expect((await repo.readAllRaw()).map((item) => item.id)).toEqual(['cd-live', 'cd-tombstone']);
+    expect((await repo.readAll()).map((item) => item.id)).toEqual(['cd-live']);
+    expect(await repo.findById('cd-live')).toMatchObject({ id: 'cd-live' });
+    expect(await repo.findById('cd-tombstone')).toBeUndefined();
   });
 });

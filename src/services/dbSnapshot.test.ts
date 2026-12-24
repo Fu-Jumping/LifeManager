@@ -92,4 +92,67 @@ describe('dbSnapshot single-flight', () => {
     await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [{ id: 'fresh' }] });
     expect(dbRead).toHaveBeenCalledTimes(2);
   });
+
+  it('SHELL-4: clears a rejected inline boot promise so subsequent readRawDbSnapshot calls retry via dbRead', async () => {
+    const inlineRejection = Promise.reject(new Error('transient boot dbRead failure'));
+    inlineRejection.catch(() => undefined);
+    window.__lmRawDbSnapshotPromise = inlineRejection;
+
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ tasks: [{ id: 'recovered' }] });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).rejects.toThrow('transient boot dbRead failure');
+    expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
+
+    await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [{ id: 'recovered' }] });
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('SHELL-4: clears a rejecting concurrent inline boot promise and recovers cleanly on retry', async () => {
+    let rejectBoot!: (error: Error) => void;
+    const bootPromise = new Promise<Record<string, unknown>>((_, reject) => {
+      rejectBoot = reject;
+    });
+    window.__lmRawDbSnapshotPromise = bootPromise;
+
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ habits: [{ id: 'h-1' }] });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    const first = readRawDbSnapshot();
+    const concurrent = readRawDbSnapshot();
+    rejectBoot(new Error('boot lock error'));
+
+    await expect(first).rejects.toThrow('boot lock error');
+    await expect(concurrent).rejects.toThrow('boot lock error');
+    expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
+
+    await expect(readRawDbSnapshot()).resolves.toEqual({ habits: [{ id: 'h-1' }] });
+    expect(dbRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('SHELL-4: does not clobber a newer inline boot promise if an older invalidated inline promise rejects later', async () => {
+    let rejectOldInline!: (error: Error) => void;
+    const oldInline = new Promise<Record<string, unknown>>((_, reject) => {
+      rejectOldInline = reject;
+    });
+    window.__lmRawDbSnapshotPromise = oldInline;
+
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    const staleCall = readRawDbSnapshot();
+    resetRawDbSnapshotForTests();
+
+    const newerInline = Promise.resolve({ settings: { recovered: true } });
+    window.__lmRawDbSnapshotPromise = newerInline;
+    const freshCall = readRawDbSnapshot();
+
+    rejectOldInline(new Error('old boot failed'));
+    await expect(staleCall).rejects.toThrow('old boot failed');
+    await expect(freshCall).resolves.toEqual({ settings: { recovered: true } });
+    expect(window.__lmRawDbSnapshotPromise).toBe(newerInline);
+    expect(dbRead).not.toHaveBeenCalled();
+  });
 });

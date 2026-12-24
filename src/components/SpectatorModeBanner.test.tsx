@@ -623,5 +623,104 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         expect(dismissSpy).toHaveBeenCalledTimes(1);
       });
     });
+
+    it('SHELL-7: surfaces stranded deferred focus items even when lease mode is idle and flushes them via button', async () => {
+      const flushSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          flushedCount: 0,
+          failedCount: 1,
+          remainingItems: [{ id: 'f-1', enqueuedAt: '2026-12-24T08:00:00.000Z', focusLog: {} }],
+          errors: [{ itemId: 'f-1', error: '数据库暂时繁忙' }],
+        })
+        .mockResolvedValueOnce({
+          flushedCount: 1,
+          failedCount: 0,
+          remainingItems: [],
+          errors: [],
+        });
+      const getLeaseSpy = vi
+        .fn()
+        .mockResolvedValueOnce(buildLeaseState({ mode: 'idle', deferredFocusCount: 1 }))
+        .mockResolvedValueOnce(buildLeaseState({ mode: 'idle', deferredFocusCount: 0 }));
+
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        externalAgentFlushFocusTray: flushSpy,
+        externalAgentGetLeaseState: getLeaseSpy,
+      };
+
+      setExternalAgentLeaseState(
+        buildLeaseState({
+          mode: 'idle',
+          deferredFocusCount: 1,
+        }),
+      );
+
+      const { container } = render(<SpectatorModeBanner />);
+
+      const banner = screen.getByTestId('spectator-mode-banner');
+      expect(banner).toHaveAttribute('data-lease-mode', 'deferred_focus_pending');
+      expect(banner).toHaveTextContent('待入库专注');
+      expect(banner).toHaveTextContent('专注暂存 1 条');
+
+      const flushBtn = screen.getByTestId('spectator-banner-flush-focus');
+      expect(flushBtn).toHaveClass('lm-ds-btn');
+
+      // First click fails -> shows error toast and keeps banner visible
+      fireEvent.click(flushBtn);
+      await waitFor(() => {
+        expect(flushSpy).toHaveBeenCalledTimes(1);
+        expect(toastHandler).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'error',
+            content: expect.stringContaining('暂时繁忙'),
+          }),
+        );
+      });
+      expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
+
+      // Second click succeeds -> shows success toast and refreshes idle lease state to hide banner
+      fireEvent.click(screen.getByTestId('spectator-banner-flush-focus'));
+      await waitFor(() => {
+        expect(flushSpy).toHaveBeenCalledTimes(2);
+        expect(toastHandler).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'success',
+            content: expect.stringContaining('1 条'),
+          }),
+        );
+        expect(container.firstChild).toBeNull();
+      });
+    });
+
+    it('SHELL-7: preserves deferred focus badge and flush action alongside recent write receipt when idle', async () => {
+      const onFlushDeferredFocus = vi.fn(async () => undefined);
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({
+            mode: 'idle',
+            deferredFocusCount: 2,
+          })}
+          recentReceipt={{
+            batchId: 'batch-r1',
+            clientId: 'codex',
+            clientDisplayName: 'OpenAI Codex',
+            actionSummary: '批量整理任务',
+            mutatedCount: 3,
+            completedAt: '2026-12-24T08:00:00.000Z',
+          }}
+          onFlushDeferredFocus={onFlushDeferredFocus}
+        />,
+      );
+
+      const banner = screen.getByTestId('spectator-mode-banner');
+      expect(banner).toHaveAttribute('data-lease-mode', 'recent_receipt');
+      expect(banner).toHaveTextContent('专注暂存 2 条');
+
+      fireEvent.click(screen.getByTestId('spectator-banner-flush-focus'));
+      await waitFor(() => {
+        expect(onFlushDeferredFocus).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

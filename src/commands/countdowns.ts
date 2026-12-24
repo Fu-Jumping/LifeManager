@@ -5,12 +5,18 @@ import {
   type CountdownRepository,
 } from '../repositories/countdownRepository';
 import { parseCountdownTarget } from '../services/countdownMetrics';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
+import { isActiveSyncEntity } from '../utils/syncFilters';
 
 export type CountdownSaveInput = Omit<Countdown, 'id' | 'createdAt'> & {
   id?: string;
   createdAt?: string;
 };
+
+export interface SaveCountdownOptions {
+  rejectIfDeleted?: boolean;
+}
 
 export interface SaveCountdownResult {
   countdown: Countdown;
@@ -25,22 +31,30 @@ export interface DeleteCountdownResult {
 }
 
 export interface CountdownCommands {
-  saveCountdown: (input: CountdownSaveInput, nowIso?: string) => Promise<SaveCountdownResult>;
+  saveCountdown: (
+    input: CountdownSaveInput,
+    nowIso?: string,
+    options?: SaveCountdownOptions,
+  ) => Promise<SaveCountdownResult>;
   createCountdown: (
     input: Omit<CountdownSaveInput, 'id' | 'createdAt'>,
     nowIso?: string,
   ) => Promise<SaveCountdownResult>;
-  deleteCountdown: (countdownId: string) => Promise<DeleteCountdownResult>;
+  deleteCountdown: (countdownId: string, nowIso?: string) => Promise<DeleteCountdownResult>;
 }
 
 export const createCountdownCommands = (
   deps: { countdownRepo?: CountdownRepository } = {},
 ): CountdownCommands => {
   const repository = deps.countdownRepo ?? countdownRepository;
+  const readRawCountdowns = async (): Promise<Countdown[]> => (
+    repository.readAllRaw ? repository.readAllRaw() : repository.readAll()
+  );
 
   const saveCountdown: CountdownCommands['saveCountdown'] = (
     input,
     nowIso = new Date().toISOString(),
+    options,
   ) => enqueueCollectionOp('countdowns', async () => {
     const trimmedTitle = input.title.trim();
     if (!trimmedTitle) {
@@ -53,10 +67,16 @@ export const createCountdownCommands = (
     if (!parseCountdownTarget(input.targetDate).isValid()) {
       throw new Error('倒数日目标日期无效');
     }
-    const countdowns = await repository.readAll();
+    if (!deps.countdownRepo) {
+      invalidateRawDbSnapshot();
+    }
+    const allCountdowns = await readRawCountdowns();
     const existingCountdown = input.id
-      ? countdowns.find((countdown) => countdown.id === input.id)
+      ? allCountdowns.find((countdown) => countdown.id === input.id)
       : undefined;
+    if (options?.rejectIfDeleted && existingCountdown?.deletedAt) {
+      throw new Error('该倒数日已被删除');
+    }
     const normalizedInput: CountdownSaveInput = {
       ...input,
       title: trimmedTitle,
@@ -64,23 +84,28 @@ export const createCountdownCommands = (
       // 决策 P-2：一句话备忘为本地可选字段，空串统一归一为缺省，避免落库残留空值。
       motto: input.motto?.trim() || undefined,
     };
+    const nextDeletedAt = normalizedInput.deletedAt !== undefined
+      ? normalizedInput.deletedAt
+      : null;
     const normalizedCountdown: Countdown = {
       ...(existingCountdown ?? {}),
       ...normalizedInput,
       id: existingCountdown?.id ?? normalizedInput.id ?? uuidv4(),
       createdAt: existingCountdown?.createdAt ?? normalizedInput.createdAt ?? nowIso,
+      updatedAt: nowIso,
+      deletedAt: nextDeletedAt,
     };
-    const nextCountdowns = existingCountdown
-      ? countdowns.map((countdown) => (
+    const nextAllCountdowns = existingCountdown
+      ? allCountdowns.map((countdown) => (
         countdown.id === normalizedCountdown.id ? normalizedCountdown : countdown
       ))
-      : [...countdowns, normalizedCountdown];
+      : [...allCountdowns, normalizedCountdown];
 
-    await repository.writeAll(nextCountdowns);
+    await repository.writeAll(nextAllCountdowns);
 
     return {
       countdown: normalizedCountdown,
-      countdowns: nextCountdowns,
+      countdowns: nextAllCountdowns.filter(isActiveSyncEntity),
       created: !existingCountdown,
     };
   });
@@ -88,20 +113,35 @@ export const createCountdownCommands = (
   return {
     saveCountdown,
     createCountdown: (input, nowIso) => saveCountdown(input, nowIso),
-    deleteCountdown: (countdownId) => enqueueCollectionOp('countdowns', async () => {
-      const countdowns = await repository.readAll();
-      const countdown = countdowns.find((item) => item.id === countdownId);
-      if (!countdown) {
-        return { changed: false, countdowns };
+    deleteCountdown: (countdownId, nowIso = new Date().toISOString()) => enqueueCollectionOp('countdowns', async () => {
+      if (!deps.countdownRepo) {
+        invalidateRawDbSnapshot();
+      }
+      const allCountdowns = await readRawCountdowns();
+      const target = allCountdowns.find(
+        (item) => item.id === countdownId && isActiveSyncEntity(item),
+      );
+      if (!target) {
+        return {
+          changed: false,
+          countdowns: allCountdowns.filter(isActiveSyncEntity),
+        };
       }
 
-      const nextCountdowns = countdowns.filter((item) => item.id !== countdownId);
-      await repository.writeAll(nextCountdowns);
+      const deletedCountdown: Countdown = {
+        ...target,
+        updatedAt: nowIso,
+        deletedAt: nowIso,
+      };
+      const nextAllCountdowns = allCountdowns.map((item) => (
+        item.id === countdownId ? deletedCountdown : item
+      ));
+      await repository.writeAll(nextAllCountdowns);
 
       return {
         changed: true,
-        countdown,
-        countdowns: nextCountdowns,
+        countdown: deletedCountdown,
+        countdowns: nextAllCountdowns.filter(isActiveSyncEntity),
       };
     }),
   };

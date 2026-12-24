@@ -804,4 +804,108 @@ describe('electron db replace-all helpers', () => {
       liveHandle.close?.();
     }
   });
+
+  it('swapMainSqliteFile rejects SQLite files missing or with invalid meta.schema_version BEFORE closing live DB or touching .swap-prev (STOR-10)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-stor10-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-stor10-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const { SqliteStore: FreshSqliteStore } = await import('./storage/sqliteStore');
+    const { SCHEMA_VERSION } = await import('./storage/schema');
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'orig-stor10-task',
+        title: 'Live DB Task',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const createCandidateWithSchemaMutation = async (
+      name: string,
+      mutate: (db: Database.Database) => void,
+    ): Promise<string> => {
+      const candidatePath = path.join(srcDir, `${name}.db`);
+      const candidateStore = FreshSqliteStore.open(candidatePath);
+      candidateStore.data.tasks = [
+        {
+          id: `candidate-${name}`,
+          title: 'Candidate',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: iso,
+          updatedAt: iso,
+        } as any,
+      ];
+      await candidateStore.write();
+      candidateStore.close();
+
+      const rawDb = new Database(candidatePath);
+      try {
+        mutate(rawDb);
+      } finally {
+        rawDb.close();
+      }
+      return candidatePath;
+    };
+
+    const missingVersionDb = await createCandidateWithSchemaMutation('missing-ver', (db) => {
+      db.prepare(`DELETE FROM meta WHERE key = 'schema_version'`).run();
+    });
+    const zeroVersionDb = await createCandidateWithSchemaMutation('zero-ver', (db) => {
+      db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '0')`).run();
+    });
+    const floatVersionDb = await createCandidateWithSchemaMutation('float-ver', (db) => {
+      db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1.5')`).run();
+    });
+    const corruptJsonVersionDb = await createCandidateWithSchemaMutation('corrupt-json-ver', (db) => {
+      db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', 'not-json')`).run();
+    });
+    const futureVersionDb = await createCandidateWithSchemaMutation('future-ver', (db) => {
+      db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)`).run(
+        String(SCHEMA_VERSION + 1),
+      );
+    });
+
+    const onSqliteSwapped = vi.fn();
+    mod.setDbLifecycleHooks({ onSqliteSwapped });
+    mockSend.mockClear();
+
+    const liveHandle = mod.getMainDB() as unknown as { close: () => void };
+    const closeSpy = vi.spyOn(liveHandle, 'close');
+    const renameSpy = vi.spyOn(fs, 'renameSync');
+
+    try {
+      await expect(mod.swapMainSqliteFile(missingVersionDb)).rejects.toThrow(/meta\.schema_version/);
+      await expect(mod.swapMainSqliteFile(zeroVersionDb)).rejects.toThrow(/meta\.schema_version/);
+      await expect(mod.swapMainSqliteFile(floatVersionDb)).rejects.toThrow(/meta\.schema_version/);
+      await expect(mod.swapMainSqliteFile(corruptJsonVersionDb)).rejects.toThrow(/meta\.schema_version/);
+      await expect(mod.swapMainSqliteFile(futureVersionDb)).rejects.toThrow(/高于当前应用支持版本/);
+
+      // Must reject BEFORE closing live DB or touching .swap-prev
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(renameSpy).not.toHaveBeenCalled();
+      expect(onSqliteSwapped).not.toHaveBeenCalled();
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(userDir, 'lifemanager.db.swap-prev'))).toBe(false);
+      expect(mod.getMainSqliteDatabase()?.open).toBe(true);
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual(['orig-stor10-task']);
+    } finally {
+      closeSpy.mockRestore();
+      renameSpy.mockRestore();
+      const currentLive = mod.getMainDB() as unknown as { close?: () => void };
+      currentLive.close?.();
+    }
+  });
 });

@@ -1631,4 +1631,111 @@ describe('backupService', () => {
       store.close();
     }
   });
+
+  it('STOR-10: rejects SQLite backups missing or with invalid meta.schema_version in inspectBackupFile and restoreBackupFile before creating pre-restore backup or swapping DB', async () => {
+    const rootDir = makeTempDir('lm-backup-stor10-schema-ver-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    try {
+      store.data = createBaseDBData();
+      await store.write();
+
+      const swapMock = vi.fn(async () => {});
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => store.getDatabase(),
+        getLegacySnapshot: () => store.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: swapMock,
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const validZipPath = path.join(rootDir, 'valid-base.zip');
+      await service.exportBackupPackage({ targetPath: validZipPath });
+      const baseEntries = readZipBuffer(fs.readFileSync(validZipPath));
+
+      const buildMutatedSqliteZip = (
+        fileName: string,
+        mutateSqlite: (db: Database.Database) => void,
+      ): string => {
+        const tempDbPath = path.join(rootDir, `${fileName}.db`);
+        fs.writeFileSync(tempDbPath, baseEntries.get('lifemanager.db')!);
+        const sqlite = new Database(tempDbPath);
+        try {
+          mutateSqlite(sqlite);
+        } finally {
+          sqlite.close();
+        }
+        const mutatedBytes = fs.readFileSync(tempDbPath);
+        const manifest = JSON.parse(baseEntries.get('manifest.json')!.toString('utf-8'));
+        manifest.entries['lifemanager.db'] = {
+          bytes: mutatedBytes.length,
+          sha256: crypto.createHash('sha256').update(mutatedBytes).digest('hex'),
+        };
+        const mutatedEntries = new Map(baseEntries);
+        mutatedEntries.set('lifemanager.db', mutatedBytes);
+        mutatedEntries.set('manifest.json', Buffer.from(JSON.stringify(manifest, null, 2), 'utf-8'));
+        const zipPath = path.join(rootDir, `${fileName}.zip`);
+        fs.writeFileSync(
+          zipPath,
+          createZipBuffer([...mutatedEntries.entries()].map(([name, data]) => ({ name, data }))),
+        );
+        return zipPath;
+      };
+
+      // 1. 保留 5 张核心表并通过 quick_check，但删除 meta.schema_version 行
+      const missingVersionZip = buildMutatedSqliteZip('missing-schema-version', (db) => {
+        db.prepare(`DELETE FROM meta WHERE key = 'schema_version'`).run();
+      });
+      const missingInspect = await service.inspectBackupFile(missingVersionZip);
+      expect(missingInspect.valid).toBe(false);
+      expect(missingInspect.error).toContain('meta.schema_version');
+
+      await expect(service.restoreBackupFile(missingVersionZip)).rejects.toThrow(/meta\.schema_version/);
+      expect(swapMock).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(userDataDir, 'backups'))).toBe(false);
+
+      // 2. 非法 schema_version 值：0、负数、非整数、非 JSON、高于当前版本
+      const invalidCases: Array<{ label: string; rawValue: string }> = [
+        { label: 'zero-version', rawValue: '0' },
+        { label: 'negative-version', rawValue: '-2' },
+        { label: 'float-version', rawValue: '1.5' },
+        { label: 'non-json-version', rawValue: 'not-a-number' },
+        { label: 'future-db-version', rawValue: String(SCHEMA_VERSION + 1) },
+      ];
+
+      for (const testCase of invalidCases) {
+        const badZip = buildMutatedSqliteZip(testCase.label, (db) => {
+          db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)`).run(
+            testCase.rawValue,
+          );
+        });
+        const badInspect = await service.inspectBackupFile(badZip);
+        expect(badInspect.valid, `expected ${testCase.label} to be rejected`).toBe(false);
+        await expect(service.restoreBackupFile(badZip)).rejects.toThrow();
+        expect(swapMock).not.toHaveBeenCalled();
+        expect(fs.existsSync(path.join(userDataDir, 'backups'))).toBe(false);
+      }
+
+      // 3. 合法旧版本 v1 (1 <= version <= SCHEMA_VERSION) 仍允许通过预检
+      const validV1Zip = buildMutatedSqliteZip('valid-v1-version', (db) => {
+        db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')`).run();
+      });
+      const v1Inspect = await service.inspectBackupFile(validV1Zip);
+      expect(v1Inspect.valid).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -17,6 +17,7 @@ import {
 import { createXmlToolTagStreamFilter } from '../xmlReactFallback';
 import {
   ChatCompletionsSseAccumulator,
+  ProviderStreamTruncatedError,
   ResponsesSseAccumulator,
   parseChatCompletionsAgentStep,
   parseResponsesAgentStep,
@@ -26,6 +27,8 @@ import {
   type SseDeltaFeeder,
   type StructuredBodyWithReasoning,
 } from './structuredOutput';
+
+export { ProviderStreamTruncatedError } from './structuredOutput';
 
 export const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
 export const MAX_PROVIDER_ERROR_BYTES = 64 * 1024;
@@ -686,6 +689,9 @@ export const readStreamingResponseText = async (
   return fullText;
 };
 
+const isEventStreamResponse = (response: Response): boolean =>
+  (response.headers?.get('content-type') ?? '').toLowerCase().includes('text/event-stream');
+
 /** 单遍流式读取并经状态累积器直接产出纯文本或结构化结果（零整段拼接与二次 JSON.parse）。 */
 export function readAndParseStreamingBody(
   response: Response,
@@ -712,17 +718,27 @@ export async function readAndParseStreamingBody(
   externalSignal?: AbortSignal,
 ): Promise<PlainTextWithReasoning | StructuredBodyWithReasoning> {
   try {
+    const eventStream = isEventStreamResponse(response);
+    let receivedAnyText = false;
     const accumulator = surface === 'responses'
       ? new ResponsesSseAccumulator(onDelta)
       : new ChatCompletionsSseAccumulator(onDelta);
     await consumeStreamingBody(response, {
       timeout,
-      onChunkText: (chunkText) => accumulator.push(chunkText),
+      onChunkText: (chunkText) => {
+        if (chunkText.length > 0) {
+          receivedAnyText = true;
+        }
+        accumulator.push(chunkText);
+      },
       onEnd: () => accumulator.end(),
       externalSignal,
     });
+    if (eventStream && !receivedAnyText) {
+      throw new ProviderStreamTruncatedError(surface);
+    }
     return mode === 'structured'
-      ? accumulator.finalizeStructured()
+      ? accumulator.finalizeStructured({ requireStreamTerminator: true })
       : accumulator.finalizePlainText();
   } finally {
     timeout.dispose();
@@ -762,19 +778,32 @@ export const readAgentStepStreamingBody = async (
       }
       : undefined;
 
+    const eventStream = isEventStreamResponse(response);
+    let receivedAnyText = false;
     const accumulator = surface === 'responses'
       ? new ResponsesSseAccumulator(effectiveCallbacks)
       : new ChatCompletionsSseAccumulator(effectiveCallbacks);
 
     await consumeStreamingBody(response, {
       timeout,
-      onChunkText: (chunkText) => accumulator.push(chunkText),
+      onChunkText: (chunkText) => {
+        if (chunkText.length > 0) {
+          receivedAnyText = true;
+        }
+        accumulator.push(chunkText);
+      },
       onEnd: () => accumulator.end(),
       externalSignal,
     });
+
+    if (eventStream && !receivedAnyText) {
+      throw new ProviderStreamTruncatedError(surface);
+    }
+
+    const result = accumulator.finalize();
     xmlFilter?.flush();
 
-    return accumulator.finalize();
+    return result;
   } finally {
     timeout.dispose();
   }

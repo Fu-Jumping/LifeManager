@@ -135,6 +135,8 @@ describe('CountdownTimer', () => {
         expect(screen.getByTestId('countdown-record-c-other')).toBeInTheDocument();
         expect(screen.getByTestId('countdown-record-c-work')).toBeInTheDocument();
       });
+      // UI 删除以软删除墓碑落库，不销毁记录
+      expect(currentCountdowns.find((item) => item.id === 'c-birthday')?.deletedAt).toEqual(expect.any(String));
 
       // 再验证 DB_UPDATED_EVENT 移除了当前分类时同样重置回 All
       fireEvent.click(within(filterGroup).getByRole('button', { name: /其他/ }));
@@ -142,7 +144,10 @@ describe('CountdownTimer', () => {
 
       act(() => {
         window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
-          detail: { key: 'countdowns', value: [currentCountdowns[1]] },
+          detail: {
+            key: 'countdowns',
+            value: currentCountdowns.filter((item) => item.id !== 'c-other'),
+          },
         }));
       });
 
@@ -277,5 +282,147 @@ describe('CountdownTimer', () => {
     } finally {
       document.body.removeChild(host);
     }
+  });
+
+  it('STOR-9: filters soft-deleted items on live DB_UPDATED_EVENT and preserves existing tombstones during UI create/delete', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 1, 10, 0, 0));
+
+    const aiDeletedTombstone: Countdown = {
+      id: 'c-ai-deleted',
+      title: 'AI 已删倒数日',
+      targetDate: '2026-08-18 00:00:00',
+      category: 'Work',
+      createdAt: '2026-08-01T08:00:00.000Z',
+      updatedAt: '2026-08-01T09:00:00.000Z',
+      deletedAt: '2026-08-01T09:00:00.000Z',
+    };
+
+    let currentCountdowns: Countdown[] = [
+      {
+        id: 'c-live-1',
+        title: '答辩节点',
+        targetDate: '2026-08-10 00:00:00',
+        category: 'Work',
+        createdAt: '2026-08-01T08:00:00.000Z',
+        updatedAt: '2026-08-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'c-live-2',
+        title: '待 AI 删除节点',
+        targetDate: '2026-08-12 00:00:00',
+        category: 'Life',
+        createdAt: '2026-08-01T08:00:00.000Z',
+        updatedAt: '2026-08-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+      aiDeletedTombstone,
+    ];
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      countdowns: currentCountdowns,
+      settings: defaultSettings,
+    }));
+    (updateDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (key: string, value: unknown) => {
+      if (key === 'countdowns' && Array.isArray(value)) {
+        currentCountdowns = value as Countdown[];
+      }
+      return value;
+    });
+
+    render(
+      <AntdApp>
+        <CountdownTimer />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('countdown-record-c-live-1');
+    expect(screen.getByTestId('countdown-record-c-live-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('countdown-record-c-ai-deleted')).toBeNull();
+
+    // 1. 模拟 AI 软删 c-live-2 后广播含完整墓碑的 db:updated：UI 必须立即隐藏被软删项，不得渲染墓碑
+    const live2Tombstone: Countdown = {
+      ...currentCountdowns[1],
+      updatedAt: '2026-08-01T10:05:00.000Z',
+      deletedAt: '2026-08-01T10:05:00.000Z',
+    };
+    currentCountdowns = [currentCountdowns[0], live2Tombstone, aiDeletedTombstone];
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: { key: 'countdowns', value: currentCountdowns },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('countdown-record-c-live-2')).toBeNull();
+      expect(screen.queryByTestId('countdown-record-c-ai-deleted')).toBeNull();
+      expect(screen.getByTestId('countdown-record-c-live-1')).toBeInTheDocument();
+    });
+
+    // 2. 在 UI 中新建倒数日：写回集合必须完整保留两个软删除墓碑供 AI 撤销使用
+    act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:project-companion-create', {
+        detail: { section: 'countdowns' },
+      }));
+    });
+    const titleInput = await screen.findByPlaceholderText('例如：期末考试、纪念日');
+    fireEvent.change(titleInput, { target: { value: 'UI 新建日子' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(within(screen.getByTestId('countdown-timer-scene-records')).getByText('UI 新建日子')).toBeInTheDocument();
+    });
+    expect(currentCountdowns.find((item) => item.id === 'c-ai-deleted')).toEqual(aiDeletedTombstone);
+    expect(currentCountdowns.find((item) => item.id === 'c-live-2')).toEqual(live2Tombstone);
+    expect(screen.queryByTestId('countdown-record-c-ai-deleted')).toBeNull();
+    expect(screen.queryByTestId('countdown-record-c-live-2')).toBeNull();
+
+    // 3. 在 UI 中删除 c-live-1：以软删方式保存且保留既有墓碑
+    fireEvent.click(screen.getByRole('button', { name: '删除答辩节点' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('countdown-record-c-live-1')).toBeNull();
+    });
+    expect(currentCountdowns.find((item) => item.id === 'c-live-1')?.deletedAt).toEqual(expect.any(String));
+    expect(currentCountdowns.find((item) => item.id === 'c-ai-deleted')).toEqual(aiDeletedTombstone);
+    expect(currentCountdowns.find((item) => item.id === 'c-live-2')).toEqual(live2Tombstone);
+  });
+
+  it('TASKS-8: all-day countdown row aligns remaining days and elapsed progress bar with dayStartHour at 02:00', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 10, 2, 0, 0));
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      countdowns: [
+        {
+          id: 'c-daystart-8',
+          title: '逻辑明天答辩',
+          targetDate: '2026-05-10',
+          isAllDay: true,
+          category: 'Work',
+          createdAt: '2026-05-01',
+        },
+      ],
+      settings: {
+        ...defaultSettings,
+        schedule: { dayStartHour: 4 },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <CountdownTimer />
+      </AntdApp>,
+    );
+
+    const row = await screen.findByTestId('countdown-record-c-daystart-8');
+    expect(row.textContent).toContain('1天后');
+    expect(row.textContent).toContain('已过 8 / 9 天');
+    expect(row.textContent).not.toContain('已过 9 / 9 天');
+    const trackFill = row.querySelector('.pc-cd-row__track > span') as HTMLElement | null;
+    expect(trackFill).not.toBeNull();
+    expect(trackFill?.style.inlineSize).not.toBe('100%');
   });
 });

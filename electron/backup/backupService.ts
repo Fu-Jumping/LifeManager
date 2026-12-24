@@ -1268,8 +1268,53 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             }
           }
 
-          const dbSchemaVer = readSchemaVersion(checkDb);
-          if (dbSchemaVer !== null && dbSchemaVer > SCHEMA_VERSION) {
+          let dbSchemaVer: number | null;
+          try {
+            dbSchemaVer = readSchemaVersion(checkDb);
+          } catch (schemaError) {
+            const schemaMsg = schemaError instanceof Error ? schemaError.message : String(schemaError);
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `备份数据库版本标记无效（meta.schema_version）：${schemaMsg}`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
+          if (dbSchemaVer === null) {
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: '备份数据库缺少版本标记（meta.schema_version），无法确认结构兼容性',
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
+          if (!Number.isInteger(dbSchemaVer) || dbSchemaVer < 1) {
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `备份数据库内部版本无效（meta.schema_version = ${String(dbSchemaVer)}），必须为正整数`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
+          if (dbSchemaVer > SCHEMA_VERSION) {
             return {
               inspection: {
                 valid: false,

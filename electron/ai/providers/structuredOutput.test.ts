@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import {
   ChatCompletionsSseAccumulator,
+  ProviderStreamTruncatedError,
   ResponsesSseAccumulator,
   createSseDeltaFeeder,
   extractChatPlainText,
@@ -773,5 +774,29 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
     }));
     expect(nonSseAcc.finalizeStructured()).toEqual({ value: { status: 'ok' } });
     expect(nonSseAcc.isSse).toBe(false);
+  });
+
+  it('throws ProviderStreamTruncatedError on premature SSE EOF without valid terminator (AIBE-9)', () => {
+    const chatAcc = new ChatCompletionsSseAccumulator();
+    chatAcc.push('data: {"choices":[{"delta":{"reasoning_content":"推理中"}}]}\n\n');
+    chatAcc.push('data: {"choices":[{"delta":{"content":"半截正文"}}]}\n\n');
+    expect(chatAcc.hasStreamTerminator).toBe(false);
+    expect(() => chatAcc.finalizeAgentStep()).toThrow(ProviderStreamTruncatedError);
+    expect(() => chatAcc.finalizePlainText()).toThrow(ProviderStreamTruncatedError);
+
+    const chatToolAcc = new ChatCompletionsSseAccumulator();
+    chatToolAcc.push(
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"task.create","arguments":"{\\"title\\":\\"未完成"}}]}}]}\n\n',
+    );
+    expect(() => chatToolAcc.finalizeAgentStep()).toThrow(ProviderStreamTruncatedError);
+
+    const respAcc = new ResponsesSseAccumulator();
+    respAcc.push('event: response.output_text.delta\ndata: {"delta":"半截回复"}\n\n');
+    expect(respAcc.hasStreamTerminator).toBe(false);
+    expect(() => respAcc.finalizeAgentStep()).toThrow(ProviderStreamTruncatedError);
+    expect(() => respAcc.finalizePlainText()).toThrow(ProviderStreamTruncatedError);
+    expect(() => respAcc.finalizeStructured({ requireStreamTerminator: true })).toThrow(
+      ProviderStreamTruncatedError,
+    );
   });
 });

@@ -69,6 +69,71 @@ export interface NotesTrashManifest {
 export const NOTES_TRASH_MANIFEST_FILE = 'trash-manifest.json';
 export const NOTES_UNDO_INLINE_MAX_BYTES = 128 * 1024;
 export const NOTES_UNDO_SNAPSHOT_DIR = 'undo-snapshots';
+/** 单篇笔记读写、OCC 哈希与撤销快照的安全字节上限（5 MiB，与 notesFsCore 检索上限保持一致）。 */
+export const MAX_NOTE_FILE_BYTES = 5 * 1024 * 1024;
+
+export class NoteFileTooLargeError extends Error {
+  readonly relativePath: string;
+  readonly sizeBytes: number;
+
+  constructor(relativePath: string, sizeBytes: number) {
+    super('目标笔记文件体积过大（超过 5 MB 上限），出于内存安全暂不支持直接读取或修改。');
+    this.name = 'NoteFileTooLargeError';
+    this.relativePath = relativePath;
+    this.sizeBytes = sizeBytes;
+  }
+}
+
+export const noteTooLargeOutcome = (): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> => ({
+  kind: 'blocked',
+  code: 'validation_error',
+  message: '目标笔记文件体积过大（超过 5 MB 上限），出于内存安全暂不支持直接读取或修改。',
+  recoverable: false,
+});
+
+/**
+ * 在创建父目录前与创建后双重校验路径边界：
+ * 拒绝任何符号链接祖先与落入 `.lifemanager/` 等点号隐藏目录的同根逃逸，避免 `mkdir` 提前在沙箱外或内部目录落盘。
+ */
+export const ensureSafeNotesParentDir = async (
+  rootPath: string,
+  targetPath: string,
+): Promise<
+  | { ok: true; realRoot: string; realParent: string }
+  | { ok: false; reason: string }
+> => {
+  await fs.mkdir(rootPath, { recursive: true });
+  const realRoot = await fs.realpath(rootPath);
+  const targetParent = path.dirname(targetPath);
+
+  const preSymlinkCheck = await assertNoSymlinkSegments(rootPath, targetParent);
+  if (!preSymlinkCheck.ok) {
+    return { ok: false, reason: preSymlinkCheck.reason };
+  }
+  const deepestAncestor = await resolveDeepestExistingAncestor(targetParent);
+  if (!deepestAncestor) {
+    return { ok: false, reason: '目标父目录路径无效，已拒绝操作' };
+  }
+  const realAncestor = await fs.realpath(deepestAncestor);
+  const preRealCheck = assertRealRelativePathSafe(realRoot, realAncestor);
+  if (!preRealCheck.ok) {
+    return { ok: false, reason: preRealCheck.reason };
+  }
+
+  await fs.mkdir(targetParent, { recursive: true });
+
+  const postSymlinkCheck = await assertNoSymlinkSegments(rootPath, targetParent);
+  if (!postSymlinkCheck.ok) {
+    return { ok: false, reason: postSymlinkCheck.reason };
+  }
+  const realParent = await fs.realpath(targetParent);
+  const postRealCheck = assertRealRelativePathSafe(realRoot, realParent);
+  if (!postRealCheck.ok) {
+    return { ok: false, reason: postRealCheck.reason };
+  }
+
+  return { ok: true, realRoot, realParent };
+};
 
 export const writeNotesUndoContentSnapshot = async (
   rootPath: string,
@@ -302,7 +367,7 @@ export const isSafeSubpathWithinRoot = async (
 ): Promise<boolean> => {
   try {
     const realCandidate = await fs.realpath(candidatePath);
-    return isWithinResolvedRoot(realCandidate, realRoot);
+    return assertRealRelativePathSafe(realRoot, realCandidate).ok;
   } catch {
     return false;
   }
@@ -512,11 +577,17 @@ export const collectMarkdownFilesRecursive = async (
   rootAbs: string,
   realRoot: string,
 ): Promise<CollectedMarkdownFile[]> => {
-  const stat = await fs.stat(targetAbs);
+  const stat = await fs.lstat(targetAbs);
+  if (stat.isSymbolicLink()) {
+    return [];
+  }
   if (stat.isFile()) {
     const rel = toPosixRelativePath(path.relative(rootAbs, targetAbs));
     if (!isMarkdownFileName(targetAbs)) {
       return [];
+    }
+    if (stat.size > MAX_NOTE_FILE_BYTES) {
+      throw new NoteFileTooLargeError(rel, stat.size);
     }
     const content = await fs.readFile(targetAbs, 'utf8');
     return [{ relativePath: rel, content, contentHash: computeSha256(content) }];
@@ -551,9 +622,19 @@ export const collectMarkdownFilesRecursive = async (
     } else if (entry.isFile() && isMarkdownFileName(entry.name)) {
       const rel = toPosixRelativePath(path.relative(rootAbs, childAbs));
       try {
+        const childStat = await fs.lstat(childAbs);
+        if (childStat.isSymbolicLink() || !childStat.isFile()) {
+          continue;
+        }
+        if (childStat.size > MAX_NOTE_FILE_BYTES) {
+          throw new NoteFileTooLargeError(rel, childStat.size);
+        }
         const content = await fs.readFile(childAbs, 'utf8');
         collected.push({ relativePath: rel, content, contentHash: computeSha256(content) });
       } catch (error) {
+        if (error instanceof NoteFileTooLargeError) {
+          throw error;
+        }
         if (!isSkippableNotesFsError(error)) {
           throw error;
         }
@@ -668,8 +749,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       return null;
     }
     try {
-      const stat = await fs.stat(resolved.resolvedPath);
-      if (!stat.isFile()) {
+      const stat = await fs.lstat(resolved.resolvedPath);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_NOTE_FILE_BYTES) {
+        return null;
+      }
+      const realRoot = await fs.realpath(resolved.rootPath);
+      const realTarget = await fs.realpath(resolved.resolvedPath);
+      if (!assertRealRelativePathSafe(realRoot, realTarget).ok) {
         return null;
       }
       const content = await fs.readFile(resolved.resolvedPath, 'utf8');
@@ -685,6 +771,33 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     getCurrentCustomOccToken?: () => Promise<string>,
   ): Promise<Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> | null> => {
     if (storedExpectedVersions && storedExpectedVersions.length > 0) {
+      for (const expectedVersion of storedExpectedVersions) {
+        const isNoteTarget =
+          expectedVersion.collection === 'notes' || typeof expectedVersion.notePath === 'string';
+        if (!isNoteTarget) {
+          continue;
+        }
+        const notePath = expectedVersion.notePath ?? expectedVersion.entityId;
+        const resolved = await resolveSafeNotesTarget(deps, notePath, { requireMarkdown: false });
+        if (!resolved.ok) {
+          return resolved.outcome;
+        }
+        try {
+          const stat = await fs.lstat(resolved.resolvedPath);
+          if (stat.isSymbolicLink()) {
+            return pathDenied('检测到符号链接路径，出于安全边界已拒绝访问');
+          }
+          if (stat.isFile() && stat.size > MAX_NOTE_FILE_BYTES) {
+            return noteTooLargeOutcome();
+          }
+        } catch (error) {
+          const code = (error as { code?: string } | null)?.code;
+          if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            return pathDenied('无法安全校验目标路径权限，已拒绝访问');
+          }
+        }
+      }
+
       const check = await verifyExpectedVersions({
         snapshot: {} as DBData,
         expectedVersions: storedExpectedVersions,
@@ -700,7 +813,15 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
     }
     if (storedCustomOccToken !== undefined && getCurrentCustomOccToken) {
-      const currentToken = await getCurrentCustomOccToken();
+      let currentToken: string;
+      try {
+        currentToken = await getCurrentCustomOccToken();
+      } catch (error) {
+        if (error instanceof NoteFileTooLargeError) {
+          return noteTooLargeOutcome();
+        }
+        throw error;
+      }
       if (currentToken !== storedCustomOccToken) {
         return {
           kind: 'blocked',
@@ -1007,7 +1128,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
       let stat;
       try {
-        stat = await fs.stat(resolved.resolvedPath);
+        stat = await fs.lstat(resolved.resolvedPath);
       } catch {
         return {
           kind: 'blocked',
@@ -1016,8 +1137,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           recoverable: true,
         };
       }
-      if (!stat.isFile()) {
+      if (stat.isSymbolicLink() || !stat.isFile()) {
         return pathDenied(`目标路径不是普通文件：${resolved.relativePath}`);
+      }
+      if (stat.size > MAX_NOTE_FILE_BYTES) {
+        return noteTooLargeOutcome();
       }
 
       const rawContent = await fs.readFile(resolved.resolvedPath, 'utf8');
@@ -1174,6 +1298,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
 
           const content = args.content as string;
+          if (Buffer.byteLength(content, 'utf8') > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
           if (containsSensitiveCredential(content).matched) {
             return {
               ok: false,
@@ -1215,13 +1342,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 },
               ],
               execute: async () => {
-                await fs.mkdir(resolved.rootPath, { recursive: true });
-                await fs.mkdir(path.dirname(resolved.resolvedPath), { recursive: true });
-
-                const realRoot = await fs.realpath(resolved.rootPath);
-                const realParent = await fs.realpath(path.dirname(resolved.resolvedPath));
-                if (!isWithinResolvedRoot(realParent, realRoot)) {
-                  return pathDenied('目标父目录经过符号链接越界，已拒绝创建');
+                const parentSafe = await ensureSafeNotesParentDir(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!parentSafe.ok) {
+                  return pathDenied(parentSafe.reason);
+                }
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
                 }
 
                 try {
@@ -1335,7 +1468,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
           let stat;
           try {
-            stat = await fs.stat(resolved.resolvedPath);
+            stat = await fs.lstat(resolved.resolvedPath);
           } catch {
             return {
               ok: false,
@@ -1347,8 +1480,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               },
             };
           }
-          if (!stat.isFile()) {
+          if (stat.isSymbolicLink() || !stat.isFile()) {
             return { ok: false, outcome: pathDenied(`目标路径不是普通文件：${resolved.relativePath}`) };
+          }
+          if (stat.size > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
           }
 
           const existingContent = await fs.readFile(resolved.resolvedPath, 'utf8');
@@ -1367,6 +1503,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
 
           const content = args.content as string;
+          if (Buffer.byteLength(content, 'utf8') > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
           if (containsSensitiveCredential(content).matched) {
             return {
               ok: false,
@@ -1391,6 +1530,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               },
             };
           }
+          if (Buffer.byteLength(nextResult.nextContent, 'utf8') > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
 
           return {
             ok: true,
@@ -1413,6 +1555,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 },
               ],
               execute: async () => {
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
+                }
+                const realRoot = await fs.realpath(resolved.rootPath);
+                const realTarget = await fs.realpath(resolved.resolvedPath);
+                const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+                if (!realCheck.ok) {
+                  return pathDenied(realCheck.reason);
+                }
                 await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
                 const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
                 const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
@@ -1543,7 +1698,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
           let stat;
           try {
-            stat = await fs.stat(resolved.resolvedPath);
+            stat = await fs.lstat(resolved.resolvedPath);
           } catch {
             return {
               ok: false,
@@ -1555,8 +1710,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               },
             };
           }
-          if (!stat.isFile()) {
+          if (stat.isSymbolicLink() || !stat.isFile()) {
             return { ok: false, outcome: pathDenied(`目标路径不是普通文件：${resolved.relativePath}`) };
+          }
+          if (stat.size > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
           }
 
           const existingContent = await fs.readFile(resolved.resolvedPath, 'utf8');
@@ -1597,6 +1755,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           } else {
             nextContent = args.content as string;
           }
+          if (Buffer.byteLength(nextContent, 'utf8') > MAX_NOTE_FILE_BYTES) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
           if (containsSensitiveCredential(searchReplace ? searchReplace.newText : nextContent).matched) {
             return {
               ok: false,
@@ -1629,6 +1790,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 },
               ],
               execute: async () => {
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
+                }
+                const realRoot = await fs.realpath(resolved.rootPath);
+                const realTarget = await fs.realpath(resolved.resolvedPath);
+                const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+                if (!realCheck.ok) {
+                  return pathDenied(realCheck.reason);
+                }
                 await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
                 const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
                 const existingTags = readMetaEntryForPosixPath(currentMeta, resolved.relativePath).tags;
@@ -1812,9 +1986,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
           let existingContent: string;
           try {
-            const stat = await fs.stat(resolved.resolvedPath);
-            if (!stat.isFile()) {
+            const stat = await fs.lstat(resolved.resolvedPath);
+            if (stat.isSymbolicLink() || !stat.isFile()) {
               return { ok: false, outcome: pathDenied(`目标路径不是普通文件：${resolved.relativePath}`) };
+            }
+            if (stat.size > MAX_NOTE_FILE_BYTES) {
+              return { ok: false, outcome: noteTooLargeOutcome() };
             }
             existingContent = await fs.readFile(resolved.resolvedPath, 'utf8');
           } catch {
@@ -1997,13 +2174,26 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               ],
               customOccToken: 'absent',
               execute: async () => {
-                await fs.mkdir(resolved.rootPath, { recursive: true });
-                const deepestAncestor = await resolveDeepestExistingAncestor(resolved.resolvedPath);
-                const realRoot = await fs.realpath(resolved.rootPath);
-                if (deepestAncestor && !(await isSafeSubpathWithinRoot(deepestAncestor, realRoot))) {
-                  return pathDenied('目标父目录经过符号链接越界，已拒绝创建');
+                const parentSafe = await ensureSafeNotesParentDir(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!parentSafe.ok) {
+                  return pathDenied(parentSafe.reason);
+                }
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
                 }
                 await fs.mkdir(resolved.resolvedPath, { recursive: true });
+                const realCreated = await fs.realpath(resolved.resolvedPath);
+                const realCreatedCheck = assertRealRelativePathSafe(parentSafe.realRoot, realCreated);
+                if (!realCreatedCheck.ok) {
+                  return pathDenied(realCreatedCheck.reason);
+                }
                 deps.onNotesMutated?.();
 
                 const undoToken = serializeTypedUndoToken({
@@ -2033,14 +2223,24 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
     rootAbs: string,
   ): Promise<string> => {
     try {
-      const st = await fs.stat(targetAbs);
+      const st = await fs.lstat(targetAbs);
+      if (st.isSymbolicLink()) {
+        return 'invalid';
+      }
       const realRoot = await fs.realpath(rootAbs);
+      const realTarget = await fs.realpath(targetAbs);
+      if (!assertRealRelativePathSafe(realRoot, realTarget).ok) {
+        return 'invalid';
+      }
       const files = await collectMarkdownFilesRecursive(targetAbs, rootAbs, realRoot);
       const entries = files
         .map((f) => [f.relativePath, f.contentHash])
         .sort((a, b) => a[0].localeCompare(b[0]));
       return computeSha256(JSON.stringify({ type: st.isDirectory() ? 'dir' : 'file', entries }));
-    } catch {
+    } catch (error) {
+      if (error instanceof NoteFileTooLargeError) {
+        throw error;
+      }
       return 'missing';
     }
   };
@@ -2136,11 +2336,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         }
 
         const realRoot = await fs.realpath(sourceResolved.rootPath);
-        const affectedFiles = await collectMarkdownFilesRecursive(
-          sourceResolved.resolvedPath,
-          sourceResolved.rootPath,
-          realRoot,
-        );
+        let affectedFiles: CollectedMarkdownFile[];
+        try {
+          affectedFiles = await collectMarkdownFilesRecursive(
+            sourceResolved.resolvedPath,
+            sourceResolved.rootPath,
+            realRoot,
+          );
+        } catch (error) {
+          if (error instanceof NoteFileTooLargeError) {
+            return { ok: false, outcome: noteTooLargeOutcome() };
+          }
+          throw error;
+        }
         const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
         const previousMetaDocs = toPosixMetaDocs(currentMeta);
 
@@ -2177,17 +2385,20 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             customOccToken,
             execute: async () => {
               if (autoCreateTargetParent) {
-                const targetParent = path.dirname(targetResolved.resolvedPath);
-                await fs.mkdir(targetParent, { recursive: true });
-                const parentSymlinkCheck = await assertNoSymlinkSegments(sourceResolved.rootPath, targetParent);
-                if (!parentSymlinkCheck.ok) {
-                  return pathDenied(parentSymlinkCheck.reason);
+                const parentSafe = await ensureSafeNotesParentDir(
+                  sourceResolved.rootPath,
+                  targetResolved.resolvedPath,
+                );
+                if (!parentSafe.ok) {
+                  return pathDenied(parentSafe.reason);
                 }
-                const realParent = await fs.realpath(targetParent);
-                const parentRealCheck = assertRealRelativePathSafe(realRoot, realParent);
-                if (!parentRealCheck.ok) {
-                  return pathDenied(parentRealCheck.reason);
-                }
+              }
+              const targetSymlinkCheck = await assertNoSymlinkSegments(
+                sourceResolved.rootPath,
+                targetResolved.resolvedPath,
+              );
+              if (!targetSymlinkCheck.ok) {
+                return pathDenied(targetSymlinkCheck.reason);
               }
               if (isCaseOnlyRename) {
                 const tempTarget = `${targetResolved.resolvedPath}.lm-case-rename-${randomUUID().slice(0, 8)}`;
@@ -2417,11 +2628,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
 
           const realRoot = await fs.realpath(resolved.rootPath);
-          const affectedFiles = await collectMarkdownFilesRecursive(
-            resolved.resolvedPath,
-            resolved.rootPath,
-            realRoot,
-          );
+          let affectedFiles: CollectedMarkdownFile[];
+          try {
+            affectedFiles = await collectMarkdownFilesRecursive(
+              resolved.resolvedPath,
+              resolved.rootPath,
+              realRoot,
+            );
+          } catch (error) {
+            if (error instanceof NoteFileTooLargeError) {
+              return { ok: false, outcome: noteTooLargeOutcome() };
+            }
+            throw error;
+          }
           const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
           const previousMetaDocs: Record<string, NoteMetaEntry> = {};
           for (const [key, entry] of Object.entries(toPosixMetaDocs(currentMeta))) {
@@ -2459,6 +2678,13 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               expectedVersions,
               customOccToken,
               execute: async () => {
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  resolved.rootPath,
+                  resolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
+                }
                 let trashMethod: 'system_trash' | 'controlled_trash' = 'controlled_trash';
                 let trashPath = '';
                 let trashId = '';
@@ -2673,17 +2899,26 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               ],
               customOccToken,
               execute: async () => {
-                const targetParent = path.dirname(targetResolved.resolvedPath);
-                await fs.mkdir(targetParent, { recursive: true });
-                const restoreRealRoot = await fs.realpath(targetResolved.rootPath);
-                const parentSymlinkCheck = await assertNoSymlinkSegments(targetResolved.rootPath, targetParent);
-                if (!parentSymlinkCheck.ok) {
-                  return pathDenied(parentSymlinkCheck.reason);
+                const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
+                if (!payloadStat || payloadStat.isSymbolicLink()) {
+                  return pathDenied('回收目录中的目标文件异常或包含符号链接，已拒绝恢复');
                 }
-                const realParent = await fs.realpath(targetParent);
-                const parentRealCheck = assertRealRelativePathSafe(restoreRealRoot, realParent);
-                if (!parentRealCheck.ok) {
-                  return pathDenied(parentRealCheck.reason);
+                if (payloadStat.isFile() && payloadStat.size > MAX_NOTE_FILE_BYTES) {
+                  return noteTooLargeOutcome();
+                }
+                const parentSafe = await ensureSafeNotesParentDir(
+                  targetResolved.rootPath,
+                  targetResolved.resolvedPath,
+                );
+                if (!parentSafe.ok) {
+                  return pathDenied(parentSafe.reason);
+                }
+                const targetSymlinkCheck = await assertNoSymlinkSegments(
+                  targetResolved.rootPath,
+                  targetResolved.resolvedPath,
+                );
+                if (!targetSymlinkCheck.ok) {
+                  return pathDenied(targetSymlinkCheck.reason);
                 }
                 await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
 

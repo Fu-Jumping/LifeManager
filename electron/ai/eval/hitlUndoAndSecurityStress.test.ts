@@ -3466,4 +3466,164 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       expect(ws.pendingRunRepo.getPendingRun('run-incog-poison-s1')).toBeNull();
     });
   });
+
+  describe('8. P2 Batch 1 End-to-End Regressions — AIBE-7, AIBE-8 & AIBE-9', () => {
+    it('AIBE-7: blocks HITL resume and prevents symlink hash oracle on refreshPending when target note is swapped for a symlink during pause', async () => {
+      const ws = track(createIsolatedWorkspace(createEmptyDBData()));
+      const outsideDir = mkdtempSync(path.join(tmpdir(), 'lm-aibe7-e2e-out-'));
+      extraDirs.push(outsideDir);
+      writeFileSync(path.join(outsideDir, 'secret.md'), '# TOP SECRET OUTSIDE', 'utf8');
+
+      mkdirSync(path.join(ws.notesRoot, 'sub'), { recursive: true });
+      const targetNote = path.join(ws.notesRoot, 'sub', 'plan.md');
+      writeFileSync(targetNote, '# Plan\noriginal', 'utf8');
+
+      const { registry } = createScriptedRegistry(async (_req, idx) => {
+        if (idx === 0) {
+          return {
+            surface: 'chat-completions',
+            text: '',
+            toolCalls: [{
+              id: 'call_note_upd_aibe7',
+              name: 'notes.update_note',
+              argumentsRaw: JSON.stringify({ relativePath: 'sub/plan.md', content: '# Plan\nupdated' }),
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', text: '已更新。', toolCalls: [], finishReason: 'stop' };
+      });
+
+      const service = ws.createService({ registry });
+      const paused = await service.run(
+        buildBaseRunInput({
+          runId: 'run-aibe7-e2e',
+          sessionId: 'sess-aibe7-e2e',
+          input: '请把 sub/plan.md 改成 updated',
+        }),
+      );
+      expect(paused.status).toBe('awaiting_approval');
+
+      // Swap sub/ with a junction pointing outside notesRoot during HITL pause
+      rmSync(path.join(ws.notesRoot, 'sub'), { recursive: true, force: true });
+      let junctionCreated = false;
+      try {
+        symlinkSync(outsideDir, path.join(ws.notesRoot, 'sub'), 'junction');
+        junctionCreated = true;
+      } catch {
+        junctionCreated = false;
+      }
+
+      if (junctionCreated) {
+        // refreshPending must NOT persist hash of outside file
+        const refreshRes = await service.refreshPending({ runId: 'run-aibe7-e2e', nowIso: ANCHOR_NOW_ISO });
+        expect(refreshRes.ok).toBe(true);
+        const storedAfterRefresh = ws.pendingRunRepo.getPendingRun('run-aibe7-e2e');
+        expect(storedAfterRefresh?.expectedVersions?.[0]?.expectedContentHash).toBeNull();
+
+        // Even after refresh, resume MUST still fail OCC check without touching outsideDir
+        const resumeRes = await service.resume({
+          runId: 'run-aibe7-e2e',
+          providerPreset: 'deepseek',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-chat',
+          nowIso: ANCHOR_NOW_ISO,
+        });
+        expect(resumeRes.ok).toBe(false);
+        expect(resumeRes.error?.code).toBe('version_conflict');
+        expect(readFileSync(path.join(outsideDir, 'secret.md'), 'utf8')).toBe('# TOP SECRET OUTSIDE');
+      }
+    });
+
+    it('AIBE-8: proactive suggestion run pauses focus.start for HITL approval instead of silently starting timer', async () => {
+      const ws = track(createIsolatedWorkspace(createEmptyDBData()));
+      const focusRuntime = createFocusSessionRuntime({
+        addFocusSession: async () => undefined,
+        now: () => new Date(ANCHOR_NOW_ISO).getTime(),
+        setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+        clearInterval: vi.fn(),
+      });
+      focusRuntimes.push(focusRuntime);
+
+      const { registry } = createScriptedRegistry(async (_req, idx) => {
+        if (idx === 0) {
+          return {
+            surface: 'chat-completions',
+            text: '',
+            toolCalls: [{
+              id: 'call_proactive_focus_start',
+              name: 'focus.start',
+              argumentsRaw: JSON.stringify({ mode: 'pomodoro', customMinutes: 25 }),
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', text: '已为你开启番茄钟。', toolCalls: [], finishReason: 'stop' };
+      });
+
+      const service = ws.createService({ registry, focusRuntime });
+      const paused = await service.run(
+        buildBaseRunInput({
+          runId: 'run-aibe8-e2e',
+          sessionId: 'sess-aibe8-e2e',
+          input: '开启一轮番茄钟专注',
+          isProactiveSuggestion: true,
+        }),
+      );
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions?.map((a) => a.toolName)).toContain('focus.start');
+      expect(focusRuntime.getSnapshot().status).toBe('idle');
+
+      const resumed = await service.resume({
+        runId: 'run-aibe8-e2e',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        nowIso: ANCHOR_NOW_ISO,
+      });
+      expect(resumed.status).toBe('completed');
+      expect(focusRuntime.getSnapshot().status).toBe('running');
+    });
+
+    it('AIBE-9: premature streaming SSE EOF returns retryable network error instead of silently completing truncated text', async () => {
+      const ws = track(createIsolatedWorkspace(createEmptyDBData()));
+      const fakeFetch: typeof fetch = async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              buildSseChunk({
+                id: 'chatcmpl-trunc',
+                choices: [{ index: 0, delta: { reasoning_content: '正在分析你的安排' }, finish_reason: null }],
+              }),
+            );
+            controller.enqueue(
+              buildSseChunk({
+                id: 'chatcmpl-trunc',
+                choices: [{ index: 0, delta: { content: '今天你一共有三项重点任务，第一项是' }, finish_reason: null }],
+              }),
+            );
+            // Proxy closes cleanly without finish_reason or [DONE]
+            controller.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      };
+
+      const registry = createProviderRegistry({ fetchImpl: fakeFetch });
+      const service = ws.createService({ registry });
+      const res = await service.run(
+        buildBaseRunInput({
+          runId: 'run-aibe9-e2e',
+          sessionId: 'sess-aibe9-e2e',
+          input: '你好，给我一句鼓励吧',
+          enableStreaming: true,
+        }),
+      );
+      expect(res.ok).toBe(false);
+      expect(res.status).toBe('error');
+      expect(res.error?.code).toBe('network');
+      expect(res.error?.retryable).toBe(true);
+      expect(res.reasoning).toBe('正在分析你的安排');
+    });
+  });
 });

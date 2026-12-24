@@ -114,4 +114,179 @@ describe('AI secret store', () => {
     expect(secretStore.clearApiKey().secretVersion).toBe(3);
     expect(secretStore.getStatus().secretVersion).toBe(3);
   });
+
+  it('SHELL-8: deletes stale persisted ciphertext, keeps session-only status, and prevents version regression or old-key resurrection on encrypt failure', () => {
+    const persistentStore = createMemoryStore();
+    let shouldFailEncrypt = false;
+    const safeStorageImpl = {
+      isEncryptionAvailable: () => true,
+      encryptString: (value: string) => {
+        if (shouldFailEncrypt) {
+          throw new Error('DPAPI encrypt failed');
+        }
+        return Buffer.from(`enc:${value}`, 'utf-8');
+      },
+      decryptString: (value: Buffer) =>
+        value.toString('utf-8').replace(/^enc:/, ''),
+    };
+
+    const secretStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl,
+    });
+
+    expect(secretStore.saveApiKey('sk-old')).toEqual({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 1,
+    });
+    expect(persistentStore.data.get('ai.apiKey.encrypted')).toBeTruthy();
+
+    // Runtime encryption failure while isEncryptionAvailable() still returns true
+    shouldFailEncrypt = true;
+    const fallbackStatus = secretStore.saveApiKey('sk-new-session');
+    expect(fallbackStatus).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+
+    // Stale ciphertext must be deleted immediately so restart never resurrects sk-old
+    expect(persistentStore.delete).toHaveBeenCalledWith('ai.apiKey.encrypted');
+    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(false);
+
+    // Subsequent status & snapshot queries stay consistent with session-only fallback
+    expect(secretStore.readApiKey()).toBe('sk-new-session');
+    expect(secretStore.getStatus()).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+    expect(secretStore.readApiKeySnapshot()).toEqual({
+      apiKey: 'sk-new-session',
+      status: {
+        hasKey: true,
+        storageMode: 'session-only',
+        canPersist: false,
+        secretVersion: 2,
+      },
+    });
+
+    // Search API key slot follows the exact same invariants
+    shouldFailEncrypt = false;
+    expect(secretStore.saveSearchApiKey('tvly-old').secretVersion).toBe(1);
+    shouldFailEncrypt = true;
+    expect(secretStore.saveSearchApiKey('tvly-new-session')).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+    expect(persistentStore.data.has('ai.searchApiKey.encrypted')).toBe(false);
+    expect(secretStore.readSearchApiKeySnapshot()).toEqual({
+      apiKey: 'tvly-new-session',
+      status: {
+        hasKey: true,
+        storageMode: 'session-only',
+        canPersist: false,
+        secretVersion: 2,
+      },
+    });
+
+    // Simulated restart: old persisted keys must NOT resurrect, and versions must not regress
+    shouldFailEncrypt = false;
+    const restartedStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl,
+    });
+    expect(restartedStore.readApiKey()).toBeNull();
+    expect(restartedStore.getStatus()).toEqual({
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+    });
+    expect(restartedStore.readSearchApiKey()).toBeNull();
+    expect(restartedStore.readSearchApiKeySnapshot().status).toEqual({
+      hasKey: false,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 2,
+    });
+
+    // Saving again after encryption recovers restores safe-storage mode with monotonic version
+    expect(secretStore.saveApiKey('sk-recovered')).toEqual({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 3,
+    });
+    expect(secretStore.getStatus()).toEqual({
+      hasKey: true,
+      storageMode: 'safe-storage',
+      canPersist: true,
+      secretVersion: 3,
+    });
+  });
+
+  it('SHELL-8: preserves monotonic secretVersion via Math.max even when persistentStore.set fails during fallback', () => {
+    const data = new Map<string, unknown>();
+    let failSet = false;
+    const persistentStore = {
+      get: vi.fn((key: string) => data.get(key)),
+      set: vi.fn((key: string, value: unknown) => {
+        if (failSet) {
+          throw new Error('disk write failed');
+        }
+        data.set(key, value);
+      }),
+      delete: vi.fn((key: string) => {
+        data.delete(key);
+      }),
+    };
+
+    let failEncrypt = false;
+    const secretStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value: string) => {
+          if (failEncrypt) {
+            throw new Error('encrypt error');
+          }
+          return Buffer.from(`enc:${value}`, 'utf-8');
+        },
+        decryptString: (value: Buffer) => value.toString('utf-8').replace(/^enc:/, ''),
+      },
+    });
+
+    expect(secretStore.saveApiKey('sk-v1').secretVersion).toBe(1);
+    failEncrypt = true;
+    failSet = true;
+
+    const status = secretStore.saveApiKey('sk-v2-session');
+    expect(status).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+    expect(data.has('ai.apiKey.encrypted')).toBe(false);
+    expect(data.get('ai.apiKey.version')).toBe(1);
+    expect(secretStore.getStatus()).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+    expect(secretStore.readApiKeySnapshot().status).toEqual({
+      hasKey: true,
+      storageMode: 'session-only',
+      canPersist: false,
+      secretVersion: 2,
+    });
+  });
 });

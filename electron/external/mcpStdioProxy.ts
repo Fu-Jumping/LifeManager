@@ -643,6 +643,23 @@ export const runMcpStdioProxy = async (
     return headers;
   };
 
+  const buildSessionCloseHeaders = (
+    bridge: BridgeDiscoveryRecord,
+    sessionId: string,
+  ): Record<string, string> => {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${bridge.token}`,
+      'Mcp-Session-Id': sessionId,
+    };
+    if (options.clientId) {
+      headers['X-LM-Client-Id'] = String(options.clientId);
+    }
+    if (options.scope) {
+      headers['X-LM-Scope'] = options.scope;
+    }
+    return headers;
+  };
+
   const postJsonRpcOnce = async (
     payload: unknown,
     bridge: BridgeDiscoveryRecord,
@@ -807,61 +824,60 @@ export const runMcpStdioProxy = async (
   let chain = Promise.resolve();
   const decoder = new StringDecoder('utf8');
 
-  await new Promise<void>((resolve, reject) => {
-    inputStream.on('data', (chunk: Buffer | string) => {
-      const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
-      buffer += text;
-      if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
-        buffer = '';
-        chain = chain.then(async () => {
-          writeLine(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: null,
-              error: { code: -32600, message: '请求行超过长度上限，已丢弃' },
-            }),
-          );
-        });
-        return;
-      }
-      let newlineIdx = buffer.indexOf('\n');
-      while (newlineIdx !== -1) {
-        const rawLine = buffer.slice(0, newlineIdx).trim();
-        buffer = buffer.slice(newlineIdx + 1);
-        if (rawLine) {
-          chain = chain.then(() => forwardLine(rawLine));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      inputStream.on('data', (chunk: Buffer | string) => {
+        const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+        buffer += text;
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+          buffer = '';
+          chain = chain.then(async () => {
+            writeLine(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32600, message: '请求行超过长度上限，已丢弃' },
+              }),
+            );
+          });
+          return;
         }
-        newlineIdx = buffer.indexOf('\n');
-      }
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          const rawLine = buffer.slice(0, newlineIdx).trim();
+          buffer = buffer.slice(newlineIdx + 1);
+          if (rawLine) {
+            chain = chain.then(() => forwardLine(rawLine));
+          }
+          newlineIdx = buffer.indexOf('\n');
+        }
+      });
+
+      inputStream.on('end', () => {
+        buffer += decoder.end();
+        const remaining = buffer.trim();
+        buffer = '';
+        if (remaining) {
+          chain = chain.then(() => forwardLine(remaining));
+        }
+        chain.then(resolve, reject);
+      });
+
+      inputStream.on('error', reject);
     });
-
-    inputStream.on('end', () => {
-      buffer += decoder.end();
-      const remaining = buffer.trim();
-      buffer = '';
-      if (remaining) {
-        chain = chain.then(() => forwardLine(remaining));
+  } finally {
+    if (mcpSessionId) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
+      try {
+        await fetchFn(targetUrl.toString(), {
+          method: 'DELETE',
+          headers: buildSessionCloseHeaders(currentBridge, mcpSessionId),
+          signal: controller.signal,
+        }).catch(() => {});
+      } finally {
+        clearTimeout(timer);
       }
-      chain.then(resolve, reject);
-    });
-
-    inputStream.on('error', reject);
-  });
-
-  if (mcpSessionId) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), MCP_DELETE_TIMEOUT_MS);
-    try {
-      await fetchFn(targetUrl.toString(), {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${currentBridge.token}`,
-          'Mcp-Session-Id': mcpSessionId,
-        },
-        signal: controller.signal,
-      }).catch(() => {});
-    } finally {
-      clearTimeout(timer);
     }
   }
 };

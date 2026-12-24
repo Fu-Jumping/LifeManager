@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import {
   applyChatCollectionMutation,
   isIncognitoChatSessionId,
@@ -8,8 +8,11 @@ import {
 } from '../../shared/ai/chatCollections';
 import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
 import { CompletedActionsCard } from '../../components/AIAssistant/CompletedActionsCard';
+import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
+import { ModelSelect } from '../../components/AIAssistant/ModelSelect';
 import { createStreamDeltaPump } from '../../components/AIAssistant/streamDeltaPump';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
+import { AI_QUICK_TASK_MODES } from '../../shared/ai/quickTaskModes';
 import type { AIActionExecution, AIChatMessage, AIChatSession } from '../../types/ai';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
 
@@ -377,5 +380,83 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
     expect(screen.getByTestId('ai-completed-action-open-exec-1')).toBeDisabled();
     fireEvent.click(screen.getByTestId('ai-completed-action-open-exec-1'));
     expect(onNavigateToTarget).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-12: keeps ComposerBar slash menu and ModelSelect popover open when native Escape fires during IME composition', () => {
+    const dispatchNativeEscape = (isComposing: boolean) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, 'isComposing', { value: isComposing });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+    };
+
+    const { unmount } = render(
+      <ComposerBar
+        value=""
+        model="gpt-4.1-mini"
+        modelOptions={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' }]}
+        modelOptionsLoading={false}
+        modelOptionsError={null}
+        modelOptionsNotConfigured={false}
+        reasoningEffort="default"
+        toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+        quickPhrases={[]}
+        slashModes={AI_QUICK_TASK_MODES}
+        busy={false}
+        onChange={vi.fn()}
+        onSend={vi.fn()}
+        onModelChange={vi.fn()}
+        onModelOptionsRefresh={vi.fn()}
+        onReasoningEffortChange={vi.fn()}
+        onToolStateChange={vi.fn()}
+        onQuickPhrase={vi.fn()}
+        onClearContext={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+
+    // 中文输入法候选框打开时按 Escape（原生 DOM event.isComposing === true）：不得关闭 `/` 菜单
+    dispatchNativeEscape(true);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+
+    // 退出组合态后按 Escape：正常关闭 `/` 菜单
+    dispatchNativeEscape(false);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    unmount();
+
+    // 同样验证 ModelSelect 的 capture-phase Escape 监听在原生 isComposing === true 时不关闭弹层且不清空搜索词
+    render(
+      <ModelSelect
+        model="gpt-4.1-mini"
+        options={[
+          { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+          { id: 'gpt-4.1', label: 'gpt-4.1' },
+        ]}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        onChange={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('ai-chat-model-trigger'));
+    const searchInput = screen.getByPlaceholderText('搜索模型…') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'gpt' } });
+    expect(searchInput.value).toBe('gpt');
+
+    dispatchNativeEscape(true);
+    expect(screen.getByPlaceholderText('搜索模型…')).toBeInTheDocument();
+    expect((screen.getByPlaceholderText('搜索模型…') as HTMLInputElement).value).toBe('gpt');
+
+    dispatchNativeEscape(false);
+    expect(screen.queryByPlaceholderText('搜索模型…')).not.toBeInTheDocument();
   });
 });

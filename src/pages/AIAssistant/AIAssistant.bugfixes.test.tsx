@@ -12,6 +12,7 @@ import {
 } from '../../shared/ai/chatCollections';
 import { AI_ASSISTANT_DRAFT_STORAGE_KEY } from '../../services/aiAssistantDraftStorage';
 import { resetRawDbSnapshotForTests } from '../../services/dbSnapshot';
+import { registerGlobalToastHandler } from '../../services/globalToast';
 import type { AgentPendingRunSummary, AgentRunInput, AgentRunResult } from '../../types/aiAgent';
 import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
 import type { AIChatStreamEvent } from '../../types/aiStream';
@@ -1752,5 +1753,601 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       '请确认以下已整理好的周计划建议。',
     );
     expect(api.dbChatMutate).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-8: cancels 180ms cancel-resume refresh timer on session switch, incognito toggle, and unmount so Session A pending card never overwrites Session B or incognito', async () => {
+    const baseRuntime = {
+      mode: 'standard' as const,
+      model: 'gpt-4.1-mini',
+      temperature: 0.7,
+      topP: 1,
+      streaming: false,
+      reasoningEffort: 'default' as const,
+      replyLength: 'detailed' as const,
+      autoCollapseThinking: true,
+    };
+    const baseTools = {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    };
+    const sessionA = {
+      id: 'session-cancel-a',
+      title: '会话A',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: baseRuntime,
+      toolState: baseTools,
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z',
+      archivedAt: null,
+    };
+    const sessionB = {
+      ...sessionA,
+      id: 'session-cancel-b',
+      title: '会话B',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+    };
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [sessionA, sessionB];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-cancel-a',
+        sessionId: sessionA.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        text: '会话A待审批消息',
+        blocks: [{ kind: 'text', text: '会话A待审批消息' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-cancel-b',
+        sessionId: sessionB.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:00.000Z',
+        text: '会话B正常历史消息',
+        blocks: [{ kind: 'text', text: '会话B正常历史消息' }],
+        status: 'complete',
+      },
+    ];
+    const pendingRunA: AgentPendingRunSummary = {
+      runId: 'run-cancel-a',
+      sessionId: sessionA.id,
+      assistantMessageId: 'msg-cancel-a',
+      status: 'awaiting_approval',
+      expiresAt: '2026-12-25T10:00:00.000Z',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-cancel-a',
+          toolName: 'task.create',
+          riskTier: 'tier_b',
+          label: '会话A专属审批卡',
+          summary: '会话A专属审批说明',
+          args: { title: '会话A任务' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-cancel-a',
+        },
+      ],
+    };
+
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      pendingRuns: [pendingRunA],
+      aiAgentResume: vi.fn(() => new Promise<AgentRunResult>(() => {
+        // 模拟在途恢复，等待用户点击停止生成
+      })),
+    });
+
+    const view = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('会话A专属审批卡')).toBeInTheDocument();
+
+    // 1. 点击「确认执行」-> 立刻点「停止生成」触发 180ms 刷新定时器 -> 立刻切到会话 B
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    const stopBtn = await screen.findByTestId('ai-chat-stop');
+    const listPendingMock = api.aiAgentListPending as ReturnType<typeof vi.fn>;
+    listPendingMock.mockClear();
+    await act(async () => {
+      fireEvent.click(stopBtn);
+    });
+
+    const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
+    const sessionBBtn = sidebarItems.find((item) => item.dataset.sessionId === sessionB.id);
+    expect(sessionBBtn).toBeDefined();
+    await act(async () => {
+      fireEvent.click(sessionBBtn!);
+    });
+    expect(await screen.findByText('会话B正常历史消息')).toBeInTheDocument();
+
+    // 等待超过 180ms：会话 A 的定时器已被取消，不会拉取会话 A 审批单，也不会覆盖会话 B
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+    expect(screen.queryByText('会话A专属审批卡')).not.toBeInTheDocument();
+    expect(
+      listPendingMock.mock.calls.some((call) => call[0] === sessionA.id),
+    ).toBe(false);
+
+    // 2. 切回会话 A，再次「确认执行」->「停止生成」-> 立刻切入无痕模式：会话 A 审批卡绝不泄漏进无痕模式
+    const sessionABtn = (await screen.findAllByTestId('ai-chat-sidebar-item')).find(
+      (item) => item.dataset.sessionId === sessionA.id,
+    );
+    await act(async () => {
+      fireEvent.click(sessionABtn!);
+    });
+    expect(await screen.findByText('会话A专属审批卡')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    const stopBtn2 = await screen.findByTestId('ai-chat-stop');
+    listPendingMock.mockClear();
+    await act(async () => {
+      fireEvent.click(stopBtn2);
+    });
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-composer-incognito-toggle'));
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+    expect(screen.queryByText('会话A专属审批卡')).not.toBeInTheDocument();
+    expect(listPendingMock).not.toHaveBeenCalled();
+
+    // 3. 退出无痕回到会话 A，再次「确认执行」->「停止生成」-> 立刻卸载页面：定时器必须被清理
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-composer-flag-incognito'));
+    });
+    expect(await screen.findByText('会话A专属审批卡')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    const stopBtn3 = await screen.findByTestId('ai-chat-stop');
+    listPendingMock.mockClear();
+    await act(async () => {
+      fireEvent.click(stopBtn3);
+    });
+    view.unmount();
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+    expect(listPendingMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-10: preserves unsent composer draft and localStorage backup when clicking save-to-note and sends full >1500-char reply (warning only when >20000 chars)', async () => {
+    const longReply = `${'这是一段完整的长篇学习指南与复盘总结内容。'.repeat(120)}【尾段完整标记】`;
+    expect(longReply.length).toBeGreaterThan(2200);
+    const hugeReply = `${'超长正文片段'.repeat(3500)}【超大尾段】`;
+    expect(hugeReply.length).toBeGreaterThan(20_000);
+
+    const dbSnapshot = createEmptyDbSnapshot();
+    const session = {
+      id: 'session-save-note-1',
+      title: '存入笔记草稿保护会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-long-guide',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:01:00.000Z',
+        text: longReply,
+        blocks: [{ kind: 'text', text: longReply }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-huge-guide',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:02:00.000Z',
+        text: hugeReply,
+        blocks: [{ kind: 'text', text: hugeReply }],
+        status: 'complete',
+      },
+    ];
+
+    const toasts: Array<{ type?: string; content: string }> = [];
+    const unregisterToast = registerGlobalToastHandler((payload) => {
+      toasts.push(payload);
+    });
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      aiAgentRun: vi.fn(async (input: AgentRunInput) => ({
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? 'run-save-note',
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已为你整理好笔记保存卡片。',
+        toolTrace: [],
+        usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+        error: null,
+      })),
+    });
+
+    try {
+      render(
+        <AntdApp>
+          <AIAssistantPage surfaceMode="workbench" />
+        </AntdApp>,
+      );
+
+      await screen.findAllByTestId('ai-msg-save-to-note');
+      const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+      const unsentDraft = '这是我还没发出去的多段追问草稿，千万别清掉！';
+      await act(async () => {
+        fireEvent.change(textbox, { target: { value: unsentDraft } });
+      });
+      await act(async () => {
+        fireEvent.blur(textbox);
+      });
+      expect(textbox).toHaveValue(unsentDraft);
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain(unsentDraft);
+
+      // 1. 点击 >1500 字回复的「存入笔记」：不截断、不弹窗误报、不清空输入框草稿与 localStorage
+      const saveBtns = await screen.findAllByTestId('ai-msg-save-to-note');
+      await act(async () => {
+        fireEvent.click(saveBtns[0]!);
+      });
+      await waitFor(() => {
+        expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
+      });
+      const firstInput = (api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as AgentRunInput;
+      expect(firstInput.input).toContain('【尾段完整标记】');
+      expect(textbox).toHaveValue(unsentDraft);
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain(unsentDraft);
+      expect(toasts).toHaveLength(0);
+
+      // 2. 点击 >20,000 字回复的「存入笔记」：按安全上限截断并显式给出 warning 提示，仍保留未发送草稿
+      const saveBtnsAfter = await screen.findAllByTestId('ai-msg-save-to-note');
+      await act(async () => {
+        fireEvent.click(saveBtnsAfter[1]!);
+      });
+      await waitFor(() => {
+        expect(api.aiAgentRun).toHaveBeenCalledTimes(2);
+      });
+      const secondInput = (api.aiAgentRun as ReturnType<typeof vi.fn>).mock.calls[1]?.[0] as AgentRunInput;
+      expect(secondInput.input).not.toContain('【超大尾段】');
+      expect(toasts).toContainEqual(
+        expect.objectContaining({
+          type: 'warning',
+          content: expect.stringContaining('20,000'),
+        }),
+      );
+      expect(textbox).toHaveValue(unsentDraft);
+      expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toContain(unsentDraft);
+    } finally {
+      unregisterToast();
+    }
+  });
+
+  it('AIFE-11: serializes rapid double-click pin toggles per session and prevents stale readActiveSessions from resurrecting deleted sessions', async () => {
+    const baseRuntime = {
+      mode: 'standard' as const,
+      model: 'gpt-4.1-mini',
+      temperature: 0.7,
+      topP: 1,
+      streaming: false,
+      reasoningEffort: 'default' as const,
+      replyLength: 'detailed' as const,
+      autoCollapseThinking: true,
+    };
+    const baseTools = {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    };
+    const sessionA = {
+      id: 'sess-race-a',
+      title: '会话A',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: baseRuntime,
+      toolState: baseTools,
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z',
+      archivedAt: null,
+    };
+    const sessionB = {
+      ...sessionA,
+      id: 'sess-race-b',
+      title: '会话B',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+    };
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [sessionA, sessionB];
+
+    let deferPinMutate = false;
+    let releasePinMutate: (() => void) | null = null;
+    let deferNextActiveSessionsRead = false;
+    let releaseStaleRead: (() => void) | null = null;
+    const pinCalls: Array<{ sessionId: string; pinned: boolean }> = [];
+
+    const api = setupElectronApi(dbSnapshot, { withAgentRuntime: true });
+    const rawChatMutate = api.dbChatMutate as (mutation: ChatCollectionMutation) => Promise<unknown>;
+    const rawChatRead = api.dbChatRead as (req: ChatCollectionReadRequest) => Promise<unknown>;
+
+    api.dbChatMutate = vi.fn(async (mutation: ChatCollectionMutation) => {
+      if (mutation.type === 'setSessionPinned') {
+        pinCalls.push({ sessionId: mutation.sessionId, pinned: mutation.pinned });
+        if (deferPinMutate) {
+          deferPinMutate = false;
+          await new Promise<void>((resolve) => {
+            releasePinMutate = resolve;
+          });
+        }
+      }
+      return rawChatMutate(mutation);
+    });
+
+    api.dbChatRead = vi.fn(async (req: ChatCollectionReadRequest) => {
+      if (req.target === 'activeSessions' && deferNextActiveSessionsRead) {
+        deferNextActiveSessionsRead = false;
+        const staleSnapshot = await rawChatRead(req);
+        await new Promise<void>((resolve) => {
+          releaseStaleRead = resolve;
+        });
+        return staleSnapshot;
+      }
+      return rawChatRead(req);
+    });
+
+    render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" />
+      </AntdApp>,
+    );
+
+    const findPinBtn = async (id: string) => {
+      const buttons = await screen.findAllByTestId('ai-chat-sidebar-pin');
+      const matched = buttons.find((btn) => btn.getAttribute('data-session-id') === id);
+      expect(matched).toBeDefined();
+      return matched!;
+    };
+
+    // 1. 同一帧快速双击 Pin：单会话互斥锁只放行第一次 setSessionPinned(true)，不会发出两次 true
+    deferPinMutate = true;
+    const pinBtnA = await findPinBtn(sessionA.id);
+    await act(async () => {
+      fireEvent.click(pinBtnA);
+      fireEvent.click(pinBtnA);
+    });
+    expect(pinCalls).toEqual([{ sessionId: sessionA.id, pinned: true }]);
+
+    await act(async () => {
+      releasePinMutate?.();
+    });
+    await waitFor(() => {
+      expect(dbSnapshot.aiChatSessions.find((s) => s.id === sessionA.id)?.pinned).toBe(true);
+    });
+
+    // 第一次完成后再次点击 Pin：可靠切回 pinned: false
+    const pinBtnAAfter = await findPinBtn(sessionA.id);
+    await act(async () => {
+      fireEvent.click(pinBtnAAfter);
+    });
+    await waitFor(() => {
+      expect(pinCalls).toEqual([
+        { sessionId: sessionA.id, pinned: true },
+        { sessionId: sessionA.id, pinned: false },
+      ]);
+      expect(dbSnapshot.aiChatSessions.find((s) => s.id === sessionA.id)?.pinned).toBe(false);
+    });
+
+    // 2. 会话 A 置顶触发的 readActiveSessions 慢返回（含旧列表 [A, B]），期间删除会话 B 先完成：
+    //    随后旧 readActiveSessions 晚到，单调 listSeq 必须丢弃过期列表，绝不复活已删的会话 B！
+    deferNextActiveSessionsRead = true;
+    await act(async () => {
+      fireEvent.click(await findPinBtn(sessionA.id));
+    });
+    await waitFor(() => {
+      expect(releaseStaleRead).not.toBeNull();
+    });
+
+    // 删除会话 B 并确认
+    const deleteBtns = screen.getAllByTestId('ai-chat-sidebar-delete');
+    const deleteBtnB = deleteBtns.find((btn) => btn.getAttribute('data-session-id') === sessionB.id);
+    expect(deleteBtnB).toBeDefined();
+    await act(async () => {
+      fireEvent.click(deleteBtnB!);
+    });
+    const deleteModal = await screen.findByTestId('ai-delete-session-modal');
+    await act(async () => {
+      fireEvent.click(deleteModal.querySelector('button.lm-ds-btn--danger') ?? screen.getByRole('button', { name: '确认删除' }));
+    });
+    await waitFor(() => {
+      const ids = screen
+        .getAllByTestId('ai-chat-sidebar-item')
+        .map((el) => el.getAttribute('data-session-id'));
+      expect(ids).toEqual([sessionA.id]);
+    });
+
+    // 放行会话 A 滞后的 readActiveSessions（其中仍带有 sessionB）：会话 B 绝不能复活
+    await act(async () => {
+      releaseStaleRead?.();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const finalIds = screen
+      .getAllByTestId('ai-chat-sidebar-item')
+      .map((el) => el.getAttribute('data-session-id'));
+    expect(finalIds).toEqual([sessionA.id]);
+  });
+
+  it('SHELL-10: blocks global Ctrl+K and Ctrl+Shift+N shortcuts behind open modals, during IME composition, on key repeat, and when defaultPrevented', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const session = {
+      id: 'session-shell-10',
+      title: '快捷键拦截验证会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-shell-10-1',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:01:00.000Z',
+        text: '快捷键拦截期间应保持在当前会话。',
+        blocks: [{ kind: 'text', text: '快捷键拦截期间应保持在当前会话。' }],
+        status: 'complete',
+      },
+    ];
+
+    setupElectronApi(dbSnapshot, { withAgentRuntime: true });
+
+    render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('快捷键拦截期间应保持在当前会话。')).toBeInTheDocument();
+
+    // 先收起侧栏，便于断言 Ctrl+K 是否误展开
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-toggle'));
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+
+    // 1. 存在可见 AntD 弹窗覆盖层时，Ctrl+K / Ctrl+Shift+N 必须全部被拦截
+    const antModalWrap = document.createElement('div');
+    antModalWrap.className = 'ant-modal-wrap';
+    antModalWrap.innerHTML = '<div class="ant-modal">外部弹窗</div>';
+    document.body.appendChild(antModalWrap);
+
+    try {
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+        fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+      });
+      expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+      expect(screen.getByText('快捷键拦截期间应保持在当前会话。')).toBeInTheDocument();
+    } finally {
+      antModalWrap.remove();
+    }
+
+    // 2. 存在可见 Mermaid 放大模态框（role="dialog" aria-modal="true"）时，同样拦截
+    const mermaidModal = document.createElement('div');
+    mermaidModal.className = 'aiwb-mermaid__modal';
+    mermaidModal.setAttribute('role', 'dialog');
+    mermaidModal.setAttribute('aria-modal', 'true');
+    document.body.appendChild(mermaidModal);
+
+    try {
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+        fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+      });
+      expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+      expect(screen.getByText('快捷键拦截期间应保持在当前会话。')).toBeInTheDocument();
+    } finally {
+      mermaidModal.remove();
+    }
+
+    // 3. 原生 IME 组合态（isComposing: true）、长按重复（repeat: true）、已 defaultPrevented 均不得触发
+    const imeKeyEvent = new KeyboardEvent('keydown', {
+      key: 'k',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(imeKeyEvent, 'isComposing', { value: true });
+    await act(async () => {
+      window.dispatchEvent(imeKeyEvent);
+    });
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true, repeat: true });
+      fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true, repeat: true });
+    });
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByText('快捷键拦截期间应保持在当前会话。')).toBeInTheDocument();
+
+    const preventBefore = (event: KeyboardEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', preventBefore, true);
+    try {
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      });
+      expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'false');
+    } finally {
+      window.removeEventListener('keydown', preventBefore, true);
+    }
+
+    // 4. 关闭弹窗且无 IME / repeat / defaultPrevented 时，Ctrl+K 与 Ctrl+Shift+N 恢复正常
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    });
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'true');
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+    });
+    expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();
   });
 });

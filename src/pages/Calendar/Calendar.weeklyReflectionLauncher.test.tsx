@@ -243,6 +243,11 @@ describe('CalendarPage weekly reflection launcher', () => {
         'letter-1',
         expect.objectContaining({ status: 'confirmed', confirmedTaskId: 'task-1' }),
         expect.any(String),
+        expect.objectContaining({
+          status: 'suggested',
+          generatedAt: '2026-03-08T20:00:00.000Z',
+          updatedAt: '2026-03-08T20:00:00.000Z',
+        }),
       );
     });
   });
@@ -415,5 +420,88 @@ describe('CalendarPage weekly reflection launcher', () => {
     const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 即使选中周一 03-16，真实今天为周三 03-18 -> 滚动窗口 03-12 至 03-18
     expect(launcher.textContent).toContain('2026-03-12 至 2026-03-18');
+  });
+
+  it('AIFE-7: rejects confirming a soft-deleted letter in WeeklyReflectionLauncherModal and refreshes live on DB_UPDATED_EVENT', async () => {
+    const initialLetter = createLetter();
+    let currentLetters: ReflectionLetter[] = [initialLetter];
+    listActiveReflectionLettersMock.mockImplementation(async () => currentLetters);
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
+    fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
+    const actionModal = await screen.findByTestId('weekly-reflection-launcher-action-modal');
+    const actionFooter = actionModal.querySelector('.paper-modal__footer')!;
+
+    // 模拟在弹窗打开期间后台软删该复盘信
+    currentLetters = [];
+    fireEvent.click(within(actionFooter).getByTestId('weekly-reflection-launcher-confirm-action'));
+
+    const errBanner = await screen.findByTestId('weekly-reflection-launcher-action-error-in-modal');
+    expect(errBanner.textContent).toContain('删除');
+    expect(saveTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+  });
+
+  it('AIFE-7: rejects undoing a regenerated same-week letter and syncs live when reflectionLetters DB_UPDATED_EVENT arrives', async () => {
+    const confirmedLetter = createLetter({
+      suggestedAction: {
+        title: '旧版行动',
+        status: 'confirmed',
+        confirmedTaskId: 'task-old-1',
+        actionExecutionId: 'exec-old-1',
+      },
+    });
+    const regeneratedLetter = createLetter({
+      generatedAt: '2026-03-08T23:00:00.000Z',
+      updatedAt: '2026-03-08T23:00:00.000Z',
+      suggestedAction: {
+        title: '新版重生成行动',
+        status: 'suggested',
+      },
+    });
+    let currentLetters: ReflectionLetter[] = [confirmedLetter];
+    listActiveReflectionLettersMock.mockImplementation(async () => currentLetters);
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
+    const undoBtn = await screen.findByTestId('weekly-reflection-undo-action');
+
+    // 同周复盘在后台被重新生成（保留 id 但重置状态与生成时间）
+    currentLetters = [regeneratedLetter];
+    fireEvent.click(undoBtn);
+
+    const errBanner = await screen.findByTestId('weekly-reflection-launcher-action-error');
+    expect(errBanner.textContent).toContain('重新生成');
+    expect(softDeleteTaskMock).not.toHaveBeenCalled();
+    expect(updateReflectionLetterActionMock).not.toHaveBeenCalled();
+
+    // 列表已被刷新到最新状态（待确认）
+    await waitFor(() => {
+      expect(screen.getByTestId('weekly-reflection-letter-status-letter-1').textContent).toBe('待确认');
+    });
+
+    // 外部删除广播触发 DB_UPDATED_EVENT -> 弹窗即时刷新移除已删信件
+    currentLetters = [];
+    window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'reflectionLetters' } }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('weekly-reflection-letter-view-letter-1')).not.toBeInTheDocument();
+    });
   });
 });

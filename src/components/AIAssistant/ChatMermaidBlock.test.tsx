@@ -177,6 +177,7 @@ describe('ChatMermaidBlock', () => {
       expect.objectContaining({
         startOnLoad: false,
         securityLevel: 'strict',
+        suppressErrorRendering: true,
         theme: 'base',
         themeVariables: expect.objectContaining({
           background: '#1e1c1a',
@@ -184,5 +185,63 @@ describe('ChatMermaidBlock', () => {
         }),
       }),
     );
+  });
+
+  it('AIFE-9: rewrites scoped #<id> selectors inside <style> in zoom modal while preserving hex colors', async () => {
+    document.documentElement.setAttribute('data-color-mode', 'dark');
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="ai-chat-mermaid-svg-99" data-testid="mock-mermaid-svg">',
+        '<style>#ai-chat-mermaid-svg-99{font-family:sans-serif;color:#eceae6;}#ai-chat-mermaid-svg-99 .node rect{fill:#252320;stroke:#48443d;}#ai-chat-mermaid-svg-99 .edge{marker-end:url(#ai-chat-mermaid-svg-99_arrow);}#ai-chat-mermaid-svg-99:hover{opacity:1;}</style>',
+        '<defs><marker id="ai-chat-mermaid-svg-99_arrow" /></defs>',
+        '<path marker-end="url(#ai-chat-mermaid-svg-99_arrow)" />',
+        '</svg>',
+      ].join(''),
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放大查看图表' }));
+    const dialog = screen.getByRole('dialog');
+    const modalSvg = dialog.querySelector('.aiwb-mermaid__modal-body svg');
+    expect(modalSvg?.getAttribute('id')).toBe('aiwb-mermaid-modal-ai-chat-mermaid-svg-99');
+
+    const modalStyle = modalSvg?.querySelector('style')?.textContent ?? '';
+    expect(modalStyle).toContain('#aiwb-mermaid-modal-ai-chat-mermaid-svg-99{');
+    expect(modalStyle).toContain('#aiwb-mermaid-modal-ai-chat-mermaid-svg-99 .node rect{fill:#252320;stroke:#48443d;}');
+    expect(modalStyle).toContain('url(#aiwb-mermaid-modal-ai-chat-mermaid-svg-99_arrow)');
+    expect(modalStyle).toContain('#aiwb-mermaid-modal-ai-chat-mermaid-svg-99:hover{opacity:1;}');
+    // 原未加前缀的 #<id> 选择器不应残留，且不能发生二次加前缀
+    expect(modalStyle).not.toContain('aiwb-mermaid-modal-aiwb-mermaid-modal-');
+    expect(modalStyle).not.toMatch(/(?<!aiwb-mermaid-modal-)#ai-chat-mermaid-svg-99\b/);
+    // 主题色十六进制值必须原样保留
+    expect(modalStyle).toContain('#eceae6');
+    expect(modalStyle).toContain('#252320');
+    expect(modalStyle).toContain('#48443d');
+  });
+
+  it('AIFE-9: removes orphaned Mermaid error SVG containers appended to document.body when mermaid.render throws', async () => {
+    let leakedRenderId = '';
+    mermaidRender.mockImplementationOnce(async (renderId: string) => {
+      leakedRenderId = renderId;
+      const wrapper = document.createElement('div');
+      wrapper.id = `d${renderId}`;
+      wrapper.innerHTML = `<svg id="${renderId}"><text>Syntax error in text</text></svg>`;
+      document.body.appendChild(wrapper);
+      throw new Error('Draw failure');
+    });
+
+    render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('图表渲染失败')).toBeInTheDocument();
+    });
+    expect(leakedRenderId).toMatch(/^ai-chat-mermaid-svg-/);
+    expect(document.getElementById(`d${leakedRenderId}`)).toBeNull();
+    expect(document.getElementById(leakedRenderId)).toBeNull();
   });
 });

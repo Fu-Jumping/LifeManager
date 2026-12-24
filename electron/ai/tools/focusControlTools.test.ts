@@ -5,7 +5,10 @@ import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived
 import { createFocusSessionRuntime, type FocusSessionRuntime } from '../../focusSessionRuntime';
 import type { FocusFloatingWindowManager } from '../../focusFloatingWindow';
 import { executeAgentUndoToken } from './agentUndo';
-import { createFocusControlTools } from './focusControlTools';
+import {
+  createFocusControlTools,
+  MAX_FOCUS_DURATION_SECONDS,
+} from './focusControlTools';
 import type { AgentToolContext } from './toolContract';
 import { createAgentToolRegistry } from './toolRegistry';
 
@@ -430,5 +433,130 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
     expect(db.dailyStats).toEqual([]);
     expect(db.tasks[0]?.timeSpent).toBe(15);
     expect(db.progressRecords).toHaveLength(0);
+  });
+
+  it('AIBE-8: gates ALL 6 focus.* tools behind HITL needs_approval when isProactiveSuggestion=true and rejects >21600s bounds', async () => {
+    const savedLogs: Array<Omit<FocusLog, 'id'>> = [];
+    let fakeNowMs = new Date('2026-12-18T10:00:00.000Z').getTime();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async (log) => {
+        savedLogs.push(log);
+      },
+      now: () => fakeNowMs,
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+    const { manager, state } = createStubFloatingManager();
+
+    const bus = createAgentToolRegistry(
+      createFocusControlTools({ focusRuntime: runtime, focusFloatingManager: manager }),
+    );
+    const proactive = (approvedId?: string) =>
+      makeContext({
+        isProactiveSuggestion: true,
+        ...(approvedId ? { approvedToolCallIds: new Set([approvedId]) } : {}),
+      });
+
+    // 1. focus.set_idle_preview
+    const previewDraft = await bus.executeToolCall(
+      { id: 'p-preview', name: 'focus.set_idle_preview', args: { mode: 'custom', customMinutes: 40 } },
+      proactive(),
+    );
+    expect(previewDraft.kind).toBe('needs_approval');
+    expect(runtime.getSnapshot().customMinutes).toBe(25);
+    const previewOk = await bus.executeToolCall(
+      { id: 'p-preview', name: 'focus.set_idle_preview', args: { mode: 'custom', customMinutes: 40 } },
+      proactive('p-preview'),
+    );
+    expect(previewOk.kind).toBe('ok');
+    expect(runtime.getSnapshot().customMinutes).toBe(40);
+
+    // 2. focus.start
+    const startDraft = await bus.executeToolCall(
+      { id: 'p-start', name: 'focus.start', args: { mode: 'custom', customMinutes: 40 } },
+      proactive(),
+    );
+    expect(startDraft.kind).toBe('needs_approval');
+    expect(runtime.getSnapshot().status).toBe('idle');
+    const startOk = await bus.executeToolCall(
+      { id: 'p-start', name: 'focus.start', args: { mode: 'custom', customMinutes: 40 } },
+      proactive('p-start'),
+    );
+    expect(startOk.kind).toBe('ok');
+    expect(runtime.getSnapshot().status).toBe('running');
+
+    // 3. focus.pause
+    fakeNowMs += 90_000;
+    const pauseDraft = await bus.executeToolCall(
+      { id: 'p-pause', name: 'focus.pause', args: {} },
+      proactive(),
+    );
+    expect(pauseDraft.kind).toBe('needs_approval');
+    expect(runtime.getSnapshot().status).toBe('running');
+    const pauseOk = await bus.executeToolCall(
+      { id: 'p-pause', name: 'focus.pause', args: {} },
+      proactive('p-pause'),
+    );
+    expect(pauseOk.kind).toBe('ok');
+    expect(runtime.getSnapshot().status).toBe('paused');
+
+    // 4. focus.resume
+    const resumeDraft = await bus.executeToolCall(
+      { id: 'p-resume', name: 'focus.resume', args: {} },
+      proactive(),
+    );
+    expect(resumeDraft.kind).toBe('needs_approval');
+    expect(runtime.getSnapshot().status).toBe('paused');
+    const resumeOk = await bus.executeToolCall(
+      { id: 'p-resume', name: 'focus.resume', args: {} },
+      proactive('p-resume'),
+    );
+    expect(resumeOk.kind).toBe('ok');
+    expect(runtime.getSnapshot().status).toBe('running');
+
+    // 5. focus.stop
+    fakeNowMs += 90_000;
+    const stopDraft = await bus.executeToolCall(
+      { id: 'p-stop', name: 'focus.stop', args: { save: true, completed: false } },
+      proactive(),
+    );
+    expect(stopDraft.kind).toBe('needs_approval');
+    expect(runtime.getSnapshot().status).toBe('running');
+    expect(savedLogs).toHaveLength(0);
+    const stopOk = await bus.executeToolCall(
+      { id: 'p-stop', name: 'focus.stop', args: { save: true, completed: false } },
+      proactive('p-stop'),
+    );
+    expect(stopOk.kind).toBe('ok');
+    expect(runtime.getSnapshot().status).toBe('idle');
+    expect(savedLogs).toHaveLength(1);
+
+    // 6. focus.floating_control
+    const floatDraft = await bus.executeToolCall(
+      { id: 'p-float', name: 'focus.floating_control', args: { action: 'show' } },
+      proactive(),
+    );
+    expect(floatDraft.kind).toBe('needs_approval');
+    expect(state.visible).toBe(false);
+    const floatOk = await bus.executeToolCall(
+      { id: 'p-float', name: 'focus.floating_control', args: { action: 'show' } },
+      proactive('p-float'),
+    );
+    expect(floatOk.kind).toBe('ok');
+    expect(state.visible).toBe(true);
+
+    // Upper bound validation on initialTimeSeconds & remainingSeconds
+    const badStart = await bus.executeToolCall(
+      { id: 'b-start', name: 'focus.start', args: { mode: 'custom', initialTimeSeconds: MAX_FOCUS_DURATION_SECONDS + 1 } },
+      makeContext(),
+    );
+    expect(badStart).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const badPreview = await bus.executeToolCall(
+      { id: 'b-prev', name: 'focus.set_idle_preview', args: { mode: 'custom', remainingSeconds: MAX_FOCUS_DURATION_SECONDS + 60 } },
+      makeContext(),
+    );
+    expect(badPreview).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
   });
 });

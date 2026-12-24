@@ -8,6 +8,25 @@ const readInlineRawDbSnapshotPromise = (): Promise<Partial<DBData> | undefined> 
   return window.__lmRawDbSnapshotPromise ?? null;
 };
 
+const clearInlineRawDbSnapshotPromise = (
+  expectedPromise?: Promise<Partial<DBData> | undefined> | null,
+): void => {
+  if (typeof window === 'undefined') return;
+  if (expectedPromise && window.__lmRawDbSnapshotPromise !== expectedPromise) {
+    return;
+  }
+  try {
+    window.__lmRawDbSnapshotPromise = undefined;
+  } catch {
+    // Ignore non-writable window property in constrained test setups.
+  }
+  try {
+    delete window.__lmRawDbSnapshotPromise;
+  } catch {
+    // The inline boot promise may already be non-configurable in some test setups.
+  }
+};
+
 export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> => {
   if (!window.electronAPI?.dbRead) {
     return undefined;
@@ -25,6 +44,9 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
   const trackedPromise = snapshotPromise
     .then((snapshot) => snapshot as Partial<DBData> | undefined)
     .catch((error) => {
+      if (inlinePromise) {
+        clearInlineRawDbSnapshotPromise(inlinePromise);
+      }
       if (inflightRawDbSnapshotPromise === trackedPromise) {
         inflightRawDbSnapshotPromise = null;
       }
@@ -42,14 +64,7 @@ export const prewarmRawDbSnapshot = async (): Promise<void> => {
 
 export const invalidateRawDbSnapshot = (): void => {
   inflightRawDbSnapshotPromise = null;
-
-  if (typeof window !== 'undefined') {
-    try {
-      delete window.__lmRawDbSnapshotPromise;
-    } catch {
-      // The inline boot promise may already be non-configurable in some test setups.
-    }
-  }
+  clearInlineRawDbSnapshotPromise();
 };
 
 export const resetRawDbSnapshotForTests = (): void => {

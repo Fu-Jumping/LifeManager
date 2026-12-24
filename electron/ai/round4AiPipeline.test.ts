@@ -5,11 +5,20 @@ import { createXmlToolTagStreamFilter, parseXmlToolCalls } from './xmlReactFallb
 import { compactConversationHistory, pruneToolObservations } from './agent/contextHygiene';
 import { isReflectionGenerationInFlight, runWithReflectionLock } from './reflectionLock';
 import {
+  ChatCompletionsSseAccumulator,
+  ProviderStreamTruncatedError,
+  ResponsesSseAccumulator,
   parseChatCompletionsAgentStep,
   parseResponsesAgentStep,
   parseResponsesStructuredBodyWithMeta,
 } from './providers/structuredOutput';
-import { getJson, postJson } from './providers/httpTransport';
+import {
+  createStreamTimeoutController,
+  getJson,
+  postJson,
+  readAgentStepStreamingBody,
+  readAndParseStreamingBody,
+} from './providers/httpTransport';
 import { applyAgentUndoTokenToDraft } from './tools/agentUndo';
 import type { DBData } from '../../src/types';
 
@@ -203,5 +212,120 @@ describe('Round 4 Slice B — AI pipeline hardening', () => {
       expect(res.status).toBe(200);
     }
     expect(fetchSpy).toHaveBeenCalledTimes(allowedUrls.length);
+  });
+
+  it('AIBE-9: detects premature SSE EOF without stream terminator across Chat Completions and Responses API instead of masking as finishReason stop', async () => {
+    // 1. Chat Completions SSE truncated after partial delta (no finish_reason, no [DONE])
+    const truncatedChatSse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"先整理思路"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"今天帮你整理了三件事：1."}}]}',
+      '',
+    ].join('\n');
+    expect(() => parseChatCompletionsAgentStep(truncatedChatSse)).toThrow(ProviderStreamTruncatedError);
+    try {
+      parseChatCompletionsAgentStep(truncatedChatSse);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ProviderStreamTruncatedError);
+      expect((error as { reasoning?: string }).reasoning).toBe('先整理思路');
+    }
+
+    // 2. Chat Completions mid-frame truncated JSON at EOF throws ProviderStreamTruncatedError
+    const midFrameChatAcc = new ChatCompletionsSseAccumulator();
+    midFrameChatAcc.push('data: {"choices":[{"delta":{"content":"前半句"}}]}\n\n');
+    midFrameChatAcc.push('data: {"choices":[{"delta":{"content":"被腰斩');
+    expect(() => midFrameChatAcc.finalizeAgentStep()).toThrow(ProviderStreamTruncatedError);
+
+    // 3. Responses API SSE truncated without response.completed / response.incomplete
+    const truncatedResponsesSse = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"思考到一半"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":"回复到一半"}',
+      '',
+    ].join('\n');
+    expect(() => parseResponsesAgentStep(truncatedResponsesSse)).toThrow(ProviderStreamTruncatedError);
+    try {
+      parseResponsesAgentStep(truncatedResponsesSse);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ProviderStreamTruncatedError);
+      expect((error as { reasoning?: string }).reasoning).toBe('思考到一半');
+    }
+
+    // 4. httpTransport readAgentStepStreamingBody rejects truncated half-XML stream and empty text/event-stream EOF
+    const makeStreamRes = (chunks: string[]) => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+
+    const emittedVisible: string[] = [];
+    await expect(
+      readAgentStepStreamingBody(
+        makeStreamRes([
+          'data: {"choices":[{"delta":{"content":"好的<tool_call>{\\"name\\":\\"task.create\\""}}]}\n\n',
+        ]),
+        'chat-completions',
+        createStreamTimeoutController(),
+        { onTextDelta: (c) => emittedVisible.push(c) },
+        false,
+      ),
+    ).rejects.toBeInstanceOf(ProviderStreamTruncatedError);
+    expect(emittedVisible.join('')).not.toContain('<tool_call>');
+
+    await expect(
+      readAgentStepStreamingBody(
+        makeStreamRes([]),
+        'responses',
+        createStreamTimeoutController(),
+        undefined,
+        false,
+      ),
+    ).rejects.toBeInstanceOf(ProviderStreamTruncatedError);
+
+    await expect(
+      readAndParseStreamingBody(
+        makeStreamRes([
+          'event: response.output_text.delta\ndata: {"delta":"{\\"ok\\":true}"}\n\n',
+        ]),
+        'responses',
+        createStreamTimeoutController(),
+        undefined,
+        'structured',
+      ),
+    ).rejects.toBeInstanceOf(ProviderStreamTruncatedError);
+
+    // 5. Standard valid terminators keep working 100% (finish_reason-only, [DONE]-only, response.completed, response.incomplete)
+    const chatFinishOnly = parseChatCompletionsAgentStep(
+      'data: {"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}\n\n',
+    );
+    expect(chatFinishOnly.text).toBe('完成');
+    expect(chatFinishOnly.finishReason).toBe('stop');
+
+    const chatDoneOnly = parseChatCompletionsAgentStep(
+      'data: {"choices":[{"delta":{"content":"完成"}}]}\n\ndata: [DONE]\n\n',
+    );
+    expect(chatDoneOnly.text).toBe('完成');
+    expect(chatDoneOnly.finishReason).toBe('stop');
+
+    const respIncAcc = new ResponsesSseAccumulator();
+    respIncAcc.push(
+      'event: response.output_text.delta\ndata: {"delta":"部分"}\n\nevent: response.incomplete\ndata: {"response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n\n',
+    );
+    expect(respIncAcc.finalizeAgentStep()).toMatchObject({
+      text: '部分',
+      finishReason: 'max_output_tokens',
+    });
   });
 });

@@ -26,6 +26,7 @@ import {
     resolveReflectionWindow,
 } from '../../../services/reflectionWindow';
 import { listActiveReflectionLetters } from '../../../commands/reflectionLetters';
+import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
 import { readSettingsSnapshot } from '../../../services/settingsSnapshot';
 import { updateDeviceSettings } from '../../../commands/settings';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
@@ -97,6 +98,16 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const actionBusyRef = useRef(false);
     const launchRef = useRef(false);
     const scheduleSavingRef = useRef(false);
+    const refreshSeqRef = useRef(0);
+    const actionModalLetterRef = useRef<ReflectionLetter | null>(null);
+    const actionModalOpenRef = useRef(false);
+
+    useEffect(() => {
+        actionModalOpenRef.current = actionModalOpen;
+        if (!actionModalOpen) {
+            actionModalLetterRef.current = null;
+        }
+    }, [actionModalOpen]);
 
     useEffect(() => {
         if (typeof dayStartHour === 'number') {
@@ -111,13 +122,42 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     );
     const reflectionWindow = useMemo(() => resolveReflectionWindow(anchor), [anchor]);
 
-    const refreshLetters = useCallback(async () => {
+    const refreshLetters = useCallback(async (opts?: { externalSync?: boolean }) => {
+        const seq = ++refreshSeqRef.current;
         try {
-            setLetters(await listActiveReflectionLetters());
+            const nextLetters = await listActiveReflectionLetters();
+            if (seq !== refreshSeqRef.current) {
+                return;
+            }
+            setLetters(nextLetters);
+            if (opts?.externalSync && actionModalOpenRef.current && actionModalLetterRef.current) {
+                const openingLetter = actionModalLetterRef.current;
+                const latest = nextLetters.find((item) => item.id === openingLetter.id);
+                if (!latest) {
+                    setActionModalOpen(false);
+                    setSelectedLetterId(null);
+                    setActionError('这份复盘已被删除，已为你刷新最新列表');
+                } else if (
+                    latest.generatedAt !== openingLetter.generatedAt
+                    || latest.updatedAt !== openingLetter.updatedAt
+                    || latest.suggestedAction.status !== 'suggested'
+                ) {
+                    setActionModalOpen(false);
+                    setActionError(
+                        latest.generatedAt !== openingLetter.generatedAt
+                            ? '本周复盘已被重新生成替换，已为你刷新最新复盘'
+                            : '这份复盘的行动状态已在其他地方更新，已为你刷新列表',
+                    );
+                }
+            }
         } catch (error) {
-            setActionError(toAppUserFriendlyError(error, '加载历史复盘失败'));
+            if (seq === refreshSeqRef.current) {
+                setActionError(toAppUserFriendlyError(error, '加载历史复盘失败'));
+            }
         } finally {
-            setLoading(false);
+            if (seq === refreshSeqRef.current) {
+                setLoading(false);
+            }
         }
     }, []);
 
@@ -127,6 +167,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         }
         setSelectedLetterId(null);
         setActionModalOpen(false);
+        actionModalLetterRef.current = null;
         setActionError(null);
         actionBusyRef.current = false;
         launchRef.current = false;
@@ -146,6 +187,21 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 setActionError(toAppUserFriendlyError(error, '加载周复盘提醒设置失败，已保持默认状态'));
             }
         })();
+
+        const handleDbUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+            if (detail?.key && detail.key !== 'reflectionLetters' && detail.key !== 'all') {
+                return;
+            }
+            if (actionBusyRef.current) {
+                return;
+            }
+            void refreshLetters({ externalSync: true });
+        };
+        window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+        return () => {
+            window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+        };
     }, [visible, refreshLetters]);
 
     const currentWindowLetter = letters.find(
@@ -173,6 +229,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const openActionModal = (letter: ReflectionLetter) => {
         if (actionBusyRef.current) return;
         setActionError(null);
+        actionModalLetterRef.current = letter;
         setActionDraftTitle(
             letter.suggestedAction.rewrittenTitle ?? letter.suggestedAction.title,
         );
@@ -180,7 +237,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const handleConfirmAction = async () => {
-        if (!actionModalOpen || !selectedLetter || actionBusyRef.current || actionBusy) {
+        const targetLetter = actionModalLetterRef.current ?? selectedLetter;
+        if (!actionModalOpen || !targetLetter || actionBusyRef.current || actionBusy) {
             return;
         }
         const finalTitle = actionDraftTitle.trim();
@@ -192,16 +250,17 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         setActionError(null);
         try {
             const result = await confirmReflectionLetterAction(
-                selectedLetter,
+                targetLetter,
                 finalTitle,
                 {
                     sessionId: 'reflection-letter',
-                    messageId: selectedLetter.id,
+                    messageId: targetLetter.id,
                     nowIso: new Date().toISOString(),
                 },
             );
             if (!result.ok) {
                 setActionError(toAppUserFriendlyError(result.reason, '保存任务未完成'));
+                await refreshLetters();
                 return;
             }
             setActionModalOpen(false);
@@ -215,14 +274,32 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const handleRejectAction = async () => {
-        if (!actionModalOpen || !selectedLetter || actionBusyRef.current || actionBusy) {
+        const targetLetter = actionModalLetterRef.current ?? selectedLetter;
+        if (!actionModalOpen || !targetLetter || actionBusyRef.current || actionBusy) {
             return;
         }
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
         try {
-            await applyReflectionProposalRejected(selectedLetter.id);
+            const result = await applyReflectionProposalRejected(
+                targetLetter.id,
+                new Date().toISOString(),
+                {
+                    status: 'suggested',
+                    generatedAt: targetLetter.generatedAt,
+                    updatedAt: targetLetter.updatedAt,
+                },
+            );
+            if (!result?.changed) {
+                setActionError(
+                    result?.reason === 'not_found'
+                        ? '这份复盘已不存在或已被删除，已刷新列表'
+                        : '这份复盘已被更新或替换，请刷新后查看最新复盘再操作',
+                );
+                await refreshLetters();
+                return;
+            }
             setActionModalOpen(false);
             await refreshLetters();
         } catch (error) {
@@ -244,6 +321,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             const result = await undoReflectionLetterAction(selectedLetter);
             if (!result.ok) {
                 setActionError(toAppUserFriendlyError(result.reason, '撤销未完成'));
+                await refreshLetters();
                 return;
             }
             await refreshLetters();
