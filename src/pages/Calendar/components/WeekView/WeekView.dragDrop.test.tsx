@@ -368,4 +368,75 @@ describe('WeekView native drag contracts', () => {
     expect(week3MonBlocks[0]).toHaveTextContent('15:00 – 16:40');
     expect(week3MonBlocks[0]).toHaveTextContent('C305');
   });
+
+  it('CALFOC-10: clamps bottom resize at endHour=24 to 23:59 instead of 24:00 and keeps resize handles when re-rendered', () => {
+    const onTaskResize = vi.fn();
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'late-resize-task',
+        title: '晚间冲刺任务',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '22:00',
+        endTime: '23:00',
+      },
+    ];
+    data.settings = { schedule: { startHour: 0, endHour: 24, startOfWeek: 1 } };
+
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const bottomHandle = container.querySelector<HTMLElement>('.cal-ev__resize[data-resize="bottom"]');
+    expect(bottomHandle).not.toBeNull();
+    fireEvent.pointerDown(bottomHandle!, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 300 });
+    fireEvent.pointerUp(window, { clientY: 300 });
+
+    expect(onTaskResize).toHaveBeenCalledExactlyOnceWith('late-resize-task', '22:00', '23:59');
+
+    // 保存为 22:00–23:59 后重新渲染：仍是当日任务（非跨夜），保留双侧拖拽手柄，且向上缩 15 分钟对齐到 23:45
+    onTaskResize.mockClear();
+    const updatedData = {
+      ...data,
+      tasks: [{ ...data.tasks[0], endTime: '23:59' }],
+    };
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={updatedData}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const updatedBlock = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"] .cal-event-block');
+    expect(updatedBlock).not.toBeNull();
+    expect(updatedBlock).not.toHaveClass('is-overnight');
+    expect(updatedBlock!.querySelectorAll('.cal-ev__resize')).toHaveLength(2);
+
+    const updatedBottomHandle = updatedBlock!.querySelector<HTMLElement>('.cal-ev__resize[data-resize="bottom"]')!;
+    fireEvent.pointerDown(updatedBottomHandle, { clientY: 100 });
+    fireEvent.pointerMove(window, { clientY: 87 }); // -15min (52px/h -> 13px)
+    fireEvent.pointerUp(window, { clientY: 87 });
+    expect(onTaskResize).toHaveBeenCalledExactlyOnceWith('late-resize-task', '22:00', '23:45');
+  });
 });

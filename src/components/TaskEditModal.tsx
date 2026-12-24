@@ -12,7 +12,7 @@ import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, isProjectTask, syncProjectTask } from '../services/projectRules';
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
-import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal } from './paper/Paper';
@@ -55,17 +55,28 @@ interface TaskEditModalProps {
   dayStartHour?: number;
 }
 
+const parseTimeForPicker = (timeStr?: string): dayjs.Dayjs | null => {
+  if (!timeStr) return null;
+  const parsed = parseHourMinute(timeStr, { allow24: true });
+  if (parsed) {
+    const hour = parsed.hour === 24 ? 23 : parsed.hour;
+    const minute = parsed.hour === 24 ? 59 : parsed.minute;
+    return dayjs().hour(hour).minute(minute).second(0).millisecond(0);
+  }
+  const fallback = dayjs(timeStr, 'HH:mm');
+  return fallback.isValid() ? fallback : null;
+};
+
 const resolveTimeRange = (
   startTime?: string,
   endTime?: string,
   estimatedTime?: number,
 ): [dayjs.Dayjs, dayjs.Dayjs] | undefined => {
-  if (!startTime) return undefined;
-  const parsedStart = dayjs(startTime, 'HH:mm');
-  if (!parsedStart.isValid()) return undefined;
+  const parsedStart = parseTimeForPicker(startTime);
+  if (!parsedStart) return undefined;
   if (endTime) {
-    const parsedEnd = dayjs(endTime, 'HH:mm');
-    if (parsedEnd.isValid()) {
+    const parsedEnd = parseTimeForPicker(endTime);
+    if (parsedEnd) {
       return [parsedStart, parsedEnd];
     }
   }
@@ -96,7 +107,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
   const [description, setDescription] = useState('');
+  const initialDescriptionRef = useRef('');
+  const descriptionRef = useRef('');
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
+  const initialTimeModeRef = useRef<'all_day' | 'time'>('all_day');
+  const timeModeRef = useRef<'all_day' | 'time'>('all_day');
   const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
   const { currentTheme } = useTheme();
   const hasUserChangedColorRef = useRef(false);
@@ -152,6 +167,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
       formDirtyRef.current = false;
+      initialDescriptionRef.current = '';
+      descriptionRef.current = '';
+      initialTimeModeRef.current = 'all_day';
+      timeModeRef.current = 'all_day';
       hasUserChangedColorRef.current = false;
       hasUserChangedDateRef.current = false;
       initializedKeyRef.current = null;
@@ -168,10 +187,15 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     hasUserChangedDateRef.current = false;
     if (task) {
       form.resetFields();
-      setDescription(task.description || '');
+      const initialDesc = task.description || '';
+      initialDescriptionRef.current = initialDesc;
+      descriptionRef.current = initialDesc;
+      setDescription(initialDesc);
       const initialRange = resolveTimeRange(task.startTime, task.endTime, task.estimatedTime);
-      const hasTime = Boolean(initialRange);
-      setTimeMode(hasTime ? 'time' : 'all_day');
+      const nextTimeMode: 'all_day' | 'time' = initialRange ? 'time' : 'all_day';
+      initialTimeModeRef.current = nextTimeMode;
+      timeModeRef.current = nextTimeMode;
+      setTimeMode(nextTimeMode);
       form.setFieldsValue({
         ...task,
         status: task.dateMode === 'progress' && task.progressConfig
@@ -191,9 +215,14 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       });
     } else {
       form.resetFields();
+      initialDescriptionRef.current = '';
+      descriptionRef.current = '';
       setDescription('');
       const initialRange = resolveTimeRange(initialStartTime, initialEndTime);
-      setTimeMode(initialStartTime ? 'time' : 'all_day');
+      const nextTimeMode: 'all_day' | 'time' = initialStartTime ? 'time' : 'all_day';
+      initialTimeModeRef.current = nextTimeMode;
+      timeModeRef.current = nextTimeMode;
+      setTimeMode(nextTimeMode);
       form.setFieldsValue({
         color: getDefaultTaskColorForTheme(currentThemeRef.current),
         status: 'todo',
@@ -418,6 +447,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       }
       notifyMessage('success', task ? '任务更新成功' : '任务创建成功');
       formDirtyRef.current = false;
+      initialDescriptionRef.current = descriptionRef.current;
+      initialTimeModeRef.current = timeModeRef.current;
       onSuccess();
     } catch (error: any) {
       if (!error?.errorFields) {
@@ -468,9 +499,17 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     discardConfirmRef.current = null;
   }, []);
 
+  // AntD 6 的 form.setFieldsValue 回填初值会自动把字段标为 touched，
+  // 因此不能依赖 form.isFieldsTouched()，改用 onValuesChange + 独立受控态基线比对。
+  const hasUnsavedChanges = () => (
+    formDirtyRef.current
+    || descriptionRef.current !== initialDescriptionRef.current
+    || timeModeRef.current !== initialTimeModeRef.current
+  );
+
   const confirmBeforeClose = () => {
     if (submittingRef.current) return false;
-    if (!formDirtyRef.current && !form.isFieldsTouched()) {
+    if (!hasUnsavedChanges()) {
       return true;
     }
     if (!discardConfirmRef.current) {
@@ -483,6 +522,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         onOk: () => {
           discardConfirmRef.current = null;
           formDirtyRef.current = false;
+          initialDescriptionRef.current = descriptionRef.current;
+          initialTimeModeRef.current = timeModeRef.current;
           onCancel();
         },
         onCancel: () => {
@@ -577,7 +618,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <Form.Item label="任务描述" className="task-edit-paper-form__description">
                 <MarkdownEditor
                   value={description}
-                  onChange={(value) => setDescription(value || '')}
+                  onChange={(value) => {
+                    const nextValue = value || '';
+                    descriptionRef.current = nextValue;
+                    setDescription(nextValue);
+                  }}
                   preview="edit"
                   height="auto"
                 />
@@ -666,7 +711,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                     { value: 'time', label: '指定时间' },
                   ]}
                   value={timeMode}
-                  onChange={(value) => setTimeMode(value)}
+                  onChange={(value) => {
+                    timeModeRef.current = value;
+                    setTimeMode(value);
+                  }}
                   aria-label="时间安排"
                   className="task-edit-paper-form__time-mode"
                   data-testid="task-edit-time-mode-switch"

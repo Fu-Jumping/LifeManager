@@ -139,12 +139,15 @@ export const useFocusTimerMedia = ({
   const [bgTimerInterval, setBgTimerInterval] = React.useState(1);
   const [cardOpacity, setCardOpacity] = React.useState(80);
   const [mediaSettingsLoaded, setMediaSettingsLoaded] = React.useState(false);
+  const [brokenBgUrls, setBrokenBgUrls] = React.useState<Set<string>>(() => new Set());
 
   const bgTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const onErrorRef = React.useRef(onError);
   const importingMediaRef = React.useRef(false);
   const backgroundsRef = React.useRef(backgrounds);
   const noisesRef = React.useRef(noises);
+  const brokenBgUrlsRef = React.useRef<Set<string>>(new Set());
+  const notifiedBrokenBgUrlsRef = React.useRef<Set<string>>(new Set());
   const loadedAudioSourceRef = React.useRef<{ element: HTMLAudioElement | null; src: string | null }>({
     element: null,
     src: null,
@@ -398,11 +401,15 @@ export const useFocusTimerMedia = ({
       bgTimerRef.current = setInterval(() => {
         if (backgrounds.length === 0) return;
         setCurrentBg((prev) => {
-          const candidates = backgrounds.length > 1 && prev
-            ? backgrounds.filter((background) => background.id !== prev)
-            : backgrounds;
+          const available = backgrounds.filter(
+            (background) => !brokenBgUrlsRef.current.has(resolveCustomMediaUrl(background.path)),
+          );
+          if (available.length === 0) return getDefaultFocusBackgroundId();
+          const candidates = available.length > 1 && prev
+            ? available.filter((background) => background.id !== prev)
+            : available;
           const next = candidates[Math.floor(Math.random() * candidates.length)];
-          return next ? next.id : prev;
+          return next ? next.id : getDefaultFocusBackgroundId();
         });
       }, safeMinutes * 60 * 1000);
     }
@@ -411,12 +418,80 @@ export const useFocusTimerMedia = ({
     };
   }, [backgrounds, bgMode, bgTimerInterval]);
 
-  const selectedAtmosphereBackgroundUrl = React.useMemo(() => {
+  const activeCandidateBackgroundUrl = React.useMemo(() => {
     if (!currentBg) return null;
     const item = backgrounds.find((background) => background.id === currentBg);
     if (!item?.path) return null;
     return resolveCustomMediaUrl(item.path);
   }, [backgrounds, currentBg]);
+
+  React.useEffect(() => {
+    if (!activeCandidateBackgroundUrl || typeof Image === 'undefined') return undefined;
+    if (brokenBgUrlsRef.current.has(activeCandidateBackgroundUrl)) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const probeUrl = activeCandidateBackgroundUrl;
+    const probeBgId = currentBg;
+    const probe = new Image();
+
+    probe.onload = () => {
+      if (cancelled || !mountedRef.current) return;
+      if (brokenBgUrlsRef.current.has(probeUrl)) {
+        const next = new Set(brokenBgUrlsRef.current);
+        next.delete(probeUrl);
+        brokenBgUrlsRef.current = next;
+        setBrokenBgUrls(next);
+      }
+      notifiedBrokenBgUrlsRef.current.delete(probeUrl);
+    };
+
+    probe.onerror = () => {
+      if (cancelled || !mountedRef.current) return;
+      if (!brokenBgUrlsRef.current.has(probeUrl)) {
+        const next = new Set(brokenBgUrlsRef.current);
+        next.add(probeUrl);
+        brokenBgUrlsRef.current = next;
+        setBrokenBgUrls(next);
+      }
+      if (!notifiedBrokenBgUrlsRef.current.has(probeUrl)) {
+        notifiedBrokenBgUrlsRef.current.add(probeUrl);
+        onErrorRef.current('背景图片加载失败，已回退到默认纸面');
+      }
+      setCurrentBg((prev) => (prev === probeBgId ? getDefaultFocusBackgroundId() : prev));
+    };
+
+    probe.src = probeUrl;
+
+    return () => {
+      cancelled = true;
+      probe.onload = null;
+      probe.onerror = null;
+    };
+  }, [activeCandidateBackgroundUrl, currentBg]);
+
+  const selectedAtmosphereBackgroundUrl = React.useMemo(() => {
+    if (!activeCandidateBackgroundUrl) return null;
+    if (brokenBgUrls.has(activeCandidateBackgroundUrl)) return null;
+    return activeCandidateBackgroundUrl;
+  }, [activeCandidateBackgroundUrl, brokenBgUrls]);
+
+  const selectCurrentBg = React.useCallback((id: string | null) => {
+    if (id) {
+      const item = backgroundsRef.current.find((background) => background.id === id);
+      if (item?.path) {
+        const url = resolveCustomMediaUrl(item.path);
+        if (brokenBgUrlsRef.current.has(url)) {
+          const next = new Set(brokenBgUrlsRef.current);
+          next.delete(url);
+          brokenBgUrlsRef.current = next;
+          setBrokenBgUrls(next);
+        }
+      }
+    }
+    setCurrentBg(id);
+  }, []);
 
   const makeThumbUrl = React.useCallback((src: string, size = 128) => toLifeManagerThumbnailUrl(src, size), []);
 
@@ -462,9 +537,16 @@ export const useFocusTimerMedia = ({
 
   const randomBackground = React.useCallback(() => {
     if (backgrounds.length === 0) return;
-    const candidates = backgrounds.length > 1 && currentBg
-      ? backgrounds.filter((background) => background.id !== currentBg)
-      : backgrounds;
+    const available = backgrounds.filter(
+      (background) => !brokenBgUrlsRef.current.has(resolveCustomMediaUrl(background.path)),
+    );
+    if (available.length === 0) {
+      setCurrentBg(getDefaultFocusBackgroundId());
+      return;
+    }
+    const candidates = available.length > 1 && currentBg
+      ? available.filter((background) => background.id !== currentBg)
+      : available;
     const next = candidates[Math.floor(Math.random() * candidates.length)];
     if (next) setCurrentBg(next.id);
   }, [backgrounds, currentBg]);
@@ -498,6 +580,13 @@ export const useFocusTimerMedia = ({
       const finalName = uniqueName(name, existingNames);
       existingNames.add(finalName);
       existingPaths.add(displayUrl);
+      if (brokenBgUrlsRef.current.has(displayUrl)) {
+        const nextBroken = new Set(brokenBgUrlsRef.current);
+        nextBroken.delete(displayUrl);
+        brokenBgUrlsRef.current = nextBroken;
+        setBrokenBgUrls(nextBroken);
+      }
+      notifiedBrokenBgUrlsRef.current.delete(displayUrl);
       next.push({ id: uuidv4(), name: finalName, path: storedUrl, isCustom: true });
       added += 1;
     }
@@ -536,6 +625,13 @@ export const useFocusTimerMedia = ({
       const finalName = uniqueName(name, existingNames);
       existingNames.add(finalName);
       existingPaths.add(displayUrl);
+      if (brokenBgUrlsRef.current.has(displayUrl)) {
+        const nextBroken = new Set(brokenBgUrlsRef.current);
+        nextBroken.delete(displayUrl);
+        brokenBgUrlsRef.current = nextBroken;
+        setBrokenBgUrls(nextBroken);
+      }
+      notifiedBrokenBgUrlsRef.current.delete(displayUrl);
       next.push({ id: uuidv4(), name: finalName, path: storedUrl, isCustom: true });
       added += 1;
     }
@@ -582,6 +678,17 @@ export const useFocusTimerMedia = ({
       setCurrentBg(getDefaultFocusBackgroundId());
       return;
     }
+    const removed = backgroundsRef.current.find((background) => background.id === id);
+    if (removed?.path) {
+      const removedUrl = resolveCustomMediaUrl(removed.path);
+      if (brokenBgUrlsRef.current.has(removedUrl)) {
+        const nextBroken = new Set(brokenBgUrlsRef.current);
+        nextBroken.delete(removedUrl);
+        brokenBgUrlsRef.current = nextBroken;
+        setBrokenBgUrls(nextBroken);
+      }
+      notifiedBrokenBgUrlsRef.current.delete(removedUrl);
+    }
     const next = backgroundsRef.current.filter((background) => background.id !== id);
     backgroundsRef.current = next;
     setBackgrounds(next);
@@ -627,7 +734,7 @@ export const useFocusTimerMedia = ({
     cardOpacity,
     selectedAtmosphereBackgroundUrl,
     makeThumbUrl,
-    setCurrentBg,
+    setCurrentBg: selectCurrentBg,
     setCurrentNoise,
     setVolume,
     commitVolume,

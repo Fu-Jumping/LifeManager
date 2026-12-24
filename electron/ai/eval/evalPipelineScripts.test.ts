@@ -162,54 +162,54 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
-  it('audits V10 blindspots & advanced suites and runs dry-run with --llm-judge dual reports', () => {
-    const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-v10-eval-test-'));
+  it('audits the active live eval suite and runs dry-run with --llm-judge dual reports', () => {
+    const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-active-eval-test-'));
     try {
-      const blindspotsFile = path.join(repoRoot, 'docs/testing/agent-live-eval-cases-v10-blindspots.json');
-      const advancedFile = path.join(repoRoot, 'docs/testing/agent-live-eval-cases-v10-advanced.json');
+      const activeCasesFile = path.join(repoRoot, 'docs/testing/agent-live-eval-cases.json');
+      const suiteData = JSON.parse(readFileSync(activeCasesFile, 'utf8')) as { cases: unknown[] };
+      const expectedCount = suiteData.cases.length;
+      const tag = 'active-suite-llm-judge-dry';
 
-      for (const [casesFile, expectedCount, tag] of [
-        [blindspotsFile, 16, 'v10-blindspots-dry'],
-        [advancedFile, 12, 'v10-advanced-dry'],
-      ] as const) {
-        const audit = spawnSync(
-          process.execPath,
-          [liveEvalScript, '--cases', casesFile, '--audit-judges'],
-          { cwd: repoRoot, encoding: 'utf8' },
-        );
-        expect(audit.status).toBe(0);
-        expect(audit.stdout).toContain(`用例总数 ${expectedCount}，已注册 ${expectedCount}，缺失 0`);
+      expect(expectedCount).toBeGreaterThan(0);
 
-        const dryRun = spawnSync(
-          process.execPath,
-          [
-            liveEvalScript,
-            '--mode',
-            'dry-run',
-            '--cases',
-            casesFile,
-            '--llm-judge',
-            '--tag',
-            tag,
-            '--report-mode',
-            'full',
-            '--out-dir',
-            outRoot,
-          ],
-          { cwd: repoRoot, encoding: 'utf8' },
-        );
-        expect(dryRun.status).toBe(0);
+      const audit = spawnSync(
+        process.execPath,
+        [liveEvalScript, '--cases', activeCasesFile, '--audit-judges'],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(audit.status).toBe(0);
+      expect(audit.stdout).toContain(`用例总数 ${expectedCount}，已注册 ${expectedCount}，缺失 0`);
 
-        const outJson = JSON.parse(readFileSync(path.join(outRoot, `live-${tag}.json`), 'utf8'));
-        expect(outJson.cases).toHaveLength(expectedCount);
-        expect(outJson.cases.every((c: { passed: boolean }) => c.passed)).toBe(true);
-        expect(outJson.llmJudgeSummary?.enabled).toBe(true);
-        expect(outJson.llmJudgeSummary?.judgedCount).toBe(expectedCount);
+      const dryRun = spawnSync(
+        process.execPath,
+        [
+          liveEvalScript,
+          '--mode',
+          'dry-run',
+          '--cases',
+          activeCasesFile,
+          '--llm-judge',
+          '--tag',
+          tag,
+          '--report-mode',
+          'full',
+          '--out-dir',
+          outRoot,
+        ],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(dryRun.status).toBe(0);
 
-        const htmlText = readFileSync(path.join(outRoot, `report-${tag}.html`), 'utf8');
-        expect(htmlText).toContain('自动语义阅卷');
-        expect(htmlText).toContain('data-filter-tier="semantic-weak"');
-      }
+      const outJson = JSON.parse(readFileSync(path.join(outRoot, `live-${tag}.json`), 'utf8'));
+      expect(outJson.cases).toHaveLength(expectedCount);
+      expect(outJson.cases.every((c: { passed: boolean }) => c.passed)).toBe(true);
+      expect(outJson.llmJudgeSummary?.enabled).toBe(true);
+      expect(outJson.llmJudgeSummary?.judgedCount).toBe(expectedCount);
+
+      expect(existsSync(path.join(outRoot, `report-${tag}.md`))).toBe(true);
+      const htmlText = readFileSync(path.join(outRoot, `report-${tag}.html`), 'utf8');
+      expect(htmlText).toContain('自动语义阅卷');
+      expect(htmlText).toContain('data-filter-tier="semantic-weak"');
     } finally {
       rmSync(outRoot, { recursive: true, force: true });
     }

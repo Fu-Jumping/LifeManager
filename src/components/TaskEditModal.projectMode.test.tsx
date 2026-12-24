@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveEffectiveTimeRange } from '../pages/Calendar/utils';
 import TaskEditModal from './TaskEditModal';
 import TaskDateConfigModal from './TaskDateConfigModal';
 
@@ -878,5 +880,158 @@ describe('TaskEditModal project mode', () => {
       completionSource: 'manual',
       completedProgressSnapshot: { currentBase: 40, totalBase: 100 },
     });
+  });
+
+  it('CALFOC-10: normalizes legacy 24:00 endTime to 23:59 instead of wrapping to overnight 00:00 when saving title edits', async () => {
+    const legacyMidnightEndTask = {
+      id: 'legacy-2400-task',
+      title: '旧版拉满至24点任务',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single' as const,
+      startDate: '2026-05-04',
+      planDate: '2026-05-04',
+      startTime: '22:00',
+      endTime: '24:00',
+      createdAt: '2026-05-04T08:00:00.000Z',
+      updatedAt: '2026-05-04T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [legacyMidnightEndTask];
+    const onSuccess = vi.fn();
+
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          task={legacyMidnightEndTask}
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByRole('tab', { name: '指定时间' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
+      target: { value: '只改了标题的晚间任务' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = (window as any).__test_db__.tasks[0];
+    expect(saved.title).toBe('只改了标题的晚间任务');
+    expect(saved.startTime).toBe('22:00');
+    expect(saved.endTime).toBe('23:59');
+    expect(resolveEffectiveTimeRange(saved.startTime, saved.endTime)?.isOvernight).toBe(false);
+  });
+
+  it('TASKS-12: prompts unsaved-changes confirmation when only description is edited, and skips prompt when untouched or reverted', async () => {
+    const existingTask = {
+      id: 'desc-dirty-task',
+      title: '仅改描述脏检查测试',
+      description: '原始描述内容',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single' as const,
+      startDate: '2026-05-04',
+      planDate: '2026-05-04',
+      createdAt: '2026-05-04T08:00:00.000Z',
+      updatedAt: '2026-05-04T08:00:00.000Z',
+    };
+
+    // 1. 未修改任何字段：点击取消直接关闭，不弹确认框
+    const onCancelUntouched = vi.fn();
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={onCancelUntouched}
+          onSuccess={vi.fn()}
+          task={existingTask}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onCancelUntouched).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+
+    cleanup();
+
+    // 2. 仅编辑任务描述：点击取消或关闭按钮应弹出未保存确认框
+    const onCancelDirty = vi.fn();
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={onCancelDirty}
+          onSuccess={vi.fn()}
+          task={existingTask}
+        />
+      </AntdApp>,
+    );
+
+    const editor = screen.getByLabelText('markdown-editor');
+    fireEvent.change(editor, { target: { value: '补充了一段较长的任务执行步骤' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(onCancelDirty).not.toHaveBeenCalled();
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
+
+    // 点击「继续编辑」保持弹窗打开并保留已输入描述
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(onCancelDirty).not.toHaveBeenCalled();
+    expect(editor).toHaveValue('补充了一段较长的任务执行步骤');
+
+    // 将描述改回初始值后取消：恢复干净态，直接关闭
+    fireEvent.change(editor, { target: { value: '原始描述内容' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(onCancelDirty).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    // 3. 修改描述后通过右上角关闭按钮确认「直接关闭」可正常退出
+    const onCancelConfirmClose = vi.fn();
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={onCancelConfirmClose}
+          onSuccess={vi.fn()}
+          task={existingTask}
+        />
+      </AntdApp>,
+    );
+    fireEvent.change(screen.getByLabelText('markdown-editor'), { target: { value: '待放弃的新描述' } });
+    fireEvent.click(screen.getByRole('button', { name: '关闭任务编辑' }));
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
+    expect(onCancelConfirmClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '直接关闭' }));
+    await waitFor(() => {
+      expect(onCancelConfirmClose).toHaveBeenCalledTimes(1);
+    });
+
+    cleanup();
+
+    // 4. 修改常规表单项（如任务名称）同样可靠弹出未保存确认框
+    const onCancelTitleDirty = vi.fn();
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={onCancelTitleDirty}
+          onSuccess={vi.fn()}
+          task={existingTask}
+        />
+      </AntdApp>,
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), { target: { value: '改了标题未保存' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
+    expect(onCancelTitleDirty).not.toHaveBeenCalled();
   });
 });

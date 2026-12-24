@@ -526,4 +526,157 @@ describe('FocusTimer local media compatibility', () => {
       expect(audio?.loop).toBe(false);
     });
   });
+
+  it('CALFOC-11: falls back to paper mode, clears dark scrim and dock label, and emits toast once when custom background fails to load', async () => {
+    const OriginalImage = globalThis.Image;
+    const probedUrls: string[] = [];
+
+    class FailingProbeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+      get src() {
+        return this._src;
+      }
+      set src(value: string) {
+        this._src = value;
+        probedUrls.push(value);
+        queueMicrotask(() => {
+          if (value.includes('missing.png')) {
+            this.onerror?.();
+          } else {
+            this.onload?.();
+          }
+        });
+      }
+    }
+
+    (globalThis as unknown as { Image: typeof Image }).Image = FailingProbeImage as unknown as typeof Image;
+
+    try {
+      localStorage.setItem(
+        'customBackgrounds',
+        JSON.stringify([
+          { id: 'bg-missing', name: 'missing.png', path: 'file:///D:/Focus/missing.png', isCustom: true },
+        ]),
+      );
+      localStorage.setItem(
+        'focusSettings',
+        JSON.stringify({
+          lastBgId: 'bg-missing',
+        }),
+      );
+
+      const { container } = renderFocusTimer();
+
+      await waitFor(() => {
+        expect(probedUrls.some((url) => url.includes('missing.png'))).toBe(true);
+      });
+
+      await waitFor(() => {
+        const focusCanvas = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
+        expect(focusCanvas).toBeTruthy();
+        expect(focusCanvas).not.toHaveClass('has-photo-bg');
+        expect(focusCanvas).not.toHaveClass('is-dark-surface');
+        expect(focusCanvas?.style.backgroundImage).toBe('');
+        expect(focusCanvas).toHaveAttribute('data-focus-background-asset', 'none');
+        expect(focusCanvas).toHaveAttribute('data-focus-background-source', '');
+        expect(container.querySelector('#focus-dock-bg-text')?.textContent).toBe('纸面');
+      });
+
+      const toastNodes = await screen.findAllByText('背景图片加载失败，已回退到默认纸面');
+      expect(toastNodes).toHaveLength(1);
+
+      fireEvent.click(screen.getByTitle('进入全屏专注'));
+
+      await waitFor(() => {
+        const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
+        expect(fullscreenScene).not.toHaveClass('has-photo-bg');
+        expect(fullscreenScene).not.toHaveClass('is-dark-surface');
+        expect(fullscreenScene.style.backgroundImage).toBe('');
+        expect(fullscreenScene.querySelector('#focus-dock-bg-text')?.textContent).toBe('纸面');
+      });
+    } finally {
+      (globalThis as unknown as { Image: typeof Image }).Image = OriginalImage;
+    }
+  });
+
+  it('CALFOC-11: skips known broken custom backgrounds during random_timer rotation without repeating error toasts', async () => {
+    const OriginalImage = globalThis.Image;
+    const probedUrls: string[] = [];
+
+    class SelectiveProbeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+      get src() {
+        return this._src;
+      }
+      set src(value: string) {
+        this._src = value;
+        probedUrls.push(value);
+        queueMicrotask(() => {
+          if (value.includes('broken.png')) {
+            this.onerror?.();
+          } else {
+            this.onload?.();
+          }
+        });
+      }
+    }
+
+    (globalThis as unknown as { Image: typeof Image }).Image = SelectiveProbeImage as unknown as typeof Image;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+
+    try {
+      localStorage.setItem(
+        'customBackgrounds',
+        JSON.stringify([
+          { id: 'bg-valid', name: 'valid.png', path: 'file:///D:/Focus/valid.png', isCustom: true },
+          { id: 'bg-broken', name: 'broken.png', path: 'file:///D:/Focus/broken.png', isCustom: true },
+        ]),
+      );
+      localStorage.setItem(
+        'focusSettings',
+        JSON.stringify({
+          bgMode: 'random_timer',
+          bgTimerInterval: 0.5,
+          lastBgId: 'bg-broken',
+        }),
+      );
+
+      const { container } = renderFocusTimer();
+
+      await waitFor(() => {
+        const focusCanvas = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
+        expect(focusCanvas).toBeTruthy();
+        expect(probedUrls.some((url) => url.includes('broken.png'))).toBe(true);
+        expect(focusCanvas).not.toHaveClass('has-photo-bg');
+      });
+
+      const brokenProbeCountAfterInitialFailure = probedUrls.filter((url) => url.includes('broken.png')).length;
+      expect(brokenProbeCountAfterInitialFailure).toBe(1);
+
+      // Advance across 4 rotation ticks; broken.png (last item, which Math.random=0.99 would pick) must be skipped
+      for (let tick = 0; tick < 4; tick += 1) {
+        act(() => {
+          vi.advanceTimersByTime(30_000);
+        });
+        await waitFor(() => {
+          const focusCanvas = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
+          expect(focusCanvas?.style.backgroundImage).not.toContain('broken.png');
+          expect(focusCanvas).toHaveClass('has-photo-bg');
+          expect(focusCanvas).toHaveClass('is-dark-surface');
+        });
+      }
+
+      expect(probedUrls.filter((url) => url.includes('broken.png'))).toHaveLength(1);
+      expect(screen.getAllByText('背景图片加载失败，已回退到默认纸面')).toHaveLength(1);
+    } finally {
+      randomSpy.mockRestore();
+      vi.useRealTimers();
+      (globalThis as unknown as { Image: typeof Image }).Image = OriginalImage;
+    }
+  });
 });

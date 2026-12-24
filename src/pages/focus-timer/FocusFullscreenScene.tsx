@@ -152,7 +152,9 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     : currentTrackName
       ? `${currentTrackName} · ${media.volume}%`
       : '背景音';
-  const activeBackgroundName = media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面';
+  const activeBackgroundName = backgroundUrl
+    ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
+    : '纸面';
   const rotateLabel = media.bgMode === 'random_timer'
     ? (media.bgTimerInterval < 1 ? `${media.bgTimerInterval * 60}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
     : '';

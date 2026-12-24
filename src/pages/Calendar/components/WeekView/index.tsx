@@ -33,6 +33,7 @@ dayjs.extend(isoWeek);
 const HOUR_HEIGHT = 52;
 const GUTTER_WIDTH = 56;
 const SNAP_MINUTES = 15;
+const END_OF_DAY_MINUTES = (24 * 60) - 1;
 const PROTOTYPE_START_HOUR = 8;
 const PROTOTYPE_END_HOUR = 22;
 const TASK_DRAG_MIME = 'application/x-lifemanager-task';
@@ -520,10 +521,11 @@ const WeekView: React.FC<WeekViewProps> = ({
     const end0 = range.endMin;
     const minBound = Math.max(0, Math.min(startHour * 60, start0));
     const maxBound = Math.min(24 * 60, Math.max(endHour * 60, end0));
-    const topMax = Math.max(minBound, end0 - SNAP_MINUTES);
+    const effectiveEndForSnap = end0 >= END_OF_DAY_MINUTES ? 24 * 60 : end0;
+    const topMax = Math.max(minBound, Math.min(end0, Math.max(start0, effectiveEndForSnap - SNAP_MINUTES)));
     const bottomMin = Math.min(maxBound, start0 + SNAP_MINUTES);
-    const origStartStr = formatEdgeMinutes(start0);
-    const origEndStr = formatEdgeMinutes(end0);
+    const origStartStr = formatMinutes(start0);
+    const origEndStr = formatMinutes(end0);
     let nextStart = start0;
     let nextEnd = end0;
     let finished = false;
@@ -544,7 +546,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       if (direction === 'top') {
         nextStart = clamp(start0 + delta, minBound, topMax);
       } else {
-        nextEnd = clamp(end0 + delta, bottomMin, maxBound);
+        const rawEnd = clamp(effectiveEndForSnap + delta, bottomMin, maxBound);
+        nextEnd = rawEnd >= 24 * 60 ? END_OF_DAY_MINUTES : rawEnd;
       }
       setResizingPreview({ taskId: task.id, startMin: nextStart, endMin: nextEnd });
     };
@@ -572,8 +575,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       if (finished) return;
       finished = true;
       cleanup();
-      const nextStartStr = formatEdgeMinutes(nextStart);
-      const nextEndStr = formatEdgeMinutes(nextEnd);
+      const nextStartStr = formatMinutes(nextStart);
+      const nextEndStr = formatMinutes(nextEnd);
       if (nextStartStr !== origStartStr || nextEndStr !== origEndStr) {
         onTaskResize(task.id, nextStartStr, nextEndStr);
       }

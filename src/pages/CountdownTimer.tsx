@@ -7,7 +7,11 @@ import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../comm
 import { parseCountdownTarget } from '../services/countdownMetrics';
 import { isActiveSyncEntity } from '../utils/syncFilters';
 import CountdownFormModal from '../components/countdown/CountdownFormModal';
-import CountdownTimerScene from './CountdownTimer/CountdownTimerScene';
+import CountdownTimerScene, {
+  ALL_COUNTDOWN_CATEGORY,
+  type CountdownCategoryFilter,
+} from './CountdownTimer/CountdownTimerScene';
+export { ALL_COUNTDOWN_CATEGORY, type CountdownCategoryFilter };
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
 
 interface CountdownTimerProps {
@@ -39,7 +43,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingCountdown, setEditingCountdown] = useState<Countdown | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState<CountdownCategoryFilter>(ALL_COUNTDOWN_CATEGORY);
   const countdownsSeqRef = useRef(0);
   const settingsSeqRef = useRef(0);
 
@@ -108,16 +112,16 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   // CTD-02：当前选中的分类在数据中被删空或变更移除后，自动回退为全部日子。
   useEffect(() => {
     if (
-      selectedCategory !== 'All'
+      selectedCategory !== ALL_COUNTDOWN_CATEGORY
       && !countdowns.some((item) => item.category === selectedCategory)
     ) {
-      setSelectedCategory('All');
+      setSelectedCategory(ALL_COUNTDOWN_CATEGORY);
     }
   }, [countdowns, selectedCategory]);
 
   // CTD-01：包括 Other 在内的所有分类均按精确字段匹配筛选。
   const filteredCountdowns = useMemo(() => (
-    selectedCategory === 'All'
+    selectedCategory === ALL_COUNTDOWN_CATEGORY
       ? countdowns
       : countdowns.filter((item) => item.category === selectedCategory)
   ), [countdowns, selectedCategory]);
@@ -151,7 +155,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       setCountdowns(sortCountdowns(result.countdowns));
       if (result.created) {
         setSelectedCategory((prev) => (
-          prev !== 'All' && result.countdown.category !== prev ? 'All' : prev
+          prev !== ALL_COUNTDOWN_CATEGORY && result.countdown.category !== prev ? ALL_COUNTDOWN_CATEGORY : prev
         ));
       }
       setIsModalVisible(false);

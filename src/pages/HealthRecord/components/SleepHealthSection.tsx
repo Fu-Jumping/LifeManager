@@ -57,6 +57,11 @@ const CHART_Y_LINES: Array<[number, string]> = [
   [100, '09:00'],
 ];
 
+const QUICK_RECORD_LATENCY_MINUTES = 15;
+const QUICK_RECORD_MIN_NET_MINUTES = 60;
+const QUICK_RECORD_MAX_DURATION_MINUTES = 1435;
+const QUICK_RECORD_MAX_NET_MINUTES = QUICK_RECORD_MAX_DURATION_MINUTES - QUICK_RECORD_LATENCY_MINUTES;
+
 const formatDuration = (minutes: number): string => fmtDur(minutes);
 const formatTrendRangeLabel = (startDate: string, endDate: string): string =>
   `${startDate.slice(5).replace('-', '/')} – ${endDate.slice(5).replace('-', '/')}`;
@@ -324,8 +329,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     if (quickRecordingRef.current) return;
     quickRecordingRef.current = true;
     const hasHistory = kpis.count > 0;
-    const net = hasHistory ? Math.max(60, Math.round(kpis.avgNet / 5) * 5) : 465;
-    const latencyMinutes = 15;
+    const latencyMinutes = QUICK_RECORD_LATENCY_MINUTES;
+    const net = hasHistory
+      ? Math.min(
+        QUICK_RECORD_MAX_NET_MINUTES,
+        Math.max(QUICK_RECORD_MIN_NET_MINUTES, Math.round(kpis.avgNet / 5) * 5),
+      )
+      : 465;
     const bedMin = hasHistory && kpis.avgBedMin !== null ? Math.round(kpis.avgBedMin / 5) * 5 : 23 * 60;
     const nowIso = new Date().toISOString();
     const record: SleepRecord = {
@@ -426,7 +436,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           ) : (
             <span className="health-kpi-cell__empty">暂无数据</span>
           )}
-          <small>{kpis.count >= 2 ? `波动 ±${regular.sd} 分` : (kpis.count === 1 ? '需至少 2 晚' : '—')}</small>
+          <small>{regular.label !== '样本不足' ? `波动 ±${regular.sd} 分` : (kpis.count > 0 ? '需至少 2 晚' : '—')}</small>
         </div>
         <div className="health-kpi-cell">
           <span>平均睡眠质量</span>
@@ -706,7 +716,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <p>
             {kpis.count
               ? kpis.avgBedMin !== null
-                ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + 15 + kpis.avgNet)} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
+                ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + Math.min(QUICK_RECORD_MAX_DURATION_MINUTES, QUICK_RECORD_LATENCY_MINUTES + kpis.avgNet))} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
                 : `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，入睡时刻分布跨度较大（均值 —）。可以按均值补一笔，或导入手表 / 手环数据。`
               : '还没有历史睡眠数据。点击下方按钮先按常见作息（23:00 入睡 · 07:00 起床）补记一晚，之后拖动滑块即可调整，或导入手表 / 手环数据。'}
           </p>

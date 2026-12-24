@@ -100,11 +100,11 @@ export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
   const napMinutes = resolveNapMinutes(record);
   const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
   const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
-  if (!parsedBed || !parsedWake || parsedBed.totalMinutes === parsedWake.totalMinutes) {
-    const isNapOnly = !parsedBed && !parsedWake && Array.isArray(record.naps) && record.naps.length > 0;
+  if (!hasMainNightSleep(record) || !parsedBed || !parsedWake) {
+    const isNapOnly = isNapOnlySleepRecord(record);
     return {
-      bed: parsedBed?.totalMinutes ?? 0,
-      wake: parsedWake?.totalMinutes ?? 0,
+      bed: isNapOnly ? 0 : (parsedBed?.totalMinutes ?? 0),
+      wake: isNapOnly ? 0 : (parsedWake?.totalMinutes ?? 0),
       inBed: isNapOnly ? napMinutes : 0,
       net: isNapOnly ? napMinutes : 0,
       napMinutes,
@@ -141,9 +141,10 @@ export const sleepChartPct = (minutes: number): number => {
   return Math.min(100, Math.max(0, ((value - SLEEP_CHART_START) / SLEEP_CHART_SPAN) * 100));
 };
 
-/** 入睡规律度：24 小时环形标准差分档。 */
+/** 入睡规律度：24 小时环形标准差分档（排除纯午睡记录，避免归一化占位 '00:00' 污染样本）。 */
 export const sleepRegularity = (records: SleepRecord[]): { sd: number; label: string } => {
   const beds = records
+    .filter((record) => !isNapOnlySleepRecord(record))
     .map((record) => parseHourMinute(record.bedTime, { allow24: false })?.totalMinutes)
     .filter((value): value is number => value !== undefined);
   if (beds.length < 2) return { sd: 0, label: '样本不足' };
@@ -178,10 +179,11 @@ export const computeSleepKpis = (records: SleepRecord[], todayText: string): Sle
   );
   const avgNet = avg((record) => resolveSleepWindow(record).net);
   const avgInBed = avg((record) => resolveSleepWindow(record).inBed);
-  const bedMinutesList = list
+  const mainSleepList = list.filter((record) => !isNapOnlySleepRecord(record));
+  const bedMinutesList = mainSleepList
     .map((record) => parseHourMinute(record.bedTime, { allow24: false })?.totalMinutes)
     .filter((value): value is number => value !== undefined);
-  const wakeMinutesList = list
+  const wakeMinutesList = mainSleepList
     .map((record) => parseHourMinute(record.wakeTime, { allow24: false })?.totalMinutes)
     .filter((value): value is number => value !== undefined);
   const circularBedMean = computeCircularMeanMinutes(bedMinutesList);

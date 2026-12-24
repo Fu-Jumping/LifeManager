@@ -147,4 +147,64 @@ describe('healthMetrics nap-only sleep records (RC-6)', () => {
     expect(fmtSpan(Number.NaN)).toBe('0m');
     expect(minToHm(Number.NaN)).toBe('00:00');
   });
+
+  it('HLTHSTAT-10: aligns resolveSleepWindow and KPI stats with isNapOnlySleepRecord for normalized 00:00/00:00 nap-only records', () => {
+    const normalizedNapOnly = makeSleep({
+      id: 'nap-normalized-1',
+      date: '2026-12-22',
+      bedTime: '00:00',
+      wakeTime: '00:00',
+      duration: 0,
+      naps: [
+        { id: 'n1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午睡' },
+        { id: 'n2', startTime: '16:00', endTime: '16:20', duration: 20 },
+      ],
+    });
+
+    expect(hasMainNightSleep(normalizedNapOnly)).toBe(false);
+    expect(isNapOnlySleepRecord(normalizedNapOnly)).toBe(true);
+    expect(resolveSleepWindow(normalizedNapOnly)).toMatchObject({
+      bed: 0,
+      wake: 0,
+      inBed: 55,
+      net: 55,
+      napMinutes: 55,
+      isNapOnly: true,
+    });
+
+    const singleNapKpis = computeSleepKpis([normalizedNapOnly], '2026-12-22');
+    expect(singleNapKpis.count).toBe(1);
+    expect(singleNapKpis.avgNet).toBe(55);
+    expect(singleNapKpis.avgInBed).toBe(55);
+    expect(singleNapKpis.avgBedMin).toBeNull();
+    expect(singleNapKpis.avgWakeMin).toBeNull();
+    expect(singleNapKpis.reg).toEqual({ sd: 0, label: '样本不足' });
+
+    const mixedKpis = computeSleepKpis([
+      makeSleep({ id: 'night-1', date: '2026-12-21', bedTime: '23:00', wakeTime: '07:00', duration: 480 }),
+      normalizedNapOnly,
+    ], '2026-12-22');
+    expect(mixedKpis.count).toBe(2);
+    expect(mixedKpis.avgNet).toBe(Math.round((480 + 55) / 2));
+    expect(mixedKpis.avgBedMin).toBe(23 * 60);
+    expect(mixedKpis.avgWakeMin).toBe(7 * 60);
+    expect(mixedKpis.reg).toEqual({ sd: 0, label: '样本不足' });
+
+    // 等时且无午睡的归一化 00:00/00:00 记录仍返回 0 且不误判为纯午睡
+    const emptyZeroRecord = makeSleep({
+      id: 'empty-zero',
+      date: '2026-12-20',
+      bedTime: '00:00',
+      wakeTime: '00:00',
+      duration: 0,
+      naps: [],
+    });
+    expect(isNapOnlySleepRecord(emptyZeroRecord)).toBe(false);
+    expect(resolveSleepWindow(emptyZeroRecord)).toMatchObject({
+      inBed: 0,
+      net: 0,
+      napMinutes: 0,
+      isNapOnly: false,
+    });
+  });
 });

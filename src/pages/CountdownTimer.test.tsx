@@ -425,4 +425,75 @@ describe('CountdownTimer', () => {
     expect(trackFill).not.toBeNull();
     expect(trackFill?.style.inlineSize).not.toBe('100%');
   });
+
+  it('TASKS-9: filters a custom category named "All" without colliding with or double-highlighting "全部日子"', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 1, 10, 0, 0));
+
+    let currentCountdowns: Countdown[] = [
+      {
+        id: 'c-custom-all',
+        title: '自定义All节点',
+        targetDate: '2026-08-10 00:00:00',
+        category: 'All',
+        createdAt: '2026-08-01 00:00:00',
+      },
+      {
+        id: 'c-life',
+        title: '生活节点',
+        targetDate: '2026-08-12 00:00:00',
+        category: 'Life',
+        createdAt: '2026-08-01 00:00:00',
+      },
+    ];
+
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => ({
+      countdowns: currentCountdowns,
+      settings: defaultSettings,
+    }));
+    (updateDB as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (key: string, value: unknown) => {
+      if (key === 'countdowns' && Array.isArray(value)) {
+        currentCountdowns = value as Countdown[];
+      }
+      return value;
+    });
+
+    const host = document.createElement('aside');
+    document.body.appendChild(host);
+
+    try {
+      render(
+        <AntdApp>
+          <CountdownTimer railNode={host} railVisible />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('countdown-record-c-custom-all');
+      expect(screen.getByTestId('countdown-record-c-life')).toBeInTheDocument();
+
+      const filterGroup = host.querySelector('[aria-label="重要日子分类筛选"]') as HTMLElement;
+      const allSentinelBtn = within(filterGroup).getByRole('button', { name: /全部日子/ });
+      const customAllBtn = within(filterGroup).getByRole('button', { name: /^All/ });
+
+      // 初始仅高亮「全部日子」，自定义分类 "All" 不应同时高亮
+      expect(allSentinelBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(customAllBtn).toHaveAttribute('aria-pressed', 'false');
+
+      // 点击自定义分类 "All"：仅高亮 "All" 并精确滤出该分类事项
+      fireEvent.click(customAllBtn);
+      expect(allSentinelBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(customAllBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('countdown-record-c-custom-all')).toBeInTheDocument();
+      expect(screen.queryByTestId('countdown-record-c-life')).toBeNull();
+
+      // 点回「全部日子」：重新展示全部事项且取消 "All" 高亮
+      fireEvent.click(allSentinelBtn);
+      expect(allSentinelBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(customAllBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('countdown-record-c-custom-all')).toBeInTheDocument();
+      expect(screen.getByTestId('countdown-record-c-life')).toBeInTheDocument();
+    } finally {
+      document.body.removeChild(host);
+    }
+  });
 });

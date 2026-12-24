@@ -169,8 +169,11 @@ describe('ProjectCompanionProgressView', () => {
     const plusFive = screen.getByTestId('project-companion-detail-quick-advance-5');
     expect(plusOne).toHaveTextContent('+1 套');
     expect(plusFive).toHaveTextContent('+5 套');
-    expect(plusOne.querySelector('[data-figma-icon="plus"]')).not.toBeNull();
-    expect(plusFive.querySelector('[data-figma-icon="plus"]')).not.toBeNull();
+    // 按钮文案已带 "+" 前缀，刻意不叠加 plus 图标以避免渲染 "++1 套"
+    expect(plusOne).toHaveClass('lm-ds-btn', 'lm-ds-btn--outlined', 'lm-ds-btn--themed');
+    expect(plusFive).toHaveClass('lm-ds-btn', 'lm-ds-btn--outlined', 'lm-ds-btn--themed');
+    expect(plusOne.querySelector('[data-figma-icon="plus"]')).toBeNull();
+    expect(plusFive.querySelector('[data-figma-icon="plus"]')).toBeNull();
 
     fireEvent.click(plusOne);
     await waitFor(() => {

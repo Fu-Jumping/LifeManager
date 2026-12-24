@@ -170,7 +170,9 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
     : currentTrackName
       ? `${currentTrackName} · ${media.volume}%`
       : '背景音';
-  const activeBackgroundName = media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面';
+  const activeBackgroundName = photoBackgroundUrl
+    ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
+    : '纸面';
   const rotateLabel = media.bgMode === 'random_timer'
     ? (media.bgTimerInterval < 1 ? `${media.bgTimerInterval * 60}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
     : '';

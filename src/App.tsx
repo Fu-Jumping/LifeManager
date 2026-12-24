@@ -587,11 +587,15 @@ const AppInner: React.FC = () => {
         }
 
         if (Array.isArray(orderKeys)) {
-          const orderedItems = orderKeys
+          const uniqueOrderKeys = Array.from(
+            new Set(orderKeys.filter((k): k is string => typeof k === 'string')),
+          );
+          const orderedItems = uniqueOrderKeys
             .map((k) => sidebarItems.find((i) => i.key === k))
-            .filter(Boolean) as MenuItem[];
+            .filter((item): item is MenuItem => Boolean(item));
+          const seenKeys = new Set(orderedItems.map((item) => item.key));
           // Add any new items that weren't in saved order
-          const newItems = sidebarItems.filter((i) => !orderKeys.includes(i.key));
+          const newItems = sidebarItems.filter((i) => !seenKeys.has(i.key));
           return [...orderedItems, ...newItems];
         }
       } catch {

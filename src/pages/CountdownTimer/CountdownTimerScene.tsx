@@ -23,12 +23,15 @@ import {
 } from '../ProjectCompanion/components/ProjectCompanionLeftRail';
 import calendarGlyph from '../../assets/decarding/calendar.png';
 
+export const ALL_COUNTDOWN_CATEGORY: unique symbol = Symbol('ALL_COUNTDOWN_CATEGORY');
+export type CountdownCategoryFilter = string | typeof ALL_COUNTDOWN_CATEGORY;
+
 interface CountdownTimerSceneProps {
   countdowns: Countdown[];
   filteredCountdowns: Countdown[];
   settings: AppSettings | null;
-  selectedCategory: string;
-  onCategoryChange: (category: string) => void;
+  selectedCategory: CountdownCategoryFilter;
+  onCategoryChange: (category: CountdownCategoryFilter) => void;
   onAdd: () => void;
   onEdit: (countdown: Countdown) => void;
   onDelete: (id: string) => Promise<void> | void;
@@ -327,7 +330,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
     return createPortal(
       <>
         <PcRailGroup label="分类筛选" count={`${countdowns.length} 个`} ariaLabel="重要日子分类筛选">
-          <PcRailItem icon="pc-all" label="全部日子" count={countdowns.length} pressed={selectedCategory === 'All'} onSelect={() => onCategoryChange('All')} />
+          <PcRailItem icon="pc-all" label="全部日子" count={countdowns.length} pressed={selectedCategory === ALL_COUNTDOWN_CATEGORY} onSelect={() => onCategoryChange(ALL_COUNTDOWN_CATEGORY)} />
           {cats.map((cat) => {
             const count = countdowns.filter((item) => item.category === cat).length;
             const meta = categoryFor(cat);
@@ -357,8 +360,8 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                   selected={selectedIdValue === item.id}
                   onSelect={() => {
                     setSelectedId(item.id);
-                    if (selectedCategory !== 'All' && item.category !== selectedCategory) {
-                      onCategoryChange('All');
+                    if (selectedCategory !== ALL_COUNTDOWN_CATEGORY && item.category !== selectedCategory) {
+                      onCategoryChange(ALL_COUNTDOWN_CATEGORY);
                     }
                   }}
                 />

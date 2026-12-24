@@ -8,6 +8,7 @@ import SleepHealthSection from './SleepHealthSection';
 import { HealthToastProvider } from './HealthToast';
 import { HealthCsvProvider } from './HealthPageChrome';
 import { DB_UPDATED_EVENT } from '../../../services/db';
+import { resolveSleepWindow } from './healthMetrics';
 
 const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
@@ -189,5 +190,165 @@ describe('SleepHealthSection refresh behavior', () => {
       );
     });
     expect(screen.getByTestId('sleep-note-input')).toHaveValue('次日备注');
+  });
+
+  it('HLTHSTAT-9: caps quickRecordSleep duration at 1435m so wakeTime never wraps onto bedTime', async () => {
+    const emptyDate = dayjs('2026-05-11');
+    const extremeLongRecord = createSleepRecord({
+      id: 'sleep-extreme-long',
+      date: '2026-05-10',
+      bedTime: '23:00',
+      wakeTime: '22:50',
+      duration: 1430,
+      sleepLatencyMinutes: 0,
+    });
+    getDBMock.mockResolvedValue({ sleepRecords: [extremeLongRecord] });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={emptyDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const empty = await screen.findByTestId('sleep-empty');
+    expect(empty.textContent).toContain('约 23:00 上床、22:55 起床');
+    expect(empty.textContent).not.toContain('约 23:00 上床、23:00 起床');
+
+    fireEvent.click(screen.getByTestId('sleep-quick-record'));
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    const saved = saveSleepRecordMock.mock.calls[0][0] as SleepRecord;
+    expect(saved.date).toBe('2026-05-11');
+    expect(saved.bedTime).toBe('23:00');
+    expect(saved.wakeTime).toBe('22:55');
+    expect(saved.bedTime).not.toBe(saved.wakeTime);
+    expect(saved.duration).toBe(1435);
+    expect(saved.duration).toBeLessThan(1440);
+    expect(saved.sleepLatencyMinutes).toBe(15);
+    expect(resolveSleepWindow(saved)).toMatchObject({
+      inBed: 1435,
+      net: 1420,
+      isNapOnly: false,
+    });
+  });
+
+  it('HLTHSTAT-9: caps quickRecordSleep when avgNet is exactly 1425m (prevents 1425+15=1440 wrap to equal bed/wake)', async () => {
+    const emptyDate = dayjs('2026-05-11');
+    const wrapBoundaryRecord = createSleepRecord({
+      id: 'sleep-wrap-1425',
+      date: '2026-05-10',
+      bedTime: '23:00',
+      wakeTime: '22:45',
+      duration: 1425,
+      sleepLatencyMinutes: 0,
+    });
+    getDBMock.mockResolvedValue({ sleepRecords: [wrapBoundaryRecord] });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={emptyDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('sleep-empty');
+    fireEvent.click(screen.getByTestId('sleep-quick-record'));
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    const saved = saveSleepRecordMock.mock.calls[0][0] as SleepRecord;
+    expect(saved.bedTime).toBe('23:00');
+    expect(saved.wakeTime).toBe('22:55');
+    expect(saved.duration).toBe(1435);
+    expect(resolveSleepWindow(saved)).toMatchObject({
+      inBed: 1435,
+      net: 1420,
+      isNapOnly: false,
+    });
+  });
+
+  it('HLTHSTAT-10: hides contradictory 波动 ±0 分 when 1 night + 1 nap-only record yields 样本不足, and renders normalized 00:00/00:00 nap-only chart tooltip cleanly', async () => {
+    const anchorDate = dayjs('2026-05-11');
+    const nightRecord = createSleepRecord({
+      id: 'sleep-night-1',
+      date: '2026-05-10',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      sleepLatencyMinutes: 0,
+    });
+    const normalizedNapOnly = createSleepRecord({
+      id: 'sleep-nap-normalized',
+      date: '2026-05-11',
+      bedTime: '00:00',
+      wakeTime: '00:00',
+      duration: 0,
+      quality: 3,
+      wakeEnergy: undefined,
+      naps: [{ id: 'n1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午睡' }],
+    });
+    getDBMock.mockResolvedValue({ sleepRecords: [nightRecord, normalizedNapOnly] });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={anchorDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const kpiStrip = await screen.findByTestId('health-kpi-strip');
+    expect(kpiStrip.textContent).toContain('样本不足');
+    expect(kpiStrip.textContent).toContain('需至少 2 晚');
+    expect(kpiStrip.textContent).not.toContain('波动 ±0 分');
+
+    // 归一化 00:00/00:00 纯午睡：工作区、图表列摘要与 tooltip 均一致显示午睡时长
+    expect(screen.getByTestId('sleep-nap-total-duration')).toHaveTextContent('0h 35m');
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    const todayCol = cols[cols.length - 1];
+    expect(todayCol.querySelector('.chart-bar')).toBeNull();
+    expect(todayCol).toHaveAttribute('aria-label', expect.stringContaining('午睡 0h 35m'));
+
+    fireEvent.pointerEnter(todayCol);
+    const tip = await screen.findByTestId('sleep-chart-tip');
+    expect(tip.textContent).toContain('午睡 1 次');
+    expect(tip.textContent).toContain('0h 35m');
+    expect(tip.textContent).not.toContain('00:00 → 00:00');
+  });
+
+  it('HLTHSTAT-10: still shows 波动 ±0 分 when 2 valid night-sleep records have identical bedtimes (很稳定)', async () => {
+    const anchorDate = dayjs('2026-05-11');
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({ id: 'sleep-n1', date: '2026-05-10', bedTime: '23:00', wakeTime: '07:00', duration: 480 }),
+        createSleepRecord({ id: 'sleep-n2', date: '2026-05-11', bedTime: '23:00', wakeTime: '07:00', duration: 480 }),
+      ],
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={anchorDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const kpiStrip = await screen.findByTestId('health-kpi-strip');
+    expect(kpiStrip.textContent).toContain('很稳定');
+    expect(kpiStrip.textContent).toContain('波动 ±0 分');
   });
 });

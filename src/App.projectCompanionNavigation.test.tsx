@@ -76,4 +76,29 @@ describe('App project companion navigation', () => {
     expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
     expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
+
+  it('SHELL-11: deduplicates duplicate valid keys in localStorage.sidebarOrder while preserving first-seen order', async () => {
+    localStorage.setItem(
+      'sidebarOrder',
+      JSON.stringify(['3', '1', '3', '12', '1', 'unknown-key', 42, '2', '12']),
+    );
+
+    render(<App />);
+
+    await waitFor(() => expect(screen.getByTestId('sidebar-nav-3')).toBeInTheDocument());
+
+    const navButtons = screen.getAllByRole('button').filter((button) => {
+      const testId = button.getAttribute('data-testid');
+      return typeof testId === 'string' && testId.startsWith('sidebar-nav-');
+    });
+    const renderedKeys = navButtons.map((button) =>
+      (button.getAttribute('data-testid') ?? '').replace('sidebar-nav-', ''),
+    );
+
+    expect(new Set(renderedKeys).size).toBe(renderedKeys.length);
+    expect(renderedKeys.slice(0, 4)).toEqual(['3', '1', '12', '2']);
+    expect(renderedKeys).not.toContain('unknown-key');
+    expect(renderedKeys).not.toContain('42');
+    expect(renderedKeys).toEqual(expect.arrayContaining(['1', '7', '9', '11', '8', '2', '12', '3', '4']));
+  });
 });

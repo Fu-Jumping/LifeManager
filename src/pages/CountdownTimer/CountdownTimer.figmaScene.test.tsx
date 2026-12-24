@@ -1,9 +1,9 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Countdown } from '../../types';
-import CountdownTimerScene from './CountdownTimerScene';
+import CountdownTimerScene, { ALL_COUNTDOWN_CATEGORY } from './CountdownTimerScene';
 
 const countdown: Countdown = {
   id: 'countdown-1',
@@ -42,7 +42,7 @@ describe('CountdownTimer paper scene', () => {
           countdowns={countdowns}
           filteredCountdowns={countdowns}
           settings={null}
-          selectedCategory="All"
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
           onCategoryChange={vi.fn()}
           onAdd={onAdd}
           onEdit={onEdit}
@@ -94,7 +94,7 @@ describe('CountdownTimer paper scene', () => {
           countdowns={[]}
           filteredCountdowns={[]}
           settings={null}
-          selectedCategory="All"
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
           onCategoryChange={vi.fn()}
           onAdd={onAdd}
           onEdit={vi.fn()}
@@ -147,9 +147,9 @@ describe('CountdownTimer paper scene', () => {
       expect(feedRows[2].textContent).toContain('毕业旅行');
       expect(feedRows[3].textContent).toContain('研究生入学报到');
 
-      // CTD-06：开着 Work 筛选时点击 Birthday 节点，切回 All。
+      // CTD-06：开着 Work 筛选时点击 Birthday 节点，切回全部日子哨兵。
       fireEvent.click(feedRows[0]);
-      expect(onCategoryChange).toHaveBeenCalledWith('All');
+      expect(onCategoryChange).toHaveBeenCalledWith(ALL_COUNTDOWN_CATEGORY);
     } finally {
       document.body.removeChild(host);
     }
@@ -199,7 +199,7 @@ describe('CountdownTimer paper scene', () => {
             countdowns={items}
             filteredCountdowns={items}
             settings={null}
-            selectedCategory="All"
+            selectedCategory={ALL_COUNTDOWN_CATEGORY}
             onCategoryChange={vi.fn()}
             onAdd={vi.fn()}
             onEdit={vi.fn()}
@@ -278,7 +278,7 @@ describe('CountdownTimer paper scene', () => {
             countdowns={[invalidItem]}
             filteredCountdowns={[invalidItem]}
             settings={null}
-            selectedCategory="All"
+            selectedCategory={ALL_COUNTDOWN_CATEGORY}
             onCategoryChange={vi.fn()}
             onAdd={vi.fn()}
             onEdit={vi.fn()}
@@ -341,7 +341,7 @@ describe('CountdownTimer paper scene', () => {
           countdowns={[imminentItem, invalidItem]}
           filteredCountdowns={[imminentItem, invalidItem]}
           settings={null}
-          selectedCategory="All"
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
           onCategoryChange={vi.fn()}
           onAdd={vi.fn()}
           onEdit={vi.fn()}
@@ -389,7 +389,7 @@ describe('CountdownTimer paper scene', () => {
           countdowns={[multiDaySoon, explicitMidnightTimed]}
           filteredCountdowns={[multiDaySoon, explicitMidnightTimed]}
           settings={null}
-          selectedCategory="All"
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
           onCategoryChange={vi.fn()}
           onAdd={vi.fn()}
           onEdit={vi.fn()}
@@ -406,5 +406,83 @@ describe('CountdownTimer paper scene', () => {
     const midnightRow = screen.getByTestId('countdown-record-midnight-timed');
     expect(midnightRow.textContent).toContain('16 小时 0 分后');
     expect(midnightRow.textContent).toMatch(/进度 \d+%/);
+  });
+
+  it('TASKS-9: keeps custom category literally named "All" independent from the all-countdowns rail sentinel', () => {
+    const onCategoryChange = vi.fn();
+    const allNamedItem: Countdown = {
+      id: 'custom-all',
+      title: '自定义All分类事项',
+      targetDate: '2026-09-10T00:00:00.000Z',
+      category: 'All',
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    const lifeItem: Countdown = {
+      id: 'life-item',
+      title: '普通生活事项',
+      targetDate: '2026-09-12T00:00:00.000Z',
+      category: 'Life',
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+
+    const host = document.createElement('aside');
+    document.body.appendChild(host);
+
+    try {
+      const { rerender } = render(
+        <AntdApp>
+          <CountdownTimerScene
+            countdowns={[allNamedItem, lifeItem]}
+            filteredCountdowns={[allNamedItem, lifeItem]}
+            settings={null}
+            selectedCategory={ALL_COUNTDOWN_CATEGORY}
+            onCategoryChange={onCategoryChange}
+            onAdd={vi.fn()}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+            railNode={host}
+            railVisible
+          />
+        </AntdApp>,
+      );
+
+      const filterGroup = host.querySelector('[aria-label="重要日子分类筛选"]') as HTMLElement;
+      const allSentinelBtn = within(filterGroup).getByRole('button', { name: /全部日子/ });
+      const customAllBtn = within(filterGroup).getByRole('button', { name: /^All/ });
+
+      expect(allSentinelBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(customAllBtn).toHaveAttribute('aria-pressed', 'false');
+
+      fireEvent.click(customAllBtn);
+      expect(onCategoryChange).toHaveBeenCalledWith('All');
+
+      rerender(
+        <AntdApp>
+          <CountdownTimerScene
+            countdowns={[allNamedItem, lifeItem]}
+            filteredCountdowns={[allNamedItem]}
+            settings={null}
+            selectedCategory="All"
+            onCategoryChange={onCategoryChange}
+            onAdd={vi.fn()}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+            railNode={host}
+            railVisible
+          />
+        </AntdApp>,
+      );
+
+      expect(within(filterGroup).getByRole('button', { name: /全部日子/ })).toHaveAttribute('aria-pressed', 'false');
+      expect(within(filterGroup).getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
+
+      // 在自定义 "All" 筛选下点击左栏中的 "Life" 节点，切回全部日子哨兵而非字符串 'All'
+      onCategoryChange.mockClear();
+      const railFeed = host.querySelector('[data-testid="countdown-timer-rail-feed"]') as HTMLElement;
+      fireEvent.click(within(railFeed).getByText('普通生活事项'));
+      expect(onCategoryChange).toHaveBeenCalledWith(ALL_COUNTDOWN_CATEGORY);
+    } finally {
+      document.body.removeChild(host);
+    }
   });
 });
