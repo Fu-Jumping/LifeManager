@@ -412,4 +412,33 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
     );
     expect(panel).not.toHaveAttribute('inert');
   });
+
+  it('applies anywhere wrapping on long unbroken citation labels, excerpts, and links (#69 #16)', () => {
+    const longUrl = 'https://example.com/very/long/unbroken/path/without/any/spaces/at/all/1234567890';
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence', citationId: 'cit-long' }}
+        citations={[
+          {
+            evidenceId: 'cit-long',
+            label: 'UnbrokenLongCitationTitleWithoutSpaces1234567890',
+            sourceType: 'web',
+            sourceId: longUrl,
+            excerpt: 'UnbrokenExcerptTokenWithoutSpacesABCDEFGHIJKLMNOPQRSTUVWXYZ',
+          },
+        ]}
+      />,
+    );
+
+    const title = screen.getByText('UnbrokenLongCitationTitleWithoutSpaces1234567890');
+    const excerpt = screen.getByText('UnbrokenExcerptTokenWithoutSpacesABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    const link = screen.getByRole('link', { name: longUrl });
+
+    expect(title.style.overflowWrap).toBe('anywhere');
+    expect(title.style.minWidth).toBe('0px');
+    expect(excerpt.style.overflowWrap).toBe('anywhere');
+    expect(excerpt.style.minWidth).toBe('0px');
+    expect(link.style.overflowWrap).toBe('anywhere');
+  });
 });

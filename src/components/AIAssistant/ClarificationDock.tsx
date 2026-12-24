@@ -11,7 +11,7 @@ import './aiAssistantClarificationDock.css';
 export interface ClarificationDockProps {
   /** 待回答澄清状态（只传 pending，answered 由流内静态卡呈现）。 */
   states: AIClarificationState[];
-  onAnswer: (input: AIClarificationAnswerInput) => void;
+  onAnswer: (input: AIClarificationAnswerInput) => void | Promise<unknown>;
   /**
    * busy 时禁用提交：回答会作为新消息发送，控制器在忙碌期会静默丢弃新消息，
    * 而回答标记已先落库——不禁用会造成「回答永久丢失」（选项/草稿仍可勾选起草）。
@@ -44,16 +44,38 @@ export const ClarificationDock = ({
   // 草稿 key 用 state.id：question.id 可能跨轮重复（哈希合成 id 同题同 id），
   // 同题新一轮澄清不应继承旧轮草稿。
   const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
-  const submittingQuestionIdsRef = useRef<Set<string>>(new Set());
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const activeIds = new Set(states.map((state) => state.id));
-    for (const id of Array.from(submittingQuestionIdsRef.current)) {
-      if (!activeIds.has(id) || !busy) {
-        submittingQuestionIdsRef.current.delete(id);
+    setDrafts((current) => {
+      const keys = Object.keys(current);
+      if (keys.every((key) => activeIds.has(key))) {
+        return current;
       }
+      const next: Record<string, QuestionDraft> = {};
+      for (const key of keys) {
+        if (activeIds.has(key)) {
+          next[key] = current[key];
+        }
+      }
+      return next;
+    });
+    if (!busy && !localSubmitting) {
+      submittingRef.current = false;
     }
-  }, [busy, states]);
+  }, [busy, localSubmitting, states]);
+
+  const effectiveBusy = busy || localSubmitting;
 
   const getDraft = (stateId: string): QuestionDraft => drafts[stateId] ?? EMPTY_DRAFT;
 
@@ -61,7 +83,7 @@ export const ClarificationDock = ({
     setDrafts((current) => ({
       ...current,
       [stateId]: {
-        ...getDraft(stateId),
+        ...(current[stateId] ?? EMPTY_DRAFT),
         ...patch,
       },
     }));
@@ -87,33 +109,56 @@ export const ClarificationDock = ({
   };
 
   const submitQuestion = (state: AIClarificationState) => {
-    if (busy || submittingQuestionIdsRef.current.has(state.id)) {
+    if (effectiveBusy || submittingRef.current) {
       return;
     }
     const draft = getDraft(state.id);
     const freeformText = draft.freeformText.trim();
-    // 提交语义与计划一致：自由文本优先；multi 合并已选 label；single 回传 optionId。
+    const selectedLabels = draft.selectedOptionIds
+      .map((optionId) => state.question.options.find((option) => option.id === optionId)?.label?.trim())
+      .filter((label): label is string => Boolean(label));
+
+    // 同时勾选选项并填写补充说明时合并提交，避免静默丢弃已勾选选项。
     let payload: AIClarificationAnswerInput | null = null;
-    if (freeformText) {
+    if (freeformText && selectedLabels.length > 0) {
+      payload = {
+        questionId: state.question.id,
+        text: `${selectedLabels.join('、')}（补充：${freeformText}）`,
+      };
+    } else if (freeformText) {
       payload = { questionId: state.question.id, text: freeformText };
-    } else if (state.question.selectionMode === 'multiple' && draft.selectedOptionIds.length > 0) {
-      const labels = draft.selectedOptionIds
-        .map((optionId) => state.question.options.find((option) => option.id === optionId)?.label)
-        .filter((label): label is string => Boolean(label));
-      payload = { questionId: state.question.id, text: labels.join('、') };
+    } else if (state.question.selectionMode === 'multiple' && selectedLabels.length > 0) {
+      payload = { questionId: state.question.id, text: selectedLabels.join('、') };
     } else if (draft.selectedOptionIds.length === 1) {
       payload = { questionId: state.question.id, optionId: draft.selectedOptionIds[0] };
     }
     if (!payload) {
       return;
     }
-    submittingQuestionIdsRef.current.add(state.id);
-    onAnswer(payload);
+
+    submittingRef.current = true;
     // 提交后清空该题本地草稿；状态移除由页面驱动（pending→answered 后 dock 不再渲染该题）。
     setDrafts((current) => ({
       ...current,
       [state.id]: { ...EMPTY_DRAFT },
     }));
+
+    const maybePromise = onAnswer(payload);
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+      setLocalSubmitting(true);
+      const release = () => {
+        submittingRef.current = false;
+        if (mountedRef.current) {
+          setLocalSubmitting(false);
+        }
+      };
+      Promise.resolve(maybePromise).then(release, release);
+    } else {
+      // 同步回调不一定会翻转 busy：在当前同步帧拦截连点后于微任务释放，避免永久死锁。
+      queueMicrotask(() => {
+        submittingRef.current = false;
+      });
+    }
   };
 
   if (compact) {
@@ -124,7 +169,7 @@ export const ClarificationDock = ({
         aria-label="待回答澄清"
         data-testid="ai-chat-clarification-dock"
         data-compact="true"
-        data-busy={busy || undefined}
+        data-busy={effectiveBusy || undefined}
       >
         <div className="aiwb-dock__head aiwb-dock__head--compact">
           <p className="aiwb-dock__title">AI 需要你的确认</p>
@@ -152,7 +197,7 @@ export const ClarificationDock = ({
       role="region"
       aria-label="待回答澄清"
       data-testid="ai-chat-clarification-dock"
-      data-busy={busy || undefined}
+      data-busy={effectiveBusy || undefined}
     >
       <div className="aiwb-dock__head">
         <p className="aiwb-dock__title">AI 需要你的确认</p>
@@ -163,7 +208,7 @@ export const ClarificationDock = ({
       <div className="aiwb-dock__list">
         {states.map((state) => {
           const draft = getDraft(state.id);
-          const canSubmit = !busy && (
+          const canSubmit = !effectiveBusy && (
             draft.selectedOptionIds.length > 0
             || draft.freeformText.trim().length > 0
           );

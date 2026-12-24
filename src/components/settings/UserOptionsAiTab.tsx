@@ -1,10 +1,5 @@
 import React, { Suspense, useState } from 'react';
-import { AutoComplete, Form, Select, Space, Typography } from 'antd';
-import type { FormInstance } from 'antd';
-import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
-import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
-
-const ExternalAgentHubModal = React.lazy(() => import('./ExternalAgentHubModal'));
+import { AutoComplete, Select } from 'antd';
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -17,15 +12,31 @@ import {
 } from '../../shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../shared/ai/endpointProfile';
 import { toAppUserFriendlyError, toSettingsUserFriendlyWarning } from '../../shared/userFacingErrors';
+import type { AIWebSearchSettingsConfig } from '../../types/aiStream';
+import type { AppSettings, AppSettingsPatch } from '../../types';
+import type { AIReplyLength } from '../../types/aiChat';
+import { DSButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
 import { paperFloatingPanelClassNames } from '../paper';
+import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsSection,
+  SettingsSegmentedRadio,
+} from './SettingsControls';
+import type { SettingsSearchMatchState } from './settingsSearch';
+import type { CommitSettingsOptions } from './useSettingsAutosave';
 
-const { Title, Text } = Typography;
+const ExternalAgentHubModal = React.lazy(() => import('./ExternalAgentHubModal'));
 
 interface UserOptionsAiTabProps {
-  form: FormInstance;
-  sectionTitleStyle: React.CSSProperties;
+  settings: AppSettings;
+  webSearchConfig: AIWebSearchSettingsConfig;
+  search: SettingsSearchMatchState;
+  sectionRef?: (node: HTMLElement | null) => void;
   aiSecretStatus: AISecretStatus | null;
   aiKeyDraft: string;
+  aiSecretLoading: boolean;
   aiValidationLoading: boolean;
   aiValidationResult: AIConnectionValidationResult | null;
   aiModelDiscoveryLoading: boolean;
@@ -34,15 +45,23 @@ interface UserOptionsAiTabProps {
   aiWebSearchKeyDraft: string;
   aiWebSearchKeySaving: boolean;
   showWebSearchKey: boolean;
+  onCommit: (
+    patch: AppSettingsPatch | null,
+    options?: CommitSettingsOptions,
+  ) => void;
   onAiKeyDraftChange: (value: string) => void;
+  onAiKeySaveClick: () => void;
+  onAiKeyClearClick: () => void;
+  onAiKeyBlur: () => void;
+  onAiKeyPressEnter: () => void;
   onValidateAiConnection: () => void;
+  onRefreshModels: () => void;
   onAiProviderPresetChange: (
     nextPresetId: AIProviderPreset,
     nextBaseUrl?: string,
   ) => void;
   onAiBaseUrlCommit: () => void;
-  onAiKeyBlur: () => void;
-  onAiKeyPressEnter: () => void;
+  onAiConfigFieldMutated: () => void;
   onAiWebSearchKeyDraftChange: (value: string) => void;
   onToggleShowWebSearchKey: () => void;
   onSaveWebSearchKey: () => void;
@@ -75,230 +94,159 @@ const PROVIDER_OPTION_ORDER: readonly AIProviderPreset[] = [
   'custom-openai-compatible',
 ];
 
-const renderProviderSelectedLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
+const REPLY_LENGTH_OPTIONS: ReadonlyArray<{ value: AIReplyLength; label: string }> = [
+  { value: 'concise', label: '简洁' },
+  { value: 'balanced', label: '中等' },
+  { value: 'detailed', label: '详尽' },
+];
+
+const REPLY_LENGTH_DESC: Record<AIReplyLength, string> = {
+  concise: '2～4 句自然口语直达重点',
+  balanced: '1～2 段正文配少量要点',
+  detailed: '分块小标题 + 正文分点 + 总结',
+};
+
+const selectPopupClassNames = {
+  popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` },
+};
+
+const renderProviderLogo = (providerPreset: AIProviderPreset, size: number, alt: string, textBadgeLabel?: string) => {
   const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
-  if (!displayMeta) {
-    return providerPreset;
-  }
   const preset = getAIProviderPreset(providerPreset);
+  if (preset?.logoSrc) {
+    const isMono = providerPreset === 'openai';
+    return (
+      <img
+        src={preset.logoSrc}
+        alt={alt}
+        width={size}
+        height={size}
+        className={isMono ? 'ai-provider-logo ai-provider-logo--mono' : 'ai-provider-logo'}
+        style={{ display: 'block', flexShrink: 0, borderRadius: size >= 20 ? 5 : 4 }}
+      />
+    );
+  }
   return (
-    <Space size={8} align="center" style={{ minWidth: 0 }}>
-      {preset?.logoSrc ? (
-        <img
-          src={preset.logoSrc}
-          alt=""
-          width={16}
-          height={16}
-          style={{ display: 'block', flexShrink: 0, borderRadius: 4 }}
-        />
-      ) : (
-        <span
-          aria-hidden="true"
-          style={{
-            width: 16,
-            height: 16,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 4,
-            background: 'var(--lm-ds-fill-1)',
-            color: 'var(--lm-ds-label-secondary)',
-            fontSize: 8,
-            fontWeight: 600,
-            flexShrink: 0,
-          }}
-        >
-          {preset?.logoText ?? displayMeta.primary.slice(0, 2).toUpperCase()}
-        </span>
-      )}
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {displayMeta.primary}
-      </span>
-    </Space>
+    <span
+      aria-label={textBadgeLabel}
+      aria-hidden={textBadgeLabel ? undefined : true}
+      className="ai-provider-text-badge"
+      style={{ width: size, height: size }}
+    >
+      {preset?.logoText ?? displayMeta.primary.slice(0, 2).toUpperCase()}
+    </span>
   );
 };
 
-const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
+const renderProviderSelectedLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
+  const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
+  if (!displayMeta) return providerPreset;
+  return (
+    <span className="ai-provider-selected">
+      {renderProviderLogo(providerPreset, 16, '')}
+      <span className="ai-provider-selected__text">{displayMeta.primary}</span>
+    </span>
+  );
+};
+
+const renderProviderOptionLabel = (providerPreset: AIProviderPreset): React.ReactNode => {
   const displayMeta = PROVIDER_DISPLAY_META[providerPreset];
   const preset = getAIProviderPreset(providerPreset);
   return (
-    <Space size={10} align="center">
-      {preset?.logoSrc ? (
-        <img
-          src={preset.logoSrc}
-          alt={preset.logoAlt ?? `${displayMeta.primary} logo`}
-          width={20}
-          height={20}
-          style={{ display: 'block', flexShrink: 0, borderRadius: 6 }}
-        />
-      ) : (
-        <span
-          aria-label={preset?.logoAlt ?? `${displayMeta.primary} text badge`}
-          style={{
-            width: 20,
-            height: 20,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 6,
-            background: 'var(--lm-ds-fill-1)',
-            color: 'var(--lm-ds-label-secondary)',
-            fontSize: 9,
-            fontWeight: 600,
-            flexShrink: 0,
-            letterSpacing: 0.2,
-          }}
-        >
-          {preset?.logoText ?? displayMeta.primary.slice(0, 2).toUpperCase()}
-        </span>
+    <span className="ai-provider-option">
+      {renderProviderLogo(
+        providerPreset,
+        20,
+        preset?.logoAlt ?? `${displayMeta.primary} logo`,
+        preset?.logoAlt ?? `${displayMeta.primary} text badge`,
       )}
-      <Space orientation="vertical" size={0} style={{ lineHeight: 1.15 }}>
-        <span>{displayMeta.primary}</span>
-        <Text type="secondary">{displayMeta.secondary}</Text>
-      </Space>
-    </Space>
+      <span className="ai-provider-option__copy">
+        <span className="ai-provider-option__primary">{displayMeta.primary}</span>
+        <span className="ai-provider-option__secondary">{displayMeta.secondary}</span>
+      </span>
+    </span>
   );
 };
 
 const getSecretStatusLine = (
   status: AISecretStatus | null,
-): { type: 'secondary' | 'success' | 'warning'; text: string } => {
+): { tone: 'muted' | 'success' | 'warn'; text: string } => {
   if (!status) {
-    return {
-      type: 'warning',
-      text: '无法读取本机 API Key 状态。',
-    };
+    return { tone: 'warn', text: '无法读取本机 API Key 状态。' };
   }
-
   if (status.storageMode === 'safe-storage') {
     return status.hasKey
-      ? {
-          type: 'success',
-          text: 'API Key 已保存在本机安全存储。',
-        }
-      : {
-          type: 'secondary',
-          text: '当前设备尚未保存 API Key。',
-        };
+      ? { tone: 'success', text: 'API Key 已加密保存在本机安全存储。' }
+      : { tone: 'muted', text: '当前设备尚未保存 API Key。' };
   }
-
   return status.hasKey
-    ? {
-        type: 'warning',
-        text: '当前环境仅在打开软件期间临时保存 API Key，关闭后需要重新填写。',
-      }
-    : {
-        type: 'warning',
-        text: '当前环境不支持长期安全保存密钥。',
-      };
+    ? { tone: 'warn', text: '当前环境仅在本次打开期间临时保存 API Key，关闭后需重新填写。' }
+    : { tone: 'warn', text: '当前环境不支持长期安全保存密钥。' };
 };
 
-const getValidationStatusLine = (
+const getValidationMeta = (
   result: AIConnectionValidationResult | null,
-): { type: 'secondary' | 'success' | 'warning' | 'danger'; text: string } => {
+): {
+  tone: 'idle' | 'success' | 'warn' | 'danger';
+  icon: 'info' | 'check-circle-filled' | 'exclamation-circle-filled' | 'close-circle-filled';
+  label: string;
+  text: string;
+} => {
   if (!result) {
     return {
-      type: 'secondary',
+      tone: 'idle',
+      icon: 'info',
+      label: '未验证',
       text: '当前配置尚未验证。',
     };
   }
-
   if (!result.ok) {
     return {
-      type: 'danger',
+      tone: 'danger',
+      icon: 'close-circle-filled',
+      label: '连接失败',
       text: toAppUserFriendlyError(result.error?.message ?? result.message, '连接失败，请核对配置后重试。'),
     };
   }
-
   if (result.readiness === 'yellow') {
     return {
-      type: 'warning',
+      tone: 'warn',
+      icon: 'exclamation-circle-filled',
+      label: '需要注意',
       text: toAppUserFriendlyError(result.message, result.message),
     };
   }
-
   return {
-    type: 'success',
-    text: toAppUserFriendlyError(result.message, result.message),
-  };
-};
-
-const getValidationStatusMeta = (
-  result: AIConnectionValidationResult | null,
-): { icon: React.ReactNode; label: string; color: string; background: string } => {
-  if (!result) {
-    return {
-      icon: <FigmaIcon name="question-circle-filled" size={14} />,
-      label: '未验证',
-      color: 'var(--lm-ds-label-secondary)',
-      background: 'var(--lm-ds-fill-2)',
-    };
-  }
-
-  if (!result.ok) {
-    return {
-      icon: <FigmaIcon name="close-circle-filled" size={14} />,
-      label: '连接失败',
-      color: 'var(--lm-ds-error-on-bg)',
-      background: 'var(--lm-ds-error-bg)',
-    };
-  }
-
-  if (result.readiness === 'yellow') {
-    return {
-      icon: <FigmaIcon name="exclamation-circle-filled" size={14} />,
-      label: '需要注意',
-      color: 'var(--lm-ds-warning-on-bg)',
-      background: 'var(--lm-ds-warning-bg)',
-    };
-  }
-
-  return {
-    icon: <FigmaIcon name="check-circle-filled" size={14} />,
+    tone: 'success',
+    icon: 'check-circle-filled',
     label: '连接正常',
-    color: 'var(--lm-ds-success-on-bg)',
-    background: 'var(--lm-ds-success-bg)',
+    text: toAppUserFriendlyError(result.message, result.message),
   };
 };
 
 const getModelDiscoveryLine = (
   loading: boolean,
   result: AIModelDiscoveryResult | null,
-): { type: 'secondary' | 'success' | 'warning' | 'danger'; text: string } | null => {
+): { tone: 'muted' | 'success' | 'warn'; text: string } | null => {
   if (loading) {
-    return {
-      type: 'secondary',
-      text: '正在获取模型列表...',
-    };
+    return { tone: 'muted', text: '正在获取模型列表...' };
   }
-
   if (!result) {
     return null;
   }
-
   if (!result.ok) {
     return {
-      type: 'warning',
+      tone: 'warn',
       text: `${toAppUserFriendlyError(result.error?.message ?? result.message, '获取模型列表失败')}，可继续手动填写。`,
     };
   }
-
   if (result.models.length === 0) {
-    return {
-      type: 'warning',
-      text: result.message,
-    };
+    return { tone: 'warn', text: result.message };
   }
-
-  return {
-    type: 'success',
-    text: result.message,
-  };
+  return { tone: 'success', text: result.message };
 };
 
-const getProviderModelHint = (
-  providerPreset: AIProviderPreset | undefined,
-): string | null => {
+const getProviderModelHint = (providerPreset: AIProviderPreset | undefined): string | null => {
   switch (providerPreset) {
     case 'moonshot-kimi':
       return '建议优先选择响应更快的 Kimi 模型；长文本整理对慢思考模型更耗时。';
@@ -317,10 +265,13 @@ const getProviderModelHint = (
 };
 
 const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
-  form,
-  sectionTitleStyle,
+  settings,
+  webSearchConfig,
+  search,
+  sectionRef,
   aiSecretStatus,
   aiKeyDraft,
+  aiSecretLoading,
   aiValidationLoading,
   aiValidationResult,
   aiModelDiscoveryLoading,
@@ -329,12 +280,17 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   aiWebSearchKeyDraft,
   aiWebSearchKeySaving,
   showWebSearchKey,
+  onCommit,
   onAiKeyDraftChange,
-  onValidateAiConnection,
-  onAiProviderPresetChange,
-  onAiBaseUrlCommit,
+  onAiKeySaveClick,
+  onAiKeyClearClick,
   onAiKeyBlur,
   onAiKeyPressEnter,
+  onValidateAiConnection,
+  onRefreshModels,
+  onAiProviderPresetChange,
+  onAiBaseUrlCommit,
+  onAiConfigFieldMutated,
   onAiWebSearchKeyDraftChange,
   onToggleShowWebSearchKey,
   onSaveWebSearchKey,
@@ -343,54 +299,64 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   const [showApiKey, setShowApiKey] = useState(false);
   const [hasOpenedExternalHub, setHasOpenedExternalHub] = useState(false);
   const [isExternalHubOpen, setIsExternalHubOpen] = useState(false);
-  const providerPreset = Form.useWatch('aiProviderPreset', form) as AIProviderPreset | undefined;
-  const baseUrlPreview = Form.useWatch('aiBaseUrl', form) as string | undefined;
-  const webSearchProvider = Form.useWatch('aiWebSearchProvider', form) as 'tavily' | 'native' | undefined;
-  const isTavilySearchProvider = webSearchProvider !== 'native';
-  const selectedPreset = getAIProviderPreset(providerPreset ?? 'openai');
-  const endpointPreview = resolveAIEndpointProfile(
-    providerPreset ?? 'openai',
-    baseUrlPreview,
-  );
+
+  const ai = settings.ai ?? {
+    providerPreset: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1',
+    model: undefined,
+    enableStreaming: true,
+    allowWellnessWrites: true,
+    replyLength: 'detailed' as const,
+    lastValidatedAt: null,
+    lastValidation: null,
+  };
+  const providerPreset = ai.providerPreset ?? 'openai';
+  const baseUrlValue = ai.baseUrl ?? '';
+  const modelValue = ai.model ?? '';
+  const replyLength: AIReplyLength = ai.replyLength ?? 'detailed';
+  const selectedPreset = getAIProviderPreset(providerPreset);
+  const endpointPreview = resolveAIEndpointProfile(providerPreset, baseUrlValue);
+
   const secretStatusLine = getSecretStatusLine(aiSecretStatus);
-  const validationStatusLine = getValidationStatusLine(aiValidationResult);
-  const validationStatusMeta = getValidationStatusMeta(aiValidationResult);
-  const modelDiscoveryLine = getModelDiscoveryLine(
-    aiModelDiscoveryLoading,
-    aiModelDiscoveryResult,
-  );
+  const validationMeta = getValidationMeta(aiValidationResult);
+  const modelDiscoveryLine = getModelDiscoveryLine(aiModelDiscoveryLoading, aiModelDiscoveryResult);
   const providerModelHint = getProviderModelHint(providerPreset);
+
   const inlineWarnings = Array.from(new Set([
     ...(aiValidationResult?.warnings ?? []),
     ...(aiModelDiscoveryResult?.warnings ?? []),
-    ...(
-      aiValidationResult?.warnings?.length
-        ? []
-        : endpointPreview.warnings
-    ),
-  ]));
+    ...(aiValidationResult?.warnings?.length ? [] : endpointPreview.warnings),
+  ]))
+    .map((warning) => toSettingsUserFriendlyWarning(warning))
+    .filter(Boolean);
+
   const modelOptions = (aiModelDiscoveryResult?.models ?? []).map((item) => ({
     value: item.id,
     label: item.label,
   }));
+
   const providerOptions = PROVIDER_OPTION_ORDER.map((presetId) => ({
     value: presetId,
-    label: renderProviderLabel(presetId),
+    label: renderProviderOptionLabel(presetId),
   }));
   const fallbackProviderOptions = AI_PROVIDER_PRESETS
     .filter((preset) => !PROVIDER_OPTION_ORDER.includes(preset.id))
     .map((preset) => ({
-    value: preset.id,
-    label: renderProviderLabel(preset.id),
-  }));
+      value: preset.id,
+      label: renderProviderOptionLabel(preset.id),
+    }));
 
   const handleProviderChange = (nextPresetId: AIProviderPreset) => {
     const nextPreset = getAIProviderPreset(nextPresetId);
-    form.setFieldsValue({
-      aiProviderPreset: nextPresetId,
-      aiBaseUrl: nextPreset?.defaultBaseUrl,
-      aiModel: undefined,
-    });
+    onCommit({
+      ai: {
+        providerPreset: nextPresetId,
+        baseUrl: nextPreset?.defaultBaseUrl ?? '',
+        model: '',
+        lastValidatedAt: null,
+        lastValidation: null,
+      },
+    }, { immediate: true });
     onAiProviderPresetChange(nextPresetId, nextPreset?.defaultBaseUrl);
   };
 
@@ -399,283 +365,344 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     setIsExternalHubOpen(true);
   };
 
-  return (
-    <>
-      <Title level={4} style={sectionTitleStyle}>AI 助手</Title>
+  const showWebSearchDetails = webSearchConfig.enabled
+    || (search.isSearching && search.matchesItem('ai-web-search'));
 
-      <div className="user-options-paper__card-stack">
-        <section className="user-options-paper__section-card">
-          <Title level={5} style={{ marginTop: 0 }}>接入信息</Title>
-          <Form.Item
-            name="aiProviderPreset"
-            label="提供商"
-            rules={[{ required: true, message: '请选择 AI 服务商' }]}
-          >
+  return (
+    <SettingsSection
+      id="ai"
+      title="AI 助手"
+      hidden={!search.matchesSection('ai')}
+      sectionRef={sectionRef}
+    >
+      <SettingsGroup title="模型接入" hidden={!search.matchesGroup('ai-connection')}>
+        <div className="set-block" hidden={!search.matchesItem('ai-provider')}>
+          <div className="field-group" data-testid="ai-provider-field">
+            <label className="field-label" htmlFor="settings-ai-provider">提供商</label>
             <Select
+              id="settings-ai-provider"
+              aria-label="提供商"
+              value={providerPreset}
               placeholder="选择要接入的模型服务"
               onChange={handleProviderChange}
               options={[...providerOptions, ...fallbackProviderOptions]}
               labelRender={({ value }) => renderProviderSelectedLabel(value as AIProviderPreset)}
-              classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
+              classNames={selectPopupClassNames}
+              style={{ width: '100%' }}
             />
-          </Form.Item>
+          </div>
 
-          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
-            <Form.Item
-              name="aiBaseUrl"
-              label="Base URL"
-            >
+          <div className="param-grid-2 mt-12">
+            <div className="field-group">
+              <label className="field-label" htmlFor="settings-ai-baseurl">接口地址（Base URL）</label>
               <DSInput
+                id="settings-ai-baseurl"
                 aria-label="AI Base URL"
+                value={baseUrlValue}
                 placeholder={selectedPreset?.defaultBaseUrl ?? 'https://api.example.com/v1'}
-                onBlur={onAiBaseUrlCommit}
-                onPressEnter={onAiBaseUrlCommit}
-              />
-            </Form.Item>
-            <Form.Item
-              name="aiModel"
-              label="模型"
-              extra={
-                modelDiscoveryLine || providerModelHint ? (
-                  <Space orientation="vertical" size={2} style={{ marginTop: 4 }}>
-                    {modelDiscoveryLine ? (
-                      <Text type={modelDiscoveryLine.type} style={{ fontSize: 12 }}>
-                        {modelDiscoveryLine.text}
-                      </Text>
-                    ) : null}
-                    {providerModelHint ? (
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {providerModelHint}
-                      </Text>
-                    ) : null}
-                  </Space>
-                ) : undefined
-              }
-              validateStatus={modelDiscoveryLine?.type === 'danger' ? 'error' : undefined}
-            >
-              <AutoComplete
-                style={{ width: '100%' }}
-                options={modelOptions}
-                filterOption={(inputValue, option) =>
-                  String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
-                }
-                classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
-              >
-                <DSInput
-                  aria-label="AI Model"
-                  placeholder={selectedPreset?.modelPlaceholder ?? '输入模型名称'}
-                />
-              </AutoComplete>
-            </Form.Item>
-          </div>
-
-          <Form.Item
-            htmlFor="ai-api-key-input"
-            label="API Key"
-            style={{ marginBottom: 0 }}
-          >
-            <DSInput
-              id="ai-api-key-input"
-              type={showApiKey ? 'text' : 'password'}
-              placeholder="输入当前设备使用的 API Key"
-              value={aiKeyDraft}
-              onChange={(event) => onAiKeyDraftChange(event.target.value)}
-              onBlur={onAiKeyBlur}
-              onPressEnter={onAiKeyPressEnter}
-              suffix={(
-                <DSGhostButton
-                  iconOnly
-                  size="sm"
-                  icon={showApiKey ? 'eye-off' : 'eye'}
-                  aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
-                  onClick={() => setShowApiKey((prev) => !prev)}
-                />
-              )}
-            />
-          </Form.Item>
-        </section>
-
-        <section className="user-options-paper__section-card">
-          <Title level={5} style={{ marginTop: 0 }}>连接与权限</Title>
-          <div
-            data-testid="ai-settings-switch-row"
-            className="user-options-paper__form-grid user-options-paper__form-grid--two"
-          >
-            <Form.Item
-              name="aiEnableStreaming"
-              label="启用流式输出"
-              valuePropName="checked"
-            >
-              <DSSwitch aria-label="启用流式输出" />
-            </Form.Item>
-
-            <Form.Item
-              name="aiAllowWellnessWrites"
-              label="允许 AI 写入健康记录"
-              valuePropName="checked"
-            >
-              <DSSwitch aria-label="允许 AI 写入健康记录" />
-            </Form.Item>
-          </div>
-
-          <Form.Item
-            name="aiReplyLength"
-            label="默认回复篇幅与风格"
-          >
-            <Select
-              aria-label="默认回复篇幅与风格"
-              data-testid="ai-settings-reply-length"
-              classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
-              options={[
-                { value: 'detailed', label: '详尽（分块小标题 + 正文分点 + 总结，默认）' },
-                { value: 'balanced', label: '中等（1～2 段正文配少量要点）' },
-                { value: 'concise', label: '简洁（2～4 句自然口语直达重点）' },
-              ]}
-            />
-          </Form.Item>
-
-          <Space wrap size={12}>
-            <DSButton
-              intent="solid"
-              mode="outlined"
-              aria-label="测试连接"
-              data-testid="ai-settings-validate-connection"
-              onClick={onValidateAiConnection}
-              loading={aiValidationLoading}
-            >
-              测试连接
-            </DSButton>
-          </Space>
-
-          <Space
-            orientation="vertical"
-            size={6}
-            style={{ width: '100%', marginTop: 16 }}
-          >
-            <Text type={secretStatusLine.type}>{secretStatusLine.text}</Text>
-            <div
-              data-testid="ai-validation-status"
-              className="user-options-paper__inline-status"
-            >
-              <span
-                aria-label={validationStatusMeta.label}
-                role="img"
-                style={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: '50%',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: validationStatusMeta.color,
-                  background: validationStatusMeta.background,
-                  flexShrink: 0,
+                onChange={(event) => {
+                  const nextUrl = event.target.value;
+                  onAiConfigFieldMutated();
+                  onCommit({
+                    ai: {
+                      baseUrl: nextUrl,
+                      lastValidatedAt: null,
+                      lastValidation: null,
+                    },
+                  });
                 }}
-              >
-                {validationStatusMeta.icon}
-              </span>
-              <Text type={validationStatusLine.type} style={{ marginBottom: 0 }}>
-                {validationStatusLine.text}
-              </Text>
+                onBlur={() => onAiBaseUrlCommit()}
+                onPressEnter={() => onAiBaseUrlCommit()}
+              />
             </div>
-            {inlineWarnings
-              .map((warning) => toSettingsUserFriendlyWarning(warning))
-              .filter(Boolean)
-              .map((warning) => (
-                <Text key={warning} type="warning">{warning}</Text>
-              ))}
-          </Space>
-        </section>
 
-        <ExternalAgentStatusPanel onOpenHub={handleOpenExternalHub} />
-
-        <section
-          className="user-options-paper__section-card"
-          aria-label="联网搜索设置"
-          data-testid="ai-web-search-settings"
-        >
-          <Title level={5} style={{ marginTop: 0 }}>联网搜索</Title>
-          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
-            <Form.Item
-              name="aiWebSearchEnabled"
-              label="启用联网搜索"
-              valuePropName="checked"
-              extra="仅开启「联网增强」的对话会调用外部搜索。"
-            >
-              <DSSwitch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
-            </Form.Item>
-            <Form.Item name="aiWebSearchProvider" label="搜索路径">
-              <Select
-                aria-label="搜索路径"
-                data-testid="ai-web-search-provider"
-                classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
-                options={[
-                  { value: 'tavily', label: 'Tavily 搜索服务' },
-                  { value: 'native', label: '模型原生搜索（暂未接入）', disabled: true },
-                ]}
-              />
-            </Form.Item>
-          </div>
-
-          <div
-            style={
-              isTavilySearchProvider
-                ? undefined
-                : { opacity: 0.5, pointerEvents: 'none' }
-            }
-            aria-hidden={!isTavilySearchProvider}
-          >
-            <Form.Item
-              name="aiWebSearchEndpoint"
-              label="Tavily 接口地址"
-              extra="留空默认 https://api.tavily.com/search"
-            >
-              <DSInput
-                aria-label="Tavily 接口地址"
-                placeholder="https://api.tavily.com/search"
-                disabled={!isTavilySearchProvider}
-                allowClear
-              />
-            </Form.Item>
-            <Form.Item
-              label="Tavily API Key"
-              style={{ marginBottom: 0 }}
-              extra={
-                aiWebSearchKeyStatus === null
-                  ? '密钥仅保存在本机加密存储。'
-                  : (aiWebSearchKeyStatus
-                      ? '已保存密钥（仅保存在本机加密存储），输入新值可替换。'
-                      : '尚未保存密钥；未保存时联网搜索不可用。')
-              }
-            >
-              <Space size={8} style={{ width: '100%' }} orientation="vertical">
-                <DSInput
-                  type={showWebSearchKey ? 'text' : 'password'}
-                  aria-label="Tavily API Key"
-                  data-testid="ai-web-search-key"
-                  value={aiWebSearchKeyDraft}
-                  disabled={!isTavilySearchProvider}
-                  onChange={(event) => onAiWebSearchKeyDraftChange(event.target.value)}
-                  placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
-                  autoComplete="new-password"
-                  suffix={(
-                    <DSGhostButton
-                      iconOnly
-                      size="sm"
-                      icon={showWebSearchKey ? 'eye-off' : 'eye'}
-                      aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
-                      onClick={onToggleShowWebSearchKey}
+            <div className="field-group" data-testid="ai-model-field">
+              <label className="field-label" htmlFor="settings-ai-model">模型名称</label>
+              <div className="input-action-pair">
+                <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+                  <AutoComplete
+                    style={{ width: '100%' }}
+                    value={modelValue}
+                    options={modelOptions}
+                    filterOption={(inputValue, option) =>
+                      String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
+                    }
+                    classNames={selectPopupClassNames}
+                    onChange={(nextModel) => {
+                      onAiConfigFieldMutated();
+                      onCommit({
+                        ai: {
+                          model: nextModel ?? '',
+                          lastValidatedAt: null,
+                          lastValidation: null,
+                        },
+                      });
+                    }}
+                  >
+                    <DSInput
+                      id="settings-ai-model"
+                      aria-label="AI Model"
+                      placeholder={selectedPreset?.modelPlaceholder ?? '输入模型名称'}
                     />
+                  </AutoComplete>
+                </div>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  loading={aiModelDiscoveryLoading}
+                  disabled={aiModelDiscoveryLoading || !baseUrlValue.trim()}
+                  onClick={onRefreshModels}
+                >
+                  拉取列表
+                </DSButton>
+              </div>
+              {modelDiscoveryLine ? (
+                <span className={`field-hint field-hint--${modelDiscoveryLine.tone}`}>
+                  {modelDiscoveryLine.text}
+                </span>
+              ) : (
+                <span className="field-hint">可直接输入模型名称，或点击拉取服务商可用模型</span>
+              )}
+              {providerModelHint ? (
+                <span className="field-hint">{providerModelHint}</span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="set-block" hidden={!search.matchesItem('ai-key')}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="ai-api-key-input">接口密钥（API Key）</label>
+            <div className="input-action-pair input-action-pair--wrap">
+              <div className="input-with-eye">
+                <DSInput
+                  id="ai-api-key-input"
+                  aria-label="API Key"
+                  type={showApiKey ? 'text' : 'password'}
+                  placeholder="粘贴当前设备使用的密钥"
+                  autoComplete="new-password"
+                  value={aiKeyDraft}
+                  onChange={(event) => onAiKeyDraftChange(event.target.value)}
+                  onBlur={onAiKeyBlur}
+                  onPressEnter={onAiKeyPressEnter}
+                  suffix={(
+                    <button
+                      type="button"
+                      className="eye-btn"
+                      aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+                      aria-pressed={showApiKey}
+                      onClick={() => setShowApiKey((prev) => !prev)}
+                    >
+                      <FigmaIcon name={showApiKey ? 'eye-off' : 'eye'} size={14} />
+                    </button>
                   )}
                 />
-                <Space size={8} wrap>
+              </div>
+              <DSButton
+                intent="themed"
+                mode="primary"
+                data-testid="ai-settings-save-api-key"
+                loading={aiSecretLoading}
+                disabled={aiSecretLoading || !aiKeyDraft.trim()}
+                onClick={onAiKeySaveClick}
+              >
+                保存密钥
+              </DSButton>
+              {aiSecretStatus?.hasKey ? (
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  data-testid="ai-settings-clear-api-key"
+                  disabled={aiSecretLoading}
+                  onClick={onAiKeyClearClick}
+                >
+                  清除
+                </DSButton>
+              ) : null}
+            </div>
+            <span className={`field-hint field-hint--${secretStatusLine.tone}`}>
+              {secretStatusLine.text}
+            </span>
+          </div>
+        </div>
+
+        <div hidden={!search.matchesItem('ai-validate')}>
+          <SettingsRow
+            name="连接测试"
+            description="检查当前接口地址、模型名称与密钥是否可正常连接"
+            stackNarrow
+            control={(
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                icon="refresh"
+                aria-label="测试连接"
+                data-testid="ai-settings-validate-connection"
+                onClick={onValidateAiConnection}
+                loading={aiValidationLoading}
+              >
+                测试连接
+              </DSButton>
+            )}
+          />
+          <div
+            data-testid="ai-validation-status"
+            role="status"
+            aria-live="polite"
+            className={
+              validationMeta.tone === 'idle'
+                ? 'validation-idle-line'
+                : 'status-banner'
+            }
+            data-tone={validationMeta.tone}
+          >
+            <span
+              className="status-banner__icon"
+              aria-label={validationMeta.label}
+              role="img"
+            >
+              <FigmaIcon name={validationMeta.icon} size={14} />
+            </span>
+            <div className="status-banner__copy">
+              {validationMeta.tone !== 'idle' ? <strong>{validationMeta.label}</strong> : null}
+              <span>{validationMeta.text}</span>
+              {inlineWarnings.map((warning) => (
+                <span key={warning} className="status-banner__warn">{warning}</span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="对话体验与权限" hidden={!search.matchesGroup('ai-chat')}>
+        <SettingsRow
+          name="逐字显示回复"
+          description="边生成边逐字显示，不用等整段回复完成"
+          htmlFor="settings-sw-ai-stream"
+          hidden={!search.matchesItem('ai-stream')}
+          control={(
+            <DSSwitch
+              id="settings-sw-ai-stream"
+              aria-label="启用流式输出"
+              checked={Boolean(ai.enableStreaming)}
+              onChange={(enableStreaming) => onCommit({
+                ai: { enableStreaming },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        <SettingsRow
+          name="允许 AI 写入健康记录"
+          description="允许在对话确认后记录睡眠、饮食与饮水数据"
+          htmlFor="settings-sw-ai-wellness"
+          hidden={!search.matchesItem('ai-wellness')}
+          control={(
+            <DSSwitch
+              id="settings-sw-ai-wellness"
+              aria-label="允许 AI 写入健康记录"
+              checked={ai.allowWellnessWrites !== false}
+              onChange={(allowWellnessWrites) => onCommit({
+                ai: { allowWellnessWrites },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        <SettingsRow
+          name="默认回复篇幅"
+          description={REPLY_LENGTH_DESC[replyLength]}
+          stackNarrow
+          hidden={!search.matchesItem('ai-reply-length')}
+          control={(
+            <SettingsSegmentedRadio
+              name="lm-opt-ai-reply-length"
+              ariaLabel="默认回复篇幅"
+              testId="ai-settings-reply-length"
+              options={REPLY_LENGTH_OPTIONS}
+              value={replyLength}
+              onChange={(nextLength) => onCommit({
+                ai: { replyLength: nextLength },
+              }, { immediate: true })}
+            />
+          )}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="联网搜索"
+        hidden={!search.matchesGroup('ai-web-search')}
+        testId="ai-web-search-settings"
+        ariaLabel="联网搜索设置"
+      >
+        <div className="set-row-group" hidden={!search.matchesItem('ai-web-search')}>
+          <SettingsRow
+            name="启用联网搜索"
+            description="仅在对话中开启「联网增强」时调用 Tavily 搜索"
+            htmlFor="settings-sw-web-search"
+            control={(
+              <DSSwitch
+                id="settings-sw-web-search"
+                aria-label="启用联网搜索"
+                data-testid="ai-web-search-enabled"
+                checked={webSearchConfig.enabled}
+                onChange={(enabled) => onCommit(null, {
+                  immediate: true,
+                  webSearchPatch: { enabled, provider: 'tavily' },
+                })}
+              />
+            )}
+          />
+
+          {showWebSearchDetails ? (
+            <div className="sub-panel">
+              <div className="field-group">
+                <label className="field-label" htmlFor="settings-tavily-url">Tavily 接口地址</label>
+                <DSInput
+                  id="settings-tavily-url"
+                  aria-label="Tavily 接口地址"
+                  placeholder="https://api.tavily.com/search（留空用默认）"
+                  value={webSearchConfig.endpoint ?? ''}
+                  allowClear
+                  onChange={(event) => onCommit(null, {
+                    webSearchPatch: { endpoint: event.target.value },
+                  })}
+                />
+              </div>
+
+              <div className="field-group mt-12">
+                <label className="field-label" htmlFor="settings-tavily-key">Tavily API Key</label>
+                <div className="input-action-pair input-action-pair--wrap">
+                  <div className="input-with-eye">
+                    <DSInput
+                      id="settings-tavily-key"
+                      type={showWebSearchKey ? 'text' : 'password'}
+                      aria-label="Tavily API Key"
+                      data-testid="ai-web-search-key"
+                      value={aiWebSearchKeyDraft}
+                      onChange={(event) => onAiWebSearchKeyDraftChange(event.target.value)}
+                      placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
+                      autoComplete="new-password"
+                      suffix={(
+                        <button
+                          type="button"
+                          className="eye-btn"
+                          aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
+                          aria-pressed={showWebSearchKey}
+                          onClick={onToggleShowWebSearchKey}
+                        >
+                          <FigmaIcon name={showWebSearchKey ? 'eye-off' : 'eye'} size={14} />
+                        </button>
+                      )}
+                    />
+                  </div>
                   <DSButton
                     intent="solid"
                     mode="outlined"
                     data-testid="ai-web-search-key-save"
                     onClick={onSaveWebSearchKey}
                     loading={aiWebSearchKeySaving}
-                    disabled={!isTavilySearchProvider || aiWebSearchKeyStatus === null || !aiWebSearchKeyDraft.trim()}
+                    disabled={aiWebSearchKeyStatus === null || !aiWebSearchKeyDraft.trim()}
                   >
                     保存密钥
                   </DSButton>
@@ -686,17 +713,29 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                       data-testid="ai-web-search-key-clear"
                       onClick={onClearWebSearchKey}
                       loading={aiWebSearchKeySaving}
-                      disabled={!isTavilySearchProvider}
                     >
                       清除密钥
                     </DSButton>
                   ) : null}
-                </Space>
-              </Space>
-            </Form.Item>
-          </div>
-        </section>
-      </div>
+                </div>
+                <span className="field-hint">
+                  {aiWebSearchKeyStatus === null
+                    ? '密钥仅保存在本机加密存储。'
+                    : aiWebSearchKeyStatus
+                      ? '已保存密钥（仅保存在本机加密存储），输入新值可替换。'
+                      : '尚未保存密钥；未保存时联网搜索暂不可用。'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </SettingsGroup>
+
+      <ExternalAgentStatusPanel
+        onOpenHub={handleOpenExternalHub}
+        hidden={!search.matchesGroup('ai-external-agent')}
+        forceExpand={search.isSearching && search.matchesItem('ai-external-agent')}
+      />
 
       {hasOpenedExternalHub ? (
         <Suspense fallback={null}>
@@ -707,7 +746,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           />
         </Suspense>
       ) : null}
-    </>
+    </SettingsSection>
   );
 };
 

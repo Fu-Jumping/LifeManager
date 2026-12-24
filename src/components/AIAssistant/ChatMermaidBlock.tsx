@@ -73,27 +73,31 @@ const getDocumentColorMode = (): ColorMode => {
     : 'light';
 };
 
-/** 模块级单例加载 mermaid，并按需在明暗模式变化时同步 initialize 配置。 */
+/** 模块级单例加载 mermaid，并通过串行队列保护全局 initialize + parse + render。 */
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 let initializedColorMode: ColorMode | null = null;
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
 
-const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
+const loadMermaidModule = (): Promise<Mermaid> => {
   if (!mermaidModulePromise) {
-    mermaidModulePromise = import('mermaid').then((module) => module.default);
+    mermaidModulePromise = import('mermaid')
+      .then((module) => module.default)
+      .catch((cause) => {
+        mermaidModulePromise = null;
+        throw cause;
+      });
   }
-  const instance = await mermaidModulePromise;
-  if (initializedColorMode !== colorMode) {
-    instance.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      theme: 'base',
-      themeVariables:
-        colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
-    });
-    initializedColorMode = colorMode;
-  }
-  return instance;
+  return mermaidModulePromise;
+};
+
+const enqueueMermaidRender = <T,>(task: () => Promise<T>): Promise<T> => {
+  const run = mermaidRenderQueue.then(task, task);
+  // 保持队列永不滞留在 rejected 态，单次渲染失败不影响后续图表排队执行。
+  mermaidRenderQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 };
 
 /** 清理 mermaid.render() 异常或中途卸载后可能残留在 document.body 上的临时/报错节点。 */
@@ -116,7 +120,7 @@ const cleanupMermaidTempElements = (renderId: string): void => {
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
-/** 为弹窗复制一份独立的 SVG ID 前缀，同时改写内嵌 <style> 中的 #id 作用域选择器，避免主题样式失效。 */
+/** 为弹窗复制一份独立的 SVG ID 前缀，同时改写引用与内嵌 <style> 中的 #id 作用域选择器，避免重复 DOM id 并保留主题样式。 */
 const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   const ids = new Set<string>();
   const idPattern = /\bid="([^"]+)"/g;
@@ -130,17 +134,7 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   }
   let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_full, id: string) => `id="${prefix}${id}"`);
   next = next.replace(
-    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
-    (_full, openTag: string, cssBody: string, closeTag: string) => {
-      const rewrittenCss = cssBody.replace(
-        /#([^\s{},.>~+[\]();:"'/*\\]+)/g,
-        (token, id: string) => (ids.has(id) ? `#${prefix}${id}` : token),
-      );
-      return `${openTag}${rewrittenCss}${closeTag}`;
-    },
-  );
-  next = next.replace(
-    /url\(\s*(['"]?)#([^)'"]+)\1\s*\)/g,
+    /url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g,
     (full, quote: string, id: string) => (
       ids.has(id) ? `url(${quote}#${prefix}${id}${quote})` : full
     ),
@@ -150,6 +144,18 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
     (full, attr: string, id: string) => (
       ids.has(id) ? `${attr}="#${prefix}${id}"` : full
     ),
+  );
+  next = next.replace(
+    /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    (_styleFull, openTag: string, cssBody: string, closeTag: string) => {
+      const rewrittenCss = cssBody.replace(
+        /(?<!\\)#([^\s{},.>~+[\]();:"'/*\\]+)/g,
+        (token, id: string) => (
+          ids.has(id) ? `#${prefix}${id}` : token
+        ),
+      );
+      return `${openTag}${rewrittenCss}${closeTag}`;
+    },
   );
   return next;
 };
@@ -199,35 +205,55 @@ export const ChatMermaidBlock = ({
     setError(null);
     const renderId = `ai-chat-mermaid-svg-${(mermaidRenderSeq += 1)}`;
 
-    const run = async () => {
-      const mermaid = await loadMermaid(colorMode);
+    const run = () => enqueueMermaidRender(async () => {
       if (!active) {
-        return;
+        return null;
+      }
+      const mermaid = await loadMermaidModule();
+      if (!active) {
+        return null;
+      }
+      if (initializedColorMode !== colorMode) {
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          suppressErrorRendering: true,
+          theme: 'base',
+          themeVariables:
+            colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
+        });
+        initializedColorMode = colorMode;
       }
       if (typeof mermaid.parse === 'function') {
         await mermaid.parse(source);
       }
       if (!active) {
-        return;
+        return null;
       }
-      const result = await mermaid.render(renderId, source);
-      cleanupMermaidTempElements(renderId);
-      if (!active) {
-        // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
-        return;
+      try {
+        const result = await mermaid.render(renderId, source);
+        return result.svg;
+      } finally {
+        cleanupMermaidTempElements(renderId);
       }
-      setSvg(result.svg);
-      setError(null);
-    };
-
-    run().catch((cause: unknown) => {
-      cleanupMermaidTempElements(renderId);
-      if (!active) {
-        return;
-      }
-      setSvg(null);
-      setError(cause instanceof Error ? cause.message : String(cause));
     });
+
+    run()
+      .then((renderedSvg) => {
+        if (!active || renderedSvg === null) {
+          // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
+          return;
+        }
+        setSvg(renderedSvg);
+        setError(null);
+      })
+      .catch((cause: unknown) => {
+        if (!active) {
+          return;
+        }
+        setSvg(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      });
 
     return () => {
       active = false;

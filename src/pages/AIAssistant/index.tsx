@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { truncateUtf16Safe } from '../../shared/textTruncate';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
@@ -46,7 +46,10 @@ import type {
   AIReplyLength,
 } from '../../types/ai';
 import type { AppSettings } from '../../types';
-import { CHAT_COMPOSER_QUICK_PHRASES } from './utils/aiAssistantPageHelpers';
+import {
+  CHAT_COMPOSER_QUICK_PHRASES,
+  getCircadianWelcomeKey,
+} from './utils/aiAssistantPageHelpers';
 import { useAIAssistantInspectorContent } from './hooks/useAIAssistantInspectorContent';
 import { useAIMemoryCenter } from './hooks/useAIMemoryCenter';
 import {
@@ -59,6 +62,55 @@ import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
 const SAVE_TO_NOTE_MAX_CHARS = 20_000;
+
+const isHiddenExternalOverlay = (el: HTMLElement): boolean => {
+  if (
+    el.hasAttribute('hidden')
+    || el.getAttribute('aria-hidden') === 'true'
+    || el.hasAttribute('inert')
+    || el.style.display === 'none'
+    || el.style.visibility === 'hidden'
+  ) {
+    return true;
+  }
+  if (el.closest('[hidden], [aria-hidden="true"], [inert], .ant-drawer-content-wrapper-hidden')) {
+    return true;
+  }
+  const modalWrap = el.closest('.ant-modal-wrap') as HTMLElement | null;
+  if (modalWrap && modalWrap.style.display === 'none') {
+    return true;
+  }
+  const drawerRoot = el.closest('.ant-drawer') as HTMLElement | null;
+  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
+    return true;
+  }
+  return false;
+};
+
+const hasBlockingExternalDialog = (): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const modalWraps = document.querySelectorAll('.ant-modal-wrap:not([style*="display: none"])');
+  for (const wrap of modalWraps) {
+    if (wrap instanceof HTMLElement && !isHiddenExternalOverlay(wrap)) {
+      return true;
+    }
+  }
+  const dialogs = document.querySelectorAll('[role="dialog"]');
+  for (const dialog of dialogs) {
+    if (!(dialog instanceof HTMLElement)) {
+      continue;
+    }
+    if (dialog.classList.contains('aiwb-model-menu')) {
+      continue;
+    }
+    if (!isHiddenExternalOverlay(dialog)) {
+      return true;
+    }
+  }
+  return false;
+};
 
 export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
@@ -343,7 +395,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   );
 
   const {
-    candidateInspectorContent,
     historyInspectorContent,
     inspectorCitations,
     evidenceInspectorContent,
@@ -410,7 +461,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
       void turnRunner.sendMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
-        { fromComposer: false },
+        { fromComposer: false, preserveComposerDraft: true, ignoreActiveQuickMode: true },
       );
       return;
     }
@@ -469,11 +520,27 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const memoryCenterAvailable = memoryCenter.available;
   const refreshMemoryCenter = memoryCenter.refreshMemory;
   const turnRunnerIsBusy = turnRunner.isBusy;
+  const canNavigateToExecutionTarget = useCallback((target: CompletedActionTarget): boolean => {
+    if (target.kind === 'memory') {
+      return true;
+    }
+    if (target.kind === 'page') {
+      return Boolean(onNavigateToPage);
+    }
+    if (target.kind === 'settings') {
+      return Boolean(onOpenSettings);
+    }
+    return false;
+  }, [onNavigateToPage, onOpenSettings]);
+
   const handleNavigateToExecutionTarget = useCallback((target: CompletedActionTarget) => {
-    if (turnRunnerIsBusy()) {
+    if (!canNavigateToExecutionTarget(target)) {
       return;
     }
     if (target.kind === 'page') {
+      if (turnRunnerIsBusy()) {
+        return;
+      }
       onNavigateToPage?.(target.pageKey);
       return;
     }
@@ -487,7 +554,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (target.kind === 'settings') {
       onOpenSettings?.();
     }
-  }, [memoryCenterAvailable, onNavigateToPage, onOpenSettings, refreshMemoryCenter, turnRunnerIsBusy]);
+  }, [
+    canNavigateToExecutionTarget,
+    memoryCenterAvailable,
+    onNavigateToPage,
+    onOpenSettings,
+    refreshMemoryCenter,
+    turnRunnerIsBusy,
+  ]);
 
   const handleNewConversation = sessionStore.handleNewConversation;
   const openSidebar = sessionStore.openSidebar;
@@ -499,12 +573,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       if (
         event.defaultPrevented
         || event.repeat
+        || event.isComposing
         || isImeComposingEvent(event)
         || chrome.memoryModalOpen
         || Boolean(chrome.pendingDeleteSession)
         || Boolean(approvalStore.pendingUndoConflict)
         || hasVisibleAntdOverlay()
-        || hasVisibleAntdOverlay('[role="dialog"][aria-modal="true"]')
+        || hasBlockingExternalDialog()
       ) {
         return;
       }
@@ -512,18 +587,49 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         return;
       }
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === 'n') {
+      const isNewConversationShortcut = event.shiftKey && key === 'n';
+      const isSearchShortcut = !event.shiftKey && key === 'k';
+      if (!isNewConversationShortcut && !isSearchShortcut) {
+        return;
+      }
+      if (document.querySelector('.aiwb-sidebar__rename-input')) {
+        return;
+      }
+      const activeEl = (
+        event.target instanceof HTMLElement
+        && event.target !== document.body
+        && event.target !== document.documentElement
+          ? event.target
+          : document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null
+      );
+      if (activeEl?.closest('.aiwb-sidebar__rename-input')) {
+        return;
+      }
+      const editableEl = activeEl?.closest(
+        'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+      ) as HTMLElement | null;
+      const isMainComposerInput = Boolean(
+        editableEl
+        && editableEl.tagName === 'TEXTAREA'
+        && editableEl.getAttribute('aria-label') === 'AI 输入',
+      );
+      if (editableEl && !isMainComposerInput) {
+        return;
+      }
+      if (isNewConversationShortcut) {
         event.preventDefault();
+        dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
         if (!turnRunner.chatBusy) {
           handleNewConversation();
         }
         return;
       }
-      if (!event.shiftKey && key === 'k') {
-        event.preventDefault();
-        openSidebar();
-        dispatchChrome({ type: 'FOCUS_SIDEBAR_SEARCH' });
-      }
+      event.preventDefault();
+      dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
+      openSidebar();
+      dispatchChrome({ type: 'FOCUS_SIDEBAR_SEARCH' });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -540,7 +646,34 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     turnRunner.chatBusy,
   ]);
 
-  const welcomeConfig = useMemo(() => getTimeAwareWelcomeConfig(new Date()), [logicalToday]);
+  const [welcomeTimeKey, setWelcomeTimeKey] = useState(() => getCircadianWelcomeKey());
+
+  useEffect(() => {
+    const syncWelcomeTimeKey = () => {
+      const nextKey = getCircadianWelcomeKey();
+      setWelcomeTimeKey((current) => (current === nextKey ? current : nextKey));
+    };
+    syncWelcomeTimeKey();
+    if (!isSurfaceActive) {
+      return undefined;
+    }
+    const timerId = window.setInterval(syncWelcomeTimeKey, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncWelcomeTimeKey();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(timerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isSurfaceActive, logicalToday]);
+
+  const welcomeConfig = useMemo(
+    () => getTimeAwareWelcomeConfig(new Date()),
+    [logicalToday, welcomeTimeKey],
+  );
 
   const latestUserMessageId = useMemo(() => {
     for (let index = sessionStore.messages.length - 1; index >= 0; index -= 1) {
@@ -664,9 +797,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         notices={noticesContent}
         clarificationDock={sessionStore.pendingClarifications.length > 0 ? (
           <ClarificationDock
+            key={sessionStore.chatSession.id}
             states={sessionStore.pendingClarifications}
             onAnswer={turnRunner.handleAnswerClarification}
-            busy={turnRunner.chatBusy}
+            busy={turnRunner.chatBusy || turnRunner.clarificationBusy}
             compact={chrome.composerPopoverOpen}
             onRequestExpand={handleRequestExpandDock}
           />
@@ -803,9 +937,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onInspect={sessionStore.openInspector}
             onUndoExecution={approvalStore.handleUndoExecution}
             onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
-            onNavigateToExecutionTarget={
-              onNavigateToPage || onOpenSettings ? handleNavigateToExecutionTarget : undefined
-            }
+            onNavigateToExecutionTarget={handleNavigateToExecutionTarget}
+            canNavigateToExecutionTarget={canNavigateToExecutionTarget}
             onAnswerClarification={turnRunner.handleAnswerClarification}
             clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
             onRetry={turnRunner.handleRetryChatMessage}
@@ -832,7 +965,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             surfaceMode={surfaceMode}
             reflectionLetters={sessionStore.reflectionLetters}
             citations={inspectorCitations}
-            candidatesContent={candidateInspectorContent}
             evidenceContent={evidenceInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={sessionStore.selectInspectorTab}
@@ -893,6 +1025,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       <MemoryCenterModal
         open={chrome.memoryModalOpen}
         onClose={() => dispatchChrome({ type: 'SET_MEMORY_MODAL_OPEN', open: false })}
+        stackLevel={isDrawerSurface ? 2 : 1}
         memorySnapshot={memoryCenter.memorySnapshot}
         memoryLoading={memoryCenter.memoryLoading}
         incognito={sessionStore.incognito}
@@ -909,6 +1042,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         open={Boolean(approvalStore.pendingUndoConflict)}
         onClose={approvalStore.cancelForceUndo}
         closeDisabled={Boolean(approvalStore.pendingUndoConflict?.busy)}
+        stackLevel={isDrawerSurface ? 2 : 1}
         title="确认撤销并覆盖最新修改？"
         kind="form"
         size="compact"
@@ -972,6 +1106,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           }
         }}
         closeDisabled={chrome.deletingSession}
+        stackLevel={isDrawerSurface ? 2 : 1}
         title="删除这条对话？"
         kind="form"
         size="compact"

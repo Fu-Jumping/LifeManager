@@ -116,6 +116,13 @@ describe('conversationSidebarUtils', () => {
     expect(deriveConversationTitle('   ')).toBe('新对话');
   });
 
+  it('truncates titles without splitting UTF-16 surrogate pairs at the 24-unit boundary (#68 #15)', () => {
+    const emojiStraddling = `${'一'.repeat(23)}🎉后续说明`;
+    const derived = deriveConversationTitle(emojiStraddling);
+    expect(derived).toBe(`${'一'.repeat(23)}…`);
+    expect(/[\uD800-\uDFFF]/.test(derived)).toBe(false);
+  });
+
   it('reads and writes sidebar collapsed state in localStorage', () => {
     expect(readAIChatSidebarCollapsed()).toBe(false);
 

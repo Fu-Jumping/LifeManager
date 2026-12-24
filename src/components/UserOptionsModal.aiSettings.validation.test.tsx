@@ -10,6 +10,7 @@ import {
 } from '../test/userOptionsAiSettingsMocks';
 import {
   flushAiKeyAutosave,
+  openAiProviderDropdown,
   renderAiSettingsModal,
 } from '../test/userOptionsAiSettingsHarness';
 
@@ -48,39 +49,24 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     vi.useRealTimers();
   });
 
-  it('persists the latest AI validation snapshot with device-local settings after a successful test', async () => {
+  it('auto-persists the latest AI validation snapshot after a successful test', async () => {
     aiSecretReadMock.mockResolvedValue({
       apiKey: 'sk-open-key',
-      status: {
-        hasKey: true,
-        storageMode: 'safe-storage',
-        canPersist: true,
-        secretVersion: 1,
-      },
+      status: { hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1 },
     });
     aiSecretReadStatusMock.mockResolvedValue({
-      hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 1,
+      hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1,
     });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
       normalizedBaseUrl: 'https://api.openai.com/v1',
       normalizedModel: 'gpt-4.1-mini',
     }));
 
-    const {
-      validateConnectionButton,
-      saveSettingsButton,
-    } = await renderAiSettingsModal();
+    const { validateConnectionButton } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
     await waitFor(() => {
       expect(within(screen.getByTestId('ai-validation-status')).getByText('validated')).toBeInTheDocument();
-    });
-    fireEvent.click(saveSettingsButton);
-
-    await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
@@ -96,21 +82,15 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
-  it('clears stale AI validation metadata when provider config changes before save', async () => {
+  it('clears stale AI validation metadata when provider config changes', async () => {
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
       normalizedBaseUrl: 'https://api.openai.com/v1',
       normalizedModel: 'gpt-4.1-mini',
     }));
 
-    const {
-      baseUrlInput,
-      modelInput,
-      validateConnectionButton,
-      saveSettingsButton,
-    } = await renderAiSettingsModal();
+    const { baseUrlInput, modelInput, validateConnectionButton } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
-
     await waitFor(() => {
       expect(aiValidateConnectionMock).toHaveBeenCalledWith({
         providerPreset: 'openai',
@@ -119,16 +99,11 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       });
     });
 
-    fireEvent.change(baseUrlInput, {
-      target: { value: ' https://api.openai.com/v1/changed ' },
-    });
-    fireEvent.change(modelInput, {
-      target: { value: 'gpt-4.1' },
-    });
-    fireEvent.click(saveSettingsButton);
+    fireEvent.change(baseUrlInput, { target: { value: ' https://api.openai.com/v1/changed ' } });
+    fireEvent.change(modelInput, { target: { value: 'gpt-4.1' } });
 
     await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
+      expect(saveSettingsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
             baseUrl: ' https://api.openai.com/v1/changed ',
@@ -143,16 +118,10 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
 
   it('invalidates the saved validation snapshot when the local API key changes', async () => {
     aiSecretReadStatusMock.mockResolvedValue({
-      hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 1,
+      hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1,
     });
     aiSecretSaveMock.mockResolvedValue({
-      hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 2,
+      hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 2,
     });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
       normalizedBaseUrl: 'https://api.openai.com/v1',
@@ -160,28 +129,17 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       secretVersion: 1,
     }));
 
-    const {
-      apiKeyInput,
-      validateConnectionButton,
-      saveSettingsButton,
-    } = await renderAiSettingsModal();
+    const { apiKeyInput, validateConnectionButton } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
     expect(await screen.findByText('连接成功')).toBeInTheDocument();
 
-    fireEvent.change(apiKeyInput, {
-      target: { value: ' sk-new-key ' },
-    });
+    fireEvent.change(apiKeyInput, { target: { value: ' sk-new-key ' } });
     await flushAiKeyAutosave();
 
     await waitFor(() => {
       expect(aiSecretSaveMock).toHaveBeenCalledWith(' sk-new-key ');
-    });
-
-    fireEvent.click(saveSettingsButton);
-
-    await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
+      expect(saveSettingsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
             lastValidatedAt: null,
@@ -223,42 +181,23 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
   it('renders validation feedback as a compact icon-and-text status row', async () => {
     aiSecretReadMock.mockResolvedValue({
       apiKey: 'sk-open-key',
-      status: {
-        hasKey: true,
-        storageMode: 'safe-storage',
-        canPersist: true,
-        secretVersion: 1,
-      },
+      status: { hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1 },
     });
     aiSecretReadStatusMock.mockResolvedValue({
-      hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 1,
+      hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1,
     });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult());
 
-    const {
-      baseUrlInput,
-      modelInput,
-      validateConnectionButton,
-    } = await renderAiSettingsModal();
+    const { baseUrlInput, modelInput, validateConnectionButton } = await renderAiSettingsModal();
 
     const initialStatus = screen.getByTestId('ai-validation-status');
     expect(within(initialStatus).getByLabelText('未验证')).toBeInTheDocument();
     expect(within(initialStatus).getByText('当前配置尚未验证。')).toBeInTheDocument();
 
-    fireEvent.change(baseUrlInput, {
-      target: { value: 'https://api.deepseek.com' },
-    });
-    fireEvent.change(modelInput, {
-      target: { value: 'deepseek-chat' },
-    });
+    fireEvent.change(baseUrlInput, { target: { value: 'https://api.deepseek.com' } });
+    fireEvent.change(modelInput, { target: { value: 'deepseek-chat' } });
     fireEvent.click(validateConnectionButton);
 
-    await waitFor(() => {
-      expect(aiValidateConnectionMock).toHaveBeenCalled();
-    });
     await waitFor(() => {
       const successStatus = screen.getByTestId('ai-validation-status');
       expect(within(successStatus).getByLabelText('连接正常')).toBeInTheDocument();
@@ -336,22 +275,14 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
   it('keeps only a compact gateway preview hint before validation', async () => {
     const { baseUrlInput } = await renderAiSettingsModal();
 
-    fireEvent.change(baseUrlInput, {
-      target: { value: 'https://relay.example.com/v1' },
-    });
-
+    fireEvent.change(baseUrlInput, { target: { value: 'https://relay.example.com/v1' } });
     expect(await screen.findByText('当前 Base URL 不是官方默认地址，已按兼容中转线路处理。')).toBeInTheDocument();
     expect(screen.queryByText('执行判断')).not.toBeInTheDocument();
-    expect(screen.queryByText((_, element) => element?.textContent === '结构化输出：待验证')).not.toBeInTheDocument();
-    expect(screen.queryByText((_, element) => element?.textContent === '工具调用：待验证')).not.toBeInTheDocument();
   });
 
   it('forces the preset base URL and clears stale validation when the provider changes', async () => {
     aiSecretReadStatusMock.mockResolvedValue({
-      hasKey: true,
-      storageMode: 'safe-storage',
-      canPersist: true,
-      secretVersion: 1,
+      hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 1,
     });
     aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
       normalizedBaseUrl: 'https://api.openai.com/v1',
@@ -364,43 +295,26 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       message: '已发现 1 个可选模型',
     }));
 
-    const {
-      baseUrlInput,
-      modelInput,
-      validateConnectionButton,
-      saveSettingsButton,
-    } = await renderAiSettingsModal();
+    const { baseUrlInput, modelInput, validateConnectionButton } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
     expect(await screen.findByText('连接成功')).toBeInTheDocument();
 
-    fireEvent.change(baseUrlInput, {
-      target: { value: 'https://custom.example.com/v1' },
-    });
-    fireEvent.change(modelInput, {
-      target: { value: 'custom-model' },
-    });
+    fireEvent.change(baseUrlInput, { target: { value: 'https://custom.example.com/v1' } });
+    fireEvent.change(modelInput, { target: { value: 'custom-model' } });
 
-    const providerLabel = await screen.findByText('提供商');
-    const providerItem = providerLabel.closest('.ant-form-item');
-    expect(providerItem).not.toBeNull();
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('深度求索'));
 
     await waitFor(() => {
       expect(baseUrlInput).toHaveValue('https://api.deepseek.com/v1');
       expect(modelInput).toHaveValue('');
-    });
-
-    fireEvent.click(saveSettingsButton);
-
-    await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
+      expect(saveSettingsMock).toHaveBeenLastCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
             providerPreset: 'deepseek',
             baseUrl: 'https://api.deepseek.com/v1',
-            model: undefined,
+            model: '',
             lastValidatedAt: null,
             lastValidation: null,
           }),

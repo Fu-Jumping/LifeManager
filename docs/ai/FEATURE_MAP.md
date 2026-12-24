@@ -492,17 +492,20 @@
   - `src/index.css`
 - 设置入口：
   - `src/components/UserOptionsModalContent.tsx`
-  - `src/components/settings/UserOptions*.tsx`
+  - `src/components/settings/settingsSearch.ts`、`useSettingsAutosave.ts`、`SettingsControls.tsx`
+  - `src/components/settings/UserOptions*.tsx`、`ExternalAgentStatusPanel.tsx`、`settings-paper.css`
 - 近期收口点：
-  - 标签命名重组为 `基础设置 / 时间设置 / 专注设置 / 数据设置`
-  - AI 连接测试结果采用图标 + 文案四态
-  - tooltip 与 passive popover 统一纸面圆角气泡（历史为淡黄绿色温室气泡；2026-11-27 温室浮层拆除后由 `paper-floating-panel` / `paperModalCompatClassNames` 承接，AI 抽屉候选卡下拉、块编辑器工具提示和 Notes 编辑器工具提示均复用纸面浮层类）
-  - 页面级滚动容器统一 transient scrollbar（thumb-only）
-  - 2026-11-04「专注设置」新增「番茄钟循环」分组（`启用间隔休息与多轮循环 / 每组专注轮数 / 重复组数 / 间隔休息 / 组末长休息 / 自动进入下一段`），整组写入 `settings.focus.pomodoro` 并以单条 `userSettings` 路径同步；非法值由 `normalizePomodoroSettings` clamp
+  - 2026-12-24 重构为无顶栏、无底部强制保存栏的现代桌面设置中心：左侧 `218px` 搜索与 3 组 7 项导航（`通用 / 外观 / 时间与日程 / 专注与提醒` — `AI 助手` — `数据与备份 / 关于`），右侧独立顶级标题 + 卡片外二级子分区标题；常规偏好经串行队列即时自动保存；新增 `Ctrl + ,` 全局入口、`/` 搜索聚焦、`Esc` 先清搜索再关窗
+  - 外观区采用 4 张高精内联 SVG 模式预览卡、单行 6 色「一日天色滑轨」与左减右加缩放步进器；每日总结板块改为 2×4 全格开关网格；专注与提醒并入每日总结/专注久坐/每周复盘提醒
+  - AI 连接测试结果采用图标 + 紧凑扁平状态行（无带色胶囊）；外部桌面 AI 协同标题与状态点移到卡片外，卡片内原生折叠预览客户端配置
+  - tooltip 与 passive popover 统一纸面圆角气泡；页面级滚动容器统一 transient scrollbar（thumb-only）
+  - 「专注与提醒」保留「番茄钟循环」分组（触觉步进器 + 动态单位 + 实时中文节律总结），整组写入 `settings.focus.pomodoro`，非法值由 `normalizePomodoroSettings` clamp
 - 典型测试：
   - `src/components/UserOptionsModal.*.test.tsx`
+  - `src/components/UserOptionsModal.redesign.test.tsx`
   - `src/components/UserOptionsModal.pomodoro.test.tsx`
   - `src/components/settings/UserOptionsFocusTab.test.tsx`
+  - `src/components/settings/__tests__/UserOptionsDisplayTab.zoom.test.tsx`
   - `src/App.aiAssistantSurface.test.tsx`
 - 适合搜索的关键词：
   - `normalizeUserOptionsTab`

@@ -38,6 +38,8 @@ export interface PendingUndoConflictState {
   message: string;
   errorMessage?: string | null;
   busy: boolean;
+  /** 批量撤销中途命中冲突时暂存剩余的 LIFO 队列，供「强制撤销」后继续执行。 */
+  remainingBatchIds?: string[];
 }
 
 export interface UseAgentApprovalAndUndoOptions {
@@ -54,6 +56,8 @@ export interface UseAgentApprovalAndUndoOptions {
 interface ApprovalAndUndoState {
   pendingRuns: AgentPendingRunSummary[];
   draftByRunId: Record<string, AgentPendingApprovalDraftState>;
+  /** 每个待审批 run 已见过的 toolCallId，用于刷新后将新出现的项默认置为勾选态。 */
+  seenToolCallIdsByRunId: Record<string, string[]>;
   conflictByRunId: Record<string, string>;
   /** 多写撤销栈（LIFO：最新在栈顶，最多保留 10 条，多写回合或连续回合不再覆写丢弃旧 token）。 */
   undoQueue: AIAssistantUndoableAgentAction[];
@@ -112,24 +116,50 @@ const resolveExecutionTurnKey = (execution: AIActionExecution | undefined): stri
   return '';
 };
 
-const pruneDraftsForActiveRuns = (
+const syncDraftsAndSeenForRuns = (
   runs: AgentPendingRunSummary[],
-  drafts: Record<string, AgentPendingApprovalDraftState>,
-): Record<string, AgentPendingApprovalDraftState> => {
-  const activeRunIds = new Set(
-    runs.filter((run) => run.status === 'awaiting_approval').map((run) => run.runId),
-  );
-  const keys = Object.keys(drafts);
-  if (keys.every((runId) => activeRunIds.has(runId))) {
-    return drafts;
-  }
-  const next: Record<string, AgentPendingApprovalDraftState> = {};
-  for (const runId of keys) {
-    if (activeRunIds.has(runId)) {
-      next[runId] = drafts[runId]!;
+  prevDrafts: Record<string, AgentPendingApprovalDraftState>,
+  prevSeen: Record<string, string[]>,
+): {
+  draftByRunId: Record<string, AgentPendingApprovalDraftState>;
+  seenToolCallIdsByRunId: Record<string, string[]>;
+} => {
+  const nextDrafts: Record<string, AgentPendingApprovalDraftState> = {};
+  const nextSeen: Record<string, string[]> = {};
+
+  for (const run of runs) {
+    if (run.status !== 'awaiting_approval') {
+      continue;
     }
+    const currentIds = run.pendingActions.map((item) => item.toolCallId);
+    const validIds = new Set(currentIds);
+    const previousSeenIds = prevSeen[run.runId] ?? [];
+    const previousSeenSet = new Set(previousSeenIds);
+    nextSeen[run.runId] = Array.from(new Set([...previousSeenIds, ...currentIds]));
+
+    const stored = prevDrafts[run.runId];
+    if (!stored) {
+      continue;
+    }
+    const newIds = currentIds.filter((id) => !previousSeenSet.has(id));
+    const filteredSelected = stored.selectedToolCallIds.filter((id) => validIds.has(id));
+    const mergedSelected = Array.from(new Set([...filteredSelected, ...newIds]));
+    const filteredEdits: AgentPendingApprovalEditedValues = {};
+    for (const [toolCallId, edits] of Object.entries(stored.editedValuesByToolCallId)) {
+      if (validIds.has(toolCallId)) {
+        filteredEdits[toolCallId] = edits;
+      }
+    }
+    nextDrafts[run.runId] = {
+      selectedToolCallIds: mergedSelected,
+      editedValuesByToolCallId: filteredEdits,
+    };
   }
-  return next;
+
+  return {
+    draftByRunId: nextDrafts,
+    seenToolCallIdsByRunId: nextSeen,
+  };
 };
 
 const approvalAndUndoReducer = (
@@ -137,37 +167,60 @@ const approvalAndUndoReducer = (
   action: ApprovalAndUndoAction,
 ): ApprovalAndUndoState => {
   switch (action.type) {
-    case 'SET_PENDING_RUNS':
+    case 'SET_PENDING_RUNS': {
+      const synced = syncDraftsAndSeenForRuns(
+        action.runs,
+        state.draftByRunId,
+        state.seenToolCallIdsByRunId,
+      );
       return {
         ...state,
         pendingRuns: action.runs,
-        draftByRunId: pruneDraftsForActiveRuns(action.runs, state.draftByRunId),
+        draftByRunId: synced.draftByRunId,
+        seenToolCallIdsByRunId: synced.seenToolCallIdsByRunId,
       };
+    }
     case 'UPSERT_PENDING_RUN': {
       const exists = state.pendingRuns.some((item) => item.runId === action.run.runId);
       const nextRuns = exists
         ? state.pendingRuns.map((item) => (item.runId === action.run.runId ? action.run : item))
         : [action.run, ...state.pendingRuns];
+      const synced = syncDraftsAndSeenForRuns(
+        nextRuns,
+        state.draftByRunId,
+        state.seenToolCallIdsByRunId,
+      );
       return {
         ...state,
         pendingRuns: nextRuns,
-        draftByRunId: pruneDraftsForActiveRuns(nextRuns, state.draftByRunId),
+        draftByRunId: synced.draftByRunId,
+        seenToolCallIdsByRunId: synced.seenToolCallIdsByRunId,
       };
     }
     case 'REMOVE_PENDING_RUN': {
       const nextRuns = state.pendingRuns.filter((item) => item.runId !== action.runId);
       const nextDrafts = { ...state.draftByRunId };
       delete nextDrafts[action.runId];
+      const nextSeen = { ...state.seenToolCallIdsByRunId };
+      delete nextSeen[action.runId];
       const nextConflicts = { ...state.conflictByRunId };
       delete nextConflicts[action.runId];
       return {
         ...state,
         pendingRuns: nextRuns,
         draftByRunId: nextDrafts,
+        seenToolCallIdsByRunId: nextSeen,
         conflictByRunId: nextConflicts,
       };
     }
-    case 'SET_DRAFT_SELECTION':
+    case 'SET_DRAFT_SELECTION': {
+      const currentRunIds =
+        state.pendingRuns
+          .find((run) => run.runId === action.runId)
+          ?.pendingActions.map((item) => item.toolCallId) ?? [];
+      const mergedSeen = Array.from(
+        new Set([...(state.seenToolCallIdsByRunId[action.runId] ?? []), ...currentRunIds]),
+      );
       return {
         ...state,
         draftByRunId: {
@@ -177,12 +230,20 @@ const approvalAndUndoReducer = (
             editedValuesByToolCallId: state.draftByRunId[action.runId]?.editedValuesByToolCallId ?? {},
           },
         },
+        seenToolCallIdsByRunId: {
+          ...state.seenToolCallIdsByRunId,
+          [action.runId]: mergedSeen,
+        },
       };
+    }
     case 'SET_DRAFT_EDITS': {
       const fallbackIds =
         state.pendingRuns
           .find((run) => run.runId === action.runId)
           ?.pendingActions.map((item) => item.toolCallId) ?? [];
+      const mergedSeen = Array.from(
+        new Set([...(state.seenToolCallIdsByRunId[action.runId] ?? []), ...fallbackIds]),
+      );
       return {
         ...state,
         draftByRunId: {
@@ -191,6 +252,10 @@ const approvalAndUndoReducer = (
             selectedToolCallIds: state.draftByRunId[action.runId]?.selectedToolCallIds ?? fallbackIds,
             editedValuesByToolCallId: action.nextEditedValues,
           },
+        },
+        seenToolCallIdsByRunId: {
+          ...state.seenToolCallIdsByRunId,
+          [action.runId]: mergedSeen,
         },
       };
     }
@@ -294,6 +359,7 @@ const approvalAndUndoReducer = (
         ...state,
         pendingRuns: [],
         draftByRunId: {},
+        seenToolCallIdsByRunId: {},
         conflictByRunId: {},
         undoQueue: [],
         pendingUndoConflict: null,
@@ -305,6 +371,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   const [state, dispatch] = useReducer(approvalAndUndoReducer, {
     pendingRuns: [],
     draftByRunId: {},
+    seenToolCallIdsByRunId: {},
     conflictByRunId: {},
     undoQueue: [],
     pendingUndoConflict: null,
@@ -328,7 +395,13 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     batchUndoing: false,
     incognitoPendingRunIds: new Set<string>(),
     pendingLoadSeq: 0,
+    contextGeneration: 0,
+    refreshSeqByRunId: new Map<string, number>(),
   });
+
+  useEffect(() => {
+    locksRef.current.contextGeneration += 1;
+  }, [options.activeSessionId, options.incognito]);
 
   /** 严格按无痕作用域与当前会话过滤待审批列表，防止无痕与常规会话审批单互串。 */
   const filterPendingRunsForScope = useCallback((
@@ -425,6 +498,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   }, []);
 
   const setPendingRuns = useCallback((runs: AgentPendingRunSummary[]) => {
+    locksRef.current.pendingLoadSeq += 1;
     const curOpts = latestRef.current.options;
     const scopedRuns = filterPendingRunsForScope(runs, {
       incognito: curOpts.incognito,
@@ -445,10 +519,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     } else if (curOpts.incognito) {
       return;
     }
+    locksRef.current.pendingLoadSeq += 1;
     dispatch({ type: 'UPSERT_PENDING_RUN', run });
   }, []);
 
   const removePendingRun = useCallback((runId: string) => {
+    locksRef.current.pendingLoadSeq += 1;
     locksRef.current.incognitoPendingRunIds.delete(runId);
     dispatch({ type: 'REMOVE_PENDING_RUN', runId });
   }, []);
@@ -558,8 +634,23 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireRunLock(runId)) {
       return;
     }
+    const expectedSessionId = latestRef.current.options.activeSessionId;
+    const expectedIncognito = latestRef.current.options.incognito;
+    const expectedContextGen = locksRef.current.contextGeneration;
+    const nextSeq = (locksRef.current.refreshSeqByRunId.get(runId) ?? 0) + 1;
+    locksRef.current.refreshSeqByRunId.set(runId, nextSeq);
+
+    const isStaleRefresh = (): boolean =>
+      latestRef.current.options.activeSessionId !== expectedSessionId
+      || latestRef.current.options.incognito !== expectedIncognito
+      || locksRef.current.contextGeneration !== expectedContextGen
+      || locksRef.current.refreshSeqByRunId.get(runId) !== nextSeq;
+
     try {
       const res = await refreshPendingAgentRun({ runId });
+      if (isStaleRefresh()) {
+        return;
+      }
       if (res.ok && res.pendingRun) {
         dispatch({ type: 'UPSERT_PENDING_RUN', run: res.pendingRun });
         dispatch({ type: 'CLEAR_CONFLICT', runId });
@@ -577,6 +668,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
     } catch (error) {
+      if (isStaleRefresh()) {
+        return;
+      }
       const failureMessage = toUserFriendlyErrorMessage(error, '刷新最新状态失败');
       dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
@@ -591,7 +685,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
 
   const executeSingleUndo = useCallback(async (
     executionId: string,
-    opts: { withinBatch: boolean },
+    opts: { withinBatch: boolean; remainingBatchIds?: string[] },
   ): Promise<UndoExecutionOutcome> => {
     const cur = latestRef.current;
     const execution = cur.options.findExecutionById(executionId);
@@ -643,6 +737,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
               || undoRes.message
               || '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。',
             busy: false,
+            ...(opts.remainingBatchIds && opts.remainingBatchIds.length > 0
+              ? { remainingBatchIds: opts.remainingBatchIds }
+              : {}),
           },
         });
         return 'conflict';
@@ -691,40 +788,44 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     [executeSingleUndo],
   );
 
-  const handleUndoMultipleExecutions = useCallback(async (executionIds: string[]): Promise<void> => {
-    if (executionIds.length === 0) {
-      return;
-    }
-    const seen = new Set<string>();
-    const orderedLifo: string[] = [];
-    for (let index = executionIds.length - 1; index >= 0; index -= 1) {
-      const id = executionIds[index];
-      if (!id || seen.has(id)) {
-        continue;
-      }
-      seen.add(id);
-      orderedLifo.push(id);
-    }
+  const runOrderedLifoBatch = useCallback(async (
+    orderedLifo: string[],
+    holdingBatchLock = false,
+  ): Promise<void> => {
     if (orderedLifo.length === 0) {
+      if (holdingBatchLock) {
+        locksRef.current.batchUndoing = false;
+      }
       return;
+    }
+    // 同步组级互斥锁：整轮 LIFO 批量撤销期间禁止二次重入，也禁止同卡/同轮单条撤销插队破坏逆序回滚。
+    if (!holdingBatchLock) {
+      if (
+        locksRef.current.batchUndoing
+        || Boolean(latestRef.current.state.pendingUndoConflict)
+      ) {
+        return;
+      }
     }
 
-    // 同步组级互斥锁：整轮 LIFO 批量撤销期间禁止二次重入，也禁止同卡/同轮单条撤销插队破坏逆序回滚。
-    if (locksRef.current.batchUndoing) {
-      return;
-    }
     const batchTurnKeys = new Set<string>();
     for (const id of orderedLifo) {
       if (
         locksRef.current.inFlightExecutionIds.has(id)
         || locksRef.current.inFlightBatchExecutionIds.has(id)
       ) {
+        if (holdingBatchLock) {
+          locksRef.current.batchUndoing = false;
+        }
         return;
       }
       const exec = latestRef.current.options.findExecutionById(id);
       const turnKey = resolveExecutionTurnKey(exec);
       if (turnKey) {
         if (locksRef.current.inFlightTurnKeys.has(turnKey)) {
+          if (holdingBatchLock) {
+            locksRef.current.batchUndoing = false;
+          }
           return;
         }
         batchTurnKeys.add(turnKey);
@@ -740,9 +841,18 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     }
     dispatch({ type: 'SET_BATCH_UNDO_BUSY', executionIds: orderedLifo, busy: true });
 
+    const batchContextGen = locksRef.current.contextGeneration;
     try {
-      for (const executionId of orderedLifo) {
-        const outcome = await executeSingleUndo(executionId, { withinBatch: true });
+      for (let index = 0; index < orderedLifo.length; index += 1) {
+        if (locksRef.current.contextGeneration !== batchContextGen) {
+          break;
+        }
+        const executionId = orderedLifo[index]!;
+        const remaining = orderedLifo.slice(index + 1);
+        const outcome = await executeSingleUndo(executionId, {
+          withinBatch: true,
+          ...(remaining.length > 0 ? { remainingBatchIds: remaining } : {}),
+        });
         if (outcome === 'conflict') {
           break;
         }
@@ -758,6 +868,30 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       dispatch({ type: 'SET_BATCH_UNDO_BUSY', executionIds: orderedLifo, busy: false });
     }
   }, [executeSingleUndo]);
+
+  const handleUndoMultipleExecutions = useCallback(async (executionIds: string[]): Promise<void> => {
+    if (
+      executionIds.length === 0
+      || locksRef.current.batchUndoing
+      || Boolean(latestRef.current.state.pendingUndoConflict)
+    ) {
+      return;
+    }
+    const seen = new Set<string>();
+    const orderedLifo: string[] = [];
+    for (let index = executionIds.length - 1; index >= 0; index -= 1) {
+      const id = executionIds[index];
+      if (!id || seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      orderedLifo.push(id);
+    }
+    if (orderedLifo.length === 0) {
+      return;
+    }
+    await runOrderedLifoBatch(orderedLifo);
+  }, [runOrderedLifoBatch]);
 
   const handleUndoLatestAgentAction = useCallback(async () => {
     const topAction = latestRef.current.state.undoQueue[0];
@@ -789,6 +923,10 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
+    const remainingBatchIds = target.remainingBatchIds ? [...target.remainingBatchIds] : [];
+    const expectedContextGen = locksRef.current.contextGeneration;
+    let handedOffToBatch = false;
+    let releasedSelfLock = false;
     dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: true, errorMessage: null });
     try {
       const undoRes = await undoAgentActionViaBridge({
@@ -813,6 +951,13 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       }
       latestRef.current.options.onExecutionUndone(undone, persist);
       dispatch({ type: 'REMOVE_UNDO_ACTION', executionId: target.executionId });
+      const shouldResumeBatch =
+        remainingBatchIds.length > 0
+        && locksRef.current.contextGeneration === expectedContextGen;
+      if (shouldResumeBatch) {
+        locksRef.current.batchUndoing = true;
+        handedOffToBatch = true;
+      }
       dispatch({ type: 'SET_UNDO_CONFLICT', conflict: null });
       latestRef.current.options.onWriteFeedback({
         type: 'success',
@@ -821,7 +966,18 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       if (persist) {
         latestRef.current.options.onMemoryChanged?.();
       }
+      if (turnKey) {
+        locksRef.current.inFlightTurnKeys.delete(turnKey);
+      }
+      releaseExecutionLock(target.executionId);
+      releasedSelfLock = true;
+      if (shouldResumeBatch) {
+        await runOrderedLifoBatch(remainingBatchIds, true);
+      }
     } catch (error) {
+      if (handedOffToBatch) {
+        locksRef.current.batchUndoing = false;
+      }
       const errText = toUserFriendlyErrorMessage(error, '撤销失败');
       dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: false, errorMessage: errText });
       latestRef.current.options.onWriteFeedback({
@@ -829,14 +985,17 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         text: errText,
       });
     } finally {
-      if (turnKey) {
-        locksRef.current.inFlightTurnKeys.delete(turnKey);
+      if (!releasedSelfLock) {
+        if (turnKey) {
+          locksRef.current.inFlightTurnKeys.delete(turnKey);
+        }
+        releaseExecutionLock(target.executionId);
       }
-      releaseExecutionLock(target.executionId);
     }
-  }, [acquireExecutionLock, releaseExecutionLock]);
+  }, [acquireExecutionLock, releaseExecutionLock, runOrderedLifoBatch]);
 
   const resetTransientState = useCallback(() => {
+    locksRef.current.contextGeneration += 1;
     dispatch({ type: 'RESET_TRANSIENT' });
   }, []);
 

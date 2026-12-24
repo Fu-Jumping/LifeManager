@@ -133,6 +133,32 @@ export const readMeaningfulRecoverableDraft = (
 
 export const formatDate = (date: Date): string => formatIsoDateLocal(date);
 
+/**
+ * 计算动态欢迎页的昼夜时段与工作日/周末缓存键：
+ * 精确匹配 `getTimeAwareWelcomeConfig` 的 5 个时段边界（05/12/14/18/22）与周末判定。
+ */
+export const getCircadianWelcomeKey = (now: Date = new Date()): string => {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const weekday = now.getDay();
+  const isWeekend = weekday === 0 || weekday === 6 ? 1 : 0;
+  const hour = now.getHours();
+  let band: 'morning' | 'midday' | 'afternoon' | 'evening' | 'night';
+  if (hour >= 5 && hour < 12) {
+    band = 'morning';
+  } else if (hour >= 12 && hour < 14) {
+    band = 'midday';
+  } else if (hour >= 14 && hour < 18) {
+    band = 'afternoon';
+  } else if (hour >= 18 && hour < 22) {
+    band = 'evening';
+  } else {
+    band = 'night';
+  }
+  return `${year}-${month}-${day}-${isWeekend}-${band}`;
+};
+
 export const createDateFromDateString = (value: string): Date => {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) {

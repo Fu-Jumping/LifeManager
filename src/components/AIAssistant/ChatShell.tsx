@@ -15,6 +15,7 @@ import {
   RIGHT_INSPECTOR_MAX_WIDTH,
   RIGHT_INSPECTOR_MIN_WIDTH,
   clampPaneWidth,
+  computeEffectivePaneWidths,
   computeLeftSidebarMaxWidth,
   computeRightInspectorMaxWidth,
   readAIChatInspectorWidth,
@@ -79,6 +80,13 @@ const FADE_BOTTOM_THRESHOLD = 8;
 const REARM_BOTTOM_THRESHOLD = 24;
 const KEYBOARD_RESIZE_STEP = 16;
 const KEYBOARD_RESIZE_STEP_FAST = 32;
+const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 1160px)';
+
+const readNarrowOverlayMatches = (): boolean => (
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia(NARROW_OVERLAY_MEDIA_QUERY).matches
+);
 
 /** 三段纸面工作台壳层——顶栏贯通全宽并预留右上角窗口控制安全距，下方左会话栏 + 中对话流 + 右工作台。 */
 export const ChatShell = ({
@@ -119,17 +127,76 @@ export const ChatShell = ({
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => readAIChatSidebarWidth());
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => readAIChatInspectorWidth());
   const [resizingSide, setResizingSide] = useState<ResizeSide | null>(null);
+  const [bodyWidth, setBodyWidth] = useState<number>(0);
+  const [isNarrowOverlay, setIsNarrowOverlay] = useState<boolean>(readNarrowOverlayMatches);
+
+  const isLeftVisible = Boolean(sidebar) && sidebarOpen;
+
+  const effectivePaneWidths =
+    surfaceMode === 'drawer' || isNarrowOverlay
+      ? { leftWidth: sidebarWidth, rightWidth: inspectorWidth }
+      : computeEffectivePaneWidths({
+          containerWidth: bodyWidth,
+          leftOpen: isLeftVisible,
+          rightOpen: inspectorOpen,
+          preferredLeftWidth: sidebarWidth,
+          preferredRightWidth: inspectorWidth,
+        });
 
   const sidebarWidthRef = useRef(sidebarWidth);
   const inspectorWidthRef = useRef(inspectorWidth);
+  const effectiveLeftWidthRef = useRef(effectivePaneWidths.leftWidth);
+  const effectiveRightWidthRef = useRef(effectivePaneWidths.rightWidth);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     sidebarWidthRef.current = sidebarWidth;
     inspectorWidthRef.current = inspectorWidth;
-  }, [sidebarWidth, inspectorWidth]);
+    effectiveLeftWidthRef.current = effectivePaneWidths.leftWidth;
+    effectiveRightWidthRef.current = effectivePaneWidths.rightWidth;
+  }, [sidebarWidth, inspectorWidth, effectivePaneWidths.leftWidth, effectivePaneWidths.rightWidth]);
 
-  const isLeftVisible = Boolean(sidebar) && sidebarOpen;
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia(NARROW_OVERLAY_MEDIA_QUERY);
+    const syncOverlay = (event?: MediaQueryListEvent) => {
+      setIsNarrowOverlay(typeof event?.matches === 'boolean' ? event.matches : mql.matches);
+    };
+    syncOverlay();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', syncOverlay);
+      return () => mql.removeEventListener('change', syncOverlay);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(syncOverlay);
+      return () => mql.removeListener(syncOverlay);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    const bodyEl = bodyRef.current;
+    if (!bodyEl) {
+      return;
+    }
+    const updateBodyWidth = () => {
+      const nextWidth = Math.floor(bodyEl.getBoundingClientRect().width);
+      setBodyWidth((current) => (current === nextWidth ? current : nextWidth));
+    };
+    updateBodyWidth();
+    window.addEventListener('resize', updateBodyWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', updateBodyWidth);
+    }
+    const observer = new ResizeObserver(updateBodyWidth);
+    observer.observe(bodyEl);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateBodyWidth);
+    };
+  }, []);
 
   const getResizeSpec = useCallback((side: ResizeSide, containerWidth: number) => {
     if (side === 'left') {
@@ -137,7 +204,7 @@ export const ChatShell = ({
         min: LEFT_SIDEBAR_MIN_WIDTH,
         max: computeLeftSidebarMaxWidth(
           containerWidth,
-          inspectorOpen ? inspectorWidthRef.current : 0,
+          inspectorOpen ? effectiveRightWidthRef.current : 0,
         ),
         defaultWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
         applyWidth: (next: number) => {
@@ -152,7 +219,7 @@ export const ChatShell = ({
       min: RIGHT_INSPECTOR_MIN_WIDTH,
       max: computeRightInspectorMaxWidth(
         containerWidth,
-        isLeftVisible ? sidebarWidthRef.current : 0,
+        isLeftVisible ? effectiveLeftWidthRef.current : 0,
       ),
       defaultWidth: RIGHT_INSPECTOR_DEFAULT_WIDTH,
       applyWidth: (next: number) => {
@@ -175,10 +242,16 @@ export const ChatShell = ({
     if (!node) {
       setHasMoreAbove(false);
       setHasMoreBelow(false);
+      setScrolledUp(false);
       return;
     }
     const isScrollable = node.scrollHeight > node.clientHeight;
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+    if (!isScrollable) {
+      userUnlockedScrollRef.current = false;
+      nearBottomRef.current = true;
+      setScrolledUp(false);
+    }
     setHasMoreAbove(node.scrollTop > FADE_TOP_THRESHOLD && isScrollable);
     setHasMoreBelow(distanceFromBottom > FADE_BOTTOM_THRESHOLD && isScrollable);
   }, []);
@@ -212,7 +285,9 @@ export const ChatShell = ({
     if (scrollRafRef.current !== null) {
       return;
     }
-    scrollRafRef.current = requestAnimationFrame(() => {
+    let ranSync = false;
+    const rafId = requestAnimationFrame(() => {
+      ranSync = true;
       scrollRafRef.current = null;
       const node = streamRef.current;
       if (!node) {
@@ -224,20 +299,45 @@ export const ChatShell = ({
       }
       syncEdgeFades();
     });
+    if (!ranSync) {
+      scrollRafRef.current = rafId;
+    }
   }, [scrollToBottom, syncEdgeFades]);
 
   const handleStreamWheel = useCallback((event: ReactWheelEvent<HTMLElement>) => {
+    const node = streamRef.current;
+    if (!node || node.scrollHeight <= node.clientHeight) {
+      return;
+    }
+    if (event.deltaY > 0) {
+      if (userUnlockedScrollRef.current) {
+        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        if (distanceFromBottom <= REARM_BOTTOM_THRESHOLD) {
+          userUnlockedScrollRef.current = false;
+          nearBottomRef.current = true;
+          setScrolledUp(false);
+        }
+      }
+      return;
+    }
     if (event.deltaY >= 0) {
       return;
+    }
+    // 忽略由内层可滚动容器（如长代码块、展开的思考区）自行消化的向上滚轮，避免误解除主对话流贴底。
+    let cursor: HTMLElement | null = event.target instanceof HTMLElement
+      ? event.target
+      : (event.target instanceof Node ? event.target.parentElement : null);
+    while (cursor && cursor !== node) {
+      if (cursor.scrollHeight > cursor.clientHeight && cursor.scrollTop > 0) {
+        return;
+      }
+      cursor = cursor.parentElement;
     }
     userUnlockedScrollRef.current = true;
     nearBottomRef.current = false;
     cancelPendingScrollFrame();
-    const node = streamRef.current;
-    if (node && node.scrollHeight > node.clientHeight) {
-      setScrolledUp(true);
-      syncEdgeFades();
-    }
+    setScrolledUp(true);
+    syncEdgeFades();
   }, [cancelPendingScrollFrame, syncEdgeFades]);
 
   const handleStreamScroll = useCallback(() => {
@@ -247,15 +347,21 @@ export const ChatShell = ({
     }
     const isScrollable = node.scrollHeight > node.clientHeight;
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-    if (node.scrollTop < prevScrollTopRef.current - 2 && distanceFromBottom > REARM_BOTTOM_THRESHOLD) {
+    const prevScrollTop = prevScrollTopRef.current;
+    const scrollingDown = node.scrollTop > prevScrollTop;
+
+    if (node.scrollTop < prevScrollTop - 2 && distanceFromBottom > REARM_BOTTOM_THRESHOLD) {
       userUnlockedScrollRef.current = true;
       nearBottomRef.current = false;
       cancelPendingScrollFrame();
     }
     prevScrollTopRef.current = node.scrollTop;
 
-    if (userUnlockedScrollRef.current) {
-      if (distanceFromBottom <= REARM_BOTTOM_THRESHOLD) {
+    if (!isScrollable) {
+      userUnlockedScrollRef.current = false;
+      nearBottomRef.current = true;
+    } else if (userUnlockedScrollRef.current) {
+      if (scrollingDown && distanceFromBottom <= REARM_BOTTOM_THRESHOLD) {
         userUnlockedScrollRef.current = false;
         nearBottomRef.current = true;
       }
@@ -309,11 +415,19 @@ export const ChatShell = ({
       return;
     }
     const observer = new ResizeObserver(() => {
-      syncEdgeFades();
+      if (nearBottomRef.current && !userUnlockedScrollRef.current) {
+        scheduleScrollToBottom();
+      } else {
+        syncEdgeFades();
+      }
     });
     observer.observe(node);
+    const innerThread = node.firstElementChild;
+    if (innerThread instanceof Element) {
+      observer.observe(innerThread);
+    }
     return () => observer.disconnect();
-  }, [isEmpty, syncEdgeFades]);
+  }, [isEmpty, scheduleScrollToBottom, syncEdgeFades]);
 
   const handleHeaderDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
     if (surfaceMode === 'drawer' || !onHeaderDoubleClick) {
@@ -339,7 +453,9 @@ export const ChatShell = ({
 
     const startX = event.clientX;
     const containerWidth = bodyRef.current?.getBoundingClientRect().width ?? 0;
-    const startWidth = side === 'left' ? sidebarWidthRef.current : inspectorWidthRef.current;
+    const startWidth = side === 'left'
+      ? effectiveLeftWidthRef.current
+      : effectiveRightWidthRef.current;
     let latestWidth = startWidth;
 
     setResizingSide(side);
@@ -391,7 +507,9 @@ export const ChatShell = ({
     const step = event.shiftKey ? KEYBOARD_RESIZE_STEP_FAST : KEYBOARD_RESIZE_STEP;
     const containerWidth = bodyRef.current?.getBoundingClientRect().width ?? 0;
     const spec = getResizeSpec(side, containerWidth);
-    const currentWidth = side === 'left' ? sidebarWidthRef.current : inspectorWidthRef.current;
+    const currentWidth = side === 'left'
+      ? effectiveLeftWidthRef.current
+      : effectiveRightWidthRef.current;
 
     let rawTarget: number | null = null;
     if (event.key === 'ArrowLeft') {
@@ -438,8 +556,8 @@ export const ChatShell = ({
   }, [clarificationDock, composerPopoverOpen]);
 
   const bodyStyle = {
-    '--aiwb-sidebar-width': `${sidebarWidth}px`,
-    '--aiwb-inspector-width': `${inspectorWidth}px`,
+    '--aiwb-sidebar-width': `${effectivePaneWidths.leftWidth}px`,
+    '--aiwb-inspector-width': `${effectivePaneWidths.rightWidth}px`,
   } as CSSProperties;
 
   const composerZoneStyle = {
@@ -486,7 +604,14 @@ export const ChatShell = ({
         data-resizing={resizingSide ? 'true' : undefined}
         style={bodyStyle}
       >
-        {isLeftVisible ? (
+        {inspectorOpen ? (
+          <div
+            className="aiwb-pane-backdrop aiwb-pane-backdrop--inspector"
+            data-testid="ai-inspector-backdrop"
+            aria-hidden="true"
+            onClick={onCloseInspector}
+          />
+        ) : isLeftVisible ? (
           <div
             className="aiwb-pane-backdrop aiwb-pane-backdrop--sidebar"
             data-testid="ai-sidebar-backdrop"
@@ -502,7 +627,7 @@ export const ChatShell = ({
             aria-label="调整左侧会话栏宽度"
             aria-valuemin={LEFT_SIDEBAR_MIN_WIDTH}
             aria-valuemax={LEFT_SIDEBAR_MAX_WIDTH}
-            aria-valuenow={sidebarWidth}
+            aria-valuenow={effectivePaneWidths.leftWidth}
             tabIndex={sidebarOpen ? 0 : -1}
             className="aiwb-resizer aiwb-resizer--left"
             data-testid="ai-sidebar-resizer"
@@ -514,20 +639,25 @@ export const ChatShell = ({
             onKeyDown={(event) => handleResizerKeyDown('left', event)}
           />
         ) : null}
-        <div className="aiwb-workspace__main">
+        <div
+          className="aiwb-workspace__main"
+          data-popover-open={composerPopoverOpen ? 'true' : undefined}
+        >
           {isEmpty ? (
             <div className="aiwb-startup-shell">
               {startupBackground}
-              <div className="aiwb-startup-stage">
-                <div className="aiwb-startup-center">
-                  {startup}
-                </div>
-                {renderFooter(true)}
-                {startupSuggestions ? (
-                  <div className="aiwb-startup-suggestions">
-                    {startupSuggestions}
+              <div className="aiwb-startup-scroll aiwb-scroll">
+                <div className="aiwb-startup-stage">
+                  <div className="aiwb-startup-center">
+                    {startup}
                   </div>
-                ) : null}
+                  {renderFooter(true)}
+                  {startupSuggestions ? (
+                    <div className="aiwb-startup-suggestions">
+                      {startupSuggestions}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </div>
           ) : (
@@ -574,7 +704,7 @@ export const ChatShell = ({
           aria-label="调整右侧边栏宽度"
           aria-valuemin={RIGHT_INSPECTOR_MIN_WIDTH}
           aria-valuemax={RIGHT_INSPECTOR_MAX_WIDTH}
-          aria-valuenow={inspectorWidth}
+          aria-valuenow={effectivePaneWidths.rightWidth}
           tabIndex={inspectorOpen ? 0 : -1}
           className="aiwb-resizer aiwb-resizer--right"
           data-testid="ai-inspector-resizer"
@@ -585,14 +715,6 @@ export const ChatShell = ({
           onDoubleClick={() => resetWidth('right')}
           onKeyDown={(event) => handleResizerKeyDown('right', event)}
         />
-        {inspectorOpen ? (
-          <div
-            className="aiwb-pane-backdrop aiwb-pane-backdrop--inspector"
-            data-testid="ai-inspector-backdrop"
-            aria-hidden="true"
-            onClick={onCloseInspector}
-          />
-        ) : null}
         <aside
           className="aiwb-aside"
           aria-label="详情栏"

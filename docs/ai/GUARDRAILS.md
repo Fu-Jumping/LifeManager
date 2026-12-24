@@ -2543,3 +2543,13 @@
   6. **静态系统提示词与技能文档防膨胀红线（2026-12-22 专项）**：`DEFAULT_AGENT_SYSTEM_PROMPT` 必须控制在 `<= 2500` 字符（当前 1,480 字，由 `agentLoop.test.ts` 与 `guardAndSkillFuzz.test.ts` 自动守卫），禁止把个案具体示例或 40+ 内部英文黑名单词堆叠进静态前缀引发正提示回显与注意力稀释；通用规则只写一次，各 `SKILL.md` 仅承载该领域专属边界与流程，工具顶层 `description` 尽量使用自然中文并保持 `parameters` JSON Schema 准确完整。
   7. **常驻真人化评测防线（2026-12-22 续）**：所有离线口语守卫轰炸与 HITL/全工具撤销/1 年大库/隐私租约压测均已收编进 `electron/ai/eval/guardAndSkillFuzz.test.ts` 与 `hitlUndoAndSecurityStress.test.ts`（纳入 `npm run test:electron` 与 `npm run eval:l1`）；真模型固定多轮高对抗（`npm run eval:real`，24 组）与动态 AI 扮演真人（`npm run eval:persona`，5 组含中途模拟手改库）以 `.runner.ts` 物理隔离在 `vitest.eval-live.config.ts` 中，不污染日常单测；成品包实机验收（`npm run eval:l4`）升级为 10 项桌面交互与真实关窗零崩溃验收。后续重大 AI 迭代均应优先用 `eval:l1` + `eval:l4` + `eval:persona` / `eval:real` 代测拦截回归。
 - 关联模块：AI 助手全链路 / `electron/ai/*` / `electron/storage/*` / `electron/external/leaseManager.ts` / `src/pages/AIAssistant/*` / `src/pages/ProjectCompanion/*` / `src/components/UserOptionsModalContent.tsx` / `src/pages/HealthRecord/*` / `scripts/eval/*` / `docs/plans/2026-12-22-ai-systemic-remediation-plan.md` / `docs/plans/2026-12-22-ai-prompt-and-skills-slimming-plan.md` / `docs/plans/2026-12-22-permanent-real-user-eval-suite-plan.md`
+
+- 日期：2026-12-24
+- 对话类型：关键修改 / 关键偏好（设置中心重构为现代桌面分栏形态）
+- 对话摘要：用户通过 4 轮原型评审后拍板全面重构「用户选项」设置中心，明确要求：1. 参考 Antigravity 设置页形态（左侧全高导航、右侧顶级大标题独立、二级分区标题置于卡片外、子分区间隔明确）；2. 禁用带色文字胶囊徽章；3. 禁用左侧彩色引用竖条与卡片内沉闷深灰条块；4. 外观模式重画 4 张精细内联 SVG 示意图；5. 主题强调色压缩为单行 6 色「一日天色滑轨」；6. 界面缩放改用左减右加步进器；7. 常规设置改即时自动保存，并接入准确的换日说明文案与真实 `weeklyReflectionSchedule`。
+- 落地动作与当前权威规范：
+  1. `PaperModal` 新增可选 `hideHeader` / `ariaLabel` / `shellHeight="fixed"`，默认行为不变，避免影响其余 28 个弹窗。
+  2. 设置中心拆分为 `settingsSearch.ts`、`useSettingsAutosave.ts`、`SettingsControls.tsx` 及 7 个分区组件；`useSettingsAutosave` 通过串行写入队列 + 落盘前重读最新 `getDB()` 增量合并，严禁回退为旧 `form.isFieldsTouched()` 脏检查或覆盖后台字段（`uiZoomFactor`、`weeklyReflectionSchedule.lastPromptedDate`）。
+  3. `UserOptionsGeneralTab` 严禁静态导入 `src/utils/timeUtils.ts`（须动态 `import` 守住 `lazyTimeUtils.test.tsx`）。
+  4. `settings-paper.css` 仅引用 `src/styles/paper.css` 已定义的 `--lm-paper-*` 变量（局部辅助变量统一 `--settings-*`），深色暖炭下对 OpenAI 单色图标应用反色提亮。
+- 关联模块：设置中心 / `PaperModal` / `src/components/UserOptionsModalContent.tsx` / `src/components/settings/*` / `src/App.tsx` / `docs/plans/2026-12-24-settings-center-redesign-plan.md`

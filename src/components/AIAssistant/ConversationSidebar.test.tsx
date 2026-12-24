@@ -151,4 +151,75 @@ describe('ConversationSidebar', () => {
     );
     expect(document.activeElement).toBe(screen.getByTestId('ai-chat-sidebar-search'));
   });
+
+  it('commits active inline rename without swallowing click on another row or pin button and ignores IME Enter/Escape', () => {
+    const onSelect = vi.fn();
+    const onRename = vi.fn();
+    const onTogglePin = vi.fn();
+    const sessionA = makeSession({ id: 'sess-a', title: '会话A', updatedAt: '2026-12-24T08:50:00.000Z' });
+    const sessionB = makeSession({ id: 'sess-b', title: '会话B', updatedAt: '2026-12-24T08:40:00.000Z' });
+
+    const { rerender } = render(
+      <ConversationSidebar
+        open
+        sessions={[sessionA, sessionB]}
+        activeSessionId={sessionA.id}
+        onSelectSession={onSelect}
+        onNewConversation={vi.fn()}
+        onRenameSession={onRename}
+        onTogglePinSession={onTogglePin}
+      />,
+    );
+
+    // 启动会话A的重命名，输入法组合态下 Enter / Escape 不提交也不取消
+    fireEvent.click(screen.getAllByTestId('ai-chat-sidebar-rename')[0]!);
+    const renameInput = screen.getByTestId('ai-chat-sidebar-rename-input');
+    fireEvent.change(renameInput, { target: { value: '会话A新标题' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(renameInput, { key: 'Escape', keyCode: 229 });
+    expect(screen.getByTestId('ai-chat-sidebar-rename-input')).toBeInTheDocument();
+    expect(onRename).not.toHaveBeenCalled();
+
+    // 在重命名会话A时点击会话B：mousedown 阻止提前失焦导致吞点击，click 先提交重命名再选中会话B
+    const sessionBItem = screen
+      .getAllByTestId('ai-chat-sidebar-item')
+      .find((node) => node.getAttribute('data-session-id') === sessionB.id)!;
+    const mouseDownEvt = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    sessionBItem.dispatchEvent(mouseDownEvt);
+    expect(mouseDownEvt.defaultPrevented).toBe(true);
+
+    fireEvent.click(sessionBItem);
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(onRename).toHaveBeenCalledWith(sessionA, '会话A新标题');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(sessionB);
+
+    // 重命名会话A时点击会话B的置顶按钮：提交重命名且触发置顶
+    fireEvent.click(screen.getAllByTestId('ai-chat-sidebar-rename')[0]!);
+    fireEvent.change(screen.getByTestId('ai-chat-sidebar-rename-input'), {
+      target: { value: '会话A二次改名' },
+    });
+    const sessionBPin = screen
+      .getAllByTestId('ai-chat-sidebar-pin')
+      .find((node) => node.getAttribute('data-session-id') === sessionB.id)!;
+    fireEvent.click(sessionBPin);
+    expect(onRename).toHaveBeenCalledTimes(2);
+    expect(onTogglePin).toHaveBeenCalledWith(sessionB);
+
+    // 折叠侧边栏时立即关闭重命名输入框，避免隐藏残留拦截快捷键
+    fireEvent.click(screen.getAllByTestId('ai-chat-sidebar-rename')[0]!);
+    expect(screen.getByTestId('ai-chat-sidebar-rename-input')).toBeInTheDocument();
+    rerender(
+      <ConversationSidebar
+        open={false}
+        sessions={[sessionA, sessionB]}
+        activeSessionId={sessionA.id}
+        onSelectSession={onSelect}
+        onNewConversation={vi.fn()}
+        onRenameSession={onRename}
+        onTogglePinSession={onTogglePin}
+      />,
+    );
+    expect(screen.queryByTestId('ai-chat-sidebar-rename-input')).not.toBeInTheDocument();
+  });
 });

@@ -389,10 +389,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     });
     fireEvent.blur(baseUrlInput);
 
-    const providerLabel = await screen.findByText('提供商');
-    const providerItem = providerLabel.closest('.ant-form-item');
-    expect(providerItem).not.toBeNull();
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('深度求索'));
 
     await waitFor(() => {

@@ -116,11 +116,11 @@ export function useAIAssistantInspectorContent({
 
   const historyInspectorContent = useMemo(() => (mergedExecutionHistoryItems.length > 0 ? (
     <Card title="执行记录" size="small">
-      <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+      <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
         {mergedExecutionHistoryItems.map((item) => (
-          <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
-            <Text>{item.label}</Text>
-            <Space size={6}>
+          <Space key={item.id} wrap style={{ justifyContent: 'space-between', width: '100%', minWidth: 0 }}>
+            <Text style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{item.label}</Text>
+            <Space size={6} style={{ flexShrink: 0 }}>
               {item.undoneAt ? (
                 <Tag data-testid={`ai-inspector-history-undone-${item.id}`}>已撤销</Tag>
               ) : item.undoAvailable ? (
@@ -208,21 +208,42 @@ export function useAIAssistantInspectorContent({
 
         {evidenceSearch.result ? (
           evidenceSearch.result.items.length > 0 ? (
-            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+            <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
               {evidenceSearch.result.items.map((item) => (
-                <div key={item.id} data-testid={`ai-inspector-evidence-item-${item.id}`}>
+                <div
+                  key={item.id}
+                  data-testid={`ai-inspector-evidence-item-${item.id}`}
+                  style={{ minWidth: 0 }}
+                >
                   <Card size="small">
-                    <Space orientation="vertical" size={6} style={{ width: '100%' }}>
-                      <Space wrap>
-                        <Text strong>{item.title}</Text>
+                    <Space orientation="vertical" size={6} style={{ width: '100%', minWidth: 0 }}>
+                      <Space wrap style={{ width: '100%', minWidth: 0 }}>
+                        <Text strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                          {item.title}
+                        </Text>
                         <Tag>{INSPECTOR_EVIDENCE_SOURCE_LABELS[item.sourceType]}</Tag>
                         {item.date ? <Tag>{item.date}</Tag> : null}
                       </Space>
-                      <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                      <Paragraph
+                        style={{
+                          whiteSpace: 'pre-wrap',
+                          marginBottom: 0,
+                          minWidth: 0,
+                          overflowWrap: 'anywhere',
+                        }}
+                      >
                         {item.summary}
                       </Paragraph>
                       {item.excerpt ? (
-                        <Paragraph type="secondary" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
+                        <Paragraph
+                          type="secondary"
+                          style={{
+                            whiteSpace: 'pre-wrap',
+                            marginBottom: 0,
+                            minWidth: 0,
+                            overflowWrap: 'anywhere',
+                          }}
+                        >
                           {item.excerpt}
                         </Paragraph>
                       ) : null}
@@ -232,7 +253,11 @@ export function useAIAssistantInspectorContent({
               ))}
             </Space>
           ) : (
-            <p className="ai-inspector-empty" data-testid="ai-inspector-evidence-empty">
+            <p
+              className="ai-inspector-empty"
+              data-testid="ai-inspector-evidence-empty"
+              style={{ minWidth: 0, overflowWrap: 'anywhere' }}
+            >
               未找到与「{evidenceSearch.result.query}」相关的本地记录
             </p>
           )
@@ -247,7 +272,7 @@ export function useAIAssistantInspectorContent({
       return;
     }
     const normalizedTab = chatInspectorSelection?.tab === 'candidates'
-      ? undefined
+      ? 'actions'
       : chatInspectorSelection?.tab;
     const targetTab = normalizedTab
       ?? (pendingAgentRunCount > 0 ? 'actions' : 'history');

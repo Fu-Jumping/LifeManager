@@ -31,6 +31,77 @@ export interface ModelSelectProps {
   onRefresh: () => void;
 }
 
+const isHiddenOverlayElement = (el: HTMLElement): boolean => {
+  if (
+    el.hasAttribute('hidden')
+    || el.getAttribute('aria-hidden') === 'true'
+    || el.hasAttribute('inert')
+    || el.style.display === 'none'
+    || el.style.visibility === 'hidden'
+  ) {
+    return true;
+  }
+  if (el.closest('[hidden], [aria-hidden="true"], [inert], .ant-drawer-content-wrapper-hidden')) {
+    return true;
+  }
+  const modalWrap = el.closest('.ant-modal-wrap') as HTMLElement | null;
+  if (modalWrap && modalWrap.style.display === 'none') {
+    return true;
+  }
+  const drawerRoot = el.closest('.ant-drawer') as HTMLElement | null;
+  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
+    return true;
+  }
+  return false;
+};
+
+const shouldDeferEscapeToHigherLayer = (
+  event: KeyboardEvent,
+  rootEl: HTMLElement | null,
+): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const focusTarget = (
+    event.target instanceof HTMLElement
+    && event.target !== document.body
+    && event.target !== document.documentElement
+      ? event.target
+      : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+  );
+  if (focusTarget?.closest('.aiwb-sidebar__rename-input')) {
+    return true;
+  }
+  const modalWraps = document.querySelectorAll('.ant-modal-wrap:not([style*="display: none"])');
+  for (const wrap of modalWraps) {
+    if (
+      wrap instanceof HTMLElement
+      && !isHiddenOverlayElement(wrap)
+      && !(rootEl && wrap.contains(rootEl))
+    ) {
+      return true;
+    }
+  }
+  const dialogs = document.querySelectorAll('[role="dialog"]');
+  for (const dialog of dialogs) {
+    if (!(dialog instanceof HTMLElement)) {
+      continue;
+    }
+    if (dialog.classList.contains('aiwb-model-menu')) {
+      continue;
+    }
+    if (rootEl && (rootEl.contains(dialog) || dialog.contains(rootEl))) {
+      continue;
+    }
+    if (!isHiddenOverlayElement(dialog)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * 模型选择器：chip 触发 + 向上弹层（搜索 / 键盘导航 / 状态与刷新）。
  * 哑组件：列表、加载、错误、未配置状态全部由上层注入；当前模型由页面合并置顶。
@@ -103,6 +174,10 @@ export const ModelSelect = ({
     [keyword, notConfigured, options],
   );
 
+  const clampedHighlightIndex = filteredOptions.length > 0
+    ? Math.min(Math.max(highlightIndex, 0), filteredOptions.length - 1)
+    : 0;
+
   const currentIndex = filteredOptions.findIndex((option) => option.id === model);
   const prevOpenRef = useRef(false);
 
@@ -126,10 +201,19 @@ export const ModelSelect = ({
         setOpen(false);
       }
     };
+    const handleFocusOut = (event: FocusEvent) => {
+      const nextTarget = event.relatedTarget;
+      if (nextTarget instanceof Node && rootRef.current && !rootRef.current.contains(nextTarget)) {
+        setOpen(false);
+      }
+    };
+    const rootNode = rootRef.current;
     document.addEventListener('pointerdown', handlePointerDown);
+    rootNode?.addEventListener('focusout', handleFocusOut);
 
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
+      rootNode?.removeEventListener('focusout', handleFocusOut);
     };
   }, [open]);
 
@@ -171,7 +255,8 @@ export const ModelSelect = ({
       return undefined;
     }
     const handleCaptureEsc = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) return;
+      if (shouldDeferEscapeToHigherLayer(event, rootRef.current)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);
@@ -187,11 +272,24 @@ export const ModelSelect = ({
     setHighlightIndex(nextIndex >= 0 ? nextIndex : 0);
   }, [keyword]);
 
+  // 列表刷新后若候选项数量缩短，立即钳制高亮索引不越界。
   useEffect(() => {
-    const highlighted = listRef.current?.children[highlightIndex] as HTMLElement | undefined;
+    setHighlightIndex((current) => {
+      if (filteredOptions.length === 0) {
+        return 0;
+      }
+      if (current < 0) {
+        return 0;
+      }
+      return current >= filteredOptions.length ? filteredOptions.length - 1 : current;
+    });
+  }, [filteredOptions.length]);
+
+  useEffect(() => {
+    const highlighted = listRef.current?.children[clampedHighlightIndex] as HTMLElement | undefined;
     // jsdom 未实现 scrollIntoView，可选调用保证测试环境可用。
     highlighted?.scrollIntoView?.({ block: 'nearest' });
-  }, [highlightIndex]);
+  }, [clampedHighlightIndex]);
 
   const closeMenu = (focusTrigger = true) => {
     setOpen(false);
@@ -232,10 +330,16 @@ export const ModelSelect = ({
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setHighlightIndex((index) => Math.min(index + 1, filteredOptions.length - 1));
+      setHighlightIndex((index) => {
+        const base = Math.min(Math.max(index, 0), filteredOptions.length - 1);
+        return Math.min(base + 1, filteredOptions.length - 1);
+      });
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setHighlightIndex((index) => Math.max(index - 1, 0));
+      setHighlightIndex((index) => {
+        const base = Math.min(Math.max(index, 0), filteredOptions.length - 1);
+        return Math.max(base - 1, 0);
+      });
     } else if (event.key === 'Home' && (!isFromSearch || keyword.length === 0)) {
       event.preventDefault();
       setHighlightIndex(0);
@@ -244,7 +348,7 @@ export const ModelSelect = ({
       setHighlightIndex(filteredOptions.length - 1);
     } else if (event.key === 'Enter' || (event.key === ' ' && !isFromSearch)) {
       event.preventDefault();
-      const highlighted = filteredOptions[highlightIndex];
+      const highlighted = filteredOptions[clampedHighlightIndex];
       if (highlighted) {
         selectOption(highlighted);
       }
@@ -321,7 +425,7 @@ export const ModelSelect = ({
                       data-model-id={option.id}
                       data-current={option.isCurrent || undefined}
                       aria-selected={option.id === model}
-                      data-highlight={index === highlightIndex || undefined}
+                      data-highlight={index === clampedHighlightIndex || undefined}
                       tabIndex={-1}
                       onClick={() => selectOption(option)}
                       onPointerEnter={() => setHighlightIndex(index)}

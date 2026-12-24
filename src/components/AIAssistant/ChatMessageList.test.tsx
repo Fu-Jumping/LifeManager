@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THINKING_TRUNCATION_SUFFIX } from '../../shared/ai/reflectionContract';
@@ -2038,5 +2038,264 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       completedExecutions[0],
     );
     expect(screen.queryByTestId('ai-completed-action-open-exec-delete-task')).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 上下文边界 / UTF-16 安全截断 / 样式类合同）', () => {
+  it('uses monotonic performance.now() for ActivityTrace elapsed timer without jumping on Tier B approval pause', () => {
+    vi.useFakeTimers();
+    try {
+      const createdAtIso = '2026-12-24T10:00:00.000Z';
+      vi.setSystemTime(new Date(createdAtIso));
+
+      const baseMsg: AIChatMessage = {
+        id: 'msg-monotonic-timer',
+        sessionId: 'session-1',
+        role: 'assistant',
+        createdAt: createdAtIso,
+        status: 'streaming',
+        text: '',
+        blocks: [{ kind: 'thinking', text: '正在分析…' }],
+      };
+
+      const { rerender } = render(
+        <ChatMessageList
+          {...baseProps}
+          messages={[baseMsg]}
+          onInspect={vi.fn()}
+        />,
+      );
+
+      // 第一阶段运行 3 秒。
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByTestId('ai-trace-duration')).toHaveTextContent('3 秒');
+
+      // 暂停等待 Tier B 审批 2 分钟（120 秒）。
+      rerender(
+        <ChatMessageList
+          {...baseProps}
+          messages={[{ ...baseMsg, status: 'complete', durationMs: 3000 }]}
+          onInspect={vi.fn()}
+        />,
+      );
+      act(() => {
+        vi.advanceTimersByTime(120_000);
+      });
+
+      // 点击确认执行后同一条消息（相同 createdAt）恢复流式：必须从 3 秒接着计时，绝不跳到 120 秒。
+      rerender(
+        <ChatMessageList
+          {...baseProps}
+          messages={[{ ...baseMsg, status: 'streaming', durationMs: 3000 }]}
+          onInspect={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId('ai-trace-duration')).toHaveTextContent('3 秒');
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByTestId('ai-trace-duration')).toHaveTextContent('5 秒');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks visible text length and normalizes CRLF for streaming fade-in cuts in AssistantMarkdownBlock', () => {
+    const frame1Text = '先看 **重点** 与 [文档](https://example.com/a/very/long/url/segment)\r\n尾行起始';
+    const frame2Text = `${frame1Text}新增片段`;
+
+    const msg1: AIChatMessage = {
+      id: 'msg-stream-cuts',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'streaming',
+      text: frame1Text,
+      blocks: [{ kind: 'text', text: frame1Text }],
+    };
+
+    const { rerender, container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[msg1]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[{ ...msg1, text: frame2Text, blocks: [{ kind: 'text', text: frame2Text }] }]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const segments = Array.from(container.querySelectorAll('.aiwb-stream-seg')).map(
+      (node) => node.textContent,
+    );
+    expect(segments).toContain('尾行起始');
+    expect(segments).toContain('新增片段');
+  });
+
+  it('excludes contextExcluded messages from latestAssistantId and stops findPrecedingUserTurn at contextExcluded boundaries', () => {
+    const onRetry = vi.fn();
+    const oldUser: AIChatMessage = {
+      id: 'ctx-u1',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'complete',
+      text: '清空前的旧问题',
+      blocks: [{ kind: 'text', text: '清空前的旧问题' }],
+      contextExcluded: true,
+    };
+    const oldAssistant: AIChatMessage = {
+      id: 'ctx-a1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:05.000Z',
+      status: 'complete',
+      text: '清空前的旧回复',
+      blocks: [{ kind: 'text', text: '清空前的旧回复' }],
+      contextExcluded: true,
+    };
+
+    const { rerender, container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[oldUser, oldAssistant]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+
+    // 清空上下文后的历史回复不再被标为 latest，也不再展示「重新生成」。
+    expect(container.querySelector('[data-message-id="ctx-a1"]')).not.toHaveAttribute('data-latest');
+    expect(screen.queryByTestId('ai-msg-regenerate')).toBeNull();
+
+    // 清空后若出现没有对应新用户消息的失败助手消息，不得跨分割线复用旧用户消息。
+    const orphanFailedAssistant: AIChatMessage = {
+      id: 'ctx-a2',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:01:00.000Z',
+      status: 'failed',
+      text: '执行失败',
+      errorMessage: '执行失败',
+      blocks: [{ kind: 'text', text: '执行失败' }],
+    };
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[oldUser, oldAssistant, orphanFailedAssistant]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  });
+
+  it('never splits UTF-16 surrogate pairs in collapsed thinking preview or 2000-char tail slice', () => {
+    const hasLoneSurrogate = (value: string): boolean => {
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+          if (next < 0xdc00 || next > 0xdfff) {
+            return true;
+          }
+          i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // 让代理对 Emoji 刚好横跨 80 字符预览边界与末尾 2000 字符边界。
+    const previewBoundaryLine = `${'a'.repeat(79)}😀更多内容`;
+    const tailPrefix = `${'b'.repeat(50)}😀`;
+    const tailBody = 'c'.repeat(1999);
+    const thinkingText = `${previewBoundaryLine}\n${tailPrefix}${tailBody}`;
+
+    const msg: AIChatMessage = {
+      id: 'msg-surrogate-safe',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'complete',
+      text: '完成',
+      blocks: [
+        { kind: 'thinking', text: thinkingText },
+        { kind: 'text', text: '完成' },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[msg]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const previewDetail = container.querySelector('.aiwb-trace__detail')?.textContent ?? '';
+    expect(previewDetail.endsWith('…')).toBe(true);
+    expect(hasLoneSurrogate(previewDetail)).toBe(false);
+
+    const thinkingRegion = screen.getByRole('region', { name: '思考过程内容' }).textContent ?? '';
+    expect(thinkingRegion.startsWith('……')).toBe(true);
+    expect(hasLoneSurrogate(thinkingRegion)).toBe(false);
+  });
+
+  it('applies aiwb-msg__block, aiwb-trace__label-text, and removes colliding aiwb-btn--outline from action buttons', () => {
+    const userMsg: AIChatMessage = {
+      id: 'msg-cls-u1',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'complete',
+      text: '总结一下',
+      blocks: [{ kind: 'text', text: '总结一下' }],
+    };
+    const assistantMsg: AIChatMessage = {
+      id: 'msg-cls-a1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:02.000Z',
+      status: 'complete',
+      text: '这是总结内容。',
+      blocks: [
+        { kind: 'thinking', text: '思考一下' },
+        { kind: 'text', text: '这是总结内容。' },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, assistantMsg]}
+        onInspect={vi.fn()}
+        onRetry={vi.fn()}
+        onSaveToNote={vi.fn()}
+      />,
+    );
+
+    const blockWrappers = container.querySelectorAll('.aiwb-msg__content > .aiwb-msg__block');
+    expect(blockWrappers.length).toBeGreaterThanOrEqual(1);
+
+    const labelText = container.querySelector('.aiwb-trace__label > .aiwb-trace__label-text');
+    expect(labelText).toHaveTextContent('思考过程');
+
+    const saveBtn = screen.getByTestId('ai-msg-save-to-note');
+    expect(saveBtn).toHaveClass('aiwb-msg__action--save');
+    expect(saveBtn).not.toHaveClass('aiwb-btn--outline');
+
+    const regenBtn = screen.getByTestId('ai-msg-regenerate');
+    expect(regenBtn).toHaveClass('aiwb-msg__action--regenerate');
+    expect(regenBtn).not.toHaveClass('aiwb-btn--outline');
   });
 });

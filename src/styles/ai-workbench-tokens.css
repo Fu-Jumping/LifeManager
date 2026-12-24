@@ -9,6 +9,7 @@
   --awb-surface-soft: var(--lm-paper-surface-subtle);
   --awb-surface-elevated: var(--lm-paper-surface-elevated);
   --awb-surface-hover: var(--lm-paper-surface-hover);
+  --awb-elevated-hover: var(--lm-paper-surface-subtle);
   --awb-composer-bg: var(--lm-paper-surface-elevated);
   --awb-rail-selected-bg: var(--lm-rail-selected-bg);
   --awb-field: var(--lm-paper-surface-elevated);
@@ -98,6 +99,7 @@
 
 html[data-color-mode='dark'] .aiwb-root {
   --awb-composer-bg: var(--lm-paper-surface-subtle);
+  --awb-elevated-hover: color-mix(in srgb, var(--awb-text) 7%, transparent);
   --awb-code-bg: var(--lm-paper-bg);
   --awb-user-bubble-bg: var(--lm-paper-surface-subtle);
 }

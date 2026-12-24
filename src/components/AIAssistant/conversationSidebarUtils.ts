@@ -1,3 +1,4 @@
+import { truncateUtf16Safe } from '../../shared/textTruncate';
 import type { AIChatSession } from '../../types/ai';
 
 /* 会话侧边栏的纯函数与本地偏好读写。
@@ -133,16 +134,13 @@ export const groupConversationsByRecency = (
 
 const CONVERSATION_TITLE_MAX_LENGTH = 24;
 
-/** 首条用户消息 → 会话标题：压平空白、单行、超长截断。 */
+/** 首条用户消息 → 会话标题：压平空白、单行、UTF-16 代理对安全截断。 */
 export const deriveConversationTitle = (text: string): string => {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) {
     return '新对话';
   }
-  if (normalized.length <= CONVERSATION_TITLE_MAX_LENGTH) {
-    return normalized;
-  }
-  return `${normalized.slice(0, CONVERSATION_TITLE_MAX_LENGTH)}…`;
+  return truncateUtf16Safe(normalized, CONVERSATION_TITLE_MAX_LENGTH, '…');
 };
 
 const readLocalStorage = (key: string): string | null => {

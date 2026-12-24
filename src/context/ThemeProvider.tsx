@@ -18,6 +18,7 @@ import {
   ThemeContext,
   type TempColorModeOverride,
   type ThemeMode,
+  type ThemeUpdateOptions,
   type ToggleColorModeResult,
 } from './ThemeContext';
 import {
@@ -712,7 +713,33 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [flushAppearancePersist],
   );
 
-  const setAppearanceMode = useCallback(async (mode: ColorModePreference) => {
+  const cancelPendingAppearancePersist = useCallback(
+    (keys: Array<keyof AppSettings['interface']>, clearGeneralTheme = false) => {
+      appearanceSeqRef.current += 1;
+      const nextPatch = { ...pendingAppearancePatchRef.current };
+      for (const key of keys) {
+        delete nextPatch[key];
+      }
+      pendingAppearancePatchRef.current = nextPatch;
+      if (clearGeneralTheme) {
+        pendingGeneralThemeRef.current = undefined;
+      }
+      if (
+        Object.keys(pendingAppearancePatchRef.current).length === 0
+        && pendingGeneralThemeRef.current === undefined
+        && appearancePersistTimerRef.current !== null
+      ) {
+        window.clearTimeout(appearancePersistTimerRef.current);
+        appearancePersistTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const setAppearanceMode = useCallback(async (
+    mode: ColorModePreference,
+    options?: ThemeUpdateOptions,
+  ) => {
     if (isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
@@ -729,10 +756,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     resolvedColorModeRef.current = resolveColorMode(mode, new Date(), systemPrefersDarkRef.current);
     setColorModePref(mode);
     setTempColorOverride(null);
+    if (options?.persist === false) {
+      cancelPendingAppearancePersist(['colorModePref']);
+      return;
+    }
     await persistInterfaceAppearance({ colorModePref: mode });
-  }, [persistInterfaceAppearance, triggerThemeTransition]);
+  }, [cancelPendingAppearancePersist, persistInterfaceAppearance, triggerThemeTransition]);
 
-  const setThemeAccent = useCallback(async (accent: ThemeMode) => {
+  const setThemeAccent = useCallback(async (
+    accent: ThemeMode,
+    options?: ThemeUpdateOptions,
+  ) => {
     if (isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
@@ -746,10 +780,17 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setThemeAccentState(accent);
     setThemeTimeAutoState(false);
     setUserTheme(accent);
+    if (options?.persist === false) {
+      cancelPendingAppearancePersist(['themeAccent', 'themeTimeAuto'], true);
+      return;
+    }
     await persistInterfaceAppearance({ themeAccent: accent, themeTimeAuto: false }, { generalTheme: accent });
-  }, [persistInterfaceAppearance, triggerThemeTransition]);
+  }, [cancelPendingAppearancePersist, persistInterfaceAppearance, triggerThemeTransition]);
 
-  const setThemeTimeAuto = useCallback(async (enabled: boolean) => {
+  const setThemeTimeAuto = useCallback(async (
+    enabled: boolean,
+    options?: ThemeUpdateOptions,
+  ) => {
     if (isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
@@ -762,8 +803,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     triggerThemeTransition();
     setClockTick((tick) => tick + 1);
     setThemeTimeAutoState(enabled);
+    if (options?.persist === false) {
+      cancelPendingAppearancePersist(['themeTimeAuto']);
+      return;
+    }
     await persistInterfaceAppearance({ themeTimeAuto: enabled });
-  }, [persistInterfaceAppearance, triggerThemeTransition]);
+  }, [cancelPendingAppearancePersist, persistInterfaceAppearance, triggerThemeTransition]);
 
   const toggleTempColorMode = useCallback(async (): Promise<ToggleColorModeResult> => {
     const now = new Date();

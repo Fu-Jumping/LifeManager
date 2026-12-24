@@ -50,6 +50,8 @@ export const ConversationSidebar = ({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameSettledRef = useRef(false);
+  const editingTitleRef = useRef('');
+  const editingSessionRef = useRef<AIChatSession | null>(null);
   const todayKey = useLogicalToday(0);
   const now = useMemo(() => new Date(), [todayKey, sessions]);
 
@@ -81,35 +83,51 @@ export const ConversationSidebar = ({
     if (!editingSessionId) {
       return;
     }
-    if (busy || !sessions.some((session) => session.id === editingSessionId)) {
+    if (busy || !open || !sessions.some((session) => session.id === editingSessionId)) {
       renameSettledRef.current = true;
+      editingSessionRef.current = null;
       setEditingSessionId(null);
     }
-  }, [busy, editingSessionId, sessions]);
-
-  const startRename = (session: AIChatSession) => {
-    if (busy || !onRenameSession) {
-      return;
-    }
-    renameSettledRef.current = false;
-    setEditingSessionId(session.id);
-    setEditingTitle(session.title || '新对话');
-  };
+  }, [busy, editingSessionId, open, sessions]);
 
   const commitRename = (session: AIChatSession) => {
     if (renameSettledRef.current) {
       return;
     }
     renameSettledRef.current = true;
-    const trimmed = editingTitle.trim();
+    editingSessionRef.current = null;
+    const trimmed = editingTitleRef.current.trim();
     setEditingSessionId(null);
     if (trimmed && trimmed !== (session.title || '新对话')) {
       onRenameSession?.(session, trimmed);
     }
   };
 
+  const commitActiveRename = () => {
+    const activeEditing = editingSessionRef.current;
+    if (activeEditing) {
+      commitRename(activeEditing);
+    }
+  };
+
+  const startRename = (session: AIChatSession) => {
+    if (busy || !onRenameSession) {
+      return;
+    }
+    if (editingSessionRef.current && editingSessionRef.current.id !== session.id) {
+      commitActiveRename();
+    }
+    const initialTitle = session.title || '新对话';
+    renameSettledRef.current = false;
+    editingSessionRef.current = session;
+    editingTitleRef.current = initialTitle;
+    setEditingSessionId(session.id);
+    setEditingTitle(initialTitle);
+  };
+
   const cancelRename = () => {
     renameSettledRef.current = true;
+    editingSessionRef.current = null;
     setEditingSessionId(null);
   };
 
@@ -145,10 +163,16 @@ export const ConversationSidebar = ({
             data-testid="ai-chat-sidebar-new"
             aria-label="新对话"
             aria-disabled={busy || undefined}
+            onMouseDown={(event) => {
+              if (editingSessionId) {
+                event.preventDefault();
+              }
+            }}
             onClick={() => {
               if (busy) {
                 return;
               }
+              commitActiveRename();
               onNewConversation();
             }}
           >
@@ -206,7 +230,10 @@ export const ConversationSidebar = ({
                             aria-label="重命名对话标题"
                             maxLength={40}
                             value={editingTitle}
-                            onChange={(event) => setEditingTitle(event.target.value)}
+                            onChange={(event) => {
+                              editingTitleRef.current = event.target.value;
+                              setEditingTitle(event.target.value);
+                            }}
                             onBlur={() => commitRename(session)}
                             onKeyDown={(event) => {
                               if (isImeComposingEvent(event)) {
@@ -234,10 +261,16 @@ export const ConversationSidebar = ({
                               aria-current={isActive ? 'true' : undefined}
                               aria-disabled={busy || undefined}
                               title={sourceLabel ? `${displayTitle} · ${sourceLabel}` : displayTitle}
+                              onMouseDown={(event) => {
+                                if (editingSessionId && editingSessionId !== session.id) {
+                                  event.preventDefault();
+                                }
+                              }}
                               onClick={() => {
                                 if (busy) {
                                   return;
                                 }
+                                commitActiveRename();
                                 onSelectSession(session);
                               }}
                               onDoubleClick={(event) => {
@@ -266,6 +299,11 @@ export const ConversationSidebar = ({
                                     aria-label="重命名对话"
                                     title="重命名"
                                     disabled={busy}
+                                    onMouseDown={(event) => {
+                                      if (editingSessionId && editingSessionId !== session.id) {
+                                        event.preventDefault();
+                                      }
+                                    }}
                                     onClick={(event) => {
                                       event.stopPropagation();
                                       startRename(session);
@@ -285,11 +323,17 @@ export const ConversationSidebar = ({
                                     aria-pressed={isPinned}
                                     title={isPinned ? '取消置顶' : '置顶对话'}
                                     disabled={busy}
+                                    onMouseDown={(event) => {
+                                      if (editingSessionId && editingSessionId !== session.id) {
+                                        event.preventDefault();
+                                      }
+                                    }}
                                     onClick={(event) => {
                                       event.stopPropagation();
                                       if (busy) {
                                         return;
                                       }
+                                      commitActiveRename();
                                       onTogglePinSession(session);
                                     }}
                                   >
@@ -309,11 +353,17 @@ export const ConversationSidebar = ({
                                     aria-label="删除对话"
                                     title="删除对话"
                                     disabled={busy}
+                                    onMouseDown={(event) => {
+                                      if (editingSessionId && editingSessionId !== session.id) {
+                                        event.preventDefault();
+                                      }
+                                    }}
                                     onClick={(event) => {
                                       event.stopPropagation();
                                       if (busy) {
                                         return;
                                       }
+                                      commitActiveRename();
                                       onRequestDeleteSession(session);
                                     }}
                                   >

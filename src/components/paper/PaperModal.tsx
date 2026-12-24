@@ -25,6 +25,9 @@ export interface PaperModalProps {
   open: boolean;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
+  hideHeader?: boolean;
+  ariaLabel?: string;
+  shellHeight?: 'measured' | 'fixed';
   children: React.ReactNode;
   onBeforeClose?: () => boolean;
   onClose: () => void;
@@ -172,6 +175,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   open,
   title,
   subtitle,
+  hideHeader = false,
+  ariaLabel,
+  shellHeight = 'measured',
   children,
   onBeforeClose,
   onClose,
@@ -193,6 +199,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   zIndex,
   closeLabel = '关闭弹窗',
 }) => {
+  const resolvedAriaLabel = ariaLabel ?? (typeof title === 'string' ? title : (hideHeader ? '对话框' : undefined));
   const normalActions = useMemo(() => headerActions.filter((action) => !action.danger), [headerActions]);
   const dangerActions = useMemo(() => headerActions.filter((action) => action.danger), [headerActions]);
   const titleId = useId();
@@ -269,17 +276,17 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   ), []);
 
   const measureShellHeight = useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || shellHeight === 'fixed') return;
 
     const shell = shellRef.current;
     const header = headerRef.current;
     const body = bodyRef.current;
-    if (!shell || !header || !body) return;
+    if (!shell || !body) return;
 
     const footerElement = footerRef.current;
     const viewportLimit = Math.min(window.innerHeight * 0.86, 820);
     const { headerHeight, footerHeight, bodyNaturalHeight } = measureWithShellHeightUnlocked(shell, body, () => ({
-      headerHeight: getLayoutHeight(header),
+      headerHeight: header ? getLayoutHeight(header) : 0,
       footerHeight: footerElement ? getLayoutHeight(footerElement) : 0,
       bodyNaturalHeight: getBodyNaturalHeight(body),
     }));
@@ -292,7 +299,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
       return nextHeight;
     });
-  }, []);
+  }, [shellHeight]);
 
   const requestClose = useCallback(() => {
     if (closeDisabled || isClosingRef.current || !open) return;
@@ -398,15 +405,37 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const setShellRef = useCallback((node: HTMLElement | null) => {
     shellRef.current = node;
     if (node && open && isPresented) {
-      node.closest('[role="dialog"]')?.setAttribute('aria-labelledby', titleId);
+      const dialog = node.closest('[role="dialog"]');
+      if (!dialog) return;
+      if (hideHeader) {
+        dialog.removeAttribute('aria-labelledby');
+        if (resolvedAriaLabel) {
+          dialog.setAttribute('aria-label', resolvedAriaLabel);
+        }
+      } else {
+        dialog.removeAttribute('aria-label');
+        dialog.setAttribute('aria-labelledby', titleId);
+      }
     }
-  }, [isPresented, open, titleId]);
+  }, [hideHeader, isPresented, open, resolvedAriaLabel, titleId]);
 
   useEffect(() => {
     if (!open || !isPresented) return undefined;
 
     const dialog = shellRef.current?.closest('[role="dialog"]');
     if (!dialog) return undefined;
+
+    if (hideHeader) {
+      dialog.removeAttribute('aria-labelledby');
+      if (resolvedAriaLabel) {
+        dialog.setAttribute('aria-label', resolvedAriaLabel);
+      }
+      return () => {
+        if (resolvedAriaLabel && dialog.getAttribute('aria-label') === resolvedAriaLabel) {
+          dialog.removeAttribute('aria-label');
+        }
+      };
+    }
 
     dialog.setAttribute('aria-labelledby', titleId);
 
@@ -415,9 +444,17 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         dialog.removeAttribute('aria-labelledby');
       }
     };
-  }, [isPresented, open, titleId]);
+  }, [hideHeader, isPresented, open, resolvedAriaLabel, titleId]);
 
   useEffect(() => {
+    if (shellHeight === 'fixed') {
+      clearMeasureFrame();
+      clearHeightTransitionReadyTimer();
+      setMeasuredHeight(null);
+      setIsHeightTransitionReady(false);
+      return undefined;
+    }
+
     if (!isPresented || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
       clearMeasureFrame();
       if (!isPresented || typeof ResizeObserver === 'undefined') {
@@ -480,13 +517,13 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       clearMeasureFrame();
       clearHeightTransitionReadyTimer();
     };
-  }, [clearHeightTransitionReadyTimer, clearMeasureFrame, isClosing, isPresented, measureShellHeight]);
+  }, [clearHeightTransitionReadyTimer, clearMeasureFrame, isClosing, isPresented, measureShellHeight, shellHeight]);
 
   useLayoutEffect(() => {
-    if (!isPresented || isClosing || typeof window === 'undefined') return;
+    if (!isPresented || isClosing || shellHeight === 'fixed' || typeof window === 'undefined') return;
 
     measureShellHeight();
-  }, [isPresented, isClosing, open, measureShellHeight]);
+  }, [isPresented, isClosing, open, measureShellHeight, shellHeight]);
 
   useEffect(() => {
     if (open) return undefined;
@@ -514,7 +551,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     clearHeightTransitionReadyTimer();
   }, [clearCloseMotionStyle, clearCloseTimer, clearHeightTransitionReadyTimer, clearMeasureFrame]);
 
-  const shellStyle: PaperModalShellStyle | undefined = measuredHeight
+  const shellStyle: PaperModalShellStyle | undefined = shellHeight !== 'fixed' && measuredHeight
     ? { '--paper-modal-measured-height': `${measuredHeight}px`, height: `${measuredHeight}px` }
     : undefined;
   const antModalTransitionName = open ? PAPER_MODAL_MOTION_NAME : '';
@@ -548,6 +585,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         `paper-modal--${kind}`,
         `paper-modal--${size}`,
         fixedFooter && 'paper-modal--fixed-footer',
+        hideHeader && 'paper-modal--frameless',
+        shellHeight === 'fixed' && 'paper-modal--fixed-height',
         readonly && 'paper-modal--readonly',
         isClosing && 'paper-modal--closing',
         isCloseActive && 'paper-modal--close-active',
@@ -560,6 +599,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         ref={setShellRef}
         className={mergeClassNames(
           'paper-modal__shell',
+          hideHeader && 'paper-modal__shell--frameless',
+          shellHeight === 'fixed' && 'paper-modal__shell--fixed-height',
           isHeightTransitionReady && 'paper-modal__shell--height-transition-ready',
           isClosing && 'paper-modal__shell--closing',
           isCloseActive && 'paper-modal__shell--close-active',
@@ -571,34 +612,36 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         onKeyUpCapture={isInteractiveBlocked ? blockClosingInteraction : undefined}
         onClickCapture={isInteractiveBlocked ? blockClosingInteraction : undefined}
       >
-        <header ref={headerRef} className="paper-modal__header">
-          <div className="paper-modal__title-group">
-            <div id={titleId} className="paper-modal__title">{title}</div>
-            {subtitle ? <div className="paper-modal__subtitle">{subtitle}</div> : null}
-          </div>
+        {!hideHeader ? (
+          <header ref={headerRef} className="paper-modal__header">
+            <div className="paper-modal__title-group">
+              <div id={titleId} className="paper-modal__title">{title}</div>
+              {subtitle ? <div className="paper-modal__subtitle">{subtitle}</div> : null}
+            </div>
 
-          <div className="paper-modal__header-actions" aria-label="弹窗操作">
-            {normalActions.map(renderHeaderAction)}
-            {dangerActions.length > 0 ? <span className="paper-modal__danger-divider" aria-hidden="true" /> : null}
-            {dangerActions.map(renderHeaderAction)}
-            <Tooltip
-              title={closeLabel}
-              placement="bottom"
-              classNames={{ root: paperFloatingPanelClassNames.tooltip }}
-            >
-              <DSGhostButton
-                size="md"
-                shape="rounded"
-                iconOnly
-                icon={<FigmaIcon name="close" size={14} />}
-                disabled={closeDisabled}
-                onClick={requestClose}
-                aria-label={closeLabel}
-                className="paper-modal__header-action paper-modal__header-action--close"
-              />
-            </Tooltip>
-          </div>
-        </header>
+            <div className="paper-modal__header-actions" aria-label="弹窗操作">
+              {normalActions.map(renderHeaderAction)}
+              {dangerActions.length > 0 ? <span className="paper-modal__danger-divider" aria-hidden="true" /> : null}
+              {dangerActions.map(renderHeaderAction)}
+              <Tooltip
+                title={closeLabel}
+                placement="bottom"
+                classNames={{ root: paperFloatingPanelClassNames.tooltip }}
+              >
+                <DSGhostButton
+                  size="md"
+                  shape="rounded"
+                  iconOnly
+                  icon={<FigmaIcon name="close" size={14} />}
+                  disabled={closeDisabled}
+                  onClick={requestClose}
+                  aria-label={closeLabel}
+                  className="paper-modal__header-action paper-modal__header-action--close"
+                />
+              </Tooltip>
+            </div>
+          </header>
+        ) : null}
 
         <div ref={bodyRef} className={mergeClassNames('paper-modal__body transient-scrollbars', bodyClassName)}>
           <PaperModalZIndexContext.Provider value={providedZIndex}>

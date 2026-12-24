@@ -181,6 +181,60 @@ describe('parseAgentMiniChartSpec', () => {
       ),
     ).toBeNull();
   });
+
+  it('rejects duplicate series keys and non-numeric strings at series keys', () => {
+    expect(
+      parseAgentMiniChartSpec(
+        JSON.stringify({
+          title: '重复系列键',
+          kind: 'line',
+          xKey: 'day',
+          series: [
+            { key: 'focus', label: '专注一' },
+            { key: 'focus', label: '专注二' },
+          ],
+          data: [{ day: '周一', focus: 60 }],
+        }),
+      ),
+    ).toBeNull();
+
+    expect(
+      parseAgentMiniChartSpec(
+        JSON.stringify({
+          title: '字符串数值',
+          kind: 'bar',
+          xKey: 'day',
+          series: [{ key: 'sleep', label: '睡眠' }],
+          data: [{ day: '周一', sleep: '7.5h' }],
+        }),
+      ),
+    ).toBeNull();
+
+    expect(
+      parseAgentMiniChartSpec(
+        JSON.stringify({
+          title: 'N/A 字符串',
+          kind: 'line',
+          xKey: 'day',
+          series: [{ key: 'sleep', label: '睡眠' }],
+          data: [{ day: '周一', sleep: 'N/A' }],
+        }),
+      ),
+    ).toBeNull();
+
+    // 系列键为 null 或省略仍合法，并由组件走空态兜底。
+    expect(
+      parseAgentMiniChartSpec(
+        JSON.stringify({
+          title: '全空数值',
+          kind: 'line',
+          xKey: 'day',
+          series: [{ key: 'sleep', label: '睡眠' }],
+          data: [{ day: '周一', sleep: null }, { day: '周二' }],
+        }),
+      ),
+    ).not.toBeNull();
+  });
 });
 
 describe('ChatMiniChartBlock', () => {
@@ -281,5 +335,26 @@ describe('ChatMiniChartBlock', () => {
     expect(screen.getByRole('status')).toHaveTextContent('暂无可视化数据');
     expect(screen.queryByTestId('recharts-responsive')).toBeNull();
     expect(screen.getByText('样本 0 天')).toBeInTheDocument();
+  });
+
+  it('renders a clean empty-state note when no series key has any finite numeric value', () => {
+    const spec: AgentMiniChartSpec = {
+      title: '全空数据图',
+      kind: 'bar',
+      xKey: 'day',
+      series: [
+        { key: 'focus', label: '专注' },
+        { key: 'sleep', label: '睡眠' },
+      ],
+      data: [
+        { day: '周一', focus: null, sleep: null },
+        { day: '周二', focus: null },
+      ],
+    };
+
+    render(<ChatMiniChartBlock spec={spec} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('暂无可视化数据');
+    expect(screen.queryByTestId('recharts-responsive')).toBeNull();
   });
 });

@@ -34,11 +34,14 @@ export interface CompletedActionsCardProps {
   messageId: string;
   executions: readonly AIActionExecution[];
   busyExecutionIds?: ReadonlySet<string>;
-  /** 对话回合或审批恢复进行中时禁用跨页「去查看」，防止误触切页中断查看流程。 */
+  /** 回合进行中禁用会卸载工作台的页面跳转，避免打断流式回复。 */
+  busy?: boolean;
+  /** 显式禁用所有「去查看」跳转入口（用于外部强制锁定导航的场景）。 */
   navigationDisabled?: boolean;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onNavigateToTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
+  canNavigateToTarget?: (target: CompletedActionTarget) => boolean;
 }
 
 /**
@@ -49,10 +52,12 @@ export const CompletedActionsCard = ({
   messageId,
   executions,
   busyExecutionIds,
+  busy = false,
   navigationDisabled = false,
   onUndoExecution,
   onUndoMultipleExecutions,
   onNavigateToTarget,
+  canNavigateToTarget,
 }: CompletedActionsCardProps) => {
   const [expanded, setExpanded] = useState(false);
 
@@ -122,9 +127,13 @@ export const CompletedActionsCard = ({
           const undone = Boolean(exec.undoneAt);
           const isBusy = Boolean(busyExecutionIds?.has(exec.id));
           const undoDisabled = isBusy || anyUndoBusy;
-          const openDisabled = undoDisabled || navigationDisabled;
           const { kind, label: kindLabel } = classifyCompletedAction(exec.commandName);
-          const target = undone ? null : resolveCompletedActionTarget(exec.commandName);
+          const resolvedTarget = undone ? null : resolveCompletedActionTarget(exec.commandName);
+          const target = resolvedTarget && (!canNavigateToTarget || canNavigateToTarget(resolvedTarget))
+            ? resolvedTarget
+            : null;
+          const isNavigateDisabled =
+            undoDisabled || navigationDisabled || Boolean(busy && target?.kind === 'page');
 
           return (
             <li
@@ -144,9 +153,9 @@ export const CompletedActionsCard = ({
                     className="aiwb-done-card__btn aiwb-done-card__btn--open"
                     data-testid={`ai-completed-action-open-${exec.id}`}
                     aria-label={`去查看 ${exec.resultSummary}`}
-                    disabled={openDisabled}
+                    disabled={isNavigateDisabled}
                     onClick={() => {
-                      if (openDisabled) {
+                      if (isNavigateDisabled) {
                         return;
                       }
                       onNavigateToTarget(target, exec);

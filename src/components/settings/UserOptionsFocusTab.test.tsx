@@ -1,67 +1,82 @@
 import React from 'react';
-import { Form } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS } from '../../services/db';
+import { mergeSettingsWithBase } from '../../shared/settings';
 import { DEFAULT_POMODORO_SETTINGS } from '../../shared/pomodoroSettings';
+import { computeSettingsSearchState } from './settingsSearch';
 import UserOptionsFocusTab from './UserOptionsFocusTab';
 
-const Harness: React.FC<{ pomodoroEnabled: boolean }> = ({ pomodoroEnabled }) => {
-  const [form] = Form.useForm();
+const Harness: React.FC<{
+  pomodoroEnabled: boolean;
+  onCommitSpy?: (next: typeof DEFAULT_SETTINGS) => void;
+}> = ({ pomodoroEnabled, onCommitSpy }) => {
+  const [settings, setSettings] = React.useState({
+    ...DEFAULT_SETTINGS,
+    focus: {
+      ...DEFAULT_SETTINGS.focus,
+      pomodoro: {
+        ...DEFAULT_POMODORO_SETTINGS,
+        enabled: pomodoroEnabled,
+      },
+    },
+  });
+
   return (
-    <Form
-      form={form}
-      initialValues={{
-        defaultFocusDuration: 25,
-        allowManualFocusEntry: true,
-        soundVolume: 50,
-        focusSfxEnabled: true,
-        pomodoroEnabled,
-        pomodoroRounds: DEFAULT_POMODORO_SETTINGS.rounds,
-        pomodoroSets: DEFAULT_POMODORO_SETTINGS.sets,
-        pomodoroShortBreak: DEFAULT_POMODORO_SETTINGS.shortBreakMinutes,
-        pomodoroLongBreak: DEFAULT_POMODORO_SETTINGS.longBreakMinutes,
-        pomodoroAutoStartNext: DEFAULT_POMODORO_SETTINGS.autoStartNext,
+    <UserOptionsFocusTab
+      settings={settings}
+      search={computeSettingsSearchState('')}
+      onCommit={(patch) => {
+        if (!patch) return;
+        setSettings((prev) => {
+          const next = mergeSettingsWithBase(prev, patch);
+          onCommitSpy?.(next);
+          return next;
+        });
       }}
-    >
-      <UserOptionsFocusTab form={form} sectionTitleStyle={{}} />
-    </Form>
+    />
   );
 };
 
-describe('UserOptionsFocusTab - pomodoro cycle settings', () => {
-  it('renders all cycle settings with readable Chinese labels', () => {
+describe('UserOptionsFocusTab - pomodoro cycle and reminders', () => {
+  it('renders pomodoro stepper settings, rhythm summary, and inline reminders', () => {
     render(<Harness pomodoroEnabled />);
 
     expect(screen.getByText('番茄钟循环')).toBeInTheDocument();
     expect(screen.getByText('启用间隔休息与多轮循环')).toBeInTheDocument();
     expect(screen.getByText('每组专注轮数')).toBeInTheDocument();
-    expect(screen.getByText('重复组数（0 为持续循环）')).toBeInTheDocument();
-    expect(screen.getByText('间隔休息（分钟）')).toBeInTheDocument();
-    expect(screen.getByText('组末长休息（分钟，0 为跳过）')).toBeInTheDocument();
+    expect(screen.getByText('重复组数')).toBeInTheDocument();
+    expect(screen.getByText('间隔短休息')).toBeInTheDocument();
+    expect(screen.getByText('组末长休息')).toBeInTheDocument();
     expect(screen.getByText('自动进入下一段')).toBeInTheDocument();
-    expect(screen.getByText('运行中修改在下次开始时生效')).toBeInTheDocument();
-    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText(/运行中修改在下次开始时生效/)).toBeInTheDocument();
+    expect(screen.getByText('每日总结提醒')).toBeInTheDocument();
+    expect(screen.getByText('专注久坐提醒')).toBeInTheDocument();
+    expect(screen.getByText('每周复盘提醒')).toBeInTheDocument();
   });
 
   it('disables cycle detail controls when the cycle switch is off', () => {
-    const { container } = render(<Harness pomodoroEnabled={false} />);
+    render(<Harness pomodoroEnabled={false} />);
 
-    const numberInputs = container.querySelectorAll('.ant-input-number-input');
-    expect(numberInputs).toHaveLength(4);
-    numberInputs.forEach((input) => {
-      expect(input).toBeDisabled();
-    });
-    expect(screen.getByRole('switch', { name: /自动进入下一段/ })).toBeDisabled();
+    expect(screen.getByLabelText('每组专注轮数')).toBeDisabled();
+    expect(screen.getByLabelText('重复组数')).toBeDisabled();
+    expect(screen.getByLabelText('间隔短休息（分钟）')).toBeDisabled();
+    expect(screen.getByLabelText('组末长休息（分钟）')).toBeDisabled();
+    expect(screen.getByRole('switch', { name: '自动进入下一段' })).toBeDisabled();
   });
 
-  it('keeps cycle detail controls editable when the cycle switch is on', () => {
-    const { container } = render(<Harness pomodoroEnabled />);
+  it('updates dynamic unit hints when sets or long break are set to 0', () => {
+    render(<Harness pomodoroEnabled />);
 
-    const numberInputs = container.querySelectorAll('.ant-input-number-input');
-    expect(numberInputs).toHaveLength(4);
-    numberInputs.forEach((input) => {
-      expect(input).toBeEnabled();
-    });
+    fireEvent.click(screen.getByRole('button', { name: '减少重复组数' }));
+    expect(screen.getByLabelText('重复组数')).toHaveValue('0');
+    expect(screen.getByText('组（持续循环）')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('组末长休息（分钟）'), { target: { value: '0' } });
+    fireEvent.blur(screen.getByLabelText('组末长休息（分钟）'));
+    expect(screen.getByText('分钟（跳过长休）')).toBeInTheDocument();
+    expect(screen.getByText('组（持续循环）')).toBeInTheDocument();
+    expect(screen.getByText(/25 分钟 × 4 轮（持续循环）.*跳过长休/)).toBeInTheDocument();
   });
 });

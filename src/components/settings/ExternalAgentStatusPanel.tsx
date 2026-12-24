@@ -9,7 +9,7 @@ import {
   type GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
-import { DSButton, DSSegmented, DSTag, DSTextarea, FigmaIcon } from '../design-system';
+import { DSButton, DSSegmented, FigmaIcon } from '../design-system';
 import { copyTextSafely } from './clipboardUtils';
 import './ExternalAgentHubModal.css';
 
@@ -18,6 +18,8 @@ export interface ExternalAgentStatusPanelProps {
   status?: ExternalBridgeStatusSnapshot | null;
   configSnippets?: Partial<Record<ExternalClientId, GeneratedClientConfigSnippet>>;
   onCopyConfig?: (content: string, clientId: ExternalClientId) => void | Promise<void>;
+  forceExpand?: boolean;
+  hidden?: boolean;
 }
 
 const SCOPE_LABELS: Record<BridgeScope, string> = {
@@ -26,45 +28,36 @@ const SCOPE_LABELS: Record<BridgeScope, string> = {
   write_r2_trusted_snapshot: '可信快照写',
 };
 
-const getRuntimeTagProps = (
+const getRuntimeStatusMeta = (
   status: ExternalBridgeStatusSnapshot | null,
-): { color: 'green' | 'blue' | 'grey'; label: string; icon: 'check-circle-filled' | 'sync' | 'clock-circle'; detail: string } => {
+): { tone: 'success' | 'info' | 'muted'; label: string; detail: string } => {
   if (!status || !status.running) {
     return {
-      color: 'grey',
+      tone: 'muted',
       label: '未启动',
-      icon: 'clock-circle',
       detail: '按需后台服务待命',
     };
   }
   const address = status.port ? `${status.host}:${status.port}` : status.host;
   if (status.mode === 'headless') {
     return {
-      color: 'blue',
+      tone: 'info',
       label: '后台服务',
-      icon: 'sync',
       detail: `后台协同服务 · ${address}`,
     };
   }
   return {
-    color: 'green',
+    tone: 'success',
     label: '在线',
-    icon: 'check-circle-filled',
     detail: `桌面端协同 · ${address}`,
   };
 };
 
-const getLeaseBadge = (
-  leaseState?: ExternalAgentLeaseState | null,
-): { color: 'yellow' | 'purple' | 'red'; label: string } | null => {
+const getLeaseLabel = (leaseState?: ExternalAgentLeaseState | null): string | null => {
   if (!leaseState || leaseState.mode === 'idle') return null;
-  if (leaseState.mode === 'active_write_lease') {
-    return { color: 'yellow', label: '只读观战中' };
-  }
-  if (leaseState.mode === 'deferred_focus_active') {
-    return { color: 'purple', label: '待放行写入' };
-  }
-  return { color: 'red', label: '正在还原' };
+  if (leaseState.mode === 'active_write_lease') return '只读观战中';
+  if (leaseState.mode === 'deferred_focus_active') return '待放行写入';
+  return '正在还原';
 };
 
 const buildFallbackConfig = (
@@ -93,6 +86,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   status: injectedStatus,
   configSnippets,
   onCopyConfig,
+  forceExpand = false,
+  hidden = false,
 }) => {
   const [loadedStatus, setLoadedStatus] = useState<ExternalBridgeStatusSnapshot | null>(
     injectedStatus ?? null,
@@ -104,8 +99,19 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [copyWarning, setCopyWarning] = useState<string | null>(null);
+  const [userExpanded, setUserExpanded] = useState(false);
+  const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
+  const selectedClientRef = useRef<ExternalClientId>(selectedClient);
+  selectedClientRef.current = selectedClient;
+
+  useEffect(() => {
+    if (forceExpand) {
+      setExpandedDuringSearch(true);
+    }
+  }, [forceExpand]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -119,9 +125,10 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const refreshStatus = useCallback(async () => {
     const api = window.electronAPI;
     if (!api?.externalAgentGetStatus) return;
+    const seq = ++refreshSeqRef.current;
     try {
       const next = await api.externalAgentGetStatus();
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === refreshSeqRef.current) {
         setLoadedStatus(next);
       }
     } catch {
@@ -137,18 +144,21 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
     let cancelled = false;
     const api = window.electronAPI;
+    const seq = ++refreshSeqRef.current;
     if (api?.externalAgentGetStatus) {
       void api.externalAgentGetStatus()
         .then((next) => {
-          if (!cancelled) setLoadedStatus(next);
+          if (!cancelled && seq === refreshSeqRef.current) setLoadedStatus(next);
         })
         .catch(() => undefined);
     }
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
+      if (cancelled) return;
       setLoadedStatus((prev) => (prev ? { ...prev, leaseState } : prev));
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
+      if (cancelled) return;
       void refreshStatus();
     });
 
@@ -236,8 +246,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     }
   }, []);
 
-  const runtimeTag = getRuntimeTagProps(effectiveStatus);
-  const leaseBadge = getLeaseBadge(effectiveStatus?.leaseState);
+  const runtimeMeta = getRuntimeStatusMeta(effectiveStatus);
+  const leaseLabel = getLeaseLabel(effectiveStatus?.leaseState);
   const clientMeta = EXTERNAL_CLIENT_META[selectedClient];
 
   const previewContent = useMemo(
@@ -258,15 +268,16 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
   const handleCopy = async () => {
     if (generatingSnippet || copyingRef.current) return;
+    const copiedClient = selectedClient;
     copyingRef.current = true;
     setCopyError(null);
     try {
       if (onCopyConfig) {
-        await onCopyConfig(previewContent, selectedClient);
+        await onCopyConfig(previewContent, copiedClient);
       } else {
         await copyTextSafely(previewContent);
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
       setCopied(true);
       setCopyWarning(
         currentPolicy?.enabled === false
@@ -279,7 +290,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
         copyTimerRef.current = null;
       }, 1800);
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || selectedClientRef.current !== copiedClient) return;
       setCopied(false);
       setCopyWarning(null);
       setCopyError(toAppUserFriendlyError(error, '自动复制失败，请手动复制上方配置'));
@@ -288,98 +299,120 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     }
   };
 
+  const isExpanded = forceExpand ? expandedDuringSearch : userExpanded;
+
   return (
-    <section
-      className="user-options-paper__section-card external-agent-panel"
+    <div
+      className="set-group"
       data-testid="external-agent-status-panel"
+      hidden={hidden}
     >
-      <div className="external-agent-panel__header">
-        <div className="external-agent-panel__title-row">
-          <FigmaIcon name="assistant" size={16} />
-          <h5 className="external-agent-panel__title">外部桌面 AI 协同</h5>
-          <DSTag color={runtimeTag.color} size="sm" icon={runtimeTag.icon}>
-            {runtimeTag.label}
-          </DSTag>
-          <span className="external-agent-panel__endpoint">{runtimeTag.detail}</span>
-          {leaseBadge ? (
-            <DSTag color={leaseBadge.color} size="sm">
-              {leaseBadge.label}
-            </DSTag>
-          ) : null}
-        </div>
-        <DSButton
-          intent="themed"
-          mode="secondary"
-          size="sm"
-          icon="settings"
-          onClick={onOpenHub}
-        >
-          打开协同中心
-        </DSButton>
-      </div>
-
-      <div className="external-agent-panel__controls">
-        <DSSegmented
-          size="sm"
-          aria-label="桌面客户端切换"
-          value={selectedClient}
-          onChange={setSelectedClient}
-          options={clientOptions}
-        />
-        <div className="external-agent-panel__meta-row">
-          <DSTag color="grey" size="sm">
-            {SCOPE_LABELS[currentScope]}
-          </DSTag>
-          {currentPolicy?.enabled === false ? (
-            <DSTag color="red" size="sm">
-              已停用
-            </DSTag>
-          ) : null}
-          <span className="external-agent-panel__hint">
-            {snippet?.targetPathHint ?? clientMeta.targetPathHint}
+      <div className="set-group__head">
+        <div className="set-group__title-row">
+          <h3 className="set-group__title">外部桌面 AI 协同</h3>
+          <span className={`inline-state inline-state--${runtimeMeta.tone}`}>
+            <span className="inline-state__dot" aria-hidden="true" />
+            <span>{runtimeMeta.label}</span>
           </span>
+          <span className="set-group__meta set-group__meta--tabular">{runtimeMeta.detail}</span>
+          {leaseLabel ? (
+            <span className="plain-status plain-status--warn">{leaseLabel}</span>
+          ) : null}
         </div>
-      </div>
-
-      <div className="external-agent-panel__preview-wrap">
-        <DSTextarea
-          readOnly
-          size="sm"
-          rows={4}
-          resizable={false}
-          aria-label="客户端配置预览"
-          wrapperClassName="external-agent-panel__code-wrap"
-          className="external-agent-panel__preview-input"
-          value={previewContent}
-        />
-        {copyError ? (
-          <div role="alert" className="external-agent-panel__status-text external-agent-panel__status-text--error">
-            {copyError}
-          </div>
-        ) : copyWarning ? (
-          <div role="status" className="external-agent-panel__status-text external-agent-panel__status-text--warn">
-            {copyWarning}
-          </div>
-        ) : snippetFallbackWarning ? (
-          <div role="status" className="external-agent-panel__status-text external-agent-panel__status-text--warn">
-            {snippetFallbackWarning}
-          </div>
-        ) : null}
-        <div className="external-agent-panel__actions">
+        <div className="set-group__actions">
           <DSButton
             intent="solid"
             mode="outlined"
             size="sm"
-            icon={copied ? 'check-circle-filled' : 'copy'}
-            loading={generatingSnippet}
-            disabled={generatingSnippet}
-            onClick={() => void handleCopy()}
+            icon="external-link"
+            onClick={onOpenHub}
           >
-            {generatingSnippet ? '生成中...' : copied ? '已复制' : '复制配置'}
+            打开协同中心
           </DSButton>
         </div>
       </div>
-    </section>
+
+      <div className="set-card">
+        <details
+          className="set-disclosure"
+          open={isExpanded}
+          onToggle={(event) => {
+            const nextOpen = (event.currentTarget as HTMLDetailsElement).open;
+            if (forceExpand) {
+              setExpandedDuringSearch(nextOpen);
+            } else {
+              setUserExpanded(nextOpen);
+            }
+          }}
+        >
+          <summary className="set-disclosure__summary">
+            <FigmaIcon name="chevron-right" size={14} className="set-disclosure__chevron" />
+            <span className="set-disclosure__title">查看客户端连接配置</span>
+          </summary>
+
+          <div className="set-disclosure__body">
+            <p className="disclosure-desc">
+              选择外部 AI 客户端并复制下方配置，授权后可读写本机数据。
+            </p>
+            <div className="external-agent-panel__controls">
+              <DSSegmented
+                size="sm"
+                aria-label="桌面客户端切换"
+                value={selectedClient}
+                onChange={setSelectedClient}
+                options={clientOptions}
+              />
+            </div>
+
+            <div className="code-preview-meta">
+              <span className="meta-text">权限：{SCOPE_LABELS[currentScope]}</span>
+              {currentPolicy?.enabled === false ? (
+                <span className="plain-status plain-status--danger">已停用</span>
+              ) : null}
+              <code className="path-hint">
+                {snippet?.targetPathHint ?? clientMeta.targetPathHint}
+              </code>
+            </div>
+
+            <pre
+              className="code-preview"
+              tabIndex={0}
+              aria-label="客户端配置预览"
+            >
+              <code>{previewContent}</code>
+            </pre>
+
+            {copyError ? (
+              <div role="alert" className="external-agent-panel__status-text external-agent-panel__status-text--error">
+                {copyError}
+              </div>
+            ) : copyWarning ? (
+              <div role="status" className="external-agent-panel__status-text external-agent-panel__status-text--warn">
+                {copyWarning}
+              </div>
+            ) : snippetFallbackWarning ? (
+              <div role="status" className="external-agent-panel__status-text external-agent-panel__status-text--warn">
+                {snippetFallbackWarning}
+              </div>
+            ) : null}
+
+            <div className="code-preview-actions">
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                size="sm"
+                icon={copied ? 'check-circle-filled' : 'copy'}
+                loading={generatingSnippet}
+                disabled={generatingSnippet}
+                onClick={() => void handleCopy()}
+              >
+                {generatingSnippet ? '生成中...' : copied ? '已复制' : '复制配置'}
+              </DSButton>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
   );
 };
 

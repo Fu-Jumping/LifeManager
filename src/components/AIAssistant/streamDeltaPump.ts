@@ -1,4 +1,5 @@
 import { formatToolProgressStatus } from '../../shared/ai/userFacingCopy';
+import { truncateUtf16Safe } from '../../shared/textTruncate';
 import type { AIChatBlock, AIToolCallTrace } from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 
@@ -188,7 +189,7 @@ export const createStreamDeltaPump = (params: {
   initialStatusText?: string;
 }): StreamDeltaPump => {
   const initialText = params.initialText ?? '';
-  const initialThinking = (params.initialThinking ?? '').slice(0, THINKING_STREAM_CAP);
+  const initialThinking = truncateUtf16Safe(params.initialThinking ?? '', THINKING_STREAM_CAP);
 
   const targetReasoningByStep = new Map<number, string>();
   const displayedReasoningByStep = new Map<number, string>();
@@ -478,8 +479,10 @@ export const createStreamDeltaPump = (params: {
           : UNSTEPPED_KEY;
       const remainingCap = Math.max(0, THINKING_STREAM_CAP - getTotalTargetThinkingLength());
       if (remainingCap > 0 && event.payload.length > 0) {
-        const accepted = event.payload.slice(0, remainingCap);
-        targetReasoningByStep.set(stepKey, (targetReasoningByStep.get(stepKey) ?? '') + accepted);
+        const accepted = truncateUtf16Safe(event.payload, remainingCap);
+        if (accepted.length > 0) {
+          targetReasoningByStep.set(stepKey, (targetReasoningByStep.get(stepKey) ?? '') + accepted);
+        }
       }
     } else if (event.kind === 'status') {
       if (event.payload === state.statusText && leadingFlushDone && !hasPendingCatchup()) {

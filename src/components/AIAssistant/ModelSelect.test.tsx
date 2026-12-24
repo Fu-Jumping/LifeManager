@@ -309,4 +309,94 @@ describe('ModelSelect', () => {
     );
     expect(screen.getByTestId('ai-chat-reply-length-indicator').style.getPropertyValue('--seg-index')).toBe('2');
   });
+
+  it('clamps highlightIndex when options shrink after refresh so Enter and ArrowUp work immediately (#68 #17)', () => {
+    const onChange = vi.fn();
+    const initialOptions: ResolvedAIModelOption[] = [
+      { id: 'm-0', label: 'm-0', isCurrent: true },
+      { id: 'm-1', label: 'm-1', isCurrent: false },
+      { id: 'm-2', label: 'm-2', isCurrent: false },
+      { id: 'm-3', label: 'm-3', isCurrent: false },
+      { id: 'm-4', label: 'm-4', isCurrent: false },
+      { id: 'm-5', label: 'm-5', isCurrent: false },
+    ];
+    const shrunkOptions: ResolvedAIModelOption[] = [
+      { id: 'm-0', label: 'm-0', isCurrent: true },
+      { id: 'm-1', label: 'm-1', isCurrent: false },
+    ];
+
+    const { rerender } = render(
+      <ModelSelect
+        model="m-0"
+        options={initialOptions}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        onChange={onChange}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    openMenu();
+    const search = screen.getByLabelText('搜索模型');
+    fireEvent.keyDown(search, { key: 'End' });
+    expect(screen.getAllByTestId('ai-chat-model-option')[5]).toHaveAttribute('data-highlight', 'true');
+
+    // 刷新后列表缩短为 2 项（keyword 不变），高亮应立即钳制到末项 index=1
+    rerender(
+      <ModelSelect
+        model="m-0"
+        options={shrunkOptions}
+        loading={false}
+        error={null}
+        notConfigured={false}
+        onChange={onChange}
+        onRefresh={vi.fn()}
+      />,
+    );
+    const afterShrink = screen.getAllByTestId('ai-chat-model-option');
+    expect(afterShrink).toHaveLength(2);
+    expect(afterShrink[1]).toHaveAttribute('data-highlight', 'true');
+
+    // 按一次 ArrowUp 立即回到 index=0 并可回车选中
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(screen.getAllByTestId('ai-chat-model-option')[0]).toHaveAttribute('data-highlight', 'true');
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('m-0');
+  });
+
+  it('defers Escape when an external modal dialog or rename input is active and closes on focusout (#68 #5)', () => {
+    const externalEscSpy = vi.fn();
+    render(
+      <div>
+        <div role="dialog" aria-label="设置弹窗" data-testid="external-settings-dialog">设置</div>
+        <button type="button" data-testid="external-focus-btn">外部焦点</button>
+        <ModelSelect
+          model="Qwen/Qwen3-8B"
+          options={options}
+          loading={false}
+          error={null}
+          notConfigured={false}
+          onChange={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+      </div>,
+    );
+
+    openMenu();
+    window.addEventListener('keydown', externalEscSpy);
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(externalEscSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('ai-chat-model-menu')).toBeInTheDocument();
+
+      // focusout 移出 ModelSelect 时自动关闭
+      fireEvent.focusOut(screen.getByLabelText('搜索模型'), {
+        relatedTarget: screen.getByTestId('external-focus-btn'),
+      });
+      expect(screen.queryByTestId('ai-chat-model-menu')).not.toBeInTheDocument();
+    } finally {
+      window.removeEventListener('keydown', externalEscSpy);
+    }
+  });
 });

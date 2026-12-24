@@ -6,7 +6,7 @@ import {
   resetUserOptionsAiSettingsMocks,
   userOptionsAiSettingsMocks,
 } from '../test/userOptionsAiSettingsMocks';
-import { renderAiSettingsModal } from '../test/userOptionsAiSettingsHarness';
+import { flushSettingsAutosave, renderAiSettingsModal } from '../test/userOptionsAiSettingsHarness';
 
 vi.mock('../commands/settings', async () => {
   const { createSettingsCommandsMock } = await import('../test/userOptionsAiSettingsMocks');
@@ -31,7 +31,7 @@ const {
   aiWebSearchSaveConfig: aiWebSearchSaveConfigMock,
 } = userOptionsAiSettingsMocks;
 
-describe('UserOptionsModal AI settings - 基础读写保存', () => {
+describe('UserOptionsModal AI settings - 基础读写与自动保存', () => {
   beforeEach(() => {
     resetUserOptionsAiSettingsMocks();
   });
@@ -40,19 +40,13 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     vi.useRealTimers();
   });
 
-  it('loads and saves AI provider settings through the device-local settings path', async () => {
-    const {
-      baseUrlInput,
-      modelInput,
-      streamingToggle,
-      saveSettingsButton,
-    } = await renderAiSettingsModal();
+  it('loads and auto-saves AI provider settings through the device-local settings path', async () => {
+    const { baseUrlInput, modelInput, streamingToggle } = await renderAiSettingsModal();
 
     expect(baseUrlInput).toHaveValue('https://api.openai.com/v1');
     expect(modelInput).toHaveValue('gpt-4.1-mini');
     expect(streamingToggle).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByTestId('ai-settings-save-api-key')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('ai-settings-clear-api-key')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-settings-save-api-key')).toBeInTheDocument();
     expect(screen.getByText('提供商')).toBeInTheDocument();
 
     fireEvent.change(baseUrlInput, {
@@ -62,13 +56,11 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
       target: { value: 'deepseek-chat' },
     });
     fireEvent.click(streamingToggle);
-    fireEvent.click(saveSettingsButton);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
-            providerPreset: 'openai',
             baseUrl: ' https://api.deepseek.com/ ',
             model: 'deepseek-chat',
             enableStreaming: true,
@@ -78,36 +70,30 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
-  it('persists the AI wellness write switch as a device-local setting', async () => {
-    const { allowWellnessWritesSwitch, saveSettingsButton } = await renderAiSettingsModal();
+  it('auto-persists the AI wellness write switch as a device-local setting', async () => {
+    const { allowWellnessWritesSwitch } = await renderAiSettingsModal();
 
-    expect(allowWellnessWritesSwitch).toBeChecked();
-
+    expect(allowWellnessWritesSwitch).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(allowWellnessWritesSwitch);
-    fireEvent.click(saveSettingsButton);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           ai: expect.objectContaining({
             allowWellnessWrites: false,
-            replyLength: 'detailed',
           }),
         }),
       );
     });
   });
 
-  it('persists default replyLength when changed in global AI settings', async () => {
-    const { saveSettingsButton } = await renderAiSettingsModal();
-    const replyLengthSelect = screen.getByTestId('ai-settings-reply-length');
-    expect(replyLengthSelect).toBeInTheDocument();
+  it('persists default replyLength when changed via segmented radio', async () => {
+    await renderAiSettingsModal();
+    const replyLengthGroup = screen.getByTestId('ai-settings-reply-length');
+    expect(replyLengthGroup).toBeInTheDocument();
 
-    const combobox = replyLengthSelect.querySelector('[role="combobox"]') as HTMLElement;
-    fireEvent.mouseDown(combobox);
-    const conciseOption = await screen.findByText('简洁（2～4 句自然口语直达重点）');
-    fireEvent.click(conciseOption);
-    fireEvent.click(saveSettingsButton);
+    const conciseRadio = within(replyLengthGroup).getByRole('radio', { name: '简洁' });
+    fireEvent.click(conciseRadio);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(
@@ -120,26 +106,36 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     });
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
-  it('persists the web search config and API key through the device-local slots', async () => {
-    const { saveSettingsButton } = await renderAiSettingsModal();
+  it('progressively reveals web search fields and persists config and API key', async () => {
+    await renderAiSettingsModal();
 
-    // 配置面渲染（中文文案过渲染 Gate 的可访问名）。
     const enabledSwitch = screen.getByLabelText('启用联网搜索');
     expect(enabledSwitch).toHaveAttribute('aria-checked', 'false');
-    const endpointInput = screen.getByLabelText('Tavily 接口地址');
+    expect(screen.queryByLabelText('Tavily API Key')).not.toBeInTheDocument();
+
+    fireEvent.click(enabledSwitch);
+
+    const endpointInput = await screen.findByLabelText('Tavily 接口地址');
     expect(endpointInput).toHaveValue('');
     expect(screen.getByLabelText('Tavily API Key')).toBeInTheDocument();
 
-    // 保存密钥按钮在空输入时应禁用，输入后可保存并显示独立清除按钮
     const saveKeyBtn = screen.getByTestId('ai-web-search-key-save');
     expect(saveKeyBtn).toBeDisabled();
     expect(screen.queryByTestId('ai-web-search-key-clear')).not.toBeInTheDocument();
 
-    // 开启联网搜索 + 填 endpoint + 保存密钥。
-    fireEvent.click(enabledSwitch);
     fireEvent.change(endpointInput, {
       target: { value: 'https://tavily.example.com/search' },
     });
+    await flushSettingsAutosave();
+
+    await waitFor(() => {
+      expect(aiWebSearchSaveConfigMock).toHaveBeenCalledWith({
+        enabled: true,
+        provider: 'tavily',
+        endpoint: 'https://tavily.example.com/search',
+      });
+    });
+
     fireEvent.change(screen.getByLabelText('Tavily API Key'), {
       target: { value: 'tvly-test-key' },
     });
@@ -150,20 +146,9 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
       expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-test-key');
     });
     expect(await screen.findByTestId('ai-web-search-key-clear')).toBeInTheDocument();
-
-    // 保存设置：配置写入设备本地配置槽（不进 settings JSON）。
-    fireEvent.click(saveSettingsButton);
-    await waitFor(() => {
-      expect(aiWebSearchSaveConfigMock).toHaveBeenCalledWith({
-        enabled: true,
-        provider: 'tavily',
-        endpoint: 'https://tavily.example.com/search',
-      });
-    });
-    expect(saveSettingsMock).toHaveBeenCalled();
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
-  it('mounts ExternalAgentStatusPanel below connection card and lazily opens ExternalAgentHubModal', async () => {
+  it('mounts ExternalAgentStatusPanel with external heading and lazily opens ExternalAgentHubModal', async () => {
     const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
     (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
@@ -192,36 +177,11 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
           lastError: null,
         },
         clientPolicies: {
-          antigravity: {
-            clientId: 'antigravity',
-            enabled: true,
-            scope: 'write_r2_trusted_snapshot',
-            updatedAt: '2026-12-18T08:00:00.000Z',
-          },
-          codex: {
-            clientId: 'codex',
-            enabled: true,
-            scope: 'write_r1',
-            updatedAt: '2026-12-18T08:00:00.000Z',
-          },
-          claude: {
-            clientId: 'claude',
-            enabled: true,
-            scope: 'read',
-            updatedAt: '2026-12-18T08:00:00.000Z',
-          },
-          workbuddy: {
-            clientId: 'workbuddy',
-            enabled: true,
-            scope: 'write_r2_trusted_snapshot',
-            updatedAt: '2026-12-18T08:00:00.000Z',
-          },
-          zcode: {
-            clientId: 'zcode',
-            enabled: true,
-            scope: 'read',
-            updatedAt: '2026-12-18T08:00:00.000Z',
-          },
+          antigravity: { clientId: 'antigravity', enabled: true, scope: 'write_r2_trusted_snapshot', updatedAt: '2026-12-18T08:00:00.000Z' },
+          codex: { clientId: 'codex', enabled: true, scope: 'write_r1', updatedAt: '2026-12-18T08:00:00.000Z' },
+          claude: { clientId: 'claude', enabled: true, scope: 'read', updatedAt: '2026-12-18T08:00:00.000Z' },
+          workbuddy: { clientId: 'workbuddy', enabled: true, scope: 'write_r2_trusted_snapshot', updatedAt: '2026-12-18T08:00:00.000Z' },
+          zcode: { clientId: 'zcode', enabled: true, scope: 'read', updatedAt: '2026-12-18T08:00:00.000Z' },
         },
         recentBatches: [],
         recentAuditEntries: [],
@@ -247,8 +207,6 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
     expect(statusPanel).toBeInTheDocument();
     expect(statusPanel).toHaveTextContent('外部桌面 AI 协同');
     expect(await within(statusPanel).findByText('在线')).toBeInTheDocument();
-
-    // 验证协同中心弹窗在点击前处于懒加载未挂载状态
     expect(screen.queryByTestId('external-agent-hub-modal')).not.toBeInTheDocument();
 
     fireEvent.click(within(statusPanel).getByRole('button', { name: '打开协同中心' }));

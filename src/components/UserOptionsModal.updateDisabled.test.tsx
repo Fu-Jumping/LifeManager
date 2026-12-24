@@ -88,10 +88,10 @@ describe('UserOptionsModal 更新模块隐藏', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByRole('tab', { name: /显示设置/ })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /外观/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^陪伴与欢迎$/ })).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', {
-      name: '显示设置',
+      name: '外观',
     }, {
       timeout: LAZY_OPTIONS_TIMEOUT_MS,
     })).toBeInTheDocument();

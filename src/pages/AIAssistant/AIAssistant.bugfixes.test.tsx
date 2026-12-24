@@ -2345,7 +2345,9 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     });
     expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'true');
 
+    // Ctrl+K 会将焦点移入侧栏搜索框；从搜索框移回主输入框后再触发 Ctrl+Shift+N
     await act(async () => {
+      screen.getByRole('textbox', { name: 'AI 输入' }).focus();
       fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
     });
     expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();

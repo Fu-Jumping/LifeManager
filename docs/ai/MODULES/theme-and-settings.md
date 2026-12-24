@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-22
+最后更新时间：2026-12-24
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
@@ -42,8 +42,13 @@
 
 ### 设置入口
 
-- `src/components/UserOptionsModalContent.tsx`
-- `src/components/settings/UserOptions*.tsx`
+- `src/components/UserOptionsModalContent.tsx`（无顶栏定高 `PaperModal` 编排外壳、左侧 218px 全高搜索与分组导航、scroll-spy、`Ctrl + ,` / `/` / `Esc` 键盘流）
+- `src/components/settings/settingsSearch.ts`（7 分区 3 分组元数据、`normalizeUserOptionsTab` 与实时多词检索索引）
+- `src/components/settings/useSettingsAutosave.ts`（串行持久化队列、350ms 文本防抖、增量合并最新数据库快照防覆盖后台写入）
+- `src/components/settings/SettingsControls.tsx`（`SettingsSection` / `SettingsGroup` / `SettingsRow` / `SettingsSegmentedRadio` / `SettingsStepper` / `AppearanceModePreviewSvg` / `DaylightThemeRail`）
+- `src/components/settings/UserOptionsGeneralTab.tsx` / `UserOptionsDisplayTab.tsx` / `UserOptionsScheduleTab.tsx` / `UserOptionsFocusTab.tsx` / `UserOptionsAiTab.tsx` / `UserOptionsDataTab.tsx` / `UserOptionsAboutTab.tsx`
+- `src/components/settings/ExternalAgentStatusPanel.tsx`（卡片外标题与纯文字在线状态 + 原生 `<details>` 折叠配置预览）
+- `src/components/settings/settings-paper.css`（现代桌面设置中心纸面与深色暖炭样式）
 
 ### 数据与类型
 
@@ -56,22 +61,21 @@
 
 ## 3. 当前实现心智模型
 
-### 3.1 用户选项分组与可见命名
+### 3.1 用户选项分组与可见命名（2026-12-24 现代桌面设置中心重构）
 
-当前 UI 分组已收口为：
+当前采用参考 Antigravity 的全高分栏结构（无全局标题栏、无底部强制保存栏，左侧 `218px` 搜索框 + 3 组 7 项导航，右侧独立顶级标题 + 卡片外二级子分区标题）：
 
-- `基础设置`
-- `显示设置`
-- `时间设置`
-- `专注设置`
-- `AI 助手`
-- `数据设置`
-- `关于与版本`
+- 分组 1：`通用`（`profile`）、`外观`（`display`）、`时间与日程`（`schedule`）、`专注与提醒`（`focus`）
+- 分组 2：`AI 助手`（`ai`）
+- 分组 3：`数据与备份`（`data`）、`关于`（`about`）
 
 说明：
 
-- `focus` tab key 保持不变，仅显示名改为 `专注设置`
-- 历史 `notifications` tab 会归并映射到 `schedule`
+- 内部 key 保持 `profile` / `display` / `schedule` / `focus` / `ai` / `data` / `about`，兼容既有跳转入口
+- 历史 `general` 映射到 `profile`；`notifications` 映射到 `focus`（提醒项现并入 `专注与提醒`）；`companion` / `appearance` / `daily-summary` / `sync` 映射到 `display`
+- 全局按 `Ctrl + ,`（macOS `Cmd + ,`）打开设置中心；弹窗内按 `/` 聚焦搜索，搜索非空时按 `Esc` 优先清空搜索；搜索命中折叠区时自动展开原生 `<details>` 面板
+- 常规设置即时自动保存（开关、单选、滑轨、下拉、步进器按钮、头像、导出目录立即落盘；文本输入防抖 350ms 并在关窗时冲刷），统一经 `useSettingsAutosave` 串行队列合并最新数据库快照，避免覆盖后台写入的 `uiZoomFactor`、`weeklyReflectionSchedule.lastPromptedDate` 等字段
+- 零带色文字胶囊徽章、零左侧彩色引用竖条；深色暖炭模式下 OpenAI 单色图标自动反色提亮
 
 ### 3.2 全局 tooltip / passive popover 纸面气泡基线（历史称温室绿色气泡，2026-11-27 温室拆除后为纸面气泡）
 
@@ -134,10 +138,11 @@ AI 设置通过 `UserOptionsAiTab`：
 - `AppSettings['interface'].uiZoomFactor` 保留为设备本地字段（不加入 `USER_SETTINGS_PATHS`），由 `electron/main.ts` 在启动、`did-finish-load`、`did-navigate`、`did-navigate-in-page` 自动应用，并在快捷键（`Ctrl++/-/0`）及 IPC（`app:get-zoom-factor` / `app:set-zoom-factor`）变更时调用 `updateMainDBUiZoomFactor` 写回数据库且广播 `lifemanager:zoom-changed`。
 - `src/components/settings/UserOptionsDisplayTab.tsx` 在「主题与外观」卡片下提供「界面缩放」预设档位（`90%`、`100%`、`110%（默认）`、`120%`），与快捷键双向同步；快捷键调出非预设比例时展示当前百分比及一键「恢复 110%」按钮。
 
-### 3.7 设置弹窗未保存修改检查基线化（2026-12-22，RC-7）
+### 3.7 界面缩放步进器与每日总结板块网格（2026-12-24 更新）
 
-- `src/components/UserOptionsModalContent.tsx` 不再使用 AntD 表单 `form.isFieldsTouched()` 判断是否有未保存修改（初始化异步回填即会触发 touched 导致无改动关窗误弹提醒），改为基于 `hydratedBaselineRef` 比较保存型表单字段语义差值。
-- 即时生效显示项（主题强调色、深浅模式、随时间流转、界面缩放、`aiLastValidatedAt`）在变更并立即生效后同步推进基线，不触发保存确认；AI 验证异步回填在 `aiSecretHydrated` 就绪前锁定，避免竞态标脏。
+- `src/components/settings/UserOptionsDisplayTab.tsx` 提供 4 张独立内联 SVG 外观模式预览卡、单行 6 色「一日天色滑轨」（`DaylightThemeRail`，带 0px 偏移同心滑动环）以及左减右加界面缩放步进器（`50%–200%`，步进 `10%`，非 `110%` 时显示 `恢复默认`），与快捷键双向同步。
+- 每日总结显示板块已从 2 列拖拽板改为紧凑的 2×4 全格可点开关网格（保留 `sectionOrder` 数据不变），标题行右侧显示纯文字 `已显示 X / 8` 与条件 `全部显示` 按钮。
+- `专注与提醒` 内的 `每周复盘提醒` 直接接入 `settings.ai.weeklyReflectionSchedule`（周五/周六/周日/周一），切换时保留 `lastPromptedDate` 不丢失。
 
 ## 4. 高频修改场景
 

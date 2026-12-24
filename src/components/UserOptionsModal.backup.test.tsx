@@ -158,7 +158,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
       { timeout: LAZY_TAB_TIMEOUT_MS },
     );
     await waitFor(() => {
-      expect(screen.getByDisplayValue('D:\\Exports')).toBeInTheDocument();
+      expect(screen.getByTestId('export-path-display')).toHaveTextContent('D:\\Exports');
     });
 
     fireEvent.click(exportZipBtn);

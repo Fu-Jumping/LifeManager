@@ -386,4 +386,31 @@ describe('shared settings normalization', () => {
     });
     expect(clearedExplicitly.ai.weeklyReflectionSchedule?.lastPromptedDate).toBeNull();
   });
+
+  it('clears general.exportPath, ai.baseUrl, and ai.model only when explicitly given empty strings', () => {
+    const base = mergeSettingsWithBase(mergeSettings({}), {
+      general: { exportPath: 'D:\\Exports' },
+      ai: {
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+      },
+    });
+
+    const preserved = mergeSettingsWithBase(base, {
+      general: { exportPath: undefined },
+      ai: { baseUrl: undefined, model: undefined },
+    });
+    expect(preserved.general.exportPath).toBe('D:\\Exports');
+    expect(preserved.ai.baseUrl).toBe('https://api.deepseek.com/v1');
+    expect(preserved.ai.model).toBe('deepseek-chat');
+
+    const cleared = mergeSettingsWithBase(base, {
+      general: { exportPath: '   ' },
+      ai: { baseUrl: '', model: '   ' },
+    });
+    expect(cleared.general.exportPath).toBeUndefined();
+    expect(cleared.ai.baseUrl).toBeUndefined();
+    expect(cleared.ai.model).toBeUndefined();
+  });
 });

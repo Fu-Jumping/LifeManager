@@ -372,6 +372,17 @@ const sessionStoreReducer = (
   }
 };
 
+const normalizeHydratedInspectorSelection = (
+  selection: AIInspectorSelection | null | undefined,
+): AIInspectorSelection | null => {
+  if (!selection) {
+    return null;
+  }
+  return selection.tab === 'candidates'
+    ? { ...selection, tab: 'actions' }
+    : selection;
+};
+
 export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   const isDrawerSurface = options.surfaceMode === 'drawer';
 
@@ -399,7 +410,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         : (restoredDraft?.chatInspectorOpen ?? init.defaultInspectorOpen ?? false),
       inspectorSelection: initialIsDrawer
         ? null
-        : (restoredDraft?.chatInspectorSelection ?? null),
+        : normalizeHydratedInspectorSelection(restoredDraft?.chatInspectorSelection),
       composerFocusSignal: 0,
       incognito: false,
       incognitoPinStreamLayout: false,
@@ -521,6 +532,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     appliedEntryRequestId: null as string | null,
     draftScopeKey: getLocalAIAssistantDraftScopeKey(options.entryContext),
     preIncognitoSession: null as AIChatSession | null,
+    knownPersistedSessionIds: new Set<string>(),
+    hadPersistedComposerDraft: hasMeaningfulComposerText(state.composerText, activeEntryContext),
   });
 
   const markSyncTriggeredThisTurn = useCallback(() => {
@@ -529,6 +542,17 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lifecycleRef.current.syncTriggeredThisTurn = false;
     });
   }, []);
+
+  const emitSurfaceSync = useCallback(() => {
+    markSyncTriggeredThisTurn();
+    if (
+      typeof window !== 'undefined'
+      && typeof window.dispatchEvent === 'function'
+      && typeof CustomEvent === 'function'
+    ) {
+      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+    }
+  }, [markSyncTriggeredThisTurn]);
 
   const isTurnBusy = useCallback(
     () => latestRef.current.options.bridgeCallbacksRef?.current?.isTurnBusy() ?? false,
@@ -676,6 +700,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
     const scopeKey = lifecycleRef.current.draftScopeKey;
     if (!hasMeaningfulComposerText(draftText, cur.activeEntryContext)) {
+      if (lifecycleRef.current.hadPersistedComposerDraft) {
+        clearLocalAIAssistantDraft(scopeKey);
+        lifecycleRef.current.hadPersistedComposerDraft = false;
+      }
       return;
     }
     const existing = cur.isDrawerSurface
@@ -693,10 +721,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         ? existing?.chatInspectorOpen
         : cur.state.inspectorOpen,
       chatInspectorSelection: cur.isDrawerSurface
-        ? existing?.chatInspectorSelection
-        : cur.state.inspectorSelection,
+        ? normalizeHydratedInspectorSelection(existing?.chatInspectorSelection)
+        : normalizeHydratedInspectorSelection(cur.state.inspectorSelection),
     };
     writeLocalAIAssistantDraft(snapshot, scopeKey);
+    lifecycleRef.current.hadPersistedComposerDraft = true;
   }, []);
 
   const clearSentComposerDraft = useCallback(() => {
@@ -704,17 +733,22 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
     clearLocalAIAssistantDraft(lifecycleRef.current.draftScopeKey);
+    lifecycleRef.current.hadPersistedComposerDraft = false;
   }, []);
 
   useEffect(() => {
-    if (state.incognito) {
+    if (state.incognito || !options.isSurfaceActive) {
       return;
     }
     if (hasMeaningfulComposerText(state.composerText, activeEntryContext)) {
       persistComposerDraftToStorage(state.composerText);
+    } else if (lifecycleRef.current.hadPersistedComposerDraft) {
+      clearLocalAIAssistantDraft(lifecycleRef.current.draftScopeKey);
+      lifecycleRef.current.hadPersistedComposerDraft = false;
     }
   }, [
     activeEntryContext,
+    options.isSurfaceActive,
     persistComposerDraftToStorage,
     state.composerText,
     state.incognito,
@@ -790,10 +824,30 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         return;
       }
 
+      for (const session of sessions) {
+        lc.knownPersistedSessionIds.add(session.id);
+      }
+
       const currentActive = latestRef.current.state.activeSession;
       const currentInDb = currentActive?.id
         ? sessions.find((session) => session.id === currentActive.id && !session.archivedAt) ?? null
         : null;
+
+      let currentActiveWasArchived = false;
+      if (currentActive?.id && !currentInDb) {
+        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
+        if (seq !== lc.sessionLoadSeq || isTurnBusy() || latestRef.current.state.incognito) {
+          return;
+        }
+        const archivedRecord = allSessions.find(
+          (session) => session.id === currentActive.id && Boolean(session.archivedAt),
+        );
+        currentActiveWasArchived = Boolean(
+          currentActive.archivedAt
+          || archivedRecord
+          || lc.knownPersistedSessionIds.has(currentActive.id),
+        );
+      }
 
       const hasExplicitEntryIntent = Boolean(
         latestRef.current.activeEntryContext?.suggestedInput?.trim(),
@@ -815,10 +869,69 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         ?? selectActiveChatSession(sessions, latestRef.current.chatTopicKeys)
         ?? null;
 
-      const targetSession =
-        currentInDb
-        ?? (latestRef.current.state.messages.length === 0 ? fallbackPersistedSession : null)
-        ?? currentActive;
+      if (currentActiveWasArchived && currentActive?.id) {
+        if (lc.preIncognitoSession?.id === currentActive.id) {
+          lc.preIncognitoSession = null;
+        }
+        if (readAIChatActiveSessionId(latestRef.current.chatTopicKey) === currentActive.id) {
+          writeAIChatActiveSessionId(latestRef.current.chatTopicKey, null);
+        }
+        if (readLastWorkbenchAIChatSessionId() === currentActive.id) {
+          writeLastWorkbenchAIChatSessionId(null);
+        }
+
+        if (!fallbackPersistedSession) {
+          const allExecutions = await aiChatRepository.readAllExecutions().catch(() => null);
+          if (seq !== lc.sessionLoadSeq || isTurnBusy() || latestRef.current.state.incognito) {
+            return;
+          }
+          const latest = latestRef.current;
+          const freshSession = createTransientAIChatSession({
+            id: createEphemeralAIChatSessionId(latest.chatTopicKey),
+            topicKey: latest.chatTopicKey,
+            activeDate: latest.effectiveActiveDate,
+            runtimeSettings: {
+              ...latest.chatRuntimeSettings,
+              ...(latest.options.normalizedModel ? { model: latest.options.normalizedModel } : {}),
+              modelSource: 'global',
+              ...(latest.options.providerPreset ? { providerPreset: latest.options.providerPreset } : {}),
+            },
+            toolState: latest.state.chatToolState,
+          });
+          lc.hasExplicitSessionModel = false;
+          lc.userSelectedModel = false;
+          lc.hasExplicitSessionReplyLength = false;
+          lc.userSelectedReplyLength = false;
+          latest.options.bridgeCallbacksRef?.current?.resetTransientState();
+          dispatch({
+            type: 'HYDRATE_SESSION_BUNDLE',
+            ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
+            session: freshSession,
+            messages: [],
+            executions: [],
+            ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
+            clarifications: [],
+            composerText: '',
+            inspectorSelection: null,
+            ...(latest.options.normalizedModel ? { chatModel: latest.options.normalizedModel } : {}),
+            chatReasoningEffort: 'default',
+            chatReplyLength: latest.options.defaultReplyLength,
+            chatToolState: normalizeChatToolState(freshSession.toolState),
+          });
+          dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+          clearLocalAIAssistantDraft(lc.draftScopeKey);
+          lc.hadPersistedComposerDraft = false;
+          return;
+        }
+      }
+
+      const targetSession = currentActiveWasArchived
+        ? fallbackPersistedSession
+        : (
+            currentInDb
+            ?? (latestRef.current.state.messages.length === 0 ? fallbackPersistedSession : null)
+            ?? currentActive
+          );
 
       if (!targetSession) {
         if (listSeq === lc.sessionListSeq) {
@@ -840,16 +953,94 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         return;
       }
 
+      const targetIsPersisted = sessions.some((session) => session.id === targetSession.id);
+      const nextRuntimeSettings = normalizeChatRuntimeSettings(
+        targetSession.runtimeSettings,
+        latestRef.current.chatRuntimeSettings,
+      );
+      const nextToolState = normalizeChatToolState(targetSession.toolState);
+      const latestSettingsLoaded = latestRef.current.options.settingsLoaded;
+      const latestGlobalModel = latestSettingsLoaded ? latestRef.current.options.normalizedModel : '';
+      const latestProviderPreset = latestSettingsLoaded
+        ? latestRef.current.options.providerPreset
+        : undefined;
+      const modelResolution = resolveSessionEffectiveModel({
+        session: targetIsPersisted ? targetSession : null,
+        messages,
+        globalModel: latestGlobalModel,
+        globalProviderPreset: latestProviderPreset,
+      });
+      const resolvedSession: AIChatSession = (
+        !modelResolution.isExplicitOverride
+        && latestSettingsLoaded
+        && modelResolution.model
+        && modelResolution.model !== targetSession.runtimeSettings?.model
+      )
+        ? {
+            ...targetSession,
+            runtimeSettings: {
+              ...nextRuntimeSettings,
+              model: modelResolution.model,
+              modelSource: 'global',
+              ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
+            },
+          }
+        : targetSession;
+
+      let resolvedChatModel: string | undefined;
+      if (targetIsPersisted && modelResolution.isExplicitOverride && modelResolution.model) {
+        lc.hasExplicitSessionModel = true;
+        lc.userSelectedModel = false;
+        resolvedChatModel = modelResolution.model;
+      } else if (latestSettingsLoaded && (modelResolution.model || latestGlobalModel)) {
+        lc.hasExplicitSessionModel = false;
+        lc.userSelectedModel = false;
+        resolvedChatModel = modelResolution.model || latestGlobalModel;
+      } else if (targetIsPersisted && nextRuntimeSettings.model) {
+        resolvedChatModel = nextRuntimeSettings.model;
+      }
+
+      const persistedReplyLength = targetIsPersisted
+        ? targetSession.runtimeSettings?.replyLength
+        : undefined;
+      let resolvedReplyLength: AIReplyLength | undefined;
+      if (targetIsPersisted && persistedReplyLength) {
+        lc.hasExplicitSessionReplyLength = true;
+        lc.userSelectedReplyLength = false;
+        resolvedReplyLength = nextRuntimeSettings.replyLength;
+      } else if (latestSettingsLoaded) {
+        lc.hasExplicitSessionReplyLength = false;
+        lc.userSelectedReplyLength = false;
+        resolvedReplyLength = latestRef.current.options.defaultReplyLength;
+      }
+
+      if (currentActiveWasArchived) {
+        latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
+      }
       latestRef.current.options.bridgeCallbacksRef?.current?.setPendingRuns(pendingRuns);
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
         ...(listSeq === lc.sessionListSeq ? { sessions } : {}),
-        session: targetSession,
+        session: resolvedSession,
         messages,
         executions,
         ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
-        clarifications: targetSession.clarifications ?? [],
+        clarifications: resolvedSession.clarifications ?? [],
+        ...(currentActiveWasArchived ? { composerText: '', inspectorSelection: null } : {}),
+        ...(resolvedChatModel !== undefined ? { chatModel: resolvedChatModel } : {}),
+        chatReasoningEffort: nextRuntimeSettings.reasoningEffort ?? 'default',
+        ...(resolvedReplyLength ? { chatReplyLength: resolvedReplyLength } : {}),
+        chatToolState: nextToolState,
       });
+      if (currentActiveWasArchived) {
+        dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+        clearLocalAIAssistantDraft(lc.draftScopeKey);
+        lc.hadPersistedComposerDraft = false;
+        writeAIChatActiveSessionId(latestRef.current.chatTopicKey, resolvedSession.id);
+        if (latestRef.current.options.surfaceMode === 'workbench') {
+          writeLastWorkbenchAIChatSessionId(resolvedSession.id);
+        }
+      }
     } catch {
       // 同步拉取失败保留当前内存会话，不打断交互。
     }
@@ -926,6 +1117,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
               lc.hasHydratedScope = null;
             }
             return;
+          }
+          for (const session of sessions) {
+            lc.knownPersistedSessionIds.add(session.id);
           }
           if (latestRef.current.state.incognito) {
             if (listSeq === lc.sessionListSeq) {
@@ -1165,6 +1359,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return nextSession;
     }
     await aiChatRepository.saveSession(nextSession);
+    lifecycleRef.current.knownPersistedSessionIds.add(nextSession.id);
     if (
       cur.options.surfaceMode === 'workbench'
       && nextSession.id === currentSessionId
@@ -1236,14 +1431,13 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     writeAIChatSidebarCollapsed(false);
   }, []);
 
-  const handleSelectConversation = useCallback(async (session: AIChatSession) => {
+  const handleSelectConversation = useCallback(async (session: AIChatSession): Promise<boolean> => {
     const cur = latestRef.current;
-    if (
-      isTurnBusy()
-      || isIncognitoChatSessionId(session.id)
-      || (!cur.state.incognito && session.id === cur.state.activeSession?.id)
-    ) {
-      return;
+    if (isTurnBusy() || isIncognitoChatSessionId(session.id)) {
+      return false;
+    }
+    if (!cur.state.incognito && session.id === cur.state.activeSession?.id) {
+      return true;
     }
     const lc = lifecycleRef.current;
     const seq = ++lc.sessionLoadSeq;
@@ -1253,7 +1447,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         aiChatRepository.readExecutions(session.id),
       ]);
       if (seq !== lc.sessionLoadSeq || isTurnBusy() || !lc.mounted) {
-        return;
+        return false;
       }
 
       const nextRuntimeSettings = normalizeChatRuntimeSettings(
@@ -1292,6 +1486,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.userSelectedModel = false;
       const persistedReplyLength = session.runtimeSettings?.replyLength;
       lc.hasExplicitSessionReplyLength = Boolean(persistedReplyLength);
+      lc.userSelectedReplyLength = false;
 
       // 无痕模式下选择历史持久化会话时：显式干净退出无痕态并清理无痕待审批单，绝不把持久化会话混入无痕态。
       if (latestRef.current.state.incognito) {
@@ -1316,30 +1511,71 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       });
       dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
 
+      clearLocalAIAssistantDraft(lc.draftScopeKey);
+      lc.hadPersistedComposerDraft = false;
       writeAIChatActiveSessionId(latestRef.current.chatTopicKey, session.id);
       if (latestRef.current.options.surfaceMode === 'workbench') {
         writeLastWorkbenchAIChatSessionId(session.id);
       }
+      return true;
     } catch {
       // 读取失败保持当前会话不动
+      return false;
     }
   }, [isTurnBusy]);
 
   const handleNewConversation = useCallback(() => {
     const cur = latestRef.current;
-    if (isTurnBusy() || cur.state.messages.length === 0) {
+    if (isTurnBusy()) {
+      return;
+    }
+    if (cur.state.incognito) {
+      if (cur.state.messages.length === 0 && !cur.state.incognitoPinStreamLayout) {
+        return;
+      }
+      const lc = lifecycleRef.current;
+      lc.sessionLoadSeq += 1;
+      cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+      cur.options.bridgeCallbacksRef?.current?.resetTransientState();
+      const nextIncognitoSession = createTransientAIChatSession({
+        id: createIncognitoAIChatSessionId(),
+        topicKey: cur.chatTopicKey,
+        activeDate: cur.effectiveActiveDate,
+        runtimeSettings: {
+          ...cur.chatRuntimeSettings,
+          ...(cur.options.normalizedModel ? { model: cur.options.normalizedModel } : {}),
+          modelSource: 'global',
+          ...(cur.options.providerPreset ? { providerPreset: cur.options.providerPreset } : {}),
+        },
+        toolState: cur.state.chatToolState,
+      });
+      lc.hasExplicitSessionModel = false;
+      lc.userSelectedModel = false;
+      lc.hasExplicitSessionReplyLength = false;
+      lc.userSelectedReplyLength = false;
+      dispatch({
+        type: 'HYDRATE_SESSION_BUNDLE',
+        session: nextIncognitoSession,
+        messages: [],
+        executions: [],
+        clarifications: [],
+        composerText: '',
+        inspectorSelection: null,
+        incognito: true,
+        incognitoPinStreamLayout: false,
+        ...(cur.options.normalizedModel ? { chatModel: cur.options.normalizedModel } : {}),
+        chatReplyLength: cur.options.defaultReplyLength,
+      });
+      dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+      return;
+    }
+    if (cur.state.messages.length === 0) {
       return;
     }
     const lc = lifecycleRef.current;
     lc.sessionLoadSeq += 1;
-    const isIncognito = cur.state.incognito;
-    if (isIncognito) {
-      cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
-    }
     const nextSession = createTransientAIChatSession({
-      id: isIncognito
-        ? createIncognitoAIChatSessionId()
-        : createEphemeralAIChatSessionId(cur.chatTopicKey),
+      id: createEphemeralAIChatSessionId(cur.chatTopicKey),
       topicKey: cur.chatTopicKey,
       activeDate: cur.effectiveActiveDate,
       runtimeSettings: {
@@ -1366,15 +1602,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       inspectorSelection: null,
       ...(cur.options.normalizedModel ? { chatModel: cur.options.normalizedModel } : {}),
       chatReplyLength: cur.options.defaultReplyLength,
-      ...(isIncognito ? { incognito: true, incognitoPinStreamLayout: false } : {}),
     });
     dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
 
-    if (!isIncognito) {
-      writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
-      if (cur.options.surfaceMode === 'workbench') {
-        writeLastWorkbenchAIChatSessionId(nextSession.id);
-      }
+    clearLocalAIAssistantDraft(lc.draftScopeKey);
+    lc.hadPersistedComposerDraft = false;
+    writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
+    if (cur.options.surfaceMode === 'workbench') {
+      writeLastWorkbenchAIChatSessionId(nextSession.id);
     }
   }, [isTurnBusy]);
 
@@ -1391,6 +1626,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (
       isTurnBusy()
       || cur.state.incognito
+      || !sessionId
       || isIncognitoChatSessionId(sessionId)
       || lc.mutatingSessionIds.has(sessionId)
       || lc.deletingSessionIds.has(sessionId)
@@ -1438,14 +1674,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         });
       }
 
-      markSyncTriggeredThisTurn();
-      if (
-        typeof window !== 'undefined'
-        && typeof window.dispatchEvent === 'function'
-        && typeof CustomEvent === 'function'
-      ) {
-        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
-      }
+      emitSurfaceSync();
     })();
 
     lc.inFlightSessionMutations.set(sessionId, task.catch(() => undefined));
@@ -1455,14 +1684,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.mutatingSessionIds.delete(sessionId);
       lc.inFlightSessionMutations.delete(sessionId);
     }
-  }, [isTurnBusy, markSyncTriggeredThisTurn]);
+  }, [emitSurfaceSync, isTurnBusy]);
 
   const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
     const cur = latestRef.current;
     const lc = lifecycleRef.current;
     if (
       isTurnBusy()
-      || cur.state.incognito
+      || !sessionId
       || isIncognitoChatSessionId(sessionId)
       || lc.mutatingSessionIds.has(sessionId)
       || lc.deletingSessionIds.has(sessionId)
@@ -1471,7 +1700,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
 
     const target = cur.state.sessions.find((session) => session.id === sessionId)
-      ?? (cur.state.activeSession?.id === sessionId ? cur.state.activeSession : null);
+      ?? (
+        cur.state.activeSession?.id === sessionId && !isIncognitoChatSessionId(cur.state.activeSession.id)
+          ? cur.state.activeSession
+          : null
+      );
     if (!target) {
       return;
     }
@@ -1501,7 +1734,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           .sort(compareChatSessionOrder);
       }
 
-      if (!lc.mounted || latestRef.current.state.incognito) {
+      if (!lc.mounted) {
         return;
       }
       if (listSeq === lc.sessionListSeq) {
@@ -1526,14 +1759,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         });
       }
 
-      markSyncTriggeredThisTurn();
-      if (
-        typeof window !== 'undefined'
-        && typeof window.dispatchEvent === 'function'
-        && typeof CustomEvent === 'function'
-      ) {
-        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
-      }
+      emitSurfaceSync();
     })();
 
     lc.inFlightSessionMutations.set(sessionId, task.catch(() => undefined));
@@ -1543,13 +1769,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.mutatingSessionIds.delete(sessionId);
       lc.inFlightSessionMutations.delete(sessionId);
     }
-  }, [isTurnBusy, markSyncTriggeredThisTurn]);
+  }, [emitSurfaceSync, isTurnBusy]);
 
   const handleDeleteConversation = useCallback(async (sessionId: string): Promise<void> => {
     const lc = lifecycleRef.current;
     if (
       isTurnBusy()
       || latestRef.current.state.incognito
+      || !sessionId
       || isIncognitoChatSessionId(sessionId)
       || lc.deletingSessionIds.has(sessionId)
     ) {
@@ -1631,9 +1858,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
         }
 
+        let switchedToNext = false;
         if (effectiveRemainingSessions.length > 0) {
-          await handleSelectConversation(effectiveRemainingSessions[0]!);
-        } else {
+          switchedToNext = await handleSelectConversation(effectiveRemainingSessions[0]!);
+        }
+        if (!switchedToNext) {
           lc.sessionLoadSeq += 1;
           const nextSession = createTransientAIChatSession({
             id: createEphemeralAIChatSessionId(latest.chatTopicKey),
@@ -1666,22 +1895,19 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             chatReplyLength: latest.options.defaultReplyLength,
           });
           dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
+          if (!latest.state.incognito) {
+            clearLocalAIAssistantDraft(lc.draftScopeKey);
+            lc.hadPersistedComposerDraft = false;
+          }
         }
       }
 
-      markSyncTriggeredThisTurn();
-      if (
-        typeof window !== 'undefined'
-        && typeof window.dispatchEvent === 'function'
-        && typeof CustomEvent === 'function'
-      ) {
-        window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
-      }
+      emitSurfaceSync();
     } finally {
       lc.mutatingSessionIds.delete(sessionId);
       lc.deletingSessionIds.delete(sessionId);
     }
-  }, [handleSelectConversation, isTurnBusy, markSyncTriggeredThisTurn]);
+  }, [emitSurfaceSync, handleSelectConversation, isTurnBusy]);
 
   /**
    * 无痕模式开关（干净退出：自动 reject 残留无痕待审批单，同时完整保留用户正常本地草稿）。
@@ -1781,10 +2007,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     void persistSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: latestRef.current.state.chatToolState,
-    }).catch((error) => {
-      console.error('Failed to persist chat model patch:', error);
-    });
-  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+    })
+      .then(() => {
+        if (!latestRef.current.state.incognito) {
+          emitSurfaceSync();
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to persist chat model patch:', error);
+      });
+  }, [buildPersistedRuntimeSettings, emitSurfaceSync, persistSessionPatch]);
 
   const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
     const nextRuntime = buildPersistedRuntimeSettings({ reasoningEffort: effort });
@@ -1792,10 +2024,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     void persistSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: latestRef.current.state.chatToolState,
-    }).catch((error) => {
-      console.error('Failed to persist chat reasoningEffort patch:', error);
-    });
-  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+    })
+      .then(() => {
+        if (!latestRef.current.state.incognito) {
+          emitSurfaceSync();
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to persist chat reasoningEffort patch:', error);
+      });
+  }, [buildPersistedRuntimeSettings, emitSurfaceSync, persistSessionPatch]);
 
   const handleChatReplyLengthChange = useCallback((replyLength: AIReplyLength) => {
     lifecycleRef.current.userSelectedReplyLength = true;
@@ -1804,10 +2042,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     void persistSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: latestRef.current.state.chatToolState,
-    }).catch((error) => {
-      console.error('Failed to persist chat replyLength patch:', error);
-    });
-  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+    })
+      .then(() => {
+        if (!latestRef.current.state.incognito) {
+          emitSurfaceSync();
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to persist chat replyLength patch:', error);
+      });
+  }, [buildPersistedRuntimeSettings, emitSurfaceSync, persistSessionPatch]);
 
   const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
     const nextRuntime = buildPersistedRuntimeSettings();
@@ -1815,10 +2059,16 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     void persistSessionPatch({
       runtimeSettings: nextRuntime,
       toolState,
-    }).catch((error) => {
-      console.error('Failed to persist chat toolState patch:', error);
-    });
-  }, [buildPersistedRuntimeSettings, persistSessionPatch]);
+    })
+      .then(() => {
+        if (!latestRef.current.state.incognito) {
+          emitSurfaceSync();
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to persist chat toolState patch:', error);
+      });
+  }, [buildPersistedRuntimeSettings, emitSurfaceSync, persistSessionPatch]);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
     dispatch({ type: 'OPEN_INSPECTOR', selection });
@@ -1938,6 +2188,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     persistSessionPatch,
     refreshSessionsAndExecutions,
     syncCurrentSurfaceSession,
+    emitSurfaceSync,
+    markSyncTriggeredThisTurn,
   };
 }
 

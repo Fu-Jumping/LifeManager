@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import {
   parseChatMarkdownChunkForTests,
   renderChatMarkdown,
+  renderChatMarkdownStreaming,
   resetChatMarkdownCacheForTests,
   splitChatMarkdownChunks,
 } from './chatMarkdown';
@@ -667,5 +668,98 @@ describe('AIFE-1 行内链接线性扫描与 ReDoS 防护回归', () => {
     // 确认危险链接内的 **JS** 未被解析为 <strong>。
     const strongTexts = Array.from(host.querySelectorAll('strong')).map((el) => el.textContent);
     expect(strongTexts).not.toContain('JS');
+  });
+});
+
+describe('chatMarkdown 边界与极限加固（ReDoS / 多反引号围栏 / 大回复缓存 / 流式渐入偏移）', () => {
+  it('parses a 1000-char unclosed markdown link in linear time (< 50ms) without ReDoS', () => {
+    resetChatMarkdownCacheForTests();
+    const unclosedLink = `参考 [link](https://example.com/${'a'.repeat(1000)}`;
+
+    const startMs = performance.now();
+    const host = renderBlocks(unclosedLink);
+    const elapsedMs = performance.now() - startMs;
+
+    expect(elapsedMs).toBeLessThan(50);
+    expect(host.querySelector('a')).toBeNull();
+    expect(host).toHaveTextContent('[link](https://example.com/');
+  });
+
+  it('keeps inner 3-backtick fences intact inside 4+-backtick fences and requires matching closing fence', () => {
+    const source = [
+      '````md',
+      '示例说明：',
+      '```ts',
+      'const value = 42;',
+      '```',
+      '````',
+      '',
+      '围栏后的正文段落',
+    ].join('\n');
+
+    const chunks = splitChatMarkdownChunks(source);
+    expect(chunks.join('\n')).toBe(source);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toContain('```ts\nconst value = 42;\n```');
+
+    const host = renderBlocks(source);
+    const codeBlocks = host.querySelectorAll('figure.aiwb-codeblock');
+    expect(codeBlocks).toHaveLength(1);
+    expect(codeBlocks[0].querySelector('.aiwb-codeblock__lang')).toHaveTextContent('md');
+    expect(codeBlocks[0].querySelector('pre code')?.textContent).toBe(
+      '示例说明：\n```ts\nconst value = 42;\n```',
+    );
+    expect(host.querySelector('p.aiwb-md__p')).toHaveTextContent('围栏后的正文段落');
+  });
+
+  it('prevents chunkCache LRU sequential-scan thrashing on 350+ chunk replies', () => {
+    resetChatMarkdownCacheForTests();
+    const prefixChunks = Array.from(
+      { length: 340 },
+      (_, idx) => `第 ${idx} 段独立内容：用于验证超大回复前缀缓存命中。`,
+    );
+    const frame1 = `${prefixChunks.join('\n\n')}\n\n尾段初始文本`;
+    const frame2 = `${prefixChunks.join('\n\n')}\n\n尾段初始文本追加增量`;
+
+    renderChatMarkdown(frame1, { streaming: true });
+    const cachedChunk0AfterFrame1 = parseChatMarkdownChunkForTests(prefixChunks[0]);
+
+    renderChatMarkdown(frame2, { streaming: true });
+    const cachedChunk0AfterFrame2 = parseChatMarkdownChunkForTests(prefixChunks[0]);
+
+    expect(cachedChunk0AfterFrame1).not.toBeNull();
+    expect(cachedChunk0AfterFrame2).toBe(cachedChunk0AfterFrame1);
+  });
+
+  it('aligns streaming fade-in cuts with visible text offsets across CRLF, inline links, and multi-paragraph blockquotes', () => {
+    const frame1 = '先看 **加粗** 与 [文档](https://example.com/very/long/path/section/1)\r\n第二行开头';
+    const frame2 = `${frame1}追加尾巴`;
+
+    const firstPass = renderChatMarkdownStreaming(frame1);
+    const secondPass = renderChatMarkdownStreaming(frame2, [firstPass.visibleLength]);
+    const { container } = render(<div>{secondPass.blocks}</div>);
+
+    const segments = Array.from(container.querySelectorAll('.aiwb-stream-seg')).map(
+      (node) => node.textContent,
+    );
+    expect(segments).toContain('第二行开头');
+    expect(segments).toContain('追加尾巴');
+    expect(container.querySelector('strong')).toHaveTextContent('加粗');
+    expect(container.querySelector('a')).toHaveTextContent('文档');
+
+    // 多段引用块：第二段切点必须累加前序段落偏移，只拆分新增尾段。
+    const quoteFrame1 = '> 第一段引用正文\r\n>\r\n> 第二段起始';
+    const quoteFrame2 = `${quoteFrame1}新内容`;
+    const quoteFirst = renderChatMarkdownStreaming(quoteFrame1);
+    const quoteSecond = renderChatMarkdownStreaming(quoteFrame2, [quoteFirst.visibleLength]);
+    const quoteRendered = render(<div>{quoteSecond.blocks}</div>);
+
+    const quoteParagraphs = quoteRendered.container.querySelectorAll('blockquote p');
+    expect(quoteParagraphs).toHaveLength(2);
+    expect(quoteParagraphs[0].querySelectorAll('.aiwb-stream-seg')).toHaveLength(0);
+    const secondParaSegments = Array.from(
+      quoteParagraphs[1].querySelectorAll('.aiwb-stream-seg'),
+    ).map((node) => node.textContent);
+    expect(secondParaSegments).toEqual(['第二段起始', '新内容']);
   });
 });

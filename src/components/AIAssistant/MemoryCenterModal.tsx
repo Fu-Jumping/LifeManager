@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 export interface MemoryCenterModalProps {
   open: boolean;
   onClose: () => void;
+  stackLevel?: 1 | 2;
   memorySnapshot?: AgentMemoryCenterSnapshot | null;
   memoryLoading?: boolean;
   incognito?: boolean;
@@ -31,6 +32,7 @@ export interface MemoryCenterModalProps {
 export const MemoryCenterModal = ({
   open,
   onClose,
+  stackLevel = 1,
   memorySnapshot,
   memoryLoading,
   incognito,
@@ -44,12 +46,16 @@ export const MemoryCenterModal = ({
   onUpdateMemoryItem,
   onForgetMemoryItem,
 }: MemoryCenterModalProps) => {
-  const hasAgentMemory = memorySnapshot !== undefined || Boolean(memoryLoading);
+  // 仅当调用方显式提供旧版兜底内容且无 Agent 记忆数据时展示旧版内容；否则始终渲染画像与记忆面板（含内置空态/重试UI）。
+  const showLegacyContent = Boolean(legacyMemoryContent)
+    && memorySnapshot === undefined
+    && !memoryLoading;
 
   return (
     <PaperModal
       open={open}
       onClose={onClose}
+      stackLevel={stackLevel}
       title="记忆与画像"
       kind="detail"
       width={720}
@@ -59,7 +65,7 @@ export const MemoryCenterModal = ({
       destroyOnHidden
     >
       <div className="aiwb-root aiwb-memory-modal-body">
-        {hasAgentMemory ? (
+        {!showLegacyContent ? (
           <ProfileAndMemoryPanel
             snapshot={memorySnapshot ?? null}
             loading={memoryLoading}
@@ -74,7 +80,7 @@ export const MemoryCenterModal = ({
             onForgetMemory={onForgetMemoryItem}
           />
         ) : (
-          legacyMemoryContent ?? null
+          legacyMemoryContent
         )}
       </div>
     </PaperModal>

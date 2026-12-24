@@ -1,8 +1,9 @@
 import React from 'react';
-import { Form } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SETTINGS } from '../../../services/db';
+import { computeSettingsSearchState } from '../settingsSearch';
 import UserOptionsDisplayTab from '../UserOptionsDisplayTab';
 
 vi.mock('../../../context/ThemeContext', () => ({
@@ -18,68 +19,62 @@ vi.mock('../../../context/ThemeContext', () => ({
   }),
 }));
 
-const Harness: React.FC<{ initialZoomFactor?: number; onFormZoomChange?: (v: unknown) => void }> = ({
-  initialZoomFactor = 1.1,
-  onFormZoomChange,
-}) => {
-  const [form] = Form.useForm();
+const Harness: React.FC<{ initialZoomFactor?: number }> = ({ initialZoomFactor = 1.1 }) => {
+  const [settings, setSettings] = React.useState({
+    ...DEFAULT_SETTINGS,
+    interface: {
+      ...DEFAULT_SETTINGS.interface,
+      uiZoomFactor: initialZoomFactor,
+    },
+  });
   return (
-    <Form
-      form={form}
-      initialValues={{
-        uiZoomFactor: initialZoomFactor,
-        showSplashScreen: true,
-      }}
-      onValuesChange={(_changed, allValues) => {
-        onFormZoomChange?.(allValues.uiZoomFactor);
-      }}
-    >
-      <UserOptionsDisplayTab form={form} sectionTitleStyle={{}} enableDailySummaryDrag={false} />
-    </Form>
+    <UserOptionsDisplayTab
+      settings={settings}
+      search={computeSettingsSearchState('')}
+      onCommit={(mutate) => setSettings((prev) => mutate(prev))}
+      onExternalZoomChange={(factor) => setSettings((prev) => ({
+        ...prev,
+        interface: { ...prev.interface, uiZoomFactor: factor },
+      }))}
+    />
   );
 };
 
-describe('UserOptionsDisplayTab - uiZoomFactor controls', () => {
+describe('UserOptionsDisplayTab - uiZoomFactor stepper controls', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('renders 90%, 100%, 110%（默认）, 120% with 110% active by default', async () => {
+  it('uses left-minus / right-plus stepper defaulting to 110% and hides reset button at default', async () => {
     const getZoomFactor = vi.fn(async () => 1.1);
     const setZoomFactor = vi.fn(async (factor: number) => factor);
     const onZoomChanged = vi.fn(() => () => {});
     Object.defineProperty(window, 'electronAPI', {
       configurable: true,
-      value: {
-        getZoomFactor,
-        setZoomFactor,
-        onZoomChanged,
-      },
+      value: { getZoomFactor, setZoomFactor, onZoomChanged },
     });
 
     render(<Harness />);
-
-    const btn90 = screen.getByRole('button', { name: '90%' });
-    const btn100 = screen.getByRole('button', { name: '100%' });
-    const btn110 = screen.getByRole('button', { name: '110%（默认）' });
-    const btn120 = screen.getByRole('button', { name: '120%' });
 
     await waitFor(() => {
       expect(getZoomFactor).toHaveBeenCalledTimes(1);
     });
 
-    expect(btn90).toHaveAttribute('aria-pressed', 'false');
-    expect(btn100).toHaveAttribute('aria-pressed', 'false');
-    expect(btn110).toHaveAttribute('aria-pressed', 'true');
-    expect(btn120).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%');
+    expect(screen.queryByRole('button', { name: '恢复默认' })).not.toBeInTheDocument();
 
-    fireEvent.click(btn100);
+    fireEvent.click(screen.getByRole('button', { name: '缩小界面' }));
     expect(setZoomFactor).toHaveBeenCalledWith(1, { silent: true });
-    expect(btn100).toHaveAttribute('aria-pressed', 'true');
-    expect(btn110).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('100%');
+    expect(screen.getByRole('button', { name: '恢复默认' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '放大界面' }));
+    expect(setZoomFactor).toHaveBeenLastCalledWith(1.1, { silent: true });
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%');
+    expect(screen.queryByRole('button', { name: '恢复默认' })).not.toBeInTheDocument();
   });
 
-  it('displays non-preset zoom percent from shortcuts and allows one-click reset to 110%', async () => {
+  it('syncs shortcut zoom changes and resets back to 110% with 恢复默认', async () => {
     let listener: ((payload: { factor: number; percent: number; silent?: boolean }) => void) | null = null;
     const setZoomFactor = vi.fn(async (factor: number) => factor);
     Object.defineProperty(window, 'electronAPI', {
@@ -106,13 +101,38 @@ describe('UserOptionsDisplayTab - uiZoomFactor controls', () => {
       listener?.({ factor: 1.3, percent: 130 });
     });
 
-    expect(screen.getByText('当前 130%')).toBeInTheDocument();
-    const resetBtn = screen.getByRole('button', { name: '恢复 110%' });
-    expect(resetBtn).toBeInTheDocument();
-
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('130%');
+    const resetBtn = screen.getByRole('button', { name: '恢复默认' });
     fireEvent.click(resetBtn);
     expect(setZoomFactor).toHaveBeenCalledWith(1.1, { silent: true });
-    expect(screen.queryByText('当前 130%')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '110%（默认）' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%');
+    expect(screen.queryByRole('button', { name: '恢复默认' })).not.toBeInTheDocument();
+  });
+
+  it('disables minus at 50% and plus at 200%', async () => {
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        getZoomFactor: vi.fn(async () => 0.5),
+        setZoomFactor: vi.fn(async (f: number) => f),
+        onZoomChanged: vi.fn(() => () => {}),
+      },
+    });
+    const { rerender } = render(<Harness initialZoomFactor={0.5} />);
+    await waitFor(() => expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('50%'));
+    expect(screen.getByRole('button', { name: '缩小界面' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '放大界面' })).toBeEnabled();
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        getZoomFactor: vi.fn(async () => 2.0),
+        setZoomFactor: vi.fn(async (f: number) => f),
+        onZoomChanged: vi.fn(() => () => {}),
+      },
+    });
+    rerender(<Harness key="max" initialZoomFactor={2.0} />);
+    await waitFor(() => expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('200%'));
+    expect(screen.getByRole('button', { name: '放大界面' })).toBeDisabled();
   });
 });

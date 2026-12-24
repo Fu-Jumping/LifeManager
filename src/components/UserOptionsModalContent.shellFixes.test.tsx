@@ -8,13 +8,10 @@ import {
   resetUserOptionsAiSettingsMocks,
   userOptionsAiSettingsMocks,
 } from '../test/userOptionsAiSettingsMocks';
+import { flushSettingsAutosave } from '../test/userOptionsAiSettingsHarness';
 import UserOptionsModalContent from './UserOptionsModalContent';
 
-const {
-  clearAllDataMock,
-  replaceAllDataMock,
-  getDBMock,
-} = vi.hoisted(() => ({
+const { clearAllDataMock, replaceAllDataMock, getDBMock } = vi.hoisted(() => ({
   clearAllDataMock: vi.fn(async () => ({})),
   replaceAllDataMock: vi.fn(async () => ({})),
   getDBMock: vi.fn(),
@@ -66,7 +63,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     vi.useRealTimers();
   });
 
-  it('SHELL-04: syncs background DB_UPDATED_EVENT settings updates so save does not overwrite weeklyReflectionSchedule or uiZoomFactor', async () => {
+  it('SHELL-04: merges queued edits onto latest DB snapshot without overwriting weeklyReflectionSchedule or uiZoomFactor', async () => {
     const dbData = await getDBMock();
     render(
       <AntdApp>
@@ -77,7 +74,6 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     const usernameInput = await screen.findByLabelText('昵称');
     expect(usernameInput).toHaveValue('User');
 
-    // 模拟后台写入了 weeklyReflectionSchedule 与 uiZoomFactor
     const updatedSettings = {
       ...dbData.settings,
       interface: {
@@ -88,39 +84,32 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
         ...dbData.settings.ai,
         weeklyReflectionSchedule: {
           enabled: true,
-          weekday: 0,
-          hour: 20,
+          weekday: 'sunday',
           lastPromptedDate: '2026-04-19',
         },
       },
     };
 
+    getDBMock.mockResolvedValue({ ...dbData, settings: updatedSettings });
     act(() => {
       dispatchDBUpdated('settings', updatedSettings);
     });
 
-    // 用户仅修改了本地昵称（局部脏改），未改 uiZoomFactor
     fireEvent.change(usernameInput, { target: { value: 'NewUser' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await flushSettingsAutosave();
 
     await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          general: expect.objectContaining({ username: 'NewUser' }),
-          interface: expect.objectContaining({ uiZoomFactor: 1.25 }),
-          ai: expect.objectContaining({
-            weeklyReflectionSchedule: expect.objectContaining({
-              enabled: true,
-              lastPromptedDate: '2026-04-19',
-            }),
-          }),
-        }),
-      );
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        general: { username: 'NewUser' },
+      });
+      const lastPatch = saveSettingsMock.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+      expect(lastPatch).not.toHaveProperty('interface');
+      expect(lastPatch).not.toHaveProperty('ai');
     });
   });
 
   it('SHELL-05: serializes AI API key writes without dropping updates and flushes pending key before connection validation', async () => {
-    let resolveFirstSave: ((value: any) => void) | null = null;
+    let resolveFirstSave: ((value: unknown) => void) | null = null;
     const savedKeys: string[] = [];
 
     aiSecretSaveMock.mockImplementation((key: string) => {
@@ -146,7 +135,6 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
 
     const apiKeyInput = await screen.findByLabelText('API Key');
 
-    // 第一次输入并 blur 触发持久化（挂起中）
     fireEvent.change(apiKeyInput, { target: { value: 'sk-first' } });
     fireEvent.blur(apiKeyInput);
 
@@ -154,11 +142,8 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-first');
     });
 
-    // 在第一次保存尚未完成期间输入第二个值，并直接点击连接测试
     fireEvent.change(apiKeyInput, { target: { value: 'sk-second' } });
     fireEvent.click(screen.getByTestId('ai-settings-validate-connection'));
-
-    // 连接测试必须等待队列中的密钥持久化完成
     expect(aiValidateConnectionMock).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -176,7 +161,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     });
   });
 
-  it('SHELL-05: resets web search key state on close, warns via paper confirm on unsaved web search draft, and persists draft on save', async () => {
+  it('SHELL-05: warns via paper confirm on unsaved Tavily key draft and resets draft on reopen', async () => {
     const onClose = vi.fn();
 
     const { rerender } = render(
@@ -185,26 +170,24 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       </AntdApp>,
     );
 
+    fireEvent.click(await screen.findByLabelText('启用联网搜索'));
     const webKeyInput = await screen.findByLabelText('Tavily API Key');
     fireEvent.change(webKeyInput, { target: { value: 'tvly-unsaved-draft' } });
     fireEvent.click(screen.getByLabelText('显示 Tavily API Key'));
     expect(webKeyInput).toHaveAttribute('type', 'text');
+    expect(screen.getByTestId('settings-save-status')).toHaveTextContent('密钥有未保存更改');
 
-    // 关闭时应弹出纸面二次确认弹窗
-    fireEvent.click(screen.getByRole('button', { name: /关闭$/ }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     expect(await screen.findByRole('button', { name: '继续编辑' })).toBeInTheDocument();
-    expect(screen.getAllByText('尚未保存修改，是否直接关闭？').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('密钥有未保存更改，是否直接关闭？').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
     expect(onClose).not.toHaveBeenCalled();
 
-    // 直接保存设置时应一并提交联网搜索密钥草稿
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    fireEvent.click(screen.getByTestId('ai-web-search-key-save'));
     await waitFor(() => {
       expect(aiSearchSecretSaveMock).toHaveBeenCalledWith('tvly-unsaved-draft');
-      expect(saveSettingsMock).toHaveBeenCalled();
     });
 
-    // 关闭并重新打开后，草稿与明文开关应被重置
     rerender(
       <AntdApp>
         <UserOptionsModalContent visible={false} onClose={onClose} initialTab="ai" />
@@ -216,32 +199,27 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       </AntdApp>,
     );
 
+    fireEvent.click(await screen.findByLabelText('启用联网搜索'));
     const reopenedWebKeyInput = await screen.findByLabelText('Tavily API Key');
     expect(reopenedWebKeyInput).toHaveValue('');
     expect(reopenedWebKeyInput).toHaveAttribute('type', 'password');
   });
 
-  it('SHELL-06: aborts handleSave when persistAIWebSearchConfig fails and surfaces error in modal.confirm onOk handlers', async () => {
-    const onClose = vi.fn();
+  it('SHELL-06: surfaces error when aiWebSearchSaveConfig fails and inside backup restore onOk', async () => {
     aiWebSearchSaveConfigMock.mockRejectedValueOnce(new Error('disk write failed'));
 
     render(
       <AntdApp>
-        <UserOptionsModalContent visible onClose={onClose} initialTab="ai" />
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="ai" />
       </AntdApp>,
     );
 
-    const saveBtn = await screen.findByRole('button', { name: '保存设置' });
-    await waitFor(() => expect(saveBtn).not.toBeDisabled());
-    fireEvent.click(saveBtn);
-
+    fireEvent.click(await screen.findByLabelText('启用联网搜索'));
     await waitFor(() => {
       expect(screen.getByText('联网搜索配置保存失败')).toBeInTheDocument();
     });
-    expect(saveSettingsMock).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('settings-save-status')).toHaveTextContent('联网搜索配置保存失败');
 
-    // 测试 handlePickAndImport confirm onOk 抛错时捕获并展示错误提示
     const backupPickAndInspect = vi.fn(async () => ({
       valid: true,
       kind: 'zip',
@@ -259,12 +237,9 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       backupRestorePackage,
     };
 
-    fireEvent.click(screen.getByRole('tab', { name: /数据设置/ }));
-    const restoreBtn = await screen.findByRole('button', { name: /选择备份文件/ });
-    fireEvent.click(restoreBtn);
-
-    const confirmOkBtn = await screen.findByRole('button', { name: '确认恢复' });
-    fireEvent.click(confirmOkBtn);
+    fireEvent.click(screen.getByRole('tab', { name: /数据与备份/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /选择备份文件/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认恢复' }));
 
     await waitFor(() => {
       expect(backupRestorePackage).toHaveBeenCalledTimes(1);
@@ -287,16 +262,13 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
 
   it('CORE-15: never saves "Invalid Date" for dailySummary time and renders "未知时间" for malformed backup exportedAt', async () => {
     const dbData = await getDBMock();
-    getDBMock.mockResolvedValueOnce({
+    getDBMock.mockResolvedValue({
       ...dbData,
       settings: {
         ...dbData.settings,
         notifications: {
           ...dbData.settings.notifications,
-          dailySummary: {
-            enabled: true,
-            time: 'bad-time',
-          },
+          dailySummary: { enabled: true, time: 'bad-time' },
         },
       },
     });
@@ -323,33 +295,26 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
 
     const usernameInput = await screen.findByLabelText('昵称');
     fireEvent.change(usernameInput, { target: { value: 'SafeUser' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await flushSettingsAutosave();
 
     await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          notifications: expect.objectContaining({
-            dailySummary: expect.objectContaining({
-              time: expect.not.stringMatching(/Invalid Date/),
-            }),
-          }),
-        }),
-      );
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        general: { username: 'SafeUser' },
+      });
+      const lastPatch = saveSettingsMock.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+      expect(JSON.stringify(lastPatch)).not.toContain('Invalid Date');
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /数据设置/ }));
-    const restoreBtn = await screen.findByRole('button', { name: /选择备份文件/ });
-    fireEvent.click(restoreBtn);
-
+    fireEvent.click(screen.getByRole('tab', { name: /数据与备份/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /选择备份文件/ }));
     expect(await screen.findByText('导出时间：未知时间')).toBeInTheDocument();
   });
 
-  it('E-02: dirty guard uses isFieldsTouched() (any field) and protects edits from DB updates and accidental close', async () => {
-    const onClose = vi.fn();
+  it('protects pending debounced edits from background DB_UPDATED_EVENT overwrites', async () => {
     const dbData = await getDBMock();
     render(
       <AntdApp>
-        <UserOptionsModalContent visible onClose={onClose} initialTab="profile" />
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="profile" />
       </AntdApp>,
     );
 
@@ -364,17 +329,9 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     });
 
     expect(usernameInput).toHaveValue('EditedOnlyOneField');
-
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
-    expect(onClose).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
-    expect(usernameInput).toHaveValue('EditedOnlyOneField');
   });
 
-  it('D-02: baseline diff closes cleanly when unchanged or reverted, protects async validation hydration, and warns on real edits', async () => {
-    const onClose = vi.fn();
+  it('D-02: protects async validation hydration while aiSecretStatus is still loading', async () => {
     let resolveSecretRead: ((value: unknown) => void) | null = null;
     const baseDbData = await getDBMock();
     getDBMock.mockResolvedValueOnce({
@@ -418,14 +375,12 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
 
     render(
       <AntdApp>
-        <UserOptionsModalContent visible onClose={onClose} initialTab="profile" />
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="profile" />
       </AntdApp>,
     );
 
     const usernameInput = await screen.findByLabelText('昵称');
     await waitFor(() => expect(usernameInput).toHaveValue('User'));
-
-    // aiSecretStatus 尚未返回前，不得误清空已有的连接验证状态
     expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
 
     await act(async () => {
@@ -443,12 +398,5 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     await waitFor(() => {
       expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
     });
-
-    // 修改昵称后再改回原值：基线比对一致，关闭不弹确认框
-    fireEvent.change(usernameInput, { target: { value: 'TempName' } });
-    fireEvent.change(usernameInput, { target: { value: 'User' } });
-    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
   });
 });

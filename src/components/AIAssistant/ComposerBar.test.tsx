@@ -562,4 +562,190 @@ describe('ComposerBar', () => {
       expect(onClearContext).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('edge cases hardening (#68 #4, #5, #14, #16)', () => {
+    it('does not send literal /xyz on Enter when slash menu has 0 matches, and respects slashDismissed on Escape', () => {
+      const handlers = renderComposer({
+        value: '',
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode: vi.fn(),
+      });
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+      input.focus();
+
+      fireEvent.change(input, { target: { value: '/xyz' } });
+      expect(screen.getByTestId('ai-composer-slash-menu')).toBeInTheDocument();
+      expect(screen.getByText('未找到匹配的快捷模式')).toBeInTheDocument();
+
+      // 0 匹配时按 Enter 不应发送字面量 "/xyz"
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(handlers.onSend).not.toHaveBeenCalled();
+      expect(input).toHaveValue('/xyz');
+
+      // 键入唤出 `/` 菜单后按 Escape：关闭菜单、保持焦点在 textarea（不跳去触发按钮）、并记录 slashDismissed
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByTestId('ai-composer-slash-menu')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(input);
+
+      // 继续输入 /etc/hosts 不再自动重开菜单，回车可正常发送
+      fireEvent.change(input, { target: { value: '/etc/hosts' } });
+      expect(screen.queryByTestId('ai-composer-slash-menu')).not.toBeInTheDocument();
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(handlers.onSend).toHaveBeenCalledWith('/etc/hosts');
+
+      // 清除前导 `/` 后重新输入 `/` 会再次自动唤出菜单
+      fireEvent.change(input, { target: { value: '/' } });
+      expect(screen.getByTestId('ai-composer-slash-menu')).toBeInTheDocument();
+    });
+
+    it('does not auto-open slash menu or wipe draft when pasting multi-token /path text', () => {
+      const handlers = renderComposer({
+        value: '',
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode: vi.fn(),
+      });
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+
+      fireEvent.change(input, { target: { value: '/notes 今天要整理的会议纪要' } });
+      expect(screen.queryByTestId('ai-composer-slash-menu')).not.toBeInTheDocument();
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(handlers.onSend).toHaveBeenCalledWith('/notes 今天要整理的会议纪要');
+    });
+
+    it('focuses textarea when clicking / trigger so ArrowDown and Enter work identically with existing draft text', () => {
+      const onSelectQuickMode = vi.fn();
+      const handlers = renderComposer({
+        value: '明天记得复习线代',
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode,
+        onClearQuickMode: vi.fn(),
+      });
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+      const trigger = screen.getByTestId('ai-composer-slash-trigger');
+
+      fireEvent.click(trigger);
+      expect(screen.getByTestId('ai-composer-slash-menu')).toBeInTheDocument();
+      expect(document.activeElement).toBe(input);
+
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onSelectQuickMode).toHaveBeenCalledWith(AI_QUICK_TASK_MODES[1]);
+      expect(handlers.onSend).not.toHaveBeenCalled();
+      expect(input).toHaveValue('明天记得复习线代');
+    });
+
+    it('prevents textarea blur on slash/tools menu item mousedown so transient /query is not flushed', () => {
+      const onSelectQuickMode = vi.fn();
+      const handlers = renderComposer({
+        value: '',
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode,
+        onClearQuickMode: vi.fn(),
+      });
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+      input.focus();
+
+      fireEvent.change(input, { target: { value: '/复盘' } });
+      const slashItem = screen.getByRole('menuitem', { name: '本周复盘' });
+      const slashMouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      slashItem.dispatchEvent(slashMouseDown);
+      expect(slashMouseDown.defaultPrevented).toBe(true);
+
+      fireEvent.click(slashItem);
+      expect(onSelectQuickMode).toHaveBeenCalledWith(getQuickTaskModeById('weekly-reflection'));
+      expect(handlers.onChange).not.toHaveBeenCalledWith('/复盘');
+
+      fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+      const webSearchItem = screen.getByRole('menuitemcheckbox', { name: '联网增强' });
+      const toolsMouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      webSearchItem.dispatchEvent(toolsMouseDown);
+      expect(toolsMouseDown.defaultPrevented).toBe(true);
+    });
+
+    it('does not clear activeQuickMode on auto-repeated Backspace keydown', () => {
+      const weekly = getQuickTaskModeById('weekly-reflection')!;
+      const onClearQuickMode = vi.fn();
+      renderComposer({
+        value: '',
+        activeQuickMode: weekly,
+        quickModes: COMPOSER_TOOLS_QUICK_MODES,
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode,
+      });
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+
+      fireEvent.keyDown(input, { key: 'Backspace', repeat: true });
+      expect(onClearQuickMode).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(input, { key: 'Backspace', repeat: false });
+      expect(onClearQuickMode).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not consume Escape when an external modal dialog or sidebar rename input owns focus, and closes menu on focusout', () => {
+      const externalEscSpy = vi.fn();
+      render(
+        <div>
+          <input className="aiwb-sidebar__rename-input" aria-label="外部重命名输入框" />
+          <div role="dialog" aria-label="外部设置弹窗" data-testid="external-dialog">
+            弹窗内容
+          </div>
+          <button type="button" data-testid="outside-focus-target">外部按钮</button>
+          <ComposerBar
+            value=""
+            model="gpt-test"
+            modelOptions={modelOptions}
+            modelOptionsLoading={false}
+            modelOptionsError={null}
+            modelOptionsNotConfigured={false}
+            reasoningEffort="default"
+            toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+            quickPhrases={['本周复盘']}
+            busy={false}
+            onChange={vi.fn()}
+            onSend={vi.fn()}
+            onModelChange={vi.fn()}
+            onModelOptionsRefresh={vi.fn()}
+            onReasoningEffortChange={vi.fn()}
+            onToolStateChange={vi.fn()}
+            onQuickPhrase={vi.fn()}
+            onClearContext={vi.fn()}
+          />
+        </div>,
+      );
+
+      window.addEventListener('keydown', externalEscSpy);
+      try {
+        fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+        expect(screen.getByTestId('ai-composer-tools-menu')).toBeInTheDocument();
+
+        // 存在外部 dialog 时，ComposerBar 捕获监听不拦截 Escape
+        const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        window.dispatchEvent(escEvent);
+        expect(externalEscSpy).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId('ai-composer-tools-menu')).toBeInTheDocument();
+
+        // 移除外部 dialog 后，若焦点位于重命名输入框，同样不拦截 Escape
+        screen.getByTestId('external-dialog').remove();
+        const renameInput = screen.getByLabelText('外部重命名输入框');
+        fireEvent.keyDown(renameInput, { key: 'Escape' });
+        expect(externalEscSpy).toHaveBeenCalledTimes(2);
+
+        // focusout 离开输入区时自动收起弹层
+        const outsideBtn = screen.getByTestId('outside-focus-target');
+        const toolsTrigger = screen.getByTestId('ai-composer-tools-trigger');
+        fireEvent.focusOut(toolsTrigger, { relatedTarget: outsideBtn });
+        expect(screen.queryByTestId('ai-composer-tools-menu')).not.toBeInTheDocument();
+      } finally {
+        window.removeEventListener('keydown', externalEscSpy);
+      }
+    });
+  });
 });

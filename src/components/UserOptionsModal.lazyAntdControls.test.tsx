@@ -159,7 +159,7 @@ describe('UserOptionsModal continuous controls bootstrap', () => {
 
     expect(await screen.findByLabelText('昵称')).toBeInTheDocument();
     expect(screen.getByTestId('user-options-continuous-scroll')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /基础设置/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /通用/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('提醒时间')).toBeInTheDocument();
   });
 });
