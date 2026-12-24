@@ -138,7 +138,7 @@ describe('ExternalAgentStatusPanel', () => {
     });
   });
 
-  it('renders paper card with runtime badges across gui, headless, and stopped states without garbled Chinese', () => {
+  it('renders external heading and plain-text runtime status across gui, headless, and stopped states without DSTag pills', () => {
     const onOpenHub = vi.fn();
     const { container, rerender } = render(
       <ExternalAgentStatusPanel
@@ -147,8 +147,8 @@ describe('ExternalAgentStatusPanel', () => {
       />,
     );
 
-    const card = container.querySelector('.user-options-paper__section-card');
-    expect(card).toBeInTheDocument();
+    expect(container.querySelector('.set-group__head')).toHaveTextContent('外部桌面 AI 协同');
+    expect(container.querySelector('.lm-ds-tag')).toBeNull();
     expect(screen.getByText('在线')).toBeInTheDocument();
     expect(screen.getByText(/127\.0\.0\.1:43120/)).toBeInTheDocument();
     expect(container.textContent).not.toContain('\uFFFD');
@@ -171,7 +171,7 @@ describe('ExternalAgentStatusPanel', () => {
     expect(screen.getByText('未启动')).toBeInTheDocument();
   });
 
-  it('switches across all 5 desktop clients, updates config preview, copies config with feedback, and opens hub', async () => {
+  it('expands disclosure, switches across all 5 desktop clients, updates code preview, copies config, and opens hub', async () => {
     const generateMock = vi.fn(async ({ clientId }: { clientId: ExternalClientId }) =>
       createSnippet(clientId),
     );
@@ -191,37 +191,36 @@ describe('ExternalAgentStatusPanel', () => {
     const onOpenHub = vi.fn();
     render(<ExternalAgentStatusPanel onOpenHub={onOpenHub} />);
 
+    fireEvent.click(screen.getByText('查看客户端连接配置'));
+
     await waitFor(() => {
       expect(generateMock).toHaveBeenCalledWith(
         expect.objectContaining({ clientId: 'antigravity' }),
       );
     });
 
-    const previewBox = screen.getByRole('textbox', {
-      name: '客户端配置预览',
-    }) as HTMLTextAreaElement;
-    expect(previewBox.value).toContain('antigravity');
+    const previewBox = screen.getByLabelText('客户端配置预览');
+    expect(previewBox.textContent).toContain('antigravity');
 
-    const expectedTabs = ['Antigravity', 'Codex', 'Claude', 'WorkBuddy', 'Z Code'];
-    for (const label of expectedTabs) {
+    for (const label of ['Antigravity', 'Codex', 'Claude', 'WorkBuddy', 'Z Code']) {
       expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
     }
 
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
     await waitFor(() => {
-      expect(previewBox.value).toContain('[mcp_servers.lifemanager]');
+      expect(previewBox.textContent).toContain('[mcp_servers.lifemanager]');
     });
 
     fireEvent.click(screen.getByRole('tab', { name: 'Z Code' }));
     await waitFor(() => {
-      expect(previewBox.value).toContain('zcode');
+      expect(previewBox.textContent).toContain('zcode');
     });
 
     vi.useFakeTimers();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
     });
-    expect(writeTextMock).toHaveBeenCalledWith(previewBox.value);
+    expect(writeTextMock).toHaveBeenCalledWith(previewBox.textContent);
     expect(screen.getByRole('button', { name: /已复制/ })).toBeInTheDocument();
 
     act(() => {
@@ -293,7 +292,7 @@ describe('ExternalAgentStatusPanel', () => {
     expect(hubListener).toBeUndefined();
   });
 
-  it('shows disabled badge for disabled clients, clears copied state on client switch, and handles copy/IPC errors without false positives', async () => {
+  it('shows disabled state, clears copied state on switch, and handles copy/IPC errors without false positives', async () => {
     const generateMock = vi.fn(async ({ clientId }: { clientId: ExternalClientId }) => {
       if (clientId === 'codex') {
         throw new Error('External agent bridge is not initialized');
@@ -316,7 +315,7 @@ describe('ExternalAgentStatusPanel', () => {
       },
     });
 
-    render(<ExternalAgentStatusPanel />);
+    render(<ExternalAgentStatusPanel forceExpand />);
 
     await waitFor(() => {
       expect(generateMock).toHaveBeenCalledWith(
@@ -324,66 +323,26 @@ describe('ExternalAgentStatusPanel', () => {
       );
     });
 
-    // 复制成功显示已复制
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
     });
     expect(screen.getByRole('button', { name: /已复制/ })).toBeInTheDocument();
 
-    // 切换客户端立即清除已复制状态；zcode 在 fixture 中为 enabled: false
     fireEvent.click(screen.getByRole('tab', { name: 'Z Code' }));
     await waitFor(() => {
       expect(screen.getByText('已停用')).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
 
-    // 复制失败时不显示已复制且提示错误
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
     });
     expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toBeInTheDocument();
 
-    // IPC 生成失败时显示兜底提示
     fireEvent.click(screen.getByRole('tab', { name: 'Codex' }));
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('外部协作桥接服务尚未就绪');
-    });
-  });
-
-  it('warns after copying config for a disabled client and clears warning when switching client', async () => {
-    const writeTextMock = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: writeTextMock },
-    });
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      value: {
-        externalAgentGetStatus: vi.fn(async () => createStatus()),
-        externalAgentGenerateClientConfig: vi.fn(async ({ clientId }: { clientId: ExternalClientId }) =>
-          createSnippet(clientId),
-        ),
-      },
-    });
-
-    render(<ExternalAgentStatusPanel />);
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Z Code' }));
-    await waitFor(() => {
-      expect(screen.getByText('已停用')).toBeInTheDocument();
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
-    });
-    expect(writeTextMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('status')).toHaveTextContent('已停用');
-    expect(screen.getByRole('status')).toHaveTextContent('协同中心');
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Antigravity' }));
-    await waitFor(() => {
-      expect(screen.queryByText(/当前客户端已停用/)).not.toBeInTheDocument();
     });
   });
 
@@ -394,10 +353,9 @@ describe('ExternalAgentStatusPanel', () => {
       .fn()
       .mockResolvedValueOnce(createStatus())
       .mockImplementationOnce(
-        () =>
-          new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
-            resolveLateStatus = resolve;
-          }),
+        () => new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+          resolveLateStatus = resolve;
+        }),
       );
 
     Object.defineProperty(window, 'electronAPI', {

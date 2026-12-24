@@ -264,4 +264,30 @@ describe('Paper components', () => {
       vi.useRealTimers();
     }
   });
+
+  it('supports optional hideHeader and fixed shellHeight with ariaLabel for the settings center', () => {
+    render(
+      <PaperModal
+        open
+        title="用户选项"
+        ariaLabel="用户选项"
+        hideHeader
+        shellHeight="fixed"
+        onClose={vi.fn()}
+        dataTestId="frameless-fixed-shell"
+      >
+        <div>设置主体</div>
+      </PaperModal>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '用户选项' });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.getAttribute('aria-labelledby')).toBeNull();
+    expect(document.querySelector('.paper-modal__header')).toBeNull();
+
+    const shell = screen.getByTestId('frameless-fixed-shell');
+    expect(shell).toHaveClass('paper-modal__shell--frameless');
+    expect(shell).toHaveClass('paper-modal__shell--fixed-height');
+    expect(shell.getAttribute('style') ?? '').not.toContain('height:');
+  });
 });

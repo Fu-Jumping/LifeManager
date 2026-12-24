@@ -1194,6 +1194,22 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   };
 
+  const isUserOptionsVisibleRef = useRef(isUserOptionsVisible);
+  isUserOptionsVisibleRef.current = isUserOptionsVisible;
+
+  useEffect(() => {
+    const handleGlobalSettingsShortcut = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.keyCode === 229) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
+        event.preventDefault();
+        if (isUserOptionsVisibleRef.current) return;
+        openUserOptions('profile');
+      }
+    };
+    window.addEventListener('keydown', handleGlobalSettingsShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalSettingsShortcut);
+  }, []);
+
   const createAIAssistantEntryContext = (
     request: AIAssistantLaunchRequest,
   ): AIAssistantEntryContext => ({

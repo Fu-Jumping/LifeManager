@@ -91,23 +91,19 @@ describe('UserOptionsModal AI settings - 提供商预设与品牌展示', () => 
   it('uses updated official preset base URLs for deepseek, kimi, and siliconflow', async () => {
     await renderAiSettingsModal();
 
-    const providerLabel = await screen.findByText('提供商');
-    const providerItem = providerLabel.closest('.ant-form-item');
-    expect(providerItem).not.toBeNull();
-
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('深度求索'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.deepseek.com/v1');
     });
 
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('Kimi'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.moonshot.ai/v1');
     });
 
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('硅基流动'));
     await waitFor(() => {
       expect(screen.getByLabelText('AI Base URL')).toHaveValue('https://api.siliconflow.com/v1');
@@ -117,15 +113,11 @@ describe('UserOptionsModal AI settings - 提供商预设与品牌展示', () => 
   it('shows provider-specific model guidance for fallback and chat-primary providers', async () => {
     await renderAiSettingsModal();
 
-    const providerLabel = await screen.findByText('提供商');
-    const providerItem = providerLabel.closest('.ant-form-item');
-    expect(providerItem).not.toBeNull();
-
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('中转接口'));
     expect(await screen.findByText('中转或自定义线路更适合处理日常短句；长篇日记或总结容易出现格式偏差，建议优先用官方直连。')).toBeInTheDocument();
 
-    fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+    await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('深度求索'));
     expect(screen.queryByText('建议优先使用 deepseek-v4-flash 一类非慢思考模型做结构化解析；deepseek-v4-pro 可用，但长文本更容易超时。')).not.toBeInTheDocument();
   });

@@ -202,7 +202,7 @@ describe('UserOptionsModal continuous section loading', () => {
 
     expect(scrollArea.querySelector('[data-user-options-section="about"]')).toBeInTheDocument();
     expect(scrollArea.querySelector('[data-user-options-section="data"]')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /关于与版本/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /关于/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('falls back to the display tab when the hidden sync entry is requested', async () => {
@@ -219,6 +219,6 @@ describe('UserOptionsModal continuous section loading', () => {
     expect(scrollArea.querySelector('[data-user-options-section="display"]')).toBeInTheDocument();
     expect(scrollArea.querySelector('[data-user-options-section="about"]')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /同步/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /显示设置/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /外观/ })).toHaveAttribute('aria-selected', 'true');
   });
 });

@@ -1,40 +1,17 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mergeSettingsWithBase, normalizeSettings } from '../shared/settings';
 import UserOptionsModal from './UserOptionsModal';
 
 const LAZY_TAB_TIMEOUT_MS = 60000;
 
-const { saveSettingsMock } = vi.hoisted(() => ({
-  saveSettingsMock: vi.fn(async (settings) => ({
-    settings,
-  })),
-}));
-
-vi.mock('../commands/settings', () => ({
-  saveSettings: saveSettingsMock,
-}));
-
-vi.mock('@hello-pangea/dnd', () => ({
-  DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  Droppable: ({ children, droppableId }: any) => children({
-    innerRef: () => undefined,
-    droppableProps: { 'data-droppable-id': droppableId },
-    placeholder: null,
-  }, { isDraggingOver: false }),
-  Draggable: ({ children }: any) => children({
-    innerRef: () => undefined,
-    draggableProps: { style: {} },
-    dragHandleProps: {},
-  }, { isDragging: false }),
-}));
-
-vi.mock('../services/db', () => {
+const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
   const settings = {
     general: {
       username: 'User',
-      theme: 'auto',
+      theme: 'emerald',
       signature: 'sig',
       exportPath: 'C:\\Exports',
       greetings: {},
@@ -76,34 +53,44 @@ vi.mock('../services/db', () => {
       },
     },
   };
-
   return {
-    DEFAULT_SETTINGS: settings,
-    normalizeSettings: vi.fn((value) => ({ settings: value ?? settings, userSettings: {}, deviceSettings: {} })),
-    getDB: vi.fn(async () => ({
-      tasks: [],
-      habits: [],
-      habitRecords: [],
-      focusLogs: [],
-      progressRecords: [],
-      countdowns: [],
-      journals: {},
-      dailyStats: [],
-      courses: [],
-      courseExceptions: [],
-      semesters: [],
-      weeklyReviews: [],
-      sleepRecords: [],
-      dietRecords: [],
-      waterRecords: [],
-      settings,
-    })),
-    updateDB: vi.fn(async () => ({})),
-    clearAllData: vi.fn(async () => ({})),
-    replaceAllData: vi.fn(async () => ({})),
-    DB_UPDATED_EVENT: 'lifemanager:db-updated',
+    saveSettingsMock: vi.fn(),
+    settingsFixture: { current: settings },
   };
 });
+
+vi.mock('../commands/settings', () => ({
+  saveSettings: saveSettingsMock,
+}));
+
+vi.mock('../services/db', () => ({
+  get DEFAULT_SETTINGS() {
+    return settingsFixture.current;
+  },
+  normalizeSettings: vi.fn((value) => ({ settings: value ?? settingsFixture.current, userSettings: {}, deviceSettings: {} })),
+  getDB: vi.fn(async () => ({
+    tasks: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    progressRecords: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
+    sleepRecords: [],
+    dietRecords: [],
+    waterRecords: [],
+    settings: settingsFixture.current,
+  })),
+  updateDB: vi.fn(async () => ({})),
+  clearAllData: vi.fn(async () => ({})),
+  replaceAllData: vi.fn(async () => ({})),
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+}));
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -119,8 +106,8 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-if (!(globalThis as any).ResizeObserver) {
-  (globalThis as any).ResizeObserver = class {
+if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -129,127 +116,86 @@ if (!(globalThis as any).ResizeObserver) {
 
 describe('UserOptionsModal export path settings', () => {
   beforeEach(() => {
+    settingsFixture.current = {
+      ...settingsFixture.current,
+      general: { ...settingsFixture.current.general, exportPath: 'C:\\Exports' },
+    };
     saveSettingsMock.mockClear();
-    (window as any).electronAPI = {
+    saveSettingsMock.mockImplementation(async (patch) => {
+      const merged = mergeSettingsWithBase(
+        normalizeSettings(settingsFixture.current).settings,
+        patch,
+      );
+      settingsFixture.current = merged;
+      return normalizeSettings(merged);
+    });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       selectMedia: vi.fn(async () => ({
         canceled: false,
         baseDir: 'D:\\Exports',
         filePaths: ['D:\\Exports\\preview.png'],
       })),
-      getAppVersion: vi.fn(async () => '2.2.1'),
+      getAppVersion: vi.fn(async () => '2.3.0'),
     };
   });
 
-  it('saves a newly selected export path from the data tab', async () => {
+  it('auto-saves a newly selected export path from the data tab', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="data" />
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /数据与备份/ }));
     await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
+    expect(screen.getByTestId('export-path-display')).toHaveTextContent('C:\\Exports');
 
-    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
-    expect(exportPathItem).not.toBeNull();
-
-    fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /选择/ }));
+    fireEvent.click(screen.getByRole('button', { name: /选择目录/ }));
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('D:\\Exports')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-
-    await waitFor(() => {
+      expect(screen.getByTestId('export-path-display')).toHaveTextContent('D:\\Exports');
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          general: expect.objectContaining({
-            exportPath: 'D:\\Exports',
-          }),
+          general: expect.objectContaining({ exportPath: 'D:\\Exports' }),
         }),
       );
     });
   }, LAZY_TAB_TIMEOUT_MS);
 
-  it('clears the stored export path when the clear button is used', async () => {
+  it('clears the stored export path when 恢复默认 is clicked', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="data" />
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
-    await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
+    fireEvent.click(await screen.findByRole('tab', { name: /数据与备份/ }));
+    await screen.findByTestId('export-path-display', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
 
-    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
-    expect(exportPathItem).not.toBeNull();
-
-    fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /清\s*除/ }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));
 
     await waitFor(() => {
-      expect(screen.queryByDisplayValue('C:\\Exports')).not.toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-
-    await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          general: expect.objectContaining({
-            exportPath: undefined,
-          }),
-        }),
-      );
+      expect(screen.getByTestId('export-path-display')).toHaveTextContent('未设置（导出时再选择）');
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        general: { exportPath: '' },
+      });
+      expect(settingsFixture.current.general.exportPath).toBeUndefined();
     });
   }, LAZY_TAB_TIMEOUT_MS);
 
-  it('keeps the selected export path after leaving the lazy-loaded data tab', async () => {
+  it('renders the danger area with external danger heading and danger card class', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="data" />
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
-    await screen.findByText('默认导出目录', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
-
-    const exportPathItem = screen.getByText('默认导出目录').closest('.ant-form-item');
-    expect(exportPathItem).not.toBeNull();
-
-    fireEvent.click(within(exportPathItem as HTMLElement).getByRole('button', { name: /选择/ }));
-
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('D:\\Exports')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('tab', { name: /显示设置/ }));
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-
-    await waitFor(() => {
-      expect(saveSettingsMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          general: expect.objectContaining({
-            exportPath: 'D:\\Exports',
-          }),
-        }),
-      );
-    });
-  }, LAZY_TAB_TIMEOUT_MS);
-
-  it('renders the danger area with theme-aware text colors', async () => {
-    render(
-      <AntdApp>
-        <UserOptionsModal visible onClose={() => {}} initialTab="data" />
-      </AntdApp>,
-    );
-
-    fireEvent.click(await screen.findByRole('tab', { name: /数据设置/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /数据与备份/ }));
 
     const dangerTitle = await screen.findByText('危险区域', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
-    const dangerDescription = screen.getByText('清除所有本地数据，但保留设置项。');
-
-    expect(dangerTitle.getAttribute('style')).toContain('color-mix(');
-    expect(dangerDescription.getAttribute('style')).toContain('color-mix(');
+    expect(dangerTitle).toHaveClass('set-group__title--danger');
+    expect(screen.getByText('清除所有本地数据，但保留设置项。')).toHaveClass('set-row__desc--danger');
+    const dangerGroup = dangerTitle.closest('.set-group') as HTMLElement;
+    expect(dangerGroup.querySelector('.set-card--danger')).not.toBeNull();
   }, LAZY_TAB_TIMEOUT_MS);
 });

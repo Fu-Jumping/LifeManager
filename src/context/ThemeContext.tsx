@@ -20,6 +20,10 @@ export interface ToggleColorModeResult {
   isTempOverride: boolean;
 }
 
+export interface ThemeUpdateOptions {
+  persist?: boolean;
+}
+
 export interface ThemeContextType {
   currentTheme: ThemeMode;
   resolvedTheme: ThemeMode;
@@ -30,9 +34,9 @@ export interface ThemeContextType {
   themeAccent: ThemeMode;
   themeTimeAuto: boolean;
   tempColorOverride: TempColorModeOverride | null;
-  setAppearanceMode: (mode: ColorModePreference) => Promise<void>;
-  setThemeAccent: (accent: ThemeMode) => Promise<void>;
-  setThemeTimeAuto: (enabled: boolean) => Promise<void>;
+  setAppearanceMode: (mode: ColorModePreference, options?: ThemeUpdateOptions) => Promise<void>;
+  setThemeAccent: (accent: ThemeMode, options?: ThemeUpdateOptions) => Promise<void>;
+  setThemeTimeAuto: (enabled: boolean, options?: ThemeUpdateOptions) => Promise<void>;
   toggleTempColorMode: () => Promise<ToggleColorModeResult>;
 }
 

@@ -616,6 +616,9 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     general: {
       ...base.general,
       ...omitUndefinedProps(settings?.general),
+      exportPath: settings?.general?.exportPath !== undefined
+        ? normalizeOptionalString(settings.general.exportPath)
+        : normalizeOptionalString(base.general.exportPath),
       theme: normalizeThemeAccent(settings?.general?.theme ?? base.general.theme),
     },
     companion: {
@@ -724,8 +727,12 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         providerPreset: normalizeAIProviderPreset(
           settings?.ai?.providerPreset ?? base.ai?.providerPreset,
         ),
-        baseUrl: normalizeAIBaseUrl(settings?.ai?.baseUrl ?? base.ai?.baseUrl),
-        model: normalizeOptionalString(settings?.ai?.model ?? base.ai?.model),
+        baseUrl: settings?.ai?.baseUrl !== undefined
+          ? normalizeAIBaseUrl(settings.ai.baseUrl)
+          : normalizeAIBaseUrl(base.ai?.baseUrl),
+        model: settings?.ai?.model !== undefined
+          ? normalizeOptionalString(settings.ai.model)
+          : normalizeOptionalString(base.ai?.model),
         enableStreaming:
           typeof settings?.ai?.enableStreaming === 'boolean'
             ? settings.ai.enableStreaming

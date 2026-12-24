@@ -10,7 +10,6 @@ import { LAZY_TAB_TIMEOUT_MS } from './userOptionsAiSettingsMocks';
 // 这里只放宽本组检查的等待上限，不改变任何行为断言。
 configure({ asyncUtilTimeout: 5000 });
 
-// 提前加载 AI 页签模块，避免每次检查都把懒加载编译时间算进等待。
 export const renderUserOptionsModal = (initialTab: string) => render(
   <AntdApp>
     <UserOptionsModal visible onClose={() => {}} initialTab={initialTab} />
@@ -28,24 +27,23 @@ export const renderAiSettingsModal = async () => {
     baseUrlInput,
     modelInput: screen.getByLabelText('AI Model'),
     streamingToggle: screen.getByLabelText('启用流式输出'),
-    saveSettingsButton: screen.getByText('保存设置').closest('button') as HTMLButtonElement,
     validateConnectionButton: screen.getByTestId('ai-settings-validate-connection'),
     apiKeyInput: screen.getByLabelText('API Key'),
     allowWellnessWritesSwitch: screen.getByLabelText('允许 AI 写入健康记录'),
   };
 };
 
-export const getAiModelFormItem = () => screen.getByLabelText('AI Model').closest('.ant-form-item');
+export const getAiModelFormItem = () => screen.getByTestId('ai-model-field');
 
 export const expectAiModelFieldToContain = async (text: string) => {
   await waitFor(() => {
-    expect(getAiModelFormItem()?.textContent ?? '').toContain(text);
+    expect(getAiModelFormItem().textContent ?? '').toContain(text);
   });
 };
 
 export const expectAiModelFieldNotToContain = async (text: string) => {
   await waitFor(() => {
-    expect(getAiModelFormItem()?.textContent ?? '').not.toContain(text);
+    expect(getAiModelFormItem().textContent ?? '').not.toContain(text);
   });
 };
 
@@ -60,9 +58,18 @@ export const flushAiKeyAutosave = async () => {
   }
 };
 
+export const flushSettingsAutosave = async () => {
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+};
+
 export const openAiProviderDropdown = async () => {
-  const providerLabel = await screen.findByText('提供商');
-  const providerItem = providerLabel.closest('.ant-form-item');
-  expect(providerItem).not.toBeNull();
-  fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
+  const providerItem = await screen.findByTestId('ai-provider-field');
+  fireEvent.mouseDown(within(providerItem).getByRole('combobox'));
 };

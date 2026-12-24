@@ -1,36 +1,27 @@
 import React from 'react';
-import { Form, Typography, Upload } from 'antd';
-import type { FormInstance, UploadProps } from 'antd';
-import { DSButton, DSInput } from '../design-system';
+import { Upload } from 'antd';
+import type { UploadProps } from 'antd';
+import { normalizeExportDir } from '../../utils/exportPath';
+import type { AppSettings } from '../../types';
+import { DSButton } from '../design-system';
+import { SettingsGroup, SettingsRow, SettingsSection } from './SettingsControls';
+import type { SettingsSearchMatchState } from './settingsSearch';
 
-const { Title } = Typography;
-
-const tabContentStyle: React.CSSProperties = {
-  flex: 1,
-  minHeight: 0,
-};
-
-const settingsCardStyle: React.CSSProperties = {
-  padding: 0,
-};
-
-const settingsCardRowStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 16,
-  flexWrap: 'wrap',
-};
-
-const settingsCardCopyStyle: React.CSSProperties = {
-  flex: '1 1 240px',
-  minWidth: 0,
-};
+export interface DataOverviewCounts {
+  tasks: number;
+  habits: number;
+  journals: number;
+  focusLogs: number;
+}
 
 interface UserOptionsDataTabProps {
-  form: FormInstance;
+  settings: AppSettings;
+  dataCounts: DataOverviewCounts | null;
+  search: SettingsSearchMatchState;
+  sectionRef?: (node: HTMLElement | null) => void;
   backupBusy?: boolean;
   onSelectExportPath: () => void | Promise<void>;
+  onResetExportPath: () => void;
   onExport: () => void | Promise<void>;
   onExportJson?: () => void | Promise<void>;
   onPickAndImport?: () => void | Promise<void>;
@@ -40,9 +31,13 @@ interface UserOptionsDataTabProps {
 }
 
 const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
-  form,
+  settings,
+  dataCounts,
+  search,
+  sectionRef,
   backupBusy = false,
   onSelectExportPath,
+  onResetExportPath,
   onExport,
   onExportJson,
   onPickAndImport,
@@ -50,24 +45,42 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   onImport,
   onClearData,
 }) => {
+  const normalizedExportPath = normalizeExportDir(settings.general.exportPath);
+  const overviewText = dataCounts
+    ? `任务 ${dataCounts.tasks} 项 · 习惯 ${dataCounts.habits} 项 · 日记 ${dataCounts.journals} 篇 · 专注 ${dataCounts.focusLogs} 条`
+    : '正在统计本机数据...';
+
   return (
-    <div style={tabContentStyle}>
-      <Title level={4} style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))', marginTop: 0, marginBottom: 16 }}>
-        数据设置
-      </Title>
-      <div className="user-options-paper__card-stack">
-        <section className="user-options-paper__section-card">
-          <Title level={5} style={{ marginTop: 0 }}>导出目录</Title>
-          <Form.Item label="默认导出目录" style={{ marginBottom: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-              <Form.Item name="exportPath" noStyle>
-                <DSInput
-                  readOnly
-                  wrapperClassName="flex-1"
-                  style={{ width: '100%' }}
-                  placeholder="未设置（导出时再选择）"
-                />
-              </Form.Item>
+    <SettingsSection
+      id="data"
+      title="数据与备份"
+      hidden={!search.matchesSection('data')}
+      sectionRef={sectionRef}
+    >
+      <SettingsGroup title="本机数据与导出位置" hidden={!search.matchesGroup('data-overview')}>
+        <SettingsRow
+          name="本机数据概览"
+          description={<span className="data-counts">{overviewText}</span>}
+          hidden={!search.matchesItem('data-overview')}
+          control={null}
+        />
+
+        <SettingsRow
+          name="默认导出目录"
+          description={(
+            <span
+              className="path-display"
+              data-testid="export-path-display"
+              title={normalizedExportPath ?? undefined}
+            >
+              {normalizedExportPath || '未设置（导出时再选择）'}
+            </span>
+          )}
+          stackNarrow
+          hidden={!search.matchesItem('data-export-path')}
+          controlClassName="btn-group"
+          control={(
+            <>
               <DSButton
                 intent="solid"
                 mode="outlined"
@@ -75,118 +88,106 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
                 disabled={backupBusy}
                 onClick={() => void onSelectExportPath()}
               >
-                选择
+                选择目录
               </DSButton>
+              {normalizedExportPath ? (
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  disabled={backupBusy}
+                  onClick={onResetExportPath}
+                >
+                  恢复默认
+                </DSButton>
+              ) : null}
+            </>
+          )}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="备份与恢复" hidden={!search.matchesGroup('data-backup')}>
+        <SettingsRow
+          name="导出本地备份"
+          description="打包全部本地数据、笔记及常用偏好，不含 AI 接口密钥"
+          stackNarrow
+          hidden={!search.matchesItem('data-export')}
+          controlClassName="btn-group"
+          control={(
+            <>
               <DSButton
-                intent="danger"
+                intent="solid"
                 mode="outlined"
-                disabled={backupBusy}
-                onClick={() => form.setFields([{ name: 'exportPath', value: '', touched: true }])}
-              >
-                清除
-              </DSButton>
-            </div>
-          </Form.Item>
-        </section>
-
-        <section className="user-options-paper__section-card">
-          <Title level={5} style={{ marginTop: 0 }}>备份</Title>
-          <div style={settingsCardStyle}>
-            <div style={settingsCardRowStyle}>
-              <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导出完整备份</div>
-                <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  打包全部本地数据、本地笔记及常用偏好（.zip），不含 AI 接口密钥。
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <DSButton
-                  intent="solid"
-                  mode="outlined"
-                  icon="download"
-                  loading={backupBusy}
-                  disabled={backupBusy}
-                  onClick={() => void onExport()}
-                >
-                  导出完整备份
-                </DSButton>
-                {onExportJson && (
-                  <DSButton
-                    intent="solid"
-                    mode="outlined"
-                    icon="file-text"
-                    loading={backupBusy}
-                    disabled={backupBusy}
-                    onClick={() => void onExportJson()}
-                  >
-                    导出 JSON
-                  </DSButton>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ ...settingsCardStyle, marginTop: 16 }}>
-            <div style={settingsCardRowStyle}>
-              <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导入备份</div>
-                <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  支持完整备份包（.zip）或 JSON 备份恢复；导入前会自动保留一份本机应急备份。
-                </div>
-              </div>
-              {useNativeImport && onPickAndImport ? (
-                <DSButton
-                  intent="solid"
-                  mode="outlined"
-                  icon="upload"
-                  loading={backupBusy}
-                  disabled={backupBusy}
-                  onClick={() => void onPickAndImport()}
-                >
-                  选择备份文件
-                </DSButton>
-              ) : (
-                <Upload beforeUpload={onImport} showUploadList={false} accept=".json" disabled={backupBusy}>
-                  <DSButton intent="solid" mode="outlined" icon="upload" disabled={backupBusy}>
-                    选择文件
-                  </DSButton>
-                </Upload>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="user-options-paper__section-card user-options-paper__setting-card--danger">
-          <Title
-            level={5}
-            style={{
-              marginTop: 0,
-              color: 'color-mix(in srgb, var(--lm-paper-danger-strong, var(--lm-paper-danger)) 82%, var(--lm-paper-text))',
-            }}
-          >
-            危险区域
-          </Title>
-          <div style={settingsCardStyle}>
-            <div style={settingsCardRowStyle}>
-              <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'color-mix(in srgb, var(--lm-paper-danger-strong, var(--lm-paper-danger)) 82%, var(--lm-paper-text))' }}>清除本地数据</div>
-                <div style={{ fontSize: 12, color: 'color-mix(in srgb, var(--lm-paper-danger) 76%, var(--lm-paper-text-secondary))' }}>清除所有本地数据，但保留设置项。</div>
-              </div>
-              <DSButton
-                intent="danger"
-                mode="secondary"
-                icon="trash"
-                disabled={backupBusy}
+                icon="download"
                 loading={backupBusy}
-                onClick={onClearData}
+                disabled={backupBusy}
+                onClick={() => void onExport()}
               >
-                清除所有数据
+                导出完整备份
               </DSButton>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
+              {onExportJson ? (
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  icon="file-text"
+                  loading={backupBusy}
+                  disabled={backupBusy}
+                  onClick={() => void onExportJson()}
+                >
+                  导出 JSON
+                </DSButton>
+              ) : null}
+            </>
+          )}
+        />
+
+        <SettingsRow
+          name="导入备份恢复"
+          description="支持完整备份包（.zip）或 JSON 文件；恢复前会自动保留一份本机应急备份"
+          stackNarrow
+          hidden={!search.matchesItem('data-import')}
+          control={useNativeImport && onPickAndImport ? (
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              icon="upload"
+              loading={backupBusy}
+              disabled={backupBusy}
+              onClick={() => void onPickAndImport()}
+            >
+              选择备份文件
+            </DSButton>
+          ) : (
+            <Upload beforeUpload={onImport} showUploadList={false} accept=".json" disabled={backupBusy}>
+              <DSButton intent="solid" mode="outlined" icon="upload" disabled={backupBusy}>
+                选择文件
+              </DSButton>
+            </Upload>
+          )}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="危险区域" danger hidden={!search.matchesGroup('data-danger')}>
+        <SettingsRow
+          name="清除所有本地数据"
+          description="清除所有本地数据，但保留设置项。"
+          danger
+          stackNarrow
+          hidden={!search.matchesItem('data-clear')}
+          control={(
+            <DSButton
+              intent="danger"
+              mode="secondary"
+              icon="trash"
+              disabled={backupBusy}
+              loading={backupBusy}
+              onClick={onClearData}
+            >
+              清除所有数据
+            </DSButton>
+          )}
+        />
+      </SettingsGroup>
+    </SettingsSection>
   );
 };
 

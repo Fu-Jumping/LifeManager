@@ -395,23 +395,25 @@
 
 看：
 
-- `src/components/UserOptionsModalContent.tsx`
-- `src/components/settings/UserOptionsAiTab.tsx`
-- `src/components/settings/UserOptionsDisplayTab.tsx`
-- `src/components/settings/UserOptionsFocusTab.tsx`
+- `src/components/UserOptionsModalContent.tsx`（无顶栏定高 `PaperModal` 编排外壳）
+- `src/components/settings/settingsSearch.ts`、`src/components/settings/useSettingsAutosave.ts`、`src/components/settings/SettingsControls.tsx`
+- `src/components/settings/UserOptionsGeneralTab.tsx`、`UserOptionsDisplayTab.tsx`、`UserOptionsScheduleTab.tsx`、`UserOptionsFocusTab.tsx`、`UserOptionsAiTab.tsx`、`UserOptionsDataTab.tsx`、`UserOptionsAboutTab.tsx`
+- `src/components/settings/ExternalAgentStatusPanel.tsx`、`src/components/settings/settings-paper.css`
 - `src/shared/pomodoroSettings.ts`
-- 检查文件（2026-12-10 拆分，共 6 份 / 32 条）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`
+- 检查文件（共 6 份 AI 测试 + 新增 `UserOptionsModal.redesign.test.tsx`）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`、`src/components/UserOptionsModal.redesign.test.tsx`
 - 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`
 
 搜索：
 
-- `基础设置`
-- `时间设置`
-- `专注设置`
+- `通用`
+- `外观`
+- `时间与日程`
+- `专注与提醒`
 - `番茄钟循环`
-- `数据设置`
+- `数据与备份`
 - `aiValidationResult`
-- `notifyFocusReminderInterval`
+- `useSettingsAutosave`
+- `DaylightThemeRail`
 - `focus.pomodoro`
 - `pomodoroEnabled`
 

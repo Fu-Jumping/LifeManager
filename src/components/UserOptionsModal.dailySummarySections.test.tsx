@@ -1,71 +1,17 @@
 import { App as AntdApp } from 'antd';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mergeSettingsWithBase, normalizeSettings } from '../shared/settings';
 import UserOptionsModal from './UserOptionsModal';
 
 const USER_OPTIONS_SETTINGS_TIMEOUT_MS = 60000;
 
-const { saveSettingsMock, dndState } = vi.hoisted(() => ({
-  saveSettingsMock: vi.fn(async (settings) => ({
-    settings,
-  })),
-  dndState: {
-    latestOnDragEnd: null as ((result: {
-      draggableId: string;
-      source: { droppableId: string; index: number };
-      destination: { droppableId: string; index: number } | null;
-    }) => void) | null,
-  },
-}));
-
-vi.mock('../commands/settings', () => ({
-  saveSettings: saveSettingsMock,
-}));
-
-vi.mock('@hello-pangea/dnd', () => ({
-  DragDropContext: ({ children, onDragEnd }: { children: React.ReactNode; onDragEnd: typeof dndState.latestOnDragEnd }) => {
-    dndState.latestOnDragEnd = onDragEnd;
-    return <div data-testid="mock-daily-summary-dnd">{children}</div>;
-  },
-  Droppable: ({
-    children,
-    droppableId,
-  }: {
-    children: (provided: {
-      innerRef: () => void;
-      droppableProps: Record<string, unknown>;
-      placeholder: React.ReactNode;
-    }, snapshot: { isDraggingOver: boolean }) => React.ReactNode;
-    droppableId: string;
-  }) => children({
-    innerRef: () => undefined,
-    droppableProps: { 'data-droppable-id': droppableId },
-    placeholder: null,
-  }, { isDraggingOver: false }),
-  Draggable: ({
-    children,
-    draggableId,
-  }: {
-    children: (provided: {
-      innerRef: () => void;
-      draggableProps: { style: Record<string, never> };
-      dragHandleProps: Record<string, unknown>;
-    }, snapshot: { isDragging: boolean }) => React.ReactNode;
-    draggableId: string;
-    index: number;
-  }) => children({
-    innerRef: () => undefined,
-    draggableProps: { style: {} },
-    dragHandleProps: { 'data-drag-handle-id': draggableId },
-  }, { isDragging: false }),
-}));
-
-vi.mock('../services/db', () => {
+const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
   const settings = {
     general: {
       username: 'User',
-      theme: 'auto',
+      theme: 'emerald',
       signature: 'sig',
       exportPath: 'C:\\Exports',
       greetings: {},
@@ -107,34 +53,49 @@ vi.mock('../services/db', () => {
       },
     },
   };
-
+  const state = { current: settings };
   return {
-    DEFAULT_SETTINGS: settings,
-    normalizeSettings: vi.fn((value) => ({ settings: value ?? settings, userSettings: {}, deviceSettings: {} })),
-    getDB: vi.fn(async () => ({
-      tasks: [],
-      habits: [],
-      habitRecords: [],
-      focusLogs: [],
-      progressRecords: [],
-      countdowns: [],
-      journals: {},
-      dailyStats: [],
-      courses: [],
-      courseExceptions: [],
-      semesters: [],
-      weeklyReviews: [],
-      sleepRecords: [],
-      dietRecords: [],
-      waterRecords: [],
-      settings,
-    })),
-    updateDB: vi.fn(async () => ({})),
-    clearAllData: vi.fn(async () => ({})),
-    replaceAllData: vi.fn(async () => ({})),
-    DB_UPDATED_EVENT: 'lifemanager:db-updated',
+    saveSettingsMock: vi.fn(),
+    settingsFixture: state,
   };
 });
+
+vi.mock('../commands/settings', () => ({
+  saveSettings: saveSettingsMock,
+}));
+
+vi.mock('../services/db', () => ({
+  get DEFAULT_SETTINGS() {
+    return settingsFixture.current;
+  },
+  normalizeSettings: vi.fn((value) => ({
+    settings: value ?? settingsFixture.current,
+    userSettings: {},
+    deviceSettings: {},
+  })),
+  getDB: vi.fn(async () => ({
+    tasks: [],
+    habits: [],
+    habitRecords: [],
+    focusLogs: [],
+    progressRecords: [],
+    countdowns: [],
+    journals: {},
+    dailyStats: [],
+    courses: [],
+    courseExceptions: [],
+    semesters: [],
+    weeklyReviews: [],
+    sleepRecords: [],
+    dietRecords: [],
+    waterRecords: [],
+    settings: settingsFixture.current,
+  })),
+  updateDB: vi.fn(async () => ({})),
+  clearAllData: vi.fn(async () => ({})),
+  replaceAllData: vi.fn(async () => ({})),
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+}));
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -150,8 +111,8 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-if (!(globalThis as any).ResizeObserver) {
-  (globalThis as any).ResizeObserver = class {
+if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -161,9 +122,16 @@ if (!(globalThis as any).ResizeObserver) {
 describe('UserOptionsModal daily summary sections', () => {
   beforeEach(() => {
     saveSettingsMock.mockClear();
-    dndState.latestOnDragEnd = null;
-    (window as any).electronAPI = {
-      getAppVersion: vi.fn(async () => '2.2.1'),
+    saveSettingsMock.mockImplementation(async (patch) => {
+      const merged = mergeSettingsWithBase(
+        normalizeSettings(settingsFixture.current).settings,
+        patch,
+      );
+      settingsFixture.current = merged;
+      return normalizeSettings(merged);
+    });
+    (window as { electronAPI?: unknown }).electronAPI = {
+      getAppVersion: vi.fn(async () => '2.3.0'),
     };
   });
 
@@ -172,104 +140,84 @@ describe('UserOptionsModal daily summary sections', () => {
     vi.clearAllMocks();
   });
 
-  it('loads and saves daily summary section visibility settings through the display settings drag layout', async () => {
+  it('renders the 2x4 clickable switch grid, count text, and auto-saves individual toggles', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="display" />
       </AntdApp>,
     );
 
-    expect(await screen.findByRole('tab', { name: /基础设置/ }, {
+    expect(await screen.findByRole('tab', { name: /通用/ }, {
       timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
     })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /时间设置/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /数据设置/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /时间与日程/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /数据与备份/ })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /提醒与通知/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /显示设置/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /外观/ })).toHaveAttribute('aria-selected', 'true');
 
-    expect(screen.queryByText('自动切换')).not.toBeInTheDocument();
-    expect(screen.queryByText(['深', '壤'].join(''))).not.toBeInTheDocument();
+    const grid = await screen.findByTestId('daily-summary-toggle-grid');
+    expect(screen.getByTestId('daily-summary-count')).toHaveTextContent('已显示 7 / 8');
 
-    expect(screen.queryByRole('tab', { name: /^每日总结$/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('效果预览')).not.toBeInTheDocument();
+    const focusCell = within(grid).getByTestId('daily-summary-section-card-focus');
+    const tasksCell = within(grid).getByTestId('daily-summary-section-card-tasks');
 
-    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible', undefined, {
-      timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
-    });
-    const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
+    expect(within(focusCell).getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+    expect(within(tasksCell).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
 
-    expect(within(visibleDropzone).getByText('待办清单')).toBeInTheDocument();
-    expect(within(visibleDropzone).getByText('明日计划')).toBeInTheDocument();
-    expect(screen.queryByText('任务板块')).not.toBeInTheDocument();
-    expect(screen.queryByText('明天任务')).not.toBeInTheDocument();
-
-    expect(within(visibleDropzone).getByTestId('daily-summary-section-card-tasks')).toBeInTheDocument();
-    expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-focus')).toBeInTheDocument();
-
-    await act(async () => {
-      dndState.latestOnDragEnd?.({
-        draggableId: 'focus',
-        source: { droppableId: 'hidden', index: 0 },
-        destination: { droppableId: 'visible', index: 0 },
-      });
-      dndState.latestOnDragEnd?.({
-        draggableId: 'tasks',
-        source: { droppableId: 'visible', index: 0 },
-        destination: { droppableId: 'hidden', index: 0 },
-      });
-    });
+    // 点击整格标签区域应只触发一次切换
+    fireEvent.click(within(focusCell).getByText('今日专注'));
 
     await waitFor(() => {
-      expect(within(visibleDropzone).getByTestId('daily-summary-section-card-focus')).toBeInTheDocument();
-      expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-tasks')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-
-    await waitFor(() => {
+      expect(within(focusCell).getByRole('switch')).toHaveAttribute('aria-checked', 'true');
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          dailySummary: {
-            sections: expect.objectContaining({
-              focus: true,
-              tasks: false,
-            }),
-          },
+          dailySummary: expect.objectContaining({
+            sections: expect.objectContaining({ focus: true }),
+          }),
         }),
       );
+    });
+
+    // 再点开关本身关闭「待办清单」
+    fireEvent.click(within(tasksCell).getByRole('switch'));
+    await waitFor(() => {
+      expect(within(tasksCell).getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      expect(saveSettingsMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          dailySummary: expect.objectContaining({
+            sections: expect.objectContaining({ tasks: false }),
+          }),
+        }),
+      );
+      expect(settingsFixture.current.dailySummary.sections).toMatchObject({
+        focus: true,
+        tasks: false,
+      });
     });
   }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
 
-  it('toggles daily summary section card via click and saves updated visibility', async () => {
+  it('restores all hidden sections via the 全部显示 button', async () => {
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => {}} initialTab="display" />
       </AntdApp>,
     );
 
-    const visibleDropzone = await screen.findByTestId('daily-summary-dropzone-visible', undefined, {
+    const showAllBtn = await screen.findByRole('button', { name: '全部显示' }, {
       timeout: USER_OPTIONS_SETTINGS_TIMEOUT_MS,
     });
-    const hiddenDropzone = screen.getByTestId('daily-summary-dropzone-hidden');
-
-    const sleepCard = within(visibleDropzone).getByTestId('daily-summary-section-card-sleep');
-    fireEvent.click(sleepCard);
+    fireEvent.click(showAllBtn);
 
     await waitFor(() => {
-      expect(within(hiddenDropzone).getByTestId('daily-summary-section-card-sleep')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
-    await waitFor(() => {
+      expect(screen.getByTestId('daily-summary-count')).toHaveTextContent('已显示 8 / 8');
       expect(saveSettingsMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          dailySummary: {
-            sections: expect.objectContaining({
-              sleep: false,
-            }),
-          },
+          dailySummary: expect.objectContaining({
+            sections: expect.objectContaining({ focus: true }),
+          }),
         }),
       );
     });
+    expect(screen.queryByRole('button', { name: '全部显示' })).not.toBeInTheDocument();
   }, USER_OPTIONS_SETTINGS_TIMEOUT_MS);
 });

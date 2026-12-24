@@ -163,6 +163,19 @@
     max-height 240ms var(--lm-paper-ease);
 }
 
+.paper-modal__shell--frameless {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.paper-modal__shell--frameless.paper-modal__shell--fixed-footer {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.paper-modal__shell--fixed-height {
+  height: min(86vh, 790px);
+  max-height: min(86vh, 790px);
+}
+
 .paper-modal-root .paper-modal--closing .paper-modal__shell,
 .paper-modal__shell.paper-modal__shell--closing {
   transition: height 240ms var(--lm-paper-ease);
@@ -598,6 +611,11 @@
   }
 
   .paper-modal__shell {
+    max-height: calc(100vh - 42px);
+  }
+
+  .paper-modal__shell--fixed-height {
+    height: calc(100vh - 42px);
     max-height: calc(100vh - 42px);
   }
 
