@@ -151,6 +151,11 @@ export function useTaskManagerActions({
           destination.droppableId === 'other'
             ? undefined
             : (destination.droppableId as TaskScene);
+        if (targetTask.occurrenceMeta) {
+          await patchTask(targetTask.id, (latest) => ({ ...latest, scene: nextScene }));
+          await onRefreshData?.();
+          return;
+        }
         const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
         if (patchResult.tasks) {
           setTasks(patchResult.tasks);

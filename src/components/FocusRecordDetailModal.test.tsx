@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import FocusRecordDetailModal from './FocusRecordDetailModal';
+import SupplementaryFocusModal from './SupplementaryFocusModal';
 import { getDB } from '../services/db';
-import { replaceFocusSession } from '../commands/focus';
+import { addFocusSession, replaceFocusSession } from '../commands/focus';
 
 vi.mock('./MarkdownEditor', () => ({
   default: ({ value, onChange }: { value: string; onChange: (value?: string) => void }) => (
@@ -19,6 +20,7 @@ vi.mock('../services/db', () => ({
 }));
 
 vi.mock('../commands/focus', () => ({
+  addFocusSession: vi.fn(),
   replaceFocusSession: vi.fn(),
   deleteFocusSession: vi.fn(),
 }));
@@ -298,5 +300,125 @@ describe('FocusRecordDetailModal', () => {
       { excludeIds: ['focus-night'], dayStartHour: 4, draftDateKind: 'logical' },
     );
     expect(conflictSpy.mock.calls[0][2]).not.toHaveProperty('excludeSessionIds');
+  }, 60000);
+
+  it('CALFOC-4: allows editing system-split dayStartHour boundary logs (23:30-04:00 / 02:00-04:00) and logging supplementary boundary entries when dayStartHour=4', async () => {
+    const errorSpy = vi.fn();
+    const successSpy = vi.fn();
+    const useAppSpy = vi.spyOn(AntdApp, 'useApp').mockReturnValue({
+      message: { error: errorSpy, success: successSpy } as any,
+      modal: {} as any,
+      notification: {} as any,
+    });
+    (addFocusSession as any).mockResolvedValue(undefined);
+
+    const setTimeInput = (input: HTMLElement, value: string) => {
+      fireEvent.mouseDown(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+      fireEvent.blur(input);
+    };
+
+    const splitFirstSlice = {
+      id: 'focus-split-1',
+      sessionId: 'session-split-1',
+      date: '2026-04-10',
+      startTime: '23:30',
+      endTime: '04:00',
+      duration: 270,
+      tag: '通宵学习第一段',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [{ id: 'task-1', title: 'Task One', deletedAt: undefined }],
+      habits: [{ id: 'habit-1', title: 'Habit One', archived: false }],
+      focusLogs: [splitFirstSlice],
+      settings: { schedule: { dayStartHour: 4 } },
+    });
+
+    try {
+      const { unmount } = render(
+        <AntdApp>
+          <FocusRecordDetailModal
+            visible
+            onCancel={vi.fn()}
+            onSuccess={vi.fn()}
+            record={splitFirstSlice}
+          />
+        </AntdApp>,
+      );
+
+      const detailModal = await screen.findByRole('dialog');
+      await waitFor(() => {
+        const crossBox = within(detailModal).getByRole('checkbox', { name: /跨午夜/ }) as HTMLInputElement;
+        expect(crossBox.checked).toBe(false);
+      });
+
+      // 编辑笔记后点击更新：不得被校验拒绝
+      fireEvent.change(within(detailModal).getByTestId('markdown-editor'), {
+        target: { value: '补充总结笔记' },
+      });
+      fireEvent.click(within(detailModal).getByRole('button', { name: /更\s*新/ }));
+
+      await waitFor(() => {
+        expect(replaceFocusSession).toHaveBeenCalledWith(
+          'focus-split-1',
+          expect.objectContaining({
+            date: '2026-04-10',
+            startTime: '23:30',
+            endTime: '04:00',
+            duration: 270,
+            content: '补充总结笔记',
+          }),
+          { dateKind: 'logical' },
+        );
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 修改开始时间为 02:00（结束仍为 04:00）：自动计算正时长 120 分钟
+      const detailTimeInputs = within(detailModal).getAllByPlaceholderText('选择时间');
+      setTimeInput(detailTimeInputs[0], '02:00');
+      await waitFor(() => {
+        expect(within(detailModal).getByRole('spinbutton')).toHaveValue('120');
+      });
+      unmount();
+
+      // SupplementaryFocusModal：dayStartHour=4 下录入 02:00-04:00 不勾选跨午夜也能通过校验并保存
+      errorSpy.mockClear();
+      render(
+        <AntdApp>
+          <SupplementaryFocusModal
+            visible
+            onCancel={vi.fn()}
+            onSuccess={vi.fn()}
+          />
+        </AntdApp>,
+      );
+
+      const supModal = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(getDB).toHaveBeenCalled();
+      });
+      const supTimeInputs = within(supModal).getAllByPlaceholderText('选择时间');
+      setTimeInput(supTimeInputs[0], '02:00');
+      setTimeInput(supTimeInputs[1], '04:00');
+      await waitFor(() => {
+        expect(within(supModal).getByRole('spinbutton')).toHaveValue('120');
+      });
+
+      fireEvent.click(within(supModal).getByRole('button', { name: /保存记录/ }));
+      await waitFor(() => {
+        expect(addFocusSession).toHaveBeenCalledWith(
+          expect.objectContaining({
+            startTime: '02:00',
+            endTime: '04:00',
+            duration: 120,
+          }),
+          { dateKind: 'logical' },
+        );
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      useAppSpy.mockRestore();
+    }
   }, 60000);
 });

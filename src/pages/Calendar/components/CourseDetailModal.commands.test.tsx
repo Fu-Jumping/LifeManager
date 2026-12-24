@@ -526,4 +526,86 @@ describe('CourseDetailModal command wiring', () => {
     expect(screen.getByText('08:30 AM - 09:30 AM')).toBeInTheDocument();
     expect(screen.queryByText('Before class task')).not.toBeInTheDocument();
   });
+
+  it('CALFOC-1: isolates multi-slot same-day notes by originalStartTime and resolves cross-day rescheduled courses onto originalDate', async () => {
+    const course = {
+      id: 'course-multi',
+      name: 'Linear Algebra',
+      color: '#1677ff',
+      schedule: [
+        { id: 'slot-am', dayOfWeek: 1, startTime: '09:00', endTime: '10:30', location: 'A101', weekType: 'all' as const, startWeek: 1, endWeek: 20 },
+        { id: 'slot-pm', dayOfWeek: 1, startTime: '14:00', endTime: '15:30', location: 'A102', weekType: 'all' as const, startWeek: 1, endWeek: 20 },
+      ],
+      semesterId: 'semester-1',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+    };
+    const exceptions = [
+      {
+        id: 'note-am',
+        courseId: 'course-multi',
+        originalDate: '2026-03-16',
+        originalStartTime: '09:00',
+        type: 'note' as const,
+        note: '早课专属备注',
+        createdAt: '2026-03-15T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'mod-pm',
+        courseId: 'course-multi',
+        originalDate: '2026-03-16',
+        originalStartTime: '14:00',
+        type: 'modify' as const,
+        newDate: '2026-03-17',
+        newStartTime: '16:00',
+        newEndTime: '17:30',
+        newLocation: 'C301',
+        createdAt: '2026-03-15T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    render(
+      <AntdApp>
+        <CourseDetailModal
+          visible
+          onCancel={() => undefined}
+          course={course}
+          schedule={course.schedule[1]}
+          date="2026-03-17"
+          originalDate="2026-03-16"
+          exceptions={exceptions}
+          tasks={[]}
+          onEditCourse={() => undefined}
+          onAddTask={() => undefined}
+          onRefresh={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    // 下午课已跨日改至 03-17 16:00-17:30 C301，且不应串读早课的 09:00 备注
+    expect(await screen.findByText('16:00 - 17:30')).toBeInTheDocument();
+    expect(screen.getByText('C301')).toBeInTheDocument();
+    expect(screen.queryByText('早课专属备注')).not.toBeInTheDocument();
+    expect(screen.getByText('暂无课程备注')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('course-detail-note-edit'));
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: '补课带习题册' } });
+    fireEvent.click(screen.getByTestId('course-detail-note-save'));
+
+    await waitFor(() => {
+      expect(saveCourseExceptionMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courseId: 'course-multi',
+          originalDate: '2026-03-16',
+          originalStartTime: '14:00',
+          type: 'note',
+          note: '补课带习题册',
+        }),
+      );
+    });
+  });
 });

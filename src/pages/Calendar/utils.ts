@@ -247,27 +247,74 @@ export interface ResolvedCourseExceptions {
     note?: CourseException;
 }
 
+const getIsoWeekdayFromDayjs = (day: dayjs.Dayjs): number => {
+    const dow = day.day();
+    return dow === 0 ? 7 : dow;
+};
+
+const getIsoWeekdayFromDateStr = (dateStr: string): number | null => {
+    if (!isValidCalendarDate(dateStr)) return null;
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    return dow === 0 ? 7 : dow;
+};
+
+const weekdayMatchesSchedule = (scheduleDayOfWeek: number, isoWeekday: number): boolean => (
+    scheduleDayOfWeek === isoWeekday || (isoWeekday === 7 && scheduleDayOfWeek === 0)
+);
+
+export const courseExceptionMatchesSlot = (
+    exception: Pick<CourseException, 'originalStartTime'>,
+    slotStartTime?: string,
+): boolean => {
+    const origStart = typeof exception.originalStartTime === 'string'
+        ? exception.originalStartTime.trim()
+        : '';
+    const targetStart = typeof slotStartTime === 'string' ? slotStartTime.trim() : '';
+    if (!origStart || !targetStart) {
+        return true;
+    }
+    return origStart === targetStart;
+};
+
 export const resolveCourseExceptionsForDate = (
     courseExceptions: CourseException[],
     courseId: string,
     dateStr: string,
+    slotStartTime?: string,
 ): ResolvedCourseExceptions => {
-    let cancel: CourseException | undefined;
-    let modify: CourseException | undefined;
-    let note: CourseException | undefined;
+    const targetStart = typeof slotStartTime === 'string' ? slotStartTime.trim() : '';
+    let exactCancel: CourseException | undefined;
+    let fallbackCancel: CourseException | undefined;
+    let exactModify: CourseException | undefined;
+    let fallbackModify: CourseException | undefined;
+    let exactNote: CourseException | undefined;
+    let fallbackNote: CourseException | undefined;
 
     for (const item of courseExceptions) {
         if (item.deletedAt || item.courseId !== courseId || item.originalDate !== dateStr) {
             continue;
         }
+        const origStart = typeof item.originalStartTime === 'string' ? item.originalStartTime.trim() : '';
+        if (targetStart && origStart && origStart !== targetStart) {
+            continue;
+        }
+        const isExact = Boolean(targetStart && origStart === targetStart);
         if (item.type === 'cancel') {
-            cancel = item;
+            if (isExact) exactCancel = item;
+            else fallbackCancel = item;
         } else if (item.type === 'modify') {
-            modify = item;
+            if (isExact) exactModify = item;
+            else fallbackModify = item;
         } else if (item.type === 'note') {
-            note = item;
+            if (isExact) exactNote = item;
+            else fallbackNote = item;
         }
     }
+
+    const cancel = exactCancel ?? fallbackCancel;
+    const modify = exactModify ?? fallbackModify;
+    const note = exactNote ?? fallbackNote;
 
     return {
         primary: cancel ?? modify ?? note,
@@ -281,9 +328,13 @@ export interface ResolvedCourseSession {
     course: Course;
     schedule: CourseSchedule;
     dateStr: string;
+    originalDate?: string;
     startTime: string;
     endTime: string;
     location: string;
+    modifyException?: CourseException;
+    noteException?: CourseException;
+    isRescheduledIn?: boolean;
 }
 
 export const resolveActiveCourseSessionsForWeek = (
@@ -293,30 +344,243 @@ export const resolveActiveCourseSessionsForWeek = (
     courseExceptions: CourseException[] = [],
     semester?: Semester | null,
     semesters?: Semester[] | null,
+    startOfWeek: 0 | 1 = 1,
 ): ResolvedCourseSession[] => {
     const sessions: ResolvedCourseSession[] = [];
-    courses.forEach((course) => {
-        if (!isCourseVisibleInSemester(course, semester, semesters)) return;
+    const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
+    const activeCourses = courses.filter((course) => isCourseVisibleInSemester(course, semester, semesters));
+    const activeCourseById = new Map(activeCourses.map((course) => [course.id, course] as const));
+    const activeExceptions = courseExceptions.filter((item) => !item.deletedAt);
+
+    activeCourses.forEach((course) => {
         course.schedule.forEach((schedule) => {
             if (!isCourseScheduleActiveInSemesterWeek(schedule, weekNum, semester)) return;
-            const day = weekDays.find((entry) => ((entry.day() + 6) % 7) + 1 === schedule.dayOfWeek);
-            if (!day) return;
-            const dateStr = day.format('YYYY-MM-DD');
-            const resolved = resolveCourseExceptionsForDate(courseExceptions, course.id, dateStr);
-            if (resolved.cancel) return;
-            const modify = resolved.modify;
-            const note = resolved.note;
-            sessions.push({
-                course,
-                schedule,
-                dateStr,
-                startTime: modify?.newStartTime || schedule.startTime,
-                endTime: modify?.newEndTime || schedule.endTime,
-                location: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
+            weekDays.forEach((day) => {
+                if (!weekdayMatchesSchedule(schedule.dayOfWeek, getIsoWeekdayFromDayjs(day))) return;
+                const dateStr = day.format('YYYY-MM-DD');
+                const resolved = resolveCourseExceptionsForDate(
+                    activeExceptions,
+                    course.id,
+                    dateStr,
+                    schedule.startTime,
+                );
+                if (resolved.cancel) return;
+                const modify = resolved.modify;
+                if (modify?.newDate && isValidCalendarDate(modify.newDate) && modify.newDate !== dateStr) {
+                    return;
+                }
+                const note = resolved.note;
+                sessions.push({
+                    course,
+                    schedule,
+                    dateStr,
+                    originalDate: dateStr,
+                    startTime: modify?.newStartTime || schedule.startTime,
+                    endTime: modify?.newEndTime || schedule.endTime,
+                    location: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
+                    modifyException: modify,
+                    noteException: note,
+                    isRescheduledIn: false,
+                });
             });
         });
     });
+
+    // 补齐从其他日期通过 modify(newDate) 调入本周（含学期外补课周）的课程时段，语义与 sharedCourseSchedule.ts 保持一致。
+    const emittedMovedKeys = new Set<string>();
+    activeExceptions.forEach((ex) => {
+        if (
+            ex.type !== 'modify'
+            || !ex.newDate
+            || !isValidCalendarDate(ex.newDate)
+            || !weekDateSet.has(ex.newDate)
+            || ex.originalDate === ex.newDate
+        ) {
+            return;
+        }
+        const course = activeCourseById.get(ex.courseId);
+        if (!course) return;
+
+        const origWeekday = getIsoWeekdayFromDateStr(ex.originalDate);
+        const origDaySlots = (course.schedule ?? []).filter((slot) => {
+            if (origWeekday !== null && !weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)) {
+                return false;
+            }
+            return courseExceptionMatchesSlot(ex, slot.startTime);
+        });
+        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
+            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
+            : 0;
+        const activeOrigDaySlots = semester && origDaySlots.length > 1
+            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, semester))
+            : origDaySlots;
+        const matchedOriginSlots = activeOrigDaySlots.length > 0 ? activeOrigDaySlots : origDaySlots;
+        const fallbackSlots = matchedOriginSlots.length > 0
+            ? matchedOriginSlots
+            : (course.schedule ?? []).filter((slot) => courseExceptionMatchesSlot(ex, slot.startTime)).slice(0, 1);
+
+        if (fallbackSlots.length === 0) {
+            const resolvedFallback = resolveCourseExceptionsForDate(
+                activeExceptions,
+                course.id,
+                ex.originalDate,
+                ex.originalStartTime,
+            );
+            if (resolvedFallback.cancel || resolvedFallback.modify?.id !== ex.id) {
+                return;
+            }
+            const dedupeKey = `${course.id}::${ex.originalDate}::fallback::${ex.id}`;
+            if (emittedMovedKeys.has(dedupeKey)) return;
+            emittedMovedKeys.add(dedupeKey);
+            const targetWeekday = getIsoWeekdayFromDateStr(ex.newDate) ?? 1;
+            const syntheticSchedule: CourseSchedule = {
+                id: `exception-slot-${ex.id}`,
+                dayOfWeek: targetWeekday,
+                startTime: ex.newStartTime || ex.originalStartTime || '08:00',
+                endTime: ex.newEndTime || '09:30',
+                location: ex.newLocation || course.defaultLocation || '',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: semester?.totalWeeks || 20,
+            };
+            sessions.push({
+                course,
+                schedule: syntheticSchedule,
+                dateStr: ex.newDate,
+                originalDate: ex.originalDate,
+                startTime: ex.newStartTime || syntheticSchedule.startTime,
+                endTime: ex.newEndTime || syntheticSchedule.endTime,
+                location: ex.newLocation || resolvedFallback.note?.newLocation || course.defaultLocation || '',
+                modifyException: ex,
+                noteException: resolvedFallback.note,
+                isRescheduledIn: true,
+            });
+            return;
+        }
+
+        fallbackSlots.forEach((matchedSlot) => {
+            const resolvedSlot = resolveCourseExceptionsForDate(
+                activeExceptions,
+                course.id,
+                ex.originalDate,
+                matchedSlot.startTime,
+            );
+            if (resolvedSlot.cancel || resolvedSlot.modify?.id !== ex.id) {
+                return;
+            }
+            const slotKey = matchedSlot.id || `${matchedSlot.dayOfWeek}-${matchedSlot.startTime}`;
+            const dedupeKey = `${course.id}::${ex.originalDate}::${slotKey}::${ex.newDate}`;
+            if (emittedMovedKeys.has(dedupeKey)) return;
+            emittedMovedKeys.add(dedupeKey);
+            sessions.push({
+                course,
+                schedule: matchedSlot,
+                dateStr: ex.newDate!,
+                originalDate: ex.originalDate,
+                startTime: ex.newStartTime || matchedSlot.startTime,
+                endTime: ex.newEndTime || matchedSlot.endTime,
+                location: ex.newLocation || resolvedSlot.note?.newLocation || matchedSlot.location || course.defaultLocation || '',
+                modifyException: ex,
+                noteException: resolvedSlot.note,
+                isRescheduledIn: true,
+            });
+        });
+    });
+
     return sessions;
+};
+
+export const buildCalendarTaskScheduleUpdate = (
+    latest: Task,
+    options: {
+        date: string;
+        startTime?: string;
+        endTime?: string;
+        nowIso?: string;
+    },
+): Task => {
+    const nowIso = options.nowIso ?? new Date().toISOString();
+    const timeFields = {
+        startTime: options.startTime,
+        endTime: options.endTime,
+    };
+
+    if (latest.occurrenceMeta) {
+        return {
+            ...latest,
+            startDate: options.date,
+            planDate: options.date,
+            ...timeFields,
+            updatedAt: nowIso,
+        };
+    }
+
+    if (latest.dateMode === 'progress') {
+        return {
+            ...latest,
+            startDate: options.date,
+            planDate: options.date,
+            dateMode: 'progress',
+            endDate: latest.endDate,
+            ...timeFields,
+            updatedAt: nowIso,
+        };
+    }
+
+    if (latest.dateMode === 'range') {
+        const hasValidRange = Boolean(
+            latest.startDate
+            && latest.endDate
+            && isValidCalendarDate(latest.startDate)
+            && isValidCalendarDate(latest.endDate)
+            && latest.endDate >= latest.startDate,
+        );
+        if (hasValidRange) {
+            const insideRange = options.date >= latest.startDate! && options.date <= latest.endDate!;
+            if (insideRange) {
+                return {
+                    ...latest,
+                    dateMode: 'range',
+                    startDate: latest.startDate,
+                    endDate: latest.endDate,
+                    ...timeFields,
+                    updatedAt: nowIso,
+                };
+            }
+            const spanDays = dayjs(latest.endDate!).diff(dayjs(latest.startDate!), 'day');
+            const nextEndDate = isValidCalendarDate(options.date)
+                ? dayjs(options.date).add(Math.max(0, spanDays), 'day').format('YYYY-MM-DD')
+                : latest.endDate;
+            return {
+                ...latest,
+                dateMode: 'range',
+                startDate: options.date,
+                planDate: options.date,
+                endDate: nextEndDate,
+                ...timeFields,
+                updatedAt: nowIso,
+            };
+        }
+        return {
+            ...latest,
+            dateMode: 'range',
+            startDate: options.date,
+            planDate: options.date,
+            endDate: latest.endDate,
+            ...timeFields,
+            updatedAt: nowIso,
+        };
+    }
+
+    return {
+        ...latest,
+        startDate: options.date,
+        planDate: options.date,
+        dateMode: 'single',
+        endDate: undefined,
+        ...timeFields,
+        updatedAt: nowIso,
+    };
 };
 
 export const taskMatchesDate = (task: Task, dateStr: string): boolean => {

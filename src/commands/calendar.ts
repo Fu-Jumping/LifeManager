@@ -105,20 +105,43 @@ const normalizeCourseForSave = (
     : existingCourse?.deletedAt ?? null,
 });
 
+const getExceptionSlotKey = (
+  item?: Pick<CourseException, 'originalStartTime'>,
+): string => (typeof item?.originalStartTime === 'string' ? item.originalStartTime.trim() : '');
+
 const normalizeCourseExceptionForSave = (
   courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
     Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
   nowIso: string,
   existingCourseException?: CourseException,
-): CourseException => ({
-  ...(existingCourseException ?? {}),
-  ...courseException,
-  createdAt: courseException.createdAt ?? existingCourseException?.createdAt ?? nowIso,
-  updatedAt: nowIso,
-  deletedAt: courseException.deletedAt !== undefined
-    ? courseException.deletedAt
-    : existingCourseException?.deletedAt ?? null,
-});
+): CourseException => {
+  const normalized: CourseException = {
+    ...(existingCourseException ?? {}),
+    ...courseException,
+    createdAt: courseException.createdAt ?? existingCourseException?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    deletedAt: courseException.deletedAt !== undefined
+      ? courseException.deletedAt
+      : existingCourseException?.deletedAt ?? null,
+  };
+  if (typeof normalized.originalStartTime === 'string') {
+    const trimmed = normalized.originalStartTime.trim();
+    if (trimmed) {
+      normalized.originalStartTime = trimmed;
+    } else {
+      delete normalized.originalStartTime;
+    }
+  }
+  if (typeof normalized.newDate === 'string') {
+    const trimmed = normalized.newDate.trim();
+    if (trimmed) {
+      normalized.newDate = trimmed;
+    } else {
+      delete normalized.newDate;
+    }
+  }
+  return normalized;
+};
 
 export const createCalendarCommands = (
   deps: { calendarRepository?: CalendarRepository } = {},
@@ -256,13 +279,19 @@ export const createCalendarCommands = (
     const byId = courseExceptions.find(
       (item) => item.id === courseException.id,
     );
+    const targetSlotKey = getExceptionSlotKey({
+      originalStartTime: courseException.originalStartTime !== undefined
+        ? courseException.originalStartTime
+        : byId?.originalStartTime,
+    });
     const sameSlotActive = isSingleSlotExceptionType(courseException.type) && !courseException.deletedAt
       ? courseExceptions.filter(
           (item) =>
             !item.deletedAt
             && item.courseId === courseException.courseId
             && item.originalDate === courseException.originalDate
-            && item.type === courseException.type,
+            && item.type === courseException.type
+            && getExceptionSlotKey(item) === targetSlotKey,
         )
       : [];
     const existingCourseException = byId ?? sameSlotActive[0];
@@ -317,6 +346,7 @@ export const createCalendarCommands = (
     }
     const courseExceptions = await repository.readCourseExceptions();
     const target = courseExceptions.find((item) => item.id === courseExceptionId);
+    const targetSlotKey = getExceptionSlotKey(target);
     const shouldDedupeSlot = Boolean(
       target && isSingleSlotExceptionType(target.type),
     );
@@ -331,7 +361,8 @@ export const createCalendarCommands = (
         && !courseException.deletedAt
         && courseException.courseId === target.courseId
         && courseException.originalDate === target.originalDate
-        && courseException.type === target.type,
+        && courseException.type === target.type
+        && getExceptionSlotKey(courseException) === targetSlotKey,
       );
       if (!isTarget && !isDuplicateActiveSlot) {
         return courseException;

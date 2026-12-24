@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import dayjs from 'dayjs';
-import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from './focusLogForm';
+import {
+  buildFocusLogDraftFromForm,
+  findFocusLogConflicts,
+  isFocusLogDraftInFuture,
+  isLogicalDayEndBoundary,
+  resolveFocusFormTimeRange,
+} from './focusLogForm';
 
 describe('focusLogForm', () => {
   it('treats the selected date as the end date when only endTime is provided', () => {
@@ -217,5 +223,95 @@ describe('focusLogForm', () => {
       duration: 60,
       tag: 'Over Span',
     })).toThrow('专注时长不能超过起止时间跨度');
+  });
+
+  it('CALFOC-4: supports dayStartHour (0..12) end-boundary ranges without requiring allowCrossMidnight', () => {
+    expect(isLogicalDayEndBoundary('04:00', 4, 'logical')).toBe(true);
+    expect(isLogicalDayEndBoundary('04:00', 4, 'physical')).toBe(false);
+    expect(isLogicalDayEndBoundary('00:00', 0, 'logical')).toBe(false);
+    expect(isLogicalDayEndBoundary('12:00', 12, 'logical')).toBe(true);
+
+    const lateSplitFirstSlice = resolveFocusFormTimeRange({
+      date: '2026-04-10',
+      startTime: '23:30',
+      endTime: '04:00',
+      allowCrossMidnight: false,
+      dayStartHour: 4,
+      dateKind: 'logical',
+    });
+    expect(lateSplitFirstSlice).toMatchObject({
+      ok: true,
+      durationMinutes: 270,
+      isLogicalEndBoundary: true,
+    });
+
+    const earlyMorningToBoundary = resolveFocusFormTimeRange({
+      date: '2026-04-10',
+      startTime: '02:00',
+      endTime: '04:00',
+      allowCrossMidnight: false,
+      dayStartHour: 4,
+      dateKind: 'logical',
+    });
+    expect(earlyMorningToBoundary).toMatchObject({
+      ok: true,
+      durationMinutes: 120,
+      isLogicalEndBoundary: true,
+    });
+
+    const noonBoundary = resolveFocusFormTimeRange({
+      date: '2026-04-10',
+      startTime: '09:30',
+      endTime: '12:00',
+      allowCrossMidnight: false,
+      dayStartHour: 12,
+      dateKind: 'logical',
+    });
+    expect(noonBoundary).toMatchObject({
+      ok: true,
+      durationMinutes: 150,
+      isLogicalEndBoundary: true,
+    });
+
+    // 等于自身起止时刻仍拒绝
+    const sameBoundary = resolveFocusFormTimeRange({
+      date: '2026-04-10',
+      startTime: '04:00',
+      endTime: '04:00',
+      allowCrossMidnight: false,
+      dayStartHour: 4,
+      dateKind: 'logical',
+    });
+    expect(sameBoundary).toMatchObject({ ok: false, reason: 'same' });
+
+    // 超过换日点（02:00-04:30）未勾选跨午夜仍拒绝
+    const pastBoundary = resolveFocusFormTimeRange({
+      date: '2026-04-10',
+      startTime: '02:00',
+      endTime: '04:30',
+      allowCrossMidnight: false,
+      dayStartHour: 4,
+      dateKind: 'logical',
+    });
+    expect(pastBoundary).toMatchObject({ ok: false, reason: 'end_before_start' });
+
+    // buildFocusLogDraftFromForm 直接构出有效草稿
+    const draft1 = buildFocusLogDraftFromForm(
+      {
+        date: '2026-04-10',
+        startTime: '23:30',
+        endTime: '04:00',
+        duration: 270,
+        tag: '系统切片第一段',
+        allowCrossMidnight: false,
+      },
+      { dayStartHour: 4, dateKind: 'logical' },
+    );
+    expect(draft1).toMatchObject({
+      date: '2026-04-10',
+      startTime: '23:30',
+      endTime: '04:00',
+      duration: 270,
+    });
   });
 });

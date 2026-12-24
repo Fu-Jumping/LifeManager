@@ -4,11 +4,14 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB } from '../services/db';
 import { saveTask, softDeleteTask } from '../commands/tasks';
+import { softDeleteTaskProgressRecords } from '../commands/taskProgress';
 import type { Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import TaskDatePicker from './TaskDatePicker';
 import MarkdownEditor from './MarkdownEditor';
-import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
+import { applyManualProjectStatus, isProjectTask, syncProjectTask } from '../services/projectRules';
+import { getUnitTypeForTask } from '../services/progressRecords';
+import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
@@ -173,7 +176,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         ...task,
         status: task.dateMode === 'progress' && task.progressConfig
           ? resolveMirroredProjectStatus(task.projectMeta?.status)
-          : task.status,
+          : task.dateMode === 'recurring' && !isRecurringOccurrence
+            ? 'todo'
+            : task.status,
         timeRange: initialRange,
         dateConfig: {
           dateMode: task.dateMode || 'single',
@@ -228,23 +233,73 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     candidate: Task,
     dateConfig?: any,
     effectiveDayStartHour = resolvedDayStartHour,
+    previousTask?: Task,
   ): Task => {
     if (candidate.dateMode !== 'progress' || !candidate.progressConfig) {
+      if (candidate.dateMode === 'recurring' && !candidate.occurrenceMeta) {
+        const cleaned: Task = {
+          ...candidate,
+          status: 'todo',
+          progressConfig: undefined,
+          projectMeta: undefined,
+        };
+        if ('completedAt' in cleaned) {
+          delete (cleaned as Task & { completedAt?: unknown }).completedAt;
+        }
+        return cleaned;
+      }
       return {
         ...candidate,
         projectMeta: undefined,
       };
     }
 
+    const progressConfig = candidate.progressConfig;
+    let preparedCandidate: Task = candidate;
+    if (
+      progressConfig.type === 'time'
+      && progressConfig.unit !== '天'
+    ) {
+      preparedCandidate = {
+        ...preparedCandidate,
+        progressConfig: {
+          ...progressConfig,
+          currentCount: Math.round(preparedCandidate.timeSpent || 0),
+        },
+      };
+    }
+
     const status = dateConfig?.projectMeta?.status;
+    if (
+      status === 'completed'
+      && !dateConfig?.projectStatusLocked
+      && previousTask?.projectMeta?.status === 'completed'
+      && preparedCandidate.projectMeta
+    ) {
+      preparedCandidate = {
+        ...preparedCandidate,
+        status: 'completed',
+        projectMeta: {
+          ...preparedCandidate.projectMeta,
+          completedAt: preparedCandidate.projectMeta.completedAt ?? previousTask.projectMeta.completedAt,
+          completionSource:
+            preparedCandidate.projectMeta.completionSource ?? previousTask.projectMeta.completionSource,
+          completedProgressSnapshot:
+            preparedCandidate.projectMeta.completedProgressSnapshot
+            ?? previousTask.projectMeta.completedProgressSnapshot,
+          reopenedAt: preparedCandidate.projectMeta.reopenedAt ?? previousTask.projectMeta.reopenedAt,
+        },
+      };
+    }
+
     const effectiveDate = formatLocalDateFromIso(
-      candidate.updatedAt || new Date().toISOString(),
+      preparedCandidate.updatedAt || new Date().toISOString(),
       effectiveDayStartHour,
     );
     const withManualStatus =
       status && dateConfig?.projectStatusLocked
-        ? applyManualProjectStatus(candidate, status, effectiveDate)
-        : candidate;
+        ? applyManualProjectStatus(preparedCandidate, status, effectiveDate, effectiveDayStartHour)
+        : preparedCandidate;
 
     return syncProjectTask(withManualStatus, effectiveDate, effectiveDayStartHour).task;
   };
@@ -298,22 +353,53 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           dayStartHour !== undefined
             ? normalizeDayStartHour(dayStartHour)
             : normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour ?? resolvedDayStartHour);
-        const currentTask = dbData.tasks.find((item) => item.id === task.id && !item.deletedAt);
+        const currentTask = isRecurringOccurrence && task.occurrenceMeta
+          ? resolveRecurringOccurrenceTask(
+              dbData,
+              task.occurrenceMeta.taskId,
+              task.occurrenceMeta.occurrenceDate,
+            )
+          : dbData.tasks.find((item) => item.id === task.id && !item.deletedAt);
         if (!currentTask) {
           notifyMessage('error', '该任务已被删除');
           onCancel();
           return;
         }
+        const nowIso = new Date().toISOString();
+        const mergedCandidate: Task = {
+          ...currentTask,
+          ...taskData,
+          ...(isRecurringOccurrence && currentTask.occurrenceMeta
+            ? {
+                dateMode: 'single' as const,
+                recurringRule: undefined,
+                occurrenceMeta: {
+                  ...currentTask.occurrenceMeta,
+                  effectiveDate: taskData.planDate || currentTask.occurrenceMeta.effectiveDate,
+                },
+              }
+            : {}),
+          updatedAt: nowIso,
+        };
         const nextTask = finalizeTaskForSave(
-          {
-            ...currentTask,
-            ...taskData,
-            updatedAt: new Date().toISOString(),
-          },
+          mergedCandidate,
           dateConfig,
           effectiveDayStartHour,
+          currentTask,
         );
-        await saveTask(nextTask);
+        await saveTask(nextTask, nowIso);
+
+        if (!isRecurringOccurrence && isProjectTask(currentTask)) {
+          const prevUnitType = getUnitTypeForTask(currentTask);
+          const nextUnitType = isProjectTask(nextTask) ? getUnitTypeForTask(nextTask) : null;
+          if (prevUnitType !== nextUnitType) {
+            await softDeleteTaskProgressRecords(
+              currentTask.id,
+              nextUnitType ? { excludeUnitType: nextUnitType } : undefined,
+              nowIso,
+            );
+          }
+        }
       } else {
         const newTask = finalizeTaskForSave(
           {
@@ -469,6 +555,12 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               if (form.getFieldValue('status') !== mirroredStatus) {
                 form.setFieldValue('status', mirroredStatus);
               }
+            } else if (
+              changedValues.dateConfig?.dateMode === 'recurring'
+              && !isRecurringOccurrence
+              && form.getFieldValue('status') !== 'todo'
+            ) {
+              form.setFieldValue('status', 'todo');
             }
           }}
         >

@@ -269,6 +269,15 @@ export const createTaskCommands = (
       updatedAt: nowIso,
     };
 
+    if (normalizedTask.dateMode === 'recurring' && !normalizedTask.occurrenceMeta) {
+      normalizedTask.status = 'todo';
+      normalizedTask.projectMeta = undefined;
+      normalizedTask.progressConfig = undefined;
+      if ('completedAt' in normalizedTask) {
+        delete (normalizedTask as Task & { completedAt?: unknown }).completedAt;
+      }
+    }
+
     if (task.deletedAt !== undefined) {
       normalizedTask.deletedAt = task.deletedAt;
     } else if (existingTask?.deletedAt !== undefined) {
@@ -339,7 +348,7 @@ export const createTaskCommands = (
       let updatedTask: Task | undefined;
 
       const nextTasks = tasks.map((task) => {
-        if (task.id !== taskId || task.deletedAt) {
+        if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
           return task;
         }
 
@@ -438,7 +447,7 @@ export const createTaskCommands = (
           ...((task.color ?? null) !== (baseTask.color ?? null)
             ? { colorOverride: task.color ?? null }
             : {}),
-          ...((task.status ?? baseTask.status) !== baseTask.status
+          ...((task.status ?? 'todo') !== 'todo'
             ? { statusOverride: task.status }
             : {}),
         };
@@ -533,7 +542,7 @@ export const createTaskCommands = (
       ...((nextTask.color ?? null) !== (baseTask.color ?? null)
         ? { colorOverride: nextTask.color ?? null }
         : {}),
-      ...((nextTask.status ?? baseTask.status) !== baseTask.status
+      ...((nextTask.status ?? 'todo') !== 'todo'
         ? { statusOverride: nextTask.status }
         : {}),
     };
@@ -604,7 +613,11 @@ export const createTaskCommands = (
       };
     }
 
+    const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
     const nextPlanDate = patch.planDate ?? existingTask.planDate;
+    const nextStatus = existingTask.dateMode === 'recurring'
+      ? 'todo'
+      : (patch.status ?? existingTask.status);
     const nextTask: Task = {
       ...existingTask,
       title: patch.title ?? existingTask.title,
@@ -614,9 +627,9 @@ export const createTaskCommands = (
       startTime: patch.startTime ?? existingTask.startTime,
       endTime: patch.endTime ?? existingTask.endTime,
       color: patch.color ?? existingTask.color,
-      scene: patch.scene ?? existingTask.scene,
+      scene: hasScenePatch ? (patch.scene ?? undefined) : existingTask.scene,
       quadrant: patch.quadrant ?? existingTask.quadrant,
-      status: patch.status ?? existingTask.status,
+      status: nextStatus,
       ...(patch.planDate !== undefined && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
         ? { startDate: patch.planDate }
         : {}),
@@ -735,7 +748,7 @@ export const createTaskCommands = (
       let updatedTask: Task | undefined;
 
       const nextTasks = tasks.map((task) => {
-        if (task.id !== taskId || task.deletedAt) {
+        if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
           return task;
         }
 

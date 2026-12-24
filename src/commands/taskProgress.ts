@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { ProgressRecord, Task } from '../types';
+import type { ProgressRecord, ProgressUnitType, Task } from '../types';
 import type { AppRepository } from '../repositories/appRepository';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
@@ -14,7 +14,7 @@ import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
-import { sumTaskProgress } from '../services/progressRecords';
+import { getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 
 const DAY_UNIT = '\u5929';
@@ -58,6 +58,17 @@ export interface SoftDeleteProgressRecordResult {
   progressRecords: ProgressRecord[];
 }
 
+export interface SoftDeleteTaskProgressRecordsOptions {
+  unitTypes?: ProgressUnitType[];
+  excludeUnitType?: ProgressUnitType;
+}
+
+export interface SoftDeleteTaskProgressRecordsResult {
+  changed: boolean;
+  removedCount: number;
+  progressRecords: ProgressRecord[];
+}
+
 export interface TaskProgressCommands {
   applyTaskProgress: (
     input: ApplyTaskProgressInput,
@@ -71,6 +82,11 @@ export interface TaskProgressCommands {
     recordId: string,
     nowIso?: string,
   ) => Promise<SoftDeleteProgressRecordResult>;
+  softDeleteTaskProgressRecords: (
+    taskId: string,
+    options?: SoftDeleteTaskProgressRecordsOptions,
+    nowIso?: string,
+  ) => Promise<SoftDeleteTaskProgressRecordsResult>;
 }
 
 type TaskProgressSnapshot = {
@@ -419,42 +435,59 @@ export const createTaskProgressCommands = (
           const ownerId = deletedRecord.taskId;
           const owner = tasks.find((item) => item.id === ownerId && !item.deletedAt && isProjectTask(item));
           if (owner && owner.progressConfig) {
-            let nextOwner: Task = owner;
-            if (owner.progressConfig.type === 'time' && owner.progressConfig.unit !== '天') {
-              const snapshot = appRepo && typeof appRepo.readSnapshot === 'function'
-                ? await appRepo.readSnapshot()
-                : !deps.taskRepo && !deps.progressRepo
-                  ? await (await import('../repositories/appRepository')).appRepository.readSnapshot().catch(() => null)
-                  : null;
-              const focusMinutes = (snapshot?.focusLogs ?? [])
-                .filter((log) => !log.deletedAt && log.taskId === ownerId)
-                .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
-              const manualMinutes = sumTaskProgress(ownerId, nextProgressRecords, 'minute');
-              const recomputedTime = Math.max(0, focusMinutes + manualMinutes);
-              nextOwner = {
-                ...owner,
-                timeSpent: recomputedTime,
-                progressConfig: {
-                  ...owner.progressConfig,
-                  currentCount: recomputedTime,
-                },
-                updatedAt: nowIso,
-              };
-            } else {
-              const unitType = owner.progressConfig.unit === '天' ? 'day' : 'count';
-              const recomputedCount = Math.max(0, sumTaskProgress(ownerId, nextProgressRecords, unitType));
-              nextOwner = {
-                ...owner,
-                progressConfig: {
-                  ...owner.progressConfig,
-                  currentCount: recomputedCount,
-                },
-                updatedAt: nowIso,
-              };
+            const ownerUnitType = getUnitTypeForTask(owner);
+            const delta = Number.isFinite(Number(deletedRecord.delta)) ? Number(deletedRecord.delta) : 0;
+
+            if (deletedRecord.unitType === ownerUnitType && delta !== 0) {
+              let nextOwner: Task = owner;
+              if (ownerUnitType === 'minute') {
+                const currentMinutes = Math.max(0, Math.round(owner.timeSpent || 0));
+                const revertedMinutes = Math.max(0, currentMinutes - delta);
+                nextOwner = {
+                  ...owner,
+                  timeSpent: revertedMinutes,
+                  progressConfig: {
+                    ...owner.progressConfig,
+                    currentCount: revertedMinutes,
+                  },
+                  updatedAt: nowIso,
+                };
+              } else if (ownerUnitType === 'day') {
+                const startDate = resolveProjectStartDate(owner, dayStartHour);
+                const currentDays = clampDaysCount(
+                  Math.max(0, Math.round(owner.progressConfig.currentCount || 0)),
+                  startDate,
+                  effectiveDate,
+                );
+                const revertedDays = clampDaysCount(
+                  Math.max(0, currentDays - delta),
+                  startDate,
+                  effectiveDate,
+                );
+                nextOwner = {
+                  ...owner,
+                  progressConfig: {
+                    ...owner.progressConfig,
+                    currentCount: revertedDays,
+                  },
+                  updatedAt: nowIso,
+                };
+              } else {
+                const currentCount = Math.max(0, Math.round(owner.progressConfig.currentCount || 0));
+                const revertedCount = Math.max(0, currentCount - delta);
+                nextOwner = {
+                  ...owner,
+                  progressConfig: {
+                    ...owner.progressConfig,
+                    currentCount: revertedCount,
+                  },
+                  updatedAt: nowIso,
+                };
+              }
+              const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
+              const nextTasks = tasks.map((item) => (item.id === ownerId ? synced : item));
+              await taskRepo.writeAll(nextTasks);
             }
-            const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
-            const nextTasks = tasks.map((item) => (item.id === ownerId ? synced : item));
-            await taskRepo.writeAll(nextTasks);
           }
         }
       }
@@ -465,6 +498,44 @@ export const createTaskProgressCommands = (
           progressRecords: changed ? nextProgressRecords : progressRecords,
         };
       }),
+    softDeleteTaskProgressRecords: (taskId, options, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('progressRecords', async () => {
+        if (!deps.progressRepo) {
+          invalidateRawDbSnapshot();
+        }
+        const progressRecords = await progressRepo.readAll();
+        const unitTypeFilter = options?.unitTypes ? new Set(options.unitTypes) : null;
+        const excludeUnitType = options?.excludeUnitType;
+        let removedCount = 0;
+
+        const nextProgressRecords = progressRecords.map((record) => {
+          if (record.taskId !== taskId || record.deletedAt) {
+            return record;
+          }
+          if (unitTypeFilter && !unitTypeFilter.has(record.unitType)) {
+            return record;
+          }
+          if (excludeUnitType && record.unitType === excludeUnitType) {
+            return record;
+          }
+          removedCount += 1;
+          return {
+            ...record,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+        });
+
+        if (removedCount > 0) {
+          await progressRepo.writeAll(nextProgressRecords);
+        }
+
+        return {
+          changed: removedCount > 0,
+          removedCount,
+          progressRecords: removedCount > 0 ? nextProgressRecords : progressRecords,
+        };
+      }),
   };
 };
 
@@ -473,3 +544,4 @@ const defaultTaskProgressCommands = createTaskProgressCommands();
 export const applyTaskProgress = defaultTaskProgressCommands.applyTaskProgress;
 export const setProjectTaskStatus = defaultTaskProgressCommands.setProjectTaskStatus;
 export const softDeleteProgressRecord = defaultTaskProgressCommands.softDeleteProgressRecord;
+export const softDeleteTaskProgressRecords = defaultTaskProgressCommands.softDeleteTaskProgressRecords;

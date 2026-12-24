@@ -389,4 +389,38 @@ describe('recurringTasks', () => {
     expect(matchesRecurringTaskOnDate(yearlyLeap, '2028-02-29')).toBe(true);
     expect(matchesRecurringTaskOnDate(yearlyLeap, '2028-02-28')).toBe(false);
   });
+
+  it('TASKS-2: defaults resolved occurrence status to todo even when a legacy recurring template carries non-todo status', () => {
+    const legacyPoisoned = createTask({
+      id: 'legacy-done-rec',
+      title: '历史异常模板',
+      status: 'completed',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+
+    const resolved = resolveTasksForDateRange(
+      {
+        tasks: [legacyPoisoned],
+        taskOccurrences: [
+          {
+            id: buildTaskOccurrenceRecordId('legacy-done-rec', '2026-05-02'),
+            taskId: 'legacy-done-rec',
+            occurrenceDate: '2026-05-02',
+            statusOverride: 'completed',
+            createdAt: '2026-05-02T08:00:00.000Z',
+            updatedAt: '2026-05-02T08:00:00.000Z',
+          },
+        ],
+      },
+      { startDate: '2026-05-01', endDate: '2026-05-03' },
+    );
+
+    expect(resolved.map((item) => ({ id: item.id, status: item.status }))).toEqual([
+      { id: 'legacy-done-rec:2026-05-01', status: 'todo' },
+      { id: 'legacy-done-rec:2026-05-02', status: 'completed' },
+      { id: 'legacy-done-rec:2026-05-03', status: 'todo' },
+    ]);
+  });
 });

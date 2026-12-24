@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { resolveLogicalDate } from '../utils/logicalDate';
+import { toMinutes } from '../utils/progressTime';
 import { PaperModal } from './paper/Paper';
 import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
@@ -114,20 +115,64 @@ function deriveAutoProjectStatus(
   return 'in_progress';
 }
 
+function resolveFormProgressUnitType(
+  progressType?: NonNullable<Task['progressConfig']>['type'],
+  progressUnit?: string,
+): 'count' | 'minute' | 'day' {
+  if (progressUnit === DAY_UNIT) return 'day';
+  if (progressType === 'time') return 'minute';
+  return 'count';
+}
+
 function deriveProjectStatusFromForm(
   values: Partial<FormValues>,
   today: dayjs.Dayjs,
+  previousValue?: TaskDateValue,
 ): ProjectStatus {
   const progressType = values.progressType || 'count';
   const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
   const progressTotal = values.progressTotal || 0;
-  const progressCurrent =
-    progressType === 'time' && progressUnit !== DAY_UNIT
-      ? 0
-      : values.progressCurrent || 0;
+  const isTimeMinute = progressType === 'time' && progressUnit !== DAY_UNIT;
+  const progressTotalBase = isTimeMinute
+    ? toMinutes(progressTotal, progressUnit)
+    : progressTotal;
+  const progressCurrent = isTimeMinute ? 0 : values.progressCurrent || 0;
 
   if (progressTotal > 0 && progressCurrent >= progressTotal) {
     return 'completed';
+  }
+
+  const prevMeta = previousValue?.projectMeta;
+  if (
+    prevMeta?.status === 'completed'
+    && prevMeta.completedAt
+    && prevMeta.completionSource !== 'auto'
+  ) {
+    const prevConfig = previousValue?.progressConfig;
+    const prevUnitType = prevConfig
+      ? resolveFormProgressUnitType(prevConfig.type, prevConfig.unit)
+      : undefined;
+    const nextUnitType = resolveFormProgressUnitType(progressType, progressUnit);
+    const modeUnchanged = !prevUnitType || prevUnitType === nextUnitType;
+    const snap = prevMeta.completedProgressSnapshot;
+    const regressed = !modeUnchanged || (
+      snap
+        ? ((!isTimeMinute && progressCurrent < snap.currentBase) || progressTotalBase > snap.totalBase)
+        : (
+            prevConfig !== undefined
+            && (
+              (!isTimeMinute && progressCurrent < (prevConfig.currentCount || 0))
+              || progressTotalBase > (
+                prevConfig.type === 'time' && prevConfig.unit !== DAY_UNIT
+                  ? toMinutes(prevConfig.total || 0, prevConfig.unit)
+                  : (prevConfig.total || 0)
+              )
+            )
+          )
+    );
+    if (!regressed) {
+      return 'completed';
+    }
   }
 
   if (values.progressStart && today.isBefore(values.progressStart, 'day')) {
@@ -181,7 +226,10 @@ function toFormValues(
   };
 }
 
-function fromFormValues(values: FormValues): TaskDateValue {
+function fromFormValues(
+  values: FormValues,
+  previousValue?: TaskDateValue,
+): TaskDateValue {
   const dateStr = (date?: dayjs.Dayjs) => (date ? date.format('YYYY-MM-DD') : undefined);
   const mode = values.dateMode;
 
@@ -217,21 +265,37 @@ function fromFormValues(values: FormValues): TaskDateValue {
 
   const projectStatus = values.projectStatus || 'not_started';
   const projectStatusLocked = !!values.projectStatusLocked;
+  const previousMeta = previousValue?.projectMeta;
+  const previousProgress = previousValue?.progressConfig;
+  const preserveCompletionMeta =
+    projectStatus === 'completed' && previousMeta?.status === 'completed';
+  const nextProgressType = values.progressType || 'count';
+  const nextProgressUnit =
+    nextProgressType === 'time'
+      ? values.progressUnit === MINUTE_UNIT || values.progressUnit === HOUR_UNIT || values.progressUnit === DAY_UNIT
+        ? values.progressUnit
+        : MINUTE_UNIT
+      : values.progressUnit || DEFAULT_COUNT_UNIT;
+  const stayingTimeMinute =
+    nextProgressType === 'time'
+    && nextProgressUnit !== DAY_UNIT
+    && previousProgress?.type === 'time'
+    && previousProgress.unit !== DAY_UNIT;
 
   return {
     dateMode: 'progress',
     startDate: dateStr(values.progressStart),
     endDate: values.projectKind === 'stage' ? dateStr(values.progressEnd) : undefined,
     progressConfig: {
-      type: values.progressType || 'count',
+      type: nextProgressType,
       total: values.progressTotal || 0,
-      unit:
-        values.progressType === 'time'
-          ? values.progressUnit === MINUTE_UNIT || values.progressUnit === HOUR_UNIT || values.progressUnit === DAY_UNIT
-            ? values.progressUnit
-            : MINUTE_UNIT
-          : values.progressUnit || DEFAULT_COUNT_UNIT,
-      currentCount: values.progressType === 'count' || values.progressUnit === DAY_UNIT ? values.progressCurrent || 0 : 0,
+      unit: nextProgressUnit,
+      currentCount:
+        nextProgressType === 'count' || nextProgressUnit === DAY_UNIT
+          ? values.progressCurrent || 0
+          : stayingTimeMinute && typeof previousProgress?.currentCount === 'number'
+            ? previousProgress.currentCount
+            : 0,
     },
     projectMeta: {
       kind: values.projectKind || 'stage',
@@ -240,6 +304,16 @@ function fromFormValues(values: FormValues): TaskDateValue {
         projectStatusLocked && (projectStatus === 'not_started' || projectStatus === 'paused')
           ? projectStatus
           : null,
+      ...(previousMeta?.reopenedAt ? { reopenedAt: previousMeta.reopenedAt } : {}),
+      ...(preserveCompletionMeta && previousMeta?.completedAt
+        ? { completedAt: previousMeta.completedAt }
+        : {}),
+      ...(preserveCompletionMeta && previousMeta?.completionSource
+        ? { completionSource: previousMeta.completionSource }
+        : {}),
+      ...(preserveCompletionMeta && previousMeta?.completedProgressSnapshot
+        ? { completedProgressSnapshot: previousMeta.completedProgressSnapshot }
+        : {}),
     },
     projectStatusLocked,
   };
@@ -283,7 +357,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
     savingRef.current = true;
     try {
       const nextValues = await form.validateFields();
-      onChange(fromFormValues(nextValues));
+      onChange(fromFormValues(nextValues, value));
     } catch {
       // AntD form displays field validation errors inline
     } finally {
@@ -311,6 +385,12 @@ const TaskDateConfigModal: React.FC<Props> = ({
     value?.projectMeta?.kind,
     value?.projectMeta?.status,
     value?.projectMeta?.manualStatus,
+    value?.projectMeta?.completedAt,
+    value?.projectMeta?.completionSource,
+    value?.projectMeta?.reopenedAt,
+    value?.projectMeta?.completedProgressSnapshot?.currentBase,
+    value?.projectMeta?.completedProgressSnapshot?.totalBase,
+    value?.projectStatusLocked,
   ]);
 
   return (
@@ -407,6 +487,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                   progressStart: resolvedStart,
                 },
                 todayDayjs,
+                value,
               ),
             );
           }

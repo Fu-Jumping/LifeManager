@@ -13,11 +13,10 @@ import {
   formatMinutesToHHMM,
   getSemesterWeek,
   getWeekRange,
-  isCourseScheduleActiveInSemesterWeek,
-  isCourseVisibleInSemester,
+  isOvernightTimeRange,
   parseTimeToMinutes,
   pickActiveCurrentSemester,
-  resolveCourseExceptionsForDate,
+  resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
   taskMatchesDate,
 } from '../../utils';
@@ -42,6 +41,7 @@ type CalendarSelection = {
   type: 'course' | 'task';
   id: string;
   scheduleId?: string;
+  sessionDate?: string;
 };
 
 type QuickComposer = {
@@ -199,6 +199,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     const clearDragVisuals = () => {
       clearActiveTaskDragPayload();
       setDropGhost(null);
+      document.body.classList.remove('is-cal-dragging');
       gridRef.current?.querySelectorAll('.is-drop-target').forEach((el) => {
         el.classList.remove('is-drop-target');
       });
@@ -280,14 +281,42 @@ const WeekView: React.FC<WeekViewProps> = ({
   const timedTasks = useMemo(() => tasksInWeek.filter((task) => Boolean(task.startTime)), [tasksInWeek]);
   const allDayTasks = useMemo(() => tasksInWeek.filter((task) => !task.startTime), [tasksInWeek]);
 
-  const courseItems = useMemo(() => {
+  const weekDateObjs = useMemo(() => days.map((day) => day.dateObj), [days]);
+
+  const allWeekCourseSessions = useMemo(() => {
     if (!visibleLayers.has('courses')) return [];
-    return data.courses.flatMap((course) => (
-      !isCourseVisibleInSemester(course, currentSemester, data.semesters) ? [] : course.schedule
-        .filter((schedule) => isCourseScheduleActiveInSemesterWeek(schedule, weekNumber, currentSemester))
-        .map((schedule) => ({ course, schedule }))
-    ));
-  }, [data.courses, data.semesters, currentSemester, weekNumber, visibleLayers]);
+    const currentSessions = resolveActiveCourseSessionsForWeek(
+      data.courses,
+      weekDateObjs,
+      weekNumber,
+      data.courseExceptions || [],
+      currentSemester,
+      data.semesters,
+      weekStartDay,
+    );
+    const prevDateObj = startOfWeek.subtract(1, 'day');
+    const prevWeekNumber = getSemesterWeek(prevDateObj, currentSemester, weekStartDay);
+    const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
+      data.courses,
+      [prevDateObj],
+      prevWeekNumber,
+      data.courseExceptions || [],
+      currentSemester,
+      data.semesters,
+      weekStartDay,
+    ).filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
+    return [...prevOvernightSessions, ...currentSessions];
+  }, [
+    visibleLayers,
+    data.courses,
+    data.courseExceptions,
+    data.semesters,
+    weekDateObjs,
+    weekNumber,
+    currentSemester,
+    startOfWeek,
+    weekStartDay,
+  ]);
 
   const minutesFromY = (lane: HTMLElement, clientY: number): number => {
     const rect = lane.getBoundingClientRect();
@@ -471,6 +500,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     clearActiveTaskDragPayload();
     isResizingRef.current = false;
     document.body.classList.remove('is-cal-resizing');
+    document.body.classList.remove('is-cal-dragging');
   }, []);
 
   const startResize = (
@@ -639,10 +669,39 @@ const WeekView: React.FC<WeekViewProps> = ({
                   <button
                     key={task.id}
                     type="button"
+                    draggable
                     className={`cal-allpill${task.status === 'completed' ? ' is-completed' : ''}`}
                     style={{ '--ev-color': sceneColor(task) } as React.CSSProperties}
                     title={task.title}
                     onClick={() => onTaskClick(task)}
+                    onDoubleClick={() => onTaskEdit?.(task)}
+                    onDragStart={(event) => {
+                      const duration = clamp(
+                        snapMinutes(
+                          typeof task.estimatedTime === 'number' && task.estimatedTime > 0
+                            ? task.estimatedTime
+                            : 45,
+                        ),
+                        15,
+                        (24 * 60) - 15,
+                      );
+                      const dragPayload = {
+                        taskId: task.id,
+                        duration,
+                        title: task.title,
+                      };
+                      setActiveTaskDragPayload(dragPayload);
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(dragPayload));
+                      event.dataTransfer.setData('text/plain', task.id);
+                      event.currentTarget.classList.add('is-dragging-ev');
+                      document.body.classList.add('is-cal-dragging');
+                    }}
+                    onDragEnd={(event) => {
+                      clearActiveTaskDragPayload();
+                      event.currentTarget.classList.remove('is-dragging-ev');
+                      document.body.classList.remove('is-cal-dragging');
+                    }}
                   >
                     <span>{task.title}</span>
                   </button>
@@ -730,114 +789,91 @@ const WeekView: React.FC<WeekViewProps> = ({
           {days.map((day) => {
             const prevDate = day.dateObj.subtract(1, 'day');
             const prevDateStr = prevDate.format('YYYY-MM-DD');
-            const prevIsoDay = prevDate.day() === 0 ? 7 : prevDate.day();
-            const prevWeekNumber = getSemesterWeek(prevDate, currentSemester, weekStartDay);
             const items: BlockItem[] = [];
 
-            courseItems.forEach(({ course, schedule }) => {
-              const scheduleIso = schedule.dayOfWeek;
-              if (scheduleIso !== day.isoDay) return;
-              const resolvedException = resolveCourseExceptionsForDate(
-                data.courseExceptions || [],
-                course.id,
-                day.dateStr,
-              );
-              if (resolvedException.cancel) return;
-              const modify = resolvedException.modify;
-              const note = resolvedException.note;
-              const startTime = modify?.newStartTime || schedule.startTime;
-              const endTime = modify?.newEndTime || schedule.endTime;
-              const courseRange = resolveEffectiveTimeRange(startTime, endTime);
+            allWeekCourseSessions.forEach((session) => {
+              const { course, schedule } = session;
+              const courseRange = resolveEffectiveTimeRange(session.startTime, session.endTime);
               if (!courseRange) return;
-              const baseId = `${course.id}-${schedule.id || `${schedule.startTime}-${schedule.dayOfWeek}`}`;
-              const sub = modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '';
-              const weekTag = schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '';
-              if (courseRange.isOvernight) {
-                const startDisplay = formatCalendarTime(startTime, timeFormat);
-                const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
-                const midnightDisplay = formatCalendarTime('24:00', timeFormat);
+              const sessionOriginDate = session.originalDate ?? session.dateStr;
+              const baseId = `${course.id}-${schedule.id || `${schedule.startTime}-${schedule.dayOfWeek}`}-${sessionOriginDate}${session.isRescheduledIn ? `-moved-${session.dateStr}` : ''}`;
+              const sub = session.location;
+              const weekTag = session.isRescheduledIn
+                ? '调课'
+                : (schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '');
+
+              if (session.dateStr === day.dateStr) {
+                if (courseRange.isOvernight) {
+                  const startDisplay = formatCalendarTime(session.startTime, timeFormat);
+                  const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
+                  const midnightDisplay = formatCalendarTime('24:00', timeFormat);
+                  items.push({
+                    kind: 'course',
+                    id: `${baseId}::overnight-start::${day.dateStr}`,
+                    title: course.name,
+                    color: course.color || '#5B8DEF',
+                    startMin: courseRange.startMin,
+                    endMin: 24 * 60,
+                    sub,
+                    weekTag,
+                    course,
+                    schedule,
+                    date: day.dateStr,
+                    sessionDate: sessionOriginDate,
+                    col: 0,
+                    colCount: 1,
+                    isOvernight: true,
+                    overnightSegment: 'start',
+                    displayTimeText: `${startDisplay} – ${midnightDisplay}`,
+                    overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
+                  });
+                  return;
+                }
                 items.push({
                   kind: 'course',
-                  id: `${baseId}::overnight-start::${day.dateStr}`,
+                  id: baseId,
                   title: course.name,
                   color: course.color || '#5B8DEF',
                   startMin: courseRange.startMin,
-                  endMin: 24 * 60,
+                  endMin: courseRange.endMin,
                   sub,
                   weekTag,
                   course,
                   schedule,
                   date: day.dateStr,
+                  sessionDate: sessionOriginDate,
                   col: 0,
                   colCount: 1,
-                  isOvernight: true,
-                  overnightSegment: 'start',
-                  displayTimeText: `${startDisplay} – ${midnightDisplay}`,
-                  overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
                 });
                 return;
               }
-              items.push({
-                kind: 'course',
-                id: baseId,
-                title: course.name,
-                color: course.color || '#5B8DEF',
-                startMin: courseRange.startMin,
-                endMin: courseRange.endMin,
-                sub,
-                weekTag,
-                course,
-                schedule,
-                date: day.dateStr,
-                col: 0,
-                colCount: 1,
-              });
-            });
 
-            if (visibleLayers.has('courses')) {
-              data.courses.forEach((course) => {
-                if (!isCourseVisibleInSemester(course, currentSemester, data.semesters)) return;
-                course.schedule.forEach((schedule) => {
-                  if (schedule.dayOfWeek !== prevIsoDay) return;
-                  if (!isCourseScheduleActiveInSemesterWeek(schedule, prevWeekNumber, currentSemester)) return;
-                  const resolvedException = resolveCourseExceptionsForDate(
-                    data.courseExceptions || [],
-                    course.id,
-                    prevDateStr,
-                  );
-                  if (resolvedException.cancel) return;
-                  const modify = resolvedException.modify;
-                  const note = resolvedException.note;
-                  const startTime = modify?.newStartTime || schedule.startTime;
-                  const endTime = modify?.newEndTime || schedule.endTime;
-                  const courseRange = resolveEffectiveTimeRange(startTime, endTime);
-                  if (!courseRange?.isOvernight || courseRange.endMin <= 0) return;
-                  const startDisplay = formatCalendarTime(startTime, timeFormat);
-                  const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
-                  const zeroDisplay = formatCalendarTime('00:00', timeFormat);
-                  items.push({
-                    kind: 'course',
-                    id: `${course.id}-${schedule.id || `${schedule.startTime}-${schedule.dayOfWeek}`}::overnight-end::${day.dateStr}`,
-                    title: course.name,
-                    color: course.color || '#5B8DEF',
-                    startMin: 0,
-                    endMin: courseRange.endMin,
-                    sub: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
-                    weekTag: schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '',
-                    course,
-                    schedule,
-                    date: day.dateStr,
-                    sessionDate: prevDateStr,
-                    col: 0,
-                    colCount: 1,
-                    isOvernight: true,
-                    overnightSegment: 'end',
-                    displayTimeText: `${zeroDisplay} – ${endDisplay}`,
-                    overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
-                  });
+              if (session.dateStr === prevDateStr && courseRange.isOvernight && courseRange.endMin > 0) {
+                const startDisplay = formatCalendarTime(session.startTime, timeFormat);
+                const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
+                const zeroDisplay = formatCalendarTime('00:00', timeFormat);
+                items.push({
+                  kind: 'course',
+                  id: `${baseId}::overnight-end::${day.dateStr}`,
+                  title: course.name,
+                  color: course.color || '#5B8DEF',
+                  startMin: 0,
+                  endMin: courseRange.endMin,
+                  sub,
+                  weekTag,
+                  course,
+                  schedule,
+                  date: day.dateStr,
+                  sessionDate: sessionOriginDate,
+                  col: 0,
+                  colCount: 1,
+                  isOvernight: true,
+                  overnightSegment: 'end',
+                  displayTimeText: `${zeroDisplay} – ${endDisplay}`,
+                  overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
                 });
-              });
-            }
+              }
+            });
 
             timedTasks.forEach((task) => {
               const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
@@ -975,7 +1011,8 @@ const WeekView: React.FC<WeekViewProps> = ({
                     (item.kind === 'course'
                       && selected?.type === 'course'
                       && selected.id === item.course?.id
-                      && (!selected.scheduleId || selected.scheduleId === item.schedule?.id))
+                      && (!selected.scheduleId || selected.scheduleId === item.schedule?.id)
+                      && (!selected.sessionDate || selected.sessionDate === (item.sessionDate ?? item.date)))
                     || (item.kind === 'task' && selected?.type === 'task' && selected.id === item.task?.id)
                   );
 

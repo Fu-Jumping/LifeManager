@@ -4,7 +4,9 @@ import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { describe, expect, it, vi } from 'vitest';
 import CalendarInspector from './components/CalendarInspector';
-import type { Course, CourseSchedule, Task } from '../../types';
+import CalendarLeftRail from './components/CalendarLeftRail';
+import { createCalendarCommands } from '../../commands/calendar';
+import type { Course, CourseException, CourseSchedule, Task } from '../../types';
 
 const schedule = {
   id: 'schedule-1',
@@ -524,5 +526,184 @@ describe('CalendarInspector', () => {
     const taskTime = screen.getByTestId('cal-insp-task-time');
     expect(taskTime).toHaveTextContent(/02:00 PM/);
     expect(taskTime).toHaveTextContent(/03:00 PM/);
+  });
+
+  it('CALFOC-1: matches per-slot originalStartTime exceptions in Inspector, forwards originalStartTime on skip toggle, supports cross-day makeup weeks, and aligns LeftRail & calendar commands', async () => {
+    const morningSlot: CourseSchedule = {
+      id: 'slot-am',
+      dayOfWeek: 1,
+      startTime: '08:00',
+      endTime: '09:40',
+      weekType: 'all',
+      location: 'A101',
+      startWeek: 1,
+      endWeek: 2,
+    };
+    const afternoonSlot: CourseSchedule = {
+      id: 'slot-pm',
+      dayOfWeek: 1,
+      startTime: '14:00',
+      endTime: '15:40',
+      weekType: 'all',
+      location: 'A202',
+      startWeek: 1,
+      endWeek: 2,
+    };
+    const multiCourse = {
+      ...course,
+      id: 'course-multi',
+      schedule: [morningSlot, afternoonSlot],
+    } as Course;
+    const semester = {
+      id: 'sem-2w',
+      name: '短学期',
+      startDate: '2026-05-04',
+      totalWeeks: 2,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const exceptions: CourseException[] = [
+      {
+        id: 'exc-cancel-am',
+        courseId: 'course-multi',
+        originalDate: '2026-05-04',
+        originalStartTime: '08:00',
+        type: 'cancel',
+        reason: '早课停课',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+      {
+        id: 'exc-mod-pm',
+        courseId: 'course-multi',
+        originalDate: '2026-05-04',
+        originalStartTime: '14:00',
+        type: 'modify',
+        newDate: '2026-05-05',
+        newStartTime: '10:00',
+        newEndTime: '11:40',
+        newLocation: 'B303',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+      {
+        id: 'exc-makeup-w3',
+        courseId: 'course-multi',
+        originalDate: '2026-05-11',
+        originalStartTime: '08:00',
+        type: 'modify',
+        newDate: '2026-05-18',
+        newStartTime: '09:00',
+        newEndTime: '10:40',
+        newLocation: 'C108',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+    ];
+
+    const onToggleCourseSkip = vi.fn();
+    const { rerender, unmount } = renderInspector({
+      selected: { type: 'course', id: 'course-multi', scheduleId: 'slot-pm', sessionDate: '2026-05-04' },
+      courses: [multiCourse],
+      currentSemester: semester,
+      weekNum: 1,
+      courseExceptions: exceptions,
+      onToggleCourseSkip,
+    });
+
+    // 选中下午节次：看到调课信息，不受早课 cancel 污染，点击本周调休携带 originalStartTime='14:00'
+    expect(screen.getByText('已调课（05/05 10:00–11:40）')).toBeInTheDocument();
+    expect(screen.getByText('B303')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '本周调休' }));
+    expect(onToggleCourseSkip).toHaveBeenCalledWith(multiCourse, '2026-05-04', false, undefined, '14:00');
+
+    // 学期外补课周（Week 3）：调入课程仍判定为本周有课，状态显示已调课且可操作调休
+    const week3Days = Array.from({ length: 7 }, (_, i) => dayjs('2026-05-18').add(i, 'day'));
+    rerender(<CalendarInspector {...buildProps({
+      weekDays: week3Days,
+      weekNum: 3,
+      currentSemester: semester,
+      selected: { type: 'course', id: 'course-multi', scheduleId: 'slot-am', sessionDate: '2026-05-11' },
+      courses: [multiCourse],
+      courseExceptions: exceptions,
+      onToggleCourseSkip,
+    })} />);
+    expect(screen.getByText('已调课（05/18 09:00–10:40）')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本周调休' })).not.toBeDisabled();
+    unmount();
+
+    // CalendarLeftRail：周一下午已移到周二、早课已取消 -> 周一不再有课点，周二出现课点，周三补课周出现课点
+    const { container: railContainer, unmount: unmountRail } = render(
+      <CalendarLeftRail
+        open
+        month={dayjs('2026-05-01')}
+        startOfWeek={1}
+        weekNum={1}
+        weekDays={weekDays}
+        courses={[multiCourse]}
+        weekTasks={[]}
+        backlogTasks={[]}
+        allTasks={[]}
+        currentSemester={semester}
+        courseExceptions={exceptions}
+        layers={{ courses: true, study: true, work: true, life: true }}
+        onMonthChange={vi.fn()}
+        onSelectDate={vi.fn()}
+        onToggleLayer={vi.fn()}
+        onResetLayers={vi.fn()}
+        onBacklogClick={vi.fn()}
+        onQuickSchedule={vi.fn()}
+        onCreateBacklogTask={vi.fn()}
+      />,
+    );
+    expect(railContainer.querySelector('.cal-layer__count')).toHaveTextContent('1');
+    expect(screen.getByTestId('calendar-mini-day-2026-05-04')).not.toHaveClass('is-has-item');
+    expect(screen.getByTestId('calendar-mini-day-2026-05-05')).toHaveClass('is-has-item');
+    expect(screen.getByTestId('calendar-mini-day-2026-05-18')).toHaveClass('is-has-item');
+    unmountRail();
+
+    // commands/calendar.ts：同日不同 originalStartTime 的保存与软删互不覆盖/误删
+    const storedExceptions: CourseException[] = [];
+    const commands = createCalendarCommands({
+      calendarRepository: {
+        readCourses: async () => [multiCourse],
+        writeCourses: async (next) => next,
+        readCourseExceptions: async () => storedExceptions,
+        writeCourseExceptions: async (next) => {
+          storedExceptions.splice(0, storedExceptions.length, ...next);
+          return next;
+        },
+        readSemesters: async () => [semester],
+        writeSemesters: async (next) => next,
+      },
+    });
+
+    await commands.saveCourseException({
+      id: 'ex-am',
+      courseId: 'course-multi',
+      originalDate: '2026-05-04',
+      originalStartTime: '08:00',
+      type: 'cancel',
+      reason: '早课停课',
+    }, '2026-05-01T00:00:00.000Z');
+    await commands.saveCourseException({
+      id: 'ex-pm',
+      courseId: 'course-multi',
+      originalDate: '2026-05-04',
+      originalStartTime: '14:00',
+      type: 'cancel',
+      reason: '下午停课',
+    }, '2026-05-01T00:01:00.000Z');
+
+    expect(storedExceptions.filter((item) => !item.deletedAt).map((item) => item.id)).toEqual(['ex-am', 'ex-pm']);
+
+    await commands.softDeleteCourseException('ex-am', '2026-05-01T00:02:00.000Z');
+    const activeAfterDelete = storedExceptions.filter((item) => !item.deletedAt);
+    expect(activeAfterDelete.map((item) => item.id)).toEqual(['ex-pm']);
   });
 });

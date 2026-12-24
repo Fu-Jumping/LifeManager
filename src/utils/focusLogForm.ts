@@ -35,19 +35,94 @@ export type FocusLogAbsoluteInterval = {
   endMs: number;
 };
 
-const pad2 = (value: number): string => String(value).padStart(2, '0');
+export type ResolvedFocusFormTimeRange =
+  | {
+      ok: true;
+      startAt: dayjs.Dayjs;
+      endAt: dayjs.Dayjs;
+      durationMinutes: number;
+      isLogicalEndBoundary: boolean;
+    }
+  | {
+      ok: false;
+      reason: 'invalid' | 'same' | 'end_before_start';
+      message: string;
+    };
 
-const isLogicalDayEndBoundary = (
+export const isLogicalDayEndBoundary = (
   timeStr: string | null | undefined,
   dayStartHour: number,
   dateKind: 'physical' | 'logical',
 ): boolean => {
-  if (dateKind !== 'logical' || dayStartHour <= 0 || !timeStr) {
+  const normalizedHour = normalizeDayStartHour(dayStartHour);
+  if (dateKind !== 'logical' || normalizedHour <= 0 || !timeStr) {
     return false;
   }
   const parsed = parseHourMinute(timeStr, { allow24: true });
-  return Boolean(parsed && parsed.hour === dayStartHour && parsed.minute === 0);
+  return Boolean(parsed && parsed.hour === normalizedHour && parsed.minute === 0);
 };
+
+export function resolveFocusFormTimeRange(params: {
+  date: string;
+  startTime: string;
+  endTime: string;
+  allowCrossMidnight?: boolean;
+  dayStartHour?: number;
+  dateKind?: 'physical' | 'logical';
+}): ResolvedFocusFormTimeRange {
+  const { date, startTime, endTime, allowCrossMidnight = false } = params;
+  if (!isValidCalendarDate(date)) {
+    return { ok: false, reason: 'invalid', message: '日期格式无效' };
+  }
+  const parsedStart = parseHourMinute(startTime, { allow24: false });
+  const parsedEnd = parseHourMinute(endTime, { allow24: true });
+  if (!parsedStart || !parsedEnd) {
+    return { ok: false, reason: 'invalid', message: '时间格式无效' };
+  }
+
+  const dayStartHour = normalizeDayStartHour(params.dayStartHour);
+  const dateKind = params.dateKind ?? 'logical';
+  const startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
+  let endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind);
+  if (!startAt.isValid() || !endAt.isValid()) {
+    return { ok: false, reason: 'invalid', message: '时间格式无效' };
+  }
+
+  const isEndBoundary =
+    parsedStart.totalMinutes !== parsedEnd.totalMinutes
+    && isLogicalDayEndBoundary(endTime, dayStartHour, dateKind);
+  if (isEndBoundary) {
+    endAt = endAt.add(1, 'day');
+  }
+
+  if (endAt.isSame(startAt)) {
+    return { ok: false, reason: 'same', message: '开始时间与结束时间不能相同' };
+  }
+
+  if (endAt.isBefore(startAt)) {
+    if (!allowCrossMidnight) {
+      return {
+        ok: false,
+        reason: 'end_before_start',
+        message: '结束时间不能早于开始时间；如跨零点请勾选“跨午夜”',
+      };
+    }
+    endAt = endAt.add(1, 'day');
+  }
+
+  const durationMinutes = endAt.diff(startAt, 'minute');
+  if (durationMinutes <= 0 || startAt.format('HH:mm') === endAt.format('HH:mm')) {
+    return { ok: false, reason: 'same', message: '开始时间与结束时间不能相同' };
+  }
+
+  return {
+    ok: true,
+    startAt,
+    endAt,
+    durationMinutes,
+    isLogicalEndBoundary: isEndBoundary,
+  };
+}
 
 const toLogicalMinutes = (timeStr: string, dayStartHour: number, isEnd = false): number | null => {
   const parsed = parseHourMinute(timeStr, { allow24: true });
@@ -159,34 +234,23 @@ export function buildFocusLogDraftFromForm(
   let startAt: dayjs.Dayjs;
   let endAt: dayjs.Dayjs;
   if (startTime && endTime) {
-    const parsedStart = parseHourMinute(startTime, { allow24: false });
-    const parsedEnd = parseHourMinute(endTime, { allow24: true });
-    if (!parsedStart || !parsedEnd) {
-      throw new Error('时间格式无效');
+    const resolvedRange = resolveFocusFormTimeRange({
+      date,
+      startTime,
+      endTime,
+      allowCrossMidnight: Boolean(input.allowCrossMidnight),
+      dayStartHour,
+      dateKind,
+    });
+    if (!resolvedRange.ok) {
+      throw new Error(resolvedRange.message);
     }
-
-    startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
-    endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind);
-    if (
-      parsedStart.totalMinutes !== parsedEnd.totalMinutes
-      && isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)
-    ) {
-      endAt = endAt.add(1, 'day');
-    }
-    if (endAt.isSame(startAt)) {
-      throw new Error('开始时间与结束时间不能相同');
-    }
-    if (endAt.isBefore(startAt)) {
-      if (!input.allowCrossMidnight) {
-        throw new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”');
-      }
-      endAt = endAt.add(1, 'day');
-    }
+    startAt = resolvedRange.startAt;
+    endAt = resolvedRange.endAt;
     if (!isDurationValid) {
       throw new Error('专注时长须在 1 到 1439 分钟之间');
     }
-    const spanMinutes = endAt.diff(startAt, 'minute');
-    if (duration > spanMinutes) {
+    if (duration > resolvedRange.durationMinutes) {
       throw new Error('专注时长不能超过起止时间跨度');
     }
   } else if (startTime) {

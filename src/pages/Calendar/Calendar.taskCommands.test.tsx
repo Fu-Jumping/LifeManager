@@ -104,6 +104,46 @@ vi.mock('./components/WeekView', () => ({
           endTime: '02:00',
         })}
       />
+      <button
+        data-testid="calendar-click-recurring-unslotted"
+        onClick={() => props.onTaskClick?.({
+          id: buildTaskOccurrenceRecordId('recurring-unslotted', '2026-03-16'),
+          title: 'Recurring master backlog',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-16',
+          planDate: '2026-03-16',
+          estimatedTime: 45,
+          occurrenceMeta: {
+            taskId: 'recurring-unslotted',
+            occurrenceDate: '2026-03-16',
+            effectiveDate: '2026-03-16',
+            source: 'resolved-recurring-occurrence',
+          },
+        })}
+      />
+      <button
+        data-testid="calendar-move-progress-task"
+        onClick={() => props.onTaskMove('progress-timed', '2026-03-16', '14:00', '15:00')}
+      />
+      <button
+        data-testid="calendar-drop-progress-allday"
+        onClick={() => props.onTaskDrop('progress-timed', '2026-03-16')}
+      />
+      <button
+        data-testid="calendar-move-range-inside"
+        onClick={() => props.onTaskMove('range-timed', '2026-03-16', '11:00', '12:00')}
+      />
+      <button
+        data-testid="calendar-move-range-outside"
+        onClick={() => props.onTaskMove('range-timed', '2026-03-20', '11:00', '12:00')}
+      />
+      <button
+        data-testid="calendar-drop-range-allday"
+        onClick={() => props.onTaskDrop('range-timed', '2026-03-16')}
+      />
     </div>
   ),
 }));
@@ -184,6 +224,38 @@ describe('CalendarPage task command wiring', () => {
             isDailyPlan: false,
             timeSpent: 0,
             dateMode: 'progress',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'progress-timed',
+            title: '论文撰写项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 30,
+            dateMode: 'progress',
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            endDate: '2026-04-30',
+            startTime: '09:00',
+            endTime: '10:00',
+            projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'range-timed',
+            title: '三天值班安排',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'range',
+            startDate: '2026-03-15',
+            planDate: '2026-03-15',
+            endDate: '2026-03-17',
+            startTime: '09:00',
+            endTime: '10:00',
             createdAt: '2026-03-15T00:00:00.000Z',
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
@@ -609,5 +681,104 @@ describe('CalendarPage task command wiring', () => {
       dispatchSpy.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it('CALFOC-2: quick-schedules an unslotted recurring occurrence without false deleted-task error', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-click-recurring-unslotted'));
+
+    const scheduleBtn = await screen.findByRole('button', { name: /排入 03\/16/ });
+    fireEvent.click(scheduleBtn);
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
+        id: buildTaskOccurrenceRecordId('recurring-unslotted', '2026-03-16'),
+        planDate: '2026-03-16',
+        startTime: expect.stringMatching(/^\d{2}:\d{2}$/),
+        endTime: expect.stringMatching(/^\d{2}:\d{2}$/),
+        occurrenceMeta: expect.objectContaining({
+          taskId: 'recurring-unslotted',
+          occurrenceDate: '2026-03-16',
+          source: 'resolved-recurring-occurrence',
+        }),
+      }));
+    });
+    expect(screen.queryByText('该任务已被删除')).not.toBeInTheDocument();
+  });
+
+  it('CALFOC-3: preserves dateMode, endDate, projectMeta and progressConfig when moving/dropping progress and range tasks', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-move-progress-task'));
+    fireEvent.click(screen.getByTestId('calendar-drop-progress-allday'));
+    fireEvent.click(screen.getByTestId('calendar-move-range-inside'));
+    fireEvent.click(screen.getByTestId('calendar-move-range-outside'));
+    fireEvent.click(screen.getByTestId('calendar-drop-range-allday'));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledTimes(5);
+    });
+
+    // 1. progress 任务拖动改时间：保留 dateMode: 'progress'、endDate、projectMeta、progressConfig
+    expect(saveTaskMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      id: 'progress-timed',
+      dateMode: 'progress',
+      endDate: '2026-04-30',
+      startTime: '14:00',
+      endTime: '15:00',
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+    }));
+
+    // 2. progress 任务拖到全天：保留项目属性，仅清空起止时刻
+    expect(saveTaskMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      id: 'progress-timed',
+      dateMode: 'progress',
+      endDate: '2026-04-30',
+      startTime: undefined,
+      endTime: undefined,
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+      progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+    }));
+
+    // 3. range 任务在区间内改时间：保留原 startDate..endDate 与 dateMode: 'range'
+    expect(saveTaskMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      id: 'range-timed',
+      dateMode: 'range',
+      startDate: '2026-03-15',
+      endDate: '2026-03-17',
+      startTime: '11:00',
+      endTime: '12:00',
+    }));
+
+    // 4. range 任务拖出区间：按原天数跨度平移 startDate..endDate，保留 dateMode: 'range'
+    expect(saveTaskMock).toHaveBeenNthCalledWith(4, expect.objectContaining({
+      id: 'range-timed',
+      dateMode: 'range',
+      startDate: '2026-03-20',
+      planDate: '2026-03-20',
+      endDate: '2026-03-22',
+      startTime: '11:00',
+      endTime: '12:00',
+    }));
+
+    // 5. range 任务拖到全天：保留 dateMode: 'range' 与区间日期，清空时间
+    expect(saveTaskMock).toHaveBeenNthCalledWith(5, expect.objectContaining({
+      id: 'range-timed',
+      dateMode: 'range',
+      startDate: '2026-03-15',
+      endDate: '2026-03-17',
+      startTime: undefined,
+      endTime: undefined,
+    }));
   });
 });

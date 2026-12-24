@@ -6,8 +6,10 @@ import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import 'dayjs/locale/zh-cn';
 import { DSButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import PcColorSwatchField from '../../../components/PcDialogControls';
-import { resolveProjectStartDate, syncProjectTask } from '../../../services/projectRules';
+import { isProjectTask, resolveProjectStartDate, syncProjectTask } from '../../../services/projectRules';
+import { getUnitTypeForTask } from '../../../services/progressRecords';
 import { saveTask, softDeleteTask } from '../../../commands/tasks';
+import { softDeleteTaskProgressRecords } from '../../../commands/taskProgress';
 import { taskRepository } from '../../../repositories/taskRepository';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
@@ -333,7 +335,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           unit: config.unit,
           total: config.total,
           ...(config.type === 'count' ? { currentCount: config.currentCount ?? 0 } : {}),
-          ...(prevConfig?.logs ? { logs: prevConfig.logs } : {}),
+          ...(prevKind === values.kind && prevConfig?.logs ? { logs: prevConfig.logs } : {}),
         };
 
         const merged: Task = {
@@ -350,6 +352,18 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         };
         const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
         await saveTask(synced);
+
+        if (isProjectTask(dbTask) && isProjectTask(synced)) {
+          const prevUnitType = getUnitTypeForTask(dbTask);
+          const nextUnitType = getUnitTypeForTask(synced);
+          if (prevUnitType !== nextUnitType) {
+            await softDeleteTaskProgressRecords(
+              dbTask.id,
+              { excludeUnitType: nextUnitType },
+              nowIso,
+            );
+          }
+        }
         succeeded = true;
         formDirtyRef.current = false;
         onSaved(clampedStep, synced.id);

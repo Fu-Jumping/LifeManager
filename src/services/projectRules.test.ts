@@ -323,4 +323,43 @@ describe('projectRules', () => {
     });
     expect(resolveProjectStartDate(createdOnly, 4)).toBe('2026-05-10');
   });
+
+  it('TASKS-4: keeps manual completion intact when editing non-regressing project dates and reopens only on progress regression', () => {
+    const manualCompleted = applyManualProjectStatus(
+      makeProjectTask({
+        startDate: '2026-05-01',
+        endDate: '2026-05-31',
+        progressConfig: { type: 'count', total: 100, unit: '页', currentCount: 40 },
+      }),
+      'completed',
+      '2026-05-10',
+    );
+
+    // 仅调整截止日期与单位，保留 completedAt 与 completionSource，不应回退为进行中
+    const editedDates = syncProjectTask(
+      {
+        ...manualCompleted,
+        endDate: '2026-06-15',
+        progressConfig: { ...manualCompleted.progressConfig!, unit: '章' },
+      },
+      '2026-05-15',
+    );
+    expect(editedDates.task.status).toBe('completed');
+    expect(editedDates.task.projectMeta?.status).toBe('completed');
+    expect(editedDates.task.projectMeta?.completedAt).toBe('2026-05-10');
+    expect(editedDates.task.projectMeta?.completionSource).toBe('manual');
+    expect(editedDates.reopened).toBe(false);
+
+    // 调大总目标（100 -> 150）触发进度回退时，正确重新打开为进行中
+    const regressed = syncProjectTask(
+      {
+        ...manualCompleted,
+        progressConfig: { ...manualCompleted.progressConfig!, total: 150 },
+      },
+      '2026-05-15',
+    );
+    expect(regressed.task.status).toBe('todo');
+    expect(regressed.task.projectMeta?.status).toBe('in_progress');
+    expect(regressed.reopened).toBe(true);
+  });
 });

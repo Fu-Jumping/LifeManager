@@ -5,8 +5,14 @@ import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
-import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogCrossMidnight, isFocusLogDraftInFuture } from '../utils/focusLogForm';
-import { formatLogicalDate, resolveLogicalDate, resolveLogicalDateTime } from '../utils/logicalDate';
+import {
+  buildFocusLogDraftFromForm,
+  findFocusLogConflicts,
+  isFocusLogCrossMidnight,
+  isFocusLogDraftInFuture,
+  resolveFocusFormTimeRange,
+} from '../utils/focusLogForm';
+import { formatLogicalDate, resolveLogicalDate } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
@@ -40,14 +46,17 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const [tasks, setTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
+  const dayStartHourRef = useRef(0);
+  const crossMidnightTouchedRef = useRef(false);
 
   useEffect(() => {
     if (!visible) {
       form.resetFields();
       setContent('');
       setLastDurationType('auto');
-    submittingRef.current = false;
-    setConfirmLoading(false);
+      submittingRef.current = false;
+      setConfirmLoading(false);
+      crossMidnightTouchedRef.current = false;
       return;
     }
 
@@ -55,6 +64,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     submittingRef.current = false;
     setConfirmLoading(false);
     formDirtyRef.current = false;
+    crossMidnightTouchedRef.current = false;
 
     let cancelled = false;
     const fetchOptions = async () => {
@@ -62,10 +72,11 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         const dbData = await getDB();
         if (cancelled) return;
         const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
+        dayStartHourRef.current = nextDayStartHour;
         setDayStartHour(nextDayStartHour);
         setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
         setHabits((dbData.habits || []).filter(isActiveHabit));
-        if (record) {
+        if (record && !crossMidnightTouchedRef.current) {
           form.setFieldValue('allowCrossMidnight', isFocusLogCrossMidnight(record.startTime, record.endTime, nextDayStartHour));
         }
       } catch (error) {
@@ -79,7 +90,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     void fetchOptions();
 
     if (record) {
-      const isCrossMidnight = isFocusLogCrossMidnight(record.startTime, record.endTime, dayStartHour);
+      const isCrossMidnight = isFocusLogCrossMidnight(record.startTime, record.endTime, dayStartHourRef.current);
       setContent(record.content || '');
       form.resetFields();
       form.setFieldsValue({
@@ -107,6 +118,10 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     formDirtyRef.current = true;
     const { startTime, endTime, duration } = allValues;
 
+    if ('allowCrossMidnight' in changedValues) {
+      crossMidnightTouchedRef.current = true;
+    }
+
     if ('duration' in changedValues) {
       setLastDurationType('manual');
       return;
@@ -114,18 +129,19 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
     if ('startTime' in changedValues || 'endTime' in changedValues || 'allowCrossMidnight' in changedValues) {
       if (startTime && endTime) {
-        const dateStr = allValues.date?.format?.('YYYY-MM-DD') || formatLogicalDate(undefined, dayStartHour);
-        const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
-        let endAt = resolveLogicalDateTime(dateStr, endTime.format('HH:mm'), dayStartHour, 'logical');
-        if (startAt.isValid() && endAt.isValid()) {
-          if (endAt.isBefore(startAt) && allValues.allowCrossMidnight) {
-            endAt = endAt.add(1, 'day');
-          }
-          const diff = endAt.diff(startAt, 'minute');
-          if (diff > 0 && diff <= 1439) {
-            form.setFieldsValue({ duration: diff });
-            setLastDurationType('auto');
-          }
+        const activeDayStartHour = dayStartHourRef.current;
+        const dateStr = allValues.date?.format?.('YYYY-MM-DD') || formatLogicalDate(undefined, activeDayStartHour);
+        const resolved = resolveFocusFormTimeRange({
+          date: dateStr,
+          startTime: startTime.format('HH:mm'),
+          endTime: endTime.format('HH:mm'),
+          allowCrossMidnight: Boolean(allValues.allowCrossMidnight),
+          dayStartHour: activeDayStartHour,
+          dateKind: 'logical',
+        });
+        if (resolved.ok && resolved.durationMinutes > 0 && resolved.durationMinutes <= 1439) {
+          form.setFieldsValue({ duration: resolved.durationMinutes });
+          setLastDurationType('auto');
         }
       } else if ((startTime || endTime) && (!duration || lastDurationType === 'auto')) {
         form.setFieldsValue({ duration: 30 });
@@ -386,17 +402,19 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                       return Promise.reject(new Error('开始时间和结束时间至少填写一个'));
                     }
                     if (startTime && value) {
+                      const activeDayStartHour = dayStartHourRef.current;
                       const dateStr = form.getFieldValue('date')?.format?.('YYYY-MM-DD')
-                        || formatLogicalDate(undefined, dayStartHour);
-                      const startAt = resolveLogicalDateTime(dateStr, startTime.format('HH:mm'), dayStartHour, 'logical');
-                      const endAt = resolveLogicalDateTime(dateStr, value.format('HH:mm'), dayStartHour, 'logical');
-                      if (startAt.isValid() && endAt.isValid()) {
-                        if (endAt.isSame(startAt)) {
-                          return Promise.reject(new Error('开始时间与结束时间不能相同'));
-                        }
-                        if (endAt.isBefore(startAt) && !allowCrossMidnight) {
-                          return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
-                        }
+                        || formatLogicalDate(undefined, activeDayStartHour);
+                      const resolved = resolveFocusFormTimeRange({
+                        date: dateStr,
+                        startTime: startTime.format('HH:mm'),
+                        endTime: value.format('HH:mm'),
+                        allowCrossMidnight,
+                        dayStartHour: activeDayStartHour,
+                        dateKind: 'logical',
+                      });
+                      if (!resolved.ok && resolved.reason !== 'invalid') {
+                        return Promise.reject(new Error(resolved.message));
                       }
                     }
                     return Promise.resolve();

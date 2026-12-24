@@ -25,6 +25,7 @@ import CalendarInspector, {
   type CalendarInspectorSelection,
 } from './components/CalendarInspector';
 import {
+  buildCalendarTaskScheduleUpdate,
   computeTimeRangeDurationMinutes,
   computeWrappedEndTime,
   findFirstAvailableSlot,
@@ -35,6 +36,7 @@ import {
   isOvernightTimeRange,
   pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
+  resolveCourseExceptionsForDate,
   resolveEffectiveTimeRange,
   resolveQuickSlotMinStartMinutes,
 } from './utils';
@@ -133,6 +135,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const [detailCourse, setDetailCourse] = useState<Course | null>(null);
   const [detailSchedule, setDetailSchedule] = useState<CourseSchedule | null>(null);
   const [detailDate, setDetailDate] = useState<string | null>(null);
+  const [detailOriginalDate, setDetailOriginalDate] = useState<string | null>(null);
   const [isCourseEditModalVisible, setIsCourseEditModalVisible] = useState(false);
   const [isCourseListModalVisible, setIsCourseListModalVisible] = useState(false);
   const [isCourseDetailModalVisible, setIsCourseDetailModalVisible] = useState(false);
@@ -524,14 +527,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskMove = async (taskId: string, date: string, startTime: string, endTime: string) => {
     try {
-      const result = await patchTask(taskId, (latest) => ({
-        ...latest,
-        startDate: date,
-        planDate: date,
-        ...(latest.occurrenceMeta ? {} : { dateMode: 'single' as const, endDate: undefined }),
+      const result = await patchTask(taskId, (latest) => buildCalendarTaskScheduleUpdate(latest, {
+        date,
         startTime,
         endTime,
-        updatedAt: new Date().toISOString(),
       }));
       if (result.changed) {
         showToast('任务已移动');
@@ -545,24 +544,21 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const handleTaskDrop = async (taskId: string, date: string, time?: string) => {
     try {
       const result = await patchTask(taskId, (latest) => {
-        const updatedTask: Task = {
-          ...latest,
-          startDate: date,
-          planDate: date,
-          ...(latest.occurrenceMeta ? {} : { dateMode: 'single' as const, endDate: undefined }),
-          updatedAt: new Date().toISOString(),
-        };
         if (time) {
           const durationMin = (latest.startTime && latest.endTime)
             ? Math.max(1, computeTimeRangeDurationMinutes(latest.startTime, latest.endTime))
             : (typeof latest.estimatedTime === 'number' && latest.estimatedTime > 0 ? latest.estimatedTime : 60);
-          updatedTask.startTime = time;
-          updatedTask.endTime = computeWrappedEndTime(time, durationMin);
-        } else {
-          updatedTask.startTime = undefined;
-          updatedTask.endTime = undefined;
+          return buildCalendarTaskScheduleUpdate(latest, {
+            date,
+            startTime: time,
+            endTime: computeWrappedEndTime(time, durationMin),
+          });
         }
-        return updatedTask;
+        return buildCalendarTaskScheduleUpdate(latest, {
+          date,
+          startTime: undefined,
+          endTime: undefined,
+        });
       });
       if (result.changed) {
         showToast('任务已更新');
@@ -689,8 +685,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     date: string,
     skipped: boolean,
     exception?: CourseException,
+    originalStartTime?: string,
   ) => {
-    const lockKey = `${course.id}::${date}`;
+    const normalizedOriginalStart = typeof originalStartTime === 'string' && originalStartTime.trim()
+      ? originalStartTime.trim()
+      : undefined;
+    const lockKey = `${course.id}::${date}::${normalizedOriginalStart ?? ''}`;
     if (togglingSkipKeysRef.current.has(lockKey)) return;
     togglingSkipKeysRef.current.add(lockKey);
     setTogglingSkipKeys(new Set(togglingSkipKeysRef.current));
@@ -707,6 +707,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         id: globalThis.crypto?.randomUUID?.() ?? `course-exception-${Date.now()}`,
         courseId: course.id,
         originalDate: date,
+        ...(normalizedOriginalStart ? { originalStartTime: normalizedOriginalStart } : {}),
         type: 'cancel',
         reason: '本周调休',
         deletedAt: null,
@@ -846,6 +847,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       setDetailCourse(null);
       setDetailSchedule(null);
       setDetailDate(null);
+      setDetailOriginalDate(null);
     }
     if (editingTask) {
       const exists = editingTask.id.includes(':')
@@ -942,15 +944,41 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const run = quickScheduleQueueRef.current.then(async () => {
       try {
         const latestDb = await getDB();
-        const latestTask = latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt);
+        const latestWeekStartDay = (latestDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+        const latestTask = (() => {
+          if (task.occurrenceMeta?.source === 'resolved-recurring-occurrence') {
+            return resolveRecurringOccurrenceTask(
+              latestDb,
+              task.occurrenceMeta.taskId,
+              task.occurrenceMeta.occurrenceDate,
+              { startOfWeek: latestWeekStartDay },
+            );
+          }
+          if (task.id.includes(':')) {
+            const [baseTaskId, occurrenceDate] = task.id.split(':');
+            if (baseTaskId && occurrenceDate) {
+              return resolveRecurringOccurrenceTask(
+                latestDb,
+                baseTaskId,
+                occurrenceDate,
+                { startOfWeek: latestWeekStartDay },
+              );
+            }
+          }
+          return latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt);
+        })();
         if (!latestTask) {
           message.warning('该任务已被删除');
           return;
         }
         if (latestTask.startTime) return;
-        const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day'))
-          ? logicalToday
-          : weekDays[0];
+        const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
+        const occurrenceDateStr = latestTask.occurrenceMeta
+          ? (latestTask.planDate || latestTask.startDate || latestTask.occurrenceMeta.effectiveDate || latestTask.occurrenceMeta.occurrenceDate)
+          : undefined;
+        const targetDate = occurrenceDateStr && isValidCalendarDate(occurrenceDateStr) && weekDateSet.has(occurrenceDateStr)
+          ? dayjs(occurrenceDateStr)
+          : (weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0]);
         const duration = clampNumber(Math.round(latestTask.estimatedTime || 45), 15, 180);
         const startHour = latestDb.settings?.schedule.startHour ?? 8;
         const endHour = latestDb.settings?.schedule.endHour ?? 22;
@@ -961,7 +989,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
         const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
 
-        const latestWeekStartDay = (latestDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
         const latestSemester = pickActiveCurrentSemester(latestDb.semesters);
         const latestWeekNum = getSemesterWeek(weekStart, latestSemester, latestWeekStartDay);
         const latestCourses = (latestDb.courses ?? []).filter((course) => (
@@ -974,6 +1001,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           latestDb.courseExceptions || [],
           latestSemester,
           latestDb.semesters,
+          latestWeekStartDay,
         );
         if (prevDateStr < currentWeekStartStr) {
           const prevDayObj = targetDate.subtract(1, 'day');
@@ -985,6 +1013,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             latestDb.courseExceptions || [],
             latestSemester,
             latestDb.semesters,
+            latestWeekStartDay,
           ).filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
           activeSessions.push(...prevOvernightSessions);
         }
@@ -1038,18 +1067,42 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           return;
         }
 
-        const result = await saveTask({
-          ...latestTask,
-          startDate: slot.date,
-          planDate: slot.date,
-          dateMode: 'single',
-          endDate: undefined,
+        const updatedTask = buildCalendarTaskScheduleUpdate(latestTask, {
+          date: slot.date,
           startTime: slot.start,
           endTime: slot.end,
-          updatedAt: new Date().toISOString(),
         });
+        const result = await saveTask(updatedTask);
         fetchSeqRef.current += 1;
-        setData((prev) => (prev ? { ...prev, tasks: result.tasks } : prev));
+        setData((prev) => {
+          if (!prev) return prev;
+          if (latestTask.occurrenceMeta) {
+            const occMeta = latestTask.occurrenceMeta;
+            const nowIso = updatedTask.updatedAt;
+            const nextOccurrences = [...(prev.taskOccurrences ?? [])];
+            const idx = nextOccurrences.findIndex((item) => item.id === latestTask.id);
+            const { effectiveDate: _oldEff, ...restExisting } = idx >= 0
+              ? nextOccurrences[idx]
+              : {
+                  id: latestTask.id,
+                  taskId: occMeta.taskId,
+                  occurrenceDate: occMeta.occurrenceDate,
+                  createdAt: nowIso,
+                  updatedAt: nowIso,
+                };
+            const nextOcc = {
+              ...restExisting,
+              ...(slot.date !== occMeta.occurrenceDate ? { effectiveDate: slot.date } : {}),
+              startTimeOverride: slot.start,
+              endTimeOverride: slot.end,
+              updatedAt: nowIso,
+            };
+            if (idx >= 0) nextOccurrences[idx] = nextOcc;
+            else nextOccurrences.push(nextOcc);
+            return { ...prev, tasks: result.tasks, taskOccurrences: nextOccurrences };
+          }
+          return { ...prev, tasks: result.tasks };
+        });
         showToast(`已排入 ${slot.date.slice(5).replace('-', '/')} ${formatCalendarTime(slot.start, timeFormat)}–${formatCalendarTime(slot.end, timeFormat)}`);
         openInspector({ type: 'task', id: latestTask.id });
       } catch (error) {
@@ -1271,6 +1324,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     type: selection.type,
                     id: selection.id ?? '',
                     scheduleId: selection.scheduleId,
+                    sessionDate: selection.sessionDate,
                   }
                 : null}
             />
@@ -1304,15 +1358,27 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             onCourseDetail={(nextCourse) => {
               const targetSchedule = activeScheduleForCourse(nextCourse, selection.scheduleId);
               const targetDay = targetSchedule
-                ? weekDays.find((day) => ((day.day() + 6) % 7) + 1 === targetSchedule.dayOfWeek)
+                ? weekDays.find((day) => {
+                    const dayIso = ((day.day() + 6) % 7) + 1;
+                    return dayIso === targetSchedule.dayOfWeek || (dayIso === 7 && targetSchedule.dayOfWeek === 0);
+                  })
                 : undefined;
+              const anchorDate = selection.sessionDate && isValidCalendarDate(selection.sessionDate)
+                ? selection.sessionDate
+                : (targetDay ? targetDay.format('YYYY-MM-DD') : weekStartStr);
+              const resolved = resolveCourseExceptionsForDate(
+                data.courseExceptions || [],
+                nextCourse.id,
+                anchorDate,
+                targetSchedule?.startTime,
+              );
+              const displayDate = resolved.modify?.newDate && isValidCalendarDate(resolved.modify.newDate)
+                ? resolved.modify.newDate
+                : anchorDate;
               setDetailCourse(nextCourse);
               setDetailSchedule(targetSchedule);
-              setDetailDate(
-                selection.sessionDate && isValidCalendarDate(selection.sessionDate)
-                  ? selection.sessionDate
-                  : (targetDay ? targetDay.format('YYYY-MM-DD') : weekStartStr),
-              );
+              setDetailDate(displayDate);
+              setDetailOriginalDate(anchorDate);
               setIsCourseDetailModalVisible(true);
             }}
             onCourseUpdate={(nextCourse) => void handleCourseUpdate(nextCourse)}
@@ -1320,8 +1386,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             courseUpdating={selection.type === 'course' && Boolean(selection.id && updatingCourseIds.has(selection.id))}
             courseSkipPendingKeys={togglingSkipKeys}
             quickSchedulingIds={quickSchedulingIds}
-            onToggleCourseSkip={(nextCourse, date, skipped, exception) => {
-              void handleToggleCourseSkip(nextCourse, date, skipped, exception);
+            onToggleCourseSkip={(nextCourse, date, skipped, exception, originalStartTime) => {
+              void handleToggleCourseSkip(nextCourse, date, skipped, exception, originalStartTime);
             }}
             onStartFocusCourse={handleStartFocusCourse}
             onTaskEdit={(nextTask) => {
@@ -1426,10 +1492,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setDetailCourse(null);
               setDetailSchedule(null);
               setDetailDate(null);
+              setDetailOriginalDate(null);
             }}
             course={detailCourse}
             schedule={detailSchedule}
             date={detailDate}
+            originalDate={detailOriginalDate}
             exceptions={data.courseExceptions || []}
             tasks={data.tasks}
             taskOccurrences={data.taskOccurrences || []}

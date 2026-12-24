@@ -503,4 +503,213 @@ describe('task progress commands', () => {
     expect(result.record?.delta).toBe(1);
     expect(writeProgressRecords).toHaveBeenCalledTimes(1);
   });
+
+  it('TASKS-3 Path A: softDeleteProgressRecord reverts only that record delta without wiping manual initial currentCount or edited progress', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-initial',
+        title: '带初始进度的项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 5 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let records: ProgressRecord[] = [];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    const applied = await commands.applyTaskProgress(
+      { taskId: 'proj-initial', date: '2026-05-10', mode: 'delta', value: 1, source: 'manager' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(tasks[0].progressConfig?.currentCount).toBe(6);
+
+    const undone = await commands.softDeleteProgressRecord(
+      applied.record!.id,
+      '2026-05-10T10:01:00.000Z',
+    );
+    expect(undone.changed).toBe(true);
+    expect(tasks[0].progressConfig?.currentCount).toBe(5);
+  });
+
+  it('TASKS-3 Path B: softDeleteProgressRecord does not resurrect abandoned mode records and clamps to >= 0', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-switched',
+        title: '切换过模式的项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 10, unit: '套', currentCount: 0 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    // 模拟历史遗留的旧流水未被清理时，撤销新 +1 也不应把进度拉高回 5
+    let records: ProgressRecord[] = [
+      {
+        id: 'legacy-stale-5',
+        taskId: 'proj-switched',
+        date: '2026-05-02',
+        unitType: 'count',
+        delta: 5,
+        source: 'manager',
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    const applied = await commands.applyTaskProgress(
+      { taskId: 'proj-switched', date: '2026-05-10', mode: 'delta', value: 1, source: 'manager' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(tasks[0].progressConfig?.currentCount).toBe(1);
+
+    await commands.softDeleteProgressRecord(applied.record!.id, '2026-05-10T10:01:00.000Z');
+    expect(tasks[0].progressConfig?.currentCount).toBe(0);
+
+    // 删除超过当前值的旧记录时夹取到 0，不会出现负数
+    await commands.softDeleteProgressRecord('legacy-stale-5', '2026-05-10T10:02:00.000Z');
+    expect(tasks[0].progressConfig?.currentCount).toBe(0);
+  });
+
+  it('TASKS-3: keeps timeSpent & currentCount consistent on time-mode undo, reopens auto-completed projects, and ignores mismatched unitType', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-time',
+        title: '时长项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 45,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'time', total: 60, unit: '分钟', currentCount: 45 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let records: ProgressRecord[] = [
+      {
+        id: 'mismatched-count',
+        taskId: 'proj-time',
+        date: '2026-05-05',
+        unitType: 'count',
+        delta: 10,
+        source: 'manager',
+        createdAt: '2026-05-05T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    // 推进 +30 分钟后达标自动完成（75/60）
+    const applied = await commands.applyTaskProgress(
+      { taskId: 'proj-time', date: '2026-05-10', mode: 'delta', value: 30, source: 'manager' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(tasks[0].timeSpent).toBe(75);
+    expect(tasks[0].progressConfig?.currentCount).toBe(75);
+    expect(tasks[0].projectMeta?.status).toBe('completed');
+
+    // 撤销本次 +30 分钟：回退到 45 并重新打开为进行中
+    await commands.softDeleteProgressRecord(applied.record!.id, '2026-05-10T10:01:00.000Z');
+    expect(tasks[0].timeSpent).toBe(45);
+    expect(tasks[0].progressConfig?.currentCount).toBe(45);
+    expect(tasks[0].projectMeta?.status).toBe('in_progress');
+    expect(tasks[0].status).toBe('todo');
+
+    // 删除不同 unitType 的旧流水不会改动当前 timeSpent
+    await commands.softDeleteProgressRecord('mismatched-count', '2026-05-10T10:02:00.000Z');
+    expect(tasks[0].timeSpent).toBe(45);
+    expect(records.find((r) => r.id === 'mismatched-count')?.deletedAt).toBeTruthy();
+  });
+
+  it('TASKS-3: softDeleteTaskProgressRecords archives abandoned mode logs without touching active mode or other tasks', async () => {
+    let records: ProgressRecord[] = [
+      { id: 'r1', taskId: 'p1', date: '2026-05-01', unitType: 'count', delta: 2, createdAt: '2026-05-01T00:00:00.000Z' },
+      { id: 'r2', taskId: 'p1', date: '2026-05-02', unitType: 'day', delta: 1, createdAt: '2026-05-02T00:00:00.000Z' },
+      { id: 'r3', taskId: 'p2', date: '2026-05-01', unitType: 'count', delta: 4, createdAt: '2026-05-01T00:00:00.000Z' },
+    ];
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [],
+        writeAll: async (next) => next,
+        findById: async () => undefined,
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    const res = await commands.softDeleteTaskProgressRecords(
+      'p1',
+      { excludeUnitType: 'day' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(res.changed).toBe(true);
+    expect(res.removedCount).toBe(1);
+    expect(records.find((r) => r.id === 'r1')?.deletedAt).toBe('2026-05-10T10:00:00.000Z');
+    expect(records.find((r) => r.id === 'r2')?.deletedAt).toBeUndefined();
+    expect(records.find((r) => r.id === 'r3')?.deletedAt).toBeUndefined();
+  });
 });

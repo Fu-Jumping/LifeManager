@@ -69,7 +69,13 @@ type CalendarInspectorProps = {
   courseUpdating?: boolean;
   courseSkipPendingKeys?: Set<string>;
   quickSchedulingIds?: Set<string>;
-  onToggleCourseSkip: (course: Course, date: string, skipped: boolean, exception?: CourseException) => void;
+  onToggleCourseSkip: (
+    course: Course,
+    date: string,
+    skipped: boolean,
+    exception?: CourseException,
+    originalStartTime?: string,
+  ) => void;
   onStartFocusCourse: (course: Course) => void;
   onTaskEdit: (task: Task) => void;
   onTaskOpen: (task: Task) => void;
@@ -185,14 +191,14 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   );
   const courseSlots = useMemo(() => (
     layers.courses
-      ? resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester)
+      ? resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester, undefined, startOfWeek)
       : []
-  ), [courses, weekDays, weekNum, courseExceptions, layers.courses, activeSemester]);
+  ), [courses, weekDays, weekNum, courseExceptions, layers.courses, activeSemester, startOfWeek]);
   const prevWeekOvernightCourseSlots = useMemo(() => {
     if (!weekDays[0]) return [];
     const prevDateObj = weekDays[0].subtract(1, 'day');
     const prevWeekNum = getSemesterWeek(prevDateObj, activeSemester, startOfWeek);
-    return resolveActiveCourseSessionsForWeek(courses, [prevDateObj], prevWeekNum, courseExceptions, activeSemester)
+    return resolveActiveCourseSessionsForWeek(courses, [prevDateObj], prevWeekNum, courseExceptions, activeSemester, undefined, startOfWeek)
       .filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
   }, [activeSemester, courseExceptions, courses, startOfWeek, weekDays]);
   const summaryCourseSlots = useMemo(
@@ -266,6 +272,10 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
 
   const inspectorColor = course?.color || (task ? sceneColor(task) : undefined);
 
+  const weekDateStrSet = useMemo(
+    () => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))),
+    [weekDays],
+  );
   const activeSchedule = useMemo(() => (
     course
       ? course.schedule.find((schedule) => schedule.id === selected.scheduleId) ?? course.schedule[0]
@@ -277,16 +287,41 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       return dayjs(selected.sessionDate);
     }
     const isoDay = activeSchedule.dayOfWeek;
-    return weekDays.find((day) => ((day.day() + 6) % 7) + 1 === isoDay);
-  }, [activeSchedule, selected.sessionDate, weekDays]);
+    const regularDay = weekDays.find((day) => {
+      const dayIso = ((day.day() + 6) % 7) + 1;
+      return dayIso === isoDay || (dayIso === 7 && isoDay === 0);
+    });
+    if (regularDay && isCourseScheduleActiveInSemesterWeek(activeSchedule, weekNum, activeSemester)) {
+      return regularDay;
+    }
+    if (course) {
+      const incoming = resolveActiveCourseSessionsForWeek(
+        [course],
+        weekDays,
+        weekNum,
+        courseExceptions,
+        activeSemester,
+        undefined,
+        startOfWeek,
+      ).find((session) => (
+        session.isRescheduledIn
+        && (session.schedule.id === activeSchedule.id || session.schedule.startTime === activeSchedule.startTime)
+      ));
+      if (incoming?.originalDate && isValidCalendarDate(incoming.originalDate)) {
+        return dayjs(incoming.originalDate);
+      }
+    }
+    return regularDay;
+  }, [activeSchedule, activeSemester, course, courseExceptions, selected.sessionDate, startOfWeek, weekDays, weekNum]);
   const resolvedCourseException = useMemo(() => {
     if (!course || !scheduleDate) return undefined;
     return resolveCourseExceptionsForDate(
       courseExceptions,
       course.id,
       scheduleDate.format('YYYY-MM-DD'),
+      activeSchedule?.startTime,
     );
-  }, [course, courseExceptions, scheduleDate]);
+  }, [activeSchedule?.startTime, course, courseExceptions, scheduleDate]);
   const skipException = resolvedCourseException?.cancel;
   const modifyException = resolvedCourseException?.modify;
   const noteException = resolvedCourseException?.note;
@@ -303,7 +338,15 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     )).slice(0, 80)
   ), [allTasks, course?.linkedTaskIds]);
 
-  const quickTargetDate = weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
+  const quickTargetDate = useMemo(() => {
+    const occurrenceDateStr = task?.occurrenceMeta
+      ? (task.planDate || task.startDate || task.occurrenceMeta.effectiveDate || task.occurrenceMeta.occurrenceDate)
+      : undefined;
+    if (occurrenceDateStr && isValidCalendarDate(occurrenceDateStr) && weekDateStrSet.has(occurrenceDateStr)) {
+      return dayjs(occurrenceDateStr);
+    }
+    return weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
+  }, [logicalToday, task, weekDateStrSet, weekDays]);
   const quickTargetDateStr = quickTargetDate.format('YYYY-MM-DD');
   const isQuickTargetLogicalToday = quickTargetDateStr === logicalTodayStr;
 
@@ -317,6 +360,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         weekNum,
         courseExceptions,
         activeSemester,
+        undefined,
+        startOfWeek,
       ),
       ...prevWeekOvernightCourseSlots,
     ];
@@ -346,6 +391,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     prevWeekOvernightCourseSlots,
     quickTargetDateStr,
     startHour,
+    startOfWeek,
     task,
     weekDays,
     weekNum,
@@ -447,15 +493,28 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     const weekStatusLabel = activeSemester
       ? (weekNum >= 1 && weekNum <= activeSemester.totalWeeks ? `第 ${weekNum} 周` : '学期外')
       : '本周';
+    const isRescheduledIntoThisWeek = Boolean(
+      modifyException?.newDate
+      && isValidCalendarDate(modifyException.newDate)
+      && weekDateStrSet.has(modifyException.newDate),
+    );
+    const isMovedToOtherDate = Boolean(
+      modifyException?.newDate
+      && isValidCalendarDate(modifyException.newDate)
+      && scheduleDate
+      && modifyException.newDate !== scheduleDate.format('YYYY-MM-DD'),
+    );
     const isScheduleActiveThisWeek = schedule
-      ? isCourseScheduleActiveInSemesterWeek(schedule, weekNum, activeSemester)
+      ? (isCourseScheduleActiveInSemesterWeek(schedule, weekNum, activeSemester) || isRescheduledIntoThisWeek)
       : false;
     const scheduleStatusText = !isScheduleActiveThisWeek
       ? '本周无课'
       : skipException
         ? '已调休'
         : modifyException && effectiveStartTime && effectiveEndTime
-          ? `已调课（${formatCalendarTime(effectiveStartTime, timeFormat)}–${formatCalendarTime(effectiveEndTime, timeFormat)}）`
+          ? (isMovedToOtherDate
+              ? `已调课（${modifyException.newDate!.slice(5).replace('-', '/')} ${formatCalendarTime(effectiveStartTime, timeFormat)}–${formatCalendarTime(effectiveEndTime, timeFormat)}）`
+              : `已调课（${formatCalendarTime(effectiveStartTime, timeFormat)}–${formatCalendarTime(effectiveEndTime, timeFormat)}）`)
           : '正常行课';
     const scheduleLabel = schedule
       ? `每${WEEKDAY_LABELS[((schedule.dayOfWeek % 7) + 7) % 7]} · ${formatCalendarTime(effectiveStartTime ?? '', timeFormat)} – ${formatCalendarTime(effectiveEndTime ?? '', timeFormat)} · 第 ${schedule.startWeek}–${schedule.endWeek} 周`
@@ -588,10 +647,25 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <button
             type="button"
             className="cal-mini-btn"
-            disabled={!scheduleDate || !isScheduleActiveThisWeek || Boolean(scheduleDate && courseSkipPendingKeys?.has(`${course.id}::${scheduleDate.format('YYYY-MM-DD')}`))}
+            disabled={
+              !scheduleDate
+              || !isScheduleActiveThisWeek
+              || Boolean(
+                scheduleDate && (
+                  courseSkipPendingKeys?.has(`${course.id}::${scheduleDate.format('YYYY-MM-DD')}::${schedule?.startTime ?? ''}`)
+                  || courseSkipPendingKeys?.has(`${course.id}::${scheduleDate.format('YYYY-MM-DD')}`)
+                ),
+              )
+            }
             onClick={() => {
               if (!scheduleDate || !isScheduleActiveThisWeek) return;
-              onToggleCourseSkip(course, scheduleDate.format('YYYY-MM-DD'), Boolean(skipException), skipException);
+              onToggleCourseSkip(
+                course,
+                scheduleDate.format('YYYY-MM-DD'),
+                Boolean(skipException),
+                skipException,
+                schedule?.startTime,
+              );
             }}
           >
             {skipException ? '恢复本周行课' : '本周调休'}

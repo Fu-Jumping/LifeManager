@@ -10,6 +10,7 @@ import {
 import { setTaskCompleted } from '../../../commands/tasks';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
+  courseExceptionMatchesSlot,
   formatCalendarTime,
   resolveCourseExceptionsForDate,
   resolveEffectiveTimeRange,
@@ -32,6 +33,7 @@ interface CourseDetailModalProps {
   course: Course | null;
   schedule: CourseSchedule | null;
   date: string | null;
+  originalDate?: string | null;
   exceptions: CourseException[];
   tasks?: Task[];
   taskOccurrences?: TaskOccurrenceRecord[];
@@ -48,6 +50,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   course,
   schedule,
   date,
+  originalDate,
   exceptions,
   tasks = [],
   taskOccurrences = [],
@@ -65,12 +68,56 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const [pendingTaskIds, setPendingTaskIds] = useState<Set<string>>(() => new Set());
 
-  const resolvedExceptions = useMemo(() => {
+  const { effectiveExceptionDate, resolvedExceptions } = useMemo(() => {
     if (!course || !date) {
-      return undefined;
+      return { effectiveExceptionDate: null as string | null, resolvedExceptions: undefined };
     }
-    return resolveCourseExceptionsForDate(exceptions, course.id, date);
-  }, [course, date, exceptions]);
+    const explicitAnchor = originalDate || null;
+    if (explicitAnchor) {
+      return {
+        effectiveExceptionDate: explicitAnchor,
+        resolvedExceptions: resolveCourseExceptionsForDate(
+          exceptions,
+          course.id,
+          explicitAnchor,
+          schedule?.startTime,
+        ),
+      };
+    }
+    const direct = resolveCourseExceptionsForDate(
+      exceptions,
+      course.id,
+      date,
+      schedule?.startTime,
+    );
+    if (!direct.modify && !direct.cancel) {
+      const incomingModify = [...exceptions]
+        .reverse()
+        .find((item) => (
+          !item.deletedAt
+          && item.courseId === course.id
+          && item.type === 'modify'
+          && item.newDate === date
+          && item.originalDate !== date
+          && courseExceptionMatchesSlot(item, schedule?.startTime)
+        ));
+      if (incomingModify) {
+        return {
+          effectiveExceptionDate: incomingModify.originalDate,
+          resolvedExceptions: resolveCourseExceptionsForDate(
+            exceptions,
+            course.id,
+            incomingModify.originalDate,
+            schedule?.startTime,
+          ),
+        };
+      }
+    }
+    return {
+      effectiveExceptionDate: date,
+      resolvedExceptions: direct,
+    };
+  }, [course, date, exceptions, originalDate, schedule?.startTime]);
 
   const currentNote = resolvedExceptions?.note ?? null;
   const cancelException = resolvedExceptions?.cancel;
@@ -87,7 +134,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   useEffect(() => {
     setIsEditingNote(false);
     setNoteContent(currentNote?.note || '');
-  }, [course?.id, currentNote?.note, date, visible]);
+  }, [course?.id, currentNote?.note, date, effectiveExceptionDate, schedule?.id, visible]);
 
   const courseTasks = useMemo(() => {
     if (!course || !schedule || !date) {
@@ -138,7 +185,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   }, [course, date, effectiveEndTime, effectiveStartTime, schedule, taskOccurrences, tasks]);
 
   const handleSaveNote = async () => {
-    if (!visible || !course || !date || savingNoteRef.current) {
+    if (!visible || !course || !date || !effectiveExceptionDate || savingNoteRef.current) {
       return;
     }
 
@@ -161,7 +208,8 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
         await saveCourseException({
           id: uuidv4(),
           courseId: course.id,
-          originalDate: date,
+          originalDate: effectiveExceptionDate,
+          ...(schedule?.startTime ? { originalStartTime: schedule.startTime } : {}),
           type: 'note',
           note: nextNote,
         });

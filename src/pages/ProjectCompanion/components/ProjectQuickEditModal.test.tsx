@@ -7,11 +7,16 @@ import ProjectQuickEditModal from './ProjectQuickEditModal';
 
 const saveTask = vi.fn(async () => undefined);
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
+const softDeleteTaskProgressRecords = vi.fn(async () => ({ changed: true, removedCount: 1, progressRecords: [] }));
 const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
 
 vi.mock('../../../commands/tasks', () => ({
   saveTask: (...args: unknown[]) => saveTask(...(args as [])),
   softDeleteTask: (...args: unknown[]) => softDeleteTask(...(args as [])),
+}));
+
+vi.mock('../../../commands/taskProgress', () => ({
+  softDeleteTaskProgressRecords: (...args: unknown[]) => softDeleteTaskProgressRecords(...(args as [])),
 }));
 
 vi.mock('../../../repositories/taskRepository', () => ({
@@ -53,6 +58,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   beforeEach(() => {
     saveTask.mockClear();
     softDeleteTask.mockClear();
+    softDeleteTaskProgressRecords.mockClear();
     findTaskById.mockReset().mockImplementation(async (id?: unknown) => (
       id === projectTask.id ? projectTask : undefined
     ));
@@ -292,5 +298,56 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
       expect(screen.getByText('截止日期不能早于开始日期')).toBeInTheDocument();
     });
     expect(saveTask).not.toHaveBeenCalled();
+  });
+
+  it('TASKS-3: soft-deletes abandoned progress records and strips legacy logs when switching progress kind', async () => {
+    findTaskById.mockResolvedValueOnce({
+      ...projectTask,
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '套',
+        currentCount: 5,
+        logs: [{ date: '2026-12-05', value: 5, absoluteValue: 5, timestamp: 1733356800000 }],
+      },
+    });
+    const { onSaved } = renderModal(projectTask);
+
+    // 从「计数推进」切换到「天数坚持」（列表第 3 项，向下两格或一格需按实际选项顺序：计数推进/时长累计/天数坚持）
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.mouseDown(kindInput);
+    const dayKindOption = await screen.findByText('天数坚持');
+    fireEvent.click(dayKindOption);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('单位') as HTMLInputElement).value).toBe('天');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    const saved = saveTask.mock.calls[0][0] as Task;
+    expect(saved.progressConfig).toEqual({
+      type: 'count',
+      unit: '天',
+      total: 21,
+      currentCount: 0,
+    });
+    expect(saved.progressConfig?.logs).toBeUndefined();
+    expect(softDeleteTaskProgressRecords).toHaveBeenCalledWith(
+      'proj-1',
+      { excludeUnitType: 'day' },
+      expect.any(String),
+    );
+    expect(onSaved).toHaveBeenCalledWith(1, 'proj-1');
+  });
+
+  it('TASKS-3: does not soft-delete progress records when saving without switching progress kind', async () => {
+    renderModal(projectTask);
+    fireEvent.click(screen.getByRole('button', { name: '增加目标总量' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
   });
 });

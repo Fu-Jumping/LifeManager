@@ -41,6 +41,69 @@ vi.mock('./TaskDatePicker', () => ({
       >
         set project
       </button>
+      <button
+        type="button"
+        aria-label="mock-set-recurring"
+        onClick={() =>
+          onChange?.({
+            dateMode: 'recurring',
+            startDate: '2026-05-10',
+            recurringRule: { frequency: 'daily', interval: 1 },
+          })
+        }
+      >
+        set recurring
+      </button>
+      <button
+        type="button"
+        aria-label="mock-set-day-project"
+        onClick={() =>
+          onChange?.({
+            dateMode: 'progress',
+            startDate: '2026-05-01',
+            endDate: undefined,
+            progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 0 },
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+            projectStatusLocked: false,
+          })
+        }
+      >
+        set day project
+      </button>
+      <button
+        type="button"
+        aria-label="mock-move-single-date"
+        onClick={() =>
+          onChange?.({
+            dateMode: 'single',
+            startDate: '2026-05-09',
+          })
+        }
+      >
+        move single date
+      </button>
+      <button
+        type="button"
+        aria-label="mock-edit-completed-project-end-date"
+        onClick={() =>
+          onChange?.({
+            ...value,
+            dateMode: 'progress',
+            startDate: value?.startDate || '2026-05-01',
+            endDate: '2026-06-15',
+            progressConfig: value?.progressConfig,
+            projectMeta: {
+              ...value?.projectMeta,
+              kind: 'stage',
+              status: 'completed',
+              manualStatus: null,
+            },
+            projectStatusLocked: false,
+          })
+        }
+      >
+        edit completed project end date
+      </button>
       <span>{value?.dateMode || 'single'}</span>
     </div>
   ),
@@ -62,6 +125,7 @@ describe('TaskEditModal project mode', () => {
   beforeEach(() => {
     (window as any).__test_db__ = {
       tasks: [],
+      taskOccurrences: [],
       habits: [],
       habitRecords: [],
       focusLogs: [],
@@ -482,5 +546,337 @@ describe('TaskEditModal project mode', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('CALFOC-2/TASKS-1: saves edits to a resolved recurring occurrence into taskOccurrences instead of failing as deleted', async () => {
+    const baseRecurringTask = {
+      id: 'rec-1',
+      title: '每日例会',
+      description: '默认议程',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring' as const,
+      startDate: '2026-05-01',
+      startTime: '09:00',
+      endTime: '09:30',
+      scene: 'study' as const,
+      quadrant: 'q2' as const,
+      color: '#10b981',
+      recurringRule: { frequency: 'daily' as const, interval: 1 },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [baseRecurringTask];
+
+    const onSuccess = vi.fn();
+    const onCancel = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={onCancel}
+        onSuccess={onSuccess}
+        task={{
+          ...baseRecurringTask,
+          id: 'rec-1:2026-05-07',
+          dateMode: 'single',
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          recurringRule: undefined,
+          occurrenceMeta: {
+            taskId: 'rec-1',
+            occurrenceDate: '2026-05-07',
+            effectiveDate: '2026-05-07',
+            source: 'resolved-recurring-occurrence',
+          },
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
+      target: { value: '临时加长例会' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'mock-move-single-date' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect((window as any).__test_db__.tasks).toHaveLength(1);
+    expect((window as any).__test_db__.taskOccurrences).toEqual([
+      expect.objectContaining({
+        id: 'rec-1:2026-05-07',
+        taskId: 'rec-1',
+        occurrenceDate: '2026-05-07',
+        effectiveDate: '2026-05-09',
+        titleOverride: '临时加长例会',
+      }),
+    ]);
+  });
+
+  it('CALFOC-2/TASKS-1: rejects saving a recurring occurrence when base recurring template was deleted', async () => {
+    (window as any).__test_db__.tasks = [
+      {
+        id: 'rec-deleted',
+        title: '已删除重复任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-05-01',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        deletedAt: '2026-05-06T08:00:00.000Z',
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-06T08:00:00.000Z',
+      },
+    ];
+
+    const onSuccess = vi.fn();
+    const onCancel = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={onCancel}
+        onSuccess={onSuccess}
+        task={{
+          id: 'rec-deleted:2026-05-07',
+          title: '已删除重复任务',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          occurrenceMeta: {
+            taskId: 'rec-deleted',
+            occurrenceDate: '2026-05-07',
+            effectiveDate: '2026-05-07',
+            source: 'resolved-recurring-occurrence',
+          },
+          createdAt: '2026-05-01T08:00:00.000Z',
+          updatedAt: '2026-05-01T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect((window as any).__test_db__.taskOccurrences).toHaveLength(0);
+  });
+
+  it('TASKS-2: resets non-todo status to todo when switching a completed or blocked task to recurring mode', async () => {
+    const completedTask = {
+      id: 'done-to-rec',
+      title: '已完成任务转重复',
+      status: 'completed' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'single' as const,
+      startDate: '2026-05-10',
+      planDate: '2026-05-10',
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [completedTask];
+    const onSuccess = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        task={completedTask}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-set-recurring' }));
+    const statusSelect = document.querySelector('.task-edit-paper-form__side .ant-select') as HTMLElement;
+    expect(statusSelect).toHaveClass('ant-select-disabled');
+
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = (window as any).__test_db__.tasks[0];
+    expect(saved.dateMode).toBe('recurring');
+    expect(saved.status).toBe('todo');
+    expect(saved.projectMeta).toBeUndefined();
+    expect(saved.progressConfig).toBeUndefined();
+  });
+
+  it('TASKS-3: soft-deletes abandoned progressRecords when switching project progress mode in TaskEditModal', async () => {
+    const countProject = {
+      id: 'proj-switch',
+      title: '模式切换项目',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count' as const, total: 10, unit: '次', currentCount: 5 },
+      projectMeta: { kind: 'continuous' as const, status: 'in_progress' as const, manualStatus: null },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [countProject];
+    (window as any).__test_db__.progressRecords = [
+      {
+        id: 'old-count-rec',
+        taskId: 'proj-switch',
+        date: '2026-05-02',
+        unitType: 'count',
+        delta: 5,
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+      {
+        id: 'other-task-rec',
+        taskId: 'other-proj',
+        date: '2026-05-02',
+        unitType: 'count',
+        delta: 3,
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    const onSuccess = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        task={countProject}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-set-day-project' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const records = (window as any).__test_db__.progressRecords;
+    expect(records.find((r: any) => r.id === 'old-count-rec')?.deletedAt).toBeTruthy();
+    expect(records.find((r: any) => r.id === 'other-task-rec')?.deletedAt).toBeUndefined();
+  });
+
+  it('TASKS-4: preserves completedAt, completionSource, and completedProgressSnapshot when saving TaskDateConfigModal on a manually completed project', async () => {
+    const onChange = vi.fn();
+    const manualCompletedValue = {
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      endDate: '2026-05-31',
+      progressConfig: { type: 'count' as const, total: 100, unit: '页', currentCount: 40 },
+      projectMeta: {
+        kind: 'stage' as const,
+        status: 'completed' as const,
+        manualStatus: null,
+        completedAt: '2026-05-10',
+        completionSource: 'manual' as const,
+        completedProgressSnapshot: { currentBase: 40, totalBase: 100 },
+      },
+    };
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-05-15"
+        value={manualCompletedValue}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    await screen.findByText('当前进度');
+    // 修改单位但不回退进度，不应重置手动完成态
+    const unitInput = screen.getByLabelText('单位');
+    fireEvent.change(unitInput, { target: { value: '章' } });
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    expect(onChange.mock.calls[0][0].projectMeta).toEqual({
+      kind: 'stage',
+      status: 'completed',
+      manualStatus: null,
+      completedAt: '2026-05-10',
+      completionSource: 'manual',
+      completedProgressSnapshot: { currentBase: 40, totalBase: 100 },
+    });
+
+    // 若主动调大总目标（100 -> 150）触发进度回退，应自动回落为进行中
+    onChange.mockClear();
+    const totalInput = screen.getByLabelText('总目标');
+    fireEvent.change(totalInput, { target: { value: '150' } });
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].projectMeta?.status).toBe('in_progress');
+  });
+
+  it('TASKS-4: keeps manually completed project completed across TaskEditModal save after date config update', async () => {
+    const manualProject = {
+      id: 'proj-manual-done',
+      title: '提前完成项目',
+      status: 'completed' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      endDate: '2026-05-31',
+      progressConfig: { type: 'count' as const, total: 100, unit: '页', currentCount: 40 },
+      projectMeta: {
+        kind: 'stage' as const,
+        status: 'completed' as const,
+        manualStatus: null,
+        completedAt: '2026-05-10',
+        completionSource: 'manual' as const,
+        completedProgressSnapshot: { currentBase: 40, totalBase: 100 },
+      },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-10T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [manualProject];
+    const onSuccess = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        task={manualProject}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-edit-completed-project-end-date' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = (window as any).__test_db__.tasks[0];
+    expect(saved.status).toBe('completed');
+    expect(saved.endDate).toBe('2026-06-15');
+    expect(saved.projectMeta).toMatchObject({
+      kind: 'stage',
+      status: 'completed',
+      completedAt: '2026-05-10',
+      completionSource: 'manual',
+      completedProgressSnapshot: { currentBase: 40, totalBase: 100 },
+    });
   });
 });

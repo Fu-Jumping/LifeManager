@@ -973,4 +973,118 @@ describe('task commands', () => {
     expect(tasks.map((t) => t.id)).toEqual(['recent-deleted', 'active']);
     expect(progressRecords.map((r) => r.id)).toEqual(['pr-act']);
   });
+
+  it('TASKS-2: normalizes recurring template status to todo and clears project/completion metadata on save', async () => {
+    const existingCompleted: Task = {
+      id: 'task-done',
+      title: '已完成任务',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 5 },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-05-02',
+        completionSource: 'auto',
+      },
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-02T00:00:00.000Z',
+    };
+    let tasks: Task[] = [existingCompleted];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+    });
+
+    const saveResult = await commands.saveTask(
+      {
+        ...existingCompleted,
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        status: 'blocked',
+      },
+      '2026-05-10T10:00:00.000Z',
+    );
+
+    expect(saveResult.task.dateMode).toBe('recurring');
+    expect(saveResult.task.status).toBe('todo');
+    expect(saveResult.task.projectMeta).toBeUndefined();
+    expect(saveResult.task.progressConfig).toBeUndefined();
+
+    const completeAttempt = await commands.completeTask('task-done', '2026-05-10T11:00:00.000Z');
+    expect(completeAttempt.changed).toBe(false);
+    expect(tasks[0].status).toBe('todo');
+
+    const updateAttempt = await commands.updateTaskFields(
+      'task-done',
+      { status: 'in_review' },
+      '2026-05-10T12:00:00.000Z',
+    );
+    expect(updateAttempt.changed).toBe(false);
+    expect(tasks[0].status).toBe('todo');
+  });
+
+  it('TASKS-5: distinguishes explicit scene: undefined from omitted scene in updateTaskFields', async () => {
+    const existingTask: Task = {
+      id: 'task-scene-clear',
+      title: '场景分类任务',
+      status: 'todo',
+      scene: 'study',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+    let tasks: Task[] = [existingTask];
+    const writeAll = vi.fn(async (next: Task[]) => {
+      tasks = next;
+      return next;
+    });
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll,
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+    });
+
+    // 省略 scene 时保留原分类
+    const keepResult = await commands.updateTaskFields(
+      'task-scene-clear',
+      { title: '修改标题但保留分类' },
+      '2026-05-02T00:00:00.000Z',
+    );
+    expect(keepResult.changed).toBe(true);
+    expect(keepResult.task?.scene).toBe('study');
+
+    // 显式传 scene: undefined（拖入未分类）时清空分类
+    const clearResult = await commands.updateTaskFields(
+      'task-scene-clear',
+      { scene: undefined },
+      '2026-05-03T00:00:00.000Z',
+    );
+    expect(clearResult.changed).toBe(true);
+    expect(clearResult.task?.scene).toBeUndefined();
+    expect(tasks[0].scene).toBeUndefined();
+
+    // 已无分类时再次传 scene: undefined 不应重复写盘
+    writeAll.mockClear();
+    const noopResult = await commands.updateTaskFields(
+      'task-scene-clear',
+      { scene: undefined },
+      '2026-05-04T00:00:00.000Z',
+    );
+    expect(noopResult.changed).toBe(false);
+    expect(writeAll).not.toHaveBeenCalled();
+  });
 });

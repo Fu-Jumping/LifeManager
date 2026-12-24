@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { describe, expect, it, vi } from 'vitest';
+import { findFirstAvailableSlot, resolveActiveCourseSessionsForWeek } from '../../utils';
 import WeekView from './index';
 
 dayjs.extend(isoWeek);
@@ -157,5 +158,214 @@ describe('WeekView native drag contracts', () => {
     expect(allDayCol).not.toHaveClass('is-drop-target');
     expect(lane).not.toHaveClass('is-drop-target');
     expect(container.querySelector('.cal-ghost.is-drop')).toBeNull();
+  });
+
+  it('CALFOC-2: makes all-day task pills (including recurring occurrences) draggable back into the timeline', () => {
+    const onTaskMove = vi.fn();
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'rec-allday',
+        title: '每日复盘',
+        status: 'todo',
+        dateMode: 'recurring',
+        startDate: '2026-05-04',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        estimatedTime: 45,
+      },
+    ];
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskMove={onTaskMove}
+      />,
+    );
+
+    const mondayPill = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-04"] .cal-allpill');
+    expect(mondayPill).not.toBeNull();
+    expect(mondayPill).toHaveAttribute('draggable', 'true');
+
+    const store = new Map<string, string>();
+    fireEvent.dragStart(mondayPill!, {
+      dataTransfer: {
+        effectAllowed: '',
+        setData: (type: string, value: string) => store.set(type, value),
+      },
+    });
+    expect(document.body).toHaveClass('is-cal-dragging');
+
+    const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"]')!;
+    lane.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 780, width: 100, height: 780,
+      toJSON: () => ({}),
+    });
+
+    dropAt(lane, 104, {
+      types: [TASK_MIME, 'text/plain'],
+      getData: (type: string) => store.get(type) ?? '',
+    });
+
+    expect(onTaskMove).toHaveBeenCalledExactlyOnceWith('rec-allday:2026-05-04', '2026-05-04', '10:00', '10:45');
+    fireEvent(window, new Event('dragend'));
+    expect(document.body).not.toHaveClass('is-cal-dragging');
+  });
+
+  it('CALFOC-1: moves cross-day rescheduled courses to newDate (including makeup week beyond totalWeeks), isolates multi-slot same-day exceptions by originalStartTime, and respects moved classes in findFirstAvailableSlot', () => {
+    const onCourseClick = vi.fn();
+    const semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-05-04',
+      totalWeeks: 2,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const course = {
+      id: 'course-multi',
+      name: '高等数学',
+      color: '#3d6cb9',
+      semesterId: 'sem-1',
+      schedule: [
+        { id: 'slot-am', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', location: 'A101', weekType: 'all', startWeek: 1, endWeek: 2 },
+        { id: 'slot-pm', dayOfWeek: 1, startTime: '14:00', endTime: '15:40', location: 'A102', weekType: 'all', startWeek: 1, endWeek: 2 },
+      ],
+    };
+    const exceptions = [
+      // Week 1 周一早课跨日调至周二 10:00-11:40 B202
+      {
+        id: 'exc-move-am',
+        courseId: 'course-multi',
+        originalDate: '2026-05-04',
+        originalStartTime: '08:00',
+        type: 'modify',
+        newDate: '2026-05-05',
+        newStartTime: '10:00',
+        newEndTime: '11:40',
+        newLocation: 'B202',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+      // Week 1 周一下午课停课，不应影响早课调课
+      {
+        id: 'exc-cancel-pm',
+        courseId: 'course-multi',
+        originalDate: '2026-05-04',
+        originalStartTime: '14:00',
+        type: 'cancel',
+        reason: '下午调休',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+      // Week 2 周一早课调至学期外补课周（Week 3 周一 2026-05-18）
+      {
+        id: 'exc-makeup-w3',
+        courseId: 'course-multi',
+        originalDate: '2026-05-11',
+        originalStartTime: '08:00',
+        type: 'modify',
+        newDate: '2026-05-18',
+        newStartTime: '15:00',
+        newEndTime: '16:40',
+        newLocation: 'C305',
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+    ];
+
+    const data = buildData();
+    data.semesters = [semester];
+    data.courses = [course];
+    data.courseExceptions = exceptions;
+    data.tasks = [];
+
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={onCourseClick}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    // 原周一：早课已调走、下午课已停课 -> 周一应无任何课块
+    const mondayLane = container.querySelector('.cal-day-lane[data-date="2026-05-04"]')!;
+    expect(mondayLane.querySelectorAll('.cal-event-block.is-course')).toHaveLength(0);
+
+    // 周二：出现调入的早课（10:00–11:40 B202）
+    const tuesdayLane = container.querySelector('.cal-day-lane[data-date="2026-05-05"]')!;
+    const movedBlock = tuesdayLane.querySelector<HTMLElement>('.cal-event-block.is-course');
+    expect(movedBlock).not.toBeNull();
+    expect(movedBlock).toHaveTextContent('高等数学');
+    expect(movedBlock).toHaveTextContent('10:00 – 11:40');
+    expect(movedBlock).toHaveTextContent('B202');
+
+    fireEvent.click(movedBlock!);
+    expect(onCourseClick).toHaveBeenCalledWith(course, course.schedule[0], '2026-05-04');
+
+    // findFirstAvailableSlot：周一 08:00 空出，周二 10:00-11:40 被调入课程占用
+    const week1Days = Array.from({ length: 7 }, (_, i) => dayjs('2026-05-04').add(i, 'day'));
+    const week1Sessions = resolveActiveCourseSessionsForWeek([course] as any, week1Days, 1, exceptions as any, semester as any);
+    const monSlot = findFirstAvailableSlot({
+      dateStr: '2026-05-04',
+      durationMinutes: 60,
+      startHour: 8,
+      endHour: 22,
+      courseSessions: week1Sessions,
+      tasks: [],
+    });
+    expect(monSlot).toEqual({ date: '2026-05-04', start: '08:00', end: '09:00' });
+
+    const tueSlot = findFirstAvailableSlot({
+      dateStr: '2026-05-05',
+      durationMinutes: 60,
+      startHour: 10,
+      endHour: 22,
+      courseSessions: week1Sessions,
+      tasks: [],
+    });
+    expect(tueSlot).toEqual({ date: '2026-05-05', start: '11:45', end: '12:45' });
+
+    // Week 2：周一早课已调走至 Week 3，下午课正常保留
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-11')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={onCourseClick}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+    const week2MonBlocks = container.querySelectorAll('.cal-day-lane[data-date="2026-05-11"] .cal-event-block.is-course');
+    expect(week2MonBlocks).toHaveLength(1);
+    expect(week2MonBlocks[0]).toHaveTextContent('14:00 – 15:40');
+
+    // Week 3（超出 totalWeeks=2 的补课周）：调入的课正常显示
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-18')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={onCourseClick}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+    const week3MonBlocks = container.querySelectorAll('.cal-day-lane[data-date="2026-05-18"] .cal-event-block.is-course');
+    expect(week3MonBlocks).toHaveLength(1);
+    expect(week3MonBlocks[0]).toHaveTextContent('15:00 – 16:40');
+    expect(week3MonBlocks[0]).toHaveTextContent('C305');
   });
 });

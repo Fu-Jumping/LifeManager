@@ -129,6 +129,46 @@ describe('TaskManager Stage 2A regressions', () => {
     });
   });
 
+  it('TASKS-5: clears recurring occurrence scene via patchTask when dragged into 未分类 (other) column', async () => {
+    const occTask = makeTask({
+      id: 'rec-1:2026-06-20',
+      scene: 'study',
+      occurrenceMeta: {
+        taskId: 'rec-1',
+        occurrenceDate: '2026-06-20',
+        effectiveDate: '2026-06-20',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+    const onRefreshData = vi.fn();
+
+    const { result } = renderHook(() => useTaskManagerActions({
+      tasks: [occTask],
+      setTasks: vi.fn(),
+      kanbanGroupBy: 'scene',
+      logicalDate: '2026-06-20',
+      onRefreshData,
+    }));
+
+    await act(async () => {
+      await result.current.onDragEnd({
+        draggableId: 'rec-1:2026-06-20',
+        type: 'DEFAULT',
+        source: { droppableId: 'study', index: 0 },
+        destination: { droppableId: 'other', index: 0 },
+        reason: 'DROP',
+        mode: 'FLUID',
+        combine: null,
+      });
+    });
+
+    expect(patchTask).toHaveBeenCalledWith('rec-1:2026-06-20', expect.any(Function));
+    const updater = vi.mocked(patchTask).mock.calls[0][1];
+    expect(updater(occTask)?.scene).toBeUndefined();
+    expect(onRefreshData).toHaveBeenCalledTimes(1);
+    expect(updateTaskFields).not.toHaveBeenCalled();
+  });
+
   it('blocks dragging a 100%-reached project out of completed in status kanban (TM-01 & TM-06)', async () => {
     const fullProject = makeTask({
       id: 'proj-100',

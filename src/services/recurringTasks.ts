@@ -50,7 +50,7 @@ const shouldUseOverride = <T>(
 };
 
 const resolveOccurrenceStatus = (
-  baseStatus: TaskStatus,
+  _baseStatus: TaskStatus,
   occurrence?: TaskOccurrenceRecord,
 ): TaskStatus | 'skipped' => {
   const override = occurrence?.statusOverride;
@@ -60,7 +60,7 @@ const resolveOccurrenceStatus = (
   if (override && ACTIVE_TASK_STATUSES.includes(override)) {
     return override;
   }
-  return baseStatus;
+  return 'todo';
 };
 
 const resolveOccurrenceEffectiveDate = (
@@ -347,7 +347,7 @@ const buildOccurrenceFromLegacyTask = (
 
   if (legacyTask.deletedAt) {
     record.statusOverride = 'skipped';
-  } else if (legacyTask.status !== parentTask.status) {
+  } else if (legacyTask.status !== 'todo') {
     record.statusOverride = legacyTask.status;
   }
 

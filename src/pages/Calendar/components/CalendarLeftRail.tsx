@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
 import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './calendarLayers';
-import { getSemesterWeek, isCourseScheduleActiveInSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { getSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
 import { clearActiveTaskDragPayload, setActiveTaskDragPayload } from '../utils/taskDragState';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
@@ -105,20 +105,29 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     return [...base, ...recurring];
   }, [allTasks, rows, startOfWeek, taskOccurrences, weekTasks]);
 
-  const cancelledCourseKeys = useMemo(() => {
-    const keys = new Set<string>();
-    courseExceptions.forEach((item) => {
-      if (!item.deletedAt && item.type === 'cancel') {
-        keys.add(`${item.courseId}::${item.originalDate}`);
-      }
-    });
-    return keys;
-  }, [courseExceptions]);
-
   const activeCourseSessions = useMemo(
-    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester),
-    [courses, weekDays, weekNum, courseExceptions, activeSemester],
+    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester, undefined, startOfWeek),
+    [courses, weekDays, weekNum, courseExceptions, activeSemester, startOfWeek],
   );
+
+  const miniCourseDates = useMemo(() => {
+    const dates = new Set<string>();
+    rows.forEach((row) => {
+      const rowWeekNum = activeSemester ? getSemesterWeek(row[0], activeSemester, startOfWeek) : 0;
+      resolveActiveCourseSessionsForWeek(
+        courses,
+        row,
+        rowWeekNum,
+        courseExceptions,
+        activeSemester,
+        undefined,
+        startOfWeek,
+      ).forEach((session) => {
+        dates.add(session.dateStr);
+      });
+    });
+    return dates;
+  }, [activeSemester, courseExceptions, courses, rows, startOfWeek]);
 
   const layerCounts = useMemo(() => {
     const counts: Record<CalendarLayerKey, number> = {
@@ -162,7 +171,6 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
         <div className="cal-mini-grid" id="cal-mini-grid" data-testid="calendar-mini-calendar">
           {rows.map((row, rowIndex) => {
             const isActiveWeek = row.some((day) => activeDates.has(day.format('YYYY-MM-DD')));
-            const rowWeekNum = activeSemester ? getSemesterWeek(row[0], activeSemester, startOfWeek) : 0;
             return (
               <div key={rowIndex} className={`cal-mini-week${isActiveWeek ? ' is-active-week' : ''}`}>
                 {row.map((day) => {
@@ -173,15 +181,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                     }
                     return (task.startDate || task.planDate) === dateStr;
                   });
-                  const isoDay = ((day.day() + 6) % 7) + 1;
-                  const hasCourse = courses.some((course) => (
-                    !course.deletedAt
-                    && !cancelledCourseKeys.has(`${course.id}::${dateStr}`)
-                    && course.schedule.some((schedule) => (
-                      schedule.dayOfWeek === isoDay
-                      && isCourseScheduleActiveInSemesterWeek(schedule, rowWeekNum, activeSemester)
-                    ))
-                  ));
+                  const hasCourse = miniCourseDates.has(dateStr);
                   const isToday = day.isSame(today, 'day');
                   return (
                     <button

@@ -644,4 +644,319 @@ describe('WaterTracker（原型水面板）', () => {
     });
     unmount();
   });
+
+  it('HLTHSTAT-3: disables controls and rejects pre-hydration cup/quick/goal clicks after switching to an uncached date (1400mL / 3000mL goal)', async () => {
+    const dateA = dateFor(18);
+    const dateB = dateFor(19);
+    const dbStateB = {
+      settings: { diet: { dailyWaterGoal: 3000 } },
+      waterRecords: [
+        waterRecord(dateB, {
+          amount: 1400,
+          goal: 3000,
+          intakes: [intake({ intakeId: 'b-initial', amount: 1400, time: '10:00' })],
+        }),
+      ],
+    };
+
+    getDBMock.mockResolvedValueOnce({
+      settings: { diet: { dailyWaterGoal: 3000 } },
+      waterRecords: [waterRecord(dateA, { amount: 400, goal: 3000, intakes: [intake({ intakeId: 'a-1', amount: 400 })] })],
+    });
+
+    const { rerender } = renderTracker(dateA);
+    await waitForHydrated(dateA);
+    expect(screen.getByTestId('water-tracker').textContent).toContain('400');
+
+    let resolveDateB: (value: unknown) => void = () => {};
+    getDBMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveDateB = resolve;
+    }));
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={dateB} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const panel = screen.getByTestId('water-tracker');
+    expect(panel).toHaveAttribute('data-water-hydrated', 'false');
+    expect(panel).toHaveAttribute('aria-busy', 'true');
+
+    const cup5 = screen.getByTestId('water-cups').querySelectorAll('button.water-cup')[4] as HTMLButtonElement;
+    const quick200 = screen.getByTestId('water-quick-200') as HTMLButtonElement;
+    const quick350 = screen.getByTestId('water-quick-350') as HTMLButtonElement;
+    const quick500 = screen.getByTestId('water-quick-500') as HTMLButtonElement;
+    const undoBtn = screen.getByTestId('water-undo') as HTMLButtonElement;
+    const goalCycleBtn = screen.getByTestId('water-goal-cycle') as HTMLButtonElement;
+    const goalSettingsBtn = screen.getByTestId('water-goal-settings') as HTMLButtonElement;
+
+    expect(cup5).toBeDisabled();
+    expect(quick200).toBeDisabled();
+    expect(quick350).toBeDisabled();
+    expect(quick500).toBeDisabled();
+    expect(undoBtn).toBeDisabled();
+    expect(goalCycleBtn).toBeDisabled();
+    expect(goalSettingsBtn).toBeDisabled();
+
+    // 即使绕过原生 disabled 属性触发点击，同步守卫也必须拒绝按占位 0mL / 2000mL 落库
+    cup5.removeAttribute('disabled');
+    quick200.removeAttribute('disabled');
+    goalCycleBtn.removeAttribute('disabled');
+    goalSettingsBtn.removeAttribute('disabled');
+
+    fireEvent.click(cup5);
+    fireEvent.click(quick200);
+    fireEvent.click(goalCycleBtn);
+    fireEvent.click(goalSettingsBtn);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(addWaterIntakeMock).not.toHaveBeenCalled();
+    expect(softDeleteWaterIntakeMock).not.toHaveBeenCalled();
+    expect(setWaterGoalMock).not.toHaveBeenCalled();
+    expect(updateUserSettingsMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('water-goal-paper-modal')).not.toBeInTheDocument();
+
+    // 加载完成后，真实 1400mL / 3000mL 目标到位，点击第 5 杯（1000mL）必须从 1400 回退到 1000 且保留 3000mL 目标
+    getDBMock.mockResolvedValue(dbStateB);
+    softDeleteWaterIntakeMock.mockResolvedValueOnce({
+      changed: true,
+      record: waterRecord(dateB, { amount: 0, goal: 3000, intakes: [] }),
+    });
+    addWaterIntakeMock.mockResolvedValueOnce({
+      record: waterRecord(dateB, {
+        amount: 1000,
+        goal: 3000,
+        intakes: [intake({ intakeId: 'b-adj-1000', amount: 1000 })],
+      }),
+      records: [],
+    });
+
+    resolveDateB(dbStateB);
+
+    await waitForHydrated(dateB);
+    expect(panel).toHaveAttribute('aria-busy', 'false');
+    expect(panel.textContent).toContain('1400');
+    expect(panel.textContent).toContain('/ 3000 mL');
+    expect(panel.textContent).toContain('7 / 15 杯');
+
+    const loadedCup5 = screen.getByTestId('water-cups').querySelectorAll('button.water-cup')[4] as HTMLButtonElement;
+    expect(loadedCup5).toBeEnabled();
+    expect(screen.getByTestId('water-quick-200')).toBeEnabled();
+    expect(screen.getByTestId('water-goal-cycle')).toBeEnabled();
+
+    fireEvent.click(loadedCup5);
+
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date: dateB, intakeId: 'b-initial' });
+    });
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ date: dateB, amount: 1000 }),
+        expect.objectContaining({ defaultGoal: 3000 }),
+      );
+    });
+    await waitFor(() => {
+      expect(panel.textContent).toContain('1000');
+      expect(panel.textContent).toContain('/ 3000 mL');
+      expect(panel.textContent).not.toContain('2400');
+      expect(panel.textContent).not.toContain('/ 2000 mL');
+    });
+  });
+
+  it('HLTHSTAT-3: quick-add on an uncached empty date preserves 3000mL global goal instead of placeholder 2000mL', async () => {
+    const dateA = dateFor(20);
+    const dateEmpty = dateFor(21);
+
+    getDBMock.mockResolvedValueOnce({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(dateA, { amount: 200, goal: 2000 })],
+    });
+
+    const { rerender } = renderTracker(dateA);
+    await waitForHydrated(dateA);
+
+    let resolveEmptyDate: (value: unknown) => void = () => {};
+    getDBMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveEmptyDate = resolve;
+    }));
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={dateEmpty} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const quick200 = screen.getByTestId('water-quick-200') as HTMLButtonElement;
+    expect(quick200).toBeDisabled();
+    quick200.removeAttribute('disabled');
+    fireEvent.click(quick200);
+    expect(addWaterIntakeMock).not.toHaveBeenCalled();
+
+    const emptyDateDb = {
+      settings: { diet: { dailyWaterGoal: 3000 } },
+      waterRecords: [],
+    };
+    getDBMock.mockResolvedValue(emptyDateDb);
+    addWaterIntakeMock.mockResolvedValueOnce({
+      record: waterRecord(dateEmpty, {
+        amount: 200,
+        goal: 3000,
+        intakes: [intake({ intakeId: 'empty-200', amount: 200 })],
+      }),
+      records: [],
+    });
+
+    resolveEmptyDate(emptyDateDb);
+    await waitForHydrated(dateEmpty);
+
+    expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
+    expect(screen.getByTestId('water-quick-200')).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ date: dateEmpty, amount: 200 }),
+        expect.objectContaining({ defaultGoal: 3000 }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('200');
+      expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
+    });
+  });
+
+  it('HLTHSTAT-3: locks controls during external DB_UPDATED_EVENT refresh and keeps placeholder locked on fetch failure until retry succeeds', async () => {
+    const dateD = dateFor(22);
+    const dateE = dateFor(23);
+
+    getDBMock.mockResolvedValueOnce({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [],
+    });
+
+    const { rerender } = renderTracker(dateD);
+    await waitForHydrated(dateD);
+
+    let resolveRefresh: (value: unknown) => void = () => {};
+    getDBMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveRefresh = resolve;
+    }));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'waterRecords' } }));
+    });
+
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-water-hydrated', 'false');
+    expect(screen.getByTestId('water-quick-200')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    expect(addWaterIntakeMock).not.toHaveBeenCalled();
+
+    resolveRefresh({
+      settings: { diet: { dailyWaterGoal: 3000 } },
+      waterRecords: [waterRecord(dateD, { amount: 1400, goal: 3000 })],
+    });
+
+    await waitForHydrated(dateD);
+    expect(screen.getByTestId('water-tracker').textContent).toContain('1400');
+    expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
+
+    // 拉取失败不得把 0mL / 2000mL 占位标记为已加载，应保持禁用并支持重试恢复
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      getDBMock.mockRejectedValueOnce(new Error('sqlite busy'));
+      rerender(
+        <App>
+          <HealthToastProvider>
+            <WaterTracker date={dateE} />
+          </HealthToastProvider>
+        </App>,
+      );
+
+      expect(await screen.findByTestId('water-load-error')).toBeInTheDocument();
+      expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-water-hydrated', 'false');
+      expect(screen.getByTestId('water-quick-200')).toBeDisabled();
+      expect(screen.getByTestId('water-goal-cycle')).toBeDisabled();
+
+      getDBMock.mockResolvedValueOnce({
+        settings: { diet: { dailyWaterGoal: 2500 } },
+        waterRecords: [waterRecord(dateE, { amount: 600, goal: 2500 })],
+      });
+
+      fireEvent.click(screen.getByTestId('water-load-retry'));
+      await waitForHydrated(dateE);
+      expect(screen.getByTestId('water-tracker').textContent).toContain('600');
+      expect(screen.getByTestId('water-tracker').textContent).toContain('/ 2500 mL');
+      expect(screen.getByTestId('water-quick-200')).toBeEnabled();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('HLTHSTAT-3: ignores late stale date fetch responses so newer date goal and clicks remain authoritative', async () => {
+    const slowDate = dateFor(24);
+    const fastDate = dateFor(25);
+    let resolveSlow: (value: unknown) => void = () => {};
+    let resolveFast: (value: unknown) => void = () => {};
+
+    getDBMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFast = resolve; }));
+
+    const { rerender } = renderTracker(slowDate);
+    expect(screen.getByTestId('water-quick-200')).toBeDisabled();
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={fastDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+    expect(screen.getByTestId('water-quick-200')).toBeDisabled();
+
+    const fastDb = {
+      settings: { diet: { dailyWaterGoal: 2500 } },
+      waterRecords: [waterRecord(fastDate, { amount: 600, goal: 2500, intakes: [intake({ intakeId: 'fast-1', amount: 600 })] })],
+    };
+    resolveFast(fastDb);
+    await waitForHydrated(fastDate);
+
+    // 较早日期延迟返回不能覆盖新日期，也不能篡改后续点击目标
+    resolveSlow({
+      settings: { diet: { dailyWaterGoal: 3000 } },
+      waterRecords: [waterRecord(slowDate, { amount: 1400, goal: 3000, intakes: [intake({ intakeId: 'slow-1', amount: 1400 })] })],
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('water-tracker').textContent).toContain('600');
+    expect(screen.getByTestId('water-tracker').textContent).toContain('/ 2500 mL');
+
+    getDBMock.mockResolvedValue(fastDb);
+    addWaterIntakeMock.mockResolvedValueOnce({
+      record: waterRecord(fastDate, {
+        amount: 800,
+        goal: 2500,
+        intakes: [intake({ intakeId: 'fast-1', amount: 600 }), intake({ intakeId: 'fast-2', amount: 200 })],
+      }),
+      records: [],
+    });
+
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ date: fastDate, amount: 200 }),
+        expect.objectContaining({ defaultGoal: 2500 }),
+      );
+    });
+  });
 });
