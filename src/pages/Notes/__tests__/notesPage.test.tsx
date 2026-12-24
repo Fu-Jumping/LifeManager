@@ -43,8 +43,8 @@ const hookState = {
 };
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
-  default: ({ metaBar }: { metaBar?: React.ReactNode }) => (
-    <div data-testid="mdx-editor">{metaBar}</div>
+  default: ({ metaBar, sessionKey }: { metaBar?: React.ReactNode; sessionKey?: string | number }) => (
+    <div data-testid="mdx-editor" data-session-key={sessionKey}>{metaBar}</div>
   ),
 }));
 
@@ -827,5 +827,85 @@ describe('NotesPage UI', () => {
       },
       expectedRootPath: 'C:\\notes',
     });
+  });
+
+  it('NT-3: applies 3-row grid modifier class and CSS rule when missing-target recovery banner is visible', async () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\gone.md';
+    hookState.saveState = 'error';
+    hookState.missingTarget = { path: 'C:\\notes\\gone.md', content: 'unsaved draft' };
+    hookState.fileTree = [{ key: 'C:\\notes\\gone.md', title: 'gone.md', isLeaf: true, type: 'file' }];
+
+    const { container, rerender } = render(<NotesPage />);
+    const centerStage = container.querySelector('#notes-center-stage');
+    expect(centerStage).toHaveClass('has-missing-target-banner');
+
+    hookState.missingTarget = null;
+    hookState.saveState = 'idle';
+    rerender(<NotesPage />);
+    expect(centerStage).not.toHaveClass('has-missing-target-banner');
+
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/pages/Notes/notes-prototype.css', 'utf8');
+    expect(css).toMatch(
+      /#page-notes \.notes-center-stage\.has-missing-target-banner,\s*#page-notes \.notes-center-stage:has\(> \[data-testid='notes-missing-target-banner'\]\)\s*\{\s*grid-template-rows:\s*auto auto minmax\(0, 1fr\);/,
+    );
+  });
+
+  it('NT-9: does not leak pendingPathMigrationRef when renaming an unrelated file or switching across files', async () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\a.md';
+    hookState.fileTree = [
+      { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\b.md', title: 'b.md', isLeaf: true, type: 'file' },
+    ];
+    hookState.renameNode.mockReset();
+    hookState.renameNode.mockResolvedValue(true);
+
+    const { rerender } = render(<NotesPage />);
+    const initialSessionKey = screen.getByTestId('mdx-editor').getAttribute('data-session-key');
+
+    // Rename unrelated file b.md -> c.md while a.md remains active
+    fireEvent.contextMenu(screen.getByText('b'));
+    fireEvent.click(await screen.findByText('重命名'));
+    const renameInput = await screen.findByRole('textbox', { name: '重命名笔记' });
+    fireEvent.change(renameInput, { target: { value: 'c' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith('C:\\notes\\b.md', 'C:\\notes\\c.md');
+    });
+
+    // Later open a new b.md, then switch to c.md -> sessionKey MUST increment (no stale in-place migration reuse)
+    hookState.activeFile = 'C:\\notes\\b.md';
+    rerender(<NotesPage />);
+    const bSessionKey = screen.getByTestId('mdx-editor').getAttribute('data-session-key');
+    expect(bSessionKey).not.toBe(initialSessionKey);
+
+    hookState.activeFile = 'C:\\notes\\c.md';
+    rerender(<NotesPage />);
+    const cSessionKey = screen.getByTestId('mdx-editor').getAttribute('data-session-key');
+    expect(cSessionKey).not.toBe(bSessionKey);
+
+    // Renaming the ACTIVE file c.md -> d.md DOES preserve sessionKey (in-place migration)
+    hookState.fileTree = [
+      { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\c.md', title: 'c.md', isLeaf: true, type: 'file' },
+    ];
+    rerender(<NotesPage />);
+    fireEvent.contextMenu(screen.getByText('c'));
+    fireEvent.click(await screen.findByText('重命名'));
+    const activeRenameInput = await screen.findByRole('textbox', { name: '重命名笔记' });
+    fireEvent.change(activeRenameInput, { target: { value: 'd' } });
+    fireEvent.keyDown(activeRenameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith('C:\\notes\\c.md', 'C:\\notes\\d.md');
+    });
+
+    hookState.activeFile = 'C:\\notes\\d.md';
+    rerender(<NotesPage />);
+    expect(screen.getByTestId('mdx-editor').getAttribute('data-session-key')).toBe(cSessionKey);
   });
 });

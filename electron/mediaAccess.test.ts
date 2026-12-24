@@ -337,4 +337,38 @@ describe('media access helpers', () => {
     expect(readAuthorizedMediaRoots(rootsPath)).toEqual([path.resolve(targetFolder)]);
     expect(fs.readdirSync(nestedDir).filter((name) => name.includes('.tmp'))).toEqual([]);
   });
+
+  it('NT-6: skips symlinks/junctions and enforces maxDepth and maxFiles bounds in listMediaFilesRecursive', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-bounds-'));
+    tempDirs.push(tempDir);
+
+    const depth1 = path.join(tempDir, 'd1');
+    const depth2 = path.join(depth1, 'd2');
+    const depth3 = path.join(depth2, 'd3');
+    fs.mkdirSync(depth3, { recursive: true });
+
+    fs.writeFileSync(path.join(tempDir, 'root-a.png'), 'png');
+    fs.writeFileSync(path.join(tempDir, 'root-b.png'), 'png');
+    fs.writeFileSync(path.join(depth1, 'level1.png'), 'png');
+    fs.writeFileSync(path.join(depth2, 'level2.png'), 'png');
+    fs.writeFileSync(path.join(depth3, 'level3.png'), 'png');
+
+    // Create a cyclic junction/symlink back to tempDir if OS allows
+    const loopLink = path.join(depth1, 'loop-back');
+    try {
+      fs.symlinkSync(tempDir, loopLink, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      // Ignore if symlink creation is restricted
+    }
+
+    const depthLimited = await listMediaFilesRecursive(tempDir, 'background', { maxDepth: 1 });
+    expect(depthLimited).toEqual([
+      path.join(depth1, 'level1.png'),
+      path.join(tempDir, 'root-a.png'),
+      path.join(tempDir, 'root-b.png'),
+    ]);
+
+    const countLimited = await listMediaFilesRecursive(tempDir, 'background', { maxFiles: 2 });
+    expect(countLimited).toHaveLength(2);
+  });
 });

@@ -64,8 +64,10 @@ export const sanitizeExportFileName = (fileName: string): { name: string; ext: s
   if (!parsed.ext && parsed.name.startsWith('.') && IMAGE_EXTENSIONS.has(parsed.name.toLowerCase())) {
     return { name: 'image', ext: parsed.name };
   }
-  const ext = parsed.ext ? parsed.ext : '.png';
-  const name = parsed.name.trim().replace(/[. ]+$/, '');
+  const hasRecognizedImageExt = Boolean(parsed.ext) && IMAGE_EXTENSIONS.has(parsed.ext.toLowerCase());
+  const ext = hasRecognizedImageExt ? parsed.ext : '.png';
+  const rawName = hasRecognizedImageExt ? parsed.name : cleaned;
+  const name = rawName.trim().replace(/[. ]+$/, '');
   if (!name || name === '.' || name === '..') {
     return { name: 'image', ext };
   }
@@ -96,21 +98,28 @@ export const writeBase64ImageFile = async (filePath: string, data: string) => {
   await atomicWriteFileSafe(filePath, buffer);
 };
 
-async function resolveAvailableImagePath(dir: string, fileName: string) {
-  const parsed = sanitizeExportFileName(fileName);
-  let index = 1;
+export const MAX_IMAGE_COLLISION_ATTEMPTS = 10_000;
 
-  while (true) {
+export async function resolveAvailableImagePath(
+  dir: string,
+  fileName: string,
+  maxAttempts = MAX_IMAGE_COLLISION_ATTEMPTS,
+) {
+  const parsed = sanitizeExportFileName(fileName);
+  const outputExt = '.png';
+
+  for (let index = 1; index <= maxAttempts; index += 1) {
     const suffix = index === 1 ? '' : ` (${index})`;
-    const candidate = path.join(dir, `${parsed.name}${suffix}${parsed.ext}`);
+    const candidate = path.join(dir, `${parsed.name}${suffix}${outputExt}`);
 
     try {
       await fs.promises.access(candidate, fs.constants.F_OK);
-      index += 1;
     } catch {
       return candidate;
     }
   }
+
+  throw new Error('目标目录同名导出图片过多，请清理目录或更换文件名后重试');
 }
 
 let saveImageQueue: Promise<unknown> = Promise.resolve();

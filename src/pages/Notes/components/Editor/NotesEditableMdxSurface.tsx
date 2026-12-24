@@ -48,14 +48,34 @@ interface NotesEditableMdxSurfaceProps {
   displayMode: NotesEditorDisplayMode;
   isDarkMode: boolean;
   editorRef: React.RefObject<MDXEditorMethods | null>;
+  safeInsertMarkdownRef?: React.MutableRefObject<((markdownToInsert: string) => boolean) | null>;
   onPasteCapture: React.ClipboardEventHandler<HTMLDivElement>;
   onChange: (markdown: string) => void;
   onSwitchToSourceMode?: () => void;
 }
 
+interface PasteInsertSession {
+  snippet: string;
+  prePasteMarkdown: string;
+  failed: boolean;
+  deferredChanges: Array<{ nextMarkdown: string; initialMarkdownNormalize?: boolean }>;
+}
+
 const hasEffectiveMarkdownChange = (nextMarkdown: string, prevMarkdown: string): boolean => (
   nextMarkdown.trim() !== prevMarkdown.trim()
 );
+
+const handleNotesEditorLinkClick = (rawUrl: string): boolean => {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed || trimmed.startsWith('#')) {
+    return false;
+  }
+  if (!isSafeExternalLinkUrl(trimmed)) {
+    return false;
+  }
+  window.open(trimmed, '_blank', 'noopener,noreferrer');
+  return true;
+};
 
 const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   markdown,
@@ -65,6 +85,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   displayMode,
   isDarkMode,
   editorRef,
+  safeInsertMarkdownRef,
   onPasteCapture,
   onChange,
   onSwitchToSourceMode,
@@ -73,6 +94,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const [parseError, setParseError] = useState<string | null>(null);
   const [editorInstanceKey, setEditorInstanceKey] = useState(0);
   const parseErrorRef = useRef<string | null>(null);
+  const parseErrorSourceRef = useRef<string | null>(null);
+  const activePasteInsertRef = useRef<PasteInsertSession | null>(null);
   const activeEditorRef = useRef<LexicalEditor | null>(null);
   const lastSyncedMarkdownRef = useRef(markdown);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
@@ -88,12 +111,107 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     }
   };
 
+  const applyMdxChange = (nextMarkdown: string, initialMarkdownNormalize?: boolean) => {
+    if (initialMarkdownNormalize === true) {
+      if (parseErrorRef.current === null) {
+        lastSyncedMarkdownRef.current = nextMarkdown;
+      }
+      return;
+    }
+    if (parseErrorRef.current !== null) {
+      if (
+        parseErrorSourceRef.current === null
+        || nextMarkdown.trim() === parseErrorSourceRef.current.trim()
+      ) {
+        return;
+      }
+      parseErrorRef.current = null;
+      parseErrorSourceRef.current = null;
+      setParseError(null);
+    }
+    lastSyncedMarkdownRef.current = nextMarkdown;
+    onChange(nextMarkdown);
+  };
+
+  const safeInsertMarkdown = (markdownToInsert: string): boolean => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return false;
+    }
+
+    const session: PasteInsertSession = {
+      snippet: markdownToInsert,
+      prePasteMarkdown: lastSyncedMarkdownRef.current,
+      failed: false,
+      deferredChanges: [],
+    };
+    activePasteInsertRef.current = session;
+
+    try {
+      editor.insertMarkdown(markdownToInsert);
+    } catch {
+      session.failed = true;
+    } finally {
+      activePasteInsertRef.current = null;
+    }
+
+    if (session.failed) {
+      lastSyncedMarkdownRef.current = markdown;
+      parseErrorRef.current = null;
+      parseErrorSourceRef.current = null;
+      setParseError(null);
+      setEditorInstanceKey((prev) => prev + 1);
+      return false;
+    }
+
+    for (const change of session.deferredChanges) {
+      applyMdxChange(change.nextMarkdown, change.initialMarkdownNormalize);
+    }
+    return true;
+  };
+
+  if (safeInsertMarkdownRef) {
+    safeInsertMarkdownRef.current = safeInsertMarkdown;
+  }
+
+  useEffect(() => {
+    return () => {
+      if (safeInsertMarkdownRef) {
+        safeInsertMarkdownRef.current = null;
+      }
+    };
+  }, [safeInsertMarkdownRef]);
+
+  useEffect(() => {
+    const handleLinkClickCapture = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const inPopup = Boolean(anchor.closest('.mdxeditor-popup-container'));
+      const inSurface = Boolean(surfaceInnerRef.current?.contains(anchor));
+      if (!inPopup && !inSurface) return;
+      const href = anchor.getAttribute('href') || '';
+      if (!isSafeExternalLinkUrl(href)) {
+        event.preventDefault();
+        if (inPopup) {
+          event.stopPropagation();
+        }
+      }
+    };
+
+    document.addEventListener('click', handleLinkClickCapture, true);
+    return () => {
+      document.removeEventListener('click', handleLinkClickCapture, true);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
       lastSessionKeyRef.current = effectiveSessionKey;
       lastSyncedMarkdownRef.current = markdown;
       savedScrollTopRef.current = 0;
       parseErrorRef.current = null;
+      parseErrorSourceRef.current = null;
       setParseError(null);
       wasHiddenRef.current = hidden;
       return;
@@ -106,10 +224,12 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         lastSyncedMarkdownRef.current = markdown;
         if (parseErrorRef.current !== null) {
           parseErrorRef.current = null;
+          parseErrorSourceRef.current = null;
           setParseError(null);
           setEditorInstanceKey((prev) => prev + 1);
         } else {
           editorRef.current?.setMarkdown?.(markdown);
+          clearUndoHistory();
         }
       }
       const scrollContainer = surfaceInnerRef.current?.querySelector<HTMLElement>(
@@ -128,6 +248,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       lastSyncedMarkdownRef.current = markdown;
       savedScrollTopRef.current = 0;
       parseErrorRef.current = null;
+      parseErrorSourceRef.current = null;
       setParseError(null);
       return;
     }
@@ -141,6 +262,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       lastSyncedMarkdownRef.current = markdown;
       if (parseErrorRef.current !== null) {
         parseErrorRef.current = null;
+        parseErrorSourceRef.current = null;
         setParseError(null);
         setEditorInstanceKey((prev) => prev + 1);
       } else {
@@ -192,8 +314,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             padding: '8px 12px',
             marginBottom: 8,
             borderRadius: 6,
-            border: '1px solid var(--lm-ds-danger-base, #d9534f)',
-            background: 'var(--lm-ds-bg-secondary, rgba(217, 83, 79, 0.08))',
+            border: '1px solid var(--lm-paper-danger)',
+            background: 'var(--lm-paper-danger-soft)',
             color: 'var(--lm-ds-label-primary)',
             fontSize: 13,
           }}
@@ -223,20 +345,24 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         key={`${effectiveSessionKey}::${editorInstanceKey}`}
         markdown={markdown}
         onError={(payload) => {
+          if (activePasteInsertRef.current) {
+            activePasteInsertRef.current.failed = true;
+            return;
+          }
           const nextError = payload?.error || 'Markdown 解析失败';
           parseErrorRef.current = nextError;
+          parseErrorSourceRef.current = typeof payload?.source === 'string' ? payload.source : null;
           setParseError(nextError);
         }}
         onChange={(nextMarkdown, initialMarkdownNormalize) => {
-          lastSyncedMarkdownRef.current = nextMarkdown;
-          if (initialMarkdownNormalize === true) {
+          if (activePasteInsertRef.current) {
+            activePasteInsertRef.current.deferredChanges.push({
+              nextMarkdown,
+              initialMarkdownNormalize,
+            });
             return;
           }
-          if (parseErrorRef.current !== null) {
-            parseErrorRef.current = null;
-            setParseError(null);
-          }
-          onChange(nextMarkdown);
+          applyMdxChange(nextMarkdown, initialMarkdownNormalize);
         }}
         className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
         contentEditableClassName={`mdxeditor-content-editable notes-editor-content-body notes-editor-content-body--${displayMode}`}
@@ -247,7 +373,11 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         quotePlugin(),
         thematicBreakPlugin(),
         linkPlugin({ validateUrl: isSafeExternalLinkUrl }),
-        linkDialogPlugin(),
+        linkDialogPlugin({
+          onClickLinkCallback: (url) => {
+            handleNotesEditorLinkClick(url);
+          },
+        }),
         imagePlugin({ imagePreviewHandler: localImagePreviewHandler }),
         tablePlugin(),
         frontmatterPlugin(),

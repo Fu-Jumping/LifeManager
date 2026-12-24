@@ -770,4 +770,49 @@ describe('journal library backend', () => {
     expect(latestDiskMirror).toBe('v4-restored');
     expect(writtenContents.every((content) => content === 'v4-restored')).toBe(true);
   });
+
+  it('NT-11: rejects non-main-window senders on journal-library:open-root and journal-library:open-path', async () => {
+    const senderGuard = await import('./ipcSenderGuard');
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    const mainSender = { getURL: () => '', isDestroyed: () => false };
+    const auxSender = { getURL: () => '', isDestroyed: () => false };
+    senderGuard.registerMainWindowSender(mainSender);
+    senderGuard.registerAuxiliaryWindowSender(auxSender);
+
+    try {
+      const openRootHandler = handlers.get('journal-library:open-root')!;
+      const openPathHandler = handlers.get('journal-library:open-path')!;
+
+      const rootBlocked = await openRootHandler({ sender: auxSender });
+      expect(rootBlocked.success).toBe(false);
+      expect(shellMock.openPath).not.toHaveBeenCalled();
+
+      const pathBlocked = await openPathHandler(
+        { sender: auxSender },
+        'C:\\Documents\\LifeManager\\Journals\\2026\\2026-03\\2026-03-18.md',
+      );
+      expect(pathBlocked.success).toBe(false);
+      expect(shellMock.openPath).not.toHaveBeenCalled();
+
+      const subframeBlocked = await openRootHandler({
+        sender: mainSender,
+        senderFrame: { parent: {} },
+      });
+      expect(subframeBlocked.success).toBe(false);
+      expect(shellMock.openPath).not.toHaveBeenCalled();
+
+      fsMock.access.mockResolvedValue(undefined);
+      shellMock.openPath.mockResolvedValue('');
+      const rootAllowed = await openRootHandler({
+        sender: mainSender,
+        senderFrame: { parent: null },
+      });
+      expect(rootAllowed).toEqual({ success: true });
+      expect(shellMock.openPath).toHaveBeenCalledTimes(1);
+    } finally {
+      senderGuard.resetIpcSenderRegistryForTests();
+    }
+  });
 });

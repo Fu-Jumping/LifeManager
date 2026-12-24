@@ -64,8 +64,13 @@ afterEach(() => {
 });
 
 describe('SQLite error classification, busy retry, and external write lease guard', () => {
-  it('classifies SQLITE_BUSY/LOCKED and SQLITE_CORRUPT/NOTADB errors accurately', async () => {
-    const { isSqliteBusyOrLockedError, isSqliteCorruptError } = await import('./storage/sqliteErrors');
+  it('classifies SQLITE_BUSY/LOCKED, SQLITE_CORRUPT/NOTADB, and newer-schema downgrade errors accurately', async () => {
+    const {
+      SqliteSchemaVersionTooNewError,
+      isSqliteBusyOrLockedError,
+      isSqliteCorruptError,
+      isSqliteSchemaVersionTooNewError,
+    } = await import('./storage/sqliteErrors');
 
     expect(isSqliteBusyOrLockedError(Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }))).toBe(true);
     expect(isSqliteBusyOrLockedError(Object.assign(new Error('table locked'), { code: 'SQLITE_LOCKED' }))).toBe(true);
@@ -75,7 +80,15 @@ describe('SQLite error classification, busy retry, and external write lease guar
     expect(isSqliteCorruptError(Object.assign(new Error('file is not a database'), { code: 'SQLITE_NOTADB' }))).toBe(true);
     expect(isSqliteCorruptError(Object.assign(new Error('malformed'), { code: 'SQLITE_CORRUPT' }))).toBe(true);
     expect(isSqliteCorruptError(new Error('SQLite schema marker missing: storage tables exist but meta.schema_version is absent'))).toBe(true);
+    expect(isSqliteCorruptError(new Error('SQLite schema marker is unreadable: meta.schema_version is not valid JSON'))).toBe(true);
+    expect(isSqliteCorruptError(new Error('SQLite schema marker is invalid: meta.schema_version = 0 is not a positive integer'))).toBe(true);
     expect(isSqliteCorruptError(Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }))).toBe(false);
+
+    const tooNewErr = new SqliteSchemaVersionTooNewError(3, 2);
+    expect(isSqliteSchemaVersionTooNewError(tooNewErr)).toBe(true);
+    expect(isSqliteSchemaVersionTooNewError(new Error('SQLite schema version 9 is newer than supported version 2'))).toBe(true);
+    expect(isSqliteCorruptError(tooNewErr)).toBe(false);
+    expect(isSqliteBusyOrLockedError(tooNewErr)).toBe(false);
   });
 
   it('waits out a brief concurrent BEGIN EXCLUSIVE lock via busy_timeout = 5000', async () => {
@@ -383,5 +396,121 @@ describe('SQLite error classification, busy retry, and external write lease guar
 
     const candidate = mod.getMainDB() as unknown as { close?: () => void };
     candidate.close?.();
+  });
+
+  it('CORE-3: rejects setupDB without JSON fallback or .corrupt archiving when lifemanager.db has a newer schema_version', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { SCHEMA_VERSION } = await import('./storage/schema');
+    const { isSqliteSchemaVersionTooNewError } = await import('./storage/sqliteErrors');
+
+    const dir = makeTempDir('lm-core3-newer-');
+    currentUserData = dir;
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const jsonPath = path.join(dir, 'db.json');
+
+    const seed = SqliteStore.open(sqlitePath);
+    seed.data.tasks.push({
+      id: 'future-task-1',
+      title: '来自新版本的任务',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-24T00:00:00.000Z',
+      updatedAt: '2026-12-24T00:00:00.000Z',
+    });
+    await seed.write();
+    seed.close();
+
+    const rawDb = new Database(sqlitePath);
+    rawDb
+      .prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`)
+      .run(JSON.stringify(SCHEMA_VERSION + 1));
+    rawDb.close();
+    const originalBytes = fs.readFileSync(sqlitePath);
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const mod = await import('./db');
+    let caughtError: unknown;
+    try {
+      await mod.setupDB();
+    } catch (error) {
+      caughtError = error;
+    }
+
+    expect(caughtError).toBeDefined();
+    expect(isSqliteSchemaVersionTooNewError(caughtError)).toBe(true);
+    expect(fs.existsSync(jsonPath)).toBe(false);
+    expect(fs.readdirSync(dir).filter((file) => file.includes('corrupt-'))).toEqual([]);
+    expect(fs.existsSync(sqlitePath)).toBe(true);
+    expect(fs.readFileSync(sqlitePath)).toEqual(originalBytes);
+    expect(errorSpy.mock.calls.flat().map(String).join('\n')).toContain('newer schema');
+  });
+
+  it('CORE-3: archives lifemanager.db with unreadable or invalid meta.schema_version instead of falling back to db.json', async () => {
+    const Database = (await import('better-sqlite3')).default;
+
+    for (const badMarker of ['{not-valid-json', '0']) {
+      vi.resetModules();
+      handlers.clear();
+      const dir = makeTempDir('lm-core3-bad-marker-');
+      currentUserData = dir;
+      const sqlitePath = path.join(dir, 'lifemanager.db');
+      const jsonPath = path.join(dir, 'db.json');
+
+      const seed = SqliteStore.open(sqlitePath);
+      await seed.write();
+      seed.close();
+
+      const rawDb = new Database(sqlitePath);
+      rawDb.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(badMarker);
+      rawDb.close();
+
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const mod = await import('./db');
+      await mod.setupDB();
+
+      expect(fs.existsSync(jsonPath)).toBe(false);
+      expect(fs.readdirSync(dir).filter((file) => file.includes('lifemanager.db.corrupt-'))).toHaveLength(1);
+
+      const candidate = mod.getMainDB() as unknown as { close?: () => void };
+      candidate.close?.();
+    }
+  });
+
+  it('CORE-3: migrateJsonToSqlite step 1 refuses newer-schema lifemanager.db without archiving it as .corrupt-', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { SCHEMA_VERSION } = await import('./storage/schema');
+    const { isSqliteSchemaVersionTooNewError } = await import('./storage/sqliteErrors');
+    const { migrateJsonToSqlite } = await import('./storage/jsonMigrator');
+
+    const dir = makeTempDir('lm-core3-migrator-');
+    const jsonPath = path.join(dir, 'db.json');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    fs.writeFileSync(jsonPath, JSON.stringify({ tasks: [], habits: [] }), 'utf8');
+
+    const seed = SqliteStore.open(sqlitePath);
+    await seed.write();
+    seed.close();
+
+    const rawDb = new Database(sqlitePath);
+    rawDb
+      .prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`)
+      .run(JSON.stringify(SCHEMA_VERSION + 2));
+    rawDb.close();
+    const originalBytes = fs.readFileSync(sqlitePath);
+
+    let caughtError: unknown;
+    try {
+      await migrateJsonToSqlite(jsonPath, sqlitePath);
+    } catch (error) {
+      caughtError = error;
+    }
+
+    expect(caughtError).toBeDefined();
+    expect(isSqliteSchemaVersionTooNewError(caughtError)).toBe(true);
+    expect(fs.readdirSync(dir).filter((file) => file.includes('corrupt-'))).toEqual([]);
+    expect(fs.existsSync(sqlitePath)).toBe(true);
+    expect(fs.readFileSync(sqlitePath)).toEqual(originalBytes);
+    expect(fs.existsSync(jsonPath)).toBe(true);
   });
 });

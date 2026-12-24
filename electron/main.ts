@@ -406,12 +406,14 @@ const revealPageInMainWindow = (page: NotificationTargetPage) => {
   if (!targetWindow || targetWindow.isDestroyed()) return;
 
   const openPage = () => {
-    if (!targetWindow.isDestroyed()) {
-      targetWindow.webContents.send('lifemanager:open-page', page);
-    }
+    safeWebContentsSend(targetWindow, 'lifemanager:open-page', page);
   };
 
-  if (recreated) {
+  const isLoading =
+    Boolean(targetWindow.webContents?.isLoadingMainFrame?.())
+    || Boolean(targetWindow.webContents?.isLoading?.());
+
+  if (recreated || isLoading) {
     targetWindow.webContents.once('did-finish-load', openPage);
     return;
   }
@@ -2230,11 +2232,15 @@ if (acquiredSingleInstanceLock) {
       writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => {
         if (prefs.aiWebSearchConfig !== undefined) {
           store.set(WEB_SEARCH_CONFIG_KEY, prefs.aiWebSearchConfig);
+        } else {
+          store.delete(WEB_SEARCH_CONFIG_KEY);
         }
         if (prefs.focusFloatingWindowDisplay !== undefined) {
           store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
-          focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
+        } else {
+          store.delete(FOCUS_FLOATING_WINDOW_DISPLAY_KEY);
         }
+        focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
       },
     });
 

@@ -725,4 +725,120 @@ describe('agentMemoryRepository', () => {
 
     db.close();
   });
+
+  it('CORE-4: keeps archived memories indexed in FTS on updateMemoryItem and searches pre-existing archived memories missing FTS rows via LIKE fallback', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+    const createdIso = '2026-12-20T08:00:00.000Z';
+    const recallIso = '2026-12-24T10:00:00.000Z';
+
+    const archivedNewly = repo.addMemoryItem({
+      id: 'mem-arch-new',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语听力精听方法',
+      content: '每天早上在图书馆自习室做三十分钟英语听力精听训练',
+      tags: ['英语听力'],
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+
+    const archivedLegacy = repo.addMemoryItem({
+      id: 'mem-arch-legacy',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语听力旧计划',
+      content: '历史归档的英语听力模考安排',
+      tags: ['英语听力'],
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+
+    const activePeer = repo.addMemoryItem({
+      id: 'mem-active-peer',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语听力冲刺',
+      content: '当前正在执行的英语听力真题复盘',
+      tags: ['英语听力'],
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+
+    const invalidatedPeer = repo.addMemoryItem({
+      id: 'mem-invalid-peer',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语听力废弃方案',
+      content: '已废弃的英语听力背诵方案',
+      validFrom: createdIso,
+      createdAt: createdIso,
+    });
+
+    // Archive both via updateMemoryItem -> newly archived memory must keep its FTS row
+    repo.updateMemoryItem(archivedNewly.id, { status: 'archived', nowIso: recallIso });
+    repo.updateMemoryItem(archivedLegacy.id, { status: 'archived', nowIso: recallIso });
+    repo.invalidateMemoryItem(invalidatedPeer.id, { invalidAt: recallIso, reason: 'obsolete' });
+
+    const newArchFts = db
+      .prepare('SELECT memory_id FROM "memory_items_fts" WHERE memory_id = ?')
+      .get(archivedNewly.id) as { memory_id: string } | undefined;
+    expect(newArchFts?.memory_id).toBe(archivedNewly.id);
+
+    // Simulate a legacy pre-fix archived memory whose FTS row was deleted by older builds
+    db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(archivedLegacy.id);
+
+    // 1. Default search (includeArchived=false) must only return active memory
+    const defaultResults = repo.searchMemories({
+      query: '英语听力',
+      includeArchived: false,
+      includeInvalidated: false,
+      nowIso: recallIso,
+    });
+    expect(defaultResults.map((item) => item.id)).toEqual([activePeer.id]);
+
+    // 2. includeArchived=true with >=1 active FTS match must return active + newly archived + legacy archived (missing FTS)
+    const withArchivedAndActive = repo.searchMemories({
+      query: '英语听力',
+      includeArchived: true,
+      includeInvalidated: false,
+      nowIso: recallIso,
+    });
+    expect(withArchivedAndActive.map((item) => item.id)).toEqual(
+      expect.arrayContaining([activePeer.id, archivedNewly.id, archivedLegacy.id]),
+    );
+    expect(withArchivedAndActive.map((item) => item.id)).not.toContain(invalidatedPeer.id);
+
+    // 3. includeArchived=true AND includeInvalidated=true must return all four
+    const withAllStates = repo.searchMemories({
+      query: '英语听力',
+      includeArchived: true,
+      includeInvalidated: true,
+      nowIso: recallIso,
+    });
+    expect(withAllStates.map((item) => item.id)).toEqual(
+      expect.arrayContaining([activePeer.id, archivedNewly.id, archivedLegacy.id, invalidatedPeer.id]),
+    );
+
+    // 4. 3+ char CJK query matching ONLY the legacy archived memory missing FTS (candidates.length === 0)
+    const onlyLegacyArchived = repo.searchMemories({
+      query: '模考安排',
+      includeArchived: true,
+      includeInvalidated: false,
+      nowIso: recallIso,
+    });
+    expect(onlyLegacyArchived.map((item) => item.id)).toEqual([archivedLegacy.id]);
+
+    // 5. Same query with includeArchived=false must not leak archived memory
+    const hiddenWhenArchivedExcluded = repo.searchMemories({
+      query: '模考安排',
+      includeArchived: false,
+      includeInvalidated: false,
+      nowIso: recallIso,
+    });
+    expect(hiddenWhenArchivedExcluded).toEqual([]);
+
+    db.close();
+  });
 });

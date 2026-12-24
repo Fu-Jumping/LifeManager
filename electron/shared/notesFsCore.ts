@@ -657,7 +657,8 @@ export const assertValidMoveTarget = async (sourcePath: string, targetPath: stri
 
   if (
     sourceStat.isDirectory() &&
-    (isSameResolvedPath(sourcePath, targetPath) || isNestedPath(targetPath, sourcePath))
+    ((!isCaseOnlyRename(sourcePath, targetPath) && isSameResolvedPath(sourcePath, targetPath)) ||
+      isNestedPath(targetPath, sourcePath))
   ) {
     throw createNotesError('INVALID_MOVE_TARGET', 'Cannot move a directory into itself or its descendant');
   }

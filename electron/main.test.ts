@@ -120,6 +120,8 @@ class BrowserWindowMock {
     setZoomLevel: vi.fn(),
     getZoomFactor: vi.fn(() => 1),
     getURL: vi.fn(() => 'http://localhost:5173/?focusFloating=1'),
+    isLoadingMainFrame: vi.fn(() => false),
+    isLoading: vi.fn(() => false),
     on: vi.fn(),
     once: vi.fn(),
     openDevTools: vi.fn(),
@@ -2601,5 +2603,120 @@ describe('main window bootstrap', () => {
       consoleErrSpy.mockRestore();
       vi.useRealTimers();
     }
+  });
+
+  it('CORE-8: backup restore deletes absent safe-store prefs and rolls back mid-restore failures cleanly', async () => {
+    const journalMod = await import('./journalLibrary');
+    const reconcileMock = vi.mocked(journalMod.reconcileJournalLibraryMirror);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<{ filePath: string }>)
+      | undefined;
+    const pickInspectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:pick-and-inspect')?.[1] as
+      | ((event: { sender: unknown }) => Promise<{ valid: boolean }>)
+      | undefined;
+    const restorePkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:restore-package')?.[1] as
+      | ((event: { sender: unknown }, payload: { filePath: string }) => Promise<{ ok: boolean }>)
+      | undefined;
+    const getFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:get-display-settings')?.[1] as
+      | (() => { layoutPreset: string; showTargetName: boolean; width: number; height: number })
+      | undefined;
+
+    const exportDir = path.join(currentUserDataDir, 'exports-core8');
+    fs.mkdirSync(exportDir, { recursive: true });
+
+    // 1. Export a backup where neither ai.webSearch.config nor focusFloatingWindow.display is set
+    expect(mockStoreData.get('ai.webSearch.config')).toBeUndefined();
+    expect(mockStoreData.get('focusFloatingWindow.display')).toBeUndefined();
+    const emptyPrefsBackup = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+
+    // 2. Populate both prefs in live store and export a second backup that HAS both prefs
+    mockStoreData.set('ai.webSearch.config', { enabled: true, endpoint: 'https://api.tavily.com/search' });
+    mockStoreData.set('focusFloatingWindow.display', {
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+    const populatedPrefsBackup = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+
+    // 3. Restoring the backup without prefs must DELETE both keys and reload default floating display settings
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [emptyPrefsBackup.filePath] });
+    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
+    await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: emptyPrefsBackup.filePath });
+    expect(mockStoreData.has('ai.webSearch.config')).toBe(false);
+    expect(mockStoreData.has('focusFloatingWindow.display')).toBe(false);
+    expect(getFloatingHandler!()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+
+    // 4. Mid-restore failure when restoring populatedPrefsBackup onto an unset store must roll back by deleting both keys
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [populatedPrefsBackup.filePath] });
+    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
+    reconcileMock.mockRejectedValueOnce(new Error('disk error during journal mirror reconcile'));
+    await expect(
+      restorePkgHandler!({ sender: mainWin.webContents }, { filePath: populatedPrefsBackup.filePath }),
+    ).rejects.toThrow(/disk error during journal mirror reconcile/);
+
+    expect(mockStoreData.has('ai.webSearch.config')).toBe(false);
+    expect(mockStoreData.has('focusFloatingWindow.display')).toBe(false);
+    expect(getFloatingHandler!()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+  });
+
+  it('CORE-10: defers lifemanager:open-page until did-finish-load when initial main window is still loading', async () => {
+    await import('./main');
+    const { createNotificationManager } = await import('./notifications');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const initialWin = browserWindowInstances[0]!;
+    initialWin.webContents.isLoadingMainFrame.mockReturnValue(true);
+    initialWin.webContents.send.mockClear();
+    initialWin.webContents.once.mockClear();
+
+    const notificationOptions = vi.mocked(createNotificationManager).mock.calls[0]?.[0] as
+      | { openPage?: (page: 'daily-summary' | 'focus-timer') => void }
+      | undefined;
+    notificationOptions?.openPage?.('daily-summary');
+
+    // Window was NOT recreated, yet isLoadingMainFrame() === true must defer open-page
+    expect(browserWindowInstances).toHaveLength(1);
+    expect(initialWin.webContents.send).not.toHaveBeenCalledWith('lifemanager:open-page', 'daily-summary');
+
+    const didFinishLoadListener = initialWin.webContents.once.mock.calls.find(
+      ([eventName]) => eventName === 'did-finish-load',
+    )?.[1] as (() => void) | undefined;
+    expect(didFinishLoadListener).toBeTypeOf('function');
+
+    didFinishLoadListener?.();
+    expect(initialWin.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'daily-summary');
+
+    // Also verify isLoading() === true alone defers open-page
+    initialWin.webContents.isLoadingMainFrame.mockReturnValue(false);
+    initialWin.webContents.isLoading.mockReturnValue(true);
+    initialWin.webContents.send.mockClear();
+    initialWin.webContents.once.mockClear();
+
+    notificationOptions?.openPage?.('focus-timer');
+    expect(initialWin.webContents.send).not.toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+    const secondListener = initialWin.webContents.once.mock.calls.find(
+      ([eventName]) => eventName === 'did-finish-load',
+    )?.[1] as (() => void) | undefined;
+    expect(secondListener).toBeTypeOf('function');
+    secondListener?.();
+    expect(initialWin.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
   });
 });

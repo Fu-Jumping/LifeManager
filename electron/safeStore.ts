@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import * as electron from 'electron';
 import Store from 'electron-store';
 
 export interface SafeStoreOptions {
@@ -9,6 +10,33 @@ export interface SafeStoreOptions {
 }
 
 const sharedStores = new Map<string, Store>();
+
+const getElectronApp = (): typeof electron.app | undefined =>
+  electron.app ?? (electron as unknown as { default?: { app?: typeof electron.app } }).default?.app;
+
+const resolveConfigFilePath = (options: SafeStoreOptions): string | null => {
+  const electronApp = getElectronApp();
+  const defaultCwd =
+    typeof electronApp?.getPath === 'function' ? electronApp.getPath('userData') : undefined;
+
+  let resolvedCwd: string | undefined;
+  if (options.cwd) {
+    if (path.isAbsolute(options.cwd)) {
+      resolvedCwd = options.cwd;
+    } else if (defaultCwd) {
+      resolvedCwd = path.join(defaultCwd, options.cwd);
+    }
+  } else {
+    resolvedCwd = defaultCwd;
+  }
+
+  if (!resolvedCwd) {
+    return null;
+  }
+
+  const configName = options.name || 'config';
+  return path.resolve(resolvedCwd, `${configName}.json`);
+};
 
 const tryHardenStoreFilePermissions = (store: Store): void => {
   if (process.platform === 'win32') {
@@ -26,19 +54,20 @@ const tryHardenStoreFilePermissions = (store: Store): void => {
 
 const backupCorruptedConfig = (options: SafeStoreOptions): void => {
   try {
-    const tempProbe = new Store({
-      ...options,
-      defaults: {},
-      clearInvalidConfig: false,
-    });
-    const filePath = (tempProbe as { path?: unknown }).path;
-    if (typeof filePath === 'string' && filePath && fs.existsSync(filePath)) {
-      const backupPath = `${filePath}.corrupt.${Date.now()}`;
+    const filePath = resolveConfigFilePath(options);
+    if (filePath && fs.existsSync(filePath)) {
+      const baseBackupPath = `${filePath}.corrupt.${Date.now()}`;
+      let backupPath = baseBackupPath;
+      let suffix = 1;
+      while (fs.existsSync(backupPath)) {
+        backupPath = `${baseBackupPath}.${suffix}`;
+        suffix += 1;
+      }
       fs.copyFileSync(filePath, backupPath);
       fs.rmSync(filePath, { force: true });
     }
   } catch {
-    // Fallback below handles creating a clean store when direct probing fails.
+    // Fallback below handles creating a clean store when direct backup fails.
   }
 };
 

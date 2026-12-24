@@ -1161,7 +1161,7 @@ export const createAgentMemoryRepository = (
       );
 
       db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
-      if (nextStatus === 'active' && existing.deletedAt === null) {
+      if (nextStatus !== 'invalidated' && nextInvalidAt === null && existing.deletedAt === null) {
         db.prepare(
           'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
         ).run(id, nextSegmented, nextTagsText);
@@ -1494,11 +1494,13 @@ export const createAgentMemoryRepository = (
 
       const isSingleHanzi = SINGLE_HANZI_REGEX.test(rawQuery.trim());
       const isShort = rawQuery.trim().replace(/\s+/g, '').length <= 2;
+      const includeNonFtsStates =
+        options?.includeInvalidated === true || options?.includeArchived === true;
       const needsLikeFallback =
         fallbackTerms.length > 0 &&
         ((candidates.length === 0 && (ftsFailed || isShort || ftsQuery === null || fallbackTerms.length <= 2)) ||
           isSingleHanzi ||
-          options?.includeInvalidated === true);
+          includeNonFtsStates);
 
       if (needsLikeFallback) {
         const longerTerms = fallbackTerms.filter((term) => term.length >= 2);
@@ -1514,13 +1516,17 @@ export const createAgentMemoryRepository = (
           likeParams.push(pattern, pattern, pattern);
         }
 
-        const onlyInvalidatedLike =
-          options?.includeInvalidated === true
-          && candidates.length > 0
-          && !isSingleHanzi;
-        const extraLikeGuard = onlyInvalidatedLike
-          ? ` AND (m.status = 'invalidated' OR m.invalid_at IS NOT NULL)`
-          : '';
+        const extraLikeConditions: string[] = [];
+        if (options?.includeInvalidated === true) {
+          extraLikeConditions.push(`m.status = 'invalidated' OR m.invalid_at IS NOT NULL`);
+        }
+        if (options?.includeArchived === true) {
+          extraLikeConditions.push(`m.status = 'archived'`);
+        }
+        const extraLikeGuard =
+          candidates.length > 0 && !isSingleHanzi && extraLikeConditions.length > 0
+            ? ` AND (${extraLikeConditions.join(' OR ')})`
+            : '';
 
         const likeRows = db
           .prepare(`

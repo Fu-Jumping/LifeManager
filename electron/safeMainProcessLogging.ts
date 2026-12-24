@@ -1,4 +1,5 @@
 const SAFE_CONSOLE_PATCH_MARKER = Symbol.for('lifemanager.safeMainProcessLoggingInstalled');
+const SAFE_STREAM_ERROR_PATCH_MARKER = Symbol.for('lifemanager.safeStreamErrorListenerInstalled');
 const IGNORABLE_STREAM_WRITE_CODES = new Set(['EPIPE', 'ERR_STREAM_DESTROYED']);
 const IGNORABLE_STREAM_WRITE_MESSAGES = ['broken pipe'];
 
@@ -6,6 +7,11 @@ type ConsoleMethodName = 'log' | 'info' | 'warn' | 'error' | 'debug' | 'trace';
 
 type SafeConsoleLike = Partial<Record<ConsoleMethodName, (...args: unknown[]) => unknown>> & {
   [SAFE_CONSOLE_PATCH_MARKER]?: boolean;
+};
+
+type SafeErrorStreamLike = {
+  on?: (event: 'error', listener: (error: unknown) => void) => unknown;
+  [SAFE_STREAM_ERROR_PATCH_MARKER]?: boolean;
 };
 
 const readErrorField = (error: unknown, key: 'code' | 'message'): string => {
@@ -67,6 +73,31 @@ export const patchConsoleWithSafeWrites = (targetConsole: SafeConsoleLike): void
   });
 };
 
+export const attachSafeStreamErrorListener = (
+  stream: SafeErrorStreamLike | null | undefined,
+): void => {
+  if (!stream || typeof stream.on !== 'function' || stream[SAFE_STREAM_ERROR_PATCH_MARKER]) {
+    return;
+  }
+
+  stream.on('error', (error: unknown) => {
+    if (isIgnorableStreamWriteError(error)) {
+      return;
+    }
+
+    throw error;
+  });
+
+  Object.defineProperty(stream, SAFE_STREAM_ERROR_PATCH_MARKER, {
+    value: true,
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
+};
+
 export const installSafeMainProcessLogging = (): void => {
   patchConsoleWithSafeWrites(console as SafeConsoleLike);
+  attachSafeStreamErrorListener(process.stdout as unknown as SafeErrorStreamLike);
+  attachSafeStreamErrorListener(process.stderr as unknown as SafeErrorStreamLike);
 };

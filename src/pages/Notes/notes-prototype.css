@@ -3166,6 +3166,11 @@ dialog.paper-dialog.notes-del-folder-dialog {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+#page-notes .notes-center-stage.has-missing-target-banner,
+#page-notes .notes-center-stage:has(> [data-testid='notes-missing-target-banner']) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
 #page-notes .notes-center-stage > .notes-editor-pane {
   min-block-size: 0;
   min-inline-size: 0;

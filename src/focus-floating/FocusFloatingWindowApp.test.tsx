@@ -4,6 +4,7 @@ import '@testing-library/jest-dom';
 import FocusFloatingWindowApp from './FocusFloatingWindowApp';
 import type { FocusFloatingDisplaySettings } from '../types';
 import { mergeSettings } from '../shared/settings';
+import * as dbSnapshot from '../services/dbSnapshot';
 import {
   DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
   normalizeFocusFloatingDisplaySettings,
@@ -804,5 +805,53 @@ describe('FocusFloatingWindowApp', () => {
     });
 
     expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+  });
+
+  it('CORE-6: invalidates raw db snapshot cache on dbSubscribeUpdated so floating window audio settings never stay stale', async () => {
+    dbSnapshot.resetRawDbSnapshotForTests();
+    const invalidateSpy = vi.spyOn(dbSnapshot, 'invalidateRawDbSnapshot');
+
+    const { focusSession, emitDbUpdated } = mountFloatingApp(createFocusSessionSnapshot({
+      status: 'running',
+      selection: { type: 'custom', label: '专注静音测试' },
+      hasStarted: true,
+      isActive: true,
+      displayTime: '05:00',
+      statusLabel: '专注中',
+      modeStatusLabel: '自定义倒计时 · 专注中',
+    }));
+    const dbReadMock = vi.fn()
+      .mockResolvedValueOnce({
+        settings: mergeSettings({ focus: { sounds: { enabled: true, volume: 80 } } }),
+      })
+      .mockResolvedValueOnce({
+        settings: mergeSettings({ focus: { sounds: { enabled: false, volume: 0 } } }),
+      });
+    (focusSession.api as unknown as { dbRead?: typeof dbReadMock }).dbRead = dbReadMock;
+
+    await flushEffects();
+
+    // Populate raw snapshot cache as floating window mount / reminder playback would
+    const initialRaw = await dbSnapshot.readRawDbSnapshot();
+    expect(initialRaw?.settings?.focus?.sounds?.enabled).toBe(true);
+    expect(dbReadMock).toHaveBeenCalledTimes(1);
+
+    invalidateSpy.mockClear();
+
+    // Main window updates settings via db:updated broadcast
+    await act(async () => {
+      emitDbUpdated({
+        key: 'settings',
+        value: mergeSettings({ focus: { sounds: { enabled: false, volume: 0 } } }),
+      });
+      await Promise.resolve();
+    });
+
+    expect(invalidateSpy).toHaveBeenCalled();
+
+    const refreshedRaw = await dbSnapshot.readRawDbSnapshot();
+    expect(refreshedRaw?.settings?.focus?.sounds?.enabled).toBe(false);
+    expect(dbReadMock).toHaveBeenCalledTimes(2);
+    dbSnapshot.resetRawDbSnapshotForTests();
   });
 });

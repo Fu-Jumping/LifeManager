@@ -1282,6 +1282,8 @@ export const setupNotesHandlers = () => {
       }
 
       const safeFilePath = resolvePathInRoot(options.filePath, root);
+      assertNotRootOrInternalNotePath(safeFilePath, root);
+      await assertWritableNoteTarget(safeFilePath);
       const defaultPdfName = `${path.basename(safeFilePath, path.extname(safeFilePath))}.pdf`;
       const saveDialogResult = await dialog.showSaveDialog(win, {
         title: '导出为 PDF',

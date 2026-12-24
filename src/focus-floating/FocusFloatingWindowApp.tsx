@@ -17,6 +17,7 @@ import {
   FOCUS_FLOATING_WINDOW_CORNER_RADIUS,
 } from './focusFloatingWindowChrome';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
 import { resolveStartupAppearance } from '../shared/startupTheme';
 import type {
@@ -464,6 +465,7 @@ const FocusFloatingWindowApp: React.FC = () => {
       .catch(() => undefined);
 
     const unsubscribe = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+      invalidateRawDbSnapshot();
       if (payload.key === 'settings') {
         applySettingsSnapshot(payload.value as AppSettings);
       }

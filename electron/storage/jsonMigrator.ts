@@ -43,7 +43,10 @@ import {
   deduplicateEntityCollections,
   deduplicateEntityRecords,
 } from './collectionCodec';
-import { isSqliteBusyOrLockedError } from './sqliteErrors';
+import {
+  isSqliteBusyOrLockedError,
+  isSqliteSchemaVersionTooNewError,
+} from './sqliteErrors';
 import { SqliteStore, type StoreHandle } from './sqliteStore';
 
 /** meta 表中迁移审计记录的键名。 */
@@ -301,7 +304,10 @@ export const migrateJsonToSqlite = async (
       try {
         return SqliteStore.open(sqlitePath);
       } catch (probeError) {
-        if (isSqliteBusyOrLockedError(probeError)) {
+        if (
+          isSqliteBusyOrLockedError(probeError)
+          || isSqliteSchemaVersionTooNewError(probeError)
+        ) {
           throw probeError;
         }
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);

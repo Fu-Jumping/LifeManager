@@ -1,6 +1,8 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { message } from 'antd';
+import { CLEAR_HISTORY_COMMAND } from 'lexical';
 import { parseNotesOutline } from '../utils/outline';
 import { isDescendantPath, isExactSamePath } from '../utils/path';
 
@@ -8,13 +10,36 @@ const mdxState = vi.hoisted(() => ({
   setMarkdown: vi.fn(),
   insertMarkdown: vi.fn(),
   focus: vi.fn(),
+  dispatchCommand: vi.fn(),
   mountCount: 0,
+  linkDialogParams: undefined as undefined | { onClickLinkCallback?: (url: string) => void },
+  toolbarContents: undefined as undefined | (() => React.ReactNode),
   lastProps: null as null | {
     markdown?: string;
     onChange?: (markdown: string, initialMarkdownNormalize?: boolean) => void;
     onError?: (payload: { error: string; source: string }) => void;
   },
 }));
+
+vi.mock('../components/Editor/NotesUndoRedoContext', async () => {
+  const ReactMod = await import('react');
+  return {
+    NotesHistoryStateProvider: ({
+      children,
+      activeEditorRef,
+    }: {
+      children: React.ReactNode;
+      activeEditorRef?: React.MutableRefObject<{ dispatchCommand?: typeof mdxState.dispatchCommand } | null>;
+    }) => {
+      ReactMod.useLayoutEffect(() => {
+        if (activeEditorRef) {
+          activeEditorRef.current = { dispatchCommand: mdxState.dispatchCommand };
+        }
+      }, [activeEditorRef]);
+      return ReactMod.createElement(ReactMod.Fragment, null, children);
+    },
+  };
+});
 
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
@@ -35,7 +60,12 @@ vi.mock('@mdxeditor/editor', async () => {
       focus: mdxState.focus,
       getMarkdown: () => props.markdown,
     }));
-    return ReactMod.createElement('div', { 'data-testid': 'mock-mdx-surface', className: 'mdxeditor-root-contenteditable' });
+    const toolbarNode = mdxState.toolbarContents ? mdxState.toolbarContents() : null;
+    return ReactMod.createElement(
+      'div',
+      { 'data-testid': 'mock-mdx-surface', className: 'mdxeditor-root-contenteditable' },
+      toolbarNode,
+    );
   });
   return {
     MDXEditor,
@@ -56,7 +86,10 @@ vi.mock('@mdxeditor/editor', async () => {
     InsertImage: Stub,
     InsertTable: Stub,
     InsertThematicBreak: Stub,
-    linkDialogPlugin: noopPlugin,
+    linkDialogPlugin: (params?: { onClickLinkCallback?: (url: string) => void }) => {
+      mdxState.linkDialogParams = params;
+      return {};
+    },
     linkPlugin: noopPlugin,
     listsPlugin: noopPlugin,
     ListsToggle: Stub,
@@ -64,7 +97,10 @@ vi.mock('@mdxeditor/editor', async () => {
     quotePlugin: noopPlugin,
     tablePlugin: noopPlugin,
     thematicBreakPlugin: noopPlugin,
-    toolbarPlugin: noopPlugin,
+    toolbarPlugin: (params?: { toolbarContents?: () => React.ReactNode }) => {
+      mdxState.toolbarContents = params?.toolbarContents;
+      return {};
+    },
   };
 });
 
@@ -306,5 +342,250 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
       mdxState.lastProps?.onChange?.('Hello fixed edited', false);
     });
     expect(onChange).toHaveBeenCalledWith('Hello fixed edited');
+  });
+
+  it('NT-1: broken-markdown paste never overwrites/autosaves the note and remounts MDXEditor cleanly in both callback orders', () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
+    try {
+      const originalNote = '# 原有完整笔记\n\n这里是很重要的历史正文内容。';
+      const brokenSnippet = '# TODO\n- Check Array<string> return type';
+      const onChange = vi.fn();
+      mdxState.mountCount = 0;
+      mdxState.insertMarkdown.mockReset();
+
+      // Order A: onError fires before onChange(snippet, false) synchronously inside insertMarkdown
+      mdxState.insertMarkdown.mockImplementation((snippet: string) => {
+        mdxState.lastProps?.onError?.({ error: 'Unexpected token <string>', source: snippet });
+        mdxState.lastProps?.onChange?.(snippet, false);
+      });
+
+      const { container } = render(
+        <ThemeContext.Provider value={{
+          currentTheme: 'light',
+          isDarkMode: false,
+          colorModePref: 'light',
+          tempColorOverride: null,
+          setColorModePref: vi.fn(),
+          toggleTempColorMode: vi.fn(),
+          setTheme: vi.fn(),
+        } as never}>
+          <MdxEditorWrapper
+            markdown={originalNote}
+            fileName="C:\\notes\\important.md"
+            onChange={onChange}
+            isSaving={false}
+          />
+        </ThemeContext.Provider>,
+      );
+      expect(mdxState.mountCount).toBe(1);
+
+      const editable = container.querySelector('.mdxeditor-root-contenteditable') as HTMLElement;
+      fireEvent.paste(editable, {
+        clipboardData: {
+          getData: (type: string) => (type === 'text/plain' ? brokenSnippet : ''),
+        },
+      });
+
+      // Original document must NOT be overwritten with only the pasted snippet
+      expect(onChange).not.toHaveBeenCalled();
+      expect(mdxState.mountCount).toBe(2);
+      expect(mdxState.lastProps?.markdown).toBe(originalNote);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('源码模式'));
+
+      // Subsequent WYSIWYG edits after clean remount still save normally
+      act(() => {
+        mdxState.lastProps?.onChange?.(`${originalNote}\n新增一行`, false);
+      });
+      expect(onChange).toHaveBeenCalledWith(`${originalNote}\n新增一行`);
+
+      // Order B: onChange(snippet, false) fires BEFORE onError synchronously inside insertMarkdown
+      onChange.mockClear();
+      warnSpy.mockClear();
+      mdxState.insertMarkdown.mockImplementation((snippet: string) => {
+        mdxState.lastProps?.onChange?.(snippet, false);
+        mdxState.lastProps?.onError?.({ error: 'Unexpected token <张三>', source: snippet });
+      });
+
+      const brokenSnippet2 = '- 联系人：<张三>';
+      const editableAfterRemount = container.querySelector('.mdxeditor-root-contenteditable') as HTMLElement;
+      fireEvent.paste(editableAfterRemount, {
+        clipboardData: {
+          getData: (type: string) => (type === 'text/plain' ? brokenSnippet2 : ''),
+        },
+      });
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(mdxState.mountCount).toBe(3);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      // Outside paste: paired onChange echoing error payload source must neither clear alert nor propagate
+      act(() => {
+        mdxState.lastProps?.onError?.({ error: 'Parse error', source: '<broken>' });
+        mdxState.lastProps?.onChange?.('<broken>', false);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('Parse error');
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      mdxState.insertMarkdown.mockReset();
+    }
+  });
+
+  it('NT-2: linkDialogPlugin onClickLinkCallback opens only http/https/mailto and blocks hash, javascript:, and file: links', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      mdxState.linkDialogParams = undefined;
+      const ref = React.createRef<never>();
+      render(
+        <NotesEditableMdxSurface
+          markdown="正文"
+          fileName="C:\\notes\\links.md"
+          hidden={false}
+          displayMode="narrow"
+          isDarkMode={false}
+          editorRef={ref}
+          onPasteCapture={vi.fn()}
+          onChange={vi.fn()}
+        />,
+      );
+
+      const callback = mdxState.linkDialogParams?.onClickLinkCallback;
+      expect(typeof callback).toBe('function');
+
+      callback?.('https://example.com/docs');
+      expect(openSpy).toHaveBeenLastCalledWith('https://example.com/docs', '_blank', 'noopener,noreferrer');
+
+      callback?.('mailto:test@example.com');
+      expect(openSpy).toHaveBeenLastCalledWith('mailto:test@example.com', '_blank', 'noopener,noreferrer');
+      expect(openSpy).toHaveBeenCalledTimes(2);
+
+      // Hash anchors and unsafe protocols must never trigger window.open
+      callback?.('#heading-1');
+      callback?.('javascript:alert(1)');
+      callback?.('file:///C:/app/dist/index.html');
+      callback?.('data:text/html,<script>alert(1)</script>');
+      expect(openSpy).toHaveBeenCalledTimes(2);
+
+      // Capture-phase guard blocks unsafe links inside .mdxeditor-popup-container
+      const popup = document.createElement('div');
+      popup.className = 'mdxeditor-popup-container';
+      const unsafeAnchor = document.createElement('a');
+      unsafeAnchor.setAttribute('href', 'file:///C:/app/dist/index.html');
+      popup.appendChild(unsafeAnchor);
+      document.body.appendChild(popup);
+      try {
+        const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+        unsafeAnchor.dispatchEvent(clickEvent);
+        expect(clickEvent.defaultPrevented).toBe(true);
+      } finally {
+        popup.remove();
+      }
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('NT-8: parse error alert banner uses defined --lm-paper-danger tokens without undefined --lm-ds-danger-base', () => {
+    const ref = React.createRef<never>();
+    render(
+      <NotesEditableMdxSurface
+        markdown="Hello <bad>"
+        fileName="C:\\notes\\danger-token.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      mdxState.lastProps?.onError?.({ error: 'Unexpected token', source: 'Hello <bad>' });
+    });
+
+    const alertEl = screen.getByRole('alert');
+    expect(alertEl.style.border).toContain('var(--lm-paper-danger)');
+    expect(alertEl.style.background).toContain('var(--lm-paper-danger-soft)');
+    expect(alertEl.getAttribute('style') ?? '').not.toContain('--lm-ds-danger-base');
+  });
+
+  it('NT-10: clears Lexical undo history when unhiding after markdown changed while hidden in Preview/Source mode', () => {
+    mdxState.setMarkdown.mockClear();
+    mdxState.dispatchCommand.mockClear();
+    const ref = React.createRef<never>();
+
+    const { rerender } = render(
+      <NotesEditableMdxSurface
+        markdown="v1"
+        fileName="C:\\notes\\undo.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    // Switch to Preview/Source (hidden=true) and receive external update v2
+    rerender(
+      <NotesEditableMdxSurface
+        markdown="v2"
+        fileName="C:\\notes\\undo.md"
+        hidden
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(mdxState.setMarkdown).not.toHaveBeenCalled();
+    expect(mdxState.dispatchCommand).not.toHaveBeenCalled();
+
+    // Return to WYSIWYG (hidden=false): setMarkdown + CLEAR_HISTORY_COMMAND must both run
+    rerender(
+      <NotesEditableMdxSurface
+        markdown="v2"
+        fileName="C:\\notes\\undo.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(mdxState.setMarkdown).toHaveBeenCalledWith('v2');
+    expect(mdxState.dispatchCommand).toHaveBeenCalledWith(CLEAR_HISTORY_COMMAND, undefined);
+
+    // Toggling hidden without any markdown change preserves undo history
+    mdxState.dispatchCommand.mockClear();
+    rerender(
+      <NotesEditableMdxSurface
+        markdown="v2"
+        fileName="C:\\notes\\undo.md"
+        hidden
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+    rerender(
+      <NotesEditableMdxSurface
+        markdown="v2"
+        fileName="C:\\notes\\undo.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(mdxState.dispatchCommand).not.toHaveBeenCalled();
   });
 });

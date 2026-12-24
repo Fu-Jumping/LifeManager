@@ -32,6 +32,11 @@ import {
   readFieldPath,
 } from './collectionCodec';
 import { SqliteStore, type StoreHandle } from './sqliteStore';
+import {
+  SqliteSchemaVersionTooNewError,
+  isSqliteCorruptError,
+  isSqliteSchemaVersionTooNewError,
+} from './sqliteErrors';
 
 const ISO = '2026-10-18T08:00:00.000Z';
 
@@ -765,8 +770,43 @@ describe('schema 常量与建表', () => {
       JSON.stringify(SCHEMA_VERSION + 1),
     );
 
-    expect(() => ensureSchema(db)).toThrow(/newer than supported/);
+    let caught: unknown;
+    try {
+      ensureSchema(db);
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(SqliteSchemaVersionTooNewError);
+    expect(caught).toMatchObject({
+      code: 'SQLITE_SCHEMA_VERSION_TOO_NEW',
+      existingVersion: SCHEMA_VERSION + 1,
+      supportedVersion: SCHEMA_VERSION,
+    });
+    expect((caught as Error).message).toMatch(/newer than supported/);
+    expect(isSqliteSchemaVersionTooNewError(caught)).toBe(true);
+    expect(isSqliteCorruptError(caught)).toBe(false);
     db.close();
+  });
+
+  it('CORE-3: meta.schema_version 不可解析或非正整数时判定为损坏而非版本过新', () => {
+    for (const rawValue of ['{broken', '0', '-2']) {
+      const db = new Database(':memory:');
+      ensureSchema(db);
+      db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(rawValue);
+
+      let caught: unknown;
+      try {
+        ensureSchema(db);
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(Error);
+      expect(isSqliteCorruptError(caught)).toBe(true);
+      expect(isSqliteSchemaVersionTooNewError(caught)).toBe(false);
+      db.close();
+    }
   });
 
   it('老 v2 库缺少 memory_items.deleted_at 列时打开自动幂等补列且保持 schema_version=2', () => {

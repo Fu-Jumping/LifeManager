@@ -150,4 +150,27 @@ describe('pure node notesFsCore (zero electron mock)', () => {
       ),
     ).rejects.toMatchObject({ code: 'INVALID_MOVE_TARGET' });
   });
+
+  it('NT-5: allows case-only directory rename on win32/darwin while still blocking same-path and descendant moves', async () => {
+    const projectDir = path.join(rootDir, 'project');
+    await fs.mkdir(projectDir, { recursive: true });
+
+    await expect(
+      assertValidMoveTarget(projectDir, projectDir),
+    ).rejects.toMatchObject({ code: 'INVALID_MOVE_TARGET' });
+
+    await fs.mkdir(path.join(projectDir, 'sub'), { recursive: true });
+    await expect(
+      assertValidMoveTarget(projectDir, path.join(rootDir, 'Project', 'sub', 'moved')),
+    ).rejects.toMatchObject({ code: 'INVALID_MOVE_TARGET' });
+
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      await expect(
+        assertValidMoveTarget(projectDir, path.join(rootDir, 'Project', 'sub')),
+      ).rejects.toMatchObject({ code: 'INVALID_MOVE_TARGET' });
+      await expect(
+        assertValidMoveTarget(projectDir, path.join(rootDir, 'Project')),
+      ).resolves.toBeUndefined();
+    }
+  });
 });

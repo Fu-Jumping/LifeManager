@@ -13,6 +13,7 @@
  */
 import type Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
+import { SqliteSchemaVersionTooNewError } from './sqliteErrors';
 import { segmentForFtsIndex } from './zhSegmenter';
 
 /** 当前 schema 版本。破坏性变更时递增，并实现 `applySchemaUpgrades` 升级路径。 */
@@ -643,9 +644,7 @@ export const ensureSchema = (db: Database.Database): void => {
   }
 
   if (existingVersion !== null && existingVersion > SCHEMA_VERSION) {
-    throw new Error(
-      `SQLite schema version ${existingVersion} is newer than supported version ${SCHEMA_VERSION}; refusing to open a newer database with older code`,
-    );
+    throw new SqliteSchemaVersionTooNewError(existingVersion, SCHEMA_VERSION);
   }
 
   const needsUpgrade = existingVersion !== null && existingVersion < SCHEMA_VERSION;

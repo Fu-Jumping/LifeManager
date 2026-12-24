@@ -23,7 +23,11 @@ import {
   readSchemaVersion,
 } from './storage/schema';
 import { deduplicateEntityCollections } from './storage/collectionCodec';
-import { isSqliteBusyOrLockedError, isSqliteCorruptError } from './storage/sqliteErrors';
+import {
+  isSqliteBusyOrLockedError,
+  isSqliteCorruptError,
+  isSqliteSchemaVersionTooNewError,
+} from './storage/sqliteErrors';
 import { SqliteStore } from './storage/sqliteStore';
 import { cancelAllAIRuns } from './ai/runCancellation';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
@@ -45,6 +49,14 @@ import {
 const { app, BrowserWindow, ipcMain } = electron;
 
 const DB_UPDATED_CHANNEL = 'db:updated';
+const DB_COLLECTION_SET = new Set<string>(DB_COLLECTIONS);
+
+const assertValidDBCollectionKey = (key: unknown, channel: string): keyof DBData => {
+  if (typeof key !== 'string' || !DB_COLLECTION_SET.has(key)) {
+    throw new Error(`Invalid DB collection key for ${channel}: ${String(key)}`);
+  }
+  return key as keyof DBData;
+};
 
 const cloneDBValue = <T>(value: T): T => {
   if (value === undefined) return value;
@@ -959,6 +971,12 @@ const selectBackend = async (
       try {
         return await openSqliteWithBusyRetry(sqlitePath);
       } catch (openError) {
+        if (isSqliteSchemaVersionTooNewError(openError)) {
+          console.error(
+            `[DB Backend] Existing SQLite database uses a newer schema (${(openError as Error).message}); refusing to open or fall back to legacy JSON.`,
+          );
+          throw openError;
+        }
         if (isSqliteBusyOrLockedError(openError)) {
           console.error(
             `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); skipping .corrupt archive and falling back.`,
@@ -998,6 +1016,9 @@ const selectBackend = async (
       throw writeError;
     }
   } catch (error) {
+    if (isSqliteSchemaVersionTooNewError(error)) {
+      throw error;
+    }
     console.error('[DB Backend] SQLite backend unavailable, falling back to legacy JSON store:', error);
     try {
       return await JSONFilePreset<DBData>(jsonPath, createInitialData());
@@ -1088,6 +1109,7 @@ export const setupDB = async () => {
   );
 
   ipcMain.handle('db:chat-mutate', async (event, mutation: ChatCollectionMutation) => {
+    assertMainWindowSender(event, 'db:chat-mutate');
     assertNoExternalWriteLease('db:chat-mutate');
     assertNoBackupInFlight();
     const result = await chatCollections.mutate(mutation);
@@ -1105,7 +1127,18 @@ export const setupDB = async () => {
     } satisfies ChatCollectionMutateResult;
   });
 
-  ipcMain.handle('db:write', async (_, data: Partial<DBData>) => {
+  ipcMain.handle('db:write', async (event, data: Partial<DBData>) => {
+    assertMainWindowSender(event, 'db:write');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('Invalid DB payload for db:write: expected a plain object');
+    }
+    const updatedKeys: Array<keyof DBData> = [];
+    const sanitizedPatch: Partial<DBData> = {};
+    for (const rawKey of Object.keys(data)) {
+      const validKey = assertValidDBCollectionKey(rawKey, 'db:write');
+      updatedKeys.push(validKey);
+      (sanitizedPatch as Record<string, unknown>)[validKey] = (data as Record<string, unknown>)[validKey];
+    }
     assertNoExternalWriteLease('db:write');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
@@ -1113,14 +1146,20 @@ export const setupDB = async () => {
       assertNoBackupInFlight();
       const activeDb = getMainDB();
       await commitDBDataWithRollback(activeDb, (draft) =>
-        normalizeStoredDBSnapshot({ ...draft, ...data }),
+        normalizeStoredDBSnapshot({ ...draft, ...sanitizedPatch }),
       );
-      syncFtsForChangedKeys(Object.keys(data ?? {}) as Array<keyof DBData>);
-      return cloneDBData(activeDb.data);
+      syncFtsForChangedKeys(updatedKeys);
+      const nextSnapshot = cloneDBData(activeDb.data);
+      for (const key of updatedKeys) {
+        broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
+      }
+      return nextSnapshot;
     });
   });
 
   ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
+    assertMainWindowSender(event, 'db:update');
+    const validKey = assertValidDBCollectionKey(key, 'db:update');
     assertNoExternalWriteLease('db:update');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
@@ -1130,15 +1169,15 @@ export const setupDB = async () => {
       await commitDBDataWithRollback(activeDb, (draft) =>
         normalizeStoredDBSnapshot({
           ...draft,
-          [key]:
-            key === 'settings'
+          [validKey]:
+            validKey === 'settings'
               ? mergeSettingsPatch(draft.settings ?? mergeSettings(), value)
               : value,
         }),
       );
-      syncFtsForChangedKeys([key]);
+      syncFtsForChangedKeys([validKey]);
       const nextSnapshot = cloneDBData(activeDb.data);
-      broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
+      broadcastDBUpdated(event?.sender ?? null, validKey, nextSnapshot[validKey]);
       return nextSnapshot;
     });
   });

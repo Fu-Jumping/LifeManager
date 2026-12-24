@@ -363,7 +363,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (isMigratedInPlace) {
       pendingPathMigrationRef.current = null;
     } else if (!prevActive || !activeFile || !isSamePath(prevActive, activeFile)) {
+      pendingPathMigrationRef.current = null;
       editorSessionIdRef.current += 1;
+    } else {
+      pendingPathMigrationRef.current = null;
     }
   }
 
@@ -1032,6 +1035,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return false;
   };
 
+  const affectsActiveFile = (sourcePath: string): boolean => {
+    const currentActive = activeFileRef.current;
+    return Boolean(
+      currentActive &&
+      (isSamePath(currentActive, sourcePath) || isDescendantPath(currentActive, sourcePath)),
+    );
+  };
+
   const handleInlineRename = async (path: string, nextName: string): Promise<boolean> => {
     const validationError = validateNoteSegmentName(nextName);
     if (validationError) {
@@ -1051,16 +1062,26 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return false;
     }
     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
+    const tracksMigration = affectsActiveFile(path);
     try {
-      pendingPathMigrationRef.current = { from: path, to: nextPath };
+      if (tracksMigration) {
+        pendingPathMigrationRef.current = { from: path, to: nextPath };
+      }
       const succeeded = await renameNode(path, nextPath);
       if (succeeded === false) {
-        pendingPathMigrationRef.current = null;
+        if (tracksMigration) {
+          pendingPathMigrationRef.current = null;
+        }
         return false;
       }
       migrateMetaForPathChange(path, nextPath);
       messageApi.success('已重命名');
       return true;
+    } catch (error) {
+      if (tracksMigration) {
+        pendingPathMigrationRef.current = null;
+      }
+      throw error;
     } finally {
       lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
     }
@@ -1072,15 +1093,25 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return false;
     }
     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
+    const tracksMigration = affectsActiveFile(source);
     try {
-      pendingPathMigrationRef.current = { from: source, to: target };
+      if (tracksMigration) {
+        pendingPathMigrationRef.current = { from: source, to: target };
+      }
       const succeeded = await moveNode(source, target);
       if (succeeded === false) {
-        pendingPathMigrationRef.current = null;
+        if (tracksMigration) {
+          pendingPathMigrationRef.current = null;
+        }
         return false;
       }
       migrateMetaForPathChange(source, target);
       return true;
+    } catch (error) {
+      if (tracksMigration) {
+        pendingPathMigrationRef.current = null;
+      }
+      throw error;
     } finally {
       lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
     }
@@ -2018,7 +2049,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           />
         </aside>
 
-        <div className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}`} id="notes-center-stage">
+        <div
+          className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${showMissingTargetBanner ? ' has-missing-target-banner' : ''}`}
+          id="notes-center-stage"
+        >
           {activeFile ? (
             <>
               <header className="notes-stage-head">

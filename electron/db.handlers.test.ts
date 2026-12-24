@@ -785,4 +785,98 @@ describe('electron db IPC handlers', () => {
     expect(afterRecovery.settings?.interface.uiZoomFactor).toBe(initialZoom);
     expect(afterRecovery.journals['2026-12-24']?.lifeLog).toBe('后续正常写入');
   });
+
+  it('CORE-7: enforces assertMainWindowSender on db:write, db:update, and db:chat-mutate, validates collection keys, and broadcasts db:updated on db:write', async () => {
+    const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173';
+    const senderGuard = await import('./ipcSenderGuard');
+    try {
+      senderGuard.resetIpcSenderRegistryForTests();
+      const mainWindow = new BrowserWindowMock();
+      const floatingWindow = new BrowserWindowMock();
+      const mainSender = Object.assign(mainWindow.webContents, {
+        getURL: () => 'http://localhost:5173/',
+        isDestroyed: () => false,
+      });
+      const auxSender = Object.assign(floatingWindow.webContents, {
+        getURL: () => 'http://localhost:5173/?focusFloating=1',
+        isDestroyed: () => false,
+      });
+      const foreignSender = {
+        getURL: () => 'https://evil.example/',
+        isDestroyed: () => false,
+      };
+
+      senderGuard.registerMainWindowSender(mainSender);
+      senderGuard.registerAuxiliaryWindowSender(auxSender);
+
+      const mod = await import('./db');
+      await mod.setupDB();
+
+      const writeHandler = handlers.get('db:write')!;
+      const updateHandler = handlers.get('db:update')!;
+      const chatMutateHandler = handlers.get('db:chat-mutate')!;
+
+      // Auxiliary, foreign, and subframe senders must be blocked on all three write IPCs
+      for (const badEvent of [
+        { sender: auxSender, senderFrame: { parent: null } },
+        { sender: foreignSender, senderFrame: { parent: null } },
+        { sender: mainSender, senderFrame: { parent: {} } },
+      ]) {
+        await expect(writeHandler(badEvent, { tasks: [] })).rejects.toThrow(/未授权|子框架/);
+        await expect(updateHandler(badEvent, 'tasks', [])).rejects.toThrow(/未授权|子框架/);
+        await expect(
+          chatMutateHandler(badEvent, { type: 'deleteSession', sessionId: 's1' }),
+        ).rejects.toThrow(/未授权|子框架/);
+      }
+
+      // Invalid collection keys and non-object payloads must be rejected
+      await expect(
+        updateHandler({ sender: mainSender, senderFrame: { parent: null } }, 'invalidCollection' as any, []),
+      ).rejects.toThrow(/Invalid DB collection key/);
+      await expect(
+        writeHandler({ sender: mainSender, senderFrame: { parent: null } }, { unknownKey: [] } as any),
+      ).rejects.toThrow(/Invalid DB collection key/);
+      await expect(
+        writeHandler({ sender: mainSender, senderFrame: { parent: null } }, null as any),
+      ).rejects.toThrow(/Invalid DB payload/);
+
+      // Authorized main window db:write succeeds and broadcasts db:updated to other windows (excluding sender)
+      mainWindow.webContents.send.mockClear();
+      floatingWindow.webContents.send.mockClear();
+      const iso = '2026-12-24T09:00:00.000Z';
+      const written = await writeHandler(
+        { sender: mainSender, senderFrame: { parent: null } },
+        {
+          tasks: [
+            {
+              id: 'task-written-1',
+              title: '通过 db:write 写入',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              createdAt: iso,
+              updatedAt: iso,
+            },
+          ],
+          courses: [],
+        },
+      );
+
+      expect(written.tasks.map((t: { id: string }) => t.id)).toEqual(['task-written-1']);
+      expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('db:updated', expect.anything());
+      expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+        key: 'tasks',
+        value: expect.arrayContaining([expect.objectContaining({ id: 'task-written-1' })]),
+      });
+      expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+        key: 'courses',
+        value: [],
+      });
+    } finally {
+      senderGuard.resetIpcSenderRegistryForTests();
+      if (prevDevUrl === undefined) delete process.env.VITE_DEV_SERVER_URL;
+      else process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+    }
+  });
 });

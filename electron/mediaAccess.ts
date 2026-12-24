@@ -273,10 +273,36 @@ export const isSupportedMediaFilePath = (filePath: string, kind: MediaSelectionK
   return MEDIA_FILE_EXTENSIONS[kind].has(path.extname(filePath).toLowerCase());
 };
 
-export const listMediaFilesRecursive = async (rootDir: string, kind: MediaSelectionKind) => {
-  const files: string[] = [];
+export const MAX_MEDIA_SCAN_DEPTH = 20;
+export const MAX_MEDIA_SCAN_FILES = 5000;
 
-  const visit = async (dir: string): Promise<void> => {
+export const listMediaFilesRecursive = async (
+  rootDir: string,
+  kind: MediaSelectionKind,
+  options?: { maxDepth?: number; maxFiles?: number },
+) => {
+  const files: string[] = [];
+  const visitedRealDirs = new Set<string>();
+  const maxDepth = options?.maxDepth ?? MAX_MEDIA_SCAN_DEPTH;
+  const maxFiles = options?.maxFiles ?? MAX_MEDIA_SCAN_FILES;
+
+  const visit = async (dir: string, depth: number): Promise<void> => {
+    if (depth > maxDepth || files.length >= maxFiles) {
+      return;
+    }
+
+    let realDir: string;
+    try {
+      realDir = await fs.promises.realpath(dir);
+    } catch {
+      realDir = path.resolve(dir);
+    }
+    const dirKey = normalizeFilePathForCompare(realDir);
+    if (visitedRealDirs.has(dirKey)) {
+      return;
+    }
+    visitedRealDirs.add(dirKey);
+
     let entries: fs.Dirent[];
     try {
       entries = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -291,9 +317,15 @@ export const listMediaFilesRecursive = async (rootDir: string, kind: MediaSelect
     });
 
     for (const entry of entries) {
+      if (files.length >= maxFiles) {
+        return;
+      }
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
+        continue;
+      }
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        await visit(fullPath);
+        await visit(fullPath, depth + 1);
         continue;
       }
       if (entry.isFile() && isSupportedMediaFilePath(fullPath, kind)) {
@@ -302,7 +334,7 @@ export const listMediaFilesRecursive = async (rootDir: string, kind: MediaSelect
     }
   };
 
-  await visit(rootDir);
+  await visit(rootDir, 0);
   return files.sort((left, right) => left.localeCompare(right));
 };
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { saveImageToDefaultPath } from './saveImage';
+import { resolveAvailableImagePath, sanitizeExportFileName, saveImageToDefaultPath } from './saveImage';
 
 describe('saveImageToDefaultPath', () => {
   const tempDirs: string[] = [];
@@ -115,5 +115,38 @@ describe('saveImageToDefaultPath', () => {
     expect(result2.canceled).toBe(false);
     expect(path.basename(result2.filePath!)).toBe('image.png');
     expect(fs.readdirSync(exportDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+  });
+
+  it('NT-7: preserves dotted names, enforces .png output extension, and bounds collision lookup', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-nt7-'));
+    tempDirs.push(tempDir);
+    const exportDir = path.join(tempDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+
+    expect(sanitizeExportFileName('2026.12.24')).toEqual({ name: '2026.12.24', ext: '.png' });
+    expect(sanitizeExportFileName('v1.2')).toEqual({ name: 'v1.2', ext: '.png' });
+    expect(sanitizeExportFileName('nul.jpg')).toEqual({ name: 'export_nul', ext: '.jpg' });
+
+    const payload = Buffer.from('png-bytes').toString('base64');
+
+    const dottedRes = await saveImageToDefaultPath({
+      data: `data:image/png;base64,${payload}`,
+      fileName: '2026.12.24',
+      defaultPath: exportDir,
+    });
+    expect(dottedRes.canceled).toBe(false);
+    expect(path.basename(dottedRes.filePath!)).toBe('2026.12.24.png');
+
+    const jpgRes = await saveImageToDefaultPath({
+      data: `data:image/png;base64,${payload}`,
+      fileName: 'export.jpg',
+      defaultPath: exportDir,
+    });
+    expect(jpgRes.canceled).toBe(false);
+    expect(path.basename(jpgRes.filePath!)).toBe('export.png');
+
+    await fs.promises.writeFile(path.join(exportDir, 'cap.png'), Buffer.from('1'));
+    await fs.promises.writeFile(path.join(exportDir, 'cap (2).png'), Buffer.from('2'));
+    await expect(resolveAvailableImagePath(exportDir, 'cap.png', 2)).rejects.toThrow(/同名导出图片过多/);
   });
 });

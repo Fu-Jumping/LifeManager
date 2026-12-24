@@ -707,6 +707,7 @@ describe('electron notes handlers', () => {
     const rootA = 'C:\\Documents\\LifeManager\\Notes';
     const rootB = 'D:\\WorkspaceB\\Notes';
     fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
     fsMock.mkdir.mockResolvedValue(undefined);
     fsMock.readdir.mockResolvedValue([]);
     fsMock.readFile.mockRejectedValue(new Error('ENOENT'));
@@ -828,6 +829,7 @@ describe('electron notes handlers', () => {
       filePath: 'C:\\exports\\resized.pdf',
     });
     fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
     fsMock.mkdir.mockResolvedValue(undefined);
     fsMock.writeFile.mockResolvedValue(undefined);
     fsMock.rename.mockResolvedValue(undefined);
@@ -932,5 +934,57 @@ describe('electron notes handlers', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('NT-12: notes:export-pdf rejects root/internal paths and missing/non-file targets before opening Save Dialog', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    const sourceWindow = new BrowserWindowMock({ show: true });
+    BrowserWindowMock.fromWebContents.mockReturnValue(sourceWindow);
+    fsMock.access.mockResolvedValue(undefined);
+    dialogMock.showSaveDialog.mockClear();
+    fsMock.readFile.mockClear();
+
+    const exportPdfHandler = handlers.get('notes:export-pdf')!;
+
+    // 1) Internal .lifemanager path rejected before Save Dialog and readFile
+    const internalRes = await exportPdfHandler(
+      { sender: sourceWindow.webContents },
+      { filePath: 'C:\\Documents\\LifeManager\\Notes\\.lifemanager\\note-meta.json' },
+    );
+    expect(internalRes.success).toBe(false);
+    expect(internalRes.code).toBe('INVALID_PATH');
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+    expect(fsMock.readFile).not.toHaveBeenCalled();
+
+    // 2) Notes root directory itself rejected before Save Dialog
+    const rootRes = await exportPdfHandler(
+      { sender: sourceWindow.webContents },
+      { filePath: 'C:\\Documents\\LifeManager\\Notes' },
+    );
+    expect(rootRes.success).toBe(false);
+    expect(rootRes.code).toBe('INVALID_PATH');
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+
+    // 3) Missing file rejected with NOTE_TARGET_MISSING before Save Dialog
+    fsMock.stat.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+    const missingRes = await exportPdfHandler(
+      { sender: sourceWindow.webContents },
+      { filePath: 'C:\\Documents\\LifeManager\\Notes\\deleted.md' },
+    );
+    expect(missingRes.success).toBe(false);
+    expect(missingRes.code).toBe('NOTE_TARGET_MISSING');
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+
+    // 4) Directory target rejected with NOTE_TARGET_NOT_FILE before Save Dialog
+    fsMock.stat.mockResolvedValueOnce({ isDirectory: () => true, isFile: () => false });
+    const dirRes = await exportPdfHandler(
+      { sender: sourceWindow.webContents },
+      { filePath: 'C:\\Documents\\LifeManager\\Notes\\folder' },
+    );
+    expect(dirRes.success).toBe(false);
+    expect(dirRes.code).toBe('NOTE_TARGET_NOT_FILE');
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
   });
 });

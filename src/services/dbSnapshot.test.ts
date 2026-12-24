@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ensureRawDbSnapshotIpcSubscription,
   prewarmRawDbSnapshot,
   readRawDbSnapshot,
   resetRawDbSnapshotForTests,
@@ -154,5 +155,99 @@ describe('dbSnapshot single-flight', () => {
     await expect(freshCall).resolves.toEqual({ settings: { recovered: true } });
     expect(window.__lmRawDbSnapshotPromise).toBe(newerInline);
     expect(dbRead).not.toHaveBeenCalled();
+  });
+
+  it('CORE-6: subscribes to window.electronAPI.dbSubscribeUpdated at module load (real preload order) and invalidates cached snapshot on IPC updates', async () => {
+    const listeners = new Set<(payload: { key: string; value: unknown }) => void>();
+    const unsubscribeMock = vi.fn();
+    const dbSubscribeUpdated = vi.fn((cb: (payload: { key: string; value: unknown }) => void) => {
+      listeners.add(cb);
+      return () => {
+        listeners.delete(cb);
+        unsubscribeMock();
+      };
+    });
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ settings: { focus: { sounds: { enabled: true, volume: 80 } } } })
+      .mockResolvedValueOnce({ settings: { focus: { sounds: { enabled: false, volume: 0 } } } });
+
+    // Preload exposes window.electronAPI before renderer modules load
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead,
+      dbSubscribeUpdated,
+    };
+
+    vi.resetModules();
+    const freshMod = await import('./dbSnapshot');
+    try {
+      expect(dbSubscribeUpdated).toHaveBeenCalledTimes(1);
+
+      const first = await freshMod.readRawDbSnapshot();
+      expect(first).toEqual({ settings: { focus: { sounds: { enabled: true, volume: 80 } } } });
+
+      // Cached until db:updated arrives; repeated reads reuse same subscription
+      await expect(freshMod.readRawDbSnapshot()).resolves.toBe(first);
+      expect(dbRead).toHaveBeenCalledTimes(1);
+      expect(dbSubscribeUpdated).toHaveBeenCalledTimes(1);
+
+      // Emit Electron db:updated IPC -> cache invalidates without needing DOM DB_UPDATED_EVENT
+      listeners.forEach((cb) => cb({ key: 'settings', value: { focus: { sounds: { enabled: false } } } }));
+
+      const second = await freshMod.readRawDbSnapshot();
+      expect(second).toEqual({ settings: { focus: { sounds: { enabled: false, volume: 0 } } } });
+      expect(dbRead).toHaveBeenCalledTimes(2);
+
+      // Explicit re-sync detaches the previous subscription when window.electronAPI swaps
+      const nextListeners = new Set<(payload: { key: string; value: unknown }) => void>();
+      const nextSubscribe = vi.fn((cb: (payload: { key: string; value: unknown }) => void) => {
+        nextListeners.add(cb);
+        return () => nextListeners.delete(cb);
+      });
+      const nextDbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+        .mockResolvedValueOnce({ settings: { focus: { sounds: { enabled: true, volume: 25 } } } });
+
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        dbRead: nextDbRead,
+        dbSubscribeUpdated: nextSubscribe,
+      };
+
+      freshMod.ensureRawDbSnapshotIpcSubscription();
+      freshMod.ensureRawDbSnapshotIpcSubscription();
+      expect(unsubscribeMock).toHaveBeenCalledTimes(1);
+      expect(nextSubscribe).toHaveBeenCalledTimes(1);
+
+      nextListeners.forEach((cb) => cb({ key: 'settings', value: {} }));
+      await expect(freshMod.readRawDbSnapshot()).resolves.toEqual({
+        settings: { focus: { sounds: { enabled: true, volume: 25 } } },
+      });
+      expect(nextDbRead).toHaveBeenCalledTimes(1);
+    } finally {
+      freshMod.resetRawDbSnapshotForTests();
+    }
+  });
+
+  it('CORE-6: ensureRawDbSnapshotIpcSubscription binds idempotently on static module import too', async () => {
+    const listeners = new Set<(payload: { key: string; value: unknown }) => void>();
+    const dbSubscribeUpdated = vi.fn((cb: (payload: { key: string; value: unknown }) => void) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    });
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ tasks: [{ id: 't1' }] })
+      .mockResolvedValueOnce({ tasks: [{ id: 't2' }] });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead,
+      dbSubscribeUpdated,
+    };
+
+    ensureRawDbSnapshotIpcSubscription();
+    ensureRawDbSnapshotIpcSubscription();
+    expect(dbSubscribeUpdated).toHaveBeenCalledTimes(1);
+
+    expect(await readRawDbSnapshot()).toEqual({ tasks: [{ id: 't1' }] });
+    listeners.forEach((cb) => cb({ key: 'tasks', value: [{ id: 't2' }] }));
+    expect(await readRawDbSnapshot()).toEqual({ tasks: [{ id: 't2' }] });
+    expect(dbRead).toHaveBeenCalledTimes(2);
   });
 });

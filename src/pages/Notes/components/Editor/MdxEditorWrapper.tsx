@@ -58,6 +58,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   metaBar,
 }) => {
   const editorRef = useRef<MDXEditorMethods>(null);
+  const safeInsertMarkdownRef = useRef<((markdownToInsert: string) => boolean) | null>(null);
   const { isDarkMode } = useTheme();
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
 
@@ -206,7 +207,13 @@ const MdxEditorWrapper: React.FC<Props> = ({
       editor.focus(undefined, { preventScroll: true });
     }
 
-    editor.insertMarkdown(decision.insertMarkdown);
+    const safeInsert = safeInsertMarkdownRef.current;
+    const inserted = safeInsert
+      ? safeInsert(decision.insertMarkdown)
+      : (editor.insertMarkdown(decision.insertMarkdown), true);
+    if (!inserted) {
+      message.warning('粘贴内容包含无法直接解析的语法，已保留原文；如需完整粘贴请切换至源码模式');
+    }
   };
 
   return (
@@ -243,6 +250,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
           displayMode={displayMode}
           isDarkMode={isDarkMode}
           editorRef={editorRef}
+          safeInsertMarkdownRef={safeInsertMarkdownRef}
           onPasteCapture={handleEditablePasteCapture}
           onChange={onChange}
           onSwitchToSourceMode={() => {

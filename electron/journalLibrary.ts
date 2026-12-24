@@ -7,6 +7,7 @@ import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB } from './db';
 import { createFtsIndexRepository } from './storage/ftsIndexRepository';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
+import { assertMainWindowSender } from './ipcSenderGuard';
 import { formatLogicalDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 
@@ -832,8 +833,9 @@ export const setupJournalLibraryHandlers = () => {
     return ensureJournalRootExists();
   });
 
-  registerHandle('journal-library:open-root', async () => {
+  registerHandle('journal-library:open-root', async (event) => {
     try {
+      assertMainWindowSender(event, 'journal-library:open-root');
       const root = await ensureJournalRootExists();
       const result = await shell.openPath(root);
       if (result) {
@@ -845,8 +847,9 @@ export const setupJournalLibraryHandlers = () => {
     }
   });
 
-  registerHandle('journal-library:open-path', async (_event, targetPath: string) => {
+  registerHandle('journal-library:open-path', async (event, targetPath: string) => {
     try {
+      assertMainWindowSender(event, 'journal-library:open-path');
       const root = await ensureJournalRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
       const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
