@@ -21,6 +21,7 @@ import {
   type AIProviderRegistry,
   type ProviderParseSuccess,
 } from './providerRegistry';
+import { validateAiProviderBaseUrl } from './networkSafety';
 import {
   AI_RUN_CANCELLED_MESSAGE,
   isAIRunCancelledError,
@@ -333,6 +334,18 @@ export const generateReflectionLetterWithAI = async (
     return buildPreflightError(input, generatedAt, 'missing-base-url', '请先填写 Base URL');
   }
 
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return buildPreflightError(
+      input,
+      generatedAt,
+      'missing-base-url',
+      err instanceof Error ? err.message : 'Base URL 格式无效',
+    );
+  }
+
   if (!normalizedModel) {
     return buildPreflightError(input, generatedAt, 'missing-model', '请先填写模型名称');
   }
@@ -358,7 +371,7 @@ export const generateReflectionLetterWithAI = async (
       }
       const reflectionRequest: ProviderParseRequestWithStream = {
         providerPreset: input.providerPreset,
-        baseUrl: normalizedBaseUrl,
+        baseUrl: validatedBaseUrl,
         model: normalizedModel,
         apiKey,
         timeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
@@ -417,7 +430,7 @@ export const generateReflectionLetterWithAI = async (
         ok: true,
         providerPreset: input.providerPreset,
         providerKind: preset.kind,
-        normalizedBaseUrl,
+        normalizedBaseUrl: validatedBaseUrl,
         normalizedModel,
         surface: providerResult.surface,
         readiness: preset.readiness,

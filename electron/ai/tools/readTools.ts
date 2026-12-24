@@ -140,6 +140,9 @@ const MEMORY_TYPES = new Set<MemoryType>(['episodic', 'semantic', 'procedural'])
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const MS_PER_DAY = 86_400_000;
+const MAX_READ_DATE_SPAN_DAYS = 3660;
+const MIN_SAFE_UTC_DAY_MS = Date.UTC(100, 0, 1);
+const MAX_SAFE_UTC_DAY_MS = Date.UTC(9999, 11, 31);
 const MAX_WEB_QUERY_LENGTH = 300;
 const PRIVATE_QUERY_PATTERNS: readonly RegExp[] = [
   /[a-zA-Z]:\\[^\s]+/,
@@ -169,7 +172,10 @@ const isValidIsoDate = (value: unknown): value is string => {
 
 const addDays = (isoDate: string, deltaDays: number): string => {
   const [year, month, day] = isoDate.split('-').map(Number);
-  const utcMs = Date.UTC(year, month - 1, day) + deltaDays * MS_PER_DAY;
+  const utcMs = Math.max(
+    MIN_SAFE_UTC_DAY_MS,
+    Math.min(MAX_SAFE_UTC_DAY_MS, Date.UTC(year, month - 1, day) + deltaDays * MS_PER_DAY),
+  );
   return new Date(utcMs).toISOString().slice(0, 10);
 };
 
@@ -1033,6 +1039,19 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       if (!dateRangeRes.ok) {
         return dateRangeRes;
       }
+      if (
+        args.collection === 'tasks'
+        && dateRangeRes.value?.start
+        && dateRangeRes.value?.end
+      ) {
+        const spanDays = (diffDays(dateRangeRes.value.start, dateRangeRes.value.end) ?? 0) + 1;
+        if (spanDays > MAX_READ_DATE_SPAN_DAYS) {
+          return {
+            ok: false,
+            error: `查询任务（含重复任务展开）的日期跨度不能超过 ${MAX_READ_DATE_SPAN_DAYS} 天（约 10 年），请缩小 dateRange 范围后重试`,
+          };
+        }
+      }
       if (args.status !== undefined && typeof args.status !== 'string') {
         return { ok: false, error: 'status 必须是字符串' };
       }
@@ -1101,6 +1120,17 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             end: dateRange.end ?? addDays(dateRange.start!, 30),
           }
         : null;
+      if (recurringWindow) {
+        const spanDays = (diffDays(recurringWindow.start, recurringWindow.end) ?? 0) + 1;
+        if (spanDays > MAX_READ_DATE_SPAN_DAYS) {
+          return {
+            kind: 'blocked',
+            code: 'invalid_args',
+            message: `查询任务（含重复任务展开）的日期跨度不能超过 ${MAX_READ_DATE_SPAN_DAYS} 天（约 10 年），请缩小 dateRange 范围后重试`,
+            recoverable: true,
+          };
+        }
+      }
 
       const baseItems: Record<string, unknown>[] =
         collection === 'tasks' && recurringWindow

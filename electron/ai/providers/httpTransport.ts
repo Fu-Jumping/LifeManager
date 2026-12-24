@@ -8,6 +8,7 @@ import {
   isRedirectStatus,
   readBoundedJson,
   readBoundedText,
+  validateAiProviderBaseUrl,
 } from '../networkSafety';
 import {
   ProviderRunCancelledError,
@@ -352,6 +353,16 @@ export const postJson = async (
   externalSignal?: AbortSignal,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
 ): Promise<Response> => {
+  try {
+    validateAiProviderBaseUrl(url);
+  } catch (urlError) {
+    throw new ProviderValidationHttpError(
+      403,
+      urlError instanceof Error ? urlError.message : 'AI 服务地址不安全或格式无效',
+      surface,
+    );
+  }
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     throwIfRunCancelled(externalSignal);
     try {
@@ -408,6 +419,16 @@ export const getJson = async (
   surface: AIValidationSurface,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
 ): Promise<Response> => {
+  try {
+    validateAiProviderBaseUrl(url);
+  } catch (urlError) {
+    throw new ProviderValidationHttpError(
+      403,
+      urlError instanceof Error ? urlError.message : 'AI 服务地址不安全或格式无效',
+      surface,
+    );
+  }
+
   try {
     const response = await fetchImpl(url, {
       method: 'GET',

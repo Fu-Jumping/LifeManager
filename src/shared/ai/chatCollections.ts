@@ -9,6 +9,11 @@ import type {
 export const MAX_ACTIVE_CHAT_SESSIONS = 100;
 // 每个会话各自保留最近 N 条可见消息，避免多会话互相挤掉历史。
 export const MAX_CHAT_MESSAGES_PER_SESSION = 200;
+// 无痕会话统一前缀：禁止落盘到任何持久化聊天集合。
+export const INCOGNITO_CHAT_SESSION_ID_PREFIX = 'incognito:';
+
+export const isIncognitoChatSessionId = (sessionId: unknown): boolean =>
+  typeof sessionId === 'string' && sessionId.trim().startsWith(INCOGNITO_CHAT_SESSION_ID_PREFIX);
 
 export const CHAT_COLLECTION_KEYS = [
   'aiChatSessions',
@@ -323,6 +328,12 @@ const requireNonEmptyString = (value: unknown, label: string): string => {
   return value;
 };
 
+const assertPersistedSessionId = (sessionId: string, label: string): void => {
+  if (isIncognitoChatSessionId(sessionId)) {
+    throw new Error(`Cannot persist incognito ${label}: ${sessionId}`);
+  }
+};
+
 const readSessionVisibleMessageIds = (
   messages: readonly AIChatMessage[],
   sessionId: string,
@@ -368,7 +379,9 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
       return cloneChatValue(sessions) as ChatCollectionReadResult<T>;
     case 'activeSessions':
       return cloneChatValue(
-        sessions.filter((session) => !session.archivedAt).sort(compareChatSessionOrder),
+        sessions
+          .filter((session) => !session.archivedAt && !isIncognitoChatSessionId(session.id))
+          .sort(compareChatSessionOrder),
       ) as ChatCollectionReadResult<T>;
     case 'messages': {
       const sessionId = requireNonEmptyString(request.sessionId, 'sessionId');
@@ -468,7 +481,8 @@ export const applyChatCollectionMutation = (
       if (!session || typeof session !== 'object') {
         throw new Error('Invalid session payload');
       }
-      requireNonEmptyString(session.id, 'session.id');
+      const sessionId = requireNonEmptyString(session.id, 'session.id');
+      assertPersistedSessionId(sessionId, 'chat session');
       const clonedSession = cloneChatValue(session);
       const retentionArchivedAt = clonedSession.updatedAt || clonedSession.createdAt || new Date().toISOString();
       nextSessions = applyChatSessionRetention(
@@ -480,6 +494,7 @@ export const applyChatCollectionMutation = (
 
     case 'renameSession': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      assertPersistedSessionId(sessionId, 'chat session');
       const normalizedTitle = Array.from(requireNonEmptyString(mutation.title, 'title').trim())
         .slice(0, 40)
         .join('');
@@ -498,6 +513,7 @@ export const applyChatCollectionMutation = (
 
     case 'setSessionPinned': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      assertPersistedSessionId(sessionId, 'chat session');
       const pinned = mutation.pinned === true;
       const pinnedAt = pinned
         ? (typeof mutation.pinnedAt === 'string' && mutation.pinnedAt.trim()
@@ -520,6 +536,7 @@ export const applyChatCollectionMutation = (
 
     case 'archiveSession': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      assertPersistedSessionId(sessionId, 'chat session');
       const archivedAt = requireNonEmptyString(mutation.archivedAt, 'archivedAt');
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       nextSessions = dedupedSessions.map((session) => (
@@ -538,6 +555,7 @@ export const applyChatCollectionMutation = (
 
     case 'markContextCleared': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      assertPersistedSessionId(sessionId, 'chat session');
       const clearedAt = requireNonEmptyString(mutation.clearedAt, 'clearedAt');
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       const dedupedMessages = dedupeChatItemsById(currentMessages);
@@ -563,6 +581,7 @@ export const applyChatCollectionMutation = (
 
     case 'clearSessionMessages': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      assertPersistedSessionId(sessionId, 'chat session');
       const clearedAt = requireNonEmptyString(mutation.clearedAt, 'clearedAt');
       const dedupedMessages = dedupeChatItemsById(currentMessages);
       const dedupedProposals = dedupeChatItemsById(currentProposals);
@@ -608,6 +627,7 @@ export const applyChatCollectionMutation = (
       }
       const messageId = requireNonEmptyString(message.id, 'message.id');
       const sessionId = requireNonEmptyString(message.sessionId, 'message.sessionId');
+      assertPersistedSessionId(sessionId, 'chat message');
       const dedupedMessages = dedupeChatItemsById(currentMessages);
       const existing = dedupedMessages.find((item) => item.id === messageId);
       if (existing && existing.sessionId !== sessionId) {
@@ -651,6 +671,7 @@ export const applyChatCollectionMutation = (
         }
         const proposalId = requireNonEmptyString(proposal.id, 'proposal.id');
         const sessionId = requireNonEmptyString(proposal.sessionId, 'proposal.sessionId');
+        assertPersistedSessionId(sessionId, 'chat proposal');
         const messageId = requireNonEmptyString(proposal.messageId, 'proposal.messageId');
 
         const existingProposal = workingProposals.find((item) => item.id === proposalId);
@@ -683,6 +704,9 @@ export const applyChatCollectionMutation = (
       }
       const executionId = requireNonEmptyString(execution.id, 'execution.id');
       const proposalId = requireNonEmptyString(execution.proposalId, 'execution.proposalId');
+      if (typeof execution.sessionId === 'string' && execution.sessionId.trim()) {
+        assertPersistedSessionId(execution.sessionId, 'chat execution');
+      }
       const dedupedExecutions = dedupeChatItemsById(currentExecutions);
       const existingExecution = dedupedExecutions.find((item) => item.id === executionId);
       if (existingExecution && existingExecution.proposalId !== proposalId) {

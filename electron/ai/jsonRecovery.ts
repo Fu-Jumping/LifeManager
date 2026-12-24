@@ -88,29 +88,256 @@ export const extractBalancedJsonAt = (
   return null;
 };
 
+const MAX_JSON_KEY_SCAN_CHARS = 256;
+const MAX_STORED_SPANS_PER_BUCKET = 64;
+
+interface ScannedBalancedSpan extends BalancedJsonSlice {
+  opener: '{' | '[';
+}
+
+interface BalancedScanResult {
+  topLevelSpans: ScannedBalancedSpan[];
+  nestedSpans: ScannedBalancedSpan[];
+  earliestObject: ScannedBalancedSpan | null;
+  earliestArray: ScannedBalancedSpan | null;
+  /** 若扫描到未闭合或括号失配的 JSON 根对象/数组，记录其最早起始下标；位于其内部的嵌套子对象绝不可被窃取为顶层负载。 */
+  firstTruncatedJsonRootStart: number | null;
+}
+
+/**
+ * 线性判定从 `openIndex` 开始的 `{` 是否以合法 JSON 对象成员键（`{ "key": ...`）开头，
+ * 用于区分“被截断的外层 JSON 对象根”与“说明文案中未闭合的普通花括号占位符”。
+ */
+const startsLikeJsonObjectMember = (text: string, openIndex: number): boolean => {
+  if (text[openIndex] !== '{') {
+    return false;
+  }
+  let idx = openIndex + 1;
+  while (
+    idx < text.length
+    && (text[idx] === ' ' || text[idx] === '\t' || text[idx] === '\r' || text[idx] === '\n')
+  ) {
+    idx += 1;
+  }
+  if (idx >= text.length || text[idx] !== '"') {
+    return false;
+  }
+  idx += 1;
+  let scanned = 0;
+  let escaped = false;
+  while (idx < text.length && scanned < MAX_JSON_KEY_SCAN_CHARS) {
+    const ch = text[idx];
+    if (escaped) {
+      escaped = false;
+      idx += 1;
+      scanned += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      idx += 1;
+      scanned += 1;
+      continue;
+    }
+    if (ch === '"') {
+      idx += 1;
+      while (
+        idx < text.length
+        && (text[idx] === ' ' || text[idx] === '\t' || text[idx] === '\r' || text[idx] === '\n')
+      ) {
+        idx += 1;
+      }
+      return idx < text.length && text[idx] === ':';
+    }
+    if (ch === '\n' || ch === '\r') {
+      return false;
+    }
+    idx += 1;
+    scanned += 1;
+  }
+  return false;
+};
+
+const isJsonRootOpener = (
+  text: string,
+  entry: { opener: '{' | '['; start: number },
+  rootAnchorIndex: number,
+): boolean =>
+  entry.start === rootAnchorIndex
+  || (entry.opener === '{' && startsLikeJsonObjectMember(text, entry.start));
+
+/**
+ * 单遍 O(N) 括号栈扫描器：
+ * 即使输入包含数十万个未闭合 `{` / `[` 或超深截断 JSON，也严格在线性时间内完成，
+ * 并记录未闭合 JSON 外层根位置，防止把截断外层内的嵌套子对象误当成顶层对象提取。
+ */
+const scanBalancedJsonSpans = (
+  text: string,
+  fromIndex = 0,
+  options?: {
+    stopAfterFirstBalancedOpener?: '{' | '[';
+    maxTopLevelSpans?: number;
+    maxNestedSpans?: number;
+  },
+): BalancedScanResult => {
+  const safeFrom = Math.max(0, Math.min(fromIndex, text.length));
+  const maxTopLevelSpans = options?.maxTopLevelSpans ?? MAX_STORED_SPANS_PER_BUCKET;
+  const maxNestedSpans = options?.maxNestedSpans ?? MAX_STORED_SPANS_PER_BUCKET;
+
+  let firstNonWs = safeFrom;
+  while (
+    firstNonWs < text.length
+    && (text[firstNonWs] === ' ' || text[firstNonWs] === '\t' || text[firstNonWs] === '\r' || text[firstNonWs] === '\n')
+  ) {
+    firstNonWs += 1;
+  }
+  const rootAnchorIndex =
+    firstNonWs < text.length && (text[firstNonWs] === '{' || text[firstNonWs] === '[')
+      ? firstNonWs
+      : -1;
+
+  const stack: Array<{ opener: '{' | '['; start: number }> = [];
+  const topLevelSpans: ScannedBalancedSpan[] = [];
+  const nestedSpans: ScannedBalancedSpan[] = [];
+  let earliestObject: ScannedBalancedSpan | null = null;
+  let earliestArray: ScannedBalancedSpan | null = null;
+  let firstTruncatedJsonRootStart: number | null = null;
+
+  const recordUnclosedRootsFromStack = (): void => {
+    for (const entry of stack) {
+      if (isJsonRootOpener(text, entry, rootAnchorIndex)) {
+        if (firstTruncatedJsonRootStart === null || entry.start < firstTruncatedJsonRootStart) {
+          firstTruncatedJsonRootStart = entry.start;
+        }
+      }
+    }
+  };
+
+  let inString = false;
+  let escaped = false;
+
+  for (let index = safeFrom; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      if (stack.length > 0) {
+        inString = true;
+      }
+      continue;
+    }
+
+    if (char === '{' || char === '[') {
+      stack.push({ opener: char, start: index });
+      continue;
+    }
+
+    if (char === '}' || char === ']') {
+      if (stack.length === 0) {
+        continue;
+      }
+      const top = stack[stack.length - 1]!;
+      const expected = top.opener === '{' ? '}' : ']';
+      if (char !== expected) {
+        // 括号失配：若当前未闭合栈中存在 JSON 根，则标记其起始位置后清空栈以线性继续。
+        recordUnclosedRootsFromStack();
+        stack.length = 0;
+        inString = false;
+        escaped = false;
+        continue;
+      }
+
+      stack.pop();
+      const span: ScannedBalancedSpan = {
+        opener: top.opener,
+        candidate: text.slice(top.start, index + 1),
+        startIndex: top.start,
+        endIndex: index,
+      };
+
+      if (span.opener === '{' && (!earliestObject || span.startIndex < earliestObject.startIndex)) {
+        earliestObject = span;
+      } else if (span.opener === '[' && (!earliestArray || span.startIndex < earliestArray.startIndex)) {
+        earliestArray = span;
+      }
+
+      if (stack.length === 0) {
+        if (topLevelSpans.length < maxTopLevelSpans) {
+          topLevelSpans.push(span);
+        }
+        if (
+          (options?.stopAfterFirstBalancedOpener === '{' && earliestObject !== null)
+          || (options?.stopAfterFirstBalancedOpener === '[' && earliestArray !== null)
+        ) {
+          // 栈已归零：此后任何新片段的 startIndex 必大于已闭合片段，可直接 O(1) 提前结束。
+          break;
+        }
+      } else if (nestedSpans.length < maxNestedSpans) {
+        nestedSpans.push(span);
+      }
+    }
+  }
+
+  if (stack.length > 0) {
+    recordUnclosedRootsFromStack();
+  }
+
+  return {
+    topLevelSpans,
+    nestedSpans,
+    earliestObject,
+    earliestArray,
+    firstTruncatedJsonRootStart,
+  };
+};
+
+const isBlockedByTruncatedJsonRoot = (
+  span: BalancedJsonSlice,
+  firstTruncatedJsonRootStart: number | null,
+): boolean =>
+  firstTruncatedJsonRootStart !== null && span.startIndex > firstTruncatedJsonRootStart;
+
 const extractFirstBalancedByOpener = (
   text: string,
   opener: '{' | '[',
   fromIndex = 0,
 ): BalancedJsonSlice | null => {
-  let cursor = text.indexOf(opener, fromIndex);
-  while (cursor >= 0 && cursor < text.length) {
-    const slice = extractBalancedJsonAt(text, cursor);
-    if (slice) {
-      return slice;
-    }
-    cursor = text.indexOf(opener, cursor + 1);
+  const scan = scanBalancedJsonSpans(text, fromIndex, {
+    stopAfterFirstBalancedOpener: opener,
+    maxTopLevelSpans: 4,
+    maxNestedSpans: 4,
+  });
+  const matched = opener === '{' ? scan.earliestObject : scan.earliestArray;
+  if (!matched || isBlockedByTruncatedJsonRoot(matched, scan.firstTruncatedJsonRootStart)) {
+    return null;
   }
-  return null;
+  return {
+    candidate: matched.candidate,
+    startIndex: matched.startIndex,
+    endIndex: matched.endIndex,
+  };
 };
 
-/** 查找文本中首个括号配平的 JSON 对象 `{...}`。 */
+/** 查找文本中首个括号配平的 JSON 对象 `{...}`（严格 O(N) 且不窃取被截断外层对象的内部子对象）。 */
 export const extractFirstBalancedJsonObject = (
   text: string,
   fromIndex = 0,
 ): BalancedJsonSlice | null => extractFirstBalancedByOpener(text, '{', fromIndex);
 
-/** 查找文本中首个括号配平的 JSON 数组 `[...]`。 */
+/** 查找文本中首个括号配平的 JSON 数组 `[...]`（严格 O(N) 且不窃取被截断外层结构的内部子数组）。 */
 export const extractFirstBalancedJsonArray = (
   text: string,
   fromIndex = 0,
@@ -120,7 +347,7 @@ export const extractFirstBalancedJsonArray = (
  * 从可能混有说明文字或 Markdown 围栏的文本中收集候选 JSON 片段（去重且保留优先级顺序）：
  * 1. ```json / ```jsonc 代码块内容
  * 2. 其他以 `{` 或 `[` 开头的代码块内容
- * 3. 从原文向后扫描到的全部配平 `{...}` 对象与 `[...]` 数组（最多 `maxCandidates` 个）
+ * 3. 单遍 O(N) 扫描到的全部合法配平 `{...}` 对象与 `[...]` 数组（最多 `maxCandidates` 个，禁止窃取被截断外层 JSON 内部的嵌套子对象）
  */
 export const extractJsonCandidates = (text: string, maxCandidates = 24): string[] => {
   const trimmed = text.trim();
@@ -147,28 +374,23 @@ export const extractJsonCandidates = (text: string, maxCandidates = 24): string[
   }
   candidates.push(...preferredFences, ...otherFences);
 
-  // 若外层代码块内嵌套了反引号（如 Markdown 正文），按原文出现顺序向后扫描所有可配平的 `{...}` 对象与 `[...]` 数组，
-  // 确保顶层数组（如 `结果：[{"a":1}]`）优先于其内部嵌套对象被提取。
-  let cursor = 0;
-  while (cursor < trimmed.length && candidates.length < maxCandidates) {
-    const nextBrace = trimmed.indexOf('{', cursor);
-    const nextBracket = trimmed.indexOf('[', cursor);
-    let nextOpener = -1;
-    if (nextBrace >= 0 && nextBracket >= 0) {
-      nextOpener = Math.min(nextBrace, nextBracket);
-    } else if (nextBrace >= 0) {
-      nextOpener = nextBrace;
-    } else if (nextBracket >= 0) {
-      nextOpener = nextBracket;
+  // 若外层代码块内嵌套了反引号（如 Markdown 正文），通过单遍 O(N) 括号栈扫描收集配平对象与数组，
+  // 按原文出现顺序（startIndex 升序）排列，确保顶层数组（如 `结果：[{"a":1}]`）优先于其内部嵌套对象。
+  const remainingSlots = Math.max(0, maxCandidates - candidates.length);
+  if (remainingSlots > 0) {
+    const scan = scanBalancedJsonSpans(trimmed, 0, {
+      maxTopLevelSpans: remainingSlots,
+      maxNestedSpans: remainingSlots,
+    });
+    const combined = [...scan.topLevelSpans, ...scan.nestedSpans]
+      .filter((span) => !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart))
+      .sort((left, right) => left.startIndex - right.startIndex);
+    for (const span of combined) {
+      if (candidates.length >= maxCandidates) {
+        break;
+      }
+      candidates.push(span.candidate);
     }
-    if (nextOpener < 0) {
-      break;
-    }
-    const extracted = extractBalancedJsonAt(trimmed, nextOpener);
-    if (extracted) {
-      candidates.push(extracted.candidate);
-    }
-    cursor = nextOpener + 1;
   }
 
   return Array.from(new Set(candidates));
@@ -207,7 +429,8 @@ export const parseJsonLenient = (rawText: string): unknown => {
 
 /**
  * 宽松解析 JSON 对象（用于工具参数与 `<tool_call>` 负载）：
- * 先剥离单层代码围栏并直解；失败时依次扫描文本中的配平 `{...}` 对象尝试恢复（跳过双份粘连 JSON 后半段或噪声前缀）。
+ * 先剥离单层代码围栏并直解；失败时以单遍 O(N) 扫描配平 `{...}` 对象尝试恢复
+ * （允许跳过双份粘连 JSON 后半段或说明文案占位符，但严禁把截断外层对象内部的嵌套子对象当成外层参数返回）。
  */
 export const parseJsonObjectLenient = (rawText: string): unknown => {
   const candidate = stripOuterMarkdownFence(rawText);
@@ -222,19 +445,31 @@ export const parseJsonObjectLenient = (rawText: string): unknown => {
     directError = error;
   }
 
-  let cursor = candidate.indexOf('{');
+  const scan = scanBalancedJsonSpans(candidate, 0, {
+    maxTopLevelSpans: 24,
+    maxNestedSpans: 24,
+  });
+
+  // 合并合法的 `{...}` 候选（按原文位置升序，严格过滤掉位于未闭合外层 JSON 根内部的嵌套子对象）。
+  const objectSpans = [...scan.topLevelSpans, ...scan.nestedSpans]
+    .filter(
+      (span) =>
+        span.opener === '{'
+        && !isBlockedByTruncatedJsonRoot(span, scan.firstTruncatedJsonRootStart),
+    )
+    .sort((left, right) => left.startIndex - right.startIndex);
+
   let attempts = 0;
-  while (cursor >= 0 && cursor < candidate.length && attempts < 24) {
-    const slice = extractBalancedJsonAt(candidate, cursor);
-    if (slice) {
-      attempts += 1;
-      try {
-        return JSON.parse(slice.candidate);
-      } catch {
-        // 继续寻找下一个合法的配平对象
-      }
+  for (const slice of objectSpans) {
+    if (attempts >= 24) {
+      break;
     }
-    cursor = candidate.indexOf('{', cursor + 1);
+    attempts += 1;
+    try {
+      return JSON.parse(slice.candidate);
+    } catch {
+      // 继续寻找下一个合法的配平对象
+    }
   }
 
   throw directError;

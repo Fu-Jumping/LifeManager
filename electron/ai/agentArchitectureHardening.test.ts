@@ -39,6 +39,7 @@ import { normalizeStoredDBSnapshot } from '../db';
 import type { ExternalBridgeExecutor } from '../external/bridgeContract';
 import { createWriteTools } from './tools/writeTools';
 import { createReadTools } from './tools/readTools';
+import { createSignatureTools } from './tools/signatureTools';
 import { createSkillTools } from './tools/skillTools';
 import { executeAgentUndoToken } from './tools/agentUndo';
 import { classifyWriteRisk } from './tools/riskPolicy';
@@ -48,7 +49,10 @@ import {
   normalizeSleepQualityInput,
 } from './tools/sharedToolUtils';
 import { formatOkToolMessage } from './agent/toolMessageFormatting';
-import { DEFAULT_AGENT_SYSTEM_PROMPT } from './agent/runPreflight';
+import {
+  DEFAULT_AGENT_SYSTEM_PROMPT,
+  validateProviderPreflight,
+} from './agent/runPreflight';
 import {
   buildMemoryTailContext,
   containsControlTagBreakout,
@@ -1456,5 +1460,129 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
     const afterNap = h.getDb().sleepRecords.find((r) => r.date === '2026-12-22');
     expect(afterNap?.bedTime).toBe('23:30');
     expect(afterNap?.naps).toHaveLength(1);
+  });
+
+  it('AIBE-6: caps extreme date ranges in patterns.correlate and records.query(tasks) to prevent OOM/event-loop DoS', async () => {
+    const recurringSnapshot = normalizeStoredDBSnapshot({
+      tasks: [
+        {
+          id: 'rec-daily-1',
+          title: '每日背单词',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2020-01-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          timeSpent: 0,
+          createdAt: '2020-01-01T00:00:00.000Z',
+          updatedAt: '2020-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+
+    const bus = createAgentToolRegistry([
+      ...createSignatureTools({
+        getSnapshot: () => recurringSnapshot,
+        now: () => '2026-12-24T10:00:00.000Z',
+      }),
+      ...createReadTools({
+        getSnapshot: () => recurringSnapshot,
+        now: () => '2026-12-24T10:00:00.000Z',
+      }),
+    ]);
+
+    const ctx: AgentToolContext = {
+      runId: 'run-aibe6',
+      sessionId: 'sess-aibe6',
+      nowIso: '2026-12-24T10:00:00.000Z',
+      userInput: '分析我从公元 0100 年到 9999 年的所有记录',
+    };
+
+    const started = performance.now();
+    const correlateTwoSided = await bus.executeToolCall(
+      {
+        id: 'tc-correlate-wide',
+        name: 'patterns.correlate',
+        args: { dimensions: ['sleep', 'mood'], startDate: '0100-01-01', endDate: '9999-12-31' },
+      },
+      ctx,
+    );
+    expect(correlateTwoSided).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+
+    const correlateOneSided = await bus.executeToolCall(
+      {
+        id: 'tc-correlate-onesided',
+        name: 'patterns.correlate',
+        args: { dimensions: ['sleep', 'mood'], startDate: '0100-01-01' },
+      },
+      ctx,
+    );
+    expect(correlateOneSided).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+
+    const tasksWide = await bus.executeToolCall(
+      {
+        id: 'tc-tasks-wide',
+        name: 'records.query',
+        args: {
+          collection: 'tasks',
+          dateRange: { start: '0100-01-01', end: '9999-12-31' },
+        },
+      },
+      ctx,
+    );
+    expect(tasksWide).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+    expect(performance.now() - started).toBeLessThan(200);
+
+    // Normal bounded date range still works cleanly
+    const tasksBounded = await bus.executeToolCall(
+      {
+        id: 'tc-tasks-ok',
+        name: 'records.query',
+        args: {
+          collection: 'tasks',
+          dateRange: { start: '2026-12-01', end: '2026-12-07' },
+        },
+      },
+      ctx,
+    );
+    expect(tasksBounded.kind).toBe('ok');
+    if (tasksBounded.kind === 'ok') {
+      expect((tasksBounded.data as { total: number }).total).toBe(7);
+    }
+  });
+
+  it('AIBE-2: validateProviderPreflight blocks SSRF/metadata/credential/non-loopback http URLs while allowing loopback http', () => {
+    const blocked = [
+      'http://169.254.169.254/latest',
+      'http://metadata.google.internal',
+      'https://[fd00:ec2::254]/v1',
+      'https://100.100.100.200/v1',
+      'http://0.0.0.0:8080/v1',
+      'https://[::127.0.0.1]/v1',
+      'https://user:pass@evil.example/v1',
+      'http://evil.example/v1',
+    ];
+    for (const baseUrl of blocked) {
+      const res = validateProviderPreflight(
+        { providerPreset: 'custom-openai-compatible', baseUrl, model: 'gpt-4o-mini' },
+        'sk-test',
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error.code).toBe('missing-base-url');
+      }
+    }
+
+    for (const allowed of [
+      'http://127.0.0.1:11434/v1',
+      'http://localhost:1234/v1',
+      'http://[::1]:11434/v1',
+      'https://api.deepseek.com',
+    ]) {
+      const res = validateProviderPreflight(
+        { providerPreset: 'custom-openai-compatible', baseUrl: allowed, model: 'qwen2.5' },
+        'sk-test',
+      );
+      expect(res.ok).toBe(true);
+    }
   });
 });

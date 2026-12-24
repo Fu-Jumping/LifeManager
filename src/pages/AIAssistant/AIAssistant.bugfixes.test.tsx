@@ -1257,4 +1257,500 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(aiMemoryGetSnapshotMock).toHaveBeenCalledTimes(1);
     expect(hubListeners.size).toBe(1);
   });
+
+  it('AIFE-2: persists chat messages and undo execution tokens even after mid-run or mid-resume page unmount and disables CompletedActionsCard navigation while chatBusy', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const session = {
+      id: 'session-unmount-1',
+      title: '切页持久化会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-prev-assistant',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:01:00.000Z',
+        text: '此前已创建过待办。',
+        blocks: [{ kind: 'text', text: '此前已创建过待办。' }],
+        status: 'complete',
+      },
+    ];
+    dbSnapshot.aiActionExecutions = [
+      {
+        id: 'exec-prev-open',
+        proposalId: 'agent-call:prev-open',
+        sessionId: session.id,
+        messageId: 'msg-prev-assistant',
+        executedAt: '2026-12-24T08:01:00.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建旧待办',
+        undoAvailable: true,
+      },
+    ];
+
+    let releaseRun: (() => void) | null = null;
+    let releaseResume: (() => void) | null = null;
+    const pendingRunsStore: AgentPendingRunSummary[] = [];
+    const onNavigateToPage = vi.fn();
+    const syncEventListener = vi.fn();
+    window.addEventListener('lifemanager:ai-surface-sync', syncEventListener);
+
+    setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      pendingRuns: pendingRunsStore,
+      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+        return {
+          ok: true,
+          status: 'completed',
+          runId: input.runId ?? 'run-unmount-1',
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '切页卸载后依然落库的回复。',
+          toolTrace: [
+            {
+              toolCallId: 'tc-unmount-run-1',
+              toolName: 'water.setAmount',
+              step: 1,
+              riskTier: 'tier_a',
+              status: 'succeeded',
+              argumentSummary: 'amount=300',
+              resultSummary: '已记录饮水 300ml',
+              undoToken: 'undo-token-unmount-run',
+              durationMs: 6,
+            },
+          ],
+          usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 6 },
+          error: null,
+        } satisfies AgentRunResult;
+      }),
+      aiAgentResume: vi.fn(async (input: { runId: string }) => {
+        await new Promise<void>((resolve) => {
+          releaseResume = resolve;
+        });
+        pendingRunsStore.length = 0;
+        return {
+          ok: true,
+          status: 'completed',
+          runId: input.runId,
+          sessionId: session.id,
+          assistantMessageId: 'msg-pending-unmount',
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '审批恢复在切页后也完整落库。',
+          committedMutations: true,
+          toolTrace: [
+            {
+              toolCallId: 'tc-unmount-resume-1',
+              toolName: 'task.softDelete',
+              step: 1,
+              riskTier: 'tier_b',
+              status: 'succeeded',
+              argumentSummary: 'taskId=t1',
+              resultSummary: '已删除旧待办',
+              undoToken: 'undo-token-unmount-resume',
+              durationMs: 7,
+            },
+          ],
+          usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 7 },
+          error: null,
+        } satisfies AgentRunResult;
+      }),
+    });
+
+    try {
+      // 1. 发送新消息并在途时：旧卡片上的「去查看」必须禁用；随后卸载页面，后台完成后仍落库消息与撤销令牌
+      const view1 = render(
+        <AntdApp>
+          <AIAssistantPage surfaceMode="workbench" onNavigateToPage={onNavigateToPage} />
+        </AntdApp>,
+      );
+
+      expect(await screen.findByText('此前已创建过待办。')).toBeInTheDocument();
+      const openPrevBtn = screen.getByTestId('ai-completed-action-open-exec-prev-open');
+      expect(openPrevBtn).not.toBeDisabled();
+
+      await act(async () => {
+        fireEvent.change(screen.getByRole('textbox', { name: 'AI 输入' }), {
+          target: { value: '帮我记录喝水 300ml' },
+        });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '发送' }));
+      });
+
+      expect(openPrevBtn).toBeDisabled();
+      fireEvent.click(openPrevBtn);
+      expect(onNavigateToPage).not.toHaveBeenCalled();
+
+      // 模拟用户在流式请求未返回前切换到其他主页面（卸载工作台）
+      view1.unmount();
+
+      await act(async () => {
+        releaseRun?.();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(
+          dbSnapshot.aiChatMessages.some((m) => m.text === '切页卸载后依然落库的回复。'),
+        ).toBe(true);
+        expect(
+          dbSnapshot.aiActionExecutions.some((e) => (
+            (e.undoPayload as { undoToken?: string } | undefined)?.undoToken === 'undo-token-unmount-run'
+          )),
+        ).toBe(true);
+      });
+      expect(syncEventListener).toHaveBeenCalled();
+
+      // 2. 审批恢复在途卸载：后台完成后仍更新原助手消息并落库 Tier B 撤销令牌
+      dbSnapshot.aiChatMessages.push({
+        id: 'msg-pending-unmount',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:05:00.000Z',
+        text: '请确认是否删除旧待办。',
+        blocks: [{ kind: 'text', text: '请确认是否删除旧待办。' }],
+        status: 'complete',
+      });
+      pendingRunsStore.push({
+        runId: 'run-unmount-resume-1',
+        sessionId: session.id,
+        assistantMessageId: 'msg-pending-unmount',
+        status: 'awaiting_approval',
+        expiresAt: '2026-12-25T08:05:00.000Z',
+        createdAt: '2026-12-24T08:05:00.000Z',
+        updatedAt: '2026-12-24T08:05:00.000Z',
+        pendingActions: [
+          {
+            toolCallId: 'tc-unmount-resume-1',
+            toolName: 'task.softDelete',
+            riskTier: 'tier_b',
+            label: '删除旧待办',
+            summary: '删除旧待办',
+            args: { taskId: 't1' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-unmount-resume-1',
+          },
+        ],
+      });
+
+      const view2 = render(
+        <AntdApp>
+          <AIAssistantPage surfaceMode="workbench" />
+        </AntdApp>,
+      );
+
+      expect(await screen.findByText('切页卸载后依然落库的回复。')).toBeInTheDocument();
+      const approveBtn = (await screen.findAllByRole('button', { name: '确认执行' }))[0]!;
+      await act(async () => {
+        fireEvent.click(approveBtn);
+      });
+
+      view2.unmount();
+
+      await act(async () => {
+        releaseResume?.();
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(
+          dbSnapshot.aiChatMessages.find((m) => m.id === 'msg-pending-unmount')?.text,
+        ).toBe('审批恢复在切页后也完整落库。');
+        expect(
+          dbSnapshot.aiActionExecutions.some((e) => (
+            (e.undoPayload as { undoToken?: string } | undefined)?.undoToken === 'undo-token-unmount-resume'
+          )),
+        ).toBe(true);
+      });
+      expect(dbSnapshot.aiChatMessages.some((m) => m.id === 'resumed-user')).toBe(false);
+    } finally {
+      window.removeEventListener('lifemanager:ai-surface-sync', syncEventListener);
+    }
+  });
+
+  it('AIFE-4: preserves pending approval card, user edits, and original assistant message on preflight errors and avoids overwriting original message on expired cards', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const session = {
+      id: 'session-preflight-1',
+      title: '预检失败保护会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: true,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-proposal-1',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:01:00.000Z',
+        text: '原始助手提案：请确认是否创建该待办。',
+        blocks: [{ kind: 'text', text: '原始助手提案：请确认是否创建该待办。' }],
+        status: 'complete',
+      },
+    ];
+
+    const pendingRun: AgentPendingRunSummary = {
+      runId: 'run-preflight-1',
+      sessionId: session.id,
+      assistantMessageId: 'msg-proposal-1',
+      status: 'awaiting_approval',
+      expiresAt: '2026-12-25T08:01:00.000Z',
+      createdAt: '2026-12-24T08:01:00.000Z',
+      updatedAt: '2026-12-24T08:01:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-preflight-1',
+          toolName: 'task.create',
+          riskTier: 'tier_b',
+          label: '新建待办：旧任务名',
+          summary: '创建待办草稿',
+          args: { title: '旧任务名', planDate: '2026-12-24' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-preflight-1',
+        },
+      ],
+    };
+
+    const resumeErrors: Array<{ code: string; message: string }> = [
+      { code: 'missing-api-key', message: '请先在设置中填写并保存访问密钥' },
+      { code: 'missing-base-url', message: '请先在设置中填写有效的服务地址' },
+      { code: 'missing-model', message: '请先填写模型名称' },
+      { code: 'unsupported_agent_step', message: '当前连接的 AI 服务暂不支持助手自动操作，请更换模型或服务设置。' },
+    ];
+    let resumeAttempt = 0;
+    const aiAgentResume = vi.fn(async (input: { runId: string; modifiedArgsByToolCallId?: Record<string, Record<string, unknown>> }) => {
+      const idx = resumeAttempt;
+      resumeAttempt += 1;
+      if (idx < resumeErrors.length) {
+        const err = resumeErrors[idx]!;
+        return {
+          ok: false,
+          status: 'error',
+          runId: input.runId,
+          sessionId: session.id,
+          assistantMessageId: 'msg-proposal-1',
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '',
+          toolTrace: [],
+          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 2 },
+          error: { ...err, retryable: false },
+        } satisfies AgentRunResult;
+      }
+      return {
+        ok: true,
+        status: 'completed',
+        runId: input.runId,
+        sessionId: session.id,
+        assistantMessageId: 'msg-proposal-1',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '配置修复后已成功创建待办。',
+        toolTrace: [],
+        usageSummary: { promptTokens: 10, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 10 },
+        error: null,
+      } satisfies AgentRunResult;
+    });
+
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      pendingRuns: [pendingRun],
+      aiAgentResume: aiAgentResume as unknown as (input: { runId: string }) => Promise<AgentRunResult>,
+    });
+
+    render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('原始助手提案：请确认是否创建该待办。')).toBeInTheDocument();
+
+    // 在工作台里修改草稿标题
+    fireEvent.click(await screen.findByRole('button', { name: '在工作台细调' }));
+    const titleInput = (await screen.findByLabelText('标题')) as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: '用户精修后的任务名' } });
+    expect(titleInput.value).toBe('用户精修后的任务名');
+
+    // 连续触发 4 类预检失败：确认卡、用户修改与原助手消息必须全部完好保留，绝不覆写 DB 消息
+    for (const err of resumeErrors) {
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: '确认执行' })[0]!);
+      });
+      expect((await screen.findAllByText(err.message)).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByTestId('ai-agent-pending-approval-run-preflight-1').length).toBeGreaterThanOrEqual(1);
+      expect((screen.getByLabelText('标题') as HTMLInputElement).value).toBe('用户精修后的任务名');
+      expect(screen.getByText('原始助手提案：请确认是否创建该待办。')).toBeInTheDocument();
+      expect(dbSnapshot.aiChatMessages.find((m) => m.id === 'msg-proposal-1')?.text).toBe(
+        '原始助手提案：请确认是否创建该待办。',
+      );
+      expect(api.dbChatMutate).not.toHaveBeenCalled();
+    }
+
+    // 修复配置后再次点击「确认执行」：仍完整带上用户之前修改的标题并顺利完成
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: '确认执行' })[0]!);
+    });
+    expect(await screen.findByText('配置修复后已成功创建待办。')).toBeInTheDocument();
+    expect(aiAgentResume).toHaveBeenLastCalledWith(expect.objectContaining({
+      runId: 'run-preflight-1',
+      modifiedArgsByToolCallId: {
+        'tc-preflight-1': { title: '用户精修后的任务名' },
+      },
+    }));
+  });
+
+  it('AIFE-4b: removes expired pending card without overwriting the original assistant proposal message in DB', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const session = {
+      id: 'session-expired-1',
+      title: '过期审批保护会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-24',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'gpt-4.1-mini',
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:00:00.000Z',
+      archivedAt: null,
+    };
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-expired-orig',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T08:01:00.000Z',
+        text: '请确认以下已整理好的周计划建议。',
+        blocks: [{ kind: 'text', text: '请确认以下已整理好的周计划建议。' }],
+        status: 'complete',
+      },
+    ];
+    const expiredRun: AgentPendingRunSummary = {
+      runId: 'run-expired-1',
+      sessionId: session.id,
+      assistantMessageId: 'msg-expired-orig',
+      status: 'awaiting_approval',
+      expiresAt: '2026-12-25T08:01:00.000Z',
+      createdAt: '2026-12-24T08:01:00.000Z',
+      updatedAt: '2026-12-24T08:01:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-exp-1',
+          toolName: 'task.create',
+          riskTier: 'tier_b',
+          label: '过期草稿',
+          summary: '过期草稿',
+          args: { title: '过期草稿' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-exp-1',
+        },
+      ],
+    };
+    const api = setupElectronApi(dbSnapshot, {
+      withAgentRuntime: true,
+      pendingRuns: [expiredRun],
+      aiAgentResume: vi.fn(async (input: { runId: string }) => ({
+        ok: false,
+        status: 'error',
+        runId: input.runId,
+        sessionId: session.id,
+        assistantMessageId: 'msg-expired-orig',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 2 },
+        error: { code: 'expired', message: '该待审批操作已过期，请重新发起请求。', retryable: false },
+      })),
+    });
+
+    render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('请确认以下已整理好的周计划建议。')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+
+    expect(await screen.findByText('该待审批操作已过期，请重新发起请求。')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-agent-pending-approval-run-expired-1')).not.toBeInTheDocument();
+    expect(screen.getByText('请确认以下已整理好的周计划建议。')).toBeInTheDocument();
+    expect(dbSnapshot.aiChatMessages.find((m) => m.id === 'msg-expired-orig')?.text).toBe(
+      '请确认以下已整理好的周计划建议。',
+    );
+    expect(api.dbChatMutate).not.toHaveBeenCalled();
+  });
 });

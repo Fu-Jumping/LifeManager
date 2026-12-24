@@ -18,6 +18,7 @@ import {
   rejectAgentRun,
   undoAgentActionViaBridge,
 } from '../../../services/aiAgentBridge';
+import { isIncognitoChatSessionId } from '../../../shared/ai/chatCollections';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
@@ -58,7 +59,10 @@ interface ApprovalAndUndoState {
   undoQueue: AIAssistantUndoableAgentAction[];
   pendingUndoConflict: PendingUndoConflictState | null;
   busyRunIds: ReadonlySet<string>;
+  singleBusyExecutionIds: ReadonlySet<string>;
+  batchBusyExecutionIds: ReadonlySet<string>;
   busyExecutionIds: ReadonlySet<string>;
+  batchUndoing: boolean;
 }
 
 type ApprovalAndUndoAction =
@@ -76,7 +80,37 @@ type ApprovalAndUndoAction =
   | { type: 'SET_UNDO_CONFLICT_BUSY'; busy: boolean; errorMessage?: string | null }
   | { type: 'SET_RUN_BUSY'; runId: string; busy: boolean }
   | { type: 'SET_EXECUTION_BUSY'; executionId: string; busy: boolean }
+  | { type: 'SET_BATCH_UNDO_BUSY'; executionIds: string[]; busy: boolean }
   | { type: 'RESET_TRANSIENT' };
+
+const mergeExecutionBusySets = (
+  single: ReadonlySet<string>,
+  batch: ReadonlySet<string>,
+): ReadonlySet<string> => {
+  if (single.size === 0 && batch.size === 0) {
+    return new Set<string>();
+  }
+  const merged = new Set<string>(single);
+  for (const id of batch) {
+    merged.add(id);
+  }
+  return merged;
+};
+
+const resolveExecutionTurnKey = (execution: AIActionExecution | undefined): string => {
+  if (!execution) {
+    return '';
+  }
+  const messageId = typeof execution.messageId === 'string' ? execution.messageId.trim() : '';
+  if (messageId) {
+    return `msg:${messageId}`;
+  }
+  const runId = typeof execution.runId === 'string' ? execution.runId.trim() : '';
+  if (runId) {
+    return `run:${runId}`;
+  }
+  return '';
+};
 
 const pruneDraftsForActiveRuns = (
   runs: AgentPendingRunSummary[],
@@ -227,13 +261,33 @@ const approvalAndUndoReducer = (
       return { ...state, busyRunIds: next };
     }
     case 'SET_EXECUTION_BUSY': {
-      const next = new Set(state.busyExecutionIds);
+      const nextSingle = new Set(state.singleBusyExecutionIds);
       if (action.busy) {
-        next.add(action.executionId);
+        nextSingle.add(action.executionId);
       } else {
-        next.delete(action.executionId);
+        nextSingle.delete(action.executionId);
       }
-      return { ...state, busyExecutionIds: next };
+      return {
+        ...state,
+        singleBusyExecutionIds: nextSingle,
+        busyExecutionIds: mergeExecutionBusySets(nextSingle, state.batchBusyExecutionIds),
+      };
+    }
+    case 'SET_BATCH_UNDO_BUSY': {
+      const nextBatch = new Set(state.batchBusyExecutionIds);
+      for (const id of action.executionIds) {
+        if (action.busy) {
+          nextBatch.add(id);
+        } else {
+          nextBatch.delete(id);
+        }
+      }
+      return {
+        ...state,
+        batchBusyExecutionIds: nextBatch,
+        batchUndoing: nextBatch.size > 0,
+        busyExecutionIds: mergeExecutionBusySets(state.singleBusyExecutionIds, nextBatch),
+      };
     }
     case 'RESET_TRANSIENT':
       return {
@@ -255,7 +309,10 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     undoQueue: [],
     pendingUndoConflict: null,
     busyRunIds: new Set<string>(),
+    singleBusyExecutionIds: new Set<string>(),
+    batchBusyExecutionIds: new Set<string>(),
     busyExecutionIds: new Set<string>(),
+    batchUndoing: false,
   });
 
   const latestRef = useRef({ options, state });
@@ -266,13 +323,46 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   const locksRef = useRef({
     inFlightRunIds: new Set<string>(),
     inFlightExecutionIds: new Set<string>(),
+    inFlightBatchExecutionIds: new Set<string>(),
+    inFlightTurnKeys: new Set<string>(),
+    batchUndoing: false,
     incognitoPendingRunIds: new Set<string>(),
     pendingLoadSeq: 0,
   });
 
-  // 活跃会话变更时拉取待审批动作（无痕态保留当前内存审批单，绝不因切换页面被误清空）。
+  /** 严格按无痕作用域与当前会话过滤待审批列表，防止无痕与常规会话审批单互串。 */
+  const filterPendingRunsForScope = useCallback((
+    runs: readonly AgentPendingRunSummary[],
+    scope: { incognito: boolean; activeSessionId: string },
+  ): AgentPendingRunSummary[] => {
+    const targetSessionId = scope.activeSessionId.trim();
+    return runs.filter((run) => {
+      const taggedIncognito = (run as AgentPendingRunSummary & { incognito?: boolean }).incognito === true;
+      const runIsIncognito =
+        taggedIncognito
+        || isIncognitoChatSessionId(run.sessionId)
+        || locksRef.current.incognitoPendingRunIds.has(run.runId);
+      if (scope.incognito) {
+        if (!runIsIncognito) {
+          return false;
+        }
+        return !targetSessionId || !run.sessionId || run.sessionId === targetSessionId;
+      }
+      if (runIsIncognito) {
+        return false;
+      }
+      return !targetSessionId || !run.sessionId || run.sessionId === targetSessionId;
+    });
+  }, []);
+
+  // 活跃会话变更时拉取待审批动作（无痕态保留当前内存审批单，绝不拉取常规库审批单，也不让无痕单泄漏进常规态）。
   useEffect(() => {
-    if (!options.isSurfaceActive || !isAgentRuntimeAvailable() || options.incognito) {
+    if (
+      !options.isSurfaceActive
+      || !isAgentRuntimeAvailable()
+      || options.incognito
+      || isIncognitoChatSessionId(options.activeSessionId)
+    ) {
       return undefined;
     }
     const targetSessionId = options.activeSessionId;
@@ -288,13 +378,17 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         ) {
           return;
         }
-        dispatch({ type: 'SET_PENDING_RUNS', runs });
+        const scopedRuns = filterPendingRunsForScope(runs, {
+          incognito: false,
+          activeSessionId: targetSessionId,
+        });
+        dispatch({ type: 'SET_PENDING_RUNS', runs: scopedRuns });
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [options.activeSessionId, options.incognito, options.isSurfaceActive]);
+  }, [filterPendingRunsForScope, options.activeSessionId, options.incognito, options.isSurfaceActive]);
 
   const acquireRunLock = useCallback((runId: string): boolean => {
     if (locksRef.current.inFlightRunIds.has(runId)) {
@@ -331,12 +425,25 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   }, []);
 
   const setPendingRuns = useCallback((runs: AgentPendingRunSummary[]) => {
-    dispatch({ type: 'SET_PENDING_RUNS', runs });
-  }, []);
+    const curOpts = latestRef.current.options;
+    const scopedRuns = filterPendingRunsForScope(runs, {
+      incognito: curOpts.incognito,
+      activeSessionId: curOpts.activeSessionId,
+    });
+    dispatch({ type: 'SET_PENDING_RUNS', runs: scopedRuns });
+  }, [filterPendingRunsForScope]);
 
   const upsertPendingRun = useCallback((run: AgentPendingRunSummary, isIncognitoRun = false) => {
-    if (isIncognitoRun) {
+    const effectiveIncognito = isIncognitoRun || isIncognitoChatSessionId(run.sessionId);
+    const curOpts = latestRef.current.options;
+    if (effectiveIncognito) {
+      if (!curOpts.incognito) {
+        void rejectAgentRun({ runId: run.runId }).catch(() => undefined);
+        return;
+      }
       locksRef.current.incognitoPendingRunIds.add(run.runId);
+    } else if (curOpts.incognito) {
+      return;
     }
     dispatch({ type: 'UPSERT_PENDING_RUN', run });
   }, []);
@@ -482,14 +589,30 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     dispatch({ type: 'ENQUEUE_UNDO_ACTIONS', actions });
   }, []);
 
-  const handleUndoExecution = useCallback(async (executionId: string): Promise<UndoExecutionOutcome> => {
+  const executeSingleUndo = useCallback(async (
+    executionId: string,
+    opts: { withinBatch: boolean },
+  ): Promise<UndoExecutionOutcome> => {
     const cur = latestRef.current;
     const execution = cur.options.findExecutionById(executionId);
     if (!execution || execution.undoneAt) {
       return 'skipped';
     }
+    const turnKey = resolveExecutionTurnKey(execution);
+    if (!opts.withinBatch) {
+      if (
+        locksRef.current.batchUndoing
+        || locksRef.current.inFlightBatchExecutionIds.has(executionId)
+        || (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey))
+      ) {
+        return 'skipped';
+      }
+    }
     if (!acquireExecutionLock(executionId)) {
       return 'skipped';
+    }
+    if (!opts.withinBatch && turnKey) {
+      locksRef.current.inFlightTurnKeys.add(turnKey);
     }
 
     try {
@@ -555,9 +678,18 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       });
       return 'failed';
     } finally {
+      if (!opts.withinBatch && turnKey) {
+        locksRef.current.inFlightTurnKeys.delete(turnKey);
+      }
       releaseExecutionLock(executionId);
     }
   }, [acquireExecutionLock, releaseExecutionLock]);
+
+  const handleUndoExecution = useCallback(
+    (executionId: string): Promise<UndoExecutionOutcome> =>
+      executeSingleUndo(executionId, { withinBatch: false }),
+    [executeSingleUndo],
+  );
 
   const handleUndoMultipleExecutions = useCallback(async (executionIds: string[]): Promise<void> => {
     if (executionIds.length === 0) {
@@ -573,13 +705,59 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       seen.add(id);
       orderedLifo.push(id);
     }
-    for (const executionId of orderedLifo) {
-      const outcome = await handleUndoExecution(executionId);
-      if (outcome === 'conflict') {
-        break;
+    if (orderedLifo.length === 0) {
+      return;
+    }
+
+    // 同步组级互斥锁：整轮 LIFO 批量撤销期间禁止二次重入，也禁止同卡/同轮单条撤销插队破坏逆序回滚。
+    if (locksRef.current.batchUndoing) {
+      return;
+    }
+    const batchTurnKeys = new Set<string>();
+    for (const id of orderedLifo) {
+      if (
+        locksRef.current.inFlightExecutionIds.has(id)
+        || locksRef.current.inFlightBatchExecutionIds.has(id)
+      ) {
+        return;
+      }
+      const exec = latestRef.current.options.findExecutionById(id);
+      const turnKey = resolveExecutionTurnKey(exec);
+      if (turnKey) {
+        if (locksRef.current.inFlightTurnKeys.has(turnKey)) {
+          return;
+        }
+        batchTurnKeys.add(turnKey);
       }
     }
-  }, [handleUndoExecution]);
+
+    locksRef.current.batchUndoing = true;
+    for (const id of orderedLifo) {
+      locksRef.current.inFlightBatchExecutionIds.add(id);
+    }
+    for (const turnKey of batchTurnKeys) {
+      locksRef.current.inFlightTurnKeys.add(turnKey);
+    }
+    dispatch({ type: 'SET_BATCH_UNDO_BUSY', executionIds: orderedLifo, busy: true });
+
+    try {
+      for (const executionId of orderedLifo) {
+        const outcome = await executeSingleUndo(executionId, { withinBatch: true });
+        if (outcome === 'conflict') {
+          break;
+        }
+      }
+    } finally {
+      locksRef.current.batchUndoing = false;
+      for (const id of orderedLifo) {
+        locksRef.current.inFlightBatchExecutionIds.delete(id);
+      }
+      for (const turnKey of batchTurnKeys) {
+        locksRef.current.inFlightTurnKeys.delete(turnKey);
+      }
+      dispatch({ type: 'SET_BATCH_UNDO_BUSY', executionIds: orderedLifo, busy: false });
+    }
+  }, [executeSingleUndo]);
 
   const handleUndoLatestAgentAction = useCallback(async () => {
     const topAction = latestRef.current.state.undoQueue[0];
@@ -598,11 +776,18 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
 
   const confirmForceUndo = useCallback(async () => {
     const target = latestRef.current.state.pendingUndoConflict;
-    if (!target || target.busy) {
+    if (!target || target.busy || locksRef.current.batchUndoing) {
+      return;
+    }
+    const turnKey = resolveExecutionTurnKey(target.execution);
+    if (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey)) {
       return;
     }
     if (!acquireExecutionLock(target.executionId)) {
       return;
+    }
+    if (turnKey) {
+      locksRef.current.inFlightTurnKeys.add(turnKey);
     }
     dispatch({ type: 'SET_UNDO_CONFLICT_BUSY', busy: true, errorMessage: null });
     try {
@@ -644,6 +829,9 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         text: errText,
       });
     } finally {
+      if (turnKey) {
+        locksRef.current.inFlightTurnKeys.delete(turnKey);
+      }
       releaseExecutionLock(target.executionId);
     }
   }, [acquireExecutionLock, releaseExecutionLock]);
@@ -661,6 +849,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     pendingUndoConflict: state.pendingUndoConflict,
     busyRunIds: state.busyRunIds,
     busyExecutionIds: state.busyExecutionIds,
+    batchUndoing: state.batchUndoing,
     getPendingRunById: (runId: string) =>
       latestRef.current.state.pendingRuns.find((item) => item.runId === runId),
     acquireRunLock,

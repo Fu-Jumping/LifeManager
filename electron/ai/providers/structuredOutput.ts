@@ -5,6 +5,7 @@ import type {
   AgentToolCall,
 } from '../agentToolTypes';
 import {
+  extractBalancedJsonAt,
   extractFirstBalancedJsonObject,
   extractJsonCandidates,
   stripOuterMarkdownFence,
@@ -400,7 +401,9 @@ const parseToolCallArguments = (
     }
     return { parseError: 'Tool call arguments must be a JSON object' };
   } catch (directError) {
-    const firstObject = extractFirstBalancedJsonObject(candidate);
+    const firstObject = candidate.startsWith('{')
+      ? extractBalancedJsonAt(candidate, 0)
+      : extractFirstBalancedJsonObject(candidate);
     if (firstObject) {
       try {
         const salvaged = JSON.parse(firstObject.candidate);

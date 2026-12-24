@@ -3131,4 +3131,339 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       }
     });
   });
+
+  describe('7. Batch 3 P1 Regressions — AIBE-1, AIBE-2 & AIFE-3 Backend Isolation', () => {
+    it('AIBE-1: mid-write cancellation on Tier B resume preserves committed outcome, undoToken, committedMutations, and never resurrects awaiting_approval', async () => {
+      const ws = track(createIsolatedWorkspace(seedTwoTasks()));
+      let stepIdx = 0;
+      const { registry } = createScriptedRegistry(async () => {
+        stepIdx += 1;
+        if (stepIdx === 1) {
+          return {
+            surface: 'chat-completions',
+            text: '',
+            toolCalls: [{
+              id: 'call_tierb_del',
+              name: 'task.softDelete',
+              argumentsRaw: JSON.stringify({ taskId: 't1' }),
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', text: '不应运行到摘要步', toolCalls: [], finishReason: 'stop' };
+      });
+
+      const runId = 'run-aibe1-tierb-midwrite';
+      const service = ws.createService({
+        registry,
+        mutateDB: async (mutator) => {
+          const result = await ws.mutateDB(mutator);
+          // 模拟写盘刚提交完的一瞬间用户点了停止（ctx.signal 翻转为 aborted）
+          cancelAIRun(runId);
+          return result;
+        },
+      });
+
+      const paused = await service.run(
+        buildBaseRunInput({
+          runId,
+          sessionId: 'sess-aibe1-tierb',
+          input: '请把这条测试任务软删除',
+        }),
+      );
+      expect(paused.status).toBe('awaiting_approval');
+      expect(service.listPending('sess-aibe1-tierb')).toHaveLength(1);
+
+      const resumed = await service.resume({
+        runId,
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        nowIso: ANCHOR_NOW_ISO,
+      });
+
+      expect(resumed.status).toBe('cancelled');
+      expect(resumed.committedMutations).toBe(true);
+      const delTrace = resumed.toolTrace.find((t) => t.toolCallId === 'call_tierb_del');
+      expect(delTrace?.status).toBe('succeeded');
+      expect(delTrace?.undoToken).toBeTruthy();
+
+      // 绝不把已提交写入的卡片复活回 awaiting_approval
+      expect(service.listPending('sess-aibe1-tierb')).toHaveLength(0);
+      expect(ws.store.data.tasks.find((t) => t.id === 't1')?.deletedAt).toBeTruthy();
+
+      // 拿到的 undoToken 可一键撤销恢复原任务
+      const undoRes = await service.undo({ undoToken: delTrace!.undoToken!, nowIso: ANCHOR_NOW_ISO });
+      expect(undoRes.ok).toBe(true);
+      expect(ws.store.data.tasks.find((t) => t.id === 't1')?.deletedAt).toBeFalsy();
+    });
+
+    it('AIBE-1: mid-write cancellation on Tier A write preserves committed outcome, undoToken, and committedMutations while skipping remaining tools', async () => {
+      const ws = track(createIsolatedWorkspace(seedTwoTasks()));
+      let toolStarted!: () => void;
+      const toolStartedGate = new Promise<void>((r) => {
+        toolStarted = r;
+      });
+      const { registry } = createScriptedRegistry(async () => ({
+        surface: 'chat-completions',
+        text: '',
+        toolCalls: [
+          {
+            id: 'call_tiera_journal',
+            name: 'journal.appendDailySummary',
+            argumentsRaw: JSON.stringify({ date: ANCHOR_DATE, appendText: 'AIBE-1 中途取消日记' }),
+          },
+          {
+            id: 'call_tiera_skipped',
+            name: 'task.create',
+            argumentsRaw: JSON.stringify({ title: '不应落库的后续任务', planDate: ANCHOR_DATE }),
+          },
+        ],
+        finishReason: 'tool_calls',
+      }));
+
+      const runId = 'run-aibe1-tiera-midwrite';
+      const service = ws.createService({
+        registry,
+        onJournalMutated: async () => {
+          toolStarted();
+          await new Promise((r) => setTimeout(r, 40));
+        },
+      });
+
+      const runPromise = service.run(
+        buildBaseRunInput({
+          runId,
+          sessionId: 'sess-aibe1-tiera',
+          input: '帮我记一条日记并建个待办',
+        }),
+      );
+      await toolStartedGate;
+      cancelAIRun(runId);
+
+      const res = await runPromise;
+      expect(res.status).toBe('cancelled');
+      expect(res.committedMutations).toBe(true);
+      const journalTrace = res.toolTrace.find((t) => t.toolCallId === 'call_tiera_journal');
+      expect(journalTrace?.status).toBe('succeeded');
+      expect(journalTrace?.undoToken).toBeTruthy();
+      expect(ws.store.data.tasks.some((t) => t.title === '不应落库的后续任务')).toBe(false);
+    });
+
+    it('AIBE-1: partial-reject cancel asymmetry restores pending checkpoint when 0 approved drafts executed', async () => {
+      const ws = track(createIsolatedWorkspace(seedTwoTasks()));
+      let stepIdx = 0;
+      const { registry } = createScriptedRegistry(async () => {
+        stepIdx += 1;
+        if (stepIdx === 1) {
+          return {
+            surface: 'chat-completions',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call_draft_1',
+                name: 'task.softDelete',
+                argumentsRaw: JSON.stringify({ taskId: 't1' }),
+              },
+              {
+                id: 'call_draft_2',
+                name: 'task.softDelete',
+                argumentsRaw: JSON.stringify({ taskId: 't2' }),
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        return { surface: 'chat-completions', text: '已处理完毕。', toolCalls: [], finishReason: 'stop' };
+      });
+
+      const runId = 'run-aibe1-partial-reject';
+      const service = ws.createService({ registry });
+
+      const paused = await service.run(
+        buildBaseRunInput({
+          runId,
+          sessionId: 'sess-aibe1-partial',
+          input: '请把这两条待办都删掉',
+        }),
+      );
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions).toHaveLength(2);
+
+      // 模拟用户取消勾选 draft1、仅勾选 draft2，但在 draft2 执行前中止（通过 pre-aborted toolBus executeToolCall 边界）
+      const originalExecute = service.getToolBus().executeToolCall;
+      let cancelOnce = true;
+      service.getToolBus().executeToolCall = async (call, ctx) => {
+        if (cancelOnce && call.id === 'call_draft_2') {
+          cancelOnce = false;
+          cancelAIRun(runId);
+          return {
+            kind: 'blocked',
+            code: 'error',
+            message: '调用已取消（运行已中止）',
+            recoverable: false,
+          };
+        }
+        return originalExecute(call, ctx);
+      };
+
+      const cancelledRes = await service.resume({
+        runId,
+        approvedToolCallIds: ['call_draft_2'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        nowIso: ANCHOR_NOW_ISO,
+      });
+
+      expect(cancelledRes.status).toBe('cancelled');
+      expect(cancelledRes.committedMutations).toBeUndefined();
+      // 0 条已批准写入被执行：待审批卡片必须干净回退为 awaiting_approval，而非永久吞掉
+      expect(service.listPending('sess-aibe1-partial').map((r) => r.runId)).toContain(runId);
+      expect(ws.store.data.tasks.find((t) => t.id === 't1')?.deletedAt).toBeFalsy();
+      expect(ws.store.data.tasks.find((t) => t.id === 't2')?.deletedAt).toBeFalsy();
+
+      // 恢复后再次点击确认 draft2，必须正常提交生效
+      const retryRes = await service.resume({
+        runId,
+        approvedToolCallIds: ['call_draft_2'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        nowIso: ANCHOR_NOW_ISO,
+      });
+      expect(retryRes.status).toBe('completed');
+      expect(ws.store.data.tasks.find((t) => t.id === 't1')?.deletedAt).toBeFalsy();
+      expect(ws.store.data.tasks.find((t) => t.id === 't2')?.deletedAt).toBeTruthy();
+    });
+
+    it('AIBE-2: agent run and resume block SSRF/metadata/credential/non-loopback http URLs before hitting provider adapter', async () => {
+      const ws = track(createIsolatedWorkspace(seedTwoTasks()));
+      let adapterCalls = 0;
+      const { registry } = createScriptedRegistry(async () => {
+        adapterCalls += 1;
+        return {
+          surface: 'chat-completions',
+          text: '',
+          toolCalls: [{
+            id: 'call_aibe2_del',
+            name: 'task.softDelete',
+            argumentsRaw: JSON.stringify({ taskId: 't1' }),
+          }],
+          finishReason: 'tool_calls',
+        };
+      });
+      const service = ws.createService({ registry });
+
+      const blockedUrls = [
+        'http://169.254.169.254/latest',
+        'http://0.0.0.0:8080/v1',
+        'https://[fd00:ec2::254]/v1',
+        'https://100.100.100.200/v1',
+        'https://[::127.0.0.1]/v1',
+        'https://user:pass@evil.example/v1',
+        'http://evil.example/v1',
+      ];
+      for (const baseUrl of blockedUrls) {
+        const res = await service.run(
+          buildBaseRunInput({
+            runId: `run-aibe2-blocked-${adapterCalls}-${baseUrl}`,
+            sessionId: 'sess-aibe2',
+            baseUrl,
+            providerPreset: 'custom-openai-compatible',
+            input: '帮我查今天任务',
+          }),
+        );
+        expect(res.ok).toBe(false);
+        expect(res.error?.code).toBe('missing-base-url');
+      }
+      expect(adapterCalls).toBe(0);
+
+      // Pause a legitimate run, then attempt resume with a malicious baseUrl -> blocked & pending run preserved
+      const paused = await service.run(
+        buildBaseRunInput({
+          runId: 'run-aibe2-resume-check',
+          sessionId: 'sess-aibe2-resume',
+          input: '删掉测试任务',
+        }),
+      );
+      expect(paused.status).toBe('awaiting_approval');
+      expect(adapterCalls).toBe(1);
+
+      const badResume = await service.resume({
+        runId: 'run-aibe2-resume-check',
+        providerPreset: 'custom-openai-compatible',
+        baseUrl: 'http://169.254.169.254/latest',
+        model: 'deepseek-chat',
+        nowIso: ANCHOR_NOW_ISO,
+      });
+      expect(badResume.ok).toBe(false);
+      expect(badResume.error?.code).toBe('missing-base-url');
+      expect(adapterCalls).toBe(1);
+      expect(service.listPending('sess-aibe2-resume').map((r) => r.runId)).toContain('run-aibe2-resume-check');
+    });
+
+    it('AIFE-3: strictly isolates incognito pending runs from global and persisted-session listPending queries', async () => {
+      const ws = track(createIsolatedWorkspace(seedTwoTasks()));
+      const { registry } = createScriptedRegistry(async (_req, idx) => ({
+        surface: 'chat-completions',
+        text: '',
+        toolCalls: [{
+          id: `call_iso_${idx}`,
+          name: 'task.softDelete',
+          argumentsRaw: JSON.stringify({ taskId: idx % 2 === 0 ? 't1' : 't2' }),
+        }],
+        finishReason: 'tool_calls',
+      }));
+      const service = ws.createService({ registry });
+
+      // 1. Real persisted session S1 has a real pending run
+      const normalPaused = await service.run(
+        buildBaseRunInput({
+          runId: 'run-real-s1',
+          sessionId: 'ai-chat-session:S1',
+          incognito: false,
+          input: '删掉高数作业',
+        }),
+      );
+      expect(normalPaused.status).toBe('awaiting_approval');
+
+      // 2. Incognito run with proper incognito:* session ID
+      const incogProper = await service.run(
+        buildBaseRunInput({
+          runId: 'run-incog-a',
+          sessionId: 'incognito:sess-A',
+          incognito: true,
+          input: '无痕删掉英语听力',
+        }),
+      );
+      expect(incogProper.status).toBe('awaiting_approval');
+
+      // 3. Even if a buggy caller passes real persisted session ID S1 with incognito=true, backend isolates it away from S1
+      const incogMismatched = await service.run(
+        buildBaseRunInput({
+          runId: 'run-incog-poison-s1',
+          sessionId: 'ai-chat-session:S1',
+          incognito: true,
+          input: '无痕误传 S1 删掉高数作业',
+        }),
+      );
+      expect(incogMismatched.status).toBe('awaiting_approval');
+      expect(incogMismatched.sessionId).toBe('incognito:ai-chat-session:S1');
+
+      // Global query (e.g., AI Drawer) NEVER leaks any incognito run
+      expect(service.listPending().map((r) => r.runId)).toEqual(['run-real-s1']);
+      // Persisted session S1 query NEVER leaks any incognito run (even the one that passed S1 with incognito=true)
+      expect(service.listPending('ai-chat-session:S1').map((r) => r.runId)).toEqual(['run-real-s1']);
+      // Explicit non-incognito query returns empty for incognito session ID
+      expect(service.listPending('incognito:sess-A', { incognito: false })).toEqual([]);
+      // Different incognito session does NOT see sess-A
+      expect(service.listPending('incognito:sess-B', { incognito: true })).toEqual([]);
+      // Exact incognito session with incognito enabled returns ONLY its own ephemeral run (never real S1)
+      expect(service.listPending('incognito:sess-A', { incognito: true }).map((r) => r.runId)).toEqual(['run-incog-a']);
+      // Incognito run never touched SQLite pendingRunRepo
+      expect(ws.pendingRunRepo.getPendingRun('run-incog-a')).toBeNull();
+      expect(ws.pendingRunRepo.getPendingRun('run-incog-poison-s1')).toBeNull();
+    });
+  });
 });

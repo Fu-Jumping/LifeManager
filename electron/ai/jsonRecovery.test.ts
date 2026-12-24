@@ -88,4 +88,56 @@ describe('jsonRecovery', () => {
     expect(() => parseJsonLenient('完全没有 JSON 内容')).toThrow();
     expect(() => parseJsonObjectLenient('{bad json')).toThrow();
   });
+
+  it('AIBE-3: finishes in linear O(N) time (<250ms) on 100k+ unclosed braces/brackets', () => {
+    const unclosedBraces = '{'.repeat(100_000);
+    const unclosedBrackets = '['.repeat(100_000);
+    const deepTruncated = '{"a":'.repeat(40_000);
+
+    // Warm up JIT once before measuring so parallel-suite CPU contention does not cause false flakes.
+    extractFirstBalancedJsonObject('{{{{');
+
+    const singleStart = performance.now();
+    expect(extractFirstBalancedJsonObject(unclosedBraces)).toBeNull();
+    expect(performance.now() - singleStart).toBeLessThan(250);
+
+    const candStart = performance.now();
+    expect(extractJsonCandidates(unclosedBraces)).toEqual([]);
+    expect(performance.now() - candStart).toBeLessThan(250);
+
+    const lenientStart = performance.now();
+    expect(() => parseJsonObjectLenient(unclosedBraces)).toThrow();
+    expect(performance.now() - lenientStart).toBeLessThan(250);
+
+    expect(extractFirstBalancedJsonArray(unclosedBrackets)).toBeNull();
+    expect(extractJsonCandidates(deepTruncated)).toEqual([]);
+    expect(() => parseJsonObjectLenient(deepTruncated)).toThrow();
+    expect(() => parseJsonLenient(unclosedBrackets)).toThrow();
+  });
+
+  it('AIBE-3: never steals nested inner sub-objects from truncated outer JSON objects', () => {
+    const truncatedSimple = '{"title":"x","nested":{"a":1}';
+    const truncatedOverlap = '{"title":"外层","sub":{"title":"内层"},"extra":"cut';
+    const truncatedWithProse = '调用参数如下：{"title":"外层","sub":{"title":"内层"},"extra":"cut';
+    const truncatedMismatched = '{"a": [1, 2}, {"b": 3}';
+
+    expect(extractFirstBalancedJsonObject(truncatedSimple)).toBeNull();
+    expect(extractFirstBalancedJsonObject(truncatedOverlap)).toBeNull();
+    expect(extractFirstBalancedJsonObject(truncatedWithProse)).toBeNull();
+    expect(extractJsonCandidates(truncatedSimple)).toEqual([]);
+    expect(extractJsonCandidates(truncatedOverlap)).toEqual([]);
+
+    expect(() => parseJsonObjectLenient(truncatedSimple)).toThrow();
+    expect(() => parseJsonObjectLenient(truncatedOverlap)).toThrow();
+    expect(() => parseJsonObjectLenient(truncatedWithProse)).toThrow();
+    expect(() => parseJsonObjectLenient(truncatedMismatched)).toThrow();
+    expect(() => parseJsonLenient('{"observations":[{"dimension":"sleep"}],"extra":"cut')).toThrow();
+
+    // Valid doubled outer payload with nested object still recovers the complete outer object
+    const doubledNested = '{"title":"外层","sub":{"title":"内层"}}{"title":"外层","sub":{"title":"内层"}}';
+    expect(parseJsonObjectLenient(doubledNested)).toEqual({
+      title: '外层',
+      sub: { title: '内层' },
+    });
+  });
 });

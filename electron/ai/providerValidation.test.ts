@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { createProviderRegistry } from './providerRegistry';
+import {
+  isCloudMetadataOrLinkLocalHost,
+  isPrivateOrRestrictedHost,
+  validateAiProviderBaseUrl,
+} from './networkSafety';
 import { validateAIConnection } from './providerValidation';
 
 const createJsonResponse = (status: number, body: unknown) =>
@@ -485,5 +490,55 @@ describe('AI provider validation', () => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       timeoutMs: 20_000,
     }));
+  });
+
+  it('AIBE-2: blocks cloud metadata IPs, 0.0.0.0, IPv4-compatible IPv6, embedded credentials, and non-loopback plaintext HTTP while preserving local loopback HTTP', async () => {
+    expect(isCloudMetadataOrLinkLocalHost('169.254.169.254')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('fd00:ec2::254')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('100.100.100.200')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('0.0.0.0')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('[::169.254.169.254]')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('[::ffff:100.100.100.200]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[::127.0.0.1]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[::169.254.169.254]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('fd00:ec2::254')).toBe(true);
+    expect(isPrivateOrRestrictedHost('100.100.100.200')).toBe(true);
+
+    expect(validateAiProviderBaseUrl('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1');
+    expect(validateAiProviderBaseUrl('http://localhost:1234/v1')).toBe('http://localhost:1234/v1');
+    expect(validateAiProviderBaseUrl('http://[::1]:11434/v1')).toBe('http://[::1]:11434/v1');
+    expect(validateAiProviderBaseUrl('https://api.openai.com/v1')).toBe('https://api.openai.com/v1');
+
+    const blockedUrls = [
+      'http://169.254.169.254/latest',
+      'https://[fd00:ec2::254]/v1',
+      'https://100.100.100.200/v1',
+      'http://0.0.0.0:8080/v1',
+      'https://[::127.0.0.1]/v1',
+      'https://[::169.254.169.254]/v1',
+      'https://user:pass@evil.example/v1',
+      'http://evil.example/v1',
+      'http://192.168.1.50:11434/v1',
+    ];
+
+    const fetchSpy = vi.fn();
+    for (const baseUrl of blockedUrls) {
+      expect(() => validateAiProviderBaseUrl(baseUrl)).toThrow();
+      const res = await validateAIConnection(
+        {
+          providerPreset: 'custom-openai-compatible',
+          baseUrl,
+          model: 'test-model',
+        },
+        {
+          apiKey: 'sk-test',
+          fetchImpl: fetchSpy as unknown as typeof fetch,
+          registry: createProviderRegistry({ fetchImpl: fetchSpy as unknown as typeof fetch }),
+        },
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error?.code).toBe('missing-base-url');
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

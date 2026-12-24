@@ -34,6 +34,8 @@ export interface CompletedActionsCardProps {
   messageId: string;
   executions: readonly AIActionExecution[];
   busyExecutionIds?: ReadonlySet<string>;
+  /** 对话回合或审批恢复进行中时禁用跨页「去查看」，防止误触切页中断查看流程。 */
+  navigationDisabled?: boolean;
   onUndoExecution: (executionId: string) => void;
   onUndoMultipleExecutions?: (executionIds: string[]) => void;
   onNavigateToTarget?: (target: CompletedActionTarget, execution: AIActionExecution) => void;
@@ -47,6 +49,7 @@ export const CompletedActionsCard = ({
   messageId,
   executions,
   busyExecutionIds,
+  navigationDisabled = false,
   onUndoExecution,
   onUndoMultipleExecutions,
   onNavigateToTarget,
@@ -62,7 +65,7 @@ export const CompletedActionsCard = ({
   const undoableIds = executions
     .filter((exec) => !exec.undoneAt && exec.undoAvailable)
     .map((exec) => exec.id);
-  const anyUndoBusy = undoableIds.some((id) => busyExecutionIds?.has(id));
+  const anyUndoBusy = executions.some((exec) => busyExecutionIds?.has(exec.id));
 
   const headerTitle = allUndone
     ? `已撤销 ${executions.length} 项操作`
@@ -118,6 +121,8 @@ export const CompletedActionsCard = ({
         {visibleExecutions.map((exec) => {
           const undone = Boolean(exec.undoneAt);
           const isBusy = Boolean(busyExecutionIds?.has(exec.id));
+          const undoDisabled = isBusy || anyUndoBusy;
+          const openDisabled = undoDisabled || navigationDisabled;
           const { kind, label: kindLabel } = classifyCompletedAction(exec.commandName);
           const target = undone ? null : resolveCompletedActionTarget(exec.commandName);
 
@@ -139,9 +144,9 @@ export const CompletedActionsCard = ({
                     className="aiwb-done-card__btn aiwb-done-card__btn--open"
                     data-testid={`ai-completed-action-open-${exec.id}`}
                     aria-label={`去查看 ${exec.resultSummary}`}
-                    disabled={isBusy}
+                    disabled={openDisabled}
                     onClick={() => {
-                      if (isBusy) {
+                      if (openDisabled) {
                         return;
                       }
                       onNavigateToTarget(target, exec);
@@ -164,9 +169,9 @@ export const CompletedActionsCard = ({
                     className="aiwb-done-card__btn aiwb-done-card__btn--undo"
                     data-testid={`ai-completed-action-undo-${exec.id}`}
                     aria-label={`撤销 ${exec.resultSummary}`}
-                    disabled={isBusy}
+                    disabled={undoDisabled}
                     onClick={() => {
-                      if (isBusy) {
+                      if (undoDisabled) {
                         return;
                       }
                       onUndoExecution(exec.id);

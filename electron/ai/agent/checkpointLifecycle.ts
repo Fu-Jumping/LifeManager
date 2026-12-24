@@ -350,7 +350,8 @@ export const resumeAgentLoop = async (
       });
 
       if (draftExec.cancelled) {
-        if (!draftExec.anyWriteSucceeded && draftExec.toolResultByCallId.size === 0) {
+        const canRestorePending = !draftExec.anyWriteSucceeded && !draftExec.anyApprovedExecuted;
+        if (canRestorePending) {
           deps.pendingRunRepo!.transitionRunStatus(runId, 'resumed', 'awaiting_approval', nowIso);
           clearAIRunCancellationTombstone(runId);
         }
@@ -358,7 +359,7 @@ export const resumeAgentLoop = async (
         return {
           ...buildCancelledRunResult({
             runId, sessionId, assistantMessageId, route, emotionLevel, circadianWindow,
-            toolTrace: workingTrace,
+            toolTrace: canRestorePending ? checkpoint.toolTrace : workingTrace,
             usageSummary: finalizeUsageSummary(workingUsage, startedAtMs, priorDurationMs),
           }),
           ...(draftExec.anyWriteSucceeded ? { committedMutations: true } : {}),

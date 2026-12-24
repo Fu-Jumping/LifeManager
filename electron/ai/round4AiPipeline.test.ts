@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAIStreamBridge } from './streamBridge';
 import { createAIRunCancellationRegistry } from './runCancellation';
-import { createXmlToolTagStreamFilter } from './xmlReactFallback';
+import { createXmlToolTagStreamFilter, parseXmlToolCalls } from './xmlReactFallback';
 import { compactConversationHistory, pruneToolObservations } from './agent/contextHygiene';
 import { isReflectionGenerationInFlight, runWithReflectionLock } from './reflectionLock';
-import { parseResponsesStructuredBodyWithMeta } from './providers/structuredOutput';
+import {
+  parseChatCompletionsAgentStep,
+  parseResponsesAgentStep,
+  parseResponsesStructuredBodyWithMeta,
+} from './providers/structuredOutput';
+import { getJson, postJson } from './providers/httpTransport';
 import { applyAgentUndoTokenToDraft } from './tools/agentUndo';
 import type { DBData } from '../../src/types';
 
@@ -100,5 +105,103 @@ describe('Round 4 Slice B — AI pipeline hardening', () => {
     filter.flush();
     expect(chunks.join('')).toBe('前置文本中间后置文本');
     expect(vi.isMockFunction(vi.fn())).toBe(true);
+  });
+
+  it('AIBE-3: rejects truncated nested tool-call JSON across structuredOutput and xmlReactFallback instead of stealing inner sub-object', () => {
+    const truncatedArgs = '{"title":"外层","sub":{"title":"内层"},"extra":"cut';
+
+    const chatStep = parseChatCompletionsAgentStep(JSON.stringify({
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{
+            id: 'call_trunc_1',
+            type: 'function',
+            function: { name: 'task.create', arguments: truncatedArgs },
+          }],
+        },
+      }],
+    }));
+    expect(chatStep.toolCalls).toHaveLength(1);
+    expect(chatStep.toolCalls[0]?.argumentsParsed).toBeUndefined();
+    expect(chatStep.toolCalls[0]?.parseError).toBeTruthy();
+
+    const responsesStep = parseResponsesAgentStep(JSON.stringify({
+      output: [{
+        type: 'function_call',
+        call_id: 'call_trunc_2',
+        name: 'focus.start',
+        arguments: '{"mode":"custom","selection":{"type":"custom","label":"x"},"extra":"cut',
+      }],
+    }));
+    expect(responsesStep.toolCalls).toHaveLength(1);
+    expect(responsesStep.toolCalls[0]?.argumentsParsed).toBeUndefined();
+    expect(responsesStep.toolCalls[0]?.parseError).toBeTruthy();
+
+    const xmlTruncEnvelope = parseXmlToolCalls(
+      '<tool_call>{"name":"task.create","arguments":{"title":"外层"},"extra":"cut</tool_call>',
+    );
+    expect(xmlTruncEnvelope.toolCalls).toHaveLength(1);
+    expect(xmlTruncEnvelope.toolCalls[0]?.argumentsParsed).toBeUndefined();
+    expect(xmlTruncEnvelope.toolCalls[0]?.parseError).toBeTruthy();
+
+    const xmlTruncArgsStr = parseXmlToolCalls(
+      '<tool_call>{"name":"task.create","arguments":"{\\"title\\":\\"x\\",\\"nested\\":{\\"a\\":1}"}</tool_call>',
+    );
+    expect(xmlTruncArgsStr.toolCalls).toHaveLength(1);
+    expect(xmlTruncArgsStr.toolCalls[0]?.argumentsParsed).toBeUndefined();
+    expect(xmlTruncArgsStr.toolCalls[0]?.parseError).toBeTruthy();
+
+    const dsmlTruncBody = parseXmlToolCalls(
+      '<｜DSML｜ invoke name="task.create">{"title":"x","nested":{"a":1}</｜DSML｜ invoke>',
+    );
+    expect(dsmlTruncBody.toolCalls).toHaveLength(1);
+    expect(dsmlTruncBody.toolCalls[0]?.argumentsParsed).toBeUndefined();
+    expect(dsmlTruncBody.toolCalls[0]?.parseError).toBeTruthy();
+  });
+
+  it('AIBE-2: enforces URL safety defense-in-depth in httpTransport postJson/getJson while allowing loopback local providers', async () => {
+    const fetchSpy = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
+    const blockedUrls = [
+      'http://169.254.169.254/latest/responses',
+      'https://[fd00:ec2::254]/v1/responses',
+      'https://100.100.100.200/v1/responses',
+      'http://0.0.0.0:8080/v1/responses',
+      'https://[::127.0.0.1]/v1/responses',
+      'https://[::169.254.169.254]/v1/responses',
+      'https://user:pass@api.example.com/v1/responses',
+      'http://api.example.com/v1/responses',
+    ];
+
+    for (const url of blockedUrls) {
+      await expect(
+        postJson(fetchSpy as unknown as typeof fetch, url, { Authorization: 'Bearer sk-test' }, {}, 5000, 'responses'),
+      ).rejects.toThrow();
+      await expect(
+        getJson(fetchSpy as unknown as typeof fetch, url, { Authorization: 'Bearer sk-test' }, 5000, 'responses'),
+      ).rejects.toThrow();
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const allowedUrls = [
+      'http://127.0.0.1:11434/v1/chat/completions',
+      'http://localhost:1234/v1/chat/completions',
+      'http://[::1]:11434/v1/chat/completions',
+      'https://api.openai.com/v1/responses',
+    ];
+    for (const url of allowedUrls) {
+      const res = await postJson(
+        fetchSpy as unknown as typeof fetch,
+        url,
+        { Authorization: 'Bearer sk-test' },
+        { ping: true },
+        5000,
+        'chat-completions',
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(allowedUrls.length);
   });
 });

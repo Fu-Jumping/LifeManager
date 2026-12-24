@@ -44,7 +44,10 @@ const MS_PER_DAY = 86_400_000;
 const MS_PER_WEEK = 7 * MS_PER_DAY;
 const DEFAULT_TASK_ESTIMATE_MINUTES = 30;
 const MAX_BUDGET_RANGE_DAYS = 14;
+const MAX_CORRELATE_RANGE_DAYS = 3660;
 const MIN_RELIABLE_SAMPLE_DAYS = 5;
+const MIN_SAFE_UTC_DAY_MS = Date.UTC(100, 0, 1);
+const MAX_SAFE_UTC_DAY_MS = Date.UTC(9999, 11, 31);
 
 const ENERGY_FOCUS_CAP_MINUTES: Record<'high' | 'normal' | 'low' | 'unknown', number> = {
   high: 360,
@@ -127,15 +130,24 @@ const parseUtcDayMs = (isoDate: string): number => {
   return Date.UTC(year, month - 1, day);
 };
 
-const addDays = (isoDate: string, deltaDays: number): string =>
-  new Date(parseUtcDayMs(isoDate) + deltaDays * MS_PER_DAY).toISOString().slice(0, 10);
+const addDays = (isoDate: string, deltaDays: number): string => {
+  const clampedMs = Math.max(
+    MIN_SAFE_UTC_DAY_MS,
+    Math.min(MAX_SAFE_UTC_DAY_MS, parseUtcDayMs(isoDate) + deltaDays * MS_PER_DAY),
+  );
+  return new Date(clampedMs).toISOString().slice(0, 10);
+};
 
 const diffDays = (fromDate: string, toDate: string): number =>
   Math.round((parseUtcDayMs(toDate) - parseUtcDayMs(fromDate)) / MS_PER_DAY);
 
-const enumerateDateRange = (startDate: string, endDate: string): string[] => {
+const enumerateDateRange = (
+  startDate: string,
+  endDate: string,
+  maxDays = MAX_CORRELATE_RANGE_DAYS,
+): string[] => {
   const dates: string[] = [];
-  const totalDays = diffDays(startDate, endDate) + 1;
+  const totalDays = Math.min(maxDays, Math.max(0, diffDays(startDate, endDate) + 1));
   for (let i = 0; i < totalDays; i += 1) {
     dates.push(addDays(startDate, i));
   }
@@ -698,6 +710,16 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       ) {
         return { ok: false, error: 'startDate 不能晚于 endDate' };
       }
+      if (
+        typeof args.startDate === 'string'
+        && typeof args.endDate === 'string'
+        && diffDays(args.startDate, args.endDate) + 1 > MAX_CORRELATE_RANGE_DAYS
+      ) {
+        return {
+          ok: false,
+          error: `日期跨度不能超过 ${MAX_CORRELATE_RANGE_DAYS} 天（约 10 年），请缩小 startDate 与 endDate 范围后重试`,
+        };
+      }
 
       return {
         ok: true,
@@ -719,6 +741,14 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           kind: 'blocked',
           code: 'invalid_args',
           message: 'startDate 不能晚于 endDate',
+          recoverable: true,
+        };
+      }
+      if (diffDays(startDate, endDate) + 1 > MAX_CORRELATE_RANGE_DAYS) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: `日期跨度不能超过 ${MAX_CORRELATE_RANGE_DAYS} 天（约 10 年），请缩小 startDate 与 endDate 范围后重试`,
           recoverable: true,
         };
       }

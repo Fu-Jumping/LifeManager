@@ -130,12 +130,17 @@ export interface CreateAIAgentServiceDeps {
   }) => Promise<unknown>;
 }
 
+export interface ListPendingRunsOptions {
+  /** 是否允许读取指定无痕会话的内存暂存待审批运行。 */
+  incognito?: boolean;
+}
+
 export interface AIAgentService {
   run: (input: AgentRunInput) => Promise<AgentRunResult>;
   resume: (input: AgentResumeInput) => Promise<AgentRunResult>;
   reject: (input: AgentRejectInput) => Promise<AgentRejectResult>;
   refreshPending: (input: AgentRefreshPendingInput) => Promise<AgentRefreshPendingResult>;
-  listPending: (sessionId?: string) => AgentPendingRunSummary[];
+  listPending: (sessionId?: string, options?: ListPendingRunsOptions) => AgentPendingRunSummary[];
   undo: (input: AgentUndoInput) => Promise<AgentUndoResult>;
   getToolBus: () => AgentToolBus;
   hasActiveRun: () => boolean;
@@ -152,6 +157,20 @@ const HIGH_STEP_BUDGET_MIN_STEPS = 12;
 const MAX_EPHEMERAL_PENDING_RUNS = 200;
 const MAX_SESSION_STICKY_CACHE = 64;
 const SESSION_SKILL_DEDUP_TURN_WINDOW = 6;
+const INCOGNITO_SESSION_PREFIX = 'incognito:';
+
+const isIncognitoSessionId = (sessionId: string | undefined): boolean =>
+  typeof sessionId === 'string' && sessionId.trim().startsWith(INCOGNITO_SESSION_PREFIX);
+
+const normalizeIncognitoSessionId = (rawSessionId: string | undefined, runId: string): string => {
+  const trimmed = typeof rawSessionId === 'string' ? rawSessionId.trim() : '';
+  if (trimmed.startsWith(INCOGNITO_SESSION_PREFIX)) {
+    return trimmed;
+  }
+  return trimmed
+    ? `${INCOGNITO_SESSION_PREFIX}${trimmed}`
+    : `${INCOGNITO_SESSION_PREFIX}${runId}`;
+};
 
 interface ActiveRunState {
   sessionId: string;
@@ -235,7 +254,7 @@ const createEphemeralPendingRunRepository = (
     const expiresAt = normalizeUtcIso(record.expiresAt ?? createdAt);
     return {
       runId: record.runId,
-      sessionId: record.sessionId,
+      sessionId: normalizeIncognitoSessionId(record.sessionId, record.runId),
       assistantMessageId: record.assistantMessageId,
       stateJson: typeof record.stateJson === 'string'
         ? record.stateJson
@@ -649,13 +668,17 @@ export const createAIAgentService = (
     const runId = typeof input.runId === 'string' && input.runId.trim().length > 0
       ? input.runId.trim()
       : randomUUID();
-    const sessionKey = input.sessionId?.trim() || '';
+    const isIncognito = input.incognito === true;
+    const rawSessionKey = input.sessionId?.trim() || '';
+    const sessionKey = isIncognito
+      ? normalizeIncognitoSessionId(rawSessionKey, runId)
+      : rawSessionKey;
     if (sessionKey && activeRunBySessionId.has(sessionKey)) {
       return {
         ok: false,
         status: 'error',
         runId,
-        sessionId: input.sessionId,
+        sessionId: sessionKey || input.sessionId,
         assistantMessageId: input.assistantMessageId,
         route: 'fast_path',
         emotionLevel: 'neutral',
@@ -668,7 +691,6 @@ export const createAIAgentService = (
     }
 
     const resolvedNowIso = input.nowIso ?? now();
-    const isIncognito = input.incognito === true;
     const scheduleSettings = getSnapshot().settings?.schedule;
     const effectiveDayStartHour = input.dayStartHour ?? scheduleSettings?.dayStartHour;
     const effectiveStartOfWeek: 0 | 1 = input.startOfWeek ?? (scheduleSettings?.startOfWeek === 0 ? 0 : 1);
@@ -799,6 +821,7 @@ export const createAIAgentService = (
       const result = await runAgentLoop(
         {
           ...input,
+          sessionId: sessionKey || input.sessionId,
           webSearchEnabled: effectiveWebSearchEnabled,
           dayStartHour: effectiveDayStartHour,
           startOfWeek: effectiveStartOfWeek,
@@ -1052,20 +1075,51 @@ export const createAIAgentService = (
     }
   };
 
-  const listPending = (sessionId?: string): AgentPendingRunSummary[] => {
+  const listPending = (
+    sessionId?: string,
+    options?: ListPendingRunsOptions,
+  ): AgentPendingRunSummary[] => {
     const bundle = ensureReposBundle();
     const nowIso = now();
     ephemeralPendingRunRepo.expireStaleRuns(nowIso);
-    const mergedById = new Map<string, AgentPendingRun>();
     if (bundle.pendingRunRepo) {
       bundle.pendingRunRepo.expireStaleRuns(nowIso);
-      for (const row of bundle.pendingRunRepo.listAwaitingRuns(sessionId)) {
+    }
+
+    const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const isExactIncognitoSession = isIncognitoSessionId(trimmedSessionId);
+    const mergedById = new Map<string, AgentPendingRun>();
+
+    if (options?.incognito === true) {
+      // 无痕查询仅允许返回“精确匹配的无痕会话 ID”对应的内存暂存待审批记录，绝不混入持久化会话或全局泄漏。
+      if (isExactIncognitoSession) {
+        for (const row of ephemeralPendingRunRepo.listAwaitingRuns(trimmedSessionId)) {
+          mergedById.set(row.runId, row);
+        }
+      }
+    } else if (options?.incognito === false) {
+      // 显式非无痕查询绝不返回任何无痕待审批记录。
+      if (!isExactIncognitoSession && bundle.pendingRunRepo) {
+        for (const row of bundle.pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
+          if (!isIncognitoSessionId(row.sessionId)) {
+            mergedById.set(row.runId, row);
+          }
+        }
+      }
+    } else if (isExactIncognitoSession) {
+      // 兼容仅传 sessionId 的单参 IPC：只有精确传入 incognito:* 会话 ID 时才返回该无痕会话的内存暂存记录。
+      for (const row of ephemeralPendingRunRepo.listAwaitingRuns(trimmedSessionId)) {
         mergedById.set(row.runId, row);
       }
+    } else if (bundle.pendingRunRepo) {
+      // 普通会话查询或全局无参查询（例如抽屉全局拉取）：仅读取持久化库，绝不泄漏任何无痕待审批运行。
+      for (const row of bundle.pendingRunRepo.listAwaitingRuns(trimmedSessionId || undefined)) {
+        if (!isIncognitoSessionId(row.sessionId)) {
+          mergedById.set(row.runId, row);
+        }
+      }
     }
-    for (const row of ephemeralPendingRunRepo.listAwaitingRuns(sessionId)) {
-      mergedById.set(row.runId, row);
-    }
+
     return [...mergedById.values()]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((row) => ({

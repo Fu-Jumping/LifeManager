@@ -2,8 +2,10 @@ import { resolveAgentModelToolProfile } from '../../../src/shared/ai/agentModelC
 import type {
   AgentRunError,
   AgentRunResult,
+  AgentToolTraceItem,
   AgentUsageSummary,
 } from '../../../src/types/aiAgent';
+import type { AgentToolBus } from '../tools/toolContract';
 import type {
   AgentMessage,
   AgentStepSuccess,
@@ -94,6 +96,25 @@ const removeReasoningStep = (
   if (idx >= 0) {
     steps.splice(idx, 1);
   }
+};
+
+const hasCommittedWriteTool = (
+  toolTrace: readonly AgentToolTraceItem[],
+  toolBus: Pick<AgentToolBus, 'getTool'>,
+): boolean => {
+  for (const item of toolTrace) {
+    if (item.status !== 'succeeded') {
+      continue;
+    }
+    if (item.undoToken) {
+      return true;
+    }
+    const tool = item.toolName ? toolBus.getTool(item.toolName) : undefined;
+    if (tool && !tool.readOnly) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const cancelFromState = (
@@ -464,7 +485,7 @@ export const executeAgentSteps = async (
         emitDelta,
         step,
         state.lastSurface,
-        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+        hasCommittedWriteTool(state.toolTrace, deps.toolBus),
       );
     }
 
@@ -489,7 +510,7 @@ export const executeAgentSteps = async (
           diagnostics: buildRunDiagnostics(state, 'stopped_early'),
           error: { code: 'budget_exceeded', message: budgetMessage, retryable: true },
         }),
-        ...(hasExecutedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+        ...(hasCommittedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
       };
     }
 
@@ -561,7 +582,7 @@ export const executeAgentSteps = async (
         emitDelta,
         step,
         undefined,
-        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+        hasCommittedWriteTool(state.toolTrace, deps.toolBus),
       );
     }
 
@@ -571,7 +592,7 @@ export const executeAgentSteps = async (
         emitDelta,
         step,
         state.lastSurface,
-        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+        hasCommittedWriteTool(state.toolTrace, deps.toolBus),
       );
     }
 
@@ -717,7 +738,7 @@ export const executeAgentSteps = async (
         emitDelta,
         step,
         state.lastSurface,
-        hasExecutedWriteTool(state.toolTrace, deps.toolBus),
+        hasCommittedWriteTool(state.toolTrace, deps.toolBus),
       );
     }
 
@@ -757,7 +778,7 @@ export const executeAgentSteps = async (
             diagnostics: buildRunDiagnostics(state, null),
             error: { code: 'checkpoint_persist_failed', message, retryable: true },
           }),
-          ...(hasExecutedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
+          ...(hasCommittedWriteTool(state.toolTrace, deps.toolBus) ? { committedMutations: true } : {}),
         };
       }
 

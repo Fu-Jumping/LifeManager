@@ -1634,10 +1634,10 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect(allCoffeeMemories).toHaveLength(1);
       expect(allCoffeeMemories[0]?.id).toBe(coffeeMem.id);
 
-      // 无痕模式暂停：listPending 包含无痕卡片，超过 24h 后点击 resume 返回 expired 而非 not_found
+      // 无痕模式暂停：不向全局/普通会话泄漏，仅精确无痕会话查询返回无痕卡片；超过 24h 后点击 resume 返回 expired 而非 not_found
       const incogPaused = await service.run({
         runId: 'run-incog-expire',
-        sessionId: 'sess-incog-expire',
+        sessionId: 'incognito:sess-incog-expire',
         assistantMessageId: 'msg-incog-expire',
         providerPreset: 'deepseek',
         baseUrl: 'https://api.deepseek.com',
@@ -1646,11 +1646,16 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         input: '帮我新建一篇无痕笔记 incog.md',
       });
       expect(incogPaused.status).toBe('awaiting_approval');
-      expect(service.listPending('sess-incog-expire').map((r) => r.runId)).toContain('run-incog-expire');
+      expect(service.listPending().map((r) => r.runId)).not.toContain('run-incog-expire');
+      expect(service.listPending('sess-incog-expire')).toEqual([]);
+      expect(service.listPending('incognito:sess-incog-expire', { incognito: false })).toEqual([]);
+      expect(
+        service.listPending('incognito:sess-incog-expire', { incognito: true }).map((r) => r.runId),
+      ).toContain('run-incog-expire');
 
       // 推进时间 25 小时后触发过期
       currentNow = '2026-12-23T11:00:00.000Z';
-      expect(service.listPending('sess-incog-expire')).toEqual([]);
+      expect(service.listPending('incognito:sess-incog-expire', { incognito: true })).toEqual([]);
       const expiredResume = await service.resume({
         runId: 'run-incog-expire',
         providerPreset: 'deepseek',

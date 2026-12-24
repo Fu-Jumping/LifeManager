@@ -297,7 +297,14 @@ export const createAgentToolRegistry = (
 
     try {
       const outcome = await tool.execute(normalizedArgs, toolCtx);
-      if (ctx.signal?.aborted) {
+      const isCommittedWriteOutcome =
+        outcome.kind === 'ok'
+        && (
+          !tool.readOnly
+          || Boolean(outcome.undoToken)
+          || (Array.isArray(outcome.mutatedCollections) && outcome.mutatedCollections.length > 0)
+        );
+      if (ctx.signal?.aborted && !isCommittedWriteOutcome) {
         return buildAbortedOutcome();
       }
       return outcome;

@@ -368,6 +368,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         dispatchChrome({ type: 'SET_ERROR_FEEDBACK', text: null });
       },
       cleanupIncognitoPendingRuns: approvalStore.cleanupIncognitoPendingRuns,
+      clearPersistRetryForSession: turnRunner.clearPersistRetryForSession,
     };
   });
 
@@ -452,7 +453,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const memoryCenterAvailable = memoryCenter.available;
   const refreshMemoryCenter = memoryCenter.refreshMemory;
+  const turnRunnerIsBusy = turnRunner.isBusy;
   const handleNavigateToExecutionTarget = useCallback((target: CompletedActionTarget) => {
+    if (turnRunnerIsBusy()) {
+      return;
+    }
     if (target.kind === 'page') {
       onNavigateToPage?.(target.pageKey);
       return;
@@ -467,7 +472,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (target.kind === 'settings') {
       onOpenSettings?.();
     }
-  }, [memoryCenterAvailable, onNavigateToPage, onOpenSettings, refreshMemoryCenter]);
+  }, [memoryCenterAvailable, onNavigateToPage, onOpenSettings, refreshMemoryCenter, turnRunnerIsBusy]);
 
   const handleNewConversation = sessionStore.handleNewConversation;
   const openSidebar = sessionStore.openSidebar;
@@ -615,7 +620,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               void sessionStore.handleSelectConversation(session);
             }}
             onNewConversation={sessionStore.handleNewConversation}
-            onRenameSession={(session, nextTitle) => {
+            onRenameSession={sessionStore.incognito ? undefined : (session, nextTitle) => {
               void sessionStore.handleRenameConversation(session.id, nextTitle).catch((error) => {
                 handleWriteFeedback({
                   type: 'error',
@@ -623,7 +628,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 });
               });
             }}
-            onTogglePinSession={(session) => {
+            onTogglePinSession={sessionStore.incognito ? undefined : (session) => {
               void sessionStore.handleTogglePinConversation(session.id).catch((error) => {
                 handleWriteFeedback({
                   type: 'error',
@@ -631,7 +636,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 });
               });
             }}
-            onRequestDeleteSession={(session) => {
+            onRequestDeleteSession={sessionStore.incognito ? undefined : (session) => {
               dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session });
             }}
           />

@@ -33,7 +33,11 @@ import {
 } from '../../../services/aiAgentBridge';
 import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
 import { resolveWellnessActiveDate } from '../../../services/wellnessTrends';
-import { compareChatSessionOrder } from '../../../shared/ai/chatCollections';
+import {
+  compareChatSessionOrder,
+  INCOGNITO_CHAT_SESSION_ID_PREFIX,
+  isIncognitoChatSessionId,
+} from '../../../shared/ai/chatCollections';
 import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import {
   getQuickTaskModeById,
@@ -75,11 +79,15 @@ import {
 
 export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
 
+const createIncognitoAIChatSessionId = (): string =>
+  `${INCOGNITO_CHAT_SESSION_ID_PREFIX}${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
 export interface SessionStoreBridgeCallbacks {
   isTurnBusy: () => boolean;
   setPendingRuns: (runs: AgentPendingRunSummary[]) => void;
   resetTransientState: () => void;
   cleanupIncognitoPendingRuns: () => void;
+  clearPersistRetryForSession?: (sessionId: string) => void;
 }
 
 export interface UseAIChatSessionStoreOptions {
@@ -166,6 +174,8 @@ type SessionStoreAction =
       chatReasoningEffort?: AIModelReasoningEffort;
       chatReplyLength?: AIReplyLength;
       chatToolState?: AIAssistantDefaultToolState;
+      incognito?: boolean;
+      incognitoPinStreamLayout?: boolean;
     }
   | { type: 'ENTER_INCOGNITO'; incognitoSession: AIChatSession }
   | { type: 'EXIT_INCOGNITO'; restoredSession: AIChatSession | null; restoredComposerText: string };
@@ -328,6 +338,10 @@ const sessionStoreReducer = (
         chatReasoningEffort: action.chatReasoningEffort ?? state.chatReasoningEffort,
         chatReplyLength: action.chatReplyLength ?? state.chatReplyLength,
         chatToolState: action.chatToolState ?? state.chatToolState,
+        incognito: typeof action.incognito === 'boolean' ? action.incognito : state.incognito,
+        incognitoPinStreamLayout: typeof action.incognitoPinStreamLayout === 'boolean'
+          ? action.incognitoPinStreamLayout
+          : state.incognitoPinStreamLayout,
       };
     case 'ENTER_INCOGNITO':
       return {
@@ -483,6 +497,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   /** 会话水合与同步状态机控制位（单 Ref 集中管理）。 */
   const lifecycleRef = useRef({
+    mounted: true,
     sessionLoadSeq: 0,
     hasExplicitSessionModel: false,
     userSelectedModel: false,
@@ -904,6 +919,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             }
             return;
           }
+          if (latestRef.current.state.incognito) {
+            dispatch({ type: 'SET_SESSIONS', sessions });
+            completed = true;
+            return;
+          }
           const hasExplicitEntryIntent = Boolean(
             latestRef.current.activeEntryContext?.suggestedInput?.trim(),
           );
@@ -941,6 +961,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             if (!cancelled && isTurnBusy() && lc.hasHydratedScope === currentScopeKey) {
               lc.hasHydratedScope = null;
             }
+            return;
+          }
+          if (latestRef.current.state.incognito) {
+            dispatch({ type: 'SET_SESSIONS', sessions });
+            completed = true;
             return;
           }
 
@@ -1084,16 +1109,20 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
   }, [options.isSurfaceActive]);
 
-  // 5. 卸载时若处于无痕态，自动 reject 后台残留的无痕待审批单（绝不泄漏挂起检查点）。
-  useEffect(() => () => {
-    if (latestRef.current.state.incognito) {
-      latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
-    }
+  // 5. 卸载时标记卸载态；若处于无痕态，自动 reject 后台残留的无痕待审批单（绝不泄漏挂起检查点）。
+  useEffect(() => {
+    lifecycleRef.current.mounted = true;
+    return () => {
+      lifecycleRef.current.mounted = false;
+      if (latestRef.current.state.incognito) {
+        latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+      }
+    };
   }, []);
 
   const persistSessionPatch = useCallback(async (
     patch: Partial<AIChatSession>,
-    patchOptions?: { baseSession?: AIChatSession | null },
+    patchOptions?: { baseSession?: AIChatSession | null; allowCrossSessionPersist?: boolean },
   ): Promise<AIChatSession> => {
     const cur = latestRef.current;
     const nowIso = new Date().toISOString();
@@ -1110,14 +1139,25 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       archivedAt: patch.archivedAt ?? baseSession.archivedAt ?? null,
     };
 
-    if (nextSession.id === currentSessionId) {
+    if (
+      lifecycleRef.current.mounted
+      && nextSession.id === currentSessionId
+      && !(cur.state.incognito && patchOptions?.allowCrossSessionPersist)
+    ) {
       dispatch({ type: 'SET_ACTIVE_SESSION', session: nextSession });
     }
-    if (cur.state.incognito) {
+    if (
+      isIncognitoChatSessionId(nextSession.id)
+      || (cur.state.incognito && !patchOptions?.allowCrossSessionPersist)
+    ) {
       return nextSession;
     }
     await aiChatRepository.saveSession(nextSession);
-    if (cur.options.surfaceMode === 'workbench') {
+    if (
+      cur.options.surfaceMode === 'workbench'
+      && nextSession.id === currentSessionId
+      && !cur.state.incognito
+    ) {
       writeLastWorkbenchAIChatSessionId(nextSession.id);
     }
     return nextSession;
@@ -1125,7 +1165,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const refreshSessionsAndExecutions = useCallback(async () => {
     const cur = latestRef.current;
-    if (!cur.options.isSurfaceActive || cur.state.incognito) {
+    if (!lifecycleRef.current.mounted || !cur.options.isSurfaceActive || cur.state.incognito) {
       return;
     }
     try {
@@ -1133,6 +1173,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         aiChatRepository.readActiveSessions(),
         aiChatRepository.readAllExecutions().catch(() => null),
       ]);
+      if (!lifecycleRef.current.mounted || latestRef.current.state.incognito) {
+        return;
+      }
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
         sessions,
@@ -1181,7 +1224,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const handleSelectConversation = useCallback(async (session: AIChatSession) => {
     const cur = latestRef.current;
-    if (isTurnBusy() || session.id === cur.state.activeSession?.id) {
+    if (
+      isTurnBusy()
+      || isIncognitoChatSessionId(session.id)
+      || (!cur.state.incognito && session.id === cur.state.activeSession?.id)
+    ) {
       return;
     }
     const lc = lifecycleRef.current;
@@ -1191,7 +1238,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         aiChatRepository.readMessages(session.id),
         aiChatRepository.readExecutions(session.id),
       ]);
-      if (seq !== lc.sessionLoadSeq || isTurnBusy()) {
+      if (seq !== lc.sessionLoadSeq || isTurnBusy() || !lc.mounted) {
         return;
       }
 
@@ -1232,6 +1279,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       const persistedReplyLength = session.runtimeSettings?.replyLength;
       lc.hasExplicitSessionReplyLength = Boolean(persistedReplyLength);
 
+      // 无痕模式下选择历史持久化会话时：显式干净退出无痕态并清理无痕待审批单，绝不把持久化会话混入无痕态。
+      if (latestRef.current.state.incognito) {
+        latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+        lc.preIncognitoSession = null;
+      }
       latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
       dispatch({
         type: 'HYDRATE_SESSION_BUNDLE',
@@ -1245,14 +1297,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         chatReasoningEffort: nextRuntimeSettings.reasoningEffort ?? 'default',
         chatReplyLength: persistedReplyLength ?? latestRef.current.options.defaultReplyLength,
         chatToolState: normalizeChatToolState(session.toolState),
+        incognito: false,
+        incognitoPinStreamLayout: false,
       });
       dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
 
-      if (!latestRef.current.state.incognito) {
-        writeAIChatActiveSessionId(latestRef.current.chatTopicKey, session.id);
-        if (latestRef.current.options.surfaceMode === 'workbench') {
-          writeLastWorkbenchAIChatSessionId(session.id);
-        }
+      writeAIChatActiveSessionId(latestRef.current.chatTopicKey, session.id);
+      if (latestRef.current.options.surfaceMode === 'workbench') {
+        writeLastWorkbenchAIChatSessionId(session.id);
       }
     } catch {
       // 读取失败保持当前会话不动
@@ -1266,8 +1318,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
     const lc = lifecycleRef.current;
     lc.sessionLoadSeq += 1;
+    const isIncognito = cur.state.incognito;
+    if (isIncognito) {
+      cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+    }
     const nextSession = createTransientAIChatSession({
-      id: createEphemeralAIChatSessionId(cur.chatTopicKey),
+      id: isIncognito
+        ? createIncognitoAIChatSessionId()
+        : createEphemeralAIChatSessionId(cur.chatTopicKey),
       topicKey: cur.chatTopicKey,
       activeDate: cur.effectiveActiveDate,
       runtimeSettings: {
@@ -1294,10 +1352,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       inspectorSelection: null,
       ...(cur.options.normalizedModel ? { chatModel: cur.options.normalizedModel } : {}),
       chatReplyLength: cur.options.defaultReplyLength,
+      ...(isIncognito ? { incognito: true, incognitoPinStreamLayout: false } : {}),
     });
     dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
 
-    if (!cur.state.incognito) {
+    if (!isIncognito) {
       writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
       if (cur.options.surfaceMode === 'workbench') {
         writeLastWorkbenchAIChatSessionId(nextSession.id);
@@ -1313,20 +1372,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (!trimmedTitle) {
       return;
     }
-    if (isTurnBusy()) {
-      return;
-    }
-
     const cur = latestRef.current;
-    if (cur.state.incognito && cur.state.activeSession?.id === sessionId) {
-      dispatch({
-        type: 'UPDATE_ACTIVE_SESSION',
-        updater: (current) => (
-          current && current.id === sessionId
-            ? { ...current, title: trimmedTitle }
-            : current
-        ),
-      });
+    if (isTurnBusy() || cur.state.incognito || isIncognitoChatSessionId(sessionId)) {
       return;
     }
 
@@ -1370,7 +1417,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
     const cur = latestRef.current;
-    if (isTurnBusy() || cur.state.incognito) {
+    if (isTurnBusy() || cur.state.incognito || isIncognitoChatSessionId(sessionId)) {
       return;
     }
 
@@ -1429,7 +1476,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   }, [isTurnBusy, markSyncTriggeredThisTurn]);
 
   const handleDeleteConversation = useCallback(async (sessionId: string): Promise<void> => {
-    if (isTurnBusy()) {
+    if (isTurnBusy() || latestRef.current.state.incognito || isIncognitoChatSessionId(sessionId)) {
       return;
     }
 
@@ -1445,6 +1492,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
 
     await aiChatRepository.archiveSession(sessionId, new Date().toISOString());
+    latestRef.current.options.bridgeCallbacksRef?.current?.clearPersistRetryForSession?.(sessionId);
 
     let nextSessions: AIChatSession[];
     try {
@@ -1540,6 +1588,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
     const lc = lifecycleRef.current;
+    lc.sessionLoadSeq += 1;
     if (cur.state.incognito) {
       cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
@@ -1557,7 +1606,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.preIncognitoSession = cur.state.activeSession;
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const incognitoSession = createTransientAIChatSession({
-        id: `incognito:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+        id: createIncognitoAIChatSessionId(),
         topicKey: cur.chatTopicKey,
         activeDate: cur.effectiveActiveDate,
         runtimeSettings: cur.chatRuntimeSettings,

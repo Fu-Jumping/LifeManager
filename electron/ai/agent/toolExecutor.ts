@@ -84,6 +84,8 @@ interface SingleToolExecutionResult {
   draft?: AgentPendingActionDraft;
   outcome?: AgentToolExecutionOutcome;
   userFacingError?: string;
+  /** 写操作在中止信号到达前已完成提交：结果已保留以便记录 undoToken 与 committedMutations，调用方随后应停止后续步骤。 */
+  abortedAfterCommit?: boolean;
 }
 
 /**
@@ -167,7 +169,15 @@ const executeSingleToolCall = async (params: {
     };
   }
 
-  if (effectiveSignal?.aborted) {
+  const isCommittedWrite =
+    outcome.kind === 'ok'
+    && (
+      deps.toolBus.getTool(toolName)?.readOnly !== true
+      || Boolean(outcome.undoToken)
+      || (Array.isArray(outcome.mutatedCollections) && outcome.mutatedCollections.length > 0)
+    );
+
+  if (effectiveSignal?.aborted && !isCommittedWrite) {
     return { kind: 'cancelled' };
   }
 
@@ -202,6 +212,7 @@ const executeSingleToolCall = async (params: {
         outcome,
         hasModifiedArgs ? { userModifiedArgs } : undefined,
       ),
+      ...(effectiveSignal?.aborted ? { abortedAfterCommit: true } : {}),
     };
   }
 
@@ -560,6 +571,9 @@ export const executeToolCallBatch = async (params: {
         invalidateReadCacheByMutations(state.readCache, res.outcome.mutatedCollections);
       }
       if (res.message) toolMessageByIndex.set(callIndex, res.message);
+      if (res.abortedAfterCommit || effectiveSignal?.aborted) {
+        aborted = true;
+      }
       return;
     }
     if (res.kind === 'needs_approval' && res.draft) {
@@ -632,6 +646,8 @@ export interface ExecuteApprovedDraftsResult {
   toolResultByCallId: Map<string, Extract<AgentMessage, { role: 'tool' }>>;
   approvalOutcomeLines: string[];
   anyWriteSucceeded: boolean;
+  /** 至少有一条已批准操作实际进入并完成了执行（区别于仅记录用户取消勾选的草稿）。 */
+  anyApprovedExecuted: boolean;
   cancelled: boolean;
 }
 
@@ -663,10 +679,11 @@ export const executeApprovedPendingDrafts = async (params: {
   const toolResultByCallId = new Map<string, Extract<AgentMessage, { role: 'tool' }>>();
   const approvalOutcomeLines: string[] = [];
   let anyWriteSucceeded = false;
+  let anyApprovedExecuted = false;
 
   for (const draft of pendingActions) {
     if (effectiveSignal?.aborted) {
-      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: true };
+      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
     }
 
     if (!approvedSet.has(draft.toolCallId)) {
@@ -716,13 +733,23 @@ export const executeApprovedPendingDrafts = async (params: {
     });
 
     if (res.kind === 'cancelled') {
-      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: true };
+      return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
     }
+    anyApprovedExecuted = true;
     if (res.message) toolResultByCallId.set(draft.toolCallId, res.message);
 
     if (res.kind === 'ok' && res.outcome?.kind === 'ok') {
-      if (deps.toolBus.getTool(draft.toolName)?.readOnly !== true) anyWriteSucceeded = true;
+      if (
+        deps.toolBus.getTool(draft.toolName)?.readOnly !== true
+        || Boolean(res.outcome.undoToken)
+        || (Array.isArray(res.outcome.mutatedCollections) && res.outcome.mutatedCollections.length > 0)
+      ) {
+        anyWriteSucceeded = true;
+      }
       approvalOutcomeLines.push(`- 已批准并执行成功：${formatToolDisplayName(draft.toolName)}（${res.outcome.summary || '已完成'}）`);
+      if (res.abortedAfterCommit || effectiveSignal?.aborted) {
+        return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: true };
+      }
     } else if (res.kind === 'blocked' && res.outcome?.kind === 'blocked') {
       approvalOutcomeLines.push(`- 已批准但被拦截：${formatToolDisplayName(draft.toolName)}（${res.userFacingError || '已拦截'}）`);
     } else if (res.kind === 'failed') {
@@ -730,5 +757,5 @@ export const executeApprovedPendingDrafts = async (params: {
     }
   }
 
-  return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, cancelled: false };
+  return { toolResultByCallId, approvalOutcomeLines, anyWriteSucceeded, anyApprovedExecuted, cancelled: false };
 };

@@ -452,6 +452,7 @@ const parseBareInvokesFromContent = (
     }
 
     let normalizedArgs: Record<string, unknown> = args;
+    let bodyParseError: string | undefined;
     if (!hasParamTag) {
       const trimmedBody = body.trim();
       const isPlaceholderName = DSML_PLACEHOLDER_INVOKE_NAMES.has(resolvedName.toLowerCase());
@@ -459,6 +460,7 @@ const parseBareInvokesFromContent = (
         continue;
       }
       if (trimmedBody) {
+        const cleanedBody = stripOuterMarkdownFence(trimmedBody);
         try {
           const parsedBody = parseJsonObjectLenient(trimmedBody);
           if (isPlainObject(parsedBody)) {
@@ -473,7 +475,10 @@ const parseBareInvokesFromContent = (
               normalizedArgs = parsedBody;
             }
           }
-        } catch {
+        } catch (error) {
+          if (cleanedBody.startsWith('{')) {
+            bodyParseError = error instanceof Error ? error.message : 'Invalid JSON in XML invoke block';
+          }
           // 非 JSON 正文保持既有空对象回退行为
         }
       }
@@ -486,6 +491,13 @@ const parseBareInvokesFromContent = (
         name: '',
         argumentsRaw: body,
         parseError: 'Missing tool name in XML invoke block',
+      });
+    } else if (bodyParseError) {
+      toolCalls.push({
+        id,
+        name: resolvedName,
+        argumentsRaw: body.trim(),
+        parseError: bodyParseError,
       });
     } else {
       toolCalls.push({
@@ -558,6 +570,7 @@ const parseDsmlInvokesFromContent = (
     }
 
     let normalizedArgs: Record<string, unknown> = args;
+    let bodyParseError: string | undefined;
     if (!hasParamTag) {
       const trimmedBody = body.trim();
       const isPlaceholderName = DSML_PLACEHOLDER_INVOKE_NAMES.has(resolvedName.toLowerCase());
@@ -565,6 +578,7 @@ const parseDsmlInvokesFromContent = (
         continue;
       }
       if (trimmedBody) {
+        const cleanedBody = stripOuterMarkdownFence(trimmedBody);
         try {
           const parsedBody = parseJsonObjectLenient(trimmedBody);
           if (isPlainObject(parsedBody)) {
@@ -582,7 +596,10 @@ const parseDsmlInvokesFromContent = (
                   if (isPlainObject(nestedArgs)) {
                     normalizedArgs = nestedArgs;
                   }
-                } catch {
+                } catch (error) {
+                  if (stripOuterMarkdownFence(parsedBody.arguments).startsWith('{')) {
+                    bodyParseError = error instanceof Error ? error.message : 'Invalid JSON arguments in DSML invoke block';
+                  }
                   normalizedArgs = {};
                 }
               } else {
@@ -592,7 +609,10 @@ const parseDsmlInvokesFromContent = (
               normalizedArgs = parsedBody;
             }
           }
-        } catch {
+        } catch (error) {
+          if (cleanedBody.startsWith('{')) {
+            bodyParseError = error instanceof Error ? error.message : 'Invalid JSON in DSML invoke block';
+          }
           // 非 JSON 正文保持既有空对象回退行为
         }
       }
@@ -621,6 +641,13 @@ const parseDsmlInvokesFromContent = (
         name: '',
         argumentsRaw: body,
         parseError: 'Missing tool name in DSML invoke block',
+      });
+    } else if (bodyParseError) {
+      toolCalls.push({
+        id,
+        name: resolvedName,
+        argumentsRaw: body.trim(),
+        parseError: bodyParseError,
       });
     } else {
       toolCalls.push({

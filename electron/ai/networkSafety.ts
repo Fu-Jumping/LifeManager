@@ -84,8 +84,54 @@ const isBlockedIpv4Octets = (
   return false;
 };
 
-const isCloudMetadataOrLinkLocalIpv4 = ([a, b]: [number, number, number, number]): boolean =>
-  (a === 169 && b === 254) || a === 0;
+const isCloudMetadataOrLinkLocalIpv4 = ([a, b, c, d]: [number, number, number, number]): boolean =>
+  (a === 169 && b === 254)
+  || a === 0
+  || (a === 100 && b === 100 && c === 100 && d === 200);
+
+const isAwsIpv6Imds = (groups: readonly number[]): boolean =>
+  groups[0] === 0xfd00
+  && groups[1] === 0x0ec2
+  && groups[2] === 0
+  && groups[3] === 0
+  && groups[4] === 0
+  && groups[5] === 0
+  && groups[6] === 0
+  && groups[7] === 0x0254;
+
+const isIpv4MappedIpv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0
+  && groups[1] === 0
+  && groups[2] === 0
+  && groups[3] === 0
+  && groups[4] === 0
+  && groups[5] === 0xffff;
+
+/** RFC 4291 已废弃的 IPv4-compatible IPv6（`::x.x.x.x`，排除未指定地址 `::` 与回环 `::1`）。 */
+const isIpv4CompatibleIpv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0
+  && groups[1] === 0
+  && groups[2] === 0
+  && groups[3] === 0
+  && groups[4] === 0
+  && groups[5] === 0
+  && !(groups[6] === 0 && (groups[7] === 0 || groups[7] === 1));
+
+const extractTrailingIpv4Octets = (groups: readonly number[]): [number, number, number, number] => [
+  (groups[6]! >> 8) & 0xff,
+  groups[6]! & 0xff,
+  (groups[7]! >> 8) & 0xff,
+  groups[7]! & 0xff,
+];
+
+const isDeprecatedIpv4CompatibleIpv6Host = (hostname: string): boolean => {
+  const host = normalizeHostCandidate(hostname);
+  if (!host || net.isIP(host) !== 6) {
+    return false;
+  }
+  const groups = expandIpv6Groups(host);
+  return groups ? isIpv4CompatibleIpv6(groups) : false;
+};
 
 export const isLoopbackHost = (hostname: string): boolean => {
   const host = normalizeHostCandidate(hostname);
@@ -127,6 +173,9 @@ export const isPrivateOrRestrictedHost = (hostname: string): boolean => {
     host === 'localhost'
     || host.endsWith('.localhost')
     || host === 'metadata.google.internal'
+    || host.endsWith('.metadata.google.internal')
+    || host === 'metadata.goog'
+    || host.endsWith('.metadata.goog')
     || host.endsWith('.internal')
   ) {
     return true;
@@ -145,17 +194,10 @@ export const isPrivateOrRestrictedHost = (hostname: string): boolean => {
     if (groups.every((g) => g === 0)) return true; // ::
     if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
     if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
-    if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (含 fd00:ec2::254)
     if (groups[0] === 0xff00 || (groups[0]! & 0xff00) === 0xff00) return true; // multicast
-    const isIpv4Mapped = groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff;
-    if (isIpv4Mapped) {
-      const octets: [number, number, number, number] = [
-        (groups[6]! >> 8) & 0xff,
-        groups[6]! & 0xff,
-        (groups[7]! >> 8) & 0xff,
-        groups[7]! & 0xff,
-      ];
-      return isBlockedIpv4Octets(octets, { allowLoopback: false });
+    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups)) {
+      return isBlockedIpv4Octets(extractTrailingIpv4Octets(groups), { allowLoopback: false });
     }
     return false;
   }
@@ -170,8 +212,11 @@ export const isCloudMetadataOrLinkLocalHost = (hostname: string): boolean => {
   }
   if (
     host === 'metadata.google.internal'
+    || host.endsWith('.metadata.google.internal')
     || host === 'metadata.goog'
+    || host.endsWith('.metadata.goog')
     || host === '169.254.169.254'
+    || host === '100.100.100.200'
     || host === '0.0.0.0'
   ) {
     return true;
@@ -188,15 +233,9 @@ export const isCloudMetadataOrLinkLocalHost = (hostname: string): boolean => {
     }
     if (groups.every((g) => g === 0)) return true; // ::
     if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
-    const isIpv4Mapped = groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff;
-    if (isIpv4Mapped) {
-      const octets: [number, number, number, number] = [
-        (groups[6]! >> 8) & 0xff,
-        groups[6]! & 0xff,
-        (groups[7]! >> 8) & 0xff,
-        groups[7]! & 0xff,
-      ];
-      return isCloudMetadataOrLinkLocalIpv4(octets);
+    if (isAwsIpv6Imds(groups)) return true; // AWS IPv6 IMDS fd00:ec2::254
+    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups)) {
+      return isCloudMetadataOrLinkLocalIpv4(extractTrailingIpv4Octets(groups));
     }
   }
   return false;
@@ -205,7 +244,7 @@ export const isCloudMetadataOrLinkLocalHost = (hostname: string): boolean => {
 /**
  * 校验 AI 服务商 baseUrl：
  * 允许 https 以及本地回环 http（兼容 Ollama / LM Studio），
- * 拦截危险协议、内嵌账密、以及链路本地/云元数据地址。
+ * 拦截危险协议、内嵌账密、非回环明文 http、废弃的 IPv4-compatible IPv6，以及链路本地/云元数据地址。
  */
 export const validateAiProviderBaseUrl = (rawUrl: unknown): string => {
   if (typeof rawUrl !== 'string') {
@@ -227,8 +266,15 @@ export const validateAiProviderBaseUrl = (rawUrl: unknown): string => {
   if (parsed.username || parsed.password) {
     throw new Error('AI 服务地址不支持在网址中内嵌账号或密码');
   }
-  if (!parsed.hostname || isCloudMetadataOrLinkLocalHost(parsed.hostname)) {
-    throw new Error('AI 服务地址不允许指向链路本地或系统元数据地址');
+  if (
+    !parsed.hostname
+    || isCloudMetadataOrLinkLocalHost(parsed.hostname)
+    || isDeprecatedIpv4CompatibleIpv6Host(parsed.hostname)
+  ) {
+    throw new Error('AI 服务地址不允许指向链路本地、系统元数据或已废弃的兼容 IPv6 地址');
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new Error('远程 AI 服务地址必须使用 https，仅本地回环地址（localhost / 127.0.0.1 / [::1]）允许使用 http');
   }
   return trimmed;
 };

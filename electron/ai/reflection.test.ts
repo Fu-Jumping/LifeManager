@@ -687,4 +687,74 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
     expect(result.letter.lastWeekReviewComment).not.toContain('——');
     expect(result.letter.encouragement).not.toContain('——');
   });
+
+  it('AIBE-2: blocks SSRF, metadata, embedded-credential, IPv4-compatible IPv6, and non-loopback http URLs before network calls while allowing loopback http', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse(200, {
+        id: 'resp_local',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: '本周睡眠记录完整。',
+              dataStatus: 'sufficient',
+              evidence: ['睡眠 03-09 至 03-15'],
+            },
+          ],
+          suggestedAction: { title: '继续保持规律作息' },
+          lastWeekReviewComment: '',
+          encouragement: '做得不错。',
+        }),
+      }),
+    );
+
+    const blockedUrls = [
+      'http://169.254.169.254/latest',
+      'http://metadata.google.internal/v1',
+      'https://[fd00:ec2::254]/v1',
+      'https://100.100.100.200/v1',
+      'http://0.0.0.0:8080/v1',
+      'https://[::169.254.169.254]/v1',
+      'https://[::127.0.0.1]/v1',
+      'https://user:pass@evil.example/v1',
+      'http://evil.example/v1',
+    ];
+
+    for (const baseUrl of blockedUrls) {
+      const res = await generateReflectionLetterWithAI(
+        {
+          providerPreset: 'custom-openai-compatible',
+          baseUrl,
+          model: 'test-model',
+          currentDate: '2026-03-15',
+          timezone: 'Asia/Shanghai',
+          weekPack: createWeekPack(),
+        },
+        {
+          apiKey: 'sk-secret',
+          registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        },
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error?.code).toBe('missing-base-url');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const localRes = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'custom-openai-compatible',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'ollama',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+    expect(localRes.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

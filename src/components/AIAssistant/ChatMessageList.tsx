@@ -1272,6 +1272,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             messageId={message.id}
             executions={completedCardExecutions}
             busyExecutionIds={shared.busyExecutionIds}
+            navigationDisabled={Boolean(shared.busy)}
             onUndoExecution={shared.onUndoExecution}
             onUndoMultipleExecutions={shared.onUndoMultipleExecutions}
             onNavigateToTarget={shared.onNavigateToExecutionTarget}

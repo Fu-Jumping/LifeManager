@@ -27,6 +27,7 @@ import {
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from '../providerRegistry';
+import { validateAiProviderBaseUrl } from '../networkSafety';
 import {
   AI_RUN_CANCELLED_MESSAGE,
   isAIRunCancelledError,
@@ -480,6 +481,20 @@ export const validateProviderPreflight = (
     };
   }
 
+  let validatedBaseUrl: string;
+  try {
+    validatedBaseUrl = validateAiProviderBaseUrl(normalizedBaseUrl);
+  } catch (err) {
+    return {
+      ok: false,
+      error: {
+        code: 'missing-base-url',
+        message: err instanceof Error ? err.message : '请先在设置中填写有效的服务地址',
+        retryable: false,
+      },
+    };
+  }
+
   const normalizedModel = normalizeOptionalString(config.model);
   if (!normalizedModel) {
     return {
@@ -496,7 +511,7 @@ export const validateProviderPreflight = (
     ok: true,
     value: {
       presetKind: preset.kind,
-      normalizedBaseUrl,
+      normalizedBaseUrl: validatedBaseUrl,
       normalizedModel,
       apiKey,
     },

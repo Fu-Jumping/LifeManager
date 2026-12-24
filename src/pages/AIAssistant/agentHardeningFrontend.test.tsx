@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  applyChatCollectionMutation,
+  isIncognitoChatSessionId,
   pruneUnreachableProposalsAndExecutions,
   readFromChatCollections,
 } from '../../shared/ai/chatCollections';
 import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
+import { CompletedActionsCard } from '../../components/AIAssistant/CompletedActionsCard';
 import { createStreamDeltaPump } from '../../components/AIAssistant/streamDeltaPump';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
-import type { AIActionExecution, AIChatMessage } from '../../types/ai';
+import type { AIActionExecution, AIChatMessage, AIChatSession } from '../../types/ai';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
 
 describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
@@ -239,5 +242,140 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
     await new Promise((resolve) => setTimeout(resolve, 180));
     expect(snapshots[snapshots.length - 1]?.text).toBe('这是平滑流式输出的一段完整中文回复内容。');
     pump.clearTimer();
+  });
+
+  it('AIFE-6: rejects incognito session mutations in chatCollections and filters stray incognito sessions from activeSessions', () => {
+    expect(isIncognitoChatSessionId('incognito:12345')).toBe(true);
+    expect(isIncognitoChatSessionId('ai-chat-session:main')).toBe(false);
+
+    const incognitoSession: AIChatSession = {
+      id: 'incognito:12345',
+      title: '无痕对话',
+      source: 'ai-assistant',
+      createdAt: '2026-12-24T09:00:00.000Z',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+      archivedAt: null,
+    };
+    const normalSession: AIChatSession = {
+      id: 'session-normal-1',
+      title: '普通对话',
+      source: 'ai-assistant',
+      createdAt: '2026-12-24T09:00:00.000Z',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+      archivedAt: null,
+    };
+
+    expect(() =>
+      applyChatCollectionMutation({}, { type: 'saveSession', session: incognitoSession }),
+    ).toThrow(/incognito/i);
+    expect(() =>
+      applyChatCollectionMutation({}, {
+        type: 'appendMessage',
+        message: {
+          id: 'm-incog',
+          sessionId: 'incognito:12345',
+          role: 'user',
+          createdAt: '2026-12-24T09:00:00.000Z',
+          text: '秘密内容',
+          status: 'complete',
+          blocks: [{ kind: 'text', text: '秘密内容' }],
+        },
+      }),
+    ).toThrow(/incognito/i);
+    expect(() =>
+      applyChatCollectionMutation({}, {
+        type: 'saveExecution',
+        execution: {
+          id: 'exec-incog',
+          proposalId: 'agent-call:incog',
+          sessionId: 'incognito:12345',
+          executedAt: '2026-12-24T09:00:00.000Z',
+          executor: 'auto',
+          commandName: 'task.create',
+          resultSummary: '测试',
+          undoAvailable: true,
+        },
+      }),
+    ).toThrow(/incognito/i);
+    expect(() =>
+      applyChatCollectionMutation({}, { type: 'renameSession', sessionId: 'incognito:12345', title: '新名' }),
+    ).toThrow(/incognito/i);
+
+    const activeSessions = readFromChatCollections(
+      { aiChatSessions: [incognitoSession, normalSession] },
+      { target: 'activeSessions' },
+    );
+    expect(activeSessions.map((s) => s.id)).toEqual(['session-normal-1']);
+  });
+
+  it('AIFE-2 & AIFE-5: CompletedActionsCard locks all item undo buttons while any card item is undoing and disables navigation while chatBusy', () => {
+    const onUndoExecution = vi.fn();
+    const onUndoMultipleExecutions = vi.fn();
+    const onNavigateToTarget = vi.fn();
+    const executions: AIActionExecution[] = [
+      {
+        id: 'exec-1',
+        proposalId: 'agent-call:1',
+        sessionId: 'sess-1',
+        messageId: 'msg-1',
+        executedAt: '2026-12-24T09:00:00.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已新建待办一',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-2',
+        proposalId: 'agent-call:2',
+        sessionId: 'sess-1',
+        messageId: 'msg-1',
+        executedAt: '2026-12-24T09:00:01.000Z',
+        executor: 'auto',
+        commandName: 'task.updateFields',
+        resultSummary: '已更新待办一',
+        undoAvailable: true,
+      },
+    ];
+
+    const { rerender } = render(
+      <CompletedActionsCard
+        messageId="msg-1"
+        executions={executions}
+        busyExecutionIds={new Set(['exec-2'])}
+        onUndoExecution={onUndoExecution}
+        onUndoMultipleExecutions={onUndoMultipleExecutions}
+        onNavigateToTarget={onNavigateToTarget}
+      />,
+    );
+
+    // exec-2 正在撤销时，同卡「全部撤销」、所有单条「撤销」（含 exec-1）以及「去查看」均禁用
+    expect(screen.getByTestId('ai-completed-actions-undo-all')).toBeDisabled();
+    expect(screen.getByTestId('ai-completed-action-undo-exec-1')).toBeDisabled();
+    expect(screen.getByTestId('ai-completed-action-undo-exec-2')).toBeDisabled();
+    expect(screen.getByTestId('ai-completed-action-open-exec-1')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('ai-completed-actions-undo-all'));
+    fireEvent.click(screen.getByTestId('ai-completed-action-undo-exec-1'));
+    fireEvent.click(screen.getByTestId('ai-completed-action-open-exec-1'));
+    expect(onUndoMultipleExecutions).not.toHaveBeenCalled();
+    expect(onUndoExecution).not.toHaveBeenCalled();
+    expect(onNavigateToTarget).not.toHaveBeenCalled();
+
+    // 空闲撤销但 chatBusy（navigationDisabled=true）时：「去查看」禁用，防止中断在途流式回合
+    rerender(
+      <CompletedActionsCard
+        messageId="msg-1"
+        executions={executions}
+        busyExecutionIds={new Set()}
+        navigationDisabled
+        onUndoExecution={onUndoExecution}
+        onUndoMultipleExecutions={onUndoMultipleExecutions}
+        onNavigateToTarget={onNavigateToTarget}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-completed-action-open-exec-1')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('ai-completed-action-open-exec-1'));
+    expect(onNavigateToTarget).not.toHaveBeenCalled();
   });
 });

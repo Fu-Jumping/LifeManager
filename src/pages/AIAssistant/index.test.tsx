@@ -1212,4 +1212,343 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     });
     expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();
   });
+
+  it('AIFE-5: serializes LIFO batch undo strictly across rapid double-click and blocks mid-batch single-item undo', async () => {
+    const session = createSession({ id: 'session-lifo-lock', title: '批量撤销串行锁测试' });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-lifo-1',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:00.000Z',
+        text: '已连续执行三项写入操作。',
+        blocks: [{ kind: 'text', text: '已连续执行三项写入操作。' }],
+        status: 'complete',
+      },
+    ];
+    dbSnapshot.aiActionExecutions = [
+      {
+        id: 'exec-lifo-1',
+        proposalId: 'agent-call:lifo-1',
+        sessionId: session.id,
+        messageId: 'msg-lifo-1',
+        runId: 'run-lifo-1',
+        executedAt: '2026-12-24T09:00:01.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '第一步：新建待办',
+        undoAvailable: true,
+        undoPayload: { kind: 'agent.undoToken', undoToken: 'tok-1', toolName: 'task.create' },
+      },
+      {
+        id: 'exec-lifo-2',
+        proposalId: 'agent-call:lifo-2',
+        sessionId: session.id,
+        messageId: 'msg-lifo-1',
+        runId: 'run-lifo-1',
+        executedAt: '2026-12-24T09:00:02.000Z',
+        executor: 'auto',
+        commandName: 'task.updateFields',
+        resultSummary: '第二步：修改标题',
+        undoAvailable: true,
+        undoPayload: { kind: 'agent.undoToken', undoToken: 'tok-2', toolName: 'task.updateFields' },
+      },
+      {
+        id: 'exec-lifo-3',
+        proposalId: 'agent-call:lifo-3',
+        sessionId: session.id,
+        messageId: 'msg-lifo-1',
+        runId: 'run-lifo-1',
+        executedAt: '2026-12-24T09:00:03.000Z',
+        executor: 'auto',
+        commandName: 'task.markStatus',
+        resultSummary: '第三步：标记完成',
+        undoAvailable: true,
+        undoPayload: { kind: 'agent.undoToken', undoToken: 'tok-3', toolName: 'task.markStatus' },
+      },
+    ];
+
+    const callOrder: string[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers = new Map<string, () => void>();
+
+    setupElectronApi(dbSnapshot, {
+      aiAgentUndo: vi.fn(async (input: { undoToken: string }) => {
+        callOrder.push(input.undoToken);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise<void>((resolve) => {
+          resolvers.set(input.undoToken, resolve);
+        });
+        inFlight -= 1;
+        return { ok: true, message: `已撤销 ${input.undoToken}` };
+      }),
+    });
+
+    renderPage();
+    expect(await screen.findByText('已连续执行三项写入操作。')).toBeInTheDocument();
+
+    const undoAllBtn = screen.getByTestId('ai-completed-actions-undo-all');
+    const singleUndo1 = screen.getByTestId('ai-completed-action-undo-exec-lifo-1');
+    const singleUndo2 = screen.getByTestId('ai-completed-action-undo-exec-lifo-2');
+    const singleUndo3 = screen.getByTestId('ai-completed-action-undo-exec-lifo-3');
+
+    // 同一帧连续双击「全部撤销」+ 企图穿插点击单条撤销：只能启动最末项 tok-3
+    await act(async () => {
+      fireEvent.click(undoAllBtn);
+      fireEvent.click(undoAllBtn);
+      fireEvent.click(singleUndo1);
+    });
+
+    expect(callOrder).toEqual(['tok-3']);
+    expect(maxInFlight).toBe(1);
+    expect(undoAllBtn).toBeDisabled();
+    expect(singleUndo1).toBeDisabled();
+    expect(singleUndo2).toBeDisabled();
+    expect(singleUndo3).toBeDisabled();
+
+    // 放行 tok-3 -> 严格按 LIFO 进入 tok-2
+    await act(async () => {
+      resolvers.get('tok-3')?.();
+    });
+    await waitFor(() => {
+      expect(callOrder).toEqual(['tok-3', 'tok-2']);
+    });
+    expect(maxInFlight).toBe(1);
+    expect(screen.getByTestId('ai-completed-action-undo-exec-lifo-1')).toBeDisabled();
+
+    // 放行 tok-2 -> 严格按 LIFO 进入 tok-1
+    await act(async () => {
+      resolvers.get('tok-2')?.();
+    });
+    await waitFor(() => {
+      expect(callOrder).toEqual(['tok-3', 'tok-2', 'tok-1']);
+    });
+
+    await act(async () => {
+      resolvers.get('tok-1')?.();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-completed-actions-card')).toHaveAttribute('data-all-undone', 'true');
+    });
+    expect(maxInFlight).toBe(1);
+    expect(callOrder).toEqual(['tok-3', 'tok-2', 'tok-1']);
+  });
+
+  it('AIFE-6: retries resume and turn persistence strictly into original targetSessionId without blank resumed-user ghosts, cross-session deadlock, or incognito writes', async () => {
+    const session1 = createSession({
+      id: 'session-retry-1',
+      title: '会话一',
+      updatedAt: '2026-12-24T10:00:00.000Z',
+    });
+    const session2 = createSession({
+      id: 'session-retry-2',
+      title: '会话二',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session1, session2];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-r1-assist',
+        sessionId: session1.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        text: '会话一待审批初始回复',
+        blocks: [{ kind: 'text', text: '会话一待审批初始回复' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-r2-assist',
+        sessionId: session2.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:00.000Z',
+        text: '会话二待审批初始回复',
+        blocks: [{ kind: 'text', text: '会话二待审批初始回复' }],
+        status: 'complete',
+      },
+    ];
+
+    const pendingRunsStore: AgentPendingRunSummary[] = [
+      {
+        runId: 'run-retry-s1',
+        sessionId: session1.id,
+        assistantMessageId: 'msg-r1-assist',
+        status: 'awaiting_approval',
+        expiresAt: '2026-12-25T10:00:00.000Z',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        updatedAt: '2026-12-24T10:00:00.000Z',
+        pendingActions: [
+          {
+            toolCallId: 'tc-r1',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: '会话一待办',
+            summary: '会话一待办',
+            args: { title: '会话一待办' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-r1',
+          },
+        ],
+      },
+      {
+        runId: 'run-retry-s2',
+        sessionId: session2.id,
+        assistantMessageId: 'msg-r2-assist',
+        status: 'awaiting_approval',
+        expiresAt: '2026-12-25T09:00:00.000Z',
+        createdAt: '2026-12-24T09:00:00.000Z',
+        updatedAt: '2026-12-24T09:00:00.000Z',
+        pendingActions: [
+          {
+            toolCallId: 'tc-r2',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: '会话二待办',
+            summary: '会话二待办',
+            args: { title: '会话二待办' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-r2',
+          },
+        ],
+      },
+    ];
+
+    let failDbWrite = true;
+    setupElectronApi(dbSnapshot, {
+      pendingRuns: pendingRunsStore,
+      aiAgentRun: vi.fn(async (input) => createCompletedResult(input, {
+        replyText: '会话一普通发送但初次落库失败',
+      })),
+      aiAgentResume: vi.fn(async (input: { runId: string }) => {
+        const idx = pendingRunsStore.findIndex((r) => r.runId === input.runId);
+        const matched = idx >= 0 ? pendingRunsStore.splice(idx, 1)[0] : undefined;
+        return createCompletedResult(
+          {
+            sessionId: matched?.sessionId ?? session1.id,
+            assistantMessageId: matched?.assistantMessageId ?? 'msg-r1-assist',
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+            input: '',
+          },
+          {
+            runId: input.runId,
+            replyText: matched?.sessionId === session2.id ? '会话二审批已完成' : '会话一审批已完成',
+            toolTrace: [
+              {
+                toolCallId: matched?.sessionId === session2.id ? 'tc-r2' : 'tc-r1',
+                toolName: 'task.create',
+                step: 1,
+                riskTier: 'tier_b',
+                status: 'succeeded',
+                argumentSummary: 'ok',
+                resultSummary: matched?.sessionId === session2.id ? '已建会话二待办' : '已建会话一待办',
+                undoToken: matched?.sessionId === session2.id ? 'tok-r2' : 'tok-r1',
+                durationMs: 5,
+              },
+            ],
+          },
+        );
+      }),
+      dbChatMutate: async (mutation) => {
+        if (
+          failDbWrite
+          && (mutation.type === 'patchMessage' || mutation.type === 'appendMessage')
+        ) {
+          throw new Error('SQLite busy');
+        }
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.collections);
+        return {
+          changedKeys: applied.changedKeys,
+          collections: applied.collections,
+        };
+      },
+    });
+
+    renderPage();
+    expect(await screen.findByText('会话一待审批初始回复')).toBeInTheDocument();
+
+    // 1. 会话一审批恢复遇落库失败 + 会话一新发送遇落库失败
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    expect(await screen.findByTestId('ai-chat-persist-warning')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: 'AI 输入' }), {
+        target: { value: '会话一待重试发送消息' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    expect(await screen.findByText('会话一普通发送但初次落库失败')).toBeInTheDocument();
+
+    // 2. 切到会话二并让会话二审批恢复同样遇落库失败（两会话均有 resume-patch 挂起）
+    const sidebarItems = await screen.findAllByTestId('ai-chat-sidebar-item');
+    const session2Btn = sidebarItems.find((item) => item.dataset.sessionId === session2.id);
+    await act(async () => {
+      fireEvent.click(session2Btn!);
+    });
+    expect(await screen.findByText('会话二待审批初始回复')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
+    });
+    expect(await screen.findByText('会话二审批已完成')).toBeInTheDocument();
+
+    // 3. 切入无痕模式：重试保存横幅必须隐藏，杜绝在无痕态触发任何落库
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-composer-incognito-toggle'));
+    });
+    expect(screen.queryByTestId('ai-chat-persist-warning')).not.toBeInTheDocument();
+
+    // 4. 退出无痕回到会话二，解除 DB 故障后点击「重试保存」：
+    //    - 两个会话各自写回原始 targetSessionId，无跨会话串写与死锁
+    //    - 绝不注入空白 id='resumed-user' 幽灵用户气泡
+    //    - 绝不产生 incognito:* 持久化记录
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-composer-flag-incognito'));
+    });
+    expect(await screen.findByTestId('ai-chat-persist-warning')).toBeInTheDocument();
+
+    failDbWrite = false;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-persist-retry'));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-persist-warning')).not.toBeInTheDocument();
+    });
+
+    const allMessages = dbSnapshot.aiChatMessages as AIChatMessage[];
+    expect(allMessages.some((m) => m.id === 'resumed-user')).toBe(false);
+    expect(allMessages.some((m) => m.role === 'user' && !(m.text ?? '').trim())).toBe(false);
+    expect(allMessages.some((m) => m.sessionId.startsWith('incognito:'))).toBe(false);
+
+    // 会话一的审批回复与普通发送都严格落在了 session1，绝未污染 session2
+    expect(allMessages.find((m) => m.id === 'msg-r1-assist')).toMatchObject({
+      sessionId: session1.id,
+      text: '会话一审批已完成',
+    });
+    expect(
+      allMessages.find((m) => m.text === '会话一待重试发送消息')?.sessionId,
+    ).toBe(session1.id);
+    expect(
+      allMessages.find((m) => m.text === '会话一普通发送但初次落库失败')?.sessionId,
+    ).toBe(session1.id);
+
+    // 会话二只有会话二自己的消息，无任何来自会话一的消息
+    expect(allMessages.find((m) => m.id === 'msg-r2-assist')).toMatchObject({
+      sessionId: session2.id,
+      text: '会话二审批已完成',
+    });
+    const s2Messages = allMessages.filter((m) => m.sessionId === session2.id);
+    expect(s2Messages.map((m) => m.id)).toEqual(['msg-r2-assist']);
+  });
 });
