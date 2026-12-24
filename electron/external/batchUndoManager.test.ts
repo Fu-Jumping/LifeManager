@@ -1061,4 +1061,104 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
       store.close();
     }
   });
+
+  it('SHELL-3: persists flushedDeferredFocusItems in snapshot-meta.json across restart and returns them on undoBatch', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    const createManagers = () => {
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (next) => {
+          store.data = normalizeStoredDBSnapshot(next);
+          await store.write();
+        },
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+      });
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+        getDBData: () => store.data,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        getSqliteDatabase: () => store.getDatabase(),
+      });
+      return { batchUndoManager };
+    };
+
+    try {
+      const { batchUndoManager: mgr1 } = createManagers();
+      await mgr1.beginBatch({
+        batchId: 'batch-deferred-focus-persist',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '跨重启保留延后专注记录',
+      });
+      store.data.tasks.push({
+        id: 't-temp-ai',
+        title: '临时 AI 任务',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:00:00.000Z',
+        updatedAt: '2026-12-18T10:00:00.000Z',
+      });
+      store.data.focusLogs.push({
+        id: 'focus-flushed-1',
+        taskId: 'task-seed-1',
+        date: '2026-12-18',
+        startTime: '10:00',
+        endTime: '10:25',
+        duration: 25,
+        tag: '深度专注',
+        createdAt: '2026-12-18T10:25:00.000Z',
+        updatedAt: '2026-12-18T10:25:00.000Z',
+        deletedAt: null,
+      });
+      await store.write();
+
+      const deferredItems = [
+        {
+          id: 'defer-1',
+          enqueuedAt: '2026-12-18T10:25:00.000Z',
+          focusLog: {
+            taskId: 'task-seed-1',
+            date: '2026-12-18',
+            startTime: '10:00',
+            endTime: '10:25',
+            duration: 25,
+            tag: '深度专注',
+          },
+          summary: '深度专注 25 分钟',
+        },
+      ];
+
+      const commitRes = await mgr1.commitBatch('batch-deferred-focus-persist', {
+        flushedDeferredFocusItems: deferredItems,
+      });
+      expect(commitRes.ok).toBe(true);
+
+      // Simulate restart with fresh service instances
+      const { batchUndoManager: mgr2 } = createManagers();
+      const undoRes = await mgr2.undoBatch('batch-deferred-focus-persist');
+      expect(undoRes.ok).toBe(true);
+      expect(undoRes.preservedDeferredFocusItems).toEqual(deferredItems);
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['task-seed-1']);
+    } finally {
+      store.close();
+    }
+  });
 });

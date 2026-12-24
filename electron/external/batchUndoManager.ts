@@ -6,6 +6,7 @@ import type {
   BridgeScope,
   ExternalClientId,
   ExternalRiskLevel,
+  FocusDeferralItem,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
 import { executeAgentUndoToken } from '../ai/tools/agentUndo';
@@ -46,6 +47,7 @@ export interface BatchOperationOutcome {
   batchId: string;
   record?: BatchUndoRecord;
   conflict?: boolean;
+  preservedDeferredFocusItems?: FocusDeferralItem[];
   errorCode?: string;
   errorMessage?: string;
 }
@@ -80,7 +82,11 @@ export interface BatchUndoManager {
   ) => Promise<BatchOperationOutcome>;
   commitBatch: (
     batchId: string,
-    options?: { summary?: string; committedAt?: string },
+    options?: {
+      summary?: string;
+      committedAt?: string;
+      flushedDeferredFocusItems?: FocusDeferralItem[];
+    },
   ) => Promise<BatchOperationOutcome>;
   undoBatch: (
     batchId: string,
@@ -278,7 +284,11 @@ export const createBatchUndoManager = (
 
   const commitBatch = async (
     batchId: string,
-    options?: { summary?: string; committedAt?: string },
+    options?: {
+      summary?: string;
+      committedAt?: string;
+      flushedDeferredFocusItems?: FocusDeferralItem[];
+    },
   ): Promise<BatchOperationOutcome> => {
     const record = await deps.auditStore.getBatchRecord(batchId);
     if (!record) {
@@ -299,7 +309,13 @@ export const createBatchUndoManager = (
     }
 
     if (deps.snapshotService?.recordPostBatchWatermark) {
-      await deps.snapshotService.recordPostBatchWatermark(batchId);
+      if (options?.flushedDeferredFocusItems && options.flushedDeferredFocusItems.length > 0) {
+        await deps.snapshotService.recordPostBatchWatermark(batchId, {
+          flushedDeferredFocusItems: options.flushedDeferredFocusItems,
+        });
+      } else {
+        await deps.snapshotService.recordPostBatchWatermark(batchId);
+      }
     }
 
     const committedAt = options?.committedAt ?? now();
@@ -345,6 +361,7 @@ export const createBatchUndoManager = (
     const hasSnapshotFile =
       deps.snapshotService ? await deps.snapshotService.hasSnapshot(batchId) : false;
 
+    let preservedDeferredFocusItems: FocusDeferralItem[] | undefined;
     if (hasSnapshotFile && deps.snapshotService) {
       const restoreOptions = mode === 'rollback' ? { force: true } : options;
       const restoreRes = restoreOptions
@@ -358,6 +375,9 @@ export const createBatchUndoManager = (
           errorCode: restoreRes.errorCode ?? 'SNAPSHOT_RESTORE_FAILED',
           errorMessage: restoreRes.errorMessage ?? '从操作前快照恢复失败',
         };
+      }
+      if (restoreRes.preservedDeferredFocusItems && restoreRes.preservedDeferredFocusItems.length > 0) {
+        preservedDeferredFocusItems = restoreRes.preservedDeferredFocusItems;
       }
     } else if (record.entries.length > 0) {
       const missingTokenEntry = record.entries.find((entry) => !entry.undoToken);
@@ -566,6 +586,9 @@ export const createBatchUndoManager = (
       ok: true,
       batchId,
       record: updated ?? undefined,
+      ...(preservedDeferredFocusItems && preservedDeferredFocusItems.length > 0
+        ? { preservedDeferredFocusItems }
+        : {}),
     };
   };
 

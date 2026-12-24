@@ -91,6 +91,7 @@ export interface FocusFloatingWindowManager {
   revealMainWindow: () => void;
   setMainFullscreen: (active: boolean) => void;
   getDisplaySettings: () => FocusFloatingDisplaySettings;
+  reloadDisplaySettingsFromStore: () => FocusFloatingDisplaySettings;
   updateDisplaySettings: (patch: Partial<FocusFloatingDisplaySettings>) => FocusFloatingDisplaySettings;
   moveByDelta: (delta: FocusFloatingWindowDelta) => boolean;
   resizeByDelta: (delta: FocusFloatingWindowResizeDelta) => boolean;
@@ -863,6 +864,16 @@ export const createFocusFloatingWindowManager = ({
     },
     revealMainWindow,
     getDisplaySettings: () => ({ ...displaySettings }),
+    reloadDisplaySettingsFromStore: () => {
+      clearNativeResizeCommitTimer();
+      pendingProgrammaticResize = null;
+      displaySettings = normalizeFocusFloatingDisplaySettings(
+        store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
+      );
+      notifyDisplaySettingsChanged();
+      applyWindowSizeAndBounds({ guardProgrammaticResize: false });
+      return { ...displaySettings };
+    },
     updateDisplaySettings: (patch) => {
       displaySettings = mergeFocusFloatingDisplaySettings(displaySettings, patch);
       store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, displaySettings);

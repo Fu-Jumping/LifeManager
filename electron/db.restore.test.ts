@@ -56,6 +56,7 @@ const removeTempDirFiles = (dir: string) => {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   mockSend.mockReset();
   mockHandlers.clear();
   while (cleanupPaths.length > 0) {
@@ -459,5 +460,348 @@ describe('electron db replace-all helpers', () => {
 
     const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
     liveHandle.close?.();
+  });
+
+  it('real SQLite db:update UNIQUE constraint failure rolls back in-memory db.data so subsequent saves succeed (STOR-1)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-unique-rollback-'));
+    cleanupPaths.push(userDir);
+    mockUserDataDir = userDir;
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    const updateHandler = mockHandlers.get('db:update')!;
+    const readHandler = mockHandlers.get('db:read')!;
+
+    await updateHandler({}, 'tasks', [
+      {
+        id: 'task-valid-1',
+        title: '有效任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      },
+    ]);
+
+    // Duplicate task id hits real SQLite UNIQUE(ext_id) constraint
+    await expect(
+      updateHandler({}, 'tasks', [
+        { id: 'dup-task', title: 'A', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+        { id: 'dup-task', title: 'B', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+      ]),
+    ).rejects.toThrow(/UNIQUE constraint failed/i);
+
+    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['task-valid-1']);
+
+    // Unrelated subsequent save must succeed cleanly instead of failing on poisoned duplicate tasks
+    await updateHandler({}, 'journals', {
+      '2026-12-24': { date: '2026-12-24', lifeLog: '后续保存成功', updatedAt: iso },
+    });
+    const afterFollowup = await readHandler({});
+    expect(afterFollowup.tasks.map((t: { id: string }) => t.id)).toEqual(['task-valid-1']);
+    expect(afterFollowup.journals['2026-12-24']?.lifeLog).toBe('后续保存成功');
+
+    const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
+    liveHandle.close?.();
+  });
+
+  it('swapMainSqliteFile succeeds and runs onSqliteSwapped + broadcasts even when unlinking .swap-prev throws EBUSY (STOR-2)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-ebusy-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-ebusy-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'orig-before-ebusy',
+        title: 'Original',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const candidateDbPath = path.join(srcDir, 'candidate.db');
+    const candidateStore = SqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'restored-despite-ebusy',
+        title: 'Restored',
+        status: 'completed',
+        isDailyPlan: false,
+        timeSpent: 30,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    const onSqliteSwapped = vi.fn();
+    mod.setDbLifecycleHooks({ onSqliteSwapped });
+    mockSend.mockClear();
+
+    const prevBackupPath = path.join(userDir, 'lifemanager.db.swap-prev');
+    const realUnlinkSync = fs.unlinkSync;
+    let swapPrevUnlinkAttempts = 0;
+    const unlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementation((targetPath) => {
+      if (path.resolve(String(targetPath)) === path.resolve(prevBackupPath)) {
+        swapPrevUnlinkAttempts += 1;
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return realUnlinkSync(targetPath);
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      await mod.swapMainSqliteFile(candidateDbPath);
+
+      expect(swapPrevUnlinkAttempts).toBe(4);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('swap-prev'),
+        expect.objectContaining({ code: 'EBUSY' }),
+      );
+      expect(onSqliteSwapped).toHaveBeenCalledTimes(1);
+      expect(mockSend).toHaveBeenCalledWith('db:updated', expect.objectContaining({ key: 'tasks' }));
+      expect(mod.getMainSqliteDatabase()?.open).toBe(true);
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual(['restored-despite-ebusy']);
+
+      // Subsequent write on the newly committed DB works cleanly
+      await mod.mutateMainDB((draft) => {
+        draft.tasks.push({
+          id: 'post-swap-task',
+          title: 'After Swap',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: iso,
+          updatedAt: iso,
+        } as any);
+        return { changedKeys: ['tasks'], result: undefined };
+      });
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual([
+        'restored-despite-ebusy',
+        'post-swap-task',
+      ]);
+    } finally {
+      unlinkSpy.mockRestore();
+      warnSpy.mockRestore();
+      const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
+      liveHandle.close?.();
+    }
+  });
+
+  it('swapMainSqliteFile pre-commit renameSync failure reopens original DB cleanly without leaving a closed handle (STOR-2)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-rename-ok-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-rename-ok-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'orig-rename-rollback',
+        title: 'Original Kept',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const candidateDbPath = path.join(srcDir, 'candidate.db');
+    const candidateStore = SqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'never-committed',
+        title: 'Candidate',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    const onSqliteSwapped = vi.fn();
+    mod.setDbLifecycleHooks({ onSqliteSwapped });
+    mockSend.mockClear();
+
+    const sqlitePath = path.join(userDir, 'lifemanager.db');
+    const realRenameSync = fs.renameSync;
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((oldPath, newPath) => {
+      if (path.resolve(String(oldPath)) === path.resolve(sqlitePath)) {
+        throw Object.assign(new Error('EACCES: rename denied'), { code: 'EACCES' });
+      }
+      return realRenameSync(oldPath, newPath);
+    });
+
+    try {
+      await expect(mod.swapMainSqliteFile(candidateDbPath)).rejects.toThrow(/EACCES: rename denied/);
+
+      expect(onSqliteSwapped).not.toHaveBeenCalled();
+      expect(mockSend).not.toHaveBeenCalled();
+      expect(mod.getMainSqliteDatabase()?.open).toBe(true);
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual(['orig-rename-rollback']);
+
+      // Reopened DB handle is healthy for subsequent writes
+      await mod.mutateMainDB((draft) => {
+        draft.tasks.push({
+          id: 'still-writable-after-rollback',
+          title: 'Still Writable',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: iso,
+          updatedAt: iso,
+        } as any);
+        return { changedKeys: ['tasks'], result: undefined };
+      });
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual([
+        'orig-rename-rollback',
+        'still-writable-after-rollback',
+      ]);
+    } finally {
+      renameSpy.mockRestore();
+      const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
+      liveHandle.close?.();
+    }
+  });
+
+  it('swapMainSqliteFile clears db to null instead of leaving a closed SqliteStore when both renameSync and rollback reopen fail (STOR-2)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-reopen-fail-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-reopen-fail-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const { SqliteStore: FreshSqliteStore } = await import('./storage/sqliteStore');
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    const candidateDbPath = path.join(srcDir, 'candidate.db');
+    const candidateStore = FreshSqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'candidate-task',
+        title: 'Candidate',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    const sqlitePath = path.join(userDir, 'lifemanager.db');
+    const realRenameSync = fs.renameSync;
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((oldPath, newPath) => {
+      if (path.resolve(String(oldPath)) === path.resolve(sqlitePath)) {
+        throw Object.assign(new Error('EPERM: rename blocked'), { code: 'EPERM' });
+      }
+      return realRenameSync(oldPath, newPath);
+    });
+    const openSpy = vi.spyOn(FreshSqliteStore, 'open').mockImplementation(() => {
+      throw Object.assign(new Error('SQLITE_BUSY: cannot reopen original db'), { code: 'SQLITE_BUSY' });
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await expect(mod.swapMainSqliteFile(candidateDbPath)).rejects.toThrow(
+        /切换数据库失败.*EPERM: rename blocked.*恢复原数据库失败.*SQLITE_BUSY: cannot reopen original db/,
+      );
+
+      // Must NOT leave a closed SqliteStore handle in db (which would throw "SqliteStore is closed")
+      expect(mod.getMainSqliteDatabase()).toBeNull();
+      expect(() => mod.getMainDB()).toThrow('Database has not been initialized');
+    } finally {
+      renameSpy.mockRestore();
+      openSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('swapMainSqliteFile closes nextStore before unlinking failed candidate when pre-commit normalization write fails (STOR-2)', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-write-fail-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-write-fail-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const { SqliteStore: FreshSqliteStore } = await import('./storage/sqliteStore');
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const iso = '2026-12-24T09:00:00.000Z';
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'orig-before-norm-fail',
+        title: 'Original',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    // Candidate has unnormalized task (missing dateMode & quadrant) so swapMainSqliteFile calls nextStore.write()
+    const candidateDbPath = path.join(srcDir, 'candidate-unnormalized.db');
+    const candidateStore = FreshSqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'unnormalized-candidate',
+        title: 'Needs normalization',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    const writeSpy = vi
+      .spyOn(FreshSqliteStore.prototype, 'write')
+      .mockRejectedValueOnce(new Error('SQLITE_FULL: normalization write failed'));
+
+    try {
+      await expect(mod.swapMainSqliteFile(candidateDbPath)).rejects.toThrow(
+        /SQLITE_FULL: normalization write failed/,
+      );
+
+      expect(fs.existsSync(path.join(userDir, 'lifemanager.db.swap-prev'))).toBe(false);
+      expect(mod.getMainSqliteDatabase()?.open).toBe(true);
+      expect(mod.getMainDB().data.tasks.map((t) => t.id)).toEqual(['orig-before-norm-fail']);
+    } finally {
+      writeSpy.mockRestore();
+      const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
+      liveHandle.close?.();
+    }
   });
 });

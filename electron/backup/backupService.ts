@@ -22,13 +22,22 @@ import {
   decodeEntityRows,
   decodeJournals,
   decodeSettings,
+  deduplicateEntityCollections,
 } from '../storage/collectionCodec';
 import {
   ARRAY_COLLECTIONS,
   SCHEMA_VERSION,
   readSchemaVersion,
 } from '../storage/schema';
-import { createZipBuffer, readZipBuffer, type ZipEntryInput } from './zipArchive';
+import {
+  createZipBuffer,
+  DEFAULT_MAX_ZIP_ENTRIES,
+  DEFAULT_MAX_ZIP_TOTAL_BYTES,
+  readZipBuffer,
+  ZipLimitError,
+  type ZipEntryInput,
+  type ZipLimits,
+} from './zipArchive';
 
 export interface BackupServiceDeps {
   getUserDataDir: () => string;
@@ -44,6 +53,8 @@ export interface BackupServiceDeps {
   readSafeStorePrefs: () => BackupSafeStorePrefs;
   writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => void;
   withDBLock?: <T>(task: () => Promise<T>) => Promise<T>;
+  zipLimits?: ZipLimits;
+  maxBackupFileBytes?: number;
 }
 
 export interface ExportBackupPackageOptions {
@@ -304,9 +315,40 @@ const transformNoteMetaDocKeys = (rawText: string, toPosix: boolean): string => 
   );
 };
 
+type CollectNotesMode = 'all' | 'markdown-only' | 'none';
+
+interface CollectNotesOptions {
+  mode?: CollectNotesMode;
+  extraRelativePosixLowerPaths?: ReadonlySet<string>;
+  maxEntries?: number;
+  maxTotalBytes?: number;
+  initialEntriesCount?: number;
+  initialTotalBytes?: number;
+}
+
+const formatLimitBytesForNotice = (bytes: number): string => {
+  if (bytes >= 1024 * 1024) {
+    const mb = bytes / (1024 * 1024);
+    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    const kb = bytes / 1024;
+    return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
+  }
+  return `${bytes} B`;
+};
+
+const isMarkdownFileName = (name: string): boolean => name.toLowerCase().endsWith('.md');
+
 const collectNotesEntries = async (
   notesRoot: string,
+  options: CollectNotesOptions = {},
 ): Promise<{ entries: ZipEntryInput[]; notesFiles: number }> => {
+  const mode = options.mode ?? 'all';
+  if (mode === 'none') {
+    return { entries: [], notesFiles: 0 };
+  }
+
   let rootStat;
   try {
     rootStat = await fs.lstat(notesRoot);
@@ -317,8 +359,148 @@ const collectNotesEntries = async (
     return { entries: [], notesFiles: 0 };
   }
 
+  const maxEntries = options.maxEntries;
+  const maxTotalBytes = options.maxTotalBytes;
+  let usedEntries = options.initialEntriesCount ?? 0;
+  let usedBytes = options.initialTotalBytes ?? 0;
+  const seenLowerNames = new Map<string, string>();
   const entries: ZipEntryInput[] = [];
   let notesFiles = 0;
+
+  const assertWithinBudgetAndUnique = (entryName: string, incomingBytes: number): void => {
+    const lowerKey = entryName.toLowerCase();
+    const conflict = seenLowerNames.get(lowerKey);
+    if (conflict !== undefined) {
+      throw new Error(
+        `笔记目录存在仅大小写不同的冲突路径（${conflict} 与 ${entryName}），在 Windows/macOS 上会导致文件覆盖，请先重命名后再导出`,
+      );
+    }
+    if (maxEntries !== undefined && usedEntries + 1 > maxEntries) {
+      throw new ZipLimitError(
+        'maxEntries',
+        `备份内容条目数量超过安全上限（最大 ${maxEntries} 个文件，maxEntries），请精简笔记附件或拆分目录后重试`,
+      );
+    }
+    if (
+      maxTotalBytes !== undefined &&
+      (incomingBytes > maxTotalBytes || usedBytes + incomingBytes > maxTotalBytes)
+    ) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `备份内容解压后总大小超过安全上限（最大 ${formatLimitBytesForNotice(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+      );
+    }
+  };
+
+  const pushEntry = (entryName: string, data: Buffer): void => {
+    assertWithinBudgetAndUnique(entryName, data.length);
+    seenLowerNames.set(entryName.toLowerCase(), entryName);
+    usedEntries += 1;
+    usedBytes += data.length;
+    entries.push({
+      name: entryName,
+      data,
+      compress: true,
+    });
+  };
+
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    names.sort((a, b) => a.localeCompare(b));
+
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isSymbolicLink()) continue;
+
+      if (stat.isDirectory()) {
+        if (depth === 0 && name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          let metaStat;
+          try {
+            metaStat = await fs.lstat(metaPath);
+          } catch {
+            continue;
+          }
+          if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+            const metaEntryName = `notes/${NOTES_META_POSIX_PATH}`;
+            assertWithinBudgetAndUnique(metaEntryName, metaStat.size);
+            let normalizedMeta: string;
+            try {
+              const rawMeta = await fs.readFile(metaPath, 'utf-8');
+              normalizedMeta = transformNoteMetaDocKeys(rawMeta, true);
+            } catch {
+              continue;
+            }
+            pushEntry(metaEntryName, Buffer.from(normalizedMeta, 'utf-8'));
+          }
+          continue;
+        }
+
+        if (name.startsWith('.')) {
+          continue;
+        }
+
+        await walk(fullPath, depth + 1);
+        continue;
+      }
+
+      if (stat.isFile()) {
+        const relPath = path.relative(notesRoot, fullPath);
+        const posixRel = relPath.split(path.sep).join('/');
+        if (
+          mode === 'markdown-only' &&
+          !isMarkdownFileName(name) &&
+          !(options.extraRelativePosixLowerPaths?.has(posixRel.toLowerCase()) ?? false)
+        ) {
+          continue;
+        }
+
+        const entryName = `notes/${posixRel}`;
+        assertWithinBudgetAndUnique(entryName, stat.size);
+        const data = await fs.readFile(fullPath);
+        pushEntry(entryName, data);
+        notesFiles += 1;
+      }
+    }
+  };
+
+  await walk(notesRoot, 0);
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  return { entries, notesFiles };
+};
+
+const stageAffectedNotesToDir = async (
+  notesRoot: string,
+  stageDir: string,
+  extraRelativePosixLowerPaths: ReadonlySet<string>,
+): Promise<string[]> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return [];
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return [];
+  }
+
+  const stagedRelPosixPaths: string[] = [];
+
+  const copyIntoStage = async (sourceFullPath: string, relPosix: string): Promise<void> => {
+    const destPath = path.join(stageDir, ...relPosix.split('/'));
+    await fs.mkdir(path.dirname(destPath), { recursive: true });
+    await fs.copyFile(sourceFullPath, destPath);
+    stagedRelPosixPaths.push(relPosix);
+  };
 
   const walk = async (dirPath: string, depth: number): Promise<void> => {
     const names = await fs.readdir(dirPath);
@@ -343,16 +525,10 @@ const collectNotesEntries = async (
           try {
             const metaStat = await fs.lstat(metaPath);
             if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
-              const rawMeta = await fs.readFile(metaPath, 'utf-8');
-              const normalizedMeta = transformNoteMetaDocKeys(rawMeta, true);
-              entries.push({
-                name: `notes/${NOTES_META_POSIX_PATH}`,
-                data: Buffer.from(normalizedMeta, 'utf-8'),
-                compress: true,
-              });
+              await copyIntoStage(metaPath, NOTES_META_POSIX_PATH);
             }
           } catch {
-            // ignore missing or unreadable note-meta.json
+            // ignore missing note-meta.json
           }
           continue;
         }
@@ -368,23 +544,16 @@ const collectNotesEntries = async (
       if (stat.isFile()) {
         const relPath = path.relative(notesRoot, fullPath);
         const posixRel = relPath.split(path.sep).join('/');
-        const data = await fs.readFile(fullPath);
-        entries.push({
-          name: `notes/${posixRel}`,
-          data,
-          compress: true,
-        });
-        notesFiles += 1;
+        if (isMarkdownFileName(name) || extraRelativePosixLowerPaths.has(posixRel.toLowerCase())) {
+          await copyIntoStage(fullPath, posixRel);
+        }
       }
     }
   };
 
   await walk(notesRoot, 0);
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  return { entries, notesFiles };
+  return stagedRelPosixPaths;
 };
-
-const isMarkdownFileName = (name: string): boolean => name.toLowerCase().endsWith('.md');
 
 const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
   let rootStat;
@@ -555,8 +724,20 @@ const detectBackupKind = (filePath: string, rawBuffer?: Buffer): 'zip' | 'json' 
 };
 
 export const createBackupService = (deps: BackupServiceDeps): BackupService => {
-  const exportBackupPackage = async (
-    options: ExportBackupPackageOptions,
+  const zipLimits: ZipLimits = {
+    maxEntries: deps.zipLimits?.maxEntries ?? DEFAULT_MAX_ZIP_ENTRIES,
+    maxTotalBytes: deps.zipLimits?.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+  };
+  const maxBackupFileBytes = deps.maxBackupFileBytes ?? MAX_BACKUP_FILE_BYTES;
+
+  const normalizeAndDeduplicateSnapshot = (raw: unknown): DBData =>
+    deduplicateEntityCollections(deps.normalizeSnapshot(raw));
+
+  const exportBackupPackageInternal = async (
+    options: ExportBackupPackageOptions & {
+      notesMode?: CollectNotesMode;
+      extraNoteRelativePosixLowerPaths?: ReadonlySet<string>;
+    },
   ): Promise<BackupExportResult> => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-export-'));
     try {
@@ -570,7 +751,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         memoryItems: number;
       }> => {
         const sqliteDb = deps.getSqliteDatabase();
-        const legacySnapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+        const legacySnapshot = normalizeAndDeduplicateSnapshot(deps.getLegacySnapshot());
         if (sqliteDb !== null) {
           const tempDbPath = path.join(tempDir, 'lifemanager.db');
           await sqliteDb.backup(tempDbPath);
@@ -626,16 +807,28 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       const { legacySnapshot, storageBackend, schemaVersion, userProfileFields, memoryItems } = captured;
       const zipEntries: ZipEntryInput[] = captured.dbEntry ? [captured.dbEntry] : [];
 
-      const collectedNotes = await collectNotesEntries(notesRoot);
-      zipEntries.push(...collectedNotes.entries);
-
       const prefsPayload: BackupPreferencesPayload = {
         store: sanitizeSafeStorePrefs(deps.readSafeStorePrefs()),
         renderer: sanitizeRendererPrefs(options.rendererPrefs),
       };
+      const prefsBuffer = Buffer.from(JSON.stringify(prefsPayload, null, 2), 'utf-8');
+      const baseBytes = (captured.dbEntry?.data.length ?? 0) + prefsBuffer.length;
+      // Reserve entry slots for dbEntry + backup-prefs.json + manifest.json
+      const reservedEntriesCount = zipEntries.length + 2;
+
+      const collectedNotes = await collectNotesEntries(notesRoot, {
+        mode: options.notesMode ?? 'all',
+        extraRelativePosixLowerPaths: options.extraNoteRelativePosixLowerPaths,
+        maxEntries: zipLimits.maxEntries,
+        maxTotalBytes: zipLimits.maxTotalBytes,
+        initialEntriesCount: reservedEntriesCount,
+        initialTotalBytes: baseBytes,
+      });
+      zipEntries.push(...collectedNotes.entries);
+
       zipEntries.push({
         name: 'backup-prefs.json',
-        data: Buffer.from(JSON.stringify(prefsPayload, null, 2), 'utf-8'),
+        data: prefsBuffer,
         compress: true,
       });
 
@@ -671,7 +864,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         compress: true,
       });
 
-      const zipBuffer = createZipBuffer(zipEntries);
+      const zipBuffer = createZipBuffer(zipEntries, zipLimits);
+      if (zipBuffer.length > maxBackupFileBytes) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `生成的备份压缩包体积超过安全上限（最大 ${formatLimitBytesForNotice(maxBackupFileBytes)}），请清理笔记中的大体积附件后重试`,
+        );
+      }
+
       const writtenPath = await atomicWriteFile(options.targetPath, zipBuffer);
 
       return {
@@ -687,10 +887,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     }
   };
 
+  const exportBackupPackage = async (
+    options: ExportBackupPackageOptions,
+  ): Promise<BackupExportResult> => exportBackupPackageInternal(options);
+
   const exportJsonSnapshot = async (
     options: ExportJsonSnapshotOptions,
   ): Promise<BackupExportResult> => {
-    const snapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+    const snapshot = normalizeAndDeduplicateSnapshot(deps.getLegacySnapshot());
     const jsonBuffer = Buffer.from(JSON.stringify(snapshot, null, 2), 'utf-8');
     const writtenPath = await atomicWriteFile(options.targetPath, jsonBuffer);
     const summary = buildSummaryFromSnapshot(snapshot);
@@ -716,13 +920,13 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     let rawBuffer: Buffer;
     try {
       const stat = await fs.stat(resolvedPath);
-      if (stat.size > MAX_BACKUP_FILE_BYTES) {
+      if (stat.size > maxBackupFileBytes) {
         return {
           inspection: {
             valid: false,
             kind: detectBackupKind(resolvedPath),
             filePath: resolvedPath,
-            error: `备份文件体积超过安全上限（最大 ${Math.round(MAX_BACKUP_FILE_BYTES / (1024 * 1024))} MB）`,
+            error: `备份文件体积超过安全上限（最大 ${formatLimitBytesForNotice(maxBackupFileBytes)}）`,
             includesNotes: false,
             includesPrefs: false,
             secretsExcluded: true,
@@ -766,7 +970,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           };
         }
 
-        const normalized = deps.normalizeSnapshot(parsed);
+        const normalized = normalizeAndDeduplicateSnapshot(parsed);
         const summary = buildSummaryFromSnapshot(normalized);
         return {
           inspection: {
@@ -803,7 +1007,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     try {
       let entries: Map<string, Buffer>;
       try {
-        entries = readZipBuffer(rawBuffer);
+        entries = readZipBuffer(rawBuffer, zipLimits);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -1119,7 +1323,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               },
             };
           }
-          deps.normalizeSnapshot(parsedSnapshot);
+          normalizeAndDeduplicateSnapshot(parsedSnapshot);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
@@ -1170,8 +1374,26 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       }
 
       const currentNotesRoot = path.resolve(await deps.getNotesRoot());
+      const seenNoteLowerPaths = new Map<string, string>();
       for (const [entryName, data] of entries.entries()) {
         if (!entryName.startsWith('notes/')) continue;
+        const normalizedNoteLower = entryName.replace(/\\/g, '/').toLowerCase();
+        const conflict = seenNoteLowerPaths.get(normalizedNoteLower);
+        if (conflict !== undefined) {
+          return {
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），在 Windows/macOS 上会导致文件覆盖，已拒绝恢复`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
+          };
+        }
+        seenNoteLowerPaths.set(normalizedNoteLower, entryName);
         try {
           validateBackupNoteEntryPath(entryName, currentNotesRoot);
           if (entryName.slice('notes/'.length).replace(/\\/g, '/') === NOTES_META_POSIX_PATH) {
@@ -1236,54 +1458,180 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       throw new Error(inspection.error || '备份文件校验失败，已中止恢复');
     }
 
+    const warnings = [...inspection.warnings];
     const backupsDir = path.join(path.resolve(deps.getUserDataDir()), 'backups');
     const preRestoreBackupPath = await resolveUniquePreRestorePath(backupsDir);
-    try {
-      await exportBackupPackage({
-        targetPath: preRestoreBackupPath,
-        rendererPrefs: {},
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
-    }
 
-    const warnings = [...inspection.warnings];
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
     let rendererPrefs: BackupRendererPrefs | undefined;
     const previousSafeStorePrefs = sanitizeSafeStorePrefs(deps.readSafeStorePrefs());
     let dbSwapped = false;
     let notesMutated = false;
     let prefsMutated = false;
-    let existingNoteBackupEntries: ZipEntryInput[] = [];
     let notesRootForRollback: string | null = null;
+    let stagedRollbackDbPath: string | null = null;
+    let stagedRollbackLegacySnapshot: DBData | null = null;
+    let stagedRollbackNotesDir: string | null = null;
+    let stagedRollbackNoteRelPaths: string[] = [];
+    const newlyCreatedNonMdDestPaths: string[] = [];
 
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
     try {
-      if (inspection.kind === 'json') {
-        const rawBuffer = inspected.rawBuffer!;
-        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
-        const normalized = deps.normalizeSnapshot(parsed);
-        await deps.replaceAllLegacySnapshot(normalized);
-        dbSwapped = true;
-      } else {
+      const preparedNoteWrites: Array<{ destPath: string; relPosix: string; payload: Buffer | string }> = [];
+      const overwriteTargetRelLowerSet = new Set<string>();
+      if (inspection.kind === 'zip') {
         const entries = inspected.entries!;
         const noteEntries = [...entries.entries()].filter(([name]) =>
           name.startsWith('notes/'),
         );
         const notesRoot = path.resolve(await deps.getNotesRoot());
         notesRootForRollback = notesRoot;
-        const preparedNoteWrites: Array<{ destPath: string; payload: Buffer | string }> = [];
+        const seenPreparedLower = new Map<string, string>();
         for (const [entryName, data] of noteEntries) {
           const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
+          const lowerRel = relPosix.toLowerCase();
+          const conflict = seenPreparedLower.get(lowerRel);
+          if (conflict !== undefined) {
+            throw new Error(
+              `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），已中止恢复`,
+            );
+          }
+          seenPreparedLower.set(lowerRel, entryName);
           const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
           const payload = relPosix === NOTES_META_POSIX_PATH
             ? transformNoteMetaDocKeys(data.toString('utf-8'), false)
             : data;
-          preparedNoteWrites.push({ destPath, payload });
+          preparedNoteWrites.push({ destPath, relPosix, payload });
+          overwriteTargetRelLowerSet.add(lowerRel);
+        }
+      }
+
+      // 创建持久化恢复前安全快照；当现有笔记目录过大超出 ZIP 容量上限时，降级保存数据库与受影响笔记而非阻塞恢复或产出不可读压缩包
+      try {
+        await exportBackupPackageInternal({
+          targetPath: preRestoreBackupPath,
+          rendererPrefs: {},
+          notesMode: 'all',
+        });
+      } catch (error) {
+        if (!(error instanceof ZipLimitError)) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
         }
 
-        const existingNotes = await collectNotesEntries(notesRoot);
-        existingNoteBackupEntries = existingNotes.entries;
+        if (inspection.kind === 'json') {
+          try {
+            await exportBackupPackageInternal({
+              targetPath: preRestoreBackupPath,
+              rendererPrefs: {},
+              notesMode: 'none',
+            });
+            warnings.push(
+              '当前笔记目录文件数或体积超出单包上限，恢复前安全快照仅包含数据库与偏好设置（纯 JSON 恢复不会修改笔记目录）。',
+            );
+          } catch (fallbackError) {
+            const message = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+            throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
+          }
+        } else {
+          try {
+            await exportBackupPackageInternal({
+              targetPath: preRestoreBackupPath,
+              rendererPrefs: {},
+              notesMode: 'markdown-only',
+              extraNoteRelativePosixLowerPaths: overwriteTargetRelLowerSet,
+            });
+            warnings.push(
+              '当前笔记目录附件体积或文件数超出单包上限，恢复前安全快照已保留数据库、Markdown 笔记与受影响文件（未受影响的大体积附件保留在原目录）。',
+            );
+          } catch (mdFallbackError) {
+            if (!(mdFallbackError instanceof ZipLimitError)) {
+              const message = mdFallbackError instanceof Error ? mdFallbackError.message : String(mdFallbackError);
+              throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
+            }
+
+            try {
+              await exportBackupPackageInternal({
+                targetPath: preRestoreBackupPath,
+                rendererPrefs: {},
+                notesMode: 'none',
+              });
+              const preRestoreNotesDir = preRestoreBackupPath.replace(/\.zip$/i, '-notes');
+              if (notesRootForRollback) {
+                try {
+                  await stageAffectedNotesToDir(
+                    notesRootForRollback,
+                    preRestoreNotesDir,
+                    overwriteTargetRelLowerSet,
+                  );
+                } catch (stageNotesError) {
+                  await removeDirSafely(preRestoreNotesDir);
+                  throw stageNotesError;
+                }
+              }
+              warnings.push(
+                `当前笔记目录文件数或体积超出 ZIP 压缩包上限，恢复前安全快照仅包含数据库与偏好设置，受影响的原有笔记文件已备份至目录「${preRestoreNotesDir}」。`,
+              );
+            } catch (dbOnlyError) {
+              const message = dbOnlyError instanceof Error ? dbOnlyError.message : String(dbOnlyError);
+              throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
+            }
+          }
+        }
+      }
+
+      // 在任何破坏性写入之前，先在本地临时目录暂存一份不依赖 ZIP 解压的直连回滚副本
+      try {
+        const stagePreRestoreDb = async (): Promise<void> => {
+          const sqliteDb = deps.getSqliteDatabase();
+          if (sqliteDb !== null) {
+            const localRollbackDb = path.join(tempDir, 'staged-rollback.db');
+            await sqliteDb.backup(localRollbackDb);
+            const verifyCopy = new Database(localRollbackDb);
+            try {
+              verifyCopy.pragma('journal_mode = DELETE');
+            } finally {
+              verifyCopy.close();
+            }
+            stagedRollbackDbPath = localRollbackDb;
+          } else {
+            stagedRollbackLegacySnapshot = JSON.parse(
+              JSON.stringify(normalizeAndDeduplicateSnapshot(deps.getLegacySnapshot())),
+            ) as DBData;
+          }
+        };
+        if (deps.withDBLock) {
+          await deps.withDBLock(stagePreRestoreDb);
+        } else {
+          await stagePreRestoreDb();
+        }
+      } catch (stageError) {
+        const message = stageError instanceof Error ? stageError.message : String(stageError);
+        throw new Error(`准备本地恢复前安全回滚副本失败，已中止恢复：${message}`);
+      }
+
+      if (inspection.kind === 'json') {
+        const rawBuffer = inspected.rawBuffer!;
+        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
+        const normalized = normalizeAndDeduplicateSnapshot(parsed);
+        await deps.replaceAllLegacySnapshot(normalized);
+        dbSwapped = true;
+      } else {
+        const entries = inspected.entries!;
+        const notesRoot = notesRootForRollback!;
+
+        stagedRollbackNotesDir = path.join(tempDir, 'staged-rollback-notes');
+        stagedRollbackNoteRelPaths = await stageAffectedNotesToDir(
+          notesRoot,
+          stagedRollbackNotesDir,
+          overwriteTargetRelLowerSet,
+        );
+        for (const { destPath, relPosix } of preparedNoteWrites) {
+          const isManagedByDeletePass =
+            relPosix === NOTES_META_POSIX_PATH || isMarkdownFileName(path.basename(relPosix));
+          if (!isManagedByDeletePass && !(await pathExists(destPath))) {
+            newlyCreatedNonMdDestPaths.push(destPath);
+          }
+        }
 
         if (entries.has('lifemanager.db')) {
           const tempDbPath = path.join(tempDir, 'restore.db');
@@ -1295,7 +1643,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             restoreDb.pragma('journal_mode = DELETE');
             expirePendingRunsInDb(restoreDb);
             if (deps.getSqliteDatabase() === null) {
-              extractedSnapshot = deps.normalizeSnapshot(extractSnapshotFromSqliteDb(restoreDb));
+              extractedSnapshot = normalizeAndDeduplicateSnapshot(extractSnapshotFromSqliteDb(restoreDb));
             }
           } finally {
             restoreDb.close();
@@ -1313,7 +1661,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           const parsedSnapshot = JSON.parse(
             entries.get('db-snapshot.json')!.toString('utf-8'),
           ) as unknown;
-          const normalized = deps.normalizeSnapshot(parsedSnapshot);
+          const normalized = normalizeAndDeduplicateSnapshot(parsedSnapshot);
           await deps.replaceAllLegacySnapshot(normalized);
           dbSwapped = true;
         }
@@ -1351,48 +1699,112 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         warnings,
       };
     } catch (error) {
+      const rollbackErrors: string[] = [];
+
       if (notesMutated && notesRootForRollback) {
         try {
           await deleteExistingNotesFiles(notesRootForRollback);
-          for (const entry of existingNoteBackupEntries) {
-            const relPosix = entry.name.slice('notes/'.length).replace(/\\/g, '/');
-            const destPath = validateBackupNoteEntryPath(entry.name, notesRootForRollback);
-            const payload = relPosix === NOTES_META_POSIX_PATH
-              ? transformNoteMetaDocKeys(entry.data.toString('utf-8'), false)
-              : entry.data;
-            await fs.mkdir(path.dirname(destPath), { recursive: true });
-            await atomicWriteFileSafe(destPath, payload);
+          for (const createdPath of newlyCreatedNonMdDestPaths) {
+            try {
+              if (await pathExists(createdPath)) {
+                await fs.unlink(createdPath);
+              }
+            } catch (unlinkError) {
+              const unlinkMsg = unlinkError instanceof Error ? unlinkError.message : String(unlinkError);
+              rollbackErrors.push(`清理新增笔记附件失败（${path.basename(createdPath)}）：${unlinkMsg}`);
+            }
           }
-        } catch {
-          // Best-effort notes rollback; original error is rethrown with preRestoreBackupPath.
+          if (stagedRollbackNotesDir) {
+            for (const relPosix of stagedRollbackNoteRelPaths) {
+              const srcPath = path.join(stagedRollbackNotesDir, ...relPosix.split('/'));
+              const destPath = path.resolve(notesRootForRollback, ...relPosix.split('/'));
+              if (!isPathWithinRoot(destPath, notesRootForRollback)) {
+                throw new Error(`非法回滚笔记路径：${relPosix}`);
+              }
+              await fs.mkdir(path.dirname(destPath), { recursive: true });
+              const payload = await fs.readFile(srcPath);
+              await atomicWriteFileSafe(destPath, payload);
+            }
+          }
+        } catch (notesRollbackError) {
+          const notesMsg = notesRollbackError instanceof Error ? notesRollbackError.message : String(notesRollbackError);
+          rollbackErrors.push(`笔记回滚失败：${notesMsg}`);
         }
       }
+
       if (prefsMutated) {
         try {
           deps.writeSafeStorePrefs(previousSafeStorePrefs);
-        } catch {
-          // Best-effort prefs rollback.
+        } catch (prefsRollbackError) {
+          const prefsMsg = prefsRollbackError instanceof Error ? prefsRollbackError.message : String(prefsRollbackError);
+          rollbackErrors.push(`偏好设置回滚失败：${prefsMsg}`);
         }
       }
+
       if (dbSwapped) {
+        let dbRolledBack = false;
+        let primaryRollbackError: unknown = null;
+
         try {
-          const rollbackRaw = await fs.readFile(preRestoreBackupPath);
-          const rollbackEntries = readZipBuffer(rollbackRaw);
-          if (rollbackEntries.has('lifemanager.db') && deps.getSqliteDatabase() !== null) {
-            const rollbackDbPath = path.join(tempDir, 'rollback.db');
-            await fs.writeFile(rollbackDbPath, rollbackEntries.get('lifemanager.db')!);
-            await deps.swapMainSqliteFile(rollbackDbPath);
-          } else if (rollbackEntries.has('db-snapshot.json')) {
-            const parsed = JSON.parse(rollbackEntries.get('db-snapshot.json')!.toString('utf-8'));
-            await deps.replaceAllLegacySnapshot(deps.normalizeSnapshot(parsed));
+          if (stagedRollbackDbPath && deps.getSqliteDatabase() !== null) {
+            await deps.swapMainSqliteFile(stagedRollbackDbPath);
+            dbRolledBack = true;
+          } else if (stagedRollbackLegacySnapshot !== null) {
+            await deps.replaceAllLegacySnapshot(stagedRollbackLegacySnapshot);
+            dbRolledBack = true;
           }
-          await deps.reconcileJournalMirror();
-          await deps.syncFtsAfterRestore();
-        } catch {
-          // Best-effort DB rollback; surface preRestoreBackupPath to user below.
+        } catch (stagedError) {
+          primaryRollbackError = stagedError;
+        }
+
+        if (!dbRolledBack) {
+          try {
+            const rollbackRaw = await fs.readFile(preRestoreBackupPath);
+            const rollbackEntries = readZipBuffer(rollbackRaw, zipLimits);
+            if (rollbackEntries.has('lifemanager.db') && deps.getSqliteDatabase() !== null) {
+              const rollbackDbPath = path.join(tempDir, 'rollback.db');
+              await fs.writeFile(rollbackDbPath, rollbackEntries.get('lifemanager.db')!);
+              await deps.swapMainSqliteFile(rollbackDbPath);
+              dbRolledBack = true;
+            } else if (rollbackEntries.has('db-snapshot.json')) {
+              const parsed = JSON.parse(rollbackEntries.get('db-snapshot.json')!.toString('utf-8')) as unknown;
+              await deps.replaceAllLegacySnapshot(normalizeAndDeduplicateSnapshot(parsed));
+              dbRolledBack = true;
+            } else {
+              throw new Error('恢复前安全快照中缺少可回滚的数据库条目');
+            }
+          } catch (zipRollbackError) {
+            const primaryMsg = primaryRollbackError instanceof Error ? primaryRollbackError.message : '';
+            const fallbackMsg = zipRollbackError instanceof Error ? zipRollbackError.message : String(zipRollbackError);
+            rollbackErrors.push(
+              primaryMsg
+                ? `数据库回滚失败（本地暂存副本：${primaryMsg}；应急备份包：${fallbackMsg}）`
+                : `数据库回滚失败：${fallbackMsg}`,
+            );
+          }
+        }
+
+        if (dbRolledBack) {
+          try {
+            await deps.reconcileJournalMirror();
+            await deps.syncFtsAfterRestore();
+          } catch (postRollbackError) {
+            const postMsg = postRollbackError instanceof Error ? postRollbackError.message : String(postRollbackError);
+            rollbackErrors.push(`回滚后索引/日记镜像同步失败：${postMsg}`);
+          }
         }
       }
+
+      if (!dbSwapped && !notesMutated && !prefsMutated) {
+        throw error;
+      }
+
       const message = error instanceof Error ? error.message : String(error);
+      if (rollbackErrors.length > 0) {
+        throw new Error(
+          `恢复过程中发生错误：${message}；且自动回滚未能完全成功（${rollbackErrors.join('；')}）（恢复前安全快照保存在：${preRestoreBackupPath}）`,
+        );
+      }
       throw new Error(`恢复过程中发生错误：${message}（恢复前安全快照保存在：${preRestoreBackupPath}）`);
     } finally {
       await removeDirSafely(tempDir);

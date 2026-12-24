@@ -33,9 +33,16 @@ import {
   DB_COLLECTIONS,
   KV_COLLECTIONS,
   MAP_COLLECTIONS,
+  type ArrayCollection,
   type DBCollection,
 } from './schema';
-import { decodeEntityRows, decodeJournals, decodeSettings } from './collectionCodec';
+import {
+  decodeEntityRows,
+  decodeJournals,
+  decodeSettings,
+  deduplicateEntityCollections,
+  deduplicateEntityRecords,
+} from './collectionCodec';
 import { isSqliteBusyOrLockedError } from './sqliteErrors';
 import { SqliteStore, type StoreHandle } from './sqliteStore';
 
@@ -126,13 +133,22 @@ export const archiveCorruptSqliteFile = (sqlitePath: string): string => {
   return archivePath;
 };
 
-/** 单集合计数：数组取长度、journals 取键数、settings 取顶层键数（缺席按 0）。 */
+/** settings 归一：空对象 `{}` 或仅含 `undefined` 键的对象与 `undefined` 等价（对应 `settings_kv` 空表语义）。 */
+const normalizeSettingsValue = (value: unknown): Record<string, unknown> | undefined => {
+  if (!isPlainObject(value)) return undefined;
+  const definedEntries = Object.entries(value).filter(([, entryValue]) => entryValue !== undefined);
+  if (definedEntries.length === 0) return undefined;
+  return Object.fromEntries(definedEntries);
+};
+
+/** 单集合计数：数组取长度、journals 取键数、settings 取非 undefined 顶层键数（缺席/空对象按 0）。 */
 const countCollectionValue = (collection: DBCollection, value: unknown): number => {
   if ((MAP_COLLECTIONS as readonly string[]).includes(collection)) {
     return isPlainObject(value) ? Object.keys(value).length : 0;
   }
   if ((KV_COLLECTIONS as readonly string[]).includes(collection)) {
-    return isPlainObject(value) ? Object.keys(value).length : 0;
+    const normalizedSettings = normalizeSettingsValue(value);
+    return normalizedSettings ? Object.keys(normalizedSettings).length : 0;
   }
   return Array.isArray(value) ? value.length : 0;
 };
@@ -146,15 +162,42 @@ export const countCollections = (data: Partial<DBData> | null | undefined): Reco
   return counts;
 };
 
-/** 校验比对前的逐集合形状归一：数组缺席/null → []，journals 缺席/null → {}，settings 缺席/null → undefined。 */
-const normalizeCollectionValue = (collection: DBCollection, value: unknown): unknown => {
+/**
+ * 校验比对前的逐集合形状归一：
+ * - journals 缺席/null → {}；
+ * - settings 缺席/null/空对象 `{}` → undefined（与 `decodeSettings([]) === undefined` 对齐）；
+ * - 实体数组缺席/null → []；源端（deduplicateEntities=true）按 SQLite `ext_id` 口径去重。
+ */
+const normalizeCollectionValue = (
+  collection: DBCollection,
+  value: unknown,
+  deduplicateEntities: boolean,
+): unknown => {
   if ((MAP_COLLECTIONS as readonly string[]).includes(collection)) {
     return isPlainObject(value) ? value : {};
   }
   if ((KV_COLLECTIONS as readonly string[]).includes(collection)) {
-    return isPlainObject(value) ? value : undefined;
+    return normalizeSettingsValue(value);
   }
-  return Array.isArray(value) ? value : [];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return deduplicateEntities
+    ? deduplicateEntityRecords(collection as ArrayCollection, value)
+    : value;
+};
+
+/** 迁移入库前预处理：全 24 实体集合去重 + 空 settings `{}` 归一化为 undefined（不修改原源对象）。 */
+const prepareMigrationSource = (raw: Record<string, unknown>): Record<string, unknown> => {
+  const deduped = deduplicateEntityCollections(raw as Partial<DBData>) as Record<string, unknown>;
+  const normalizedSettings = normalizeSettingsValue(deduped.settings);
+  if (normalizedSettings === deduped.settings) {
+    return deduped;
+  }
+  return {
+    ...deduped,
+    settings: normalizedSettings,
+  };
 };
 
 /** 规范化 JSON：对象键递归排序后序列化，使「键序无关」的深比对成立（数组顺序保留，seq 恢复语义）。 */
@@ -180,8 +223,9 @@ export const verifyMigration = (source: unknown, store: Pick<StoreHandle, 'data'
     const sourceValue = normalizeCollectionValue(
       collection,
       isPlainObject(source) ? source[collection] : undefined,
+      true,
     );
-    const storeValue = normalizeCollectionValue(collection, store.data?.[collection]);
+    const storeValue = normalizeCollectionValue(collection, store.data?.[collection], false);
 
     const sourceCount = countCollectionValue(collection, sourceValue);
     const storeCount = countCollectionValue(collection, storeValue);
@@ -249,6 +293,7 @@ export const migrateJsonToSqlite = async (
 ): Promise<StoreHandle> => {
   let store: SqliteStore | undefined;
   let shouldCleanupPartialSqliteOnError = false;
+  let createdBackupPath: string | undefined;
 
   try {
     // 步骤 1 —— 幂等判定 / 损坏库归档
@@ -280,6 +325,7 @@ export const migrateJsonToSqlite = async (
     // 步骤 3 —— 备份 + md5（单一备份设计的唯一备份）
     const backupPath = nextAvailablePath(`${jsonPath}.${BACKUP_MARKER}${formatTimestamp(new Date())}`);
     fs.copyFileSync(jsonPath, backupPath);
+    createdBackupPath = backupPath;
     const sourceMd5 = md5File(jsonPath);
     const backupMd5 = md5File(backupPath);
     if (backupMd5 !== sourceMd5) {
@@ -290,15 +336,16 @@ export const migrateJsonToSqlite = async (
     // 内容格式 `<md5>  <备份文件名>`（计划 §5.3 步骤 3；两个空格，无换行）
     fs.writeFileSync(`${backupPath}.md5`, `${backupMd5}  ${path.basename(backupPath)}`, 'utf8');
 
-    // 步骤 4 —— 建库并以单事务写入 raw（规范化由 setupDB 加载后的 diff 重写统一执行）
+    // 步骤 4 —— 建库并预处理后单事务写入（去重 24 实体集合重复 ID、空 settings 归一化）
+    const preparedSource = prepareMigrationSource(source);
     shouldCleanupPartialSqliteOnError = true;
     store = SqliteStore.open(sqlitePath);
-    store.data = source as unknown as DBData;
+    store.data = preparedSource as unknown as DBData;
     await store.write();
 
     // 步骤 5 —— 双层校验：(a) 内存比对；(b) 重连只读读回比对
-    verifyMigration(source, store);
-    verifyMigration(source, { data: readSnapshotFromDisk(sqlitePath) });
+    verifyMigration(preparedSource, store);
+    verifyMigration(preparedSource, { data: readSnapshotFromDisk(sqlitePath) });
 
     // 步骤 6 —— 写迁移审计记录 meta.migration_from_json（实现差异见文件头说明）
     const record: MigrationRecord = {
@@ -308,7 +355,7 @@ export const migrateJsonToSqlite = async (
       backupMd5,
       migratedAt: new Date().toISOString(),
       appVersion: options.appVersion ?? 'unknown',
-      perCollectionCounts: countCollections(source as Partial<DBData>),
+      perCollectionCounts: countCollections(preparedSource as Partial<DBData>),
     };
     writeMetaRow(sqlitePath, MIGRATION_META_KEY, JSON.stringify(record));
 
@@ -327,7 +374,7 @@ export const migrateJsonToSqlite = async (
     return store;
   } catch (error) {
     // 步骤 8 —— 失败回退：关闭并删除半成品库（先关连接再删文件，Windows 句柄锁定），
-    // 源 db.json 全程未被写；错误重新抛出由调用方回退 legacy JSON 路径。
+    // 源 db.json 全程未被写且仍在磁盘时同步清理本次产生的冗余 .pre-sqlite-* 副本，防止反复堆积。
     if (store) {
       try {
         store.close();
@@ -351,6 +398,19 @@ export const migrateJsonToSqlite = async (
         console.error(
           `[DB Migration] Failed to clean up partial SQLite database ${sqlitePath}: ${(cleanupError as Error).message}`,
         );
+      }
+    }
+    if (createdBackupPath && fs.existsSync(jsonPath)) {
+      for (const leftover of [createdBackupPath, `${createdBackupPath}.md5`]) {
+        try {
+          if (fs.existsSync(leftover)) {
+            fs.rmSync(leftover, { force: true });
+          }
+        } catch (cleanupError) {
+          console.error(
+            `[DB Migration] Failed to clean up unused pre-sqlite backup ${leftover}: ${(cleanupError as Error).message}`,
+          );
+        }
       }
     }
     throw error;

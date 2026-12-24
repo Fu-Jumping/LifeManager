@@ -489,4 +489,154 @@ describe('focus session runtime', () => {
       vi.useRealTimers();
     }
   });
+
+  it('defers completed countdown to onPersistFailed when addFocusSession transiently fails during backup IO (STOR-4)', async () => {
+    const addFocusSession = vi.fn().mockRejectedValue(
+      new Error('正在执行备份或恢复操作，请等待完成后再试'),
+    );
+    const onPersistFailed = vi.fn(() => true);
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      onPersistFailed,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'task', taskId: 'task-backup-1', label: '备份期间专注' },
+      soundsEnabled: false,
+    });
+
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenCalledTimes(1);
+    expect(onPersistFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        date: '2026-06-05',
+        startTime: '09:00',
+        duration: 1,
+        tag: '备份期间专注',
+        taskId: 'task-backup-1',
+      }),
+      expect.any(Error),
+    );
+    expect(runtime.getSnapshot().status).toBe('completed');
+    expect(runtime.getPendingPersistenceCount()).toBe(0);
+    runtime.dispose();
+  });
+
+  it('preserves failed non-cycle and cycle completions for retry when onPersistFailed is absent (STOR-4)', async () => {
+    // 1) Non-cycle fallback: transitions back to paused with segments intact so stop({ save: true }) retries cleanly
+    const nonCycleAdd = vi.fn()
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
+      .mockResolvedValueOnce(undefined);
+    const nonCycleRuntime = createFocusSessionRuntime({
+      addFocusSession: nonCycleAdd,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await nonCycleRuntime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '瞬态失败重试' },
+      soundsEnabled: false,
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(nonCycleAdd).toHaveBeenCalledTimes(1);
+    expect(nonCycleRuntime.getSnapshot().status).toBe('paused');
+
+    const retried = await nonCycleRuntime.stop({ save: true, completed: true });
+    expect(nonCycleAdd).toHaveBeenCalledTimes(2);
+    expect(retried.status).toBe('completed');
+    expect(retried.lastStopSaved).toBe(true);
+    nonCycleRuntime.dispose();
+
+    // 2) Cycle fallback: queues failed focus round into pendingPersistFailures for flushPendingPersistence()
+    const cycleAdd = vi.fn()
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
+      .mockResolvedValueOnce(undefined);
+    const cycleRuntime = createFocusSessionRuntime({
+      addFocusSession: cycleAdd,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await cycleRuntime.start({
+      mode: 'pomodoro',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '循环重试' },
+      soundsEnabled: false,
+      cycle: {
+        enabled: true,
+        rounds: 2,
+        sets: 1,
+        shortBreakMinutes: 1,
+        longBreakMinutes: 0,
+        autoStartNext: true,
+      },
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(cycleRuntime.getSnapshot().status).toBe('paused');
+    expect(cycleRuntime.getSnapshot().cycle?.phase).toBe('shortBreak');
+    expect(cycleRuntime.getPendingPersistenceCount()).toBe(1);
+
+    const flushed = await cycleRuntime.flushPendingPersistence();
+    expect(flushed).toBe(1);
+    expect(cycleRuntime.getPendingPersistenceCount()).toBe(0);
+    expect(cycleAdd).toHaveBeenCalledTimes(2);
+    cycleRuntime.dispose();
+  });
+
+  it('abortForDatabaseChange stops active timer, drains in-flight completion without post-abort deferral, and clears selection (STOR-5)', async () => {
+    let rejectPersist!: (err: Error) => void;
+    const addFocusSession = vi.fn(
+      () => new Promise<void>((_resolve, reject) => {
+        rejectPersist = reject;
+      }),
+    );
+    const onPersistFailed = vi.fn(() => true);
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      onPersistFailed,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'task', taskId: 'pre-restore-task', label: '恢复前任务' },
+      soundsEnabled: false,
+    });
+
+    vi.advanceTimersByTime(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+    const abortPromise = runtime.abortForDatabaseChange();
+    rejectPersist(new Error('DB swapped'));
+    const resetSnap = await abortPromise;
+
+    expect(resetSnap.status).toBe('idle');
+    expect(resetSnap.selection).toBeNull();
+    expect(onPersistFailed).not.toHaveBeenCalled();
+    expect(runtime.getPendingPersistenceCount()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    runtime.dispose();
+  });
 });

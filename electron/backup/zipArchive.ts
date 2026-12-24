@@ -15,9 +15,25 @@ export interface ZipEntryInput {
   compress?: boolean;
 }
 
-export interface ZipReadLimits {
+export interface ZipLimits {
   maxEntries?: number;
   maxTotalBytes?: number;
+}
+
+export type ZipReadLimits = ZipLimits;
+export type ZipWriteLimits = ZipLimits;
+
+export type ZipLimitReason = 'maxEntries' | 'maxTotalBytes' | 'pkzip20Bounds';
+
+export class ZipLimitError extends Error {
+  readonly code = 'ZIP_LIMIT_EXCEEDED' as const;
+  readonly reason: ZipLimitReason;
+
+  constructor(reason: ZipLimitReason, message: string) {
+    super(message);
+    this.name = 'ZipLimitError';
+    this.reason = reason;
+  }
 }
 
 const LOCAL_FILE_HEADER_SIG = 0x04034b50;
@@ -34,11 +50,45 @@ const FLAG_UTF8 = 0x0800;
 const VERSION_NEEDED_PKZIP_20 = 20;
 const VERSION_MADE_BY_UNIX_20 = (3 << 8) | 20;
 
-const DEFAULT_MAX_ENTRIES = 10_000;
-const DEFAULT_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_MAX_ZIP_ENTRIES = 10_000;
+export const DEFAULT_MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024;
+export const MAX_PKZIP20_ENTRIES = 0xfffe;
+const MAX_PKZIP20_UINT16 = 0xffff;
+const MAX_PKZIP20_UINT32 = 0xfffffffe;
 const MAX_EOCD_SEARCH = 65_535 + 22;
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+
+const formatBytesForError = (bytes: number): string => {
+  if (bytes >= 1024 * 1024) {
+    const mb = bytes / (1024 * 1024);
+    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    const kb = bytes / 1024;
+    return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
+  }
+  return `${bytes} B`;
+};
+
+const resolveLimitValue = (
+  value: number | undefined,
+  fallback: number,
+  label: string,
+): number => {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`Invalid ZIP ${label} limit: ${String(value)}`);
+  }
+  return Math.floor(value);
+};
+
+const resolveZipLimits = (limits: ZipLimits = {}): { maxEntries: number; maxTotalBytes: number } => ({
+  maxEntries: resolveLimitValue(limits.maxEntries, DEFAULT_MAX_ZIP_ENTRIES, 'maxEntries'),
+  maxTotalBytes: resolveLimitValue(limits.maxTotalBytes, DEFAULT_MAX_ZIP_TOTAL_BYTES, 'maxTotalBytes'),
+});
+
+const toCaseInsensitiveZipKey = (normalizedName: string): string => normalizedName.toLowerCase();
 
 const hasControlChars = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
@@ -112,22 +162,87 @@ interface PreparedZipRecord {
   localHeaderOffset: number;
 }
 
-export const createZipBuffer = (entries: readonly ZipEntryInput[]): Buffer => {
-  const seenNames = new Set<string>();
-  const { dosTime, dosDate } = toDosDateTime(new Date());
+export const createZipBuffer = (
+  entries: readonly ZipEntryInput[],
+  limits: ZipWriteLimits = {},
+): Buffer => {
+  const { maxEntries, maxTotalBytes } = resolveZipLimits(limits);
 
-  const records: PreparedZipRecord[] = [];
-  let currentOffset = 0;
+  if (entries.length > MAX_PKZIP20_ENTRIES) {
+    throw new ZipLimitError(
+      'maxEntries',
+      `备份压缩包条目数量超过 PKZIP 2.0 格式上限（${entries.length} > ${MAX_PKZIP20_ENTRIES}，maxEntries），请精简笔记文件数量后重试`,
+    );
+  }
+  if (entries.length > maxEntries) {
+    throw new ZipLimitError(
+      'maxEntries',
+      `备份压缩包条目数量超过安全上限（${entries.length} > ${maxEntries}，maxEntries），请精简笔记附件或拆分目录后重试`,
+    );
+  }
+
+  const seenNames = new Set<string>();
+  const seenLowerNames = new Map<string, string>();
+  const validatedEntries: Array<{
+    normalizedName: string;
+    nameBuf: Buffer;
+    rawData: Buffer;
+    compress?: boolean;
+  }> = [];
+  let totalUncompressedBytes = 0;
 
   for (const entry of entries) {
     const normalizedName = normalizeAndValidateZipEntryName(entry.name);
     if (seenNames.has(normalizedName)) {
       throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
     }
+    const lowerKey = toCaseInsensitiveZipKey(normalizedName);
+    const conflictingName = seenLowerNames.get(lowerKey);
+    if (conflictingName !== undefined) {
+      throw new Error(
+        `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+      );
+    }
     seenNames.add(normalizedName);
+    seenLowerNames.set(lowerKey, normalizedName);
+
+    const nameBuf = Buffer.from(normalizedName, 'utf8');
+    if (nameBuf.length > MAX_PKZIP20_UINT16) {
+      throw new ZipLimitError(
+        'pkzip20Bounds',
+        `备份条目路径过长，超过 ZIP 文件名长度上限：${normalizedName}`,
+      );
+    }
 
     const rawData = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
-    const nameBuf = Buffer.from(normalizedName, 'utf8');
+    if (rawData.length > MAX_PKZIP20_UINT32) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `备份条目体积超过 PKZIP 2.0 单文件上限（maxTotalBytes）：${normalizedName}`,
+      );
+    }
+    if (rawData.length > maxTotalBytes || totalUncompressedBytes + rawData.length > maxTotalBytes) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `备份内容解压后总大小超过安全上限（最大 ${formatBytesForError(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+      );
+    }
+    totalUncompressedBytes += rawData.length;
+
+    validatedEntries.push({
+      normalizedName,
+      nameBuf,
+      rawData,
+      compress: entry.compress,
+    });
+  }
+
+  const { dosTime, dosDate } = toDosDateTime(new Date());
+  const records: PreparedZipRecord[] = [];
+  let currentOffset = 0;
+
+  for (const entry of validatedEntries) {
+    const { normalizedName, nameBuf, rawData } = entry;
     const crc = zlib.crc32(rawData) >>> 0;
 
     let method = METHOD_STORED;
@@ -139,6 +254,13 @@ export const createZipBuffer = (entries: readonly ZipEntryInput[]): Buffer => {
         method = METHOD_DEFLATE;
         compressedData = deflated;
       }
+    }
+
+    if (compressedData.length > MAX_PKZIP20_UINT32 || currentOffset > MAX_PKZIP20_UINT32) {
+      throw new ZipLimitError(
+        'pkzip20Bounds',
+        `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${normalizedName}`,
+      );
     }
 
     records.push({
@@ -160,6 +282,13 @@ export const createZipBuffer = (entries: readonly ZipEntryInput[]): Buffer => {
   let centralDirSize = 0;
   for (const rec of records) {
     centralDirSize += 46 + rec.nameBuf.length;
+  }
+
+  if (centralDirOffset > MAX_PKZIP20_UINT32 || centralDirSize > MAX_PKZIP20_UINT32) {
+    throw new ZipLimitError(
+      'pkzip20Bounds',
+      '备份压缩包中央目录偏移或大小超过 PKZIP 2.0 格式上限，请精简备份内容后重试',
+    );
   }
 
   const totalSize = centralDirOffset + centralDirSize + 22;
@@ -241,8 +370,7 @@ export const readZipBuffer = (
     throw new Error('Invalid ZIP archive: expected Buffer');
   }
 
-  const maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
-  const maxTotalBytes = limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
+  const { maxEntries, maxTotalBytes } = resolveZipLimits(limits);
 
   const eocdOffset = findEocdOffset(zipBuffer);
   const diskNumber = zipBuffer.readUInt16LE(eocdOffset + 4);
@@ -263,13 +391,17 @@ export const readZipBuffer = (
     throw new Error('Unsupported ZIP64 archive');
   }
   if (totalEntries > maxEntries) {
-    throw new Error(`ZIP archive exceeds maxEntries limit (${totalEntries} > ${maxEntries})`);
+    throw new ZipLimitError(
+      'maxEntries',
+      `ZIP archive exceeds maxEntries limit (${totalEntries} > ${maxEntries})`,
+    );
   }
   if (cdOffset + cdSize > eocdOffset) {
     throw new Error('Invalid ZIP archive: central directory out of bounds');
   }
 
   const result = new Map<string, Buffer>();
+  const seenLowerNames = new Map<string, string>();
   let totalUncompressedBytes = 0;
   let cdPos = cdOffset;
 
@@ -305,9 +437,19 @@ export const readZipBuffer = (
     if (result.has(normalizedName)) {
       throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
     }
+    const lowerKey = toCaseInsensitiveZipKey(normalizedName);
+    const conflictingName = seenLowerNames.get(lowerKey);
+    if (conflictingName !== undefined) {
+      throw new Error(
+        `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+      );
+    }
 
     if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
-      throw new Error(`ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`);
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
+      );
     }
 
     if (localHeaderOffset + 30 > cdOffset) {
@@ -385,6 +527,7 @@ export const readZipBuffer = (
 
     totalUncompressedBytes += data.length;
     result.set(normalizedName, data);
+    seenLowerNames.set(lowerKey, normalizedName);
     cdPos = nextCdPos;
   }
 

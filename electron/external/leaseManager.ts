@@ -16,6 +16,7 @@ import {
   type ExternalBridgeStatusSnapshot,
   type ExternalClientId,
   type ExternalRiskLevel,
+  type FocusDeferralItem,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
 import type { AgentToolRiskTier } from '../../src/types/aiAgent';
@@ -38,7 +39,7 @@ import {
   type ExternalBridgeExecutor,
   type ExternalWriteLeaseGuard,
 } from './bridgeContract';
-import type { FocusDeferralTray } from './focusDeferralTray';
+import type { FlushFocusDeferralResult, FocusDeferralTray } from './focusDeferralTray';
 import { DryRunBlockedError } from './dryRunPlanner';
 import {
   assertScopeAllowsExecution,
@@ -87,6 +88,7 @@ export interface LeaseManagerDeps {
   ftsRepo?: FtsIndexRepository | null;
   getFocusSnapshot?: () => { status: string };
   hasActiveInternalAgentRun?: () => boolean;
+  assertNoBackupInFlight?: () => void;
   focusDeferralPolicy?: FocusDeferralPolicy;
   getFocusDeferralPolicy?: () => FocusDeferralPolicy;
   cleanSlateSettleMs?: number;
@@ -109,6 +111,8 @@ export interface LeaseManagerDeps {
   nowMs?: () => number;
   createId?: () => string;
 }
+
+export type ExternalAgentLeaseManagerDeps = LeaseManagerDeps;
 
 export interface CleanSlateCheckResult {
   ok: boolean;
@@ -202,6 +206,7 @@ export const createExternalAgentLeaseManager = (
   const resolveFtsRepo = createFtsRepoResolver(deps);
 
   let dirtySourceIds: string[] = [];
+  let acquiringWriteLease = false;
   let leaseState: ExternalAgentLeaseState = createIdleLeaseState(
     deps.focusDeferralTray.getPendingCount(),
     dirtySourceIds,
@@ -452,11 +457,85 @@ export const createExternalAgentLeaseManager = (
     }
   };
 
-  const flushTraySafely = async () => {
+  const flushTraySafely = async (): Promise<FlushFocusDeferralResult | null> => {
     try {
-      await deps.focusDeferralTray.flushPendingFocusCompletions();
+      return await deps.focusDeferralTray.flushPendingFocusCompletions();
     } catch {
       // Tray retains failed items; avoid breaking lease recovery
+      return null;
+    }
+  };
+
+  const checkBackupNotInFlight = (
+    batchId: string,
+  ): BridgeBatchOperationResult | null => {
+    if (!deps.assertNoBackupInFlight) {
+      return null;
+    }
+    try {
+      deps.assertNoBackupInFlight();
+      return null;
+    } catch (error) {
+      return {
+        ok: false,
+        batchId,
+        errorCode: 'LEASE_BUSY',
+        errorMessage:
+          error instanceof Error && error.message
+            ? error.message
+            : '正在执行备份或恢复操作，请等待完成后再试',
+      };
+    }
+  };
+
+  const drainDeferredFocusTrayIntoList = async (
+    targetList: FocusDeferralItem[],
+  ): Promise<void> => {
+    for (let pass = 0; pass < 3; pass += 1) {
+      const pendingBefore = deps.focusDeferralTray.getPendingItems();
+      if (pendingBefore.length === 0) {
+        break;
+      }
+      const focusLogIdsBefore = new Set(
+        (deps.getDBData?.()?.focusLogs ?? []).map((item) => item.id),
+      );
+      const flushRes = await flushTraySafely();
+      const remainingIds = new Set(
+        (flushRes?.remainingItems ?? deps.focusDeferralTray.getPendingItems()).map(
+          (item) => item.id,
+        ),
+      );
+      const newlyFlushedFromSnapshot: FocusDeferralItem[] = [];
+      for (const item of pendingBefore) {
+        if (!remainingIds.has(item.id)) {
+          newlyFlushedFromSnapshot.push(item);
+        }
+      }
+      targetList.push(...newlyFlushedFromSnapshot);
+
+      if (
+        flushRes
+        && flushRes.flushedCount > newlyFlushedFromSnapshot.length
+        && deps.getDBData
+      ) {
+        const addedLogs = (deps.getDBData().focusLogs ?? []).filter(
+          (log) => !focusLogIdsBefore.has(log.id),
+        );
+        const extraLogs = addedLogs.slice(newlyFlushedFromSnapshot.length);
+        for (const extraLog of extraLogs) {
+          const { id: _ignoredId, ...focusLogPayload } = extraLog;
+          targetList.push({
+            id: createId(),
+            enqueuedAt: now(),
+            focusLog: structuredClone(focusLogPayload),
+            summary: extraLog.tag || '专注完成',
+          });
+        }
+      }
+
+      if (!flushRes || flushRes.failedCount > 0) {
+        break;
+      }
     }
   };
 
@@ -568,6 +647,11 @@ export const createExternalAgentLeaseManager = (
   ): Promise<BridgeBatchOperationResult> => {
     await expireDeferredIfStale();
 
+    const initialBackupBlocked = checkBackupNotInFlight(request.batchId);
+    if (initialBackupBlocked) {
+      return initialBackupBlocked;
+    }
+
     if (deps.hasActiveInternalAgentRun?.()) {
       return {
         ok: false,
@@ -578,7 +662,8 @@ export const createExternalAgentLeaseManager = (
     }
 
     if (
-      leaseState.mode === 'active_write_lease'
+      acquiringWriteLease
+      || leaseState.mode === 'active_write_lease'
       || leaseState.mode === 'rolling_back'
       || (leaseState.mode === 'deferred_focus_active' && !options?.skipFocusPromptCheck)
     ) {
@@ -651,55 +736,118 @@ export const createExternalAgentLeaseManager = (
       };
     }
 
-    const startedIso = now();
-    const snapshotResult = await deps.snapshotService.captureSnapshot({
-      batchId: request.batchId,
-      clientId: String(request.clientId),
-      capturedAt: startedIso,
-    });
+    // SHELL-2: 在 captureSnapshot 开始前同步锁住人工编辑与专注落盘，消除快照窗口 TOCTOU 竞态。
+    acquiringWriteLease = true;
+    let activatedLease = false;
+    try {
+      const postLockBackupBlocked = checkBackupNotInFlight(request.batchId);
+      if (postLockBackupBlocked) {
+        return postLockBackupBlocked;
+      }
 
-    const beginRes: BatchOperationOutcome = await deps.batchUndoManager.beginBatch({
-      batchId: request.batchId,
-      clientId: request.clientId,
-      scope: request.scope,
-      summary: request.summary,
-      startedAt: startedIso,
-      snapshotResult,
-    });
-    if (!beginRes.ok) {
-      return beginRes;
+      if (deps.hasActiveInternalAgentRun?.()) {
+        return {
+          ok: false,
+          batchId: request.batchId,
+          errorCode: 'LEASE_BUSY',
+          errorMessage: '内置 AI 助手正在处理对话，请稍后再试',
+        };
+      }
+
+      if (dirtySourceIds.length > 0) {
+        return {
+          ok: false,
+          batchId: request.batchId,
+          errorCode: 'DIRTY_RENDERER_STATE',
+          errorMessage: `界面存在未保存草稿（${dirtySourceIds.join('、')}），已拒绝外部写入接管`,
+        };
+      }
+
+      const startedIso = now();
+      const snapshotResult = await deps.snapshotService.captureSnapshot({
+        batchId: request.batchId,
+        clientId: String(request.clientId),
+        capturedAt: startedIso,
+      });
+
+      if (dirtySourceIds.length > 0) {
+        return {
+          ok: false,
+          batchId: request.batchId,
+          errorCode: 'DIRTY_RENDERER_STATE',
+          errorMessage: `快照采集期间界面出现未保存草稿（${dirtySourceIds.join('、')}），已中止外部写入接管`,
+        };
+      }
+
+      const beginRes: BatchOperationOutcome = await deps.batchUndoManager.beginBatch({
+        batchId: request.batchId,
+        clientId: request.clientId,
+        scope: request.scope,
+        summary: request.summary,
+        startedAt: startedIso,
+        snapshotResult,
+      });
+      if (!beginRes.ok) {
+        return beginRes;
+      }
+
+      if (dirtySourceIds.length > 0) {
+        await deps.auditStore
+          .markBatchStatus(request.batchId, 'rolled_back', {
+            undoneAt: now(),
+            undoAvailable: false,
+          })
+          .catch(() => undefined);
+        return {
+          ok: false,
+          batchId: request.batchId,
+          errorCode: 'DIRTY_RENDERER_STATE',
+          errorMessage: `批次建档期间界面出现未保存草稿（${dirtySourceIds.join('、')}），已中止外部写入接管`,
+        };
+      }
+
+      const leaseId = createId();
+      clearDeferredTimer();
+      pendingDeferred = null;
+      activeScope = request.scope;
+      leaseState = {
+        ...leaseState,
+        mode: 'active_write_lease',
+        leaseId,
+        batchId: request.batchId,
+        clientId: request.clientId,
+        clientDisplayName: resolveClientDisplayName(String(request.clientId)),
+        currentActionSummary: request.summary,
+        startedAt: startedIso,
+        lastHeartbeatAt: startedIso,
+        expiresAt: null,
+        lastError: null,
+      };
+      scheduleWatchdogs(leaseId, request.batchId);
+      leaseState = {
+        ...leaseState,
+        expiresAt: computeActiveExpiresAtIso(),
+      };
+      activatedLease = true;
+      emitLeaseChanged();
+      deps.onHubUpdated?.();
+
+      return {
+        ok: true,
+        batchId: request.batchId,
+        record: beginRes.record,
+      };
+    } finally {
+      acquiringWriteLease = false;
+      if (
+        !activatedLease
+        && leaseState.mode === 'idle'
+        && deps.focusDeferralTray.getPendingCount() > 0
+        && !checkBackupNotInFlight(request.batchId)
+      ) {
+        await flushTraySafely();
+      }
     }
-
-    const leaseId = createId();
-    clearDeferredTimer();
-    pendingDeferred = null;
-    activeScope = request.scope;
-    leaseState = {
-      ...leaseState,
-      mode: 'active_write_lease',
-      leaseId,
-      batchId: request.batchId,
-      clientId: request.clientId,
-      clientDisplayName: resolveClientDisplayName(String(request.clientId)),
-      currentActionSummary: request.summary,
-      startedAt: startedIso,
-      lastHeartbeatAt: startedIso,
-      expiresAt: null,
-      lastError: null,
-    };
-    scheduleWatchdogs(leaseId, request.batchId);
-    leaseState = {
-      ...leaseState,
-      expiresAt: computeActiveExpiresAtIso(),
-    };
-    emitLeaseChanged();
-    deps.onHubUpdated?.();
-
-    return {
-      ok: true,
-      batchId: request.batchId,
-      record: beginRes.record,
-    };
   };
 
   const beginBatch = (
@@ -750,18 +898,42 @@ export const createExternalAgentLeaseManager = (
     }
 
     clearWatchdogs();
+    const flushedDeferredFocusItems: FocusDeferralItem[] = [];
     try {
       const existingRecord = await deps.batchUndoManager.getBatch(batchId);
       // 0 变更空批次跳过冗余的全量 DB/FTS5/日记镜像重刷，加快租约释放。
       if (!existingRecord || existingRecord.entries.length > 0) {
         await runPostBatchReconciliation();
       }
-      const commitRes = await deps.batchUndoManager.commitBatch(batchId);
+      // SHELL-3: 先排空租约期延后的专注完成记录，再计算批后水印并登记待保留项，
+      // 避免批后水印立即漂移导致界面一键撤销报 POST_BATCH_CONFLICT，且撤销时无损保留该专注记录。
+      await drainDeferredFocusTrayIntoList(flushedDeferredFocusItems);
+      const commitRes = await deps.batchUndoManager.commitBatch(
+        batchId,
+        flushedDeferredFocusItems.length > 0
+          ? { flushedDeferredFocusItems }
+          : undefined,
+      );
+      if (commitRes.ok && deps.focusDeferralTray.getPendingCount() > 0) {
+        const prevCount = flushedDeferredFocusItems.length;
+        await drainDeferredFocusTrayIntoList(flushedDeferredFocusItems);
+        if (
+          flushedDeferredFocusItems.length > prevCount
+          && deps.snapshotService.recordPostBatchWatermark
+        ) {
+          await deps.snapshotService.recordPostBatchWatermark(batchId, {
+            flushedDeferredFocusItems,
+          });
+        }
+      }
       resetToIdle(null);
       await flushTraySafely();
       deps.onHubUpdated?.();
       return commitRes;
     } catch (error) {
+      for (const item of flushedDeferredFocusItems) {
+        deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
+      }
       const message = error instanceof Error ? error.message : String(error);
       await rollbackActiveLeaseInternal(`批次提交校准失败，已自动恢复：${message}`).catch(() => {
         resetToIdle(message);
@@ -796,6 +968,10 @@ export const createExternalAgentLeaseManager = (
           errorCode: 'SCOPE_INSUFFICIENT',
           errorMessage: '只读作用域不允许撤销写入批次',
         };
+      }
+      const initialBackupBlocked = checkBackupNotInFlight(batchId);
+      if (initialBackupBlocked) {
+        return initialBackupBlocked;
       }
       if (deps.hasActiveInternalAgentRun?.()) {
         return {
@@ -845,13 +1021,18 @@ export const createExternalAgentLeaseManager = (
         };
       }
 
-      if (leaseState.mode !== 'idle') {
+      if (acquiringWriteLease || leaseState.mode !== 'idle') {
         return {
           ok: false,
           batchId,
           errorCode: 'LEASE_BUSY',
           errorMessage: '当前有正在进行的写入或回滚，请先完成后再撤销历史批次',
         };
+      }
+
+      const preRestoreBackupBlocked = checkBackupNotInFlight(batchId);
+      if (preRestoreBackupBlocked) {
+        return preRestoreBackupBlocked;
       }
 
       // 历史批次撤销期间切入 rolling_back 保护窗，防止 SQLite 文件替换瞬间发生并发本地写入。
@@ -868,6 +1049,17 @@ export const createExternalAgentLeaseManager = (
           ? await deps.batchUndoManager.undoBatch(batchId, options)
           : await deps.batchUndoManager.undoBatch(batchId);
         if (undoRes.ok) {
+          const preservedItems = undoRes.preservedDeferredFocusItems ?? [];
+          if (preservedItems.length > 0) {
+            for (const item of preservedItems) {
+              deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
+            }
+            await flushTraySafely();
+            const latestDb = deps.getDBData?.();
+            if (latestDb) {
+              resolveFtsRepo()?.syncRecordsFromSnapshot(latestDb);
+            }
+          }
           await deps.broadcastAllRefresh?.();
         }
         resetToIdle(undoRes.ok ? null : (undoRes.errorMessage ?? null));
@@ -875,7 +1067,8 @@ export const createExternalAgentLeaseManager = (
         if (undoRes.ok) {
           deps.onHubUpdated?.();
         }
-        return undoRes;
+        const { preservedDeferredFocusItems: _ignoredPreserved, ...publicUndoRes } = undoRes;
+        return publicUndoRes;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         resetToIdle(message);
@@ -921,11 +1114,25 @@ export const createExternalAgentLeaseManager = (
       }
 
       const req = pendingDeferred;
-      const acquired = await acquireWriteLeaseInternal(req, { skipFocusPromptCheck: true });
-      if (!acquired.ok && leaseState.mode === 'deferred_focus_active') {
-        resetToIdle(acquired.errorMessage ?? null);
+      try {
+        const acquired = await acquireWriteLeaseInternal(req, { skipFocusPromptCheck: true });
+        if (!acquired.ok && leaseState.mode === 'deferred_focus_active') {
+          resetToIdle(acquired.errorMessage ?? null);
+          if (!checkBackupNotInFlight(req.batchId)) {
+            await flushTraySafely();
+          }
+        }
+        return acquired;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (leaseState.mode === 'deferred_focus_active') {
+          resetToIdle(message);
+          if (!checkBackupNotInFlight(req.batchId)) {
+            await flushTraySafely();
+          }
+        }
+        throw error;
       }
-      return acquired;
     });
 
   const rejectDeferredWrite = (): Promise<ExternalAgentLeaseState> =>
@@ -1420,7 +1627,11 @@ export const createExternalAgentLeaseManager = (
   };
 
   const assertCanHumanEdit: ExternalWriteLeaseGuard = (_channel: string): void => {
-    if (leaseState.mode === 'active_write_lease' || leaseState.mode === 'rolling_back') {
+    if (
+      acquiringWriteLease
+      || leaseState.mode === 'active_write_lease'
+      || leaseState.mode === 'rolling_back'
+    ) {
       const error = new Error(
         '当前处于 AI 协同只读观战模式，暂不支持本地编辑（可点击顶部横幅「一键强制收回并还原」）',
       ) as Error & { code?: string };
@@ -1430,7 +1641,9 @@ export const createExternalAgentLeaseManager = (
   };
 
   const isWriteLeaseActive = (): boolean =>
-    leaseState.mode === 'active_write_lease' || leaseState.mode === 'rolling_back';
+    acquiringWriteLease
+    || leaseState.mode === 'active_write_lease'
+    || leaseState.mode === 'rolling_back';
 
   const reportDirtyState = (report: DirtyRendererStateReport): void => {
     dirtySourceIds = report.isDirty

@@ -1093,4 +1093,112 @@ describe('focus floating window manager', () => {
     expect(() => win.emit('closed')).not.toThrow();
     expect(manager.getWindow()).toBeNull();
   });
+
+  it('reloads cached display settings from store when window is closed so subsequent updates do not clobber restored prefs (STOR-8)', () => {
+    let storedDisplay: unknown = {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    };
+    storeGetMock.mockImplementation((key: string) =>
+      key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY ? storedDisplay : undefined,
+    );
+    const onDisplaySettingsChanged = vi.fn();
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: screenMock,
+      store: {
+        get: storeGetMock,
+        set: (key: string, value: unknown) => {
+          storeSetMock(key, value);
+          if (key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY) {
+            storedDisplay = value;
+          }
+        },
+      },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      onDisplaySettingsChanged,
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+
+    // Simulate backup restore overwriting store directly via writeSafeStorePrefs
+    storedDisplay = {
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    };
+    const reloaded = manager.reloadDisplaySettingsFromStore();
+    expect(reloaded).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+    expect(manager.getDisplaySettings()).toEqual(reloaded);
+    expect(onDisplaySettingsChanged).toHaveBeenCalledWith(reloaded);
+
+    // Subsequent partial toggle must build on restored settings instead of pre-restore cache
+    const afterToggle = manager.updateDisplaySettings({ showTargetName: true });
+    expect(afterToggle).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 320,
+      height: 72,
+    });
+    expect(storedDisplay).toEqual(afterToggle);
+  });
+
+  it('reloads display settings from store, resizes open floating window, and broadcasts updated settings (STOR-8)', async () => {
+    let storedDisplay: unknown = {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 380,
+      height: 190,
+    };
+    storeGetMock.mockImplementation((key: string) => {
+      if (key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY) return storedDisplay;
+      if (key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY) {
+        return { x: 200, y: 200, width: 380, height: 190 };
+      }
+      return undefined;
+    });
+
+    const manager = createManager();
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    win.setContentBounds.mockClear();
+    win.webContents.send.mockClear();
+
+    storedDisplay = {
+      layoutPreset: 'compact',
+      showTargetName: false,
+      width: 220,
+      height: 96,
+    };
+    const reloaded = manager.reloadDisplaySettingsFromStore();
+
+    expect(reloaded).toEqual({
+      layoutPreset: 'compact',
+      showTargetName: false,
+      width: 220,
+      height: 96,
+    });
+    expect(win.setContentBounds).toHaveBeenCalledWith(expect.objectContaining({
+      width: 220,
+      height: 96,
+    }));
+    expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', reloaded);
+    manager.dispose();
+  });
 });

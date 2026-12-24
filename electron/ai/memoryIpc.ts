@@ -16,6 +16,7 @@ import type {
   ProfileResolveProposalRequest,
   ProfileSetLockRequest,
 } from '../../src/types/aiMemory';
+import * as dbModule from '../db';
 import { getMainDB, getMainSqliteDatabase } from '../db';
 import {
   createAgentMemoryRepository,
@@ -54,7 +55,48 @@ export interface AIMemoryService {
   updateMemoryItem: (req: MemoryItemUpdateRequest) => MemoryItemMutationResult;
   forgetMemoryItem: (req: MemoryItemForgetRequest) => MemoryForgetResult;
   consolidate: (req?: MemoryConsolidateRequest) => MemoryConsolidationResult;
+  resetCache: () => void;
 }
+
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
+
+const assertNoBackupInFlightSafe = (): void => {
+  try {
+    const assertFn = dbModule.assertNoBackupInFlight;
+    if (typeof assertFn === 'function') {
+      assertFn();
+      return;
+    }
+  } catch (error) {
+    // Re-throw genuine backup lock errors; only swallow Vitest partial-mock missing export errors.
+    if (error instanceof Error && error.message.includes('备份或恢复')) {
+      throw error;
+    }
+  }
+  if (isBackupOperationInFlightSafe()) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
+};
+
+const runWithMainDBWriteLockSafe = <T>(task: () => Promise<T>): Promise<T> => {
+  let lockFn: unknown;
+  try {
+    lockFn = dbModule.runWithMainDBWriteLock;
+  } catch {
+    lockFn = undefined;
+  }
+  if (typeof lockFn === 'function') {
+    return (lockFn as <R>(fn: () => Promise<R>) => Promise<R>)(task);
+  }
+  return task();
+};
 
 export const createAIMemoryService = (
   deps: CreateAIMemoryServiceDeps = {},
@@ -66,11 +108,21 @@ export const createAIMemoryService = (
   let cachedDb: Database.Database | null = null;
   let cachedRepo: AgentMemoryRepository | null = null;
 
+  const resetCache = (): void => {
+    cachedDb = null;
+    cachedRepo = null;
+  };
+
   const ensureMemoryRepo = (): AgentMemoryRepository | null => {
-    const db = getSqliteDb();
-    if (!db) {
-      cachedDb = null;
-      cachedRepo = null;
+    let db: Database.Database | null = null;
+    try {
+      db = getSqliteDb();
+    } catch {
+      resetCache();
+      return null;
+    }
+    if (!db || db.open === false) {
+      resetCache();
       return null;
     }
     if (cachedDb === db && cachedRepo) {
@@ -346,12 +398,26 @@ export const createAIMemoryService = (
 
     consolidateInFlight = true;
     try {
+      const activeDb = cachedDb;
       return consolidateOfflineMemories({
         dbData: getDbSnapshot(),
         memoryRepo: repo,
         ...(req?.lookbackDays !== undefined ? { lookbackDays: req.lookbackDays } : {}),
         ...(req?.decayAfterDays !== undefined ? { decayAfterDays: req.decayAfterDays } : {}),
         nowIso,
+        shouldAbort: () => {
+          if (isBackupOperationInFlightSafe()) {
+            return true;
+          }
+          if (!activeDb || activeDb.open === false) {
+            return true;
+          }
+          try {
+            return getSqliteDb() !== activeDb;
+          } catch {
+            return true;
+          }
+        },
       });
     } finally {
       consolidateInFlight = false;
@@ -366,10 +432,15 @@ export const createAIMemoryService = (
     updateMemoryItem,
     forgetMemoryItem,
     consolidate,
+    resetCache,
   };
 };
 
 let activeMemoryService: AIMemoryService | null = null;
+
+export const resetSharedAIMemoryCache = (): void => {
+  activeMemoryService?.resetCache();
+};
 
 export type ExternalWriteLeaseGuard = (channel: string) => void;
 
@@ -382,6 +453,16 @@ export const setExternalWriteLeaseGuard = (guard: ExternalWriteLeaseGuard | null
 const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
+
+const runSerializedMemoryMutation = <T>(
+  channel: string,
+  task: () => T,
+): Promise<T> =>
+  runWithMainDBWriteLockSafe(async () => {
+    assertNoExternalWriteLease(channel);
+    assertNoBackupInFlightSafe();
+    return task();
+  });
 
 export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService => {
   activeMemoryService = createAIMemoryService(deps);
@@ -398,42 +479,60 @@ export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService
     AI_MEMORY_IPC_CHANNELS.profileUpsert,
     (_event, req: ProfileFieldUpsertRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileUpsert);
-      return activeMemoryService!.upsertProfileField(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.profileUpsert, () =>
+        activeMemoryService!.upsertProfileField(req),
+      );
     },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.profileSetLock,
     (_event, req: ProfileSetLockRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileSetLock);
-      return activeMemoryService!.setProfileLock(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.profileSetLock, () =>
+        activeMemoryService!.setProfileLock(req),
+      );
     },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
     (_event, req: ProfileResolveProposalRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.profileResolveProposal);
-      return activeMemoryService!.resolveProfileProposal(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.profileResolveProposal, () =>
+        activeMemoryService!.resolveProfileProposal(req),
+      );
     },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryUpdate,
     (_event, req: MemoryItemUpdateRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryUpdate);
-      return activeMemoryService!.updateMemoryItem(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.memoryUpdate, () =>
+        activeMemoryService!.updateMemoryItem(req),
+      );
     },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryForget,
     (_event, req: MemoryItemForgetRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryForget);
-      return activeMemoryService!.forgetMemoryItem(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.memoryForget, () =>
+        activeMemoryService!.forgetMemoryItem(req),
+      );
     },
   );
   ipcMain.handle(
     AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
     (_event, req?: MemoryConsolidateRequest) => {
       assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryConsolidate);
-      return activeMemoryService!.consolidate(req);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.memoryConsolidate, () =>
+        activeMemoryService!.consolidate(req),
+      );
     },
   );
 

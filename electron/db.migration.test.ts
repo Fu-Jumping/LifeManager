@@ -12,12 +12,19 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import {
+  ARRAY_COLLECTIONS,
+  COLLECTION_EXTRACTORS,
   DB_COLLECTIONS,
   V2_ENTITY_TABLE_NAMES,
   V2_FTS_SHADOW_PREFIXES,
   V2_FTS_TABLE_NAMES,
 } from './storage/schema';
+import {
+  deduplicateEntityCollections,
+  encodeEntityRows,
+} from './storage/collectionCodec';
 import { countCollections, migrateJsonToSqlite, verifyMigration } from './storage/jsonMigrator';
+import { SqliteStore } from './storage/sqliteStore';
 
 /* ------------------------------------------------------------------ */
 /* codec 包装缝：仅在 injectExtraHabitRow 打开时向 habits 实体表多注入一行  */
@@ -389,6 +396,144 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
     expect(existsSync(sqlitePath)).toBe(false);
     expect(readFileSync(jsonPath, 'utf8')).toBe(sourceContent);
     expect(readdirSync(dir).filter((file) => file.includes('corrupt-'))).toEqual([]);
+    // STOR-7: 失败回滚且源 db.json 仍完好时，同步清理本次冗余 .pre-sqlite-* 与 .md5，避免反复堆积
+    expect(listBackups(dir)).toEqual([]);
+    expect(readdirSync(dir).filter((file) => file.endsWith('.md5'))).toEqual([]);
+  });
+
+  it('STOR-7：legacy db.json 含空对象 settings: {} 时首启一次迁移成功，不再校验失败循环堆积备份', async () => {
+    const dir = makeTempDir();
+    const jsonPath = path.join(dir, 'db.json');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const source = {
+      ...buildSourceData(),
+      settings: {},
+    };
+    writeFileSync(jsonPath, JSON.stringify(source, null, 2), 'utf8');
+
+    const store = await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: '2.3.0' });
+    try {
+      expect(store.data.settings).toBeUndefined();
+      // 外部直接拿含 settings: {} 的原始 source 调 verifyMigration 同样通过
+      expect(() => verifyMigration(source, store)).not.toThrow();
+      expect(existsSync(jsonPath)).toBe(false);
+      expect(listBackups(dir)).toHaveLength(1);
+    } finally {
+      store.close();
+    }
+
+    // 重开 SQLite 与二次调用迁移均幂等，且备份文件保持唯一一份
+    const reopened = SqliteStore.open(sqlitePath);
+    try {
+      expect(reopened.data.settings).toBeUndefined();
+      expect(reopened.data.tasks).toHaveLength(2);
+    } finally {
+      reopened.close();
+    }
+
+    const secondStore = await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: '2.3.0' });
+    secondStore.close();
+    expect(listBackups(dir)).toHaveLength(1);
+  });
+
+  it('STOR-7：legacy db.json 在全部 23 个带 ext_id 集合（含数字/字符串 ID 冲突）存在重复主键时一次迁移成功', async () => {
+    const dir = makeTempDir();
+    const jsonPath = path.join(dir, 'db.json');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const source = buildSourceData();
+
+    for (const collection of ARRAY_COLLECTIONS) {
+      if (!COLLECTION_EXTRACTORS[collection].extId) {
+        source[collection] = [
+          { date: '2026-10-18', focusDuration: 25 },
+          { date: '2026-10-19', focusDuration: 40 },
+        ];
+        continue;
+      }
+      source[collection] = [
+        {
+          id: 101,
+          title: `${collection}-old-numeric`,
+          updatedAt: '2026-10-01T00:00:00.000Z',
+        },
+        {
+          id: '101',
+          title: `${collection}-new-string`,
+          updatedAt: '2026-10-18T00:00:00.000Z',
+        },
+        {
+          id: `${collection}-latest-first`,
+          title: 'winner-newer-earlier',
+          updatedAt: '2026-10-19T00:00:00.000Z',
+        },
+        {
+          id: `${collection}-latest-first`,
+          title: 'loser-older-later',
+          updatedAt: '2026-10-02T00:00:00.000Z',
+        },
+      ];
+    }
+
+    writeFileSync(jsonPath, JSON.stringify(source, null, 2), 'utf8');
+
+    const store = await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: '2.3.0' });
+    try {
+      expect(existsSync(jsonPath)).toBe(false);
+      expect(listBackups(dir)).toHaveLength(1);
+      expect(() => verifyMigration(source, store)).not.toThrow();
+
+      for (const collection of ARRAY_COLLECTIONS) {
+        const items = store.data[collection] as Array<Record<string, unknown>>;
+        if (!COLLECTION_EXTRACTORS[collection].extId) {
+          expect(items).toHaveLength(2);
+          continue;
+        }
+        expect(items, `${collection} 去重后行数`).toHaveLength(2);
+        expect(items[0]).toMatchObject({ id: '101', title: `${collection}-new-string` });
+        expect(items[1]).toMatchObject({
+          id: `${collection}-latest-first`,
+          title: 'winner-newer-earlier',
+        });
+      }
+    } finally {
+      store.close();
+    }
+
+    // 重开后磁盘落库结果一致
+    const reopened = SqliteStore.open(sqlitePath);
+    try {
+      expect(reopened.data.tasks).toHaveLength(2);
+      expect((reopened.data.tasks[0] as unknown as Record<string, unknown>).id).toBe('101');
+      expect((reopened.data.focusLogs[0] as unknown as Record<string, unknown>).id).toBe('101');
+      expect((reopened.data.reflectionLetters[0] as unknown as Record<string, unknown>).id).toBe('101');
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('STOR-7：deduplicateEntityCollections 规范化数字 ID 与去重，同时保持 encodeEntityRows 实时 UNIQUE 契约不变', () => {
+    const deduped = deduplicateEntityCollections({
+      tasks: [
+        { id: 5 as unknown as string, title: 'numeric-newer', updatedAt: '2026-12-02T00:00:00.000Z' },
+        { id: '5', title: 'string-older', updatedAt: '2026-12-01T00:00:00.000Z' },
+        { id: '   ', title: 'blank-a' },
+        { id: '', title: 'blank-b' },
+      ] as unknown as Parameters<typeof deduplicateEntityCollections>[0]['tasks'],
+    });
+
+    const tasks = deduped.tasks as unknown as Array<Record<string, unknown>>;
+    expect(tasks).toHaveLength(3);
+    expect(tasks[0]).toMatchObject({ id: '5', title: 'numeric-newer' });
+    expect(tasks[1]).toMatchObject({ title: 'blank-a' });
+    expect(tasks[2]).toMatchObject({ title: 'blank-b' });
+
+    // encodeEntityRows 不应静默吃掉实时写入中的重复主键，保留 SQLite UNIQUE 约束抛错契约
+    const rawRows = encodeEntityRows('tasks', [
+      { id: 'dup', title: 'A' },
+      { id: 'dup', title: 'B' },
+    ]);
+    expect(rawRows).toHaveLength(2);
+    expect(rawRows.map((row) => row.ext_id)).toEqual(['dup', 'dup']);
   });
 });
 

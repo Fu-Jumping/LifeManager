@@ -130,6 +130,32 @@ const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
 
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
+
+const assertNoBackupInFlight = (): void => {
+  try {
+    const assertFn = dbModule.assertNoBackupInFlight;
+    if (typeof assertFn === 'function') {
+      assertFn();
+      return;
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('备份或恢复')) {
+      throw error;
+    }
+  }
+  if (isBackupOperationInFlightSafe()) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
+};
+
 const getConfiguredDayStartHour = (): number => {
   try {
     const raw = getMainDB().data.settings?.schedule?.dayStartHour ?? 0;
@@ -282,6 +308,9 @@ export const syncJournalMirror = (
   lifeLog: string,
   options: JournalMirrorOptions = {},
 ): Promise<string> => mirrorQueue(() => syncJournalMirrorUnlocked(rootPath, date, lifeLog, options));
+
+export const drainJournalMirrorQueue = (): Promise<void> =>
+  mirrorQueue(async () => undefined);
 
 export const reconcileJournalLibraryMirror = (
   root: string,
@@ -549,11 +578,13 @@ export const setupJournalLibraryHandlers = () => {
         throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
       }
       const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
-      try {
-        await ensureJournalRootExists();
-        await syncJournalMirror(root, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
-      } catch (mirrorError) {
-        console.warn('[journal-library] read-file mirror sync failed:', mirrorError);
+      if (!isBackupOperationInFlightSafe()) {
+        try {
+          await ensureJournalRootExists();
+          await syncJournalMirror(root, date, safeLifeLog, { showInLibrary: entry.showInLibrary });
+        } catch (mirrorError) {
+          console.warn('[journal-library] read-file mirror sync failed:', mirrorError);
+        }
       }
       return { success: true, content: safeLifeLog };
     } catch (error) {
@@ -564,11 +595,14 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:write-file', async (_event, filePath: string, content: string) => {
     try {
       assertNoExternalWriteLease('journal-library:write-file');
+      assertNoBackupInFlight();
       const root = getJournalRoot();
       const date = getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
       const nextJournals = await runSerializedDBWrite(async () => {
+        assertNoExternalWriteLease('journal-library:write-file');
+        assertNoBackupInFlight();
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         const previousJournals = db.data.journals;
@@ -624,9 +658,12 @@ export const setupJournalLibraryHandlers = () => {
     ) => {
     try {
       assertNoExternalWriteLease('journal-library:upsert-entry');
+      assertNoBackupInFlight();
       const root = getJournalRoot();
       const date = resolveTargetJournalDate(payload?.date);
       const outcome = await runSerializedDBWrite(async () => {
+        assertNoExternalWriteLease('journal-library:upsert-entry');
+        assertNoBackupInFlight();
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         if (payload?.createIfMissing === true && hasVisibleJournalEntry(previous)) {
@@ -713,8 +750,11 @@ export const setupJournalLibraryHandlers = () => {
     async (_event, payload: { date?: string; mood?: string; starred?: boolean }) => {
       try {
         assertNoExternalWriteLease('journal-library:update-meta');
+        assertNoBackupInFlight();
         const date = resolveTargetJournalDate(payload?.date);
         const outcome = await runSerializedDBWrite(async () => {
+          assertNoExternalWriteLease('journal-library:update-meta');
+          assertNoBackupInFlight();
           const db = getMainDB();
           const previous = db.data.journals?.[date];
           if (!previous) {

@@ -19,6 +19,7 @@ import {
 import { isAllowedAppNavigation } from './windowNavigationGuard';
 import { hasExplicitTierCFlagDeep } from './external/riskEngine';
 import { createBridgeAuthManager } from './external/bridgeAuth';
+import { createExternalBridgeServer } from './external/bridgeServer';
 import { readBridgeDiscoveryFile } from './external/discovery';
 import { createFocusDeferralTray } from './external/focusDeferralTray';
 import { generateClientConfig } from './external/clientConfigs';
@@ -196,6 +197,216 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     })));
     expect(tooMany.statusCode).toBe(400);
     handler.close();
+  });
+
+  it('SHELL-1: master-token /mcp without X-LM-Client-Id still enforces disabled, read-only, and allowedGroups policies end-to-end', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-shell1-e2e-'));
+    const authManager = createBridgeAuthManager();
+    authManager.updateClientPolicy('codex', { enabled: false });
+    authManager.updateClientPolicy('claude', { enabled: true, scope: 'read' });
+    authManager.updateClientPolicy('antigravity', {
+      enabled: true,
+      scope: 'write_r2_trusted_snapshot',
+      allowedGroups: ['wellness'],
+    });
+
+    const executeTool = vi.fn(async (req: { toolName: string }) => ({
+      ok: true,
+      toolName: req.toolName,
+      riskLevel: (req.toolName === 'records.query' ? 'R0' : 'R1') as 'R0' | 'R1',
+      undoAvailable: false,
+      outcome: { kind: 'ok' as const, data: { ok: true }, summary: `ok:${req.toolName}` },
+    }));
+    const beginBatch = vi.fn(async () => ({ ok: true, batchId: 'b-1' }));
+    const commitBatch = vi.fn(async (batchId: string) => ({ ok: true, batchId }));
+    const undoBatch = vi.fn(async (batchId: string) => ({ ok: true, batchId }));
+
+    const executor = {
+      handlesAutoBatch: true,
+      executeTool,
+      beginBatch,
+      commitBatch,
+      undoBatch,
+      getStatus: () => ({} as never),
+      getLeaseState: () => ({} as never),
+    };
+
+    const toolDefs = [
+      {
+        name: 'records.query',
+        description: 'query records',
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'task.create',
+        description: 'create task',
+        parameters: { type: 'object', properties: { title: { type: 'string' } } },
+      },
+      {
+        name: 'sleep.upsert',
+        description: 'upsert sleep',
+        parameters: { type: 'object', properties: { date: { type: 'string' } } },
+      },
+    ];
+
+    const mcpHandler = createMcpHttpHandler({
+      executor,
+      listToolDefinitions: () => toolDefs as never,
+      getTool: (name) =>
+        name === 'records.query'
+          ? ({ readOnly: true, riskTier: 'read' } as never)
+          : ({ readOnly: false, riskTier: 'tier_a' } as never),
+      resolveClientPolicy: (clientId) => authManager.getClientPolicy(clientId),
+    });
+
+    const bridgeServer = createExternalBridgeServer({
+      userDataDir: dir,
+      mode: 'gui',
+      authManager,
+      executor,
+      mcpHandler: (req, res, ctx) =>
+        mcpHandler.handleHttpRequest(req, res, {
+          clientId: ctx.clientId,
+          scope: ctx.scope,
+          allowedGroups: ctx.allowedGroups,
+        }),
+    });
+
+    const started = await bridgeServer.start();
+    const mcpUrl = `${started.baseUrl}/mcp`;
+    const postMcp = async (payload: unknown, sessionId?: string) => {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${started.token}`,
+        'Content-Type': 'application/json',
+      };
+      if (sessionId) {
+        headers['Mcp-Session-Id'] = sessionId;
+      }
+      const res = await fetch(mcpUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+      return {
+        status: res.status,
+        sessionId: res.headers.get('mcp-session-id'),
+        json: (await res.json()) as Record<string, unknown>,
+      };
+    };
+
+    try {
+      // 1. Disabled client (codex) using master token without X-LM-Client-Id is blocked on initialize
+      const disabledInit = await postMcp({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'codex' } },
+      });
+      expect(disabledInit.status).toBe(200);
+      expect(disabledInit.sessionId).toBeNull();
+      expect(disabledInit.json).toMatchObject({
+        error: { code: -32003, message: expect.stringContaining('已被禁用') },
+      });
+
+      // Batch piggybacking tools/call after rejected initialize must also be blocked
+      const disabledBatch = await postMcp([
+        { jsonrpc: '2.0', id: 10, method: 'initialize', params: { clientInfo: { name: 'codex' } } },
+        { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'task_create', arguments: { title: 'bypass' } } },
+      ]);
+      expect(Array.isArray(disabledBatch.json)).toBe(true);
+      const batchItems = disabledBatch.json as unknown as Array<{ error?: { code?: number } }>;
+      expect(batchItems[0]?.error?.code).toBe(-32003);
+      expect(batchItems[1]?.error?.code).toBe(-32003);
+      expect(executeTool).not.toHaveBeenCalled();
+
+      // 2. Read-only client (claude) using master token without X-LM-Client-Id can read but cannot write or begin batch
+      const claudeInit = await postMcp({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'initialize',
+        params: { clientInfo: { name: 'Claude Desktop' } },
+      });
+      expect(claudeInit.sessionId).toBeTruthy();
+
+      const claudeRead = await postMcp(
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'records_query', arguments: {} } },
+        claudeInit.sessionId!,
+      );
+      expect((claudeRead.json.result as { isError?: boolean }).isError).toBe(false);
+
+      const claudeWrite = await postMcp(
+        { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'task_create', arguments: { title: 'blocked' } } },
+        claudeInit.sessionId!,
+      );
+      expect(claudeWrite.json.result).toMatchObject({
+        isError: true,
+        structuredContent: { errorCode: 'SCOPE_DENIED' },
+      });
+
+      const claudeBatchBegin = await postMcp(
+        { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'batch_begin', arguments: {} } },
+        claudeInit.sessionId!,
+      );
+      expect(claudeBatchBegin.json.result).toMatchObject({
+        isError: true,
+        structuredContent: { errorCode: 'SCOPE_DENIED' },
+      });
+      expect(beginBatch).not.toHaveBeenCalled();
+
+      // 3. Group-restricted client (antigravity -> ['wellness']) using master token without X-LM-Client-Id
+      const agInit = await postMcp({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'initialize',
+        params: { clientInfo: { name: 'antigravity' } },
+      });
+      expect(agInit.sessionId).toBeTruthy();
+
+      const agList = await postMcp(
+        { jsonrpc: '2.0', id: 7, method: 'tools/list' },
+        agInit.sessionId!,
+      );
+      const listedNames = ((agList.json.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name);
+      expect(listedNames).toContain('sleep_upsert');
+      expect(listedNames).not.toContain('task_create');
+
+      const agCoreCall = await postMcp(
+        { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'task_create', arguments: { title: 'forbidden group' } } },
+        agInit.sessionId!,
+      );
+      expect(agCoreCall.json.result).toMatchObject({
+        isError: true,
+        structuredContent: { errorCode: 'GROUP_FORBIDDEN' },
+      });
+
+      const agWellnessCall = await postMcp(
+        { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
+        agInit.sessionId!,
+      );
+      expect((agWellnessCall.json.result as { isError?: boolean }).isError).toBe(false);
+
+      // Disabling mid-session immediately revokes both tools/list and tools/call
+      authManager.updateClientPolicy('antigravity', { enabled: false });
+      const agDisabledList = await postMcp(
+        { jsonrpc: '2.0', id: 12, method: 'tools/list' },
+        agInit.sessionId!,
+      );
+      expect(agDisabledList.json).toMatchObject({
+        error: { code: -32003, message: expect.stringContaining('已被禁用') },
+      });
+      const agDisabledCall = await postMcp(
+        { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
+        agInit.sessionId!,
+      );
+      expect(agDisabledCall.json.result).toMatchObject({
+        isError: true,
+        structuredContent: { errorCode: 'CLIENT_DISABLED' },
+      });
+    } finally {
+      mcpHandler.close();
+      await bridgeServer.stop();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('E-09: validates secret strings, rejects control chars, and falls back to session-only on encrypt error', () => {

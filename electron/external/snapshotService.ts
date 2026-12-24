@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import type { FocusDeferralItem } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
 import { canonicalizeJsonValue } from '../ai/toolSchemaFreeze';
 import {
@@ -109,6 +110,11 @@ export interface SnapshotManifest {
   hasNotesSnapshot: boolean;
   hasJournalsBackup: boolean;
   postBatchWatermark?: PostBatchWatermark;
+  flushedDeferredFocusItems?: FocusDeferralItem[];
+}
+
+export interface RecordPostBatchWatermarkOptions {
+  flushedDeferredFocusItems?: FocusDeferralItem[];
 }
 
 interface NotesManifest {
@@ -129,6 +135,7 @@ export interface RestoreSnapshotResult {
   restoredNotes: boolean;
   reconciledJournals: boolean;
   syncedFts: boolean;
+  preservedDeferredFocusItems?: FocusDeferralItem[];
   errorMessage?: string;
 }
 
@@ -138,7 +145,10 @@ export interface ExternalSnapshotService {
   hasSnapshot: (batchId: string) => Promise<boolean>;
   captureSnapshot: (input: CaptureExternalSnapshotInput) => Promise<PreOpSnapshotResult>;
   computePostBatchWatermark: () => Promise<PostBatchWatermark>;
-  recordPostBatchWatermark: (batchId: string) => Promise<PostBatchWatermark | null>;
+  recordPostBatchWatermark: (
+    batchId: string,
+    options?: RecordPostBatchWatermarkOptions,
+  ) => Promise<PostBatchWatermark | null>;
   restoreSnapshot: (
     batchId: string,
     options?: RestoreSnapshotOptions,
@@ -765,8 +775,28 @@ export const createExternalSnapshotService = (
     };
   };
 
+  const sanitizeDeferredFocusItems = (
+    items: unknown,
+  ): FocusDeferralItem[] => {
+    if (!Array.isArray(items)) {
+      return [];
+    }
+    return items
+      .filter(
+        (item): item is FocusDeferralItem =>
+          Boolean(item)
+          && typeof item === 'object'
+          && typeof (item as FocusDeferralItem).id === 'string'
+          && typeof (item as FocusDeferralItem).enqueuedAt === 'string'
+          && Boolean((item as FocusDeferralItem).focusLog)
+          && typeof (item as FocusDeferralItem).focusLog === 'object',
+      )
+      .map((item) => structuredClone(item));
+  };
+
   const recordPostBatchWatermark = async (
     batchId: string,
+    options?: RecordPostBatchWatermarkOptions,
   ): Promise<PostBatchWatermark | null> => {
     const safeBatchId = assertSafeBatchId(batchId);
     const snapshotDir = getSnapshotDir(safeBatchId);
@@ -787,10 +817,20 @@ export const createExternalSnapshotService = (
     }
 
     const watermark = await computePostBatchWatermark();
+    const nextDeferredFocusItems =
+      options?.flushedDeferredFocusItems !== undefined
+        ? sanitizeDeferredFocusItems(options.flushedDeferredFocusItems)
+        : sanitizeDeferredFocusItems(manifest.flushedDeferredFocusItems);
     const updatedManifest: SnapshotManifest = {
       ...manifest,
       postBatchWatermark: watermark,
+      ...(nextDeferredFocusItems.length > 0
+        ? { flushedDeferredFocusItems: nextDeferredFocusItems }
+        : {}),
     };
+    if (nextDeferredFocusItems.length === 0) {
+      delete updatedManifest.flushedDeferredFocusItems;
+    }
     await atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
     return watermark;
   };
@@ -1127,6 +1167,10 @@ export const createExternalSnapshotService = (
       syncedFts = true;
     }
 
+    const preservedDeferredFocusItems = sanitizeDeferredFocusItems(
+      manifest.flushedDeferredFocusItems,
+    );
+
     return {
       ok: true,
       batchId: safeBatchId,
@@ -1134,6 +1178,7 @@ export const createExternalSnapshotService = (
       restoredNotes,
       reconciledJournals,
       syncedFts,
+      ...(preservedDeferredFocusItems.length > 0 ? { preservedDeferredFocusItems } : {}),
     };
   };
 

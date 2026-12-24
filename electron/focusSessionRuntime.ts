@@ -19,6 +19,10 @@ export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
 
 export interface FocusSessionRuntimeDeps {
   addFocusSession: (log: FocusSessionPersistInput) => Promise<void>;
+  onPersistFailed?: (
+    log: FocusSessionPersistInput,
+    error: unknown,
+  ) => Promise<boolean | void> | boolean | void;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
   onPhaseChanged?: (snapshot: FocusSessionSnapshot) => void;
   now?: () => number;
@@ -43,6 +47,9 @@ export interface FocusSessionRuntime {
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
   stop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  abortForDatabaseChange: () => Promise<FocusSessionSnapshot>;
+  flushPendingPersistence: () => Promise<number>;
+  getPendingPersistenceCount: () => number;
   onPowerSuspend: () => void;
   onPowerResume: () => void;
   dispose: () => void;
@@ -207,6 +214,7 @@ const phaseDurationSeconds = (
 
 export const createFocusSessionRuntime = ({
   addFocusSession,
+  onPersistFailed,
   emitSnapshot,
   onPhaseChanged,
   now,
@@ -241,6 +249,7 @@ export const createFocusSessionRuntime = ({
   let activeCompletionToken: object | null = null;
   let inFlightStopPromise: Promise<FocusSessionSnapshot> | null = null;
   let currentPhasePersisted = false;
+  let pendingPersistFailures: FocusSessionPersistInput[] = [];
   const listeners = new Set<(next: FocusSessionSnapshot) => void>();
 
   const isSameSelection = (
@@ -439,16 +448,18 @@ export const createFocusSessionRuntime = ({
     return publish(snapshot);
   };
 
-  const persistCurrentSession = async (completed: boolean): Promise<boolean> => {
-    if (currentPhasePersisted) return false;
-    if (!snapshot.startedDate || !snapshot.startedTime || !snapshot.selection) return false;
+  const buildCurrentSessionPersistPayload = (
+    completed: boolean,
+  ): FocusSessionPersistInput | null => {
+    if (currentPhasePersisted) return null;
+    if (!snapshot.startedDate || !snapshot.startedTime || !snapshot.selection) return null;
 
     const elapsedSeconds = Math.max(0, Math.floor(snapshot.elapsedMs / 1000));
     const duration = snapshot.mode === 'stopwatch'
       ? Math.floor(elapsedSeconds / 60)
       : Math.floor((snapshot.initialTimeSeconds - snapshot.timeSeconds) / 60);
 
-    if (duration < 1 && !completed) return false;
+    if (duration < 1 && !completed) return null;
 
     const segments = activeSegments.filter((seg) => seg.endMs > seg.startMs);
     const firstStartMs = segments[0]?.startMs ?? snapshot.startedAtMs ?? wallNow();
@@ -458,19 +469,39 @@ export const createFocusSessionRuntime = ({
     const endTime = dayjs(lastEndMs).format('HH:mm');
     const attachSegments = shouldAttachSegmentsForPersist(segments);
 
+    return {
+      date,
+      startTime,
+      endTime,
+      duration: Math.max(1, duration),
+      tag: snapshot.selection.label.trim() || '专注',
+      taskId: snapshot.selection.type === 'task' ? snapshot.selection.taskId : undefined,
+      habitId: snapshot.selection.type === 'habit' ? snapshot.selection.habitId : undefined,
+      ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
+    };
+  };
+
+  const flushPendingPersistence = async (): Promise<number> => {
+    let flushed = 0;
+    while (pendingPersistFailures.length > 0) {
+      const head = pendingPersistFailures[0]!;
+      await addFocusSession(head);
+      pendingPersistFailures.shift();
+      flushed += 1;
+    }
+    return flushed;
+  };
+
+  const persistPayload = async (payload: FocusSessionPersistInput): Promise<boolean> => {
     const persistGeneration = sessionGeneration;
     currentPhasePersisted = true;
     try {
-      await addFocusSession({
-        date,
-        startTime,
-        endTime,
-        duration: Math.max(1, duration),
-        tag: snapshot.selection.label.trim() || '专注',
-        taskId: snapshot.selection.type === 'task' ? snapshot.selection.taskId : undefined,
-        habitId: snapshot.selection.type === 'habit' ? snapshot.selection.habitId : undefined,
-        ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
-      });
+      await addFocusSession(payload);
+      if (pendingPersistFailures.length > 0) {
+        await flushPendingPersistence().catch((flushErr) => {
+          console.error('[focusSessionRuntime] Failed to flush previously failed focus completions:', flushErr);
+        });
+      }
       return true;
     } catch (error) {
       if (persistGeneration === sessionGeneration) {
@@ -478,6 +509,12 @@ export const createFocusSessionRuntime = ({
       }
       throw error;
     }
+  };
+
+  const persistCurrentSession = async (completed: boolean): Promise<boolean> => {
+    const payload = buildCurrentSessionPersistPayload(completed);
+    if (!payload) return false;
+    return persistPayload(payload);
   };
 
   const enterPhase = (nextCycle: FocusCycleState, autoStart: boolean) => {
@@ -565,19 +602,37 @@ export const createFocusSessionRuntime = ({
         statusLabel: '暂停中',
         modeStatusLabel: buildModeStatusLabel(ended.mode, '暂停中', ended.cycle),
       };
+      const payloadToPersist = isFocusPhase ? buildCurrentSessionPersistPayload(true) : null;
       isCompletingPhase = true;
       userActionDuringCompletion = 'none';
       let persistError: unknown = null;
+      let persistDeferred = false;
       const completionToken = {};
       activeCompletionToken = completionToken;
       const persistPromise = (async () => {
         try {
-          if (isFocusPhase) {
-            await persistCurrentSession(true);
+          if (payloadToPersist) {
+            await persistPayload(payloadToPersist);
           }
         } catch (error) {
           persistError = error;
           console.error('[focusSessionRuntime] Failed to persist cycle focus session:', error);
+          if (payloadToPersist && generation === sessionGeneration) {
+            if (onPersistFailed) {
+              try {
+                const handled = await onPersistFailed(payloadToPersist, error);
+                if (handled !== false) {
+                  persistDeferred = true;
+                  currentPhasePersisted = true;
+                }
+              } catch (deferError) {
+                console.error('[focusSessionRuntime] onPersistFailed threw for cycle focus session:', deferError);
+              }
+            }
+            if (!persistDeferred) {
+              pendingPersistFailures.push(payloadToPersist);
+            }
+          }
         } finally {
           if (activeCompletionToken === completionToken) {
             isCompletingPhase = false;
@@ -594,12 +649,14 @@ export const createFocusSessionRuntime = ({
         return;
       }
 
-      if (isFocusPhase && !persistError) {
+      if (isFocusPhase && (!persistError || persistDeferred)) {
         cumulativeFocusMs += completedFocusMs;
       }
-      // FOC-06: 落库途中若用户点了暂停（或落库失败），进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
+      // FOC-06: 落库途中若用户点了暂停（或未被接管的落库失败），进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
       const autoStartNext =
-        persistError || actionDuringCompletion === 'pause' ? false : config.autoStartNext;
+        (persistError && !persistDeferred) || actionDuringCompletion === 'pause'
+          ? false
+          : config.autoStartNext;
       userActionDuringCompletion = 'none';
       enterPhase(nextCycle, autoStartNext);
       return;
@@ -622,19 +679,32 @@ export const createFocusSessionRuntime = ({
       cumulativeFocusMs: 0,
     };
 
-    // 非循环会话沿用既有顺序：先同步发布完成态，再落库，避免改动完成通知时序。
+    // 非循环会话沿用既有顺序：先同步发布完成态，再基于完成态构建落库载荷并落库，避免改动完成通知时序。
     publish(completedSnapshot);
-    if (isFocusPhase) {
+    const payloadToPersist = isFocusPhase ? buildCurrentSessionPersistPayload(true) : null;
+    if (payloadToPersist) {
       isCompletingPhase = true;
       let persistError: unknown = null;
+      let persistDeferred = false;
       const completionToken = {};
       activeCompletionToken = completionToken;
       const persistPromise = (async () => {
         try {
-          await persistCurrentSession(true);
+          await persistPayload(payloadToPersist);
         } catch (error) {
           persistError = error;
           console.error('[focusSessionRuntime] Failed to persist completed focus session:', error);
+          if (generation === sessionGeneration && onPersistFailed) {
+            try {
+              const handled = await onPersistFailed(payloadToPersist, error);
+              if (handled !== false) {
+                persistDeferred = true;
+                currentPhasePersisted = true;
+              }
+            } catch (deferError) {
+              console.error('[focusSessionRuntime] onPersistFailed threw for completed focus session:', deferError);
+            }
+          }
         } finally {
           if (activeCompletionToken === completionToken) {
             isCompletingPhase = false;
@@ -648,8 +718,23 @@ export const createFocusSessionRuntime = ({
       if (generation !== sessionGeneration) {
         return;
       }
-      if (!persistError) {
+      if (!persistError || persistDeferred) {
         publish(completedSnapshot);
+      } else {
+        // STOR-4: 落库瞬态失败且未被延后队列接管时，保留已完成片段并退回暂停态，避免静默丢失。
+        didComplete = false;
+        snapshot = {
+          ...ended,
+          status: 'paused',
+          hasStarted: true,
+          isActive: false,
+          statusLabel: '暂停中',
+          modeStatusLabel: buildModeStatusLabel(ended.mode, '暂停中', ended.cycle),
+          elapsedMs: elapsedMsSnapshot,
+          lastEvent: 'paused',
+        };
+        publish(snapshot);
+        return;
       }
     }
     if (generation === sessionGeneration) {
@@ -980,6 +1065,22 @@ export const createFocusSessionRuntime = ({
 
       return inFlightStopPromise;
     },
+    abortForDatabaseChange: async () => {
+      sessionGeneration += 1;
+      userActionDuringCompletion = 'stop';
+      pendingPersistFailures = [];
+      clearTimer();
+      if (inFlightStopPromise) {
+        await inFlightStopPromise.catch(() => undefined);
+      }
+      if (inFlightCompletionPromise) {
+        await inFlightCompletionPromise.catch(() => undefined);
+      }
+      pendingPersistFailures = [];
+      return resetToIdle('stopped');
+    },
+    flushPendingPersistence,
+    getPendingPersistenceCount: () => pendingPersistFailures.length,
     onPowerSuspend: () => {
       if (snapshot.status !== 'running') return;
       suspendedAtWallMs = wallNow();
@@ -1014,6 +1115,7 @@ export const createFocusSessionRuntime = ({
     },
     dispose: () => {
       sessionGeneration += 1;
+      pendingPersistFailures = [];
       resetActiveSegments();
       clearTimer();
       listeners.clear();

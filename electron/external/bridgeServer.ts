@@ -710,7 +710,12 @@ export function createExternalBridgeServer(
         return;
       }
 
-      deps.onActivity?.({ method, path: pathname, clientId: auth.clientId });
+      const mcpClientId =
+        auth.tokenType === 'master' && auth.clientId === 'external'
+          ? 'master'
+          : auth.clientId;
+
+      deps.onActivity?.({ method, path: pathname, clientId: mcpClientId });
 
       if (!deps.mcpHandler) {
         sendJson(res, 501, {
@@ -724,7 +729,7 @@ export function createExternalBridgeServer(
       const effectiveScope = resolveEffectiveScope(auth.scope, req.headers);
 
       await deps.mcpHandler(req, res, {
-        clientId: auth.clientId,
+        clientId: mcpClientId,
         scope: effectiveScope,
         allowedGroups: auth.allowedGroups,
       });

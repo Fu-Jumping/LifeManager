@@ -4,7 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearV2Tables, normalizeStoredDBSnapshot } from './db';
+import {
+  clearV2Tables,
+  getMainDB,
+  normalizeImportedDBSnapshot,
+  normalizeStoredDBSnapshot,
+  replaceAllDBData,
+  setBackupOperationInFlight,
+  setDbLifecycleHooks,
+  setupDB,
+} from './db';
+import { registerAIRun, resetAIRunCancellationForTests } from './ai/runCancellation';
+import { setupNotesHandlers } from './notes';
+import { setupJournalLibraryHandlers } from './journalLibrary';
 import { createAgentMemoryRepository } from './storage/agentMemoryRepository';
 import { normalizeColumnValue } from './storage/collectionCodec';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
@@ -20,16 +32,53 @@ import { BACKUP_FORMAT_VERSION } from '../src/types/backup';
 import { SCHEMA_VERSION } from './storage/schema';
 import type { DBData } from '../src/types';
 
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => os.tmpdir(),
-    getVersion: () => '2.3.0',
-  },
-  BrowserWindow: {
-    getAllWindows: () => [],
-  },
-  ipcMain: {
-    handle: vi.fn(),
+const { ipcHandlersMap, mockElectronTempRoot } = vi.hoisted(() => ({
+  ipcHandlersMap: new Map<string, (...args: any[]) => any>(),
+  mockElectronTempRoot: { value: '' },
+}));
+
+vi.mock('electron', () => {
+  const electronMock = {
+    app: {
+      getPath: (name: string) => {
+        const base = mockElectronTempRoot.value || os.tmpdir();
+        return name === 'documents' ? path.join(base, 'Documents') : base;
+      },
+      getVersion: () => '2.3.0',
+    },
+    BrowserWindow: {
+      getAllWindows: () => [],
+      fromWebContents: vi.fn(),
+    },
+    ipcMain: {
+      handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
+        ipcHandlersMap.set(channel, handler);
+      }),
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlersMap.delete(channel);
+      }),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    },
+    shell: {
+      trashItem: vi.fn(),
+      showItemInFolder: vi.fn(),
+      openPath: vi.fn(async () => ''),
+    },
+    dialog: {
+      showSaveDialog: vi.fn(async () => ({ canceled: true, filePath: '' })),
+    },
+  };
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
+
+vi.mock('electron-store', () => ({
+  default: class {
+    get = vi.fn(() => undefined);
+    set = vi.fn();
   },
 }));
 
@@ -44,6 +93,10 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
   };
 
   afterEach(() => {
+    setBackupOperationInFlight(false);
+    setDbLifecycleHooks({});
+    resetAIRunCancellationForTests();
+    mockElectronTempRoot.value = '';
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir && fs.existsSync(dir)) {
@@ -373,6 +426,212 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
       expect(likeRes.length).toBe(1);
     } finally {
       store.close();
+    }
+  });
+
+  it('STOR-7: normalizeImportedDBSnapshot and replaceAllDBData deduplicate numeric/string duplicate IDs across all 24 entity collections', async () => {
+    const dir = makeTempDir('r3-stor7-');
+    const store = SqliteStore.open(path.join(dir, 'lifemanager.db'));
+    const isoOld = '2026-12-20T08:00:00.000Z';
+    const isoNew = '2026-12-24T08:00:00.000Z';
+    try {
+      const imported = {
+        tasks: [
+          { id: 1 as unknown as string, title: 'Old Task', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: isoOld, updatedAt: isoOld },
+          { id: '1', title: 'New Task', status: 'completed', isDailyPlan: false, timeSpent: 25, createdAt: isoOld, updatedAt: isoNew },
+        ],
+        taskOccurrences: [
+          { id: 'occ-1', taskId: '1', occurrenceDate: '2026-12-24', createdAt: isoOld, updatedAt: isoOld },
+          { id: 'occ-1', taskId: '1', occurrenceDate: '2026-12-24', statusOverride: 'completed', createdAt: isoOld, updatedAt: isoNew },
+        ],
+        habits: [
+          { id: 2 as unknown as string, title: 'Old Habit', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: isoOld, updatedAt: isoOld },
+          { id: '2', title: 'New Habit', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: isoOld, updatedAt: isoNew },
+        ],
+        habitRecords: [
+          { id: 'hr-1', habitId: '2', date: '2026-12-24', value: 0, completed: false, createdAt: isoOld, updatedAt: isoOld },
+          { id: 'hr-1', habitId: '2', date: '2026-12-24', value: 1, completed: true, createdAt: isoOld, updatedAt: isoNew },
+        ],
+        focusLogs: [
+          { id: 'fl-1', date: '2026-12-24', startTime: '09:00', endTime: '09:25', duration: 25, tag: '旧', createdAt: isoOld, updatedAt: isoOld },
+          { id: 'fl-1', date: '2026-12-24', startTime: '09:00', endTime: '09:30', duration: 30, tag: '新', createdAt: isoOld, updatedAt: isoNew },
+        ],
+        progressRecords: [
+          { id: 'pr-1', taskId: '1', date: '2026-12-24', unitType: 'count', delta: 1, createdAt: isoOld },
+          { id: 'pr-1', taskId: '1', date: '2026-12-24', unitType: 'count', delta: 3, createdAt: isoNew },
+        ],
+        countdowns: [
+          { id: 'cd-1', title: '旧倒计时', targetDate: '2027-01-01', category: '考试', createdAt: isoOld },
+          { id: 'cd-1', title: '新倒计时', targetDate: '2027-01-01', category: '考试', createdAt: isoNew },
+        ],
+        reflectionLetters: [
+          { id: 'rl-1', weekStart: '2026-12-14', weekEnd: '2026-12-20', title: '旧信', content: 'old', createdAt: isoOld },
+          { id: 'rl-1', weekStart: '2026-12-14', weekEnd: '2026-12-20', title: '新信', content: 'new', createdAt: isoNew },
+        ],
+        aiMemoryCards: [
+          { id: 'mc-1', title: '旧卡', content: 'old', kind: 'preference', status: 'active', createdAt: isoOld, updatedAt: isoOld },
+          { id: 'mc-1', title: '新卡', content: 'new', kind: 'preference', status: 'active', createdAt: isoOld, updatedAt: isoNew },
+        ],
+        aiChatSessions: [
+          { id: 's-1', title: '旧会话', source: 'ai-assistant', createdAt: isoOld, updatedAt: isoOld },
+          { id: 's-1', title: '新会话', source: 'ai-assistant', createdAt: isoOld, updatedAt: isoNew },
+        ],
+        aiChatMessages: [
+          { id: 'm-1', sessionId: 's-1', role: 'user', status: 'complete', text: 'old', createdAt: isoOld },
+          { id: 'm-1', sessionId: 's-1', role: 'user', status: 'complete', text: 'new', createdAt: isoNew },
+        ],
+        aiActionProposals: [
+          { id: 'ap-1', toolName: 'task.create', status: 'pending', createdAt: isoOld, updatedAt: isoOld },
+          { id: 'ap-1', toolName: 'task.create', status: 'executed', createdAt: isoOld, updatedAt: isoNew },
+        ],
+        aiActionExecutions: [
+          { id: 'ae-1', commandName: 'task.create', executedAt: isoOld },
+          { id: 'ae-1', commandName: 'task.create', executedAt: isoNew },
+        ],
+        aiAssistantProfiles: [
+          { id: 'prof-1', name: '旧助手', updatedAt: isoOld },
+          { id: 'prof-1', name: '新助手', updatedAt: isoNew },
+        ],
+        aiExternalToolConfigs: [
+          { id: 'tc-1', kind: 'mcp', enabled: false, updatedAt: isoOld },
+          { id: 'tc-1', kind: 'mcp', enabled: true, updatedAt: isoNew },
+        ],
+      } as unknown as Partial<DBData>;
+
+      const normalized = normalizeImportedDBSnapshot(imported);
+      expect(normalized.tasks).toHaveLength(1);
+      expect(normalized.tasks[0]?.id).toBe('1');
+      expect(normalized.tasks[0]?.title).toBe('New Task');
+      expect(normalized.taskOccurrences).toHaveLength(1);
+      expect(normalized.habits).toHaveLength(1);
+      expect(normalized.habits[0]?.id).toBe('2');
+      expect(normalized.habitRecords).toHaveLength(1);
+      expect(normalized.focusLogs).toHaveLength(1);
+      expect(normalized.progressRecords).toHaveLength(1);
+      expect(normalized.countdowns).toHaveLength(1);
+      expect(normalized.reflectionLetters).toHaveLength(1);
+      expect(normalized.aiMemoryCards).toHaveLength(1);
+      expect(normalized.aiChatSessions).toHaveLength(1);
+      expect(normalized.aiChatMessages).toHaveLength(1);
+      expect(normalized.aiActionProposals).toHaveLength(1);
+      expect(normalized.aiActionExecutions).toHaveLength(1);
+      expect(normalized.aiAssistantProfiles).toHaveLength(1);
+      expect(normalized.aiExternalToolConfigs).toHaveLength(1);
+
+      // Must persist cleanly to real SQLite without SQLITE_CONSTRAINT_UNIQUE
+      await expect(replaceAllDBData(store, imported)).resolves.toBeDefined();
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['1']);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('STOR-5: notes and journalLibrary mutating IPC handlers reject writes while backupOperationInFlight is true', async () => {
+    const dir = makeTempDir('r3-stor5-guards-');
+    mockElectronTempRoot.value = dir;
+    setupNotesHandlers();
+    setupJournalLibraryHandlers();
+
+    const notesRoot = path.join(dir, 'Documents', 'LifeManager', 'Notes');
+    const journalsRoot = path.join(dir, 'Documents', 'LifeManager', 'Journals');
+    fs.mkdirSync(notesRoot, { recursive: true });
+    fs.mkdirSync(journalsRoot, { recursive: true });
+    const noteFile = path.join(notesRoot, 'existing.md');
+    fs.writeFileSync(noteFile, '# Existing', 'utf-8');
+
+    setBackupOperationInFlight(true);
+    try {
+      const noteWrites = await Promise.all([
+        ipcHandlersMap.get('notes:write-meta')!({}, { docs: {}, folders: {} }),
+        ipcHandlersMap.get('notes:write-file')!({}, noteFile, '# Updated'),
+        ipcHandlersMap.get('notes:create')!({}, path.join(notesRoot, 'new.md'), 'file'),
+        ipcHandlersMap.get('notes:rename')!({}, noteFile, path.join(notesRoot, 'renamed.md')),
+        ipcHandlersMap.get('notes:delete')!({}, noteFile),
+        ipcHandlersMap.get('notes:move')!({}, noteFile, path.join(notesRoot, 'moved.md')),
+        ipcHandlersMap.get('notes:import')!({}, noteFile, notesRoot),
+        ipcHandlersMap.get('notes:set-root')!({}, notesRoot),
+      ]);
+      for (const res of noteWrites) {
+        expect(res).toMatchObject({ success: false });
+        expect(String((res as { error?: string }).error)).toContain('备份或恢复');
+      }
+
+      const journalWrites = await Promise.all([
+        ipcHandlersMap.get('journal-library:write-file')!(
+          {},
+          path.join(journalsRoot, '2026', '2026-12', '2026-12-24.md'),
+          'content',
+        ),
+        ipcHandlersMap.get('journal-library:upsert-entry')!(
+          {},
+          { date: '2026-12-24', lifeLog: 'content' },
+        ),
+        ipcHandlersMap.get('journal-library:update-meta')!(
+          {},
+          { date: '2026-12-24', starred: true },
+        ),
+      ]);
+      for (const res of journalWrites) {
+        expect(res).toMatchObject({ success: false });
+        expect(String((res as { error?: string }).error)).toContain('备份或恢复');
+      }
+    } finally {
+      setBackupOperationInFlight(false);
+    }
+  });
+
+  it('STOR-8/AIBE-4: db:replace-all and db:clear-all cancel active AI runs and invoke full lifecycle reset hooks', async () => {
+    const dir = makeTempDir('r3-stor8-db-');
+    mockElectronTempRoot.value = dir;
+    await setupDB();
+
+    try {
+      const prepareForDestructiveChange = vi.fn(async () => {});
+      const purgeExternalUndoHistory = vi.fn(async () => {});
+      const clearFocusDeferralTray = vi.fn(async () => {});
+      const onDatabaseCleared = vi.fn();
+      setDbLifecycleHooks({
+        prepareForDestructiveChange,
+        purgeExternalUndoHistory,
+        clearFocusDeferralTray,
+        onDatabaseCleared,
+      });
+
+      const replaceHandler = ipcHandlersMap.get('db:replace-all')!;
+      const clearHandler = ipcHandlersMap.get('db:clear-all')!;
+
+      // 1) db:replace-all cancels active AI run and invokes all reset hooks
+      const run1 = registerAIRun('run-during-replace');
+      expect(run1.signal?.aborted).toBe(false);
+      await replaceHandler({}, { tasks: [], habits: [] });
+      expect(run1.signal?.aborted).toBe(true);
+      expect(prepareForDestructiveChange).toHaveBeenCalledWith('replace-all');
+      expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);
+      expect(clearFocusDeferralTray).toHaveBeenCalledTimes(1);
+      expect(onDatabaseCleared).toHaveBeenCalledTimes(1);
+      run1.cleanup();
+
+      // 2) db:clear-all cancels active AI run and invokes all reset hooks
+      prepareForDestructiveChange.mockClear();
+      purgeExternalUndoHistory.mockClear();
+      clearFocusDeferralTray.mockClear();
+      onDatabaseCleared.mockClear();
+
+      const run2 = registerAIRun('run-during-clear');
+      expect(run2.signal?.aborted).toBe(false);
+      await clearHandler({}, { keepSettings: true });
+      expect(run2.signal?.aborted).toBe(true);
+      expect(prepareForDestructiveChange).toHaveBeenCalledWith('clear-all');
+      expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);
+      expect(clearFocusDeferralTray).toHaveBeenCalledTimes(1);
+      expect(onDatabaseCleared).toHaveBeenCalledTimes(1);
+      run2.cleanup();
+    } finally {
+      try {
+        (getMainDB() as unknown as { close?: () => void }).close?.();
+      } catch {
+        // Ignore if not initialized
+      }
     }
   });
 });

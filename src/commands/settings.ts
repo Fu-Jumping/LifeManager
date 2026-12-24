@@ -13,6 +13,7 @@ import {
   settingsRepository,
   type SettingsRepository,
 } from '../repositories/settingsRepository';
+import { updateDB } from '../services/db';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
@@ -26,8 +27,452 @@ export interface SettingsCommands {
   updateDeviceSettings: (settings: DeepPartial<DeviceSettings>) => Promise<NormalizedSettings>;
 }
 
+const hasOwn = (obj: object | undefined | null, key: string): boolean =>
+  Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isDeepEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((item, index) => isDeepEqual(item, right[index]));
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftEntries = Object.entries(left).filter(([, value]) => value !== undefined);
+    const rightEntries = Object.entries(right).filter(([, value]) => value !== undefined);
+    if (leftEntries.length !== rightEntries.length) {
+      return false;
+    }
+    return leftEntries.every(([key, value]) => hasOwn(right, key) && isDeepEqual(value, right[key]));
+  }
+  return false;
+};
+
+const pickDefinedFromNormalized = <T extends Record<string, unknown>>(
+  raw: Record<string, unknown> | undefined,
+  normalized: T,
+  allowedKeys: readonly (keyof T & string)[],
+  nullableKeys: ReadonlySet<string> = new Set(),
+): Partial<T> | undefined => {
+  if (!isPlainObject(raw)) {
+    return undefined;
+  }
+  const picked: Record<string, unknown> = {};
+  for (const key of allowedKeys) {
+    if (!hasOwn(raw, key)) {
+      continue;
+    }
+    const rawValue = raw[key];
+    if (rawValue === undefined) {
+      continue;
+    }
+    const normalizedValue = normalized[key];
+    if (normalizedValue !== undefined || (nullableKeys.has(key) && normalizedValue === null)) {
+      picked[key] = normalizedValue;
+    }
+  }
+  return Object.keys(picked).length > 0 ? (picked as Partial<T>) : undefined;
+};
+
+const diffFlatSection = <T extends Record<string, unknown>>(
+  current: T,
+  next: T,
+  keys: readonly (keyof T & string)[],
+): Partial<T> | undefined => {
+  const diff: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (!isDeepEqual(current[key], next[key]) && next[key] !== undefined) {
+      diff[key] = next[key];
+    }
+  }
+  return Object.keys(diff).length > 0 ? (diff as Partial<T>) : undefined;
+};
+
+const FULL_SETTINGS_SECTION_KEYS = [
+  'general',
+  'schedule',
+  'focus',
+  'notifications',
+  'interface',
+  'diet',
+  'dailySummary',
+] as const;
+
+const isFullSettingsPayload = (patch: AppSettingsPatch): boolean =>
+  FULL_SETTINGS_SECTION_KEYS.every((key) => isPlainObject(patch[key]));
+
+const buildExplicitNormalizedPatch = (
+  rawPatch: AppSettingsPatch,
+  merged: AppSettings,
+): AppSettingsPatch => {
+  const result: AppSettingsPatch = {};
+
+  const general = pickDefinedFromNormalized(
+    rawPatch.general as Record<string, unknown> | undefined,
+    merged.general as unknown as Record<string, unknown>,
+    ['username', 'avatar', 'theme', 'signature', 'greetings', 'exportPath'],
+  );
+  if (general) {
+    result.general = general as AppSettingsPatch['general'];
+  }
+
+  const companion = pickDefinedFromNormalized(
+    rawPatch.companion as Record<string, unknown> | undefined,
+    merged.companion as unknown as Record<string, unknown>,
+    ['useCustomName', 'customName', 'tone', 'nameUsage', 'lateNightCare', 'focusCare'],
+  );
+  if (companion) {
+    result.companion = companion as AppSettingsPatch['companion'];
+  }
+
+  const schedule = pickDefinedFromNormalized(
+    rawPatch.schedule as Record<string, unknown> | undefined,
+    merged.schedule as unknown as Record<string, unknown>,
+    ['startHour', 'endHour', 'startOfWeek', 'dayStartHour', 'timeFormat', 'dateFormat', 'dateSeparator'],
+  );
+  if (schedule) {
+    result.schedule = schedule as AppSettingsPatch['schedule'];
+  }
+
+  if (isPlainObject(rawPatch.focus)) {
+    const focusPatch: NonNullable<AppSettingsPatch['focus']> = {};
+    if (hasOwn(rawPatch.focus, 'defaultDuration') && rawPatch.focus.defaultDuration !== undefined) {
+      focusPatch.defaultDuration = merged.focus.defaultDuration;
+    }
+    if (hasOwn(rawPatch.focus, 'allowManualEntry') && rawPatch.focus.allowManualEntry !== undefined) {
+      focusPatch.allowManualEntry = merged.focus.allowManualEntry;
+    }
+    const pomodoro = pickDefinedFromNormalized(
+      rawPatch.focus.pomodoro as Record<string, unknown> | undefined,
+      merged.focus.pomodoro as unknown as Record<string, unknown>,
+      ['enabled', 'rounds', 'sets', 'shortBreakMinutes', 'longBreakMinutes', 'autoStartNext'],
+    );
+    if (pomodoro) {
+      focusPatch.pomodoro = pomodoro as NonNullable<AppSettingsPatch['focus']>['pomodoro'];
+    }
+    const sounds = pickDefinedFromNormalized(
+      rawPatch.focus.sounds as Record<string, unknown> | undefined,
+      merged.focus.sounds as unknown as Record<string, unknown>,
+      ['enabled', 'volume'],
+    );
+    if (sounds) {
+      focusPatch.sounds = sounds as NonNullable<AppSettingsPatch['focus']>['sounds'];
+    }
+    const display = pickDefinedFromNormalized(
+      rawPatch.focus.display as Record<string, unknown> | undefined,
+      merged.focus.display as unknown as Record<string, unknown>,
+      ['clockMode', 'clockHourCycle', 'showClockSeconds', 'fontFamily', 'timeSize'],
+    );
+    if (display) {
+      focusPatch.display = display as NonNullable<AppSettingsPatch['focus']>['display'];
+    }
+    if (Object.keys(focusPatch).length > 0) {
+      result.focus = focusPatch;
+    }
+  }
+
+  if (isPlainObject(rawPatch.notifications)) {
+    const notificationsPatch: NonNullable<AppSettingsPatch['notifications']> = {};
+    const dailySummary = pickDefinedFromNormalized(
+      rawPatch.notifications.dailySummary as Record<string, unknown> | undefined,
+      merged.notifications.dailySummary as unknown as Record<string, unknown>,
+      ['enabled', 'time'],
+    );
+    if (dailySummary) {
+      notificationsPatch.dailySummary =
+        dailySummary as NonNullable<AppSettingsPatch['notifications']>['dailySummary'];
+    }
+    const focusReminder = pickDefinedFromNormalized(
+      rawPatch.notifications.focusReminder as Record<string, unknown> | undefined,
+      merged.notifications.focusReminder as unknown as Record<string, unknown>,
+      ['enabled', 'interval'],
+    );
+    if (focusReminder) {
+      notificationsPatch.focusReminder =
+        focusReminder as NonNullable<AppSettingsPatch['notifications']>['focusReminder'];
+    }
+    if (Object.keys(notificationsPatch).length > 0) {
+      result.notifications = notificationsPatch;
+    }
+  }
+
+  const iface = pickDefinedFromNormalized(
+    rawPatch.interface as Record<string, unknown> | undefined,
+    merged.interface as unknown as Record<string, unknown>,
+    [
+      'showSplashScreen',
+      'buttonSfxEnabled',
+      'closeAction',
+      'colorModePref',
+      'themeAccent',
+      'themeTimeAuto',
+      'uiZoomFactor',
+    ],
+  );
+  if (iface) {
+    result.interface = iface as AppSettingsPatch['interface'];
+  }
+
+  const diet = pickDefinedFromNormalized(
+    rawPatch.diet as Record<string, unknown> | undefined,
+    merged.diet as unknown as Record<string, unknown>,
+    ['dailyWaterGoal'],
+  );
+  if (diet) {
+    result.diet = diet as AppSettingsPatch['diet'];
+  }
+
+  if (isPlainObject(rawPatch.dailySummary)) {
+    const sections = pickDefinedFromNormalized(
+      rawPatch.dailySummary.sections as Record<string, unknown> | undefined,
+      merged.dailySummary.sections as unknown as Record<string, unknown>,
+      ['sleep', 'focus', 'diet', 'journal', 'tasks', 'projectProgress', 'habits', 'tomorrowTasks'],
+    );
+    if (sections) {
+      result.dailySummary = {
+        sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'],
+      };
+    }
+  }
+
+  if (isPlainObject(rawPatch.ai)) {
+    const aiPatch = pickDefinedFromNormalized(
+      rawPatch.ai as Record<string, unknown>,
+      merged.ai as unknown as Record<string, unknown>,
+      [
+        'providerPreset',
+        'baseUrl',
+        'model',
+        'enableStreaming',
+        'allowWellnessWrites',
+        'replyLength',
+        'lastValidatedAt',
+        'lastValidation',
+      ],
+      new Set(['lastValidatedAt', 'lastValidation']),
+    ) as NonNullable<AppSettingsPatch['ai']> | undefined;
+
+    const mergedReflection = merged.ai.weeklyReflectionSchedule;
+    const weeklyReflectionSchedule = mergedReflection
+      ? pickDefinedFromNormalized(
+          rawPatch.ai.weeklyReflectionSchedule as Record<string, unknown> | undefined,
+          mergedReflection as unknown as Record<string, unknown>,
+          ['enabled', 'weekday', 'lastPromptedDate'],
+          new Set(['lastPromptedDate']),
+        )
+      : undefined;
+
+    if (aiPatch || weeklyReflectionSchedule) {
+      result.ai = {
+        ...(aiPatch ?? {}),
+        ...(weeklyReflectionSchedule
+          ? {
+              weeklyReflectionSchedule:
+                weeklyReflectionSchedule as unknown as NonNullable<
+                  AppSettingsPatch['ai']
+                >['weeklyReflectionSchedule'],
+            }
+          : {}),
+      };
+    }
+  }
+
+  return result;
+};
+
+const diffSettingsPatch = (
+  current: AppSettings,
+  next: AppSettings,
+): AppSettingsPatch => {
+  const diff: AppSettingsPatch = {};
+
+  const general = diffFlatSection(
+    current.general as unknown as Record<string, unknown>,
+    next.general as unknown as Record<string, unknown>,
+    ['username', 'avatar', 'theme', 'signature', 'greetings', 'exportPath'],
+  );
+  if (general) {
+    diff.general = general as AppSettingsPatch['general'];
+  }
+
+  const companion = diffFlatSection(
+    current.companion as unknown as Record<string, unknown>,
+    next.companion as unknown as Record<string, unknown>,
+    ['useCustomName', 'customName', 'tone', 'nameUsage', 'lateNightCare', 'focusCare'],
+  );
+  if (companion) {
+    diff.companion = companion as AppSettingsPatch['companion'];
+  }
+
+  const schedule = diffFlatSection(
+    current.schedule as unknown as Record<string, unknown>,
+    next.schedule as unknown as Record<string, unknown>,
+    ['startHour', 'endHour', 'startOfWeek', 'dayStartHour', 'timeFormat', 'dateFormat', 'dateSeparator'],
+  );
+  if (schedule) {
+    diff.schedule = schedule as AppSettingsPatch['schedule'];
+  }
+
+  const focusPatch: NonNullable<AppSettingsPatch['focus']> = {};
+  if (!isDeepEqual(current.focus.defaultDuration, next.focus.defaultDuration)) {
+    focusPatch.defaultDuration = next.focus.defaultDuration;
+  }
+  if (!isDeepEqual(current.focus.allowManualEntry, next.focus.allowManualEntry)) {
+    focusPatch.allowManualEntry = next.focus.allowManualEntry;
+  }
+  const pomodoro = diffFlatSection(
+    current.focus.pomodoro as unknown as Record<string, unknown>,
+    next.focus.pomodoro as unknown as Record<string, unknown>,
+    ['enabled', 'rounds', 'sets', 'shortBreakMinutes', 'longBreakMinutes', 'autoStartNext'],
+  );
+  if (pomodoro) {
+    focusPatch.pomodoro = pomodoro as NonNullable<AppSettingsPatch['focus']>['pomodoro'];
+  }
+  const sounds = diffFlatSection(
+    current.focus.sounds as unknown as Record<string, unknown>,
+    next.focus.sounds as unknown as Record<string, unknown>,
+    ['enabled', 'volume'],
+  );
+  if (sounds) {
+    focusPatch.sounds = sounds as NonNullable<AppSettingsPatch['focus']>['sounds'];
+  }
+  const display = diffFlatSection(
+    current.focus.display as unknown as Record<string, unknown>,
+    next.focus.display as unknown as Record<string, unknown>,
+    ['clockMode', 'clockHourCycle', 'showClockSeconds', 'fontFamily', 'timeSize'],
+  );
+  if (display) {
+    focusPatch.display = display as NonNullable<AppSettingsPatch['focus']>['display'];
+  }
+  if (Object.keys(focusPatch).length > 0) {
+    diff.focus = focusPatch;
+  }
+
+  const notificationsPatch: NonNullable<AppSettingsPatch['notifications']> = {};
+  const dailySummaryNotif = diffFlatSection(
+    current.notifications.dailySummary as unknown as Record<string, unknown>,
+    next.notifications.dailySummary as unknown as Record<string, unknown>,
+    ['enabled', 'time'],
+  );
+  if (dailySummaryNotif) {
+    notificationsPatch.dailySummary =
+      dailySummaryNotif as NonNullable<AppSettingsPatch['notifications']>['dailySummary'];
+  }
+  const focusReminder = diffFlatSection(
+    current.notifications.focusReminder as unknown as Record<string, unknown>,
+    next.notifications.focusReminder as unknown as Record<string, unknown>,
+    ['enabled', 'interval'],
+  );
+  if (focusReminder) {
+    notificationsPatch.focusReminder =
+      focusReminder as NonNullable<AppSettingsPatch['notifications']>['focusReminder'];
+  }
+  if (Object.keys(notificationsPatch).length > 0) {
+    diff.notifications = notificationsPatch;
+  }
+
+  const iface = diffFlatSection(
+    current.interface as unknown as Record<string, unknown>,
+    next.interface as unknown as Record<string, unknown>,
+    [
+      'showSplashScreen',
+      'buttonSfxEnabled',
+      'closeAction',
+      'colorModePref',
+      'themeAccent',
+      'themeTimeAuto',
+      'uiZoomFactor',
+    ],
+  );
+  if (iface) {
+    diff.interface = iface as AppSettingsPatch['interface'];
+  }
+
+  const diet = diffFlatSection(
+    current.diet as unknown as Record<string, unknown>,
+    next.diet as unknown as Record<string, unknown>,
+    ['dailyWaterGoal'],
+  );
+  if (diet) {
+    diff.diet = diet as AppSettingsPatch['diet'];
+  }
+
+  const sections = diffFlatSection(
+    current.dailySummary.sections as unknown as Record<string, unknown>,
+    next.dailySummary.sections as unknown as Record<string, unknown>,
+    ['sleep', 'focus', 'diet', 'journal', 'tasks', 'projectProgress', 'habits', 'tomorrowTasks'],
+  );
+  if (sections) {
+    diff.dailySummary = {
+      sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'],
+    };
+  }
+
+  const aiScalar = diffFlatSection(
+    current.ai as unknown as Record<string, unknown>,
+    next.ai as unknown as Record<string, unknown>,
+    [
+      'providerPreset',
+      'baseUrl',
+      'model',
+      'enableStreaming',
+      'allowWellnessWrites',
+      'replyLength',
+      'lastValidatedAt',
+      'lastValidation',
+    ],
+  );
+  const currentReflection = (current.ai.weeklyReflectionSchedule ?? {}) as Record<string, unknown>;
+  const nextReflection = (next.ai.weeklyReflectionSchedule ?? {}) as Record<string, unknown>;
+  const reflectionDiff = diffFlatSection(
+    currentReflection,
+    nextReflection,
+    ['enabled', 'weekday', 'lastPromptedDate'],
+  );
+  if (aiScalar || reflectionDiff) {
+    diff.ai = {
+      ...(aiScalar as NonNullable<AppSettingsPatch['ai']> | undefined),
+      ...(reflectionDiff
+        ? {
+            weeklyReflectionSchedule:
+              reflectionDiff as unknown as NonNullable<
+                AppSettingsPatch['ai']
+              >['weeklyReflectionSchedule'],
+          }
+        : {}),
+    };
+  }
+
+  return diff;
+};
+
+const buildMinimalSettingsPatch = (
+  currentSettings: AppSettings,
+  rawPatch: AppSettingsPatch,
+  nextSettings: AppSettings,
+): AppSettingsPatch =>
+  isFullSettingsPayload(rawPatch)
+    ? diffSettingsPatch(currentSettings, nextSettings)
+    : buildExplicitNormalizedPatch(rawPatch, nextSettings);
+
 const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPatch => ({
-  ...(settings.general ? { general: { ...settings.general } } : {}),
+  ...(settings.general
+    ? {
+        general: {
+          ...(settings.general.username !== undefined ? { username: settings.general.username } : {}),
+          ...(settings.general.avatar !== undefined ? { avatar: settings.general.avatar } : {}),
+          ...(settings.general.theme !== undefined ? { theme: settings.general.theme } : {}),
+          ...(settings.general.signature !== undefined ? { signature: settings.general.signature } : {}),
+          ...(settings.general.greetings !== undefined ? { greetings: settings.general.greetings } : {}),
+        },
+      }
+    : {}),
   ...(settings.companion ? { companion: { ...settings.companion } } : {}),
   ...(settings.schedule ? { schedule: { ...settings.schedule } } : {}),
   ...(settings.focus
@@ -76,7 +521,9 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
 });
 
 const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettingsPatch => ({
-  ...(settings.general ? { general: { ...settings.general } } : {}),
+  ...(settings.general && settings.general.exportPath !== undefined
+    ? { general: { exportPath: settings.general.exportPath } }
+    : {}),
   ...(settings.focus
     ? {
         focus: {
@@ -90,10 +537,17 @@ const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettin
   ...(settings.ai ? { ai: { ...settings.ai } } : {}),
 });
 
+const isCompleteSettingsSnapshot = (value: unknown): value is AppSettings =>
+  isPlainObject(value)
+  && isPlainObject(value.general)
+  && isPlainObject(value.interface)
+  && isPlainObject(value.schedule);
+
 export const createSettingsCommands = (
   deps: { settingsRepo?: SettingsRepository } = {},
 ): SettingsCommands => {
   const settingsRepo = deps.settingsRepo ?? settingsRepository;
+  const hasCustomRepo = Boolean(deps.settingsRepo);
 
   const saveSettings = (
     settings: AppSettingsPatch,
@@ -101,6 +555,35 @@ export const createSettingsCommands = (
     invalidateRawDbSnapshot();
     const currentSettings = await settingsRepo.read();
     const nextSettings = mergeSettingsWithBase(currentSettings, settings);
+
+    if (
+      !hasCustomRepo
+      && typeof window !== 'undefined'
+      && typeof window.electronAPI?.dbUpdate === 'function'
+    ) {
+      const patchToPersist = buildMinimalSettingsPatch(currentSettings, settings, nextSettings);
+      if (Object.keys(patchToPersist).length === 0) {
+        invalidateRawDbSnapshot();
+        return normalizeSettings(currentSettings);
+      }
+
+      const updatedSnapshot = await updateDB('settings', patchToPersist, {
+        fallbackDispatchValue: nextSettings,
+      });
+      invalidateRawDbSnapshot();
+
+      const returnedSettings = updatedSnapshot?.settings;
+      if (isCompleteSettingsSnapshot(returnedSettings)) {
+        return normalizeSettings(returnedSettings);
+      }
+      if (isPlainObject(returnedSettings)) {
+        return normalizeSettings(
+          mergeSettingsWithBase(nextSettings, returnedSettings as AppSettingsPatch),
+        );
+      }
+      return normalizeSettings(nextSettings);
+    }
+
     const savedSettings = await settingsRepo.write(nextSettings);
     invalidateRawDbSnapshot();
     return normalizeSettings(savedSettings);

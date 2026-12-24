@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
 import type { DBData, FocusLog } from '../../src/types';
 import type { AgentToolContext, AgentToolExecutionOutcome } from '../ai/tools/toolContract';
 import { normalizeStoredDBSnapshot } from '../db';
@@ -24,6 +25,7 @@ const createLeaseHarness = async (options?: {
   focusDeferralPolicy?: 'auto' | 'prompt';
   reconcileJournalMirror?: typeof reconcileJournalLibraryMirror;
   hasActiveInternalAgentRun?: () => boolean;
+  assertNoBackupInFlight?: () => void;
 }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-lease-mgr-'));
   tempDirs.push(root);
@@ -234,6 +236,7 @@ const createLeaseHarness = async (options?: {
     ftsRepo,
     getFocusSnapshot: () => ({ status: currentFocusStatus }),
     hasActiveInternalAgentRun: options?.hasActiveInternalAgentRun,
+    assertNoBackupInFlight: options?.assertNoBackupInFlight,
     focusDeferralPolicy: options?.focusDeferralPolicy ?? 'auto',
     heartbeatTtlMs: options?.heartbeatTtlMs ?? 30_000,
     idleTtlMs: options?.idleTtlMs ?? 120_000,
@@ -1174,6 +1177,508 @@ describe('external leaseManager', () => {
     } finally {
       h.leaseManager.dispose();
       h.store.close();
+    }
+  });
+
+  it('SHELL-2: locks human edits and defers focus persistence before captureSnapshot starts, aborts on mid-snapshot dirty state, and unlocks in finally', async () => {
+    const h = await createLeaseHarness();
+    let captureStartedResolve: (() => void) | null = null;
+    let captureContinueResolve: (() => void) | null = null;
+    let shouldFailCapture = false;
+
+    const realCapture = h.snapshotService.captureSnapshot.bind(h.snapshotService);
+    const wrappedSnapshotService = {
+      ...h.snapshotService,
+      captureSnapshot: vi.fn(async (input: Parameters<typeof realCapture>[0]) => {
+        captureStartedResolve?.();
+        await new Promise<void>((resolve) => {
+          captureContinueResolve = resolve;
+        });
+        if (shouldFailCapture) {
+          throw new Error('simulated sqlite backup disk error');
+        }
+        return realCapture(input);
+      }),
+    };
+
+    const lm = createExternalAgentLeaseManager({
+      auditStore: h.auditStore,
+      snapshotService: wrappedSnapshotService,
+      batchUndoManager: h.batchUndoManager,
+      focusDeferralTray: h.focusTray,
+      executeToolCall: h.executeToolCall,
+      getToolMeta: (toolName) => ({ readOnly: toolName === 'tasks.list' }),
+      mutateDB: async (mutator) => {
+        const { result } = mutator(h.store.data);
+        h.store.data = normalizeStoredDBSnapshot(h.store.data);
+        await h.store.write();
+        return result;
+      },
+      getDBData: () => h.store.data,
+      getJournalRoot: () => h.journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      ftsRepo: h.ftsRepo,
+    });
+
+    try {
+      // Case 1: During captureSnapshot window, isWriteLeaseActive() is true and assertCanHumanEdit() throws
+      const started1 = new Promise<void>((resolve) => {
+        captureStartedResolve = resolve;
+      });
+      const beginPromise1 = lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '快照窗口锁验证',
+      });
+      await started1;
+
+      expect(lm.isWriteLeaseActive()).toBe(true);
+      expect(() => lm.assertCanHumanEdit('db:update')).toThrow(/观战/);
+
+      // Focus completion landing during captureSnapshot sees isWriteLeaseActive() === true -> defers to tray
+      if (lm.isWriteLeaseActive()) {
+        h.focusTray.enqueueFocusCompletion({
+          date: '2026-12-18',
+          startTime: '14:00',
+          endTime: '14:25',
+          duration: 25,
+          tag: '快照窗口专注',
+        });
+      }
+      expect(h.store.data.focusLogs).toHaveLength(0);
+      expect(h.focusTray.getPendingCount()).toBe(1);
+
+      captureContinueResolve?.();
+      const beginRes1 = await beginPromise1;
+      expect(beginRes1.ok).toBe(true);
+      expect(lm.getLeaseState().mode).toBe('active_write_lease');
+      expect(h.store.data.focusLogs).toHaveLength(0);
+
+      const commit1 = await lm.commitBatch(beginRes1.batchId);
+      expect(commit1.ok).toBe(true);
+      expect(h.store.data.focusLogs).toHaveLength(1);
+      expect(h.focusTray.getPendingCount()).toBe(0);
+
+      // Case 2: Renderer reports dirty draft during captureSnapshot -> aborts takeover, clears lock, and flushes any focus item deferred mid-snapshot
+      const started2 = new Promise<void>((resolve) => {
+        captureStartedResolve = resolve;
+      });
+      const beginPromise2 = lm.beginBatch({
+        clientId: 'claude',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '快照期脏草稿中止测试',
+      });
+      await started2;
+
+      expect(lm.isWriteLeaseActive()).toBe(true);
+      h.focusTray.enqueueFocusCompletion({
+        date: '2026-12-18',
+        startTime: '15:00',
+        endTime: '15:20',
+        duration: 20,
+        tag: '中止窗口专注',
+      });
+      lm.reportDirtyState({
+        dirtySourceIds: ['journal-editor'],
+        isDirty: true,
+        updatedAt: '2026-12-18T15:20:00.000Z',
+      });
+
+      captureContinueResolve?.();
+      const beginRes2 = await beginPromise2;
+      expect(beginRes2).toMatchObject({
+        ok: false,
+        errorCode: 'DIRTY_RENDERER_STATE',
+      });
+      expect(lm.getLeaseState().mode).toBe('idle');
+      expect(lm.isWriteLeaseActive()).toBe(false);
+      expect(() => lm.assertCanHumanEdit('db:update')).not.toThrow();
+      // Deferred focus item from the aborted capture window was flushed and not stranded
+      expect(h.focusTray.getPendingCount()).toBe(0);
+      expect(h.store.data.focusLogs).toHaveLength(2);
+
+      // Clear dirty state
+      lm.reportDirtyState({
+        dirtySourceIds: [],
+        isDirty: false,
+        updatedAt: '2026-12-18T15:21:00.000Z',
+      });
+
+      // Case 3: captureSnapshot throws -> lock is always released in finally
+      shouldFailCapture = true;
+      const started3 = new Promise<void>((resolve) => {
+        captureStartedResolve = resolve;
+      });
+      const beginPromise3 = lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '快照抛错解锁测试',
+      });
+      await started3;
+      expect(lm.isWriteLeaseActive()).toBe(true);
+      captureContinueResolve?.();
+      await expect(beginPromise3).rejects.toThrow('simulated sqlite backup disk error');
+      expect(lm.isWriteLeaseActive()).toBe(false);
+      expect(() => lm.assertCanHumanEdit('db:update')).not.toThrow();
+    } finally {
+      lm.dispose();
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
+
+  it('STOR-5: blocks write lease acquisition and undoBatch when assertNoBackupInFlight throws', async () => {
+    let backupInFlight = false;
+    const h = await createLeaseHarness({
+      assertNoBackupInFlight: () => {
+        if (backupInFlight) {
+          throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+        }
+      },
+    });
+
+    try {
+      const seedBatch = await h.leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '备份互斥基线批次',
+      });
+      expect(seedBatch.ok).toBe(true);
+      await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '基线任务' },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          batchId: seedBatch.batchId,
+        },
+      });
+      expect((await h.leaseManager.commitBatch(seedBatch.batchId)).ok).toBe(true);
+
+      backupInFlight = true;
+      h.executeToolCall.mockClear();
+
+      const blockedBegin = await h.leaseManager.beginBatch({
+        clientId: 'claude',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '备份中尝试批写',
+      });
+      expect(blockedBegin).toMatchObject({
+        ok: false,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '正在执行备份或恢复操作，请等待完成后再试',
+      });
+      expect(h.leaseManager.isWriteLeaseActive()).toBe(false);
+
+      const blockedSingleWrite = await h.leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '备份中尝试单步写入' },
+        context: { clientId: 'claude', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(blockedSingleWrite).toMatchObject({
+        ok: false,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '正在执行备份或恢复操作，请等待完成后再试',
+      });
+      expect(h.executeToolCall).not.toHaveBeenCalled();
+
+      const blockedUndo = await h.leaseManager.undoBatch(seedBatch.batchId);
+      expect(blockedUndo).toMatchObject({
+        ok: false,
+        batchId: seedBatch.batchId,
+        errorCode: 'LEASE_BUSY',
+        errorMessage: '正在执行备份或恢复操作，请等待完成后再试',
+      });
+
+      // R0 read remains allowed
+      const readDuringBackup = await h.leaseManager.executeTool({
+        toolName: 'tasks.list',
+        args: {},
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      expect(readDuringBackup.ok).toBe(true);
+
+      // Once backup finishes, undo and new write batches resume normally
+      backupInFlight = false;
+      const undoRes = await h.leaseManager.undoBatch(seedBatch.batchId);
+      expect(undoRes.ok).toBe(true);
+      expect(h.store.data.tasks.map((t) => t.id)).toEqual(['t-init']);
+    } finally {
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
+
+  it('SHELL-3: focus completion deferred during write lease commits cleanly, one-click undo succeeds without POST_BATCH_CONFLICT, and completed focus session is preserved', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-shell3-'));
+    tempDirs.push(root);
+    const userDataDir = path.join(root, 'userData');
+    const notesRoot = path.join(root, 'notes');
+    const journalRoot = path.join(root, 'journals');
+    await fs.mkdir(userDataDir, { recursive: true });
+    await fs.mkdir(notesRoot, { recursive: true });
+    await fs.mkdir(journalRoot, { recursive: true });
+
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    let store = SqliteStore.open(dbPath);
+    store.data = normalizeStoredDBSnapshot({
+      tasks: [
+        {
+          id: 't-init',
+          title: '已有专注目标任务',
+          status: 'todo',
+          quadrant: 'q1',
+          dateMode: 'single',
+          planDate: '2026-12-18',
+          startDate: '2026-12-18',
+          isDailyPlan: false,
+          timeSpent: 10,
+          createdAt: '2026-12-18T08:00:00.000Z',
+          updatedAt: '2026-12-18T08:00:00.000Z',
+        },
+      ],
+      journals: {
+        '2026-12-18': {
+          date: '2026-12-18',
+          lifeLog: '初始日志',
+          showInLibrary: true,
+          updatedAt: '2026-12-18T08:00:00.000Z',
+        },
+      },
+    });
+    await store.write();
+    await reconcileJournalLibraryMirror(journalRoot, store.data.journals);
+
+    const swapMainSqliteFile = async (sourceDbPath: string) => {
+      store.close();
+      await fs.copyFile(sourceDbPath, dbPath);
+      store = SqliteStore.open(dbPath);
+    };
+
+    const mutateDB = async <T>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => {
+      const { result } = mutator(store.data);
+      store.data = normalizeStoredDBSnapshot(store.data);
+      await store.write();
+      return result;
+    };
+
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+    const snapshotService = createExternalSnapshotService({
+      getUserDataDir: () => userDataDir,
+      getSqliteDatabase: () => store.getDatabase(),
+      getDBData: () => store.data,
+      setDBData: async (next) => {
+        store.data = normalizeStoredDBSnapshot(next);
+        await store.write();
+      },
+      swapMainSqliteFile,
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+    });
+    const batchUndoManager = createBatchUndoManager({
+      auditStore,
+      snapshotService,
+      mutateDB,
+      getDBData: () => store.data,
+      getNotesRoot: () => notesRoot,
+      getJournalRoot: () => journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      getSqliteDatabase: () => store.getDatabase(),
+    });
+
+    // Realistic focus persistence: inserts focusLog, recomputes dailyStats, and increments linked task.timeSpent
+    const focusTray = createFocusDeferralTray({
+      persistFocusSession: async (log: Omit<FocusLog, 'id'>) => {
+        await mutateDB((draft) => {
+          draft.focusLogs.push({
+            ...log,
+            id: `focus-${draft.focusLogs.length + 1}`,
+            createdAt: '2026-12-18T12:00:00.000Z',
+            updatedAt: '2026-12-18T12:00:00.000Z',
+            deletedAt: null,
+          });
+          draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
+          if (log.taskId) {
+            const target = draft.tasks.find((t) => t.id === log.taskId);
+            if (target) {
+              target.timeSpent = (target.timeSpent ?? 0) + log.duration;
+            }
+          }
+          return { changedKeys: ['focusLogs', 'dailyStats', 'tasks'], result: undefined };
+        });
+      },
+    });
+
+    const leaseManager = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: focusTray,
+      executeToolCall: async (call) => {
+        if (call.name === 'task.create') {
+          const title = String(call.args.title ?? 'AI 任务');
+          await mutateDB((draft) => {
+            draft.tasks.push({
+              id: `t-ai-${draft.tasks.length + 1}`,
+              title,
+              status: 'todo',
+              quadrant: 'q2',
+              dateMode: 'single',
+              planDate: '2026-12-18',
+              startDate: '2026-12-18',
+              isDailyPlan: false,
+              timeSpent: 0,
+              createdAt: '2026-12-18T11:00:00.000Z',
+              updatedAt: '2026-12-18T11:00:00.000Z',
+            });
+            return { changedKeys: ['tasks'], result: undefined };
+          });
+          return {
+            kind: 'ok',
+            data: { title },
+            summary: `创建任务：${title}`,
+            mutatedCollections: ['tasks'],
+          };
+        }
+        return { kind: 'blocked', code: 'not_found', message: 'not found' };
+      },
+      getToolMeta: () => ({ readOnly: false }),
+      mutateDB,
+      getDBData: () => store.data,
+      getJournalRoot: () => journalRoot,
+      reconcileJournalMirror: reconcileJournalLibraryMirror,
+      getSqliteDatabase: () => store.getDatabase(),
+    });
+
+    try {
+      // 1. Agent begins batch and creates an AI task
+      const began = await leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '专注期间外部写入批次',
+      });
+      expect(began.ok).toBe(true);
+
+      const created = await leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '待撤销的 AI 新任务' },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          batchId: began.batchId,
+        },
+      });
+      expect(created.ok).toBe(true);
+
+      // 2. Focus session finishes during active write lease -> buffered into focusDeferralTray
+      expect(leaseManager.isWriteLeaseActive()).toBe(true);
+      focusTray.enqueueFocusCompletion(
+        {
+          taskId: 't-init',
+          date: '2026-12-18',
+          startTime: '11:00',
+          endTime: '11:25',
+          duration: 25,
+          tag: '深度工作',
+        },
+        '番茄专注 25 分钟完成',
+      );
+      expect(store.data.focusLogs).toHaveLength(0);
+
+      // 3. Agent commits batch -> deferred focus tray flushes BEFORE postBatchWatermark is recorded
+      const committed = await leaseManager.commitBatch(began.batchId);
+      expect(committed.ok).toBe(true);
+      expect(focusTray.getPendingCount()).toBe(0);
+      expect(store.data.tasks).toHaveLength(2);
+      expect(store.data.focusLogs).toHaveLength(1);
+      expect(store.data.focusLogs[0]?.duration).toBe(25);
+      expect(store.data.dailyStats).toEqual([{ date: '2026-12-18', focusDuration: 25 }]);
+      expect(store.data.tasks.find((t) => t.id === 't-init')?.timeSpent).toBe(35);
+
+      // 4. GUI one-click undo (NO force flag!) succeeds without POST_BATCH_CONFLICT,
+      //    reverts AI task, AND preserves the completed focus session + dailyStats + task.timeSpent!
+      const undone = await leaseManager.undoBatch(began.batchId);
+      expect(undone.ok).toBe(true);
+      expect(undone.conflict).toBeUndefined();
+      expect(undone.errorCode).toBeUndefined();
+      expect(focusTray.getPendingCount()).toBe(0);
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['t-init']);
+      expect(store.data.focusLogs).toHaveLength(1);
+      expect(store.data.focusLogs[0]).toMatchObject({
+        taskId: 't-init',
+        date: '2026-12-18',
+        duration: 25,
+        tag: '深度工作',
+      });
+      expect(store.data.dailyStats).toEqual([{ date: '2026-12-18', focusDuration: 25 }]);
+      expect(store.data.tasks.find((t) => t.id === 't-init')?.timeSpent).toBe(35);
+
+      // 5. Genuine post-commit manual edits STILL trigger POST_BATCH_CONFLICT, and force: true still preserves deferred focus
+      const began2 = await leaseManager.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '二次批次验证手动编辑冲突保护',
+      });
+      expect(began2.ok).toBe(true);
+      await leaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: '第二批 AI 任务' },
+        context: {
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          batchId: began2.batchId,
+        },
+      });
+      focusTray.enqueueFocusCompletion({
+        taskId: 't-init',
+        date: '2026-12-18',
+        startTime: '12:00',
+        endTime: '12:15',
+        duration: 15,
+        tag: '第二段专注',
+      });
+      expect((await leaseManager.commitBatch(began2.batchId)).ok).toBe(true);
+      expect(store.data.focusLogs).toHaveLength(2);
+
+      // User manually edits DB after commit
+      await mutateDB((draft) => {
+        draft.tasks.push({
+          id: 't-user-manual',
+          title: '提交后手动新增的任务',
+          status: 'todo',
+          quadrant: 'q1',
+          dateMode: 'single',
+          planDate: '2026-12-18',
+          startDate: '2026-12-18',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-18T12:30:00.000Z',
+          updatedAt: '2026-12-18T12:30:00.000Z',
+        });
+        return { changedKeys: ['tasks'], result: undefined };
+      });
+
+      const conflictUndo = await leaseManager.undoBatch(began2.batchId);
+      expect(conflictUndo).toMatchObject({
+        ok: false,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+      });
+      expect(store.data.focusLogs).toHaveLength(2);
+
+      const forcedUndo = await leaseManager.undoBatch(began2.batchId, { force: true });
+      expect(forcedUndo.ok).toBe(true);
+      expect(store.data.tasks.map((t) => t.id)).toEqual(['t-init']);
+      // Both the earlier 25-min focus and the batch-2 deferred 15-min focus are preserved!
+      expect(store.data.focusLogs).toHaveLength(2);
+      expect(store.data.dailyStats).toEqual([{ date: '2026-12-18', focusDuration: 40 }]);
+      expect(store.data.tasks.find((t) => t.id === 't-init')?.timeSpent).toBe(50);
+    } finally {
+      leaseManager.dispose();
+      store.close();
     }
   });
 });

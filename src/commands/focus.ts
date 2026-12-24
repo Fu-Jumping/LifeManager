@@ -14,7 +14,7 @@ import { progressRepository, type ProgressRepository } from '../repositories/pro
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import { buildDailyStatsFromFocusLogs } from './focusDerived';
 import { clampDaysCount } from '../utils/dayCountProgress';
-import { enqueueCollectionOps } from '../utils/commandQueue';
+import { enqueueCollectionsOp } from '../utils/commandQueue';
 import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
@@ -231,25 +231,27 @@ export interface FocusMutationDraftResult {
   updatedHabitRecords?: HabitRecord[];
 }
 
-export const computeFocusMutationDraft = (
+interface TaskAndProgressMutationResult {
+  updatedTasks: Task[];
+  updatedProgressRecords: ProgressRecord[];
+}
+
+const computeTaskAndProgressMutation = (
   snapshot: DBData,
   nextFocusLogs: FocusLog[],
   previousLogs: FocusLog[],
   nowIso: string,
-  createId: () => string,
-): FocusMutationDraftResult => {
+  logsForDayRecords: FocusLog[] = nextFocusLogs,
+): TaskAndProgressMutationResult | undefined => {
   const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
   const currentDate = formatLogicalDate(nowIso, dayStartHour);
 
-  const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
   const oldFocusByTask = buildTaskDurationMap(previousLogs);
   const newFocusByTask = buildTaskDurationMap(nextFocusLogs);
-  const oldHabitByDate = buildHabitDurationMap(previousLogs);
-  const newHabitByDate = buildHabitDurationMap(nextFocusLogs);
 
   const existingProgressRecords = snapshot.progressRecords ?? [];
   const rebuiltFocusRecords = buildFocusDayRecords(
-    nextFocusLogs,
+    logsForDayRecords,
     existingProgressRecords,
     snapshot.tasks,
     nowIso,
@@ -272,6 +274,10 @@ export const computeFocusMutationDraft = (
       .filter((record) => record.source === 'focus' && record.unitType === 'day')
       .map((record) => record.taskId),
   ]);
+
+  if (affectedTaskIds.size === 0) {
+    return undefined;
+  }
 
   const updatedTasks = snapshot.tasks.map((task) => {
     if (!affectedTaskIds.has(task.id) || task.deletedAt) {
@@ -319,7 +325,27 @@ export const computeFocusMutationDraft = (
     return changed ? { ...candidate, updatedAt: nowIso } : task;
   });
 
+  return {
+    updatedTasks,
+    updatedProgressRecords,
+  };
+};
+
+const computeHabitRecordsMutation = (
+  snapshot: DBData,
+  nextFocusLogs: FocusLog[],
+  previousLogs: FocusLog[],
+  nowIso: string,
+  createId: () => string,
+): HabitRecord[] | undefined => {
+  const oldHabitByDate = buildHabitDurationMap(previousLogs);
+  const newHabitByDate = buildHabitDurationMap(nextFocusLogs);
   const affectedHabitKeys = new Set([...oldHabitByDate.keys(), ...newHabitByDate.keys()]);
+
+  if (affectedHabitKeys.size === 0) {
+    return undefined;
+  }
+
   let updatedHabitRecords: HabitRecord[] = [...snapshot.habitRecords];
 
   affectedHabitKeys.forEach((key) => {
@@ -396,11 +422,36 @@ export const computeFocusMutationDraft = (
     }
   });
 
+  return updatedHabitRecords;
+};
+
+export const computeFocusMutationDraft = (
+  snapshot: DBData,
+  nextFocusLogs: FocusLog[],
+  previousLogs: FocusLog[],
+  nowIso: string,
+  createId: () => string,
+): FocusMutationDraftResult => {
+  const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
+  const taskAndProgress = computeTaskAndProgressMutation(
+    snapshot,
+    nextFocusLogs,
+    previousLogs,
+    nowIso,
+  );
+  const updatedHabitRecords = computeHabitRecordsMutation(
+    snapshot,
+    nextFocusLogs,
+    previousLogs,
+    nowIso,
+    createId,
+  );
+
   const changedKeys: Array<keyof DBData> = ['focusLogs', 'dailyStats'];
-  if (affectedTaskIds.size > 0) {
+  if (taskAndProgress) {
     changedKeys.push('tasks', 'progressRecords');
   }
-  if (affectedHabitKeys.size > 0) {
+  if (updatedHabitRecords) {
     changedKeys.push('habitRecords');
   }
 
@@ -408,8 +459,13 @@ export const computeFocusMutationDraft = (
     changedKeys,
     nextFocusLogs,
     updatedDailyStats,
-    ...(affectedTaskIds.size > 0 ? { updatedTasks, updatedProgressRecords } : {}),
-    ...(affectedHabitKeys.size > 0 ? { updatedHabitRecords } : {}),
+    ...(taskAndProgress
+      ? {
+          updatedTasks: taskAndProgress.updatedTasks,
+          updatedProgressRecords: taskAndProgress.updatedProgressRecords,
+        }
+      : {}),
+    ...(updatedHabitRecords ? { updatedHabitRecords } : {}),
   };
 };
 
@@ -424,41 +480,87 @@ export const createFocusCommands = (
   const createId = deps.createId ?? uuidv4;
   const now = deps.now ?? (() => new Date().toISOString());
 
+  const readFreshSnapshot = async (): Promise<DBData> => {
+    if (!deps.appRepo) {
+      invalidateRawDbSnapshot();
+    }
+    return appRepo.readSnapshot();
+  };
+
   const persistFocusMutation = async (
     nextFocusLogs: FocusLog[],
     previousLogs: FocusLog[],
-    snapshotOverride?: Awaited<ReturnType<AppRepository['readSnapshot']>>,
+    initialSnapshot?: Awaited<ReturnType<AppRepository['readSnapshot']>>,
   ) => {
-    const snapshot = snapshotOverride ?? await appRepo.readSnapshot();
-    const result = computeFocusMutationDraft(
-      snapshot,
-      nextFocusLogs,
-      previousLogs,
-      now(),
-      createId,
-    );
+    const mutationNowIso = now();
+    const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
 
-    await focusRepo.writeAll(result.nextFocusLogs);
-    await appRepo.writeCollection('dailyStats', result.updatedDailyStats);
+    await focusRepo.writeAll(nextFocusLogs);
+    await appRepo.writeCollection('dailyStats', updatedDailyStats);
 
-    if (result.updatedTasks && result.updatedProgressRecords) {
-      await taskRepo.writeAll(result.updatedTasks);
-      await progressRepo.writeAll(result.updatedProgressRecords);
+    const hasAffectedTasksHint =
+      previousLogs.some((item) => Boolean(item.taskId))
+      || nextFocusLogs.some((item) => Boolean(item.taskId))
+      || (initialSnapshot?.progressRecords ?? []).some(
+        (record) => record.source === 'focus' && record.unitType === 'day',
+      );
+    const hasAffectedHabitsHint =
+      previousLogs.some((item) => Boolean(item.habitId))
+      || nextFocusLogs.some((item) => Boolean(item.habitId));
+
+    let wroteTasksOrProgress = false;
+    let latestSnapshot: DBData | undefined;
+
+    if (hasAffectedTasksHint) {
+      latestSnapshot = await readFreshSnapshot();
+      const knownLogIds = new Set(nextFocusLogs.map((item) => item.id));
+      const concurrentAddedLogs = (latestSnapshot.focusLogs ?? []).filter(
+        (item) => !knownLogIds.has(item.id),
+      );
+      const logsForDayRecords =
+        concurrentAddedLogs.length > 0
+          ? [...nextFocusLogs, ...concurrentAddedLogs]
+          : nextFocusLogs;
+
+      const taskAndProgress = computeTaskAndProgressMutation(
+        latestSnapshot,
+        nextFocusLogs,
+        previousLogs,
+        mutationNowIso,
+        logsForDayRecords,
+      );
+
+      if (taskAndProgress) {
+        await taskRepo.writeAll(taskAndProgress.updatedTasks);
+        await progressRepo.writeAll(taskAndProgress.updatedProgressRecords);
+        wroteTasksOrProgress = true;
+      }
     }
 
-    if (result.updatedHabitRecords) {
-      await habitRepo.writeHabitRecords(result.updatedHabitRecords);
+    if (hasAffectedHabitsHint) {
+      const habitSnapshot =
+        wroteTasksOrProgress || !latestSnapshot
+          ? await readFreshSnapshot()
+          : latestSnapshot;
+      const updatedHabitRecords = computeHabitRecordsMutation(
+        habitSnapshot,
+        nextFocusLogs,
+        previousLogs,
+        mutationNowIso,
+        createId,
+      );
+
+      if (updatedHabitRecords) {
+        await habitRepo.writeHabitRecords(updatedHabitRecords);
+      }
     }
   };
 
   const FOCUS_LOCK_KEYS = ['dailyStats', 'focusLogs', 'habitRecords', 'progressRecords', 'tasks'] as const;
 
   return {
-    addFocusSession: (log, options) => enqueueCollectionOps(FOCUS_LOCK_KEYS, async () => {
-      if (!deps.appRepo) {
-        invalidateRawDbSnapshot();
-      }
-      const snapshot = await appRepo.readSnapshot();
+    addFocusSession: (log, options) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const snapshot = await readFreshSnapshot();
       const nowIso = now();
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const logsToInsert = materializeFocusLogs(log, nowIso, createId, {
@@ -470,11 +572,8 @@ export const createFocusCommands = (
       const updatedLogs = [...snapshot.focusLogs, ...logsToInsert];
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
     }),
-    replaceFocusSession: (recordId, log, options) => enqueueCollectionOps(FOCUS_LOCK_KEYS, async () => {
-      if (!deps.appRepo) {
-        invalidateRawDbSnapshot();
-      }
-      const snapshot = await appRepo.readSnapshot();
+    replaceFocusSession: (recordId, log, options) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const snapshot = await readFreshSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       if (!existingRecord) {
         return { changed: false };
@@ -507,24 +606,21 @@ export const createFocusCommands = (
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
       return { changed: true };
     }),
-    deleteFocusSession: (recordId) => enqueueCollectionOps(FOCUS_LOCK_KEYS, async () => {
-      if (!deps.appRepo) {
-        invalidateRawDbSnapshot();
-      }
-      const snapshot = await appRepo.readSnapshot();
+    deleteFocusSession: (recordId) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const snapshot = await readFreshSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
+      if (!existingRecord) {
+        return;
+      }
       const updatedLogs = removeFocusSessionLogs(snapshot.focusLogs, existingRecord, recordId, now());
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
     }),
-    restoreFocusSessions: (logs) => enqueueCollectionOps(FOCUS_LOCK_KEYS, async () => {
+    restoreFocusSessions: (logs) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
       if (logs.length === 0) {
         return;
       }
 
-      if (!deps.appRepo) {
-        invalidateRawDbSnapshot();
-      }
-      const snapshot = await appRepo.readSnapshot();
+      const snapshot = await readFreshSnapshot();
       const snapshotById = new Map(logs.map((item) => [item.id, item]));
       const restoredAt = now();
       let changed = false;

@@ -3,8 +3,11 @@ import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   createZipBuffer,
+  DEFAULT_MAX_ZIP_ENTRIES,
+  MAX_PKZIP20_ENTRIES,
   normalizeAndValidateZipEntryName,
   readZipBuffer,
+  ZipLimitError,
 } from './zipArchive';
 
 const buildRawZipWithArbitraryName = (rawName: string, content: Buffer): Buffer => {
@@ -209,5 +212,140 @@ describe('zipArchive', () => {
   it('rejects truncated or non-ZIP buffers', () => {
     expect(() => readZipBuffer(Buffer.from('not a zip'))).toThrow();
     expect(() => readZipBuffer(Buffer.alloc(10))).toThrow();
+  });
+
+  it('STOR-6: enforces symmetric maxEntries, maxTotalBytes, and PKZIP 2.0 16-bit bounds in createZipBuffer', () => {
+    // 1. Custom maxEntries fails early with ZipLimitError and clear Chinese message
+    expect(() =>
+      createZipBuffer(
+        [
+          { name: 'a.txt', data: Buffer.from('a') },
+          { name: 'b.txt', data: Buffer.from('b') },
+          { name: 'c.txt', data: Buffer.from('c') },
+        ],
+        { maxEntries: 2 },
+      ),
+    ).toThrow(ZipLimitError);
+
+    try {
+      createZipBuffer(
+        [
+          { name: 'a.txt', data: Buffer.from('a') },
+          { name: 'b.txt', data: Buffer.from('b') },
+          { name: 'c.txt', data: Buffer.from('c') },
+        ],
+        { maxEntries: 2 },
+      );
+      expect.unreachable('should throw ZipLimitError');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ZipLimitError);
+      expect((error as ZipLimitError).reason).toBe('maxEntries');
+      expect((error as Error).message).toContain('条目数量超过');
+    }
+
+    // 2. Default maxEntries (10,000) matches readZipBuffer symmetrically
+    const overDefaultEntries = Array.from({ length: DEFAULT_MAX_ZIP_ENTRIES + 1 }, (_, i) => ({
+      name: `notes/f-${i}.md`,
+      data: Buffer.alloc(0),
+    }));
+    expect(() => createZipBuffer(overDefaultEntries)).toThrow(/maxEntries/);
+
+    // 3. PKZIP 2.0 16-bit sentinel (0xffff = 65,535) is rejected even with raised custom maxEntries
+    const sentinelEntries = Array.from({ length: MAX_PKZIP20_ENTRIES + 1 }, (_, i) => ({
+      name: `n/${i}.txt`,
+      data: Buffer.alloc(0),
+    }));
+    expect(() =>
+      createZipBuffer(sentinelEntries, { maxEntries: MAX_PKZIP20_ENTRIES + 100 }),
+    ).toThrow(/PKZIP 2\.0/);
+
+    // 4. maxTotalBytes rejects both single oversized entry and cumulative uncompressed total
+    expect(() =>
+      createZipBuffer([{ name: 'huge.bin', data: Buffer.alloc(2048) }], { maxTotalBytes: 1024 }),
+    ).toThrow(/解压后总大小超过/);
+
+    expect(() =>
+      createZipBuffer(
+        [
+          { name: 'p1.bin', data: Buffer.alloc(600) },
+          { name: 'p2.bin', data: Buffer.alloc(600) },
+        ],
+        { maxTotalBytes: 1024 },
+      ),
+    ).toThrow(ZipLimitError);
+  });
+
+  it('STOR-6: rejects case-insensitive duplicate paths on both createZipBuffer and readZipBuffer (Windows/macOS collision)', () => {
+    // createZipBuffer rejects filename case collision and directory case collision
+    expect(() =>
+      createZipBuffer([
+        { name: 'notes/Plan.md', data: Buffer.from('# Upper') },
+        { name: 'notes/plan.md', data: Buffer.from('# Lower') },
+      ]),
+    ).toThrow(/case-insensitive path conflict/i);
+
+    expect(() =>
+      createZipBuffer([
+        { name: 'notes/Work/a.md', data: Buffer.from('1') },
+        { name: 'notes/work/a.md', data: Buffer.from('2') },
+      ]),
+    ).toThrow(/仅大小写不同/);
+
+    // Hand-craft a raw PKZIP archive (as if created on Linux) containing both notes/Plan.md and notes/plan.md
+    const buildMultiRawZip = (items: Array<{ name: string; data: Buffer }>): Buffer => {
+      const localParts: Buffer[] = [];
+      const cdParts: Buffer[] = [];
+      let offset = 0;
+
+      for (const item of items) {
+        const nameBuf = Buffer.from(item.name, 'utf8');
+        const crc = zlib.crc32(item.data) >>> 0;
+        const local = Buffer.alloc(30 + nameBuf.length + item.data.length);
+        local.writeUInt32LE(0x04034b50, 0);
+        local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0800, 6);
+        local.writeUInt16LE(0, 8);
+        local.writeUInt32LE(crc, 14);
+        local.writeUInt32LE(item.data.length, 18);
+        local.writeUInt32LE(item.data.length, 22);
+        local.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(local, 30);
+        item.data.copy(local, 30 + nameBuf.length);
+        localParts.push(local);
+
+        const cd = Buffer.alloc(46 + nameBuf.length);
+        cd.writeUInt32LE(0x02014b50, 0);
+        cd.writeUInt16LE((3 << 8) | 20, 4);
+        cd.writeUInt16LE(20, 6);
+        cd.writeUInt16LE(0x0800, 8);
+        cd.writeUInt16LE(0, 10);
+        cd.writeUInt32LE(crc, 16);
+        cd.writeUInt32LE(item.data.length, 20);
+        cd.writeUInt32LE(item.data.length, 24);
+        cd.writeUInt16LE(nameBuf.length, 28);
+        cd.writeUInt32LE(offset, 42);
+        nameBuf.copy(cd, 46);
+        cdParts.push(cd);
+
+        offset += local.length;
+      }
+
+      const cdBuf = Buffer.concat(cdParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(items.length, 8);
+      eocd.writeUInt16LE(items.length, 10);
+      eocd.writeUInt32LE(cdBuf.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+
+      return Buffer.concat([...localParts, cdBuf, eocd]);
+    };
+
+    const linuxStyleZip = buildMultiRawZip([
+      { name: 'notes/Plan.md', data: Buffer.from('# Plan Upper') },
+      { name: 'notes/plan.md', data: Buffer.from('# Plan Lower') },
+    ]);
+
+    expect(() => readZipBuffer(linuxStyleZip)).toThrow(/case-insensitive path conflict/i);
   });
 });

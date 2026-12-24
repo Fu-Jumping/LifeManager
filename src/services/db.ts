@@ -1,10 +1,11 @@
 // src/services/db.ts
-import type { DBData } from '../types';
+import type { AppSettings, AppSettingsPatch, DBData } from '../types';
 import {
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_USER_SETTINGS,
   mergeSettings,
+  mergeSettingsWithBase,
   normalizeSettings,
 } from '../shared/settings';
 import {
@@ -23,7 +24,12 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
 } from './externalAgentLeaseState';
-import { enqueueCollectionOp, isCollectionLockActive } from '../utils/commandQueue';
+import {
+  enqueueCollectionOp,
+  enqueueCollectionsOp,
+  isAnyCollectionLockActive,
+  isCollectionLockActive,
+} from '../utils/commandQueue';
 import { showGlobalToast } from './globalToast';
 
 export {
@@ -169,19 +175,70 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
   return data;
 };
 
+const isCompleteSettingsObject = (value: unknown): value is AppSettings =>
+  Boolean(
+    value
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && 'general' in value
+    && 'interface' in value
+    && 'schedule' in value,
+  );
+
+const resolveSettingsDispatchValue = (
+  returnedValue: unknown,
+  fallbackSettings: AppSettings,
+): AppSettings => {
+  if (isCompleteSettingsObject(returnedValue)) {
+    return normalizeSettings(returnedValue).settings;
+  }
+  if (returnedValue && typeof returnedValue === 'object' && !Array.isArray(returnedValue)) {
+    return mergeSettingsWithBase(fallbackSettings, returnedValue as AppSettingsPatch);
+  }
+  return normalizeSettings(fallbackSettings).settings;
+};
+
+const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
+  ...raw,
+  settings: normalizeSettings(raw.settings).settings,
+  tasks: ensureArray(raw.tasks),
+  taskOccurrences: ensureArray(raw.taskOccurrences),
+  habits: ensureArray(raw.habits),
+  habitRecords: ensureArray(raw.habitRecords),
+  focusLogs: ensureArray(raw.focusLogs),
+  progressRecords: ensureArray(raw.progressRecords),
+  countdowns: ensureArray(raw.countdowns),
+  journals: raw.journals && typeof raw.journals === 'object' ? raw.journals : {},
+  dailyStats: ensureArray(raw.dailyStats),
+  courses: ensureArray(raw.courses),
+  courseExceptions: ensureArray(raw.courseExceptions),
+  semesters: ensureArray(raw.semesters),
+  weeklyReviews: ensureArray(raw.weeklyReviews),
+  sleepRecords: ensureArray(raw.sleepRecords),
+  dietRecords: ensureArray(raw.dietRecords),
+  dietFavorites: ensureArray(raw.dietFavorites),
+  waterRecords: ensureArray(raw.waterRecords),
+  aiChatSessions: ensureArray(raw.aiChatSessions),
+  aiChatMessages: ensureArray(raw.aiChatMessages),
+  aiActionProposals: ensureArray(raw.aiActionProposals),
+  aiActionExecutions: ensureArray(raw.aiActionExecutions),
+  aiAssistantProfiles: ensureArray(raw.aiAssistantProfiles),
+  aiExternalToolConfigs: ensureArray(raw.aiExternalToolConfigs),
+});
+
 export const getDB = async (): Promise<DBData> => {
-  let data: DBData;
+  let rawData: Partial<DBData>;
   const visualFixtureDb = await getVisualFixtureDb();
   if (visualFixtureDb) {
-    data = visualFixtureDb;
+    rawData = visualFixtureDb;
   } else {
     const rawSnapshot = await readRawDbSnapshot();
     if (rawSnapshot) {
-      data = rawSnapshot as DBData;
+      rawData = rawSnapshot;
     } else {
       // Fallback for development in browser (mock data)
       console.warn('Electron API not found, using mock data');
-      data = {
+      rawData = {
         tasks: [],
         taskOccurrences: [],
         habits: [],
@@ -208,82 +265,81 @@ export const getDB = async (): Promise<DBData> => {
       };
     }
   }
-  const canPersistUpdates = Boolean(window.electronAPI?.dbUpdate) && !isExternalAgentWriteBlocked();
+  const canPersistUpdates =
+    !visualFixtureDb
+    && Boolean(window.electronAPI?.dbUpdate)
+    && !isExternalAgentWriteBlocked();
 
   const persistedExpandedCollections = new Set(
     EXPANDED_SYNC_COLLECTION_KEYS.filter((key) =>
-      Object.prototype.hasOwnProperty.call(data, key),
+      Object.prototype.hasOwnProperty.call(rawData, key),
     ),
   );
 
-  // Ensure settings exist with defaults
-  data.settings = normalizeSettings(data.settings).settings;
+  let data: DBData = normalizeRawDBShape(rawData);
 
-  if (!data.dietRecords) {
-    data.dietRecords = [];
-  }
-  if (!data.waterRecords) {
-    data.waterRecords = [];
-  }
-  if (!data.progressRecords) {
-    data.progressRecords = [];
-  }
-  if (!data.taskOccurrences) {
-    data.taskOccurrences = [];
-  }
-  if (!data.dailyStats) {
-    data.dailyStats = [];
-  }
-  if (!data.sleepRecords) {
-    data.sleepRecords = [];
-  }
-  if (!data.dietFavorites) {
-    data.dietFavorites = [];
-  }
-  if (!data.aiChatSessions) {
-    data.aiChatSessions = [];
-  }
-  if (!data.aiChatMessages) {
-    data.aiChatMessages = [];
-  }
-  if (!data.aiActionProposals) {
-    data.aiActionProposals = [];
-  }
-  if (!data.aiActionExecutions) {
-    data.aiActionExecutions = [];
-  }
-  if (!data.aiAssistantProfiles) {
-    data.aiAssistantProfiles = [];
-  }
-  if (!data.aiExternalToolConfigs) {
-    data.aiExternalToolConfigs = [];
-  }
-  data.tasks = ensureArray(data.tasks);
-  data.habits = ensureArray(data.habits);
-  data.habitRecords = ensureArray(data.habitRecords);
-  data.focusLogs = ensureArray(data.focusLogs);
-  data.countdowns = ensureArray(data.countdowns);
-  data.courses = ensureArray(data.courses);
-  data.courseExceptions = ensureArray(data.courseExceptions);
-  data.semesters = ensureArray(data.semesters);
-  data.weeklyReviews = ensureArray(data.weeklyReviews);
+  const commitCollectionMigration = async <K extends keyof DBData>(
+    key: K,
+    value: DBData[K],
+    fallbackDispatchedValue?: DBData[K],
+  ): Promise<DBData[K]> => {
+    const result = await window.electronAPI.dbUpdate(key, value);
+    invalidateRawDbSnapshot();
+    const hasReturnedValue =
+      result
+      && typeof result === 'object'
+      && Object.prototype.hasOwnProperty.call(result, key)
+      && result[key] !== undefined;
+    const returnedValue = hasReturnedValue ? result[key] : undefined;
+    const resolvedValue = (
+      key === 'settings' && fallbackDispatchedValue
+        ? resolveSettingsDispatchValue(returnedValue, fallbackDispatchedValue as AppSettings)
+        : (returnedValue ?? fallbackDispatchedValue ?? value)
+    ) as DBData[K];
+    dispatchDBUpdated(key, resolvedValue);
+    return resolvedValue;
+  };
+
+  const persistFreshMigration = async <R>(
+    lockKeys: readonly (keyof DBData)[],
+    runOnFresh: (freshRaw: Partial<DBData>, freshData: DBData) => Promise<R | undefined>,
+  ): Promise<R | undefined> => {
+    const keyStrings = lockKeys.map((key) => String(key));
+    if (isAnyCollectionLockActive(keyStrings)) {
+      // Caller already holds or queued this collection lock: skip migration side-effect
+      // write to avoid re-entrant self-deadlock or racing with the active write.
+      return undefined;
+    }
+
+    const enqueue =
+      keyStrings.length === 1
+        ? <T>(task: () => Promise<T>) => enqueueCollectionOp(keyStrings[0]!, task)
+        : <T>(task: () => Promise<T>) => enqueueCollectionsOp(keyStrings, task);
+
+    return enqueue(async () => {
+      if (
+        !window.electronAPI?.dbRead
+        || !window.electronAPI?.dbUpdate
+        || isExternalAgentWriteBlocked()
+      ) {
+        return undefined;
+      }
+
+      invalidateRawDbSnapshot();
+      const freshRaw = await window.electronAPI.dbRead();
+      if (!freshRaw || typeof freshRaw !== 'object') {
+        return undefined;
+      }
+
+      const freshData = normalizeRawDBShape(freshRaw);
+      return runOnFresh(freshRaw, freshData);
+    });
+  };
 
   const expandedCollections = normalizeExpandedSyncCollections(
     data,
     data.settings?.diet?.dailyWaterGoal ?? 2000,
   );
-  const persistMigrationUpdate = async <K extends keyof DBData>(key: K, value: DBData[K]) => {
-    if (isCollectionLockActive(String(key))) {
-      // Caller already holds this collection lock: skip migration side-effect write
-      // to avoid re-entrant self-deadlock or racing with the active write.
-      return;
-    }
-    await enqueueCollectionOp(String(key), async () => {
-      await window.electronAPI.dbUpdate(key, value);
-      invalidateRawDbSnapshot();
-      dispatchDBUpdated(key, value);
-    });
-  };
 
   for (const key of EXPANDED_SYNC_COLLECTION_KEYS) {
     if (isDeepEqual(data[key], expandedCollections[key])) {
@@ -303,7 +359,27 @@ export const getDB = async (): Promise<DBData> => {
     }
 
     if (canPersistUpdates) {
-      await persistMigrationUpdate(key, expandedCollections[key]);
+      const freshValue = await persistFreshMigration([key], async (freshRaw, freshData) => {
+        const hadFreshKey = Object.prototype.hasOwnProperty.call(freshRaw, key);
+        const freshExpanded = normalizeExpandedSyncCollections(
+          freshData,
+          freshData.settings?.diet?.dailyWaterGoal ?? 2000,
+        );
+        if (
+          !hadFreshKey &&
+          Array.isArray(freshExpanded[key]) &&
+          freshExpanded[key].length === 0
+        ) {
+          return freshExpanded[key];
+        }
+        if (isDeepEqual(freshData[key], freshExpanded[key])) {
+          return freshExpanded[key];
+        }
+        return commitCollectionMigration(key, freshExpanded[key]);
+      });
+      if (freshValue !== undefined) {
+        data = { ...data, [key]: freshValue };
+      }
     }
   }
 
@@ -311,18 +387,34 @@ export const getDB = async (): Promise<DBData> => {
   const logicalToday = formatLogicalDate(undefined, dayStartHour);
 
   const migratedProjects = migrateTasksToProjectModel(data.tasks || [], logicalToday, dayStartHour);
-  if (migratedProjects.changed) {
-    data = { ...data, tasks: migratedProjects.tasks };
-    if (canPersistUpdates) {
-      await persistMigrationUpdate('tasks', data.tasks);
-    }
-  }
+  const tasksAfterProjectMigration = migratedProjects.changed ? migratedProjects.tasks : data.tasks;
+  const syncedProjects = syncProjectTasks(tasksAfterProjectMigration || [], logicalToday, dayStartHour);
 
-  const syncedProjects = syncProjectTasks(data.tasks || [], logicalToday, dayStartHour);
-  if (syncedProjects.changed) {
+  if (migratedProjects.changed || syncedProjects.changed) {
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
-      await persistMigrationUpdate('tasks', data.tasks);
+      const freshTasks = await persistFreshMigration(['tasks'], async (_freshRaw, freshData) => {
+        const freshDayStartHour = freshData.settings?.schedule?.dayStartHour ?? 0;
+        const freshLogicalToday = formatLogicalDate(undefined, freshDayStartHour);
+        const freshMigrated = migrateTasksToProjectModel(
+          freshData.tasks,
+          freshLogicalToday,
+          freshDayStartHour,
+        );
+        const freshBaseTasks = freshMigrated.changed ? freshMigrated.tasks : freshData.tasks;
+        const freshSynced = syncProjectTasks(
+          freshBaseTasks,
+          freshLogicalToday,
+          freshDayStartHour,
+        );
+        if (!freshMigrated.changed && !freshSynced.changed) {
+          return freshData.tasks;
+        }
+        return commitCollectionMigration('tasks', freshSynced.tasks);
+      });
+      if (freshTasks !== undefined) {
+        data = { ...data, tasks: freshTasks };
+      }
     }
   }
 
@@ -330,7 +422,19 @@ export const getDB = async (): Promise<DBData> => {
   if (migrated !== data) {
     data = migrated;
     if (canPersistUpdates) {
-      await persistMigrationUpdate('progressRecords', data.progressRecords);
+      const freshProgressRecords = await persistFreshMigration(
+        ['progressRecords'],
+        async (_freshRaw, freshData) => {
+          const freshMigrated = migrateLegacyTaskLogsToRecords(freshData);
+          if (freshMigrated === freshData) {
+            return freshData.progressRecords;
+          }
+          return commitCollectionMigration('progressRecords', freshMigrated.progressRecords);
+        },
+      );
+      if (freshProgressRecords !== undefined) {
+        data = { ...data, progressRecords: freshProgressRecords };
+      }
     }
   }
 
@@ -342,8 +446,37 @@ export const getDB = async (): Promise<DBData> => {
       taskOccurrences: migratedRecurringTasks.taskOccurrences,
     };
     if (canPersistUpdates) {
-      await persistMigrationUpdate('tasks', data.tasks);
-      await persistMigrationUpdate('taskOccurrences', data.taskOccurrences);
+      const freshRecurringResult = await persistFreshMigration(
+        ['taskOccurrences', 'tasks'],
+        async (_freshRaw, freshData) => {
+          const freshMigrated = migrateLegacyRecurringTaskInstances(freshData);
+          if (!freshMigrated.changed) {
+            return {
+              tasks: freshData.tasks,
+              taskOccurrences: freshData.taskOccurrences,
+            };
+          }
+          const persistedOccurrences = await commitCollectionMigration(
+            'taskOccurrences',
+            freshMigrated.taskOccurrences,
+          );
+          const persistedTasks = await commitCollectionMigration(
+            'tasks',
+            freshMigrated.tasks,
+          );
+          return {
+            tasks: persistedTasks,
+            taskOccurrences: persistedOccurrences,
+          };
+        },
+      );
+      if (freshRecurringResult !== undefined) {
+        data = {
+          ...data,
+          tasks: freshRecurringResult.tasks,
+          taskOccurrences: freshRecurringResult.taskOccurrences,
+        };
+      }
     }
   }
 
@@ -351,9 +484,51 @@ export const getDB = async (): Promise<DBData> => {
     // exportPath points to a local filesystem directory and must remain device-local.
     const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
-      data.settings.general.exportPath = normalizedExportPath;
+      data = {
+        ...data,
+        settings: {
+          ...data.settings,
+          general: {
+            ...data.settings.general,
+            exportPath: normalizedExportPath,
+          },
+        },
+      };
       if (canPersistUpdates) {
-        await persistMigrationUpdate('settings', data.settings);
+        const freshSettings = await persistFreshMigration(
+          ['settings'],
+          async (_freshRaw, freshData) => {
+            const currentSettings = freshData.settings;
+            if (!currentSettings?.general) {
+              return currentSettings;
+            }
+            const freshNormalizedExportPath = normalizeExportDir(
+              currentSettings.general.exportPath,
+            );
+            if (
+              !freshNormalizedExportPath
+              || freshNormalizedExportPath === currentSettings.general.exportPath
+            ) {
+              return currentSettings;
+            }
+            const fallbackSettings = {
+              ...currentSettings,
+              general: {
+                ...currentSettings.general,
+                exportPath: freshNormalizedExportPath,
+              },
+            };
+            const persisted = await commitCollectionMigration(
+              'settings',
+              { general: { exportPath: freshNormalizedExportPath } } as DBData['settings'],
+              fallbackSettings,
+            );
+            return normalizeSettings(persisted).settings;
+          },
+        );
+        if (freshSettings !== undefined) {
+          data = { ...data, settings: freshSettings };
+        }
       }
     }
   }
@@ -363,13 +538,27 @@ export const getDB = async (): Promise<DBData> => {
 
 export const prewarmDB = async (): Promise<DBData> => getDB();
 
-export const updateDB = async (key: keyof DBData, value: any): Promise<DBData> => {
+export const updateDB = async (
+  key: keyof DBData,
+  value: any,
+  options?: { fallbackDispatchValue?: unknown },
+): Promise<DBData> => {
   assertExternalAgentWriteAllowed();
 
   if (window.electronAPI?.dbUpdate) {
     const result = await window.electronAPI.dbUpdate(key, value);
     invalidateRawDbSnapshot();
-    dispatchDBUpdated(key, value);
+    const hasReturnedValue =
+      result
+      && typeof result === 'object'
+      && Object.prototype.hasOwnProperty.call(result, key)
+      && result[key] !== undefined;
+    const returnedValue = hasReturnedValue ? result[key] : undefined;
+    const dispatchedValue =
+      key === 'settings' && options?.fallbackDispatchValue
+        ? resolveSettingsDispatchValue(returnedValue, options.fallbackDispatchValue as AppSettings)
+        : (returnedValue ?? options?.fallbackDispatchValue ?? value);
+    dispatchDBUpdated(key, dispatchedValue);
     return result;
   }
 

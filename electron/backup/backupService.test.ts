@@ -1119,4 +1119,516 @@ describe('backupService', () => {
       legacyDb.close();
     }
   });
+
+  it('STOR-6: exportBackupPackage fails early with clear Chinese error before writing file when ZIP entry/byte limits are exceeded', async () => {
+    const rootDir = makeTempDir('lm-backup-stor6-limits-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    // Create 5 note files (exceeds test maxEntries: 6 once db + prefs + manifest = 3 are added)
+    for (let i = 0; i < 5; i += 1) {
+      fs.writeFileSync(path.join(notesRoot, `note-${i}.md`), `# Note ${i}`, 'utf-8');
+    }
+
+    const entryLimitedService = createBackupService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => notesRoot,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => createBaseDBData(),
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async () => {},
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+      zipLimits: { maxEntries: 6, maxTotalBytes: 1024 * 1024 },
+    });
+
+    const entryOutPath = path.join(rootDir, 'too-many-entries.zip');
+    await expect(
+      entryLimitedService.exportBackupPackage({ targetPath: entryOutPath }),
+    ).rejects.toThrow(/超过安全上限/);
+    expect(fs.existsSync(entryOutPath)).toBe(false);
+
+    // Byte limit test with large attachment in notesRoot
+    const byteNotesRoot = path.join(rootDir, 'BigNotes');
+    fs.mkdirSync(byteNotesRoot, { recursive: true });
+    fs.writeFileSync(path.join(byteNotesRoot, 'huge.bin'), Buffer.alloc(16 * 1024, 0xab));
+
+    const byteLimitedService = createBackupService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => byteNotesRoot,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => createBaseDBData(),
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async () => {},
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+      zipLimits: { maxEntries: 100, maxTotalBytes: 8 * 1024 },
+    });
+
+    const byteOutPath = path.join(rootDir, 'too-many-bytes.zip');
+    await expect(
+      byteLimitedService.exportBackupPackage({ targetPath: byteOutPath }),
+    ).rejects.toThrow(/解压后总大小超过/);
+    expect(fs.existsSync(byteOutPath)).toBe(false);
+  });
+
+  it('STOR-6: rejects case-insensitive duplicate note paths in inspectBackupFile and restoreBackupFile before modifying data', async () => {
+    const rootDir = makeTempDir('lm-backup-stor6-case-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+    fs.writeFileSync(path.join(notesRoot, 'safe.md'), '# untouched', 'utf-8');
+
+    const fakeSnapshot = createBaseDBData();
+    const snapshotBytes = Buffer.from(JSON.stringify(fakeSnapshot), 'utf-8');
+    const upperBytes = Buffer.from('# Upper Plan', 'utf-8');
+    const lowerBytes = Buffer.from('# Lower Plan', 'utf-8');
+    const sha256 = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+
+    const manifest = {
+      formatVersion: BACKUP_FORMAT_VERSION,
+      appVersion: '2.3.0',
+      exportedAt: new Date().toISOString(),
+      storageBackend: 'json',
+      schemaVersion: SCHEMA_VERSION,
+      secretsExcluded: true,
+      summary: {
+        tasks: 1, habits: 1, journals: 1, focusLogs: 1, weeklyReviews: 1,
+        aiChatSessions: 1, userProfileFields: 0, memoryItems: 0, notesFiles: 2,
+      },
+      entries: {
+        'db-snapshot.json': { bytes: snapshotBytes.length, sha256: sha256(snapshotBytes) },
+        'notes/Plan.md': { bytes: upperBytes.length, sha256: sha256(upperBytes) },
+        'notes/plan.md': { bytes: lowerBytes.length, sha256: sha256(lowerBytes) },
+      },
+    };
+
+    const dummyZipPath = path.join(rootDir, 'case-collision.zip');
+    fs.writeFileSync(dummyZipPath, Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    const replaceMock = vi.fn(async () => {});
+
+    vi.resetModules();
+    vi.doMock('./zipArchive', async () => {
+      const actual = await vi.importActual<typeof import('./zipArchive')>('./zipArchive');
+      return {
+        ...actual,
+        readZipBuffer: () =>
+          new Map<string, Buffer>([
+            ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
+            ['db-snapshot.json', snapshotBytes],
+            ['notes/Plan.md', upperBytes],
+            ['notes/plan.md', lowerBytes],
+          ]),
+      };
+    });
+
+    try {
+      const { createBackupService: createMockedBackupService } = await import('./backupService');
+      const service = createMockedBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => fakeSnapshot,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: replaceMock,
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspectRes = await service.inspectBackupFile(dummyZipPath);
+      expect(inspectRes.valid).toBe(false);
+      expect(inspectRes.error).toContain('仅大小写不同');
+
+      await expect(service.restoreBackupFile(dummyZipPath)).rejects.toThrow(/仅大小写不同/);
+      expect(replaceMock).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(notesRoot, 'safe.md'), 'utf-8')).toBe('# untouched');
+    } finally {
+      vi.doUnmock('./zipArchive');
+      vi.resetModules();
+    }
+  });
+
+  it('STOR-6: handles oversized live Notes workspace during pre-restore snapshot and rolls back SQLite + Notes + prefs cleanly via staged local copy on mid-restore failure', async () => {
+    const rootDir = makeTempDir('lm-backup-stor6-rollback-');
+    const sourceUserData = path.join(rootDir, 'srcUserData');
+    const sourceNotes = path.join(rootDir, 'srcNotes');
+    const liveUserData = path.join(rootDir, 'liveUserData');
+    const liveNotes = path.join(rootDir, 'liveNotes');
+    fs.mkdirSync(sourceUserData, { recursive: true });
+    fs.mkdirSync(sourceNotes, { recursive: true });
+    fs.mkdirSync(liveUserData, { recursive: true });
+    fs.mkdirSync(liveNotes, { recursive: true });
+
+    // 1. Export a small valid SQLite ZIP backup representing target restore state
+    const sourceDbPath = path.join(sourceUserData, 'lifemanager.db');
+    const sourceStore = SqliteStore.open(sourceDbPath);
+    const smallBackupZip = path.join(rootDir, 'small-valid-backup.zip');
+    try {
+      sourceStore.data = normalizeTestSnapshot({
+        tasks: [
+          {
+            id: 'task-restored',
+            title: '待恢复的新任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        habits: [],
+        journals: {},
+      });
+      await sourceStore.write();
+      fs.writeFileSync(path.join(sourceNotes, 'restored.md'), '# Restored Note', 'utf-8');
+      fs.writeFileSync(path.join(sourceNotes, 'new-asset.png'), 'newpng', 'utf-8');
+
+      const exporter = createBackupService({
+        getUserDataDir: () => sourceUserData,
+        getNotesRoot: () => sourceNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => sourceStore.getDatabase(),
+        getLegacySnapshot: () => sourceStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({
+          aiWebSearchConfig: { enabled: true, provider: 'tavily' },
+        }),
+        writeSafeStorePrefs: () => {},
+      });
+      await exporter.exportBackupPackage({ targetPath: smallBackupZip });
+    } finally {
+      sourceStore.close();
+    }
+
+    // 2. Prepare live SQLite DB + oversized binary attachment in liveNotes exceeding zipLimits.maxTotalBytes
+    const liveDbPath = path.join(liveUserData, 'lifemanager.db');
+    let liveStore = SqliteStore.open(liveDbPath);
+    try {
+      liveStore.data = normalizeTestSnapshot({
+        tasks: [
+          {
+            id: 'task-live-original',
+            title: '恢复前原有任务',
+            status: 'todo',
+            isDailyPlan: true,
+            timeSpent: 15,
+            createdAt: '2026-12-10T00:00:00.000Z',
+            updatedAt: '2026-12-10T00:00:00.000Z',
+          },
+        ],
+        habits: [],
+        journals: {},
+      });
+      await liveStore.write();
+
+      const liveDbSize = fs.statSync(liveDbPath).size;
+      const zipTotalLimit = liveDbSize + 128 * 1024;
+      // Large binary attachment exceeds zipTotalLimit so full exportBackupPackage rejects with ZipLimitError
+      const hugeAttachment = Buffer.alloc(zipTotalLimit + 64 * 1024, 0x5a);
+      fs.writeFileSync(path.join(liveNotes, 'huge-video-attachment.bin'), hugeAttachment);
+      fs.writeFileSync(path.join(liveNotes, 'live-original.md'), '# 原有笔记内容', 'utf-8');
+
+      let livePrefs: BackupSafeStorePrefs = {
+        aiWebSearchConfig: { enabled: false, provider: 'native' },
+      };
+
+      // Fail mid-restore AFTER DB swap, Notes mutation, and prefs mutation (simulating post-write lock/error)
+      let failOnce = true;
+      const failingReconcile = vi.fn(async () => {
+        if (failOnce) {
+          failOnce = false;
+          // Also corrupt any pre-restore ZIP on disk to prove rollback succeeds via staged local copy rather than failing in readZipBuffer
+          const backupsDir = path.join(liveUserData, 'backups');
+          for (const name of fs.readdirSync(backupsDir)) {
+            if (name.endsWith('.zip')) {
+              fs.writeFileSync(path.join(backupsDir, name), Buffer.from('corrupted-zip'));
+            }
+          }
+          throw new Error('EBUSY: simulated post-swap failure');
+        }
+      });
+
+      const liveService = createBackupService({
+        getUserDataDir: () => liveUserData,
+        getNotesRoot: () => liveNotes,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => liveStore.getDatabase(),
+        getLegacySnapshot: () => liveStore.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async (srcPath) => {
+          liveStore.close();
+          await fsp.copyFile(srcPath, liveDbPath);
+          liveStore = SqliteStore.open(liveDbPath);
+        },
+        replaceAllLegacySnapshot: async (snap) => {
+          liveStore.data = snap;
+          await liveStore.write();
+        },
+        reconcileJournalMirror: failingReconcile,
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => livePrefs,
+        writeSafeStorePrefs: (next) => {
+          livePrefs = { ...next };
+        },
+        zipLimits: { maxEntries: 500, maxTotalBytes: zipTotalLimit },
+      });
+
+      // Direct export on oversized workspace must fail cleanly
+      await expect(
+        liveService.exportBackupPackage({ targetPath: path.join(rootDir, 'should-fail.zip') }),
+      ).rejects.toThrow(/解压后总大小超过/);
+
+      // Mid-restore failure must roll back SQLite DB, Notes, and Prefs via staged local copy without split-brain
+      await expect(liveService.restoreBackupFile(smallBackupZip)).rejects.toThrow(/EBUSY/);
+
+      expect(liveStore.data.tasks.map((t) => t.id)).toEqual(['task-live-original']);
+      expect(fs.readFileSync(path.join(liveNotes, 'live-original.md'), 'utf-8')).toBe('# 原有笔记内容');
+      expect(fs.existsSync(path.join(liveNotes, 'restored.md'))).toBe(false);
+      expect(fs.existsSync(path.join(liveNotes, 'new-asset.png'))).toBe(false);
+      expect(fs.statSync(path.join(liveNotes, 'huge-video-attachment.bin')).size).toBe(
+        hugeAttachment.length,
+      );
+      expect(livePrefs).toEqual({
+        aiWebSearchConfig: { enabled: false, provider: 'native' },
+      });
+
+      // Now allow restore to succeed on the oversized live workspace: degraded pre-restore ZIP is valid & inspectable
+      const restored = await liveService.restoreBackupFile(smallBackupZip);
+      expect(restored.ok).toBe(true);
+      expect(restored.warnings.some((w) => w.includes('超出单包上限'))).toBe(true);
+      expect(liveStore.data.tasks.map((t) => t.id)).toEqual(['task-restored']);
+      expect(fs.readFileSync(path.join(liveNotes, 'restored.md'), 'utf-8')).toBe('# Restored Note');
+      expect(fs.existsSync(path.join(liveNotes, 'huge-video-attachment.bin'))).toBe(true);
+      const preRestoreInspect = await liveService.inspectBackupFile(restored.preRestoreBackupPath);
+      expect(preRestoreInspect.valid).toBe(true);
+      expect(preRestoreInspect.summary?.tasks).toBe(1);
+    } finally {
+      liveStore.close();
+    }
+  });
+
+  it('STOR-6: surfaces explicit rollback error instead of silently abandoning rollback when both staged and ZIP DB rollback fail', async () => {
+    const rootDir = makeTempDir('lm-backup-stor6-rollback-surface-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    let liveSnapshot = createBaseDBData();
+    let replaceCalls = 0;
+    const service = createBackupService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => notesRoot,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => liveSnapshot,
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async (next) => {
+        replaceCalls += 1;
+        if (replaceCalls === 1) {
+          liveSnapshot = next;
+          return;
+        }
+        throw new Error('disk full during DB rollback');
+      },
+      reconcileJournalMirror: async () => {
+        throw new Error('reconcile failed after swap');
+      },
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+    });
+
+    const jsonBackupPath = path.join(rootDir, 'snap.json');
+    await service.exportJsonSnapshot({ targetPath: jsonBackupPath });
+
+    await expect(service.restoreBackupFile(jsonBackupPath)).rejects.toThrow(
+      /自动回滚未能完全成功.*数据库回滚失败/,
+    );
+  });
+
+  it('STOR-7: deduplicates duplicate entity IDs (including numeric vs string IDs) across all 15 non-sync collections during JSON inspect and real SQLite restore', async () => {
+    const rootDir = makeTempDir('lm-backup-stor7-dedup-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    try {
+      const jsonWithDuplicates = {
+        tasks: [
+          {
+            id: 1,
+            title: '数字ID旧任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-11-01T00:00:00.000Z',
+            updatedAt: '2026-11-01T00:00:00.000Z',
+          },
+          {
+            id: '1',
+            title: '字符串ID新任务',
+            status: 'done',
+            isDailyPlan: true,
+            timeSpent: 20,
+            createdAt: '2026-11-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'dup-task',
+            title: '新版本在前',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 5,
+            createdAt: '2026-12-05T00:00:00.000Z',
+            updatedAt: '2026-12-05T00:00:00.000Z',
+          },
+          {
+            id: 'dup-task',
+            title: '旧版本在后',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-11-05T00:00:00.000Z',
+            updatedAt: '2026-11-05T00:00:00.000Z',
+          },
+        ],
+        taskOccurrences: [
+          { id: 'occ-1', taskId: '1', occurrenceDate: '2026-12-01', updatedAt: '2026-12-01T00:00:00.000Z' },
+          { id: 'occ-1', taskId: '1', occurrenceDate: '2026-12-01', statusOverride: 'completed', updatedAt: '2026-12-02T00:00:00.000Z' },
+        ],
+        habits: [
+          { id: 7, title: '旧习惯', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '2026-11-01T00:00:00.000Z' },
+          { id: '7', title: '新习惯', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '2026-12-01T00:00:00.000Z' },
+        ],
+        habitRecords: [
+          { id: 'hr-1', habitId: '7', date: '2026-12-01', value: 0, completed: false },
+          { id: 'hr-1', habitId: '7', date: '2026-12-01', value: 1, completed: true },
+        ],
+        focusLogs: [
+          { id: 99, date: '2026-12-01', duration: 10, tag: '旧' },
+          { id: '99', date: '2026-12-01', duration: 25, tag: '新' },
+        ],
+        progressRecords: [
+          { id: 'pr-1', taskId: '1', date: '2026-12-01', unitType: 'minute', delta: 5 },
+          { id: 'pr-1', taskId: '1', date: '2026-12-01', unitType: 'minute', delta: 20 },
+        ],
+        countdowns: [
+          { id: 'cd-1', title: '旧倒数日', targetDate: '2026-12-31' },
+          { id: 'cd-1', title: '新倒数日', targetDate: '2026-12-31' },
+        ],
+        reflectionLetters: [
+          { id: 'rl-1', weekStart: '2026-12-01', encouragement: 'old', updatedAt: '2026-12-01T00:00:00.000Z' },
+          { id: 'rl-1', weekStart: '2026-12-01', encouragement: 'new', updatedAt: '2026-12-02T00:00:00.000Z' },
+        ],
+        aiMemoryCards: [
+          { id: 'mc-1', title: 'old' },
+          { id: 'mc-1', title: 'new' },
+        ],
+        aiChatSessions: [
+          { id: 's-1', title: 'old', updatedAt: '2026-12-01T00:00:00.000Z' },
+          { id: 's-1', title: 'new', updatedAt: '2026-12-02T00:00:00.000Z' },
+        ],
+        aiChatMessages: [
+          { id: 'm-1', sessionId: 's-1', text: 'old' },
+          { id: 'm-1', sessionId: 's-1', text: 'new' },
+        ],
+        aiActionProposals: [
+          { id: 'p-1', title: 'old' },
+          { id: 'p-1', title: 'new' },
+        ],
+        aiActionExecutions: [
+          { id: 'e-1', executedAt: '2026-12-01T00:00:00.000Z', resultSummary: 'old' },
+          { id: 'e-1', executedAt: '2026-12-02T00:00:00.000Z', resultSummary: 'new' },
+        ],
+        aiAssistantProfiles: [
+          { id: 'prof-1', name: 'old' },
+          { id: 'prof-1', name: 'new' },
+        ],
+        aiExternalToolConfigs: [
+          { id: 'tool-1', name: 'old', enabled: false },
+          { id: 'tool-1', name: 'new', enabled: true },
+        ],
+        journals: {},
+      };
+
+      const jsonPath = path.join(rootDir, 'dup-ids.json');
+      fs.writeFileSync(jsonPath, JSON.stringify(jsonWithDuplicates, null, 2), 'utf-8');
+
+      const service = createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => store.getDatabase(),
+        getLegacySnapshot: () => store.data,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async (snapshot) => {
+          store.data = snapshot;
+          // Real SqliteStore.write() enforces UNIQUE(ext_id) across all 23 entity tables!
+          await store.write();
+        },
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspectRes = await service.inspectBackupFile(jsonPath);
+      expect(inspectRes.valid).toBe(true);
+      expect(inspectRes.summary?.tasks).toBe(2);
+      expect(inspectRes.summary?.habits).toBe(1);
+      expect(inspectRes.summary?.focusLogs).toBe(1);
+      expect(inspectRes.summary?.aiChatSessions).toBe(1);
+
+      const restoreRes = await service.restoreBackupFile(jsonPath);
+      expect(restoreRes.ok).toBe(true);
+
+      // Reopen real SQLite DB to verify persisted deduplicated records
+      store.close();
+      const reopened = SqliteStore.open(dbPath);
+      try {
+        expect(reopened.data.tasks).toHaveLength(2);
+        expect(reopened.data.tasks.find((t) => t.id === '1')?.title).toBe('字符串ID新任务');
+        expect(reopened.data.tasks.find((t) => t.id === 'dup-task')?.title).toBe('新版本在前');
+        expect(reopened.data.habits).toHaveLength(1);
+        expect(reopened.data.habits[0]?.id).toBe('7');
+        expect(reopened.data.habits[0]?.title).toBe('新习惯');
+        expect(reopened.data.focusLogs).toHaveLength(1);
+        expect(reopened.data.focusLogs[0]?.id).toBe('99');
+        expect(reopened.data.focusLogs[0]?.duration).toBe(25);
+        expect(reopened.data.aiChatSessions).toHaveLength(1);
+        expect(reopened.data.aiChatSessions[0]?.title).toBe('new');
+        expect(reopened.data.reflectionLetters).toHaveLength(1);
+        expect(reopened.data.reflectionLetters[0]?.encouragement).toBe('new');
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      store.close();
+    }
+  });
 });

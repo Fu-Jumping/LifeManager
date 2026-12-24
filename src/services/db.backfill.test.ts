@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mergeSettings } from '../shared/settings';
+import { mergeSettings, mergeSettingsPatch } from '../shared/settings';
+import { createSettingsCommands } from '../commands/settings';
+import { DB_UPDATED_EVENT } from './dbEvents';
 import { getDB } from './db';
 import { resetRawDbSnapshotForTests } from './dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 describe('db.getDB expanded sync backfill', () => {
   const baseDb = {
@@ -372,5 +375,401 @@ describe('db.getDB expanded sync backfill', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('STOR-3: getDB() project migration re-reads fresh tasks inside lock and does not overwrite concurrent edits committed while awaiting', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 11, 10, 0, 0));
+    try {
+      const initialTasks = [
+        {
+          id: 'proj-1',
+          title: '旧项目',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-05-10',
+          progressConfig: { type: 'count', total: 5, unit: '项', currentCount: 0 },
+          createdAt: '2026-05-10T08:00:00.000Z',
+          updatedAt: '2026-05-10T08:00:00.000Z',
+        },
+        {
+          id: 'task-a',
+          title: '普通任务',
+          status: 'todo',
+          timeSpent: 0,
+          createdAt: '2026-05-10T08:00:00.000Z',
+          updatedAt: '2026-05-10T08:00:00.000Z',
+        },
+      ];
+
+      let liveDb: any = {
+        ...baseDb,
+        tasks: structuredClone(initialTasks),
+        settings: mergeSettings({}),
+      };
+
+      let releaseInitialRead!: (snapshot: any) => void;
+      const initialReadPromise = new Promise((resolve) => {
+        releaseInitialRead = resolve;
+      });
+      let readCallCount = 0;
+
+      (window as any).electronAPI.dbRead = vi.fn(() => {
+        readCallCount += 1;
+        if (readCallCount === 1) {
+          return initialReadPromise;
+        }
+        return Promise.resolve(structuredClone(liveDb));
+      });
+
+      (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+        liveDb = { ...liveDb, [key]: structuredClone(value) };
+        return structuredClone(liveDb);
+      });
+
+      // 启动 getDB()，此时停留在第一次 dbRead 等待中
+      const staleSnapshot = structuredClone(liveDb);
+      const getDbPromise = getDB();
+
+      // 在 getDB() 等待期间，并发写入提交了对 task-a 的完成状态与新增 task-b
+      await enqueueCollectionOp('tasks', async () => {
+        liveDb = {
+          ...liveDb,
+          tasks: [
+            liveDb.tasks[0],
+            { ...liveDb.tasks[1], status: 'completed', timeSpent: 30, updatedAt: '2026-05-11T09:30:00.000Z' },
+            {
+              id: 'task-b',
+              title: '并发新增任务',
+              status: 'todo',
+              createdAt: '2026-05-11T09:31:00.000Z',
+              updatedAt: '2026-05-11T09:31:00.000Z',
+            },
+          ],
+        };
+      });
+
+      // 放行旧快照给 getDB()
+      releaseInitialRead(staleSnapshot);
+
+      const result = await getDbPromise;
+
+      // proj-1 完成迁移，且并发修改的 task-a 与新增的 task-b 完好无损
+      expect(liveDb.tasks.find((t: any) => t.id === 'proj-1')?.projectMeta?.status).toBe('in_progress');
+      expect(liveDb.tasks.find((t: any) => t.id === 'task-a')).toMatchObject({
+        status: 'completed',
+        timeSpent: 30,
+      });
+      expect(liveDb.tasks.find((t: any) => t.id === 'task-b')?.title).toBe('并发新增任务');
+      expect(result.tasks.find((t: any) => t.id === 'task-a')?.status).toBe('completed');
+      expect(result.tasks.find((t: any) => t.id === 'task-b')?.title).toBe('并发新增任务');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('STOR-3: getDB() expanded backfill skips stale write if concurrent edit already normalized the collection', async () => {
+    const staleCourse = {
+      id: 'course-1',
+      name: 'Old Name',
+      color: '#1677ff',
+      schedule: [],
+      semesterId: 'sem-1',
+      createdAt: '2026-03-01T08:00:00.000Z',
+    };
+    let liveDb: any = {
+      ...baseDb,
+      courses: [staleCourse],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      settings: mergeSettings({}),
+    };
+
+    let releaseFirstRead!: (snapshot: any) => void;
+    const firstReadPromise = new Promise((resolve) => {
+      releaseFirstRead = resolve;
+    });
+    let calls = 0;
+
+    (window as any).electronAPI.dbRead = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return firstReadPromise;
+      }
+      return Promise.resolve(structuredClone(liveDb));
+    });
+    (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+      liveDb = { ...liveDb, [key]: structuredClone(value) };
+      return structuredClone(liveDb);
+    });
+
+    const staleSnapshot = structuredClone(liveDb);
+    const getDbPromise = getDB();
+
+    // 并发操作已将 courses 更新并规范化
+    liveDb = {
+      ...liveDb,
+      courses: [
+        {
+          ...staleCourse,
+          name: 'Updated Name',
+          updatedAt: '2026-03-02T09:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    };
+
+    releaseFirstRead(staleSnapshot);
+    const result = await getDbPromise;
+
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+    expect(liveDb.courses[0].name).toBe('Updated Name');
+    expect(result.courses[0].name).toBe('Updated Name');
+  });
+
+  it('STOR-3: getDB() recurring legacy migration re-reads under multi-collection lock and preserves concurrent task and occurrence edits', async () => {
+    let liveDb: any = {
+      ...baseDb,
+      tasks: [
+        {
+          id: 'rec-1',
+          title: '每日阅读',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2026-05-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          createdAt: '2026-05-01T08:00:00.000Z',
+          updatedAt: '2026-05-01T08:00:00.000Z',
+        },
+        {
+          id: 'legacy-child-1',
+          parentTaskId: 'rec-1',
+          title: '每日阅读',
+          status: 'completed',
+          startDate: '2026-05-02',
+          planDate: '2026-05-02',
+          createdAt: '2026-05-02T08:00:00.000Z',
+          updatedAt: '2026-05-02T09:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [],
+      settings: mergeSettings({}),
+    };
+
+    let releaseFirstRead!: (snapshot: any) => void;
+    const firstReadPromise = new Promise((resolve) => {
+      releaseFirstRead = resolve;
+    });
+    let calls = 0;
+
+    (window as any).electronAPI.dbRead = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return firstReadPromise;
+      }
+      return Promise.resolve(structuredClone(liveDb));
+    });
+    (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+      liveDb = { ...liveDb, [key]: structuredClone(value) };
+      return structuredClone(liveDb);
+    });
+
+    const staleSnapshot = structuredClone(liveDb);
+    const getDbPromise = getDB();
+
+    // 在 getDB() 等待期间，并发新增了一个独立任务与另一条日程实例覆写
+    liveDb = {
+      ...liveDb,
+      tasks: [
+        ...liveDb.tasks,
+        {
+          id: 'concurrent-task',
+          title: '并发任务',
+          status: 'todo',
+          createdAt: '2026-05-03T08:00:00.000Z',
+          updatedAt: '2026-05-03T08:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [
+        {
+          id: 'rec-1:2026-05-03',
+          taskId: 'rec-1',
+          occurrenceDate: '2026-05-03',
+          statusOverride: 'skipped',
+          createdAt: '2026-05-03T08:00:00.000Z',
+          updatedAt: '2026-05-03T08:00:00.000Z',
+        },
+      ],
+    };
+
+    releaseFirstRead(staleSnapshot);
+    const result = await getDbPromise;
+
+    expect(liveDb.tasks.map((t: any) => t.id)).toEqual(['rec-1', 'concurrent-task']);
+    expect(liveDb.taskOccurrences.map((o: any) => o.id)).toEqual([
+      'rec-1:2026-05-02',
+      'rec-1:2026-05-03',
+    ]);
+    expect(result.tasks.map((t: any) => t.id)).toEqual(['rec-1', 'concurrent-task']);
+    expect(result.taskOccurrences.map((o: any) => o.id)).toEqual([
+      'rec-1:2026-05-02',
+      'rec-1:2026-05-03',
+    ]);
+  });
+
+  it('STOR-3: getDB() exportPath normalization sends a minimal patch without clobbering concurrent uiZoomFactor', async () => {
+    let liveDb: any = {
+      ...baseDb,
+      settings: mergeSettings({
+        general: { exportPath: '  D:\\Exports\\sub\\  ' },
+        interface: { uiZoomFactor: 1.1, colorModePref: 'light' },
+      }),
+    };
+
+    let releaseFirstRead!: (snapshot: any) => void;
+    const firstReadPromise = new Promise((resolve) => {
+      releaseFirstRead = resolve;
+    });
+    let calls = 0;
+
+    (window as any).electronAPI.dbRead = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return firstReadPromise;
+      }
+      return Promise.resolve(structuredClone(liveDb));
+    });
+    (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+      if (key === 'settings') {
+        // 模拟主进程在 dbRead -> dbUpdate 窗口内并发修改了 uiZoomFactor 与深色模式
+        liveDb = {
+          ...liveDb,
+          settings: mergeSettingsPatch(
+            mergeSettingsPatch(liveDb.settings, {
+              interface: { uiZoomFactor: 1.35, colorModePref: 'dark' },
+            }),
+            value,
+          ),
+        };
+      } else {
+        liveDb = { ...liveDb, [key]: structuredClone(value) };
+      }
+      return structuredClone(liveDb);
+    });
+
+    const dispatchedSettings: any[] = [];
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.key === 'settings') {
+        dispatchedSettings.push(detail.value);
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, listener);
+
+    try {
+      const staleSnapshot = structuredClone(liveDb);
+      const getDbPromise = getDB();
+      releaseFirstRead(staleSnapshot);
+      const result = await getDbPromise;
+
+      expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('settings', {
+        general: { exportPath: 'D:\\Exports\\sub' },
+      });
+      expect(liveDb.settings.general.exportPath).toBe('D:\\Exports\\sub');
+      expect(liveDb.settings.interface.uiZoomFactor).toBe(1.35);
+      expect(liveDb.settings.interface.colorModePref).toBe('dark');
+      expect(result.settings?.interface.uiZoomFactor).toBe(1.35);
+      expect(dispatchedSettings.at(-1)?.interface?.uiZoomFactor).toBe(1.35);
+    } finally {
+      window.removeEventListener(DB_UPDATED_EVENT, listener);
+    }
+  });
+
+  it('STOR-3: concurrent settings updates (renderer patch/full save + background uiZoomFactor/appearance change) do not clobber each other', async () => {
+    let liveDb: any = {
+      ...baseDb,
+      settings: mergeSettings({
+        general: { username: 'Alice', theme: 'emerald' },
+        schedule: { dayStartHour: 0 },
+        interface: { uiZoomFactor: 1.1, colorModePref: 'light', closeAction: 'ask' },
+      }),
+    };
+
+    let injectedBackgroundZoom = false;
+
+    (window as any).electronAPI.dbRead = vi.fn(async () => structuredClone(liveDb));
+    (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+      if (key === 'settings') {
+        // 首次写入前模拟主进程后台缩放防抖与外观变更已落盘（跨进程竞态窗口）
+        if (!injectedBackgroundZoom) {
+          injectedBackgroundZoom = true;
+          liveDb = {
+            ...liveDb,
+            settings: mergeSettingsPatch(liveDb.settings, {
+              interface: { uiZoomFactor: 1.3, colorModePref: 'dark', closeAction: 'tray' },
+            }),
+          };
+        }
+        liveDb = {
+          ...liveDb,
+          settings: mergeSettingsPatch(liveDb.settings, value),
+        };
+      } else {
+        liveDb = { ...liveDb, [key]: structuredClone(value) };
+      }
+      return structuredClone(liveDb);
+    });
+
+    const settingsCommands = createSettingsCommands();
+
+    // 1) 渲染层并发执行用户设置与设备设置更新，同时主进程后台修改了 uiZoomFactor/colorModePref/closeAction
+    const [userRes, deviceRes] = await Promise.all([
+      settingsCommands.updateUserSettings({ schedule: { dayStartHour: 4 } }),
+      settingsCommands.updateDeviceSettings({ general: { exportPath: 'E:\\ExportDir' } }),
+    ]);
+
+    expect(userRes.settings.schedule.dayStartHour).toBe(4);
+    expect(userRes.settings.interface.uiZoomFactor).toBe(1.3);
+    expect(deviceRes.settings.general.exportPath).toBe('E:\\ExportDir');
+    expect(liveDb.settings.schedule.dayStartHour).toBe(4);
+    expect(liveDb.settings.general.exportPath).toBe('E:\\ExportDir');
+    expect(liveDb.settings.interface.uiZoomFactor).toBe(1.3);
+    expect(liveDb.settings.interface.colorModePref).toBe('dark');
+    expect(liveDb.settings.interface.closeAction).toBe('tray');
+
+    // 2) 全量表单保存（仅修改 username，其余字段与当前值相同）期间，主进程再并发调整 uiZoomFactor 到 1.45
+    const formPayload = structuredClone(liveDb.settings);
+    formPayload.general.username = 'Bob';
+
+    (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
+      if (key === 'settings') {
+        liveDb = {
+          ...liveDb,
+          settings: mergeSettingsPatch(
+            mergeSettingsPatch(liveDb.settings, {
+              interface: { uiZoomFactor: 1.45 },
+            }),
+            value,
+          ),
+        };
+      }
+      return structuredClone(liveDb);
+    });
+
+    const fullSaveRes = await settingsCommands.saveSettings(formPayload);
+
+    expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('settings', {
+      general: { username: 'Bob' },
+    });
+    expect(fullSaveRes.settings.general.username).toBe('Bob');
+    expect(fullSaveRes.settings.interface.uiZoomFactor).toBe(1.45);
+    expect(liveDb.settings.general.username).toBe('Bob');
+    expect(liveDb.settings.interface.uiZoomFactor).toBe(1.45);
+    expect(liveDb.settings.interface.colorModePref).toBe('dark');
   });
 });

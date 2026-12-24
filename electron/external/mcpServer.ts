@@ -144,8 +144,9 @@ const normalizeScope = (raw: unknown, fallback: BridgeScope): BridgeScope => {
 const normalizeClientId = (raw: unknown, fallback: ExternalClientId | string): string => {
   if (typeof raw === 'string' && raw.trim()) {
     const lower = raw.trim().toLowerCase();
+    const compact = lower.replace(/[\s_-]+/g, '');
     for (const known of EXTERNAL_CLIENT_IDS) {
-      if (lower.includes(known)) {
+      if (lower.includes(known) || compact.includes(known)) {
         return known;
       }
     }
@@ -640,6 +641,26 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         return { response: jsonRpcSuccess(rpcId, {}) };
 
       case 'tools/list': {
+        const activeClientId = context.session?.clientId ?? context.clientId;
+        let effectiveAllowedGroups = context.allowedGroups;
+        if (
+          typeof deps.resolveClientPolicy === 'function'
+          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(activeClientId)
+        ) {
+          const policy = deps.resolveClientPolicy(activeClientId as ExternalClientId);
+          if (policy && !policy.enabled) {
+            return {
+              response: jsonRpcError(rpcId, -32003, `客户端 ${activeClientId} 已被禁用`),
+            };
+          }
+          if (policy) {
+            effectiveAllowedGroups = intersectAllowedGroups(
+              effectiveAllowedGroups,
+              policy.allowedGroups,
+            );
+          }
+        }
+
         const fallbackGroup = context.hasExplicitQueryGroup
           ? context.queryGroup
           : (context.session?.group ?? context.queryGroup);
@@ -657,7 +678,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               return false;
             }
             return (
-              isToolAllowedByGroups(def.name, context.allowedGroups)
+              isToolAllowedByGroups(def.name, effectiveAllowedGroups)
               && matchToolDomainGroup(def.name, requestedGroup)
             );
           })
@@ -1225,6 +1246,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           sendJsonResponse(res, 403, { ok: false, error: '无权访问其他客户端的 MCP 会话' });
           return;
         }
+        if (
+          typeof deps.resolveClientPolicy === 'function'
+          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(session.clientId)
+        ) {
+          const policy = deps.resolveClientPolicy(session.clientId as ExternalClientId);
+          if (policy && !policy.enabled) {
+            sendJsonResponse(res, 403, { ok: false, error: `客户端 ${session.clientId} 已被禁用` });
+            return;
+          }
+        }
       }
 
       res.writeHead(200, {
@@ -1328,10 +1359,21 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     const responses: unknown[] = [];
     let createdSessionId: string | undefined;
     let activeSession = existingSession;
+    let rejectedInitMessage: string | null = null;
 
     for (const item of messages) {
+      const parsedItem = isPlainRecord(item) ? (item as JsonRpcRequest) : {};
+      if (rejectedInitMessage && !activeSession) {
+        const hasId = parsedItem.id !== undefined && parsedItem.id !== null;
+        if (hasId) {
+          responses.push(
+            jsonRpcError(parsedItem.id as string | number, -32003, rejectedInitMessage),
+          );
+        }
+        continue;
+      }
       const outcome = await handleSingleMessage(
-        isPlainRecord(item) ? (item as JsonRpcRequest) : {},
+        parsedItem,
         {
           session: activeSession,
           queryGroup,
@@ -1341,6 +1383,19 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           allowedGroups: overrides.allowedGroups,
         },
       );
+      if (
+        typeof parsedItem.method === 'string'
+        && parsedItem.method.trim() === 'initialize'
+        && !outcome.newSessionId
+        && isPlainRecord(outcome.response)
+        && isPlainRecord(outcome.response.error)
+        && outcome.response.error.code === -32003
+      ) {
+        rejectedInitMessage =
+          typeof outcome.response.error.message === 'string'
+            ? outcome.response.error.message
+            : '客户端已被禁用';
+      }
       if (outcome.newSessionId) {
         createdSessionId = outcome.newSessionId;
         activeSession = sessions.get(outcome.newSessionId) ?? activeSession;

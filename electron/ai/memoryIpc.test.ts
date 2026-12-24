@@ -6,8 +6,11 @@ import { SqliteStore } from '../storage/sqliteStore';
 import {
   AI_MEMORY_IPC_CHANNELS,
   createAIMemoryService,
+  resetSharedAIMemoryCache,
   setupAIMemory,
 } from './memoryIpc';
+import { setBackupOperationInFlight } from '../db';
+import { consolidateOfflineMemories } from './memory/sleepTimeConsolidator';
 
 const { handleMock, removeHandlerMock } = vi.hoisted(() => ({
   handleMock: vi.fn(),
@@ -342,6 +345,137 @@ describe('memoryIpc', () => {
     });
     expect(accepted2.ok).toBe(true);
     expect(accepted2.field?.label).toBe('目标入睡时间');
+
+    store.close();
+  });
+
+  it('blocks all 6 mutating memory IPC handlers during active backup/restore while allowing snapshot (STOR-5/AIBE-5)', async () => {
+    handleMock.mockClear();
+    removeHandlerMock.mockClear();
+
+    const registered = new Map<string, (...args: unknown[]) => unknown>();
+    handleMock.mockImplementation((channel: string, fn: (...args: unknown[]) => unknown) => {
+      registered.set(channel, fn);
+    });
+
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    setupAIMemory({
+      getSnapshot: () => createEmptyDBData(),
+      getSqliteDatabase: () => sqliteDb,
+      now: () => '2026-12-24T10:00:00.000Z',
+    });
+
+    setBackupOperationInFlight(true);
+    try {
+      expect(() => registered.get(AI_MEMORY_IPC_CHANNELS.snapshot)!({})).not.toThrow();
+      const mutatingChannels = [
+        AI_MEMORY_IPC_CHANNELS.profileUpsert,
+        AI_MEMORY_IPC_CHANNELS.profileSetLock,
+        AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
+        AI_MEMORY_IPC_CHANNELS.memoryUpdate,
+        AI_MEMORY_IPC_CHANNELS.memoryForget,
+        AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
+      ];
+      for (const ch of mutatingChannels) {
+        expect(() => registered.get(ch)!({}, {})).toThrow(/备份或恢复/);
+      }
+    } finally {
+      setBackupOperationInFlight(false);
+    }
+
+    const upsertRes = await (registered.get(AI_MEMORY_IPC_CHANNELS.profileUpsert)!({}, {
+      fieldKey: 'goal_after_backup',
+      category: 'goals',
+      label: '目标',
+      valueText: '恢复后可正常写入',
+    }) as Promise<{ ok: boolean }>);
+    expect(upsertRes.ok).toBe(true);
+    store.close();
+  });
+
+  it('degrades gracefully on closed SQLite connections and refreshes repo via resetSharedAIMemoryCache (AIBE-5)', () => {
+    const store1 = SqliteStore.open(':memory:');
+    const store2 = SqliteStore.open(':memory:');
+    let activeStore: SqliteStore | null = store1;
+
+    const service = setupAIMemory({
+      getSnapshot: () => createEmptyDBData(),
+      getSqliteDatabase: () => activeStore?.getDatabase() ?? null,
+      now: () => '2026-12-24T10:00:00.000Z',
+    });
+
+    expect(
+      service.upsertProfileField({
+        fieldKey: 'focus_habit',
+        category: 'routine',
+        label: '专注习惯',
+        valueText: '上午深度工作',
+      }).ok,
+    ).toBe(true);
+
+    // Close store1 while cachedDb still points to store1's Database instance
+    store1.close();
+    expect(() => service.getSnapshot()).not.toThrow();
+    expect(service.getSnapshot().profileFields).toEqual([]);
+    expect(
+      service.upsertProfileField({
+        fieldKey: 'focus_habit',
+        category: 'routine',
+        label: '专注习惯',
+        valueText: '不应崩溃',
+      }).ok,
+    ).toBe(false);
+
+    // Swap to store2 and reset cache explicitly
+    activeStore = store2;
+    resetSharedAIMemoryCache();
+    expect(
+      service.upsertProfileField({
+        fieldKey: 'restored_pref',
+        category: 'routine',
+        label: '新库偏好',
+        valueText: '切库后正常写入',
+      }).ok,
+    ).toBe(true);
+    expect(service.getSnapshot().profileFields.map((f) => f.fieldKey)).toEqual(['restored_pref']);
+
+    store2.close();
+  });
+
+  it('consolidateOfflineMemories aborts cleanly when shouldAbort triggers before or during writes (AIBE-5)', () => {
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    const repo = createAgentMemoryRepository(sqliteDb);
+    const dbData = buildSampleDB();
+    const fixedNow = '2026-12-10T10:00:00.000Z';
+
+    const abortedImmediate = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      nowIso: fixedNow,
+      shouldAbort: () => true,
+    });
+    expect(abortedImmediate.scannedJournals).toBe(0);
+    expect(abortedImmediate.promotedSemantic).toBe(0);
+    expect(repo.searchMemories({ includeArchived: true, nowIso: fixedNow })).toHaveLength(0);
+
+    // Mid-run abort: allows scan, aborts before writing memories/proposals
+    let checks = 0;
+    const abortedMidRun = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      nowIso: fixedNow,
+      shouldAbort: () => {
+        checks += 1;
+        return checks >= 2;
+      },
+    });
+    expect(abortedMidRun.scannedJournals).toBe(3);
+    expect(abortedMidRun.promotedSemantic).toBe(0);
+    expect(abortedMidRun.proposedProfileUpdates).toBe(0);
+    expect(repo.searchMemories({ includeArchived: true, nowIso: fixedNow })).toHaveLength(0);
+    expect(repo.listProfileProposals('pending')).toHaveLength(0);
 
     store.close();
   });

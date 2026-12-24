@@ -676,4 +676,113 @@ describe('electron db IPC handlers', () => {
     expect(normalized.courses[0]?.linkedTaskIds).toEqual(['task-dirty-1']);
     expect(normalized.dietRecords[0]?.calories).toBe(650);
   });
+
+  it('restores previous in-memory db.data when db:clear-all fails on db.write() so subsequent saves preserve all prior data (STOR-1)', async () => {
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const readHandler = handlers.get('db:read')!;
+    const updateHandler = handlers.get('db:update')!;
+    const clearAllHandler = handlers.get('db:clear-all')!;
+    const onDatabaseCleared = vi.fn();
+    mod.setDbLifecycleHooks({ onDatabaseCleared });
+
+    const iso = '2026-12-24T08:00:00.000Z';
+    await updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+      {
+        id: 'task-preserve-1',
+        title: '重要任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      },
+    ]);
+    await updateHandler({ sender: mainWindow.webContents }, 'journals', {
+      '2026-12-24': { date: '2026-12-24', lifeLog: '今天很有收获', updatedAt: iso },
+    });
+
+    const snapshotBeforeClear = await readHandler({});
+    floatingWindow.webContents.send.mockClear();
+    fakeStore.write.mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
+
+    await expect(clearAllHandler({}, { keepSettings: false })).rejects.toThrow(/SQLITE_FULL/);
+
+    expect(onDatabaseCleared).not.toHaveBeenCalled();
+    expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
+    expect(await readHandler({})).toEqual(snapshotBeforeClear);
+
+    // Subsequent unrelated save must still persist all prior data instead of an emptied snapshot
+    await mod.updateMainDBUiZoomFactor(1.1);
+    const snapshotAfterFollowup = await readHandler({});
+    expect(snapshotAfterFollowup.tasks.map((t: { id: string }) => t.id)).toEqual(['task-preserve-1']);
+    expect(snapshotAfterFollowup.habits).toHaveLength(3);
+    expect(snapshotAfterFollowup.journals['2026-12-24']?.lifeLog).toBe('今天很有收获');
+    expect(snapshotAfterFollowup.settings?.interface.uiZoomFactor).toBe(1.1);
+  });
+
+  it('restores previous in-memory db.data when db:update, db:write, or updateMainDBUiZoomFactor fail on db.write() (STOR-1)', async () => {
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const readHandler = handlers.get('db:read')!;
+    const updateHandler = handlers.get('db:update')!;
+    const writeHandler = handlers.get('db:write')!;
+    const iso = '2026-12-24T08:00:00.000Z';
+
+    await updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+      {
+        id: 'task-clean',
+        title: '初始任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      },
+    ]);
+    const initialZoom = (await readHandler({})).settings?.interface.uiZoomFactor ?? 1;
+
+    // 1) db:update failure (e.g., UNIQUE constraint) must roll back in-memory tasks and skip broadcast
+    floatingWindow.webContents.send.mockClear();
+    fakeStore.write.mockRejectedValueOnce(
+      new Error('SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed: tasks.ext_id'),
+    );
+    await expect(
+      updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+        { id: 'dup-id', title: '重复1', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+        { id: 'dup-id', title: '重复2', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+      ]),
+    ).rejects.toThrow(/SQLITE_CONSTRAINT_UNIQUE/);
+    expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
+    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['task-clean']);
+
+    // 2) db:write failure must roll back in-memory snapshot
+    fakeStore.write.mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'));
+    await expect(writeHandler({}, { tasks: [], habits: [] })).rejects.toThrow(/SQLITE_BUSY/);
+    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['task-clean']);
+    expect((await readHandler({})).habits).toHaveLength(3);
+
+    // 3) updateMainDBUiZoomFactor failure must roll back in-memory settings and skip broadcast
+    floatingWindow.webContents.send.mockClear();
+    fakeStore.write.mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'));
+    await expect(mod.updateMainDBUiZoomFactor(1.3)).rejects.toThrow(/SQLITE_BUSY/);
+    expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
+    expect((await readHandler({})).settings?.interface.uiZoomFactor).toBe(initialZoom);
+
+    // 4) Subsequent valid save succeeds and preserves all unpoisoned prior state
+    await updateHandler({ sender: mainWindow.webContents }, 'journals', {
+      '2026-12-24': { date: '2026-12-24', lifeLog: '后续正常写入', updatedAt: iso },
+    });
+    const afterRecovery = await readHandler({});
+    expect(afterRecovery.tasks.map((t: { id: string }) => t.id)).toEqual(['task-clean']);
+    expect(afterRecovery.habits).toHaveLength(3);
+    expect(afterRecovery.settings?.interface.uiZoomFactor).toBe(initialZoom);
+    expect(afterRecovery.journals['2026-12-24']?.lifeLog).toBe('后续正常写入');
+  });
 });

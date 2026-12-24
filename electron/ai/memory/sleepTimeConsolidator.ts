@@ -20,6 +20,8 @@ export interface ConsolidateOfflineMemoriesInput {
   lookbackDays?: number;
   decayAfterDays?: number;
   nowIso?: string;
+  /** 可选中止检查：在扫描/写入/衰减阶段检测备份恢复、切库、清空或退出，安全中止避免向失效库写入。 */
+  shouldAbort?: () => boolean;
 }
 
 interface ProfileProposalCandidate {
@@ -583,6 +585,7 @@ export const consolidateOfflineMemories = (
   input: ConsolidateOfflineMemoriesInput,
 ): MemoryConsolidationResult => {
   const nowIso = input.nowIso ?? new Date().toISOString();
+  const isAborted = () => Boolean(input.shouldAbort?.());
   const parsedNowMs = Date.parse(nowIso);
   const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
   const lookbackDays = Math.max(1, Math.trunc(input.lookbackDays ?? DEFAULT_LOOKBACK_DAYS));
@@ -598,6 +601,19 @@ export const consolidateOfflineMemories = (
   let proposedProfileUpdates = 0;
   let archivedByDecay = 0;
   let skippedExcluded = 0;
+
+  if (isAborted()) {
+    return {
+      scannedJournals: 0,
+      scannedReviews: 0,
+      extractedFacts: 0,
+      promotedSemantic: 0,
+      proposedProfileUpdates: 0,
+      archivedByDecay: 0,
+      skippedExcluded: 0,
+      ranAt: nowIso,
+    };
+  }
 
   const clusters: CandidateCluster[] = [];
   const clusterByKey = new Map<string, CandidateCluster>();
@@ -697,6 +713,18 @@ export const consolidateOfflineMemories = (
   }
 
   const extractedFacts = clusters.length;
+  if (isAborted()) {
+    return {
+      scannedJournals,
+      scannedReviews,
+      extractedFacts,
+      promotedSemantic,
+      proposedProfileUpdates,
+      archivedByDecay,
+      skippedExcluded,
+      ranAt: nowIso,
+    };
+  }
   const existingSemantic = input.memoryRepo.searchMemories({
     includeArchived: false,
     includeInvalidated: false,
@@ -709,6 +737,9 @@ export const consolidateOfflineMemories = (
   });
 
   for (const cluster of clusters) {
+    if (isAborted()) {
+      break;
+    }
     if (cluster.dates.size < MIN_EVIDENCE_DATES) {
       continue;
     }
@@ -803,6 +834,18 @@ export const consolidateOfflineMemories = (
   }
 
   // 艾宾浩斯遗忘曲线衰减归档（严禁归档 pinned、高重要性或非标准隐私记忆）
+  if (isAborted()) {
+    return {
+      scannedJournals,
+      scannedReviews,
+      extractedFacts,
+      promotedSemantic,
+      proposedProfileUpdates,
+      archivedByDecay,
+      skippedExcluded,
+      ranAt: nowIso,
+    };
+  }
   const activeMemories =
     typeof input.memoryRepo.listDecayCandidates === 'function'
       ? input.memoryRepo.listDecayCandidates(100)
@@ -817,6 +860,9 @@ export const consolidateOfflineMemories = (
         });
 
   for (const item of activeMemories) {
+    if (isAborted()) {
+      break;
+    }
     if (item.status !== 'active' || item.invalidAt !== null) {
       continue;
     }

@@ -12,10 +12,82 @@
  */
 import type { AppSettings, DBData } from '../../src/types';
 import {
+  ARRAY_COLLECTIONS,
   COLLECTION_EXTRACTORS,
   type ArrayCollection,
   type CollectionFieldExtractor,
 } from './schema';
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const RECORD_RECENCY_FIELDS = [
+  'updatedAt',
+  'executedAt',
+  'generatedAt',
+  'lastUsedAt',
+  'createdAt',
+] as const;
+
+const extractRecordTimestampMs = (record: unknown): number | null => {
+  if (!isPlainObject(record)) return null;
+  for (const field of RECORD_RECENCY_FIELDS) {
+    const raw = record[field];
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return raw;
+    }
+  }
+  return null;
+};
+
+const normalizeNumericEntityId = (
+  record: unknown,
+  extIdField: string,
+): unknown => {
+  if (!isPlainObject(record) || extIdField.includes('.')) {
+    return record;
+  }
+  const rawId = record[extIdField];
+  if (typeof rawId === 'number' && Number.isFinite(rawId)) {
+    return {
+      ...record,
+      [extIdField]: String(rawId),
+    };
+  }
+  return record;
+};
+
+const shouldReplaceDuplicateEntity = (
+  existing: unknown,
+  candidate: unknown,
+): boolean => {
+  const existingValid = isPlainObject(existing);
+  const candidateValid = isPlainObject(candidate);
+  if (candidateValid && !existingValid) return true;
+  if (!candidateValid && existingValid) return false;
+
+  const existingTs = extractRecordTimestampMs(existing);
+  const candidateTs = extractRecordTimestampMs(candidate);
+  if (existingTs !== null && candidateTs !== null) {
+    if (candidateTs !== existingTs) {
+      return candidateTs > existingTs;
+    }
+    return true;
+  }
+  if (candidateTs !== null && existingTs === null) {
+    return true;
+  }
+  if (existingTs !== null && candidateTs === null) {
+    return false;
+  }
+
+  return true;
+};
 
 /** 按点号路径读取嵌套字段值；任一层缺失返回 undefined。 */
 export const readFieldPath = (record: unknown, fieldPath: string): unknown => {
@@ -78,6 +150,82 @@ export const encodeEntityRows = (
   collection: ArrayCollection,
   records: readonly unknown[] | undefined,
 ): EntityRow[] => (records ?? []).map((record) => encodeEntityRow(collection, record));
+
+/**
+ * 单个实体集合按 SQLite `ext_id` 口径去重（导入 / 旧版 JSON 迁移 / 加载边界使用，不改变实时写入的 UNIQUE 约束校验）：
+ * - 使用与 `encodeEntityRow` 一致的 `extractColumnValue` 归一化键（如数字 `1` 与字符串 `'1'` 视为同一主键）；
+ * - 冲突时优先保留时间戳更新的有效记录，时间相同或无时间戳时后出现记录胜出；
+ * - 顶层有限数字主键统一转为字符串，与 SQLite `ext_id` 文本列及前端字符串 `id` 保持一致。
+ */
+export const deduplicateEntityRecords = (
+  collection: ArrayCollection,
+  records: readonly unknown[] | undefined,
+): unknown[] => {
+  if (!Array.isArray(records) || records.length === 0) {
+    return [];
+  }
+
+  const extIdField = COLLECTION_EXTRACTORS[collection].extId;
+  if (!extIdField) {
+    return [...records];
+  }
+
+  const deduped: unknown[] = [];
+  const indexByExtId = new Map<string, number>();
+
+  for (const rawRecord of records) {
+    const extId = extractColumnValue(rawRecord, extIdField);
+    const normalizedRecord = normalizeNumericEntityId(rawRecord, extIdField);
+
+    if (extId === null) {
+      deduped.push(normalizedRecord);
+      continue;
+    }
+
+    const existingIndex = indexByExtId.get(extId);
+    if (existingIndex === undefined) {
+      indexByExtId.set(extId, deduped.length);
+      deduped.push(normalizedRecord);
+      continue;
+    }
+
+    if (shouldReplaceDuplicateEntity(deduped[existingIndex], normalizedRecord)) {
+      deduped[existingIndex] = normalizedRecord;
+    }
+  }
+
+  return deduped;
+};
+
+/**
+ * 对快照中的全部 24 张实体集合执行主键去重与数字 ID 字符串化。
+ * 若输入中无重复或数字 ID，则返回原引用（不产生多余拷贝）。
+ */
+export const deduplicateEntityCollections = <T extends Partial<DBData>>(data: T): T => {
+  if (!isPlainObject(data)) {
+    return data;
+  }
+
+  let changed = false;
+  const next: Record<string, unknown> = { ...data };
+
+  for (const collection of ARRAY_COLLECTIONS) {
+    const current = next[collection];
+    if (!Array.isArray(current)) {
+      continue;
+    }
+    const deduped = deduplicateEntityRecords(collection, current);
+    const hasDiff =
+      deduped.length !== current.length ||
+      deduped.some((item, index) => item !== current[index]);
+    if (hasDiff) {
+      next[collection] = deduped;
+      changed = true;
+    }
+  }
+
+  return changed ? (next as T) : data;
+};
 
 /** 实体表行序列 → 数组集合（按 payload JSON.parse，按 seq 升序恢复写入时的数组顺序；单行损坏时记录错误并跳过，避免整库被误丢弃）。 */
 export const decodeEntityRows = (
