@@ -52,6 +52,29 @@ interface UserOptionsModalProps {
 }
 
 const AI_API_KEY_AUTOSAVE_DELAY_MS = 450;
+const CLOSE_RESET_DELAY_MS = 600;
+const NON_TEXT_INPUT_TYPES = new Set([
+  'radio',
+  'checkbox',
+  'range',
+  'button',
+  'submit',
+  'reset',
+  'file',
+  'color',
+  'image',
+]);
+
+const isEditableTarget = (target: HTMLElement | null): boolean => {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+  if (target.tagName === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type?.toLowerCase() || 'text';
+    return !NON_TEXT_INPUT_TYPES.has(inputType);
+  }
+  return false;
+};
 
 const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
   providerPreset: 'openai',
@@ -197,6 +220,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const aiKeyPersistInFlightRef = useRef<Promise<boolean> | null>(null);
   const pendingAiKeyWriteRef = useRef<PendingAiKeyWriteRequest | null>(null);
   const lastAiKeyPersistOkRef = useRef(true);
+  const closingInFlightRef = useRef(false);
+  const closeResetTimerRef = useRef<number | null>(null);
+  const pendingVisualResetRef = useRef(false);
+  const wasVisibleRef = useRef(false);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
 
@@ -213,8 +240,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     hydrateSettings,
     hydrateWebSearchConfig,
     applyExternalSnapshot,
+    applyExternalZoomFactor,
     commitSettings,
     flushPendingSaves,
+    cancelPendingAutosave,
     resetAutosaveState,
   } = useSettingsAutosave({ onError: showAutosaveError });
 
@@ -222,6 +251,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     () => computeSettingsSearchState(searchQuery),
     [searchQuery],
   );
+  const isSearchingRef = useRef(searchState.isSearching);
+  isSearchingRef.current = searchState.isSearching;
 
   const cleanupModalTransientResources = useCallback(() => {
     closeConfirmRef.current?.destroy();
@@ -265,7 +296,44 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       window.clearTimeout(aiKeyAutosaveTimerRef.current);
       aiKeyAutosaveTimerRef.current = null;
     }
+    if (closeResetTimerRef.current !== null) {
+      window.clearTimeout(closeResetTimerRef.current);
+      closeResetTimerRef.current = null;
+    }
+    closingInFlightRef.current = false;
   }, []);
+
+  const resetVisualSessionState = useCallback(() => {
+    resetAutosaveState();
+    if (!reloadingAfterMutationRef.current) {
+      backupBusyRef.current = false;
+      setBackupBusy(false);
+    }
+    selectingExportPathRef.current = false;
+    aiWebSearchKeySavingRef.current = false;
+    setDataCounts(null);
+    setAiSecretStatus(null);
+    setAiSecretLoading(false);
+    setAiSecretHydrated(false);
+    aiSecretLoadingRef.current = false;
+    aiKeyTouchedRef.current = false;
+    pendingAiKeyWriteRef.current = null;
+    lastAiKeyPersistOkRef.current = true;
+    aiKeyDraftRef.current = '';
+    aiCommittedKeyValueRef.current = null;
+    setAiKeyDraft('');
+    setAiWebSearchKeyStatus(null);
+    setAiWebSearchKeyDraft('');
+    setAiWebSearchKeySaving(false);
+    setShowWebSearchKey(false);
+    setAiValidationLoading(false);
+    setAiValidationResult(null);
+    aiModelDiscoveryHandledKeyRef.current = null;
+    aiModelDiscoverySkipNextEffectRef.current = false;
+    setAiModelDiscoveryLoading(false);
+    setAiModelDiscoveryResult(null);
+    setSearchQuery('');
+  }, [resetAutosaveState]);
 
   const fetchSettings = useCallback(async () => {
     const seq = ++settingsLoadSeqRef.current;
@@ -351,6 +419,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
   useEffect(() => {
     if (visible) {
+      wasVisibleRef.current = true;
+      if (closeResetTimerRef.current !== null) {
+        window.clearTimeout(closeResetTimerRef.current);
+        closeResetTimerRef.current = null;
+      }
+      if (pendingVisualResetRef.current) {
+        pendingVisualResetRef.current = false;
+        resetVisualSessionState();
+      }
+      closingInFlightRef.current = false;
       setActiveTab(normalizedInitialTab);
       setSearchQuery('');
       aiKeyTouchedRef.current = false;
@@ -381,44 +459,33 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     }
 
     cleanupModalTransientResources();
-    resetAutosaveState();
-    if (!reloadingAfterMutationRef.current) {
-      backupBusyRef.current = false;
-      setBackupBusy(false);
+    cancelPendingAutosave();
+    if (wasVisibleRef.current) {
+      wasVisibleRef.current = false;
+      pendingVisualResetRef.current = true;
+      if (prefersReducedMotion()) {
+        pendingVisualResetRef.current = false;
+        resetVisualSessionState();
+      } else {
+        closeResetTimerRef.current = window.setTimeout(() => {
+          closeResetTimerRef.current = null;
+          if (!visibleRef.current && pendingVisualResetRef.current) {
+            pendingVisualResetRef.current = false;
+            resetVisualSessionState();
+          }
+        }, CLOSE_RESET_DELAY_MS);
+      }
     }
-    selectingExportPathRef.current = false;
-    aiWebSearchKeySavingRef.current = false;
-    setDataCounts(null);
-    setAiSecretStatus(null);
-    setAiSecretLoading(false);
-    setAiSecretHydrated(false);
-    aiSecretLoadingRef.current = false;
-    aiKeyTouchedRef.current = false;
-    pendingAiKeyWriteRef.current = null;
-    lastAiKeyPersistOkRef.current = true;
-    aiKeyDraftRef.current = '';
-    aiCommittedKeyValueRef.current = null;
-    setAiKeyDraft('');
-    setAiWebSearchKeyStatus(null);
-    setAiWebSearchKeyDraft('');
-    setAiWebSearchKeySaving(false);
-    setShowWebSearchKey(false);
-    setAiValidationLoading(false);
-    setAiValidationResult(null);
-    aiModelDiscoveryHandledKeyRef.current = null;
-    aiModelDiscoverySkipNextEffectRef.current = false;
-    setAiModelDiscoveryLoading(false);
-    setAiModelDiscoveryResult(null);
-    setSearchQuery('');
     return undefined;
   }, [
     applyExternalSnapshot,
+    cancelPendingAutosave,
     cleanupModalTransientResources,
     fetchAISecretStatus,
     fetchAIWebSearchConfig,
     fetchSettings,
     normalizedInitialTab,
-    resetAutosaveState,
+    resetVisualSessionState,
     visible,
   ]);
 
@@ -586,16 +653,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       skipModelDiscovery: Boolean(options?.skipModelDiscovery),
     };
 
-    if (aiKeyPersistInFlightRef.current) {
+    while (aiKeyPersistInFlightRef.current) {
       const priorOk = await aiKeyPersistInFlightRef.current;
-      if (!pendingAiKeyWriteRef.current) {
+      if (!pendingAiKeyWriteRef.current && !aiKeyPersistInFlightRef.current) {
         return priorOk && lastAiKeyPersistOkRef.current;
       }
     }
 
+    if (!pendingAiKeyWriteRef.current) {
+      return lastAiKeyPersistOkRef.current;
+    }
+
     let finished = false;
     const runPersistQueue = async (): Promise<boolean> => {
-      let allSucceeded = true;
+      let lastAttemptSucceeded = true;
       aiSecretLoadingRef.current = true;
       if (visibleRef.current) setAiSecretLoading(true);
 
@@ -604,63 +675,68 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           const req = pendingAiKeyWriteRef.current;
           pendingAiKeyWriteRef.current = null;
 
-          const currentCommittedValue = aiCommittedKeyValueRef.current;
-          if (!req.forceClear && req.value === (currentCommittedValue ?? '')) {
-            if (req.showSavedToast && visibleRef.current && req.value.trim()) {
-              message.info('当前 API Key 未变更');
+          try {
+            const currentCommittedValue = aiCommittedKeyValueRef.current;
+            if (!req.forceClear && req.value === (currentCommittedValue ?? '')) {
+              if (req.showSavedToast && visibleRef.current && req.value.trim()) {
+                message.info('当前 API Key 未变更');
+              }
+              lastAttemptSucceeded = true;
+              continue;
             }
-            continue;
-          }
 
-          clearAiKeyAutosaveTimer();
+            clearAiKeyAutosaveTimer();
 
-          if (!req.value.trim() || req.forceClear) {
-            const nextStatus = await aiSecretStore.clear();
+            if (!req.value.trim() || req.forceClear) {
+              const nextStatus = await aiSecretStore.clear();
+              if (visibleRef.current) setAiSecretStatus(nextStatus);
+              aiCommittedKeyValueRef.current = null;
+              if (aiKeyDraftRef.current === req.value && visibleRef.current) {
+                aiKeyDraftRef.current = '';
+                setAiKeyDraft('');
+              }
+              if (visibleRef.current) {
+                invalidateAiValidationState({ persistNull: true });
+                resetAiModelDiscoveryState();
+                if (req.showSavedToast) {
+                  message.success('API Key 已清除');
+                }
+              }
+              lastAttemptSucceeded = true;
+              continue;
+            }
+
+            const nextStatus = await aiSecretStore.save(req.value);
             if (visibleRef.current) setAiSecretStatus(nextStatus);
-            aiCommittedKeyValueRef.current = null;
-            if (aiKeyDraftRef.current === req.value && visibleRef.current) {
-              aiKeyDraftRef.current = '';
-              setAiKeyDraft('');
-            }
+            aiCommittedKeyValueRef.current = req.value;
             if (visibleRef.current) {
               invalidateAiValidationState({ persistNull: true });
               resetAiModelDiscoveryState();
               if (req.showSavedToast) {
-                message.success('API Key 已清除');
+                message.success('API Key 已加密保存在本机');
+              }
+              if (!req.skipModelDiscovery && nextStatus.hasKey) {
+                discoverAiModels({ secretStatus: nextStatus });
               }
             }
-            continue;
-          }
-
-          const nextStatus = await aiSecretStore.save(req.value);
-          if (visibleRef.current) setAiSecretStatus(nextStatus);
-          aiCommittedKeyValueRef.current = req.value;
-          if (visibleRef.current) {
-            invalidateAiValidationState({ persistNull: true });
-            resetAiModelDiscoveryState();
-            if (req.showSavedToast) {
-              message.success('API Key 已加密保存在本机');
-            }
-            if (!req.skipModelDiscovery && nextStatus.hasKey) {
-              discoverAiModels({ secretStatus: nextStatus });
+            lastAttemptSucceeded = true;
+          } catch (error) {
+            lastAttemptSucceeded = false;
+            console.error('Failed to persist AI API key', error);
+            if (visibleRef.current) {
+              message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
             }
           }
-        }
-      } catch (error) {
-        allSucceeded = false;
-        console.error('Failed to persist AI API key', error);
-        if (visibleRef.current) {
-          message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
         }
       } finally {
         finished = true;
-        lastAiKeyPersistOkRef.current = allSucceeded;
+        lastAiKeyPersistOkRef.current = lastAttemptSucceeded;
         aiKeyPersistInFlightRef.current = null;
         aiSecretLoadingRef.current = false;
         if (visibleRef.current) setAiSecretLoading(false);
       }
 
-      return allSucceeded;
+      return lastAttemptSucceeded;
     };
 
     const queuePromise = runPersistQueue();
@@ -786,8 +862,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     void (async () => {
       try {
         setAiValidationLoading(true);
-        await flushAiApiKeyPersist();
-        if (requestId !== aiValidationRequestIdRef.current || !visibleRef.current) return;
+        const keyOk = await flushAiApiKeyPersist({ skipModelDiscovery: true });
+        if (!keyOk || requestId !== aiValidationRequestIdRef.current || !visibleRef.current) return;
 
         const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
         const result = await aiConnectionValidationService.validateConnection({
@@ -1256,42 +1332,43 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   };
 
   const handleExternalZoomChange = useCallback((factor: number) => {
-    if (settingsRef.current) {
-      applyExternalSnapshot({
-        ...settingsRef.current,
-        interface: { ...settingsRef.current.interface, uiZoomFactor: factor },
-      });
-    }
-  }, [applyExternalSnapshot, settingsRef]);
+    applyExternalZoomFactor(factor);
+  }, [applyExternalZoomFactor]);
 
   const finalizeClose = useCallback(() => {
+    if (closingInFlightRef.current) return;
+    closingInFlightRef.current = true;
     void (async () => {
-      const keyOk = await flushAiApiKeyPersist({ skipModelDiscovery: true });
-      const settingsOk = await flushPendingSaves();
-      if (keyOk && settingsOk) {
-        onClose();
-        return;
-      }
-      if (!visibleRef.current) {
-        onClose();
-        return;
-      }
-      if (!closeConfirmRef.current) {
-        closeConfirmRef.current = modal.confirm({
-          ...confirmModalClassNames,
-          title: '部分设置保存失败，是否仍要关闭？',
-          content: '刚刚的更改未能保存到本机，直接关闭将放弃这些未保存修改。',
-          okText: '直接关闭',
-          cancelText: '留下查看',
-          okType: 'danger',
-          onOk: () => {
-            closeConfirmRef.current = null;
-            onClose();
-          },
-          onCancel: () => {
-            closeConfirmRef.current = null;
-          },
-        });
+      try {
+        const keyOk = await flushAiApiKeyPersist({ skipModelDiscovery: true });
+        const settingsOk = await flushPendingSaves();
+        if (keyOk && settingsOk) {
+          onClose();
+          return;
+        }
+        if (!visibleRef.current) {
+          onClose();
+          return;
+        }
+        if (!closeConfirmRef.current) {
+          closeConfirmRef.current = modal.confirm({
+            ...confirmModalClassNames,
+            title: '部分设置保存失败，是否仍要关闭？',
+            content: '刚刚的更改未能保存到本机，直接关闭将放弃这些未保存修改。',
+            okText: '直接关闭',
+            cancelText: '留下查看',
+            okType: 'danger',
+            onOk: () => {
+              closeConfirmRef.current = null;
+              onClose();
+            },
+            onCancel: () => {
+              closeConfirmRef.current = null;
+            },
+          });
+        }
+      } finally {
+        closingInFlightRef.current = false;
       }
     })();
   }, [flushAiApiKeyPersist, flushPendingSaves, modal, onClose]);
@@ -1332,7 +1409,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
   const updateActiveSectionFromScroll = useCallback(() => {
     const scrollContainer = pageScrollRef.current;
-    if (!scrollContainer || searchState.isSearching) return;
+    if (!scrollContainer || isSearchingRef.current) return;
     const containerRect = scrollContainer.getBoundingClientRect();
     if (scrollContainer.clientHeight === 0 && containerRect.height === 0) return;
 
@@ -1353,7 +1430,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       }
     }
     setActiveTab((current) => (current === nextActiveSection ? current : nextActiveSection));
-  }, [searchState.isSearching]);
+  }, []);
 
   const scrollToOptionsSection = useCallback((sectionKey: UserOptionsSectionKey) => {
     setActiveTab(sectionKey);
@@ -1433,16 +1510,29 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       const target = event.target as HTMLElement | null;
-      const isEditable = Boolean(
-        target && (
-          target.tagName === 'INPUT'
-          || target.tagName === 'TEXTAREA'
-          || target.tagName === 'SELECT'
-          || target.isContentEditable
-        ),
-      );
 
-      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditable) {
+      const hasStackedOverlay = () => Boolean(
+        closeConfirmRef.current
+        || clearConfirmRef.current
+        || browserImportConfirmRef.current
+        || document.querySelector('.ant-modal-confirm')
+        || document.querySelector('.paper-modal--stack-top')
+        || document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
+      );
+      const isTargetOutsideSettingsShell = () => {
+        const shellNode = document.querySelector('[data-testid="user-options-paper-shell"]');
+        return Boolean(
+          target instanceof Node
+          && target !== document.body
+          && shellNode
+          && !shellNode.contains(target),
+        );
+      };
+
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditableTarget(target)) {
+        if (hasStackedOverlay() || isTargetOutsideSettingsShell()) {
+          return;
+        }
         event.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
@@ -1450,23 +1540,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       }
 
       if (event.key === 'Escape' && searchQuery.length > 0) {
-        if (
-          closeConfirmRef.current
-          || clearConfirmRef.current
-          || browserImportConfirmRef.current
-          || document.querySelector('.ant-modal-confirm')
-          || document.querySelector('.paper-modal--stack-top')
-          || document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')
-        ) {
-          return;
-        }
-        const shellNode = document.querySelector('[data-testid="user-options-paper-shell"]');
-        if (
-          target instanceof Node
-          && target !== document.body
-          && shellNode
-          && !shellNode.contains(target)
-        ) {
+        if (hasStackedOverlay() || isTargetOutsideSettingsShell()) {
           return;
         }
         event.preventDefault();

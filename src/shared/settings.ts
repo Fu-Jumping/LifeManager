@@ -721,15 +721,30 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         ? null
         : (normalizeNullableString(rawLastValidatedAt) ?? null);
 
+      const hasExplicitBaseUrl = Boolean(
+        settings?.ai && Object.prototype.hasOwnProperty.call(settings.ai, 'baseUrl'),
+      );
+      const hasExplicitProviderPreset = Boolean(
+        settings?.ai && Object.prototype.hasOwnProperty.call(settings.ai, 'providerPreset'),
+      );
+      const providerPreset = normalizeAIProviderPreset(
+        settings?.ai?.providerPreset ?? base.ai?.providerPreset,
+      );
+      const shouldInheritDefaultBaseUrl = !isInitialFromDefault
+        || settings?.ai === undefined
+        || (
+          providerPreset === 'openai'
+          && !hasExplicitBaseUrl
+          && !hasExplicitProviderPreset
+        );
+
       return {
         ...base.ai,
         ...omitUndefinedProps(settings?.ai),
-        providerPreset: normalizeAIProviderPreset(
-          settings?.ai?.providerPreset ?? base.ai?.providerPreset,
-        ),
+        providerPreset,
         baseUrl: settings?.ai?.baseUrl !== undefined
           ? normalizeAIBaseUrl(settings.ai.baseUrl)
-          : normalizeAIBaseUrl(base.ai?.baseUrl),
+          : (shouldInheritDefaultBaseUrl ? normalizeAIBaseUrl(base.ai?.baseUrl) : undefined),
         model: settings?.ai?.model !== undefined
           ? normalizeOptionalString(settings.ai.model)
           : normalizeOptionalString(base.ai?.model),

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import {
   getExternalAgentLeaseState,
   isExternalAgentWriteBlocked,
   resetExternalAgentLeaseStateForTests,
+  setExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
 import type { ExternalAgentLeaseState } from './shared/externalAgentTypes';
 
@@ -50,13 +51,42 @@ vi.mock('./pages/DietRecord', () => ({
 vi.mock('./pages/Notes', () => ({ default: () => <div>Notes</div> }));
 vi.mock('./pages/ProjectCompanion', () => ({ default: () => <div>ProjectCompanion</div> }));
 vi.mock('./pages/AIAssistant', () => ({
-  default: ({ entryContext }: { entryContext?: unknown }) => {
+  default: ({
+    entryContext,
+    onReturnToSource,
+    onNavigateToPage,
+  }: {
+    entryContext?: unknown;
+    onReturnToSource?: (ctx?: unknown) => void;
+    onNavigateToPage?: (key: string) => void;
+  }) => {
     latestAIAssistantEntry = entryContext;
-    return <div data-testid="ai-assistant-page">AIAssistant</div>;
+    return (
+      <div data-testid="ai-assistant-page">
+        AIAssistant
+        <button
+          type="button"
+          data-testid="mock-ai-return-source"
+          onClick={() => onReturnToSource?.({ currentPage: 'daily-summary' })}
+        >
+          返回来源页
+        </button>
+        <button
+          type="button"
+          data-testid="mock-ai-nav-journals"
+          onClick={() => onNavigateToPage?.('10')}
+        >
+          去日记库
+        </button>
+      </div>
+    );
   },
 }));
-vi.mock('./components/SplashScreen', () => ({ default: () => null }));
-vi.mock('./components/UserOptionsModal', () => ({ default: () => null }));
+vi.mock('./components/SplashScreen', () => ({ default: () => <div data-testid="mock-splash-screen" /> }));
+vi.mock('./components/UserOptionsModal', () => ({
+  default: ({ visible, initialTab }: { visible?: boolean; initialTab?: string }) =>
+    visible ? <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div> : null,
+}));
 vi.mock('./components/UpdateNotification', () => ({ default: () => null }));
 vi.mock('./services/taskScheduler', () => ({ checkRecurringTasks: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
@@ -122,7 +152,7 @@ const waitForSidebarMenuToSettle = async () => {
 };
 
 describe('App shell bug fixes', () => {
-  let dbSubscribedCallback: ((payload: { key: any; value: any }) => void) | undefined;
+  const dbSubscribedCallbacks = new Set<(payload: { key: any; value: any }) => void>();
   const dbUnsubscribeMock = vi.fn();
 
   beforeEach(() => {
@@ -133,7 +163,7 @@ describe('App shell bug fixes', () => {
     latestAIAssistantEntry = null;
     isWeeklyReflectionDueMock.mockReset().mockReturnValue(false);
     markWeeklyReflectionPromptedMock.mockReset().mockImplementation((s) => s);
-    dbSubscribedCallback = undefined;
+    dbSubscribedCallbacks.clear();
     dbUnsubscribeMock.mockReset();
 
     sessionStorage.setItem('splashShown', 'true');
@@ -151,9 +181,12 @@ describe('App shell bug fixes', () => {
           },
         },
       })),
-      dbSubscribeUpdated: vi.fn((cb) => {
-        dbSubscribedCallback = cb;
-        return dbUnsubscribeMock;
+      dbSubscribeUpdated: vi.fn((cb: (payload: { key: any; value: any }) => void) => {
+        dbSubscribedCallbacks.add(cb);
+        return () => {
+          dbSubscribedCallbacks.delete(cb);
+          dbUnsubscribeMock();
+        };
       }),
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),
@@ -175,6 +208,7 @@ describe('App shell bug fixes', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
     resetExternalAgentLeaseStateForTests();
@@ -190,9 +224,9 @@ describe('App shell bug fixes', () => {
     const { unmount } = render(<App />);
     await screen.findByTestId('daily-summary-page');
 
-    expect(dbSubscribedCallback).toBeTypeOf('function');
+    expect(dbSubscribedCallbacks.size).toBeGreaterThan(0);
     act(() => {
-      dbSubscribedCallback?.({ key: 'tasks', value: [{ id: 't1' }] });
+      dbSubscribedCallbacks.forEach((cb) => cb({ key: 'tasks', value: [{ id: 't1' }] }));
     });
 
     expect(dbListener).toHaveBeenCalledTimes(1);
@@ -490,7 +524,7 @@ describe('App shell bug fixes', () => {
       expect(screen.getByTestId('spectator-banner-mutated-count')).toHaveTextContent('已改 3 条');
     });
     act(() => {
-      dbSubscribedCallback?.({ key: 'tasks', value: [{ id: 't-ext' }] });
+      dbSubscribedCallbacks.forEach((cb) => cb({ key: 'tasks', value: [{ id: 't-ext' }] }));
     });
     expect(dbListener).toHaveBeenCalledTimes(1);
 
@@ -658,5 +692,202 @@ describe('App shell bug fixes', () => {
     fireEvent.click(relaunchedBanner.querySelector('button.lm-ds-btn--primary') ?? relaunchedBanner.querySelector('button')!);
     await screen.findByTestId('ai-assistant-page');
     expect(latestAIAssistantEntry?.activeDate).toBe('2026-04-12');
+  });
+
+  it('PR1-9: guards Ctrl+, against defaultPrevented, splash screen, and visible overlays', async () => {
+    // 1. Blocked while splash screen is visible
+    sessionStorage.removeItem('splashShown');
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      dbRead: vi.fn(async () => ({
+        settings: {
+          general: { username: 'User', theme: 'emerald' },
+          schedule: { dayStartHour: 4 },
+          interface: { showSplashScreen: true, closeAction: 'ask', buttonSfxEnabled: true },
+          focus: { sounds: { volume: 50 } },
+        },
+      })),
+      getStartupSnapshot: vi.fn(() => ({
+        userTheme: 'emerald',
+        theme: 'emerald',
+        backgroundColor: '#FBF9F6',
+        colorScheme: 'light',
+        showSplashScreen: true,
+      })),
+    };
+    resetRawDbSnapshotForTests();
+    const splashView = render(<App />);
+    await screen.findByTestId('mock-splash-screen');
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+    expect(screen.queryByTestId('mock-user-options-modal')).not.toBeInTheDocument();
+    splashView.unmount();
+
+    // 2. Blocked when another dialog/overlay is visible or event.defaultPrevented is true
+    sessionStorage.setItem('splashShown', 'true');
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      getStartupSnapshot: vi.fn(() => ({
+        userTheme: 'emerald',
+        theme: 'emerald',
+        backgroundColor: '#FBF9F6',
+        colorScheme: 'light',
+        showSplashScreen: false,
+      })),
+    };
+    resetRawDbSnapshotForTests();
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    const fakeDialog = document.createElement('div');
+    fakeDialog.setAttribute('role', 'dialog');
+    document.body.appendChild(fakeDialog);
+    try {
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+      expect(screen.queryByTestId('mock-user-options-modal')).not.toBeInTheDocument();
+    } finally {
+      fakeDialog.remove();
+    }
+
+    const preventedEvent = new KeyboardEvent('keydown', { key: ',', ctrlKey: true, cancelable: true });
+    preventedEvent.preventDefault();
+    act(() => {
+      window.dispatchEvent(preventedEvent);
+    });
+    expect(screen.queryByTestId('mock-user-options-modal')).not.toBeInTheDocument();
+
+    // 3. Opens normally when clean
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+    expect(await screen.findByTestId('mock-user-options-modal')).toHaveTextContent('profile');
+  });
+
+  it('HS-10: restores auto-collapsed sidebar when exiting AI Workbench via Return To Source, Journal Library (key 10), or onOpenPage', async () => {
+    let openPageCb: ((page: 'daily-summary' | 'focus-timer') => void) | undefined;
+    localStorage.setItem('sidebarCollapsed', 'false');
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      onOpenPage: vi.fn((cb: (page: 'daily-summary' | 'focus-timer') => void) => {
+        openPageCb = cb;
+        return () => undefined;
+      }),
+    };
+
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await waitForSidebarMenuToSettle();
+
+    const shell = screen.getByTestId('lm-app-shell');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+
+    // Path 1: Exit via handleReturnFromAIAssistant ("返回来源页")
+    fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+    await screen.findByTestId('ai-assistant-page');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+
+    fireEvent.click(screen.getByTestId('mock-ai-return-source'));
+    await screen.findByTestId('daily-summary-page');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+
+    // Path 2: Exit via handleNavigate('10') (Journal Library)
+    fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+    await screen.findByTestId('ai-assistant-page');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+
+    fireEvent.click(screen.getByTestId('mock-ai-nav-journals'));
+    await waitFor(() => {
+      expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+    });
+
+    // Path 3: Exit via electronAPI.onOpenPage('daily-summary')
+    fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+    await screen.findByTestId('ai-assistant-page');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+
+    act(() => {
+      openPageCb?.('daily-summary');
+    });
+    await screen.findByTestId('daily-summary-page');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+  });
+
+  it('HS-11: stacks weekly-reflection-due-banner below SpectatorModeBanner when idle deferredFocusCount > 0 and updates on local lease flush', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    isWeeklyReflectionDueMock.mockReturnValue(true);
+
+    const idleWithDeferred: ExternalAgentLeaseState = {
+      mode: 'idle',
+      leaseId: null,
+      batchId: null,
+      clientId: null,
+      clientDisplayName: null,
+      currentActionSummary: null,
+      startedAt: null,
+      lastHeartbeatAt: null,
+      expiresAt: null,
+      readCountActive: 0,
+      deferredFocusCount: 1,
+      deferredFocusItems: [],
+      dirtySourceIds: [],
+      lastError: null,
+    };
+
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(async () => idleWithDeferred),
+      externalAgentSubscribeLeaseState: vi.fn(() => () => undefined),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+    };
+
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+
+    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'deferred_focus_pending');
+    const reflectionBanner = await screen.findByTestId('weekly-reflection-due-banner');
+    expect(reflectionBanner).toHaveStyle({ top: '116px' });
+
+    // Local flush updates externalAgentLeaseState -> App subscribes and lowers weekly reflection banner to 52px.
+    act(() => {
+      setExternalAgentLeaseState({ ...idleWithDeferred, deferredFocusCount: 0 });
+    });
+    expect(screen.queryByTestId('spectator-mode-banner')).not.toBeInTheDocument();
+    expect(reflectionBanner).toHaveStyle({ top: '52px' });
+  });
+
+  it('HS-13: quick color-mode toggle in Spectator Mode does not stack a duplicate info toast', async () => {
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+
+    act(() => {
+      setExternalAgentLeaseState({
+        mode: 'active_write_lease',
+        leaseId: 'lease-hs13',
+        batchId: 'batch-hs13',
+        clientId: 'claude',
+        clientDisplayName: 'Claude',
+        currentActionSummary: '整理任务',
+        startedAt: '2026-12-24T10:00:00.000Z',
+        lastHeartbeatAt: '2026-12-24T10:00:00.000Z',
+        expiresAt: '2026-12-24T10:05:00.000Z',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+    });
+
+    const toggleBtn = screen.getByRole('button', { name: /切换到深色模式|切换到浅色模式/ });
+    fireEvent.click(toggleBtn);
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('.ant-message-warning').length).toBeGreaterThan(0);
+    });
+    expect(document.querySelectorAll('.ant-message-info').length).toBe(0);
   });
 });

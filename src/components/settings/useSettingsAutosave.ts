@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveSettings } from '../../commands/settings';
+import {
+  clearRendererDirty,
+  markRendererDirty,
+} from '../../services/externalAgentLeaseState';
 import { DEFAULT_SETTINGS, mergeSettingsWithBase, normalizeSettings } from '../../shared/settings';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { getElectronAPIWithAIStream, type AIWebSearchSettingsConfig } from '../../types/aiStream';
@@ -15,7 +19,7 @@ export type SettingsSaveStatus =
 export interface CommitSettingsOptions {
   immediate?: boolean;
   webSearchPatch?: Partial<AIWebSearchSettingsConfig>;
-  onError?: () => void;
+  onError?: (revertedSettings: AppSettings) => void;
 }
 
 const DEFAULT_WEB_SEARCH_CONFIG: AIWebSearchSettingsConfig = {
@@ -24,32 +28,24 @@ const DEFAULT_WEB_SEARCH_CONFIG: AIWebSearchSettingsConfig = {
   endpoint: '',
 };
 
-const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
-  providerPreset: 'openai',
-  baseUrl: 'https://api.openai.com/v1',
-  model: undefined,
-  enableStreaming: true,
-  allowWellnessWrites: true,
-  replyLength: 'detailed',
-  lastValidatedAt: null,
-  lastValidation: null,
-  weeklyReflectionSchedule: {
-    enabled: false,
-    weekday: 'sunday',
-    lastPromptedDate: null,
-  },
-};
+const SETTINGS_CENTER_DIRTY_SOURCE_ID = 'settings-center';
+const SETTINGS_CENTER_DIRTY_LABEL = '设置中心';
+
+const isExternalWriteLeaseError = (error: unknown): boolean => Boolean(
+  error
+  && typeof error === 'object'
+  && (error as { code?: unknown }).code === 'EXTERNAL_WRITE_LEASE_ACTIVE',
+);
 
 const ensureSettingsShape = (raw: Partial<AppSettings>): AppSettings => {
   const normalized = normalizeSettings(raw).settings satisfies AppSettings;
   return {
-    ...DEFAULT_SETTINGS,
     ...normalized,
     ai: {
-      ...DEFAULT_AI_SETTINGS,
-      ...(DEFAULT_SETTINGS.ai ?? {}),
-      ...(normalized.ai ?? {}),
-      replyLength: normalized.ai?.replyLength ?? 'detailed',
+      ...normalized.ai,
+      baseUrl: normalized.ai.baseUrl,
+      model: normalized.ai.model,
+      replyLength: normalized.ai.replyLength ?? 'detailed',
     },
   };
 };
@@ -153,19 +149,53 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
 
   const settingsRef = useRef<AppSettings | null>(null);
   const lastCommittedSettingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const inFlightSettingsPatchRef = useRef<AppSettingsPatch | null>(null);
   const webSearchRef = useRef<AIWebSearchSettingsConfig>(DEFAULT_WEB_SEARCH_CONFIG);
+  const lastCommittedWebSearchRef = useRef<AIWebSearchSettingsConfig>(DEFAULT_WEB_SEARCH_CONFIG);
+  const inFlightWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsConfig> | null>(null);
   const queuedSettingsPatchRef = useRef<AppSettingsPatch | null>(null);
-  const pendingErrorCallbacksRef = useRef<Array<() => void>>([]);
-  const queuedWebSearchDirtyRef = useRef(false);
-  const queuedWebSearchSnapshotRef = useRef<AIWebSearchSettingsConfig | null>(null);
+  const pendingErrorCallbacksRef = useRef<Array<(revertedSettings: AppSettings) => void>>([]);
+  const queuedWebSearchPatchRef = useRef<Partial<AIWebSearchSettingsConfig> | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const statusResetTimerRef = useRef<number | null>(null);
   const writeQueueRef = useRef<Promise<boolean> | null>(null);
-  const lastBatchSucceededRef = useRef(true);
+  const hasUnrevertedFailureRef = useRef(false);
+  const dirtyReportedRef = useRef(false);
   const sessionEpochRef = useRef(0);
   const mountedRef = useRef(true);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+
+  const markDirty = useCallback(() => {
+    if (!dirtyReportedRef.current) {
+      dirtyReportedRef.current = true;
+      markRendererDirty(SETTINGS_CENTER_DIRTY_SOURCE_ID, SETTINGS_CENTER_DIRTY_LABEL);
+    }
+  }, []);
+
+  const clearDirty = useCallback(() => {
+    if (dirtyReportedRef.current) {
+      dirtyReportedRef.current = false;
+      clearRendererDirty(SETTINGS_CENTER_DIRTY_SOURCE_ID);
+    }
+  }, []);
+
+  const buildDisplayedSettings = useCallback((committed: AppSettings): AppSettings => {
+    const withInFlight = applySettingsPatchOptimistically(
+      committed,
+      inFlightSettingsPatchRef.current,
+    );
+    return applySettingsPatchOptimistically(withInFlight, queuedSettingsPatchRef.current);
+  }, []);
+
+  const buildDisplayedWebSearch = useCallback(
+    (committed: AIWebSearchSettingsConfig): AIWebSearchSettingsConfig => ({
+      ...committed,
+      ...(inFlightWebSearchPatchRef.current ?? {}),
+      ...(queuedWebSearchPatchRef.current ?? {}),
+    }),
+    [],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -180,8 +210,9 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         window.clearTimeout(statusResetTimerRef.current);
         statusResetTimerRef.current = null;
       }
+      clearDirty();
     };
-  }, []);
+  }, [clearDirty]);
 
   const clearDebounceTimer = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -213,13 +244,13 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
   const hydrateSettings = useCallback((rawSettings: Partial<AppSettings>): AppSettings => {
     const normalized = ensureSettingsShape(rawSettings);
     lastCommittedSettingsRef.current = normalized;
-    const replayed = applySettingsPatchOptimistically(normalized, queuedSettingsPatchRef.current);
+    const replayed = buildDisplayedSettings(normalized);
     settingsRef.current = replayed;
     if (mountedRef.current) {
       setSettings(replayed);
     }
     return replayed;
-  }, []);
+  }, [buildDisplayedSettings]);
 
   const hydrateWebSearchConfig = useCallback((config?: Partial<AIWebSearchSettingsConfig> | null) => {
     const next: AIWebSearchSettingsConfig = {
@@ -227,21 +258,41 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       provider: config?.provider === 'native' ? 'native' : 'tavily',
       endpoint: typeof config?.endpoint === 'string' ? config.endpoint : '',
     };
-    webSearchRef.current = next;
+    lastCommittedWebSearchRef.current = next;
+    const replayed = buildDisplayedWebSearch(next);
+    webSearchRef.current = replayed;
     if (mountedRef.current) {
-      setWebSearchConfig(next);
+      setWebSearchConfig(replayed);
     }
-  }, []);
+  }, [buildDisplayedWebSearch]);
 
   const applyExternalSnapshot = useCallback((rawSettings: Partial<AppSettings>) => {
     const normalized = ensureSettingsShape(rawSettings);
     lastCommittedSettingsRef.current = normalized;
-    const replayed = applySettingsPatchOptimistically(normalized, queuedSettingsPatchRef.current);
+    const replayed = buildDisplayedSettings(normalized);
     settingsRef.current = replayed;
     if (mountedRef.current) {
       setSettings(replayed);
     }
-  }, []);
+  }, [buildDisplayedSettings]);
+
+  const applyExternalZoomFactor = useCallback((factor: number) => {
+    if (!settingsRef.current) return;
+    const base = lastCommittedSettingsRef.current;
+    const nextCommitted = ensureSettingsShape({
+      ...base,
+      interface: {
+        ...base.interface,
+        uiZoomFactor: factor,
+      },
+    });
+    lastCommittedSettingsRef.current = nextCommitted;
+    const replayed = buildDisplayedSettings(nextCommitted);
+    settingsRef.current = replayed;
+    if (mountedRef.current) {
+      setSettings(replayed);
+    }
+  }, [buildDisplayedSettings]);
 
   const drainWriteQueue = useCallback(async (): Promise<boolean> => {
     const epoch = sessionEpochRef.current;
@@ -254,27 +305,30 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       return priorOk;
     }
 
-    if (!queuedSettingsPatchRef.current && !queuedWebSearchDirtyRef.current) {
-      return priorOk && lastBatchSucceededRef.current;
+    if (!queuedSettingsPatchRef.current && !queuedWebSearchPatchRef.current) {
+      if (debounceTimerRef.current === null) {
+        clearDirty();
+      }
+      return priorOk && !hasUnrevertedFailureRef.current;
     }
 
     const runLoop = async (): Promise<boolean> => {
       let allSucceeded = true;
+      const hasUnrevertedFailure = false;
       let latestErrorMessage: string | null = null;
+      markDirty();
       clearStatusResetTimer();
       if (mountedRef.current && epoch === sessionEpochRef.current) {
         setSaveStatus('saving');
       }
 
-      while (queuedSettingsPatchRef.current || queuedWebSearchDirtyRef.current) {
+      while (queuedSettingsPatchRef.current || queuedWebSearchPatchRef.current) {
         if (epoch !== sessionEpochRef.current) {
-          return allSucceeded;
+          return !hasUnrevertedFailure;
         }
 
-        const shouldSaveWebSearch = queuedWebSearchDirtyRef.current;
-        const webSearchSnapshot = queuedWebSearchSnapshotRef.current;
-        queuedWebSearchDirtyRef.current = false;
-        queuedWebSearchSnapshotRef.current = null;
+        const batchWebSearchPatch = queuedWebSearchPatchRef.current;
+        queuedWebSearchPatchRef.current = null;
 
         const batchPatch = queuedSettingsPatchRef.current;
         const batchErrorCallbacks = pendingErrorCallbacksRef.current.splice(
@@ -283,23 +337,54 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         );
         queuedSettingsPatchRef.current = null;
 
-        if (shouldSaveWebSearch && webSearchSnapshot) {
+        if (batchWebSearchPatch) {
+          inFlightWebSearchPatchRef.current = batchWebSearchPatch;
+          const targetWebSearch: AIWebSearchSettingsConfig = {
+            ...lastCommittedWebSearchRef.current,
+            ...batchWebSearchPatch,
+          };
           try {
             const electronAPI = getElectronAPIWithAIStream();
             if (electronAPI?.aiWebSearchSaveConfig) {
               const payload: AIWebSearchSettingsConfig = {
-                enabled: webSearchSnapshot.enabled === true,
-                provider: webSearchSnapshot.provider === 'native' ? 'native' : 'tavily',
-                ...(webSearchSnapshot.endpoint && webSearchSnapshot.endpoint.trim()
-                  ? { endpoint: webSearchSnapshot.endpoint.trim() }
+                enabled: targetWebSearch.enabled === true,
+                provider: targetWebSearch.provider === 'native' ? 'native' : 'tavily',
+                ...(targetWebSearch.endpoint && targetWebSearch.endpoint.trim()
+                  ? { endpoint: targetWebSearch.endpoint.trim() }
                   : {}),
               };
               await electronAPI.aiWebSearchSaveConfig(payload);
             }
+            inFlightWebSearchPatchRef.current = null;
+            if (epoch !== sessionEpochRef.current) {
+              return !hasUnrevertedFailure;
+            }
+            const committedWebSearch: AIWebSearchSettingsConfig = {
+              enabled: targetWebSearch.enabled === true,
+              provider: targetWebSearch.provider === 'native' ? 'native' : 'tavily',
+              endpoint: typeof targetWebSearch.endpoint === 'string'
+                ? targetWebSearch.endpoint.trim()
+                : '',
+            };
+            lastCommittedWebSearchRef.current = committedWebSearch;
+            const nextDisplayWebSearch = buildDisplayedWebSearch(committedWebSearch);
+            webSearchRef.current = nextDisplayWebSearch;
+            if (mountedRef.current) {
+              setWebSearchConfig(nextDisplayWebSearch);
+            }
           } catch (error) {
+            inFlightWebSearchPatchRef.current = null;
+            if (epoch !== sessionEpochRef.current) {
+              return !hasUnrevertedFailure;
+            }
             allSucceeded = false;
             latestErrorMessage = '联网搜索配置保存失败';
-            if (epoch === sessionEpochRef.current && mountedRef.current) {
+            const revertedWebSearch = buildDisplayedWebSearch(lastCommittedWebSearchRef.current);
+            webSearchRef.current = revertedWebSearch;
+            if (mountedRef.current) {
+              setWebSearchConfig(revertedWebSearch);
+            }
+            if (!isExternalWriteLeaseError(error) && mountedRef.current) {
               onErrorRef.current?.(latestErrorMessage);
             }
             void error;
@@ -307,14 +392,16 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         }
 
         if (epoch !== sessionEpochRef.current) {
-          return allSucceeded;
+          return !hasUnrevertedFailure;
         }
 
         if (batchPatch) {
+          inFlightSettingsPatchRef.current = batchPatch;
           try {
             const result = await saveSettings(batchPatch);
+            inFlightSettingsPatchRef.current = null;
             if (epoch !== sessionEpochRef.current) {
-              return allSucceeded;
+              return !hasUnrevertedFailure;
             }
             const rawResultSettings = result?.settings;
             const committed = isFullSettingsSnapshot(rawResultSettings)
@@ -326,33 +413,28 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
                 ),
               );
             lastCommittedSettingsRef.current = committed;
-            const nextDisplay = applySettingsPatchOptimistically(
-              committed,
-              queuedSettingsPatchRef.current,
-            );
+            const nextDisplay = buildDisplayedSettings(committed);
             settingsRef.current = nextDisplay;
             if (mountedRef.current) {
               setSettings(nextDisplay);
             }
           } catch (error) {
+            inFlightSettingsPatchRef.current = null;
             if (epoch !== sessionEpochRef.current) {
-              return false;
+              return !hasUnrevertedFailure;
             }
             allSucceeded = false;
             const friendly = toAppUserFriendlyError(error, '设置保存失败，请稍后重试');
             latestErrorMessage = friendly;
-            const reverted = applySettingsPatchOptimistically(
-              lastCommittedSettingsRef.current,
-              queuedSettingsPatchRef.current,
-            );
+            const reverted = buildDisplayedSettings(lastCommittedSettingsRef.current);
             settingsRef.current = reverted;
             if (mountedRef.current) {
               setSettings(reverted);
             }
             for (const callback of batchErrorCallbacks) {
-              callback();
+              callback(reverted);
             }
-            if (mountedRef.current) {
+            if (!isExternalWriteLeaseError(error) && mountedRef.current) {
               onErrorRef.current?.(friendly);
             }
           }
@@ -360,17 +442,17 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       }
 
       if (epoch !== sessionEpochRef.current) {
-        return allSucceeded;
+        return !hasUnrevertedFailure;
       }
 
-      lastBatchSucceededRef.current = allSucceeded;
+      hasUnrevertedFailureRef.current = hasUnrevertedFailure;
       if (allSucceeded) {
         markJustSaved();
       } else if (mountedRef.current) {
         setSaveError(latestErrorMessage ?? '设置保存失败，请稍后重试');
         setSaveStatus('error');
       }
-      return allSucceeded;
+      return !hasUnrevertedFailure;
     };
 
     const promise = runLoop();
@@ -381,8 +463,24 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       if (writeQueueRef.current === promise) {
         writeQueueRef.current = null;
       }
+      if (
+        !queuedSettingsPatchRef.current
+        && !queuedWebSearchPatchRef.current
+        && !inFlightSettingsPatchRef.current
+        && !inFlightWebSearchPatchRef.current
+        && debounceTimerRef.current === null
+      ) {
+        clearDirty();
+      }
     }
-  }, [clearStatusResetTimer, markJustSaved]);
+  }, [
+    buildDisplayedSettings,
+    buildDisplayedWebSearch,
+    clearDirty,
+    clearStatusResetTimer,
+    markDirty,
+    markJustSaved,
+  ]);
 
   const flushPendingSaves = useCallback(async (): Promise<boolean> => {
     clearDebounceTimer();
@@ -404,19 +502,20 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       if (options.onError) {
         pendingErrorCallbacksRef.current.push(options.onError);
       }
+      markDirty();
     }
 
     if (options.webSearchPatch) {
-      const nextWebSearch: AIWebSearchSettingsConfig = {
-        ...webSearchRef.current,
+      queuedWebSearchPatchRef.current = {
+        ...(queuedWebSearchPatchRef.current ?? {}),
         ...options.webSearchPatch,
       };
+      const nextWebSearch = buildDisplayedWebSearch(lastCommittedWebSearchRef.current);
       webSearchRef.current = nextWebSearch;
       if (mountedRef.current) {
         setWebSearchConfig(nextWebSearch);
       }
-      queuedWebSearchDirtyRef.current = true;
-      queuedWebSearchSnapshotRef.current = nextWebSearch;
+      markDirty();
     }
 
     if (options.immediate) {
@@ -430,25 +529,34 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       debounceTimerRef.current = null;
       void drainWriteQueue();
     }, AUTOSAVE_DEBOUNCE_MS);
-  }, [clearDebounceTimer, drainWriteQueue]);
+  }, [buildDisplayedWebSearch, clearDebounceTimer, drainWriteQueue, markDirty]);
 
   const hasPendingWork = useCallback((): boolean => (
     queuedSettingsPatchRef.current !== null
-    || queuedWebSearchDirtyRef.current
+    || queuedWebSearchPatchRef.current !== null
+    || inFlightSettingsPatchRef.current !== null
+    || inFlightWebSearchPatchRef.current !== null
     || writeQueueRef.current !== null
   ), []);
 
-  const resetAutosaveState = useCallback(() => {
+  const cancelPendingAutosave = useCallback(() => {
     sessionEpochRef.current += 1;
     clearDebounceTimer();
     clearStatusResetTimer();
     queuedSettingsPatchRef.current = null;
+    inFlightSettingsPatchRef.current = null;
     pendingErrorCallbacksRef.current = [];
-    queuedWebSearchDirtyRef.current = false;
-    queuedWebSearchSnapshotRef.current = null;
-    lastBatchSucceededRef.current = true;
+    queuedWebSearchPatchRef.current = null;
+    inFlightWebSearchPatchRef.current = null;
+    clearDirty();
+  }, [clearDebounceTimer, clearDirty, clearStatusResetTimer]);
+
+  const resetAutosaveState = useCallback(() => {
+    cancelPendingAutosave();
+    hasUnrevertedFailureRef.current = false;
     lastCommittedSettingsRef.current = DEFAULT_SETTINGS;
     settingsRef.current = null;
+    lastCommittedWebSearchRef.current = DEFAULT_WEB_SEARCH_CONFIG;
     webSearchRef.current = DEFAULT_WEB_SEARCH_CONFIG;
     if (mountedRef.current) {
       setSettings(null);
@@ -456,7 +564,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
       setSaveStatus('saved');
       setSaveError(null);
     }
-  }, [clearDebounceTimer, clearStatusResetTimer]);
+  }, [cancelPendingAutosave]);
 
   return {
     settings,
@@ -469,9 +577,11 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     hydrateSettings,
     hydrateWebSearchConfig,
     applyExternalSnapshot,
+    applyExternalZoomFactor,
     commitSettings,
     flushPendingSaves,
     hasPendingWork,
+    cancelPendingAutosave,
     resetAutosaveState,
   };
 };

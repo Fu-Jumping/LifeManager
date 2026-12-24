@@ -6,6 +6,16 @@ import { DEFAULT_SETTINGS } from '../../../services/db';
 import { computeSettingsSearchState } from '../settingsSearch';
 import UserOptionsDisplayTab from '../UserOptionsDisplayTab';
 
+const {
+  setAppearanceModeMock,
+  setThemeAccentMock,
+  setThemeTimeAutoMock,
+} = vi.hoisted(() => ({
+  setAppearanceModeMock: vi.fn(),
+  setThemeAccentMock: vi.fn(),
+  setThemeTimeAutoMock: vi.fn(),
+}));
+
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({
     colorModePref: 'light',
@@ -13,9 +23,9 @@ vi.mock('../../../context/ThemeContext', () => ({
     resolvedTheme: 'emerald',
     themeAccent: 'emerald',
     themeTimeAuto: false,
-    setAppearanceMode: vi.fn(),
-    setThemeAccent: vi.fn(),
-    setThemeTimeAuto: vi.fn(),
+    setAppearanceMode: setAppearanceModeMock,
+    setThemeAccent: setThemeAccentMock,
+    setThemeTimeAuto: setThemeTimeAutoMock,
   }),
 }));
 
@@ -134,5 +144,95 @@ describe('UserOptionsDisplayTab - uiZoomFactor stepper controls', () => {
     rerender(<Harness key="max" initialZoomFactor={2.0} />);
     await waitFor(() => expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('200%'));
     expect(screen.getByRole('button', { name: '放大界面' })).toBeDisabled();
+  });
+
+  it('PR1-11: catches setZoomFactor rejection and reverts liveZoomFactor without unhandled rejection', async () => {
+    const setZoomFactor = vi.fn(async () => {
+      throw new Error('ipc zoom failed');
+    });
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        getZoomFactor: vi.fn(async () => 1.1),
+        setZoomFactor,
+        onZoomChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    render(<Harness initialZoomFactor={1.1} />);
+    await waitFor(() => expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%'));
+
+    fireEvent.click(screen.getByRole('button', { name: '放大界面' }));
+    await waitFor(() => {
+      expect(setZoomFactor).toHaveBeenCalledWith(1.2, { silent: true });
+      expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('110%');
+    });
+  });
+
+  it('PR1-5: appearance onError callbacks revert ThemeProvider to revertedSettings snapshot instead of stale closures', async () => {
+    setAppearanceModeMock.mockReset();
+    setThemeAccentMock.mockReset();
+    setThemeTimeAutoMock.mockReset();
+
+    const committedSettings = {
+      ...DEFAULT_SETTINGS,
+      interface: {
+        ...DEFAULT_SETTINGS.interface,
+        colorModePref: 'light' as const,
+        themeAccent: 'emerald' as const,
+        themeTimeAuto: true,
+      },
+    };
+    const errorCallbacks: Array<(reverted: typeof committedSettings) => void> = [];
+    const onCommit = vi.fn((_patch, options?: { onError?: (reverted: typeof committedSettings) => void }) => {
+      if (options?.onError) {
+        errorCallbacks.push(options.onError);
+      }
+    });
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        getZoomFactor: vi.fn(async () => 1.1),
+        setZoomFactor: vi.fn(async (f: number) => f),
+        onZoomChanged: vi.fn(() => () => {}),
+      },
+    });
+
+    const { rerender } = render(
+      <UserOptionsDisplayTab
+        settings={committedSettings}
+        search={computeSettingsSearchState('')}
+        onCommit={onCommit}
+      />,
+    );
+
+    // Click dark, then simulate optimistic prop update to dark and rapid second click to schedule.
+    fireEvent.click(screen.getByRole('button', { name: /深色暖炭/ }));
+    rerender(
+      <UserOptionsDisplayTab
+        settings={{
+          ...committedSettings,
+          interface: { ...committedSettings.interface, colorModePref: 'dark' },
+        }}
+        search={computeSettingsSearchState('')}
+        onCommit={onCommit}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /昼夜自动/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /沃土/ }));
+
+    setAppearanceModeMock.mockClear();
+    setThemeAccentMock.mockClear();
+    setThemeTimeAutoMock.mockClear();
+
+    for (const cb of errorCallbacks) {
+      cb(committedSettings);
+    }
+
+    // Even the second rapid click callback rolls back to committed 'light', not intermediate 'dark'.
+    expect(setAppearanceModeMock).toHaveBeenLastCalledWith('light', { persist: false });
+    expect(setThemeAccentMock).toHaveBeenLastCalledWith('emerald', { persist: false });
+    expect(setThemeTimeAutoMock).toHaveBeenLastCalledWith(true, { persist: false });
   });
 });

@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
-import { mergeSettings } from '../shared/settings';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mergeSettings, mergeSettingsPatch, normalizeSettings } from '../shared/settings';
 import { createSettingsCommands } from './settings';
+import { resetRawDbSnapshotForTests } from '../services/dbSnapshot';
+import type { AppSettings, AppSettingsPatch } from '../types';
 import type { AIConnectionValidationResult } from '../shared/ai/providerTypes';
 
 const createValidationResult = (
@@ -238,5 +240,120 @@ describe('settings commands', () => {
 
     expect(persisted.schedule.dayStartHour).toBe(3);
     expect(persisted.general.exportPath).toBe('D:\\New');
+  });
+
+  describe('real desktop window.electronAPI.dbUpdate path (PR1-1 & PR1-2)', () => {
+    const originalElectronAPI = (window as { electronAPI?: Window['electronAPI'] }).electronAPI;
+
+    afterEach(() => {
+      resetRawDbSnapshotForTests();
+      if (originalElectronAPI === undefined) {
+        delete (window as { electronAPI?: Window['electronAPI'] }).electronAPI;
+      } else {
+        (window as { electronAPI?: Window['electronAPI'] }).electronAPI = originalElectronAPI;
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('emits explicit empty-string clears for exportPath, ai.baseUrl, and ai.model and persists across SQLite JSON round-trip', async () => {
+      let storedSettingsJson = JSON.stringify(
+        mergeSettings({
+          general: { username: '小满', exportPath: 'D:\\Exports' },
+          ai: {
+            providerPreset: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            model: 'gpt-4.1-mini',
+          },
+        }),
+      );
+
+      const dbRead = vi.fn(async () => ({
+        settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+      }));
+      const dbUpdate = vi.fn(async (key: string, value: unknown) => {
+        if (key === 'settings') {
+          const current = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+          const next = normalizeSettings(
+            mergeSettingsPatch(current, value as AppSettingsPatch),
+          ).settings;
+          storedSettingsJson = JSON.stringify(next);
+        }
+        return {
+          settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+        };
+      });
+
+      (window as { electronAPI?: unknown }).electronAPI = {
+        dbRead,
+        dbUpdate,
+      };
+      resetRawDbSnapshotForTests();
+
+      const commands = createSettingsCommands();
+
+      // 1. Clear general.exportPath ("恢复默认")
+      const afterClearExport = await commands.saveSettings({ general: { exportPath: '' } });
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', { general: { exportPath: '' } });
+      expect(afterClearExport.settings.general.exportPath).toBeUndefined();
+      expect(mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch).general.exportPath).toBeUndefined();
+
+      // 2. Clear ai.model and ai.baseUrl on openai preset
+      const afterClearAi = await commands.saveSettings({ ai: { baseUrl: '', model: '   ' } });
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', { ai: { baseUrl: '', model: '' } });
+      expect(afterClearAi.settings.ai.baseUrl).toBeUndefined();
+      expect(afterClearAi.settings.ai.model).toBeUndefined();
+      const afterAiReload = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      expect(afterAiReload.ai.baseUrl).toBeUndefined();
+      expect(afterAiReload.ai.model).toBeUndefined();
+
+      // 3. Switch to custom-openai-compatible (empty baseUrl + model) from populated state
+      await commands.saveSettings({
+        ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+      });
+      const afterSwitchCustom = await commands.saveSettings({
+        ai: {
+          providerPreset: 'custom-openai-compatible',
+          baseUrl: '',
+          model: '',
+          lastValidatedAt: null,
+          lastValidation: null,
+        },
+      });
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        ai: {
+          providerPreset: 'custom-openai-compatible',
+          baseUrl: '',
+          model: '',
+          lastValidatedAt: null,
+          lastValidation: null,
+        },
+      });
+      expect(afterSwitchCustom.settings.ai.providerPreset).toBe('custom-openai-compatible');
+      expect(afterSwitchCustom.settings.ai.baseUrl).toBeUndefined();
+      expect(afterSwitchCustom.settings.ai.model).toBeUndefined();
+      const reloadedCustom = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      expect(reloadedCustom.ai.baseUrl).toBeUndefined();
+      expect(reloadedCustom.ai.model).toBeUndefined();
+
+      // 4. Full-settings snapshot diff path also emits '' when clearing clearable string keys
+      await commands.saveSettings({
+        general: { exportPath: 'E:\\Backup' },
+        ai: { providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1' },
+      });
+      const currentFull = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      const clearedFull: AppSettings = {
+        ...currentFull,
+        general: { ...currentFull.general, exportPath: '' },
+        ai: { ...currentFull.ai, baseUrl: '', model: '' },
+      };
+      const afterFullDiff = await commands.saveSettings(clearedFull);
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        general: { exportPath: '' },
+        ai: { baseUrl: '', model: '' },
+      });
+      expect(afterFullDiff.settings.general.exportPath).toBeUndefined();
+      expect(afterFullDiff.settings.ai.baseUrl).toBeUndefined();
+      expect(afterFullDiff.settings.ai.model).toBeUndefined();
+    });
   });
 });

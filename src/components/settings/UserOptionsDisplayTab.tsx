@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '../../context/ThemeContext';
 import { isExternalAgentWriteBlocked } from '../../services/externalAgentLeaseState';
 import { DEFAULT_UI_ZOOM_FACTOR, normalizeUiZoomFactor } from '../../shared/settings';
@@ -88,6 +88,15 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   const [liveZoomFactor, setLiveZoomFactor] = useState<number>(() =>
     normalizeUiZoomFactor(settings.interface.uiZoomFactor ?? DEFAULT_UI_ZOOM_FACTOR),
   );
+  const isMountedRef = useRef(true);
+  const zoomRequestSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setLiveZoomFactor(
@@ -109,6 +118,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     }
 
     const dispose = api?.onZoomChanged?.(({ factor }) => {
+      zoomRequestSeqRef.current += 1;
       const normalized = normalizeUiZoomFactor(factor);
       setLiveZoomFactor(normalized);
       onExternalZoomChange?.(normalized);
@@ -123,13 +133,22 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   }, [onExternalZoomChange]);
 
   const applyZoomFactor = (nextFactor: number) => {
+    const prevFactor = liveZoomFactor;
     const normalized = normalizeUiZoomFactor(
       Math.round(Math.max(MIN_ZOOM_FACTOR, Math.min(MAX_ZOOM_FACTOR, nextFactor)) * 100) / 100,
     );
+    const reqSeq = ++zoomRequestSeqRef.current;
     setLiveZoomFactor(normalized);
     onExternalZoomChange?.(normalized);
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
-    void api?.setZoomFactor?.(normalized, { silent: true });
+    const promise = api?.setZoomFactor?.(normalized, { silent: true });
+    if (promise && typeof promise.catch === 'function') {
+      void promise.catch(() => {
+        if (!isMountedRef.current || zoomRequestSeqRef.current !== reqSeq) return;
+        setLiveZoomFactor(prevFactor);
+        onExternalZoomChange?.(prevFactor);
+      });
+    }
   };
 
   const activeColorModePref: ColorModePreference = settings.interface.colorModePref ?? colorModePref;
@@ -215,13 +234,14 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                     void setAppearanceMode(mode.id);
                     return;
                   }
-                  const prevMode = activeColorModePref;
                   void setAppearanceMode(mode.id, { persist: false });
                   onCommit(
                     { interface: { colorModePref: mode.id } },
                     {
                       immediate: true,
-                      onError: () => { void setAppearanceMode(prevMode, { persist: false }); },
+                      onError: (reverted) => {
+                        void setAppearanceMode(reverted.interface.colorModePref ?? 'light', { persist: false });
+                      },
                     },
                   );
                 }}
@@ -259,13 +279,14 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                   void setThemeTimeAuto(checked);
                   return;
                 }
-                const prevAuto = activeThemeTimeAuto;
                 void setThemeTimeAuto(checked, { persist: false });
                 onCommit(
                   { interface: { themeTimeAuto: checked } },
                   {
                     immediate: true,
-                    onError: () => { void setThemeTimeAuto(prevAuto, { persist: false }); },
+                    onError: (reverted) => {
+                      void setThemeTimeAuto(reverted.interface.themeTimeAuto ?? false, { persist: false });
+                    },
                   },
                 );
               }}
@@ -281,8 +302,6 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 void setThemeAccent(nextTheme);
                 return;
               }
-              const prevAccent = settings.interface.themeAccent ?? themeAccent;
-              const prevAuto = activeThemeTimeAuto;
               void setThemeAccent(nextTheme, { persist: false });
               onCommit(
                 {
@@ -294,9 +313,9 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 },
                 {
                   immediate: true,
-                  onError: () => {
-                    void setThemeAccent(prevAccent, { persist: false });
-                    if (prevAuto) {
+                  onError: (reverted) => {
+                    void setThemeAccent(reverted.interface.themeAccent ?? 'emerald', { persist: false });
+                    if (reverted.interface.themeTimeAuto) {
                       void setThemeTimeAuto(true, { persist: false });
                     }
                   },

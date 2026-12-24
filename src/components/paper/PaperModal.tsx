@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Tooltip } from 'antd';
 import { DSGhostButton, FigmaIcon, type DSGhostButtonProps } from '../design-system';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { paperFloatingPanelClassNames } from './paperFloatingPanel';
 import './PaperModal.css';
 
@@ -203,6 +204,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const normalActions = useMemo(() => headerActions.filter((action) => !action.danger), [headerActions]);
   const dangerActions = useMemo(() => headerActions.filter((action) => action.danger), [headerActions]);
   const titleId = useId();
+  const bodyScrollbar = useTransientScrollbar();
   const shellRef = useRef<HTMLElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -599,6 +601,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         ref={setShellRef}
         className={mergeClassNames(
           'paper-modal__shell',
+          fixedFooter && 'paper-modal__shell--fixed-footer',
           hideHeader && 'paper-modal__shell--frameless',
           shellHeight === 'fixed' && 'paper-modal__shell--fixed-height',
           isHeightTransitionReady && 'paper-modal__shell--height-transition-ready',
@@ -643,7 +646,11 @@ export const PaperModal: React.FC<PaperModalProps> = ({
           </header>
         ) : null}
 
-        <div ref={bodyRef} className={mergeClassNames('paper-modal__body transient-scrollbars', bodyClassName)}>
+        <div
+          ref={bodyRef}
+          className={mergeClassNames('paper-modal__body', bodyScrollbar.scrollbarClassName, bodyClassName)}
+          onScroll={bodyScrollbar.handleScroll}
+        >
           <PaperModalZIndexContext.Provider value={providedZIndex}>
             {children}
           </PaperModalZIndexContext.Provider>

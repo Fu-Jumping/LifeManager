@@ -290,4 +290,44 @@ describe('Paper components', () => {
     expect(shell).toHaveClass('paper-modal__shell--fixed-height');
     expect(shell.getAttribute('style') ?? '').not.toContain('height:');
   });
+
+  it('PR1-11 & HS-4: applies paper-modal__shell--fixed-footer on shell and toggles is-scrolling on body scroll', async () => {
+    const { act } = await import('@testing-library/react');
+    vi.useFakeTimers();
+
+    try {
+      render(
+        <PaperModal
+          open
+          title="无顶栏定底弹窗"
+          ariaLabel="无顶栏定底弹窗"
+          hideHeader
+          fixedFooter
+          footer={<button type="button">确定</button>}
+          onClose={vi.fn()}
+          dataTestId="frameless-fixed-footer-shell"
+        >
+          <div style={{ height: 1200 }}>超长内容</div>
+        </PaperModal>,
+      );
+
+      const shell = screen.getByTestId('frameless-fixed-footer-shell');
+      expect(shell).toHaveClass('paper-modal__shell--frameless');
+      expect(shell).toHaveClass('paper-modal__shell--fixed-footer');
+
+      const body = shell.querySelector('.paper-modal__body') as HTMLDivElement;
+      expect(body).toHaveClass('transient-scrollbars');
+      expect(body).not.toHaveClass('is-scrolling');
+
+      fireEvent.scroll(body);
+      expect(body).toHaveClass('is-scrolling');
+
+      act(() => {
+        vi.advanceTimersByTime(950);
+      });
+      expect(body).not.toHaveClass('is-scrolling');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -19,7 +19,9 @@ import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
 import {
   getExternalAgentLeaseState,
   setExternalAgentLeaseState,
+  subscribeExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
+import { hasVisibleAntdOverlay } from './utils/overlayVisibility';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
 import { SpectatorModeBanner } from './components/SpectatorModeBanner';
 import { registerGlobalToastHandler } from './services/globalToast';
@@ -537,6 +539,20 @@ const resolveHealthRecordActiveSection = (
     : 'sleep'
 );
 
+const hasDeferredFocusPending = (state: ExternalAgentLeaseState): boolean => {
+  const numericCount =
+    typeof state.deferredFocusCount === 'number' && Number.isFinite(state.deferredFocusCount)
+      ? Math.max(0, Math.floor(state.deferredFocusCount))
+      : 0;
+  const itemCount = Array.isArray(state.deferredFocusItems)
+    ? state.deferredFocusItems.length
+    : 0;
+  return Math.max(numericCount, itemCount) > 0;
+};
+
+const isLeaseBannerVisible = (state: ExternalAgentLeaseState): boolean =>
+  state.mode !== 'idle' || hasDeferredFocusPending(state);
+
 const AppInner: React.FC = () => {
   const visualPage = readVisualPreviewPage();
   const visualPreview = readVisualPreviewKind();
@@ -625,9 +641,17 @@ const AppInner: React.FC = () => {
   const [externalMutatedCount, setExternalMutatedCount] = useState(0);
   const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
   const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [hasSpectatorBanner, setHasSpectatorBanner] = useState(
-    () => getExternalAgentLeaseState().mode !== 'idle',
+  const [leaseBannerVisible, setLeaseBannerVisible] = useState(
+    () => isLeaseBannerVisible(getExternalAgentLeaseState()),
   );
+  const hasSpectatorBanner = leaseBannerVisible || Boolean(recentExternalReceipt);
+
+  useEffect(() => {
+    setLeaseBannerVisible(isLeaseBannerVisible(getExternalAgentLeaseState()));
+    return subscribeExternalAgentLeaseState((nextState) => {
+      setLeaseBannerVisible(isLeaseBannerVisible(nextState));
+    });
+  }, []);
 
   const { message: messageApi } = AntdApp.useApp();
   const {
@@ -705,11 +729,9 @@ const AppInner: React.FC = () => {
         mutatedCount,
         completedAt: new Date().toISOString(),
       });
-      setHasSpectatorBanner(true);
       receiptTimerRef.current = setTimeout(() => {
         receiptTimerRef.current = null;
         setRecentExternalReceipt(null);
-        setHasSpectatorBanner(getExternalAgentLeaseState().mode !== 'idle');
       }, 5_000);
     };
 
@@ -762,12 +784,8 @@ const AppInner: React.FC = () => {
       if (nextState.mode !== 'idle') {
         clearReceiptTimer();
         setRecentExternalReceipt(null);
-        setHasSpectatorBanner(true);
       } else if (previous.mode === 'active_write_lease' && previous.batchId) {
-        setHasSpectatorBanner(false);
         void showCompletionReceipt(previous);
-      } else {
-        setHasSpectatorBanner(Boolean(receiptTimerRef.current));
       }
 
       setExternalAgentLeaseState(nextState);
@@ -1085,8 +1103,27 @@ const AppInner: React.FC = () => {
     safeLocalStorageSetItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
   };
 
+  const restoreSidebarAfterAI = useCallback(() => {
+    if (prevCollapsedBeforeAIRef.current !== null) {
+      setCollapsed(prevCollapsedBeforeAIRef.current);
+      prevCollapsedBeforeAIRef.current = null;
+    }
+  }, []);
+
+  const prevCurrentKeyRef = useRef(currentKey);
+  useEffect(() => {
+    const prevKey = prevCurrentKeyRef.current;
+    prevCurrentKeyRef.current = currentKey;
+    if (prevKey === '11' && currentKey !== '11') {
+      restoreSidebarAfterAI();
+    }
+  }, [currentKey, restoreSidebarAfterAI]);
+
   const handleNavigate = (key: string) => {
     if (key === '10') {
+      if (currentKey === '11') {
+        restoreSidebarAfterAI();
+      }
       setNotesEntryMode('journals');
       setCurrentKey('9');
       return;
@@ -1110,9 +1147,8 @@ const AppInner: React.FC = () => {
         prevCollapsedBeforeAIRef.current = false;
         setCollapsed(true);
       }
-    } else if (currentKey === '11' && prevCollapsedBeforeAIRef.current !== null) {
-      setCollapsed(prevCollapsedBeforeAIRef.current);
-      prevCollapsedBeforeAIRef.current = null;
+    } else if (currentKey === '11') {
+      restoreSidebarAfterAI();
     }
 
     setCurrentKey(key);
@@ -1198,15 +1234,18 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   };
 
+  const showSplashRef = useRef(showSplash);
+  showSplashRef.current = showSplash;
   const isUserOptionsVisibleRef = useRef(isUserOptionsVisible);
   isUserOptionsVisibleRef.current = isUserOptionsVisible;
 
   useEffect(() => {
     const handleGlobalSettingsShortcut = (event: KeyboardEvent) => {
-      if (event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
+        if (showSplashRef.current || isUserOptionsVisibleRef.current) return;
+        if (hasVisibleAntdOverlay() || hasVisibleAntdOverlay('[role="dialog"]')) return;
         event.preventDefault();
-        if (isUserOptionsVisibleRef.current) return;
         openUserOptions('profile');
       }
     };
@@ -1439,7 +1478,6 @@ const AppInner: React.FC = () => {
       receiptTimerRef.current = null;
     }
     setRecentExternalReceipt(null);
-    setHasSpectatorBanner(getExternalAgentLeaseState().mode !== 'idle');
   }, []);
 
   const handleUndoRecentExternalReceipt = useCallback(async (batchId: string) => {
@@ -1652,6 +1690,9 @@ const AppInner: React.FC = () => {
 
   const handleToggleQuickColorMode = async () => {
     const result = await toggleTempColorMode();
+    if (result.blocked) {
+      return;
+    }
     void messageApi.open({
       key: 'appearance-mode-toggle',
       type: 'info',

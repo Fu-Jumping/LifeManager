@@ -1,9 +1,10 @@
 import { App as AntdApp } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeSettingsWithBase, normalizeSettings } from '../shared/settings';
 import {
+  getDirtyRendererState,
   resetExternalAgentLeaseStateForTests,
   setExternalAgentLeaseState,
 } from '../services/externalAgentLeaseState';
@@ -346,20 +347,36 @@ describe('UserOptionsModal redesign behaviors', () => {
     expect(settingsFixture.current.ai.weeklyReflectionSchedule.lastPromptedDate).toBe('2026-12-20');
   });
 
-  it('persists cleared ai model and empty custom provider baseUrl cleanly through mergeSettingsWithBase', async () => {
+  it('persists cleared ai model and empty custom provider baseUrl cleanly through mergeSettingsWithBase and JSON round-trip (PR1-2)', async () => {
+    saveSettingsMock.mockImplementation(async (patch) => {
+      const merged = mergeSettingsWithBase(
+        normalizeSettings(settingsFixture.current).settings,
+        patch,
+      );
+      const roundTripped = normalizeSettings(JSON.parse(JSON.stringify(merged)));
+      settingsFixture.current = roundTripped.settings;
+      return roundTripped;
+    });
+
     render(
       <AntdApp>
         <UserOptionsModal visible onClose={() => undefined} initialTab="ai" />
       </AntdApp>,
     );
 
+    const baseUrlInput = await screen.findByLabelText('AI Base URL');
     const modelInput = await screen.findByLabelText('AI Model');
+    expect(baseUrlInput).toHaveValue('https://api.openai.com/v1');
     expect(modelInput).toHaveValue('gpt-4.1-mini');
+
     fireEvent.change(modelInput, { target: { value: '' } });
+    fireEvent.change(baseUrlInput, { target: { value: '' } });
 
     await waitFor(() => {
       expect(settingsFixture.current.ai.model).toBeUndefined();
+      expect(settingsFixture.current.ai.baseUrl).toBeUndefined();
       expect(modelInput).toHaveValue('');
+      expect(baseUrlInput).toHaveValue('');
     }, { timeout: 2500 });
 
     const providerCombobox = screen.getByRole('combobox', { name: '提供商' });
@@ -370,6 +387,8 @@ describe('UserOptionsModal redesign behaviors', () => {
       expect(settingsFixture.current.ai.providerPreset).toBe('custom-openai-compatible');
       expect(settingsFixture.current.ai.baseUrl).toBeUndefined();
       expect(settingsFixture.current.ai.model).toBeUndefined();
+      expect(baseUrlInput).toHaveValue('');
+      expect(modelInput).toHaveValue('');
     });
   });
 
@@ -533,5 +552,271 @@ describe('UserOptionsModal redesign behaviors', () => {
         }),
       );
     });
+  });
+
+  it('PR1-3 & PR1-10: settings-paper.css enforces [hidden] display:none, visible-sibling card borders, and real DSInput wrapper selectors', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync('src/components/settings/settings-paper.css', 'utf8');
+
+    expect(css).toMatch(/\.user-options-paper \[hidden\]\s*\{[^}]*display:\s*none !important/);
+    expect(css).toContain('.set-card > :not([hidden]) ~ :not([hidden])');
+    expect(css).toContain('.input-with-counter .lm-ds-input-wrap');
+    expect(css).toContain('.input-with-eye .lm-ds-input-wrap');
+    expect(css).not.toMatch(/\.input-with-(?:counter|eye)\s+\.lm-ds-input\s*\{/);
+    expect(css).not.toContain('.mini-toggle-row:nth-child(odd)');
+  });
+
+  it('PR1-4: typing and clearing search does not reset activeTab back to initialTab', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const aiTab = await screen.findByRole('tab', { name: /AI 助手/ });
+    const profileTab = screen.getByRole('tab', { name: /通用/ });
+    fireEvent.click(aiTab);
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+
+    const searchInput = screen.getByLabelText('搜索设置项');
+    fireEvent.change(searchInput, { target: { value: '模型' } });
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+    expect(profileTab).toHaveAttribute('aria-selected', 'false');
+
+    fireEvent.change(searchInput, { target: { value: '' } });
+    await act(async () => {
+      await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    });
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+    expect(profileTab).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('PR1-6: external zoom updates do not poison lastCommittedSettingsRef with uncommitted edits', async () => {
+    let zoomListener: ((payload: { factor: number; percent: number; silent?: boolean }) => void) | null = null;
+    (window as { electronAPI?: unknown }).electronAPI = {
+      getAppVersion: vi.fn(async () => '2.3.0'),
+      getZoomFactor: vi.fn(async () => 1.1),
+      setZoomFactor: vi.fn(async (f: number) => f),
+      onZoomChanged: vi.fn((cb) => {
+        zoomListener = cb;
+        return () => { zoomListener = null; };
+      }),
+    };
+    saveSettingsMock.mockRejectedValueOnce(new Error('disk error'));
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    expect(usernameInput).toHaveValue('小满');
+
+    // Type optimistic edit (debounced), then receive external zoom change before save runs.
+    fireEvent.change(usernameInput, { target: { value: '未提交昵称' } });
+    expect(usernameInput).toHaveValue('未提交昵称');
+
+    act(() => {
+      zoomListener?.({ factor: 1.3, percent: 130 });
+    });
+
+    // When the pending save fails, username must revert to committed '小满' while keeping zoom 130%.
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ general: { username: '未提交昵称' } });
+      expect(usernameInput).toHaveValue('小满');
+    }, { timeout: 2500 });
+    expect(screen.getByTestId('zoom-value-display')).toHaveTextContent('130%');
+  });
+
+  it('PR1-7: reverts webSearchConfig toggle on aiWebSearchSaveConfig failure so later saves do not mask it', async () => {
+    const aiWebSearchSaveConfig = vi.fn().mockRejectedValueOnce(new Error('write failed'));
+    (window as { electronAPI?: unknown }).electronAPI = {
+      getAppVersion: vi.fn(async () => '2.3.0'),
+      aiWebSearchReadConfig: vi.fn(async () => ({ enabled: false, provider: 'tavily', endpoint: '' })),
+      aiSearchSecretRead: vi.fn(async () => ({ apiKey: null, status: { hasKey: false, storageMode: 'safe-storage', canPersist: true, secretVersion: 0 } })),
+      aiWebSearchSaveConfig,
+    };
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const webSearchSwitch = await screen.findByLabelText('启用联网搜索');
+    expect(webSearchSwitch).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(webSearchSwitch);
+    await waitFor(() => {
+      expect(aiWebSearchSaveConfig).toHaveBeenCalledTimes(1);
+      expect(webSearchSwitch).toHaveAttribute('aria-checked', 'false');
+    });
+
+    // Subsequent successful settings edit should keep webSearchSwitch reverted (false).
+    const usernameInput = screen.getByLabelText('昵称');
+    fireEvent.change(usernameInput, { target: { value: '新昵称' } });
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ general: { username: '新昵称' } });
+    }, { timeout: 2500 });
+    expect(webSearchSwitch).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('PR1-8: aborts connection validation when API key save fails and guards finalizeClose against concurrent re-entry', async () => {
+    const aiSecretSave = vi.fn().mockRejectedValueOnce(new Error('keychain locked'));
+    const aiValidateConnection = vi.fn();
+    (window as { electronAPI?: unknown }).electronAPI = {
+      getAppVersion: vi.fn(async () => '2.3.0'),
+      aiSecretRead: vi.fn(async () => ({
+        apiKey: null,
+        status: { hasKey: false, storageMode: 'safe-storage', canPersist: true, secretVersion: 0 },
+      })),
+      aiSecretReadStatus: vi.fn(async () => ({
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 0,
+      })),
+      aiSecretSave,
+      aiValidateConnection,
+    };
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-fail-key' } });
+    fireEvent.click(screen.getByTestId('ai-settings-validate-connection'));
+
+    await waitFor(() => {
+      expect(aiSecretSave).toHaveBeenCalledWith('sk-fail-key');
+    });
+    expect(aiValidateConnection).not.toHaveBeenCalled();
+
+    // Now make save resolve asynchronously and double-click Close; onClose must only fire once.
+    let resolveSave: ((v: unknown) => void) | null = null;
+    aiSecretSave.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSave = resolve; }),
+    );
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-ok-key' } });
+    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+    fireEvent.click(closeBtn);
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => {
+      expect(aiSecretSave).toHaveBeenCalledWith('sk-ok-key');
+    });
+    await act(async () => {
+      resolveSave?.({ hasKey: true, storageMode: 'safe-storage', canPersist: true, secretVersion: 2 });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('PR1-9: allows / search shortcut from radio/range controls, blocks / over stacked modal, and guards SettingsStepper IME Enter', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const searchInput = await screen.findByLabelText('搜索设置项');
+    const calmRadio = screen.getByRole('radio', { name: '克制' });
+    calmRadio.focus();
+    fireEvent.keyDown(calmRadio, { key: '/' });
+    expect(document.activeElement).toBe(searchInput);
+
+    const volumeRange = screen.getByLabelText('提示音音量');
+    volumeRange.focus();
+    fireEvent.keyDown(volumeRange, { key: '/' });
+    expect(document.activeElement).toBe(searchInput);
+
+    // Stacked modal must block / from stealing focus behind it.
+    calmRadio.focus();
+    const fakeStacked = document.createElement('div');
+    fakeStacked.className = 'paper-modal--stack-top';
+    document.body.appendChild(fakeStacked);
+    try {
+      fireEvent.keyDown(calmRadio, { key: '/' });
+      expect(document.activeElement).not.toBe(searchInput);
+    } finally {
+      fakeStacked.remove();
+    }
+
+    // SettingsStepper ignores Enter during IME composition (keyCode 229).
+    saveSettingsMock.mockClear();
+    const roundsInput = screen.getByLabelText('每组专注轮数');
+    fireEvent.focus(roundsInput);
+    fireEvent.keyDown(roundsInput, { key: 'Enter', keyCode: 229 });
+    expect(saveSettingsMock).not.toHaveBeenCalled();
+  });
+
+  it('PR1-11: preserves displayed username during close fade-out instead of flashing to DEFAULT_SETTINGS', async () => {
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    expect(usernameInput).toHaveValue('小满');
+
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    // Immediately after visible becomes false (within the 560ms close fade-out), value must not snap to default '用户'.
+    expect(screen.getByLabelText('昵称')).toHaveValue('小满');
+  });
+
+  it('EXT-15: reports renderer dirty state during autosave, suppresses duplicate lease toast, and closes cleanly after lease rollback', async () => {
+    const leaseError = Object.assign(new Error('当前处于只读观战模式'), {
+      code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+    });
+    saveSettingsMock.mockRejectedValueOnce(leaseError);
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('settings-center');
+
+    fireEvent.change(usernameInput, { target: { value: '租约冲突编辑' } });
+    // Dirty during 350ms debounce window
+    expect(getDirtyRendererState().dirtySourceIds).toContain('settings-center');
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ general: { username: '租约冲突编辑' } });
+      expect(usernameInput).toHaveValue('小满');
+    }, { timeout: 2500 });
+
+    // Dirty cleared after rollback
+    expect(getDirtyRendererState().dirtySourceIds).not.toContain('settings-center');
+
+    // No duplicate error toast emitted (only settings-save-status shows the error, no ant-message-error).
+    expect(document.querySelector('.ant-message-error')).toBeNull();
+
+    // Closing must succeed directly without showing a false "部分设置保存失败" confirm dialog.
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText('部分设置保存失败，是否仍要关闭？')).not.toBeInTheDocument();
   });
 });

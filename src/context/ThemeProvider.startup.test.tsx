@@ -381,4 +381,114 @@ describe('ThemeProvider startup theme bootstrap', () => {
     expect((dayjs.Ls['zh-cn'] as { weekStart?: number }).weekStart).toBe(1);
     expect(dayjs('2026-05-10').startOf('week').format('YYYY-MM-DD')).toBe('2026-05-04');
   });
+
+  it('PR1-5 & HS-13: allows persist:false local rollback during external write lease and marks blocked toggleTempColorMode', async () => {
+    const { act, fireEvent } = await import('@testing-library/react');
+    const {
+      resetExternalAgentLeaseStateForTests,
+      setExternalAgentLeaseState,
+    } = await import('../services/externalAgentLeaseState');
+    const { registerGlobalToastHandler } = await import('../services/globalToast');
+
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+    let lastToggleResult: { mode: string; message: string; isTempOverride: boolean; blocked?: boolean } | null = null;
+
+    const RollbackProbe = () => {
+      const {
+        colorModePref,
+        themeAccent,
+        themeTimeAuto,
+        setAppearanceMode,
+        setThemeAccent,
+        setThemeTimeAuto,
+        toggleTempColorMode,
+      } = useTheme();
+      return (
+        <div>
+          <div data-testid="probe-mode">{colorModePref}</div>
+          <div data-testid="probe-accent">{themeAccent}</div>
+          <div data-testid="probe-auto">{String(themeTimeAuto)}</div>
+          <button
+            type="button"
+            data-testid="rollback-preview-btn"
+            onClick={() => {
+              void setAppearanceMode('dark', { persist: false });
+              void setThemeAccent('soil', { persist: false });
+              void setThemeTimeAuto(true, { persist: false });
+            }}
+          >
+            rollback
+          </button>
+          <button
+            type="button"
+            data-testid="persisted-write-btn"
+            onClick={() => void setAppearanceMode('dark')}
+          >
+            persist-write
+          </button>
+          <button
+            type="button"
+            data-testid="quick-toggle-btn"
+            onClick={() => void toggleTempColorMode().then((res) => { lastToggleResult = res; })}
+          >
+            toggle
+          </button>
+        </div>
+      );
+    };
+
+    try {
+      setExternalAgentLeaseState({
+        mode: 'active_write_lease',
+        leaseId: 'lease-1',
+        batchId: 'batch-1',
+        clientId: 'claude',
+        clientDisplayName: 'Claude',
+        currentActionSummary: '整理任务',
+        startedAt: '2026-12-24T10:00:00.000Z',
+        lastHeartbeatAt: '2026-12-24T10:00:00.000Z',
+        expiresAt: '2026-12-24T10:05:00.000Z',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+
+      const view = render(
+        <ThemeProvider>
+          <RollbackProbe />
+        </ThemeProvider>,
+      );
+
+      // 1. Persisted write is blocked by lease and emits a warning toast.
+      fireEvent.click(view.getByTestId('persisted-write-btn'));
+      expect(view.getByTestId('probe-mode')).toHaveTextContent('light');
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+
+      // 2. persist: false preview/rollback is NOT blocked and emits no toast.
+      toastSpy.mockClear();
+      fireEvent.click(view.getByTestId('rollback-preview-btn'));
+      expect(view.getByTestId('probe-mode')).toHaveTextContent('dark');
+      expect(view.getByTestId('probe-accent')).toHaveTextContent('soil');
+      expect(view.getByTestId('probe-auto')).toHaveTextContent('true');
+      expect(toastSpy).not.toHaveBeenCalled();
+      expect(window.electronAPI?.dbUpdate).not.toHaveBeenCalled();
+
+      // 3. HS-13: toggleTempColorMode returns blocked: true in light/dark mode during lease.
+      await act(async () => {
+        fireEvent.click(view.getByTestId('quick-toggle-btn'));
+        await Promise.resolve();
+      });
+      expect(lastToggleResult).toMatchObject({
+        blocked: true,
+        message: expect.stringContaining('只读观战模式'),
+      });
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterToast();
+      resetExternalAgentLeaseStateForTests();
+    }
+  });
 });

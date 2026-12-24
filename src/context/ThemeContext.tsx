@@ -18,6 +18,7 @@ export interface ToggleColorModeResult {
   mode: ResolvedColorMode;
   message: string;
   isTempOverride: boolean;
+  blocked?: boolean;
 }
 
 export interface ThemeUpdateOptions {

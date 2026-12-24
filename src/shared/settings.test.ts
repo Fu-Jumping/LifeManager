@@ -413,4 +413,39 @@ describe('shared settings normalization', () => {
     expect(cleared.ai.baseUrl).toBeUndefined();
     expect(cleared.ai.model).toBeUndefined();
   });
+
+  it('PR1-2: never resurrects default OpenAI baseUrl after normalizeSettings or JSON/SQLite round-trip', () => {
+    // Fresh DB & partial AI patches without explicit providerPreset/baseUrl keep OpenAI default.
+    expect(mergeSettings(undefined).ai.baseUrl).toBe('https://api.openai.com/v1');
+    expect(normalizeSettings({}).settings.ai.baseUrl).toBe('https://api.openai.com/v1');
+    expect(mergeSettings({ ai: { replyLength: 'concise' } }).ai.baseUrl).toBe('https://api.openai.com/v1');
+
+    // Switching to custom-openai-compatible with cleared baseUrl/model must survive normalize + JSON round-trip.
+    const initial = normalizeSettings({}).settings;
+    const customCleared = mergeSettingsWithBase(initial, {
+      general: { exportPath: '' },
+      ai: {
+        providerPreset: 'custom-openai-compatible',
+        baseUrl: '',
+        model: '',
+      },
+    });
+    expect(normalizeSettings(customCleared).settings.ai.baseUrl).toBeUndefined();
+    const customJsonRoundTrip = JSON.parse(JSON.stringify(customCleared)) as AppSettingsPatch;
+    const customRehydrated = normalizeSettings(customJsonRoundTrip).settings;
+    expect(customRehydrated.ai.providerPreset).toBe('custom-openai-compatible');
+    expect(customRehydrated.ai.baseUrl).toBeUndefined();
+    expect(customRehydrated.ai.model).toBeUndefined();
+    expect(customRehydrated.general.exportPath).toBeUndefined();
+
+    // Manually clearing baseUrl while keeping providerPreset === 'openai' must also survive JSON/SQLite round-trip.
+    const openaiCleared = mergeSettingsWithBase(initial, {
+      ai: { baseUrl: '' },
+    });
+    expect(normalizeSettings(openaiCleared).settings.ai.baseUrl).toBeUndefined();
+    const openaiJsonRoundTrip = JSON.parse(JSON.stringify(openaiCleared)) as AppSettingsPatch;
+    const openaiRehydrated = normalizeSettings(openaiJsonRoundTrip).settings;
+    expect(openaiRehydrated.ai.providerPreset).toBe('openai');
+    expect(openaiRehydrated.ai.baseUrl).toBeUndefined();
+  });
 });

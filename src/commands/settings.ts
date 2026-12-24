@@ -59,6 +59,7 @@ const pickDefinedFromNormalized = <T extends Record<string, unknown>>(
   normalized: T,
   allowedKeys: readonly (keyof T & string)[],
   nullableKeys: ReadonlySet<string> = new Set(),
+  clearableStringKeys: ReadonlySet<string> = new Set(),
 ): Partial<T> | undefined => {
   if (!isPlainObject(raw)) {
     return undefined;
@@ -75,6 +76,8 @@ const pickDefinedFromNormalized = <T extends Record<string, unknown>>(
     const normalizedValue = normalized[key];
     if (normalizedValue !== undefined || (nullableKeys.has(key) && normalizedValue === null)) {
       picked[key] = normalizedValue;
+    } else if (clearableStringKeys.has(key) && typeof rawValue === 'string') {
+      picked[key] = '';
     }
   }
   return Object.keys(picked).length > 0 ? (picked as Partial<T>) : undefined;
@@ -84,15 +87,23 @@ const diffFlatSection = <T extends Record<string, unknown>>(
   current: T,
   next: T,
   keys: readonly (keyof T & string)[],
+  clearableStringKeys: ReadonlySet<string> = new Set(),
 ): Partial<T> | undefined => {
   const diff: Record<string, unknown> = {};
   for (const key of keys) {
-    if (!isDeepEqual(current[key], next[key]) && next[key] !== undefined) {
-      diff[key] = next[key];
+    if (!isDeepEqual(current[key], next[key])) {
+      if (next[key] !== undefined) {
+        diff[key] = next[key];
+      } else if (clearableStringKeys.has(key) && current[key] !== undefined) {
+        diff[key] = '';
+      }
     }
   }
   return Object.keys(diff).length > 0 ? (diff as Partial<T>) : undefined;
 };
+
+const GENERAL_CLEARABLE_STRING_KEYS = new Set(['exportPath']);
+const AI_CLEARABLE_STRING_KEYS = new Set(['baseUrl', 'model']);
 
 const FULL_SETTINGS_SECTION_KEYS = [
   'general',
@@ -117,6 +128,8 @@ const buildExplicitNormalizedPatch = (
     rawPatch.general as Record<string, unknown> | undefined,
     merged.general as unknown as Record<string, unknown>,
     ['username', 'avatar', 'theme', 'signature', 'greetings', 'exportPath'],
+    undefined,
+    GENERAL_CLEARABLE_STRING_KEYS,
   );
   if (general) {
     result.general = general as AppSettingsPatch['general'];
@@ -256,6 +269,7 @@ const buildExplicitNormalizedPatch = (
         'lastValidation',
       ],
       new Set(['lastValidatedAt', 'lastValidation']),
+      AI_CLEARABLE_STRING_KEYS,
     ) as NonNullable<AppSettingsPatch['ai']> | undefined;
 
     const mergedReflection = merged.ai.weeklyReflectionSchedule;
@@ -296,6 +310,7 @@ const diffSettingsPatch = (
     current.general as unknown as Record<string, unknown>,
     next.general as unknown as Record<string, unknown>,
     ['username', 'avatar', 'theme', 'signature', 'greetings', 'exportPath'],
+    GENERAL_CLEARABLE_STRING_KEYS,
   );
   if (general) {
     diff.general = general as AppSettingsPatch['general'];
@@ -427,6 +442,7 @@ const diffSettingsPatch = (
       'lastValidatedAt',
       'lastValidation',
     ],
+    AI_CLEARABLE_STRING_KEYS,
   );
   const currentReflection = (current.ai.weeklyReflectionSchedule ?? {}) as Record<string, unknown>;
   const nextReflection = (next.ai.weeklyReflectionSchedule ?? {}) as Record<string, unknown>;

@@ -740,7 +740,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     mode: ColorModePreference,
     options?: ThemeUpdateOptions,
   ) => {
-    if (isExternalAgentWriteBlocked()) {
+    if (options?.persist !== false && isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
         content: getExternalAgentWriteBlockedMessage(),
@@ -767,7 +767,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     accent: ThemeMode,
     options?: ThemeUpdateOptions,
   ) => {
-    if (isExternalAgentWriteBlocked()) {
+    if (options?.persist !== false && isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
         content: getExternalAgentWriteBlockedMessage(),
@@ -791,7 +791,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     enabled: boolean,
     options?: ThemeUpdateOptions,
   ) => {
-    if (isExternalAgentWriteBlocked()) {
+    if (options?.persist !== false && isExternalAgentWriteBlocked()) {
       showGlobalToast({
         type: 'warning',
         content: getExternalAgentWriteBlockedMessage(),
@@ -885,6 +885,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         mode: resolvedColorModeRef.current,
         message: blockedMsg,
         isTempOverride: Boolean(currentOverride),
+        blocked: true,
       };
     }
 

@@ -284,6 +284,9 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
             commitParsed(draftText, true);
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229) {
+              return;
+            }
             if (event.key === 'Enter') {
               event.preventDefault();
               setEditing(false);
