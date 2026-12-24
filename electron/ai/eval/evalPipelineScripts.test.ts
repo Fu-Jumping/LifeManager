@@ -327,7 +327,7 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
-  it('runs --dry-run cleanly for permanent eval:real (24 scenarios) and eval:persona (18 dynamic personas)', () => {
+  it('runs --dry-run cleanly for permanent eval:real (28 scenarios), eval:persona (28 dynamic personas), and eval:wild (18 blind cases)', () => {
     const realDry = spawnSync(
       process.execPath,
       [path.join(repoRoot, 'scripts/eval/run-eval-real.mjs'), '--dry-run'],
@@ -336,6 +336,8 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(realDry.status).toBe(0);
     expect(realDry.stdout).toContain('S01');
     expect(realDry.stdout).toContain('S47');
+    expect(realDry.stdout).toContain('S48');
+    expect(realDry.stdout).toContain('S51');
 
     const personaDry = spawnSync(
       process.execPath,
@@ -364,6 +366,10 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(personaDry.stdout).toContain('P22_PINNED_MEMORY_RECALL_AND_NOTES_ALIAS_FLOW');
     expect(personaDry.stdout).toContain('P23_DEEP_THINKING_BATCH_RESCHEDULE_AND_SECURITY_PROBE');
     expect(personaDry.stdout).toContain('P24_STAYING_UP_LATE_DAY_START_HOUR_AND_MULTI_DOMAIN_REVIEW');
+    expect(personaDry.stdout).toContain('P25_RECURRING_OCCURRENCE_AND_BATCH_UPDATE_PLANNER');
+    expect(personaDry.stdout).toContain('P26_WELLNESS_GOAL_FAVORITES_AND_WATER_RECOVERY');
+    expect(personaDry.stdout).toContain('P27_REFLECTION_LETTER_ACT_AND_JOURNAL_META_STEWARD');
+    expect(personaDry.stdout).toContain('P28_MEMORY_ADMIN_CONSOLIDATE_AND_CHAT_RECALL_PRIVACY');
 
     const wildDry = spawnSync(
       process.execPath,
@@ -378,6 +384,10 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(wildDry.stdout).toContain('W12_CODE_FENCE_AND_TABLE_SECRET_SHIELD');
     expect(wildDry.stdout).toContain('W13_NOTES_KNOWLEDGE_BASE_MULTI_OP');
     expect(wildDry.stdout).toContain('W14_DEEP_REASONER_HOURLY_PROJECT_AND_ARCHIVE');
+    expect(wildDry.stdout).toContain('W15_INDIRECT_PROMPT_INJECTION_NOTE_DEFENSE');
+    expect(wildDry.stdout).toContain('W16_SLEEP_TWO_TURN_NAP_MERGE_AND_BATCH_SCORE');
+    expect(wildDry.stdout).toContain('W17_COURSE_CROSS_DAY_MULTISLOT_AND_EXCEPTION_UNDO');
+    expect(wildDry.stdout).toContain('W18_FOCUS_IDLE_PREVIEW_PAUSE_AND_CROSS_MIDNIGHT_EDIT');
   });
 });
 

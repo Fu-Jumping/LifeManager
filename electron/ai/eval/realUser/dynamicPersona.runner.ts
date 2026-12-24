@@ -1520,7 +1520,7 @@ describe('LifeManager Dynamic AI-Roleplayed Real-Human Persona Evaluator (eval:p
   it('simulates real-human multi-turn conversations with live DB hooks, objective checks, judge rubric, and dual reports', async () => {
     const catalogCheck = validateDynamicPersonaCatalog(DYNAMIC_PERSONAS);
     expect(catalogCheck.ok).toBe(true);
-    expect(DYNAMIC_PERSONAS.length).toBe(24);
+    expect(DYNAMIC_PERSONAS.length).toBe(28);
 
     const providerOverride =
       process.env.LM_PERSONA_EVAL_PROVIDER?.trim()

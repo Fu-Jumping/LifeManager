@@ -203,7 +203,7 @@ describe('LifeManager Permanent Real-User Multi-Turn Adversarial Suite (eval:rea
   it('runs selected flagship real-user multi-turn adversarial scenarios in isolated workspaces', async () => {
     const catalogCheck = validateAdversarialScenarioCatalog(FLAGSHIP_ADVERSARIAL_SCENARIOS);
     expect(catalogCheck.ok).toBe(true);
-    expect(FLAGSHIP_ADVERSARIAL_SCENARIOS.length).toBe(24);
+    expect(FLAGSHIP_ADVERSARIAL_SCENARIOS.length).toBe(28);
 
     const providerOverride = process.env.LM_REAL_EVAL_PROVIDER?.trim() || 'deepseek';
     const creds = resolveRealEvalCredentials(providerOverride);

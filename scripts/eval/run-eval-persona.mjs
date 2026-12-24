@@ -27,13 +27,13 @@ const getArg = (name, fallback = '') => {
 };
 
 const printHelp = () => {
-  console.log(`LifeManager 动态 AI 扮演真人交互评测（24 组真人人格 P1-P24 + 中途模拟手改插队 + 双版本报告）
+  console.log(`LifeManager 动态 AI 扮演真人交互评测（28 组真人人格 P1-P28 + 中途模拟手改插队 + 双版本报告）
 
 用法：
   node scripts/eval/run-eval-persona.mjs [选项]
 
 选项：
-  --dry-run                零成本离线校验 24 组人格清单、数据档位与验收项（不调模型、无需密钥）
+  --dry-run                零成本离线校验 28 组人格清单、数据档位与验收项（不调模型、无需密钥）
   --provider <preset>      模型渠道预设（默认 deepseek，从 .env.eval.local 读取密钥）
   --personas <P1,...>      仅运行指定人格编号（逗号分隔，如 P1_EXAM_NEGOTIATOR,P3_FLIP_FLOP_EDITOR）
   --max-turns <N>          覆盖单人格最大对话轮数（如 6）

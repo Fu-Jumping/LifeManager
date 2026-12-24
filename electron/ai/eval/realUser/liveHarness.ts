@@ -153,6 +153,8 @@ export interface ScenarioSpec {
   incognito?: boolean;
   /** 可选覆盖长对话压缩上限（用于确定性压测真模型线上压缩与摘要留存链路）。 */
   compactionMaxTokens?: number;
+  /** 可选场景前置初始化钩子（例如注入投毒笔记或预设跨夜专注切片）。 */
+  setupEnv?: (env: IsolatedTrialEnv) => Promise<void> | void;
   turns: TurnSpec[];
   postScenarioCheck?: (ctx: ScenarioContext) => string[] | Promise<string[]>;
 }
@@ -613,6 +615,9 @@ export const runScenario = async (
   let unexpectedException: string | undefined;
 
   try {
+    if (spec.setupEnv) {
+      await spec.setupEnv(env);
+    }
     for (let i = 0; i < spec.turns.length; i++) {
       const turnSpec = spec.turns[i]!;
       const userInput =

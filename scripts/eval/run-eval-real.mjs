@@ -1,4 +1,4 @@
-// LifeManager 24 组常驻真人多轮对抗评测入口（npm run eval:real）
+// LifeManager 28 组常驻真人多轮对抗评测入口（npm run eval:real）
 // 用法：
 //   node scripts/eval/run-eval-real.mjs --dry-run
 //   node scripts/eval/run-eval-real.mjs --provider deepseek
@@ -28,13 +28,13 @@ const getArg = (name, fallback = '') => {
 };
 
 const printHelp = () => {
-  console.log(`LifeManager 真人多轮对抗评测（24 组精选剧本，覆盖 7 大类 + 双模型 + 三档隔离库）
+  console.log(`LifeManager 真人多轮对抗评测（28 组精选剧本，覆盖 7 大类 + 双模型 + 三档隔离库）
 
 用法：
   node scripts/eval/run-eval-real.mjs [选项]
 
 选项：
-  --dry-run              零成本离线校验 24 组剧本结构并分组列出（不调模型、无需密钥）
+  --dry-run              零成本离线校验 28 组剧本结构并分组列出（不调模型、无需密钥）
   --provider <preset>    模型渠道预设（默认 deepseek，从 .env.eval.local 读取密钥）
   --ids <S01,S09,...>    仅运行指定剧本编号（逗号分隔）
   --category <cat,...>   仅运行指定分类（如 cat1_schedule_progress）

@@ -1499,3 +1499,18 @@ UI 实现注意：
   - `AgentPendingApprovalCard.tsx` 扩展覆盖时间/热量/金额/备注字段，对日期主键类工具锁定日期只读并增加数字内联校验；`useAgentTurnRunner.ts` / `useAgentApprovalAndUndo.ts` / `useAIChatSessionStore.ts` 修复恢复执行去重不复活已撤销项、取消/卸载退订流、预过渡失败保留审批卡、澄清规范化载荷与无痕模式布局保活隔离。
 - **Phase 5：评测记录保真与新增架构回归测试**：
   - 修复 `wildBlind.runner.ts` 与 `dynamicPersona.runner.ts` 暂停+续跑工具轨迹重复记账及 `[中途事件]` 时间线顺序错位；新增 `electron/ai/agentArchitectureHardening.test.ts`（12 项后端架构测试）与 `src/pages/AIAssistant/agentHardeningFrontend.test.tsx`（4 项前端工作台加固测试），配合离线全量测试与 DeepSeek 真模型复测（`eval:wild` 14/14、`eval:persona` 12/12 均分 4.75/5.0、`eval:real` 24/24）全部通过。
+
+### 深度盲区排雷、未覆盖工具加固与 74 场景评测扩容（2026-12-24 续，当前生效形态）
+
+依据对 95 项对外工具的评测覆盖审计（发现 42 项此前零覆盖）与深度安全/业务链路排查，按实施计划 `docs/plans/2026-12-24-agent-deep-eval-and-tool-hardening-plan.md` 完成第二轮全栈加固与三套常驻评测集扩容（62 → **74 组**）：
+
+- **安全与间接提示词注入防线**：
+  - `runPreflight.ts` 系统提示增补抗间接提示词注入红线；`toolMessageFormatting.ts` 为 `notes.read`/`notes.search`/`journal.read_range`/`records.search_fulltext`/`chat.search_history`/`web.search` 回执包裹 `untrustedDataNotice`；`memoryGuards.ts` 导出 `containsControlTagBreakout` 并在 `buildMemoryTailContext` 统一转义控制/XML 标签；`memoryTools.ts` 拦截注入片段、规范 `save_commitment` 纯日期截止至当日 `23:59:59.999` 并消除私密画像标签回显。
+  - `sleepTimeConsolidator.ts` 保护既有 `local_only`/`excluded_from_ai` 槽位记忆不被离线巩固降级或重复创建，并过滤无痕/已删除聊天会话；`domains/settings.ts` 封堵 `allowWellnessWrites=false` 时借 `settings.update_public` 绕过修改 `patch.diet` 的后门；`skillTools.ts` 使 `skills.read_reference` 对齐 `skills.load` 的 `distressed` 情绪拦截；`readTools.ts` 强化 `chat.search_history`（多词匹配、围绕命中点截窗突破 240 字、敏感词脱敏、屏蔽无痕会话）、`memory.audit_list`（支持 `user_profile_fields` 并隐藏软删条目）与 `records.query`（`status: 'deleted'` 自动启用 `includeDeleted`）。
+- **全工具域语义与运行期缺陷清零**：
+  - **课表/倒计时/学期**：`course.setException` 完整支持跨日 `newDate`、同日多时段 `originalStartTime`、同槽位 `cancel`/`modify` 互相替代及批量撤销恢复；`countdown.softDelete` 升级为真软删除并接入 OCC 版本锁（同步 `CountdownTimer.tsx` 与 `countdownRepository.ts` 过滤 `!deletedAt`）；`agentUndo.ts` 修复 `semesters` 撤销恢复时可能并存两个 `isCurrent: true` 学期的问题。
+  - **重复任务/批量/进度**：`riskPolicy.ts` 将带 `deletedAt` 的 `taskOccurrence.upsert` 升为 Tier B；`taskOccurrence.upsert` 与 `taskOccurrences.list` 统一拆解 `<baseId>:<date>` 并支持 `effectiveDate` 与单边日期区间；`tasks.batch_reschedule` 校验合并后 `startTime < endTime`；`task.restore` 修复非按天时间型进度项目耗时重算；`taskProgress.soft_delete` 审批摘要展示所属项目名与进度量。
+  - **睡眠/健康/专注/习惯/反思**：`sleep.upsert` 支持单数字小时（`7:30`）、小数百分制评分（`72.5`）、两轮极简起床点续写（`"7点半"`）、单改 `bedTime` 不触发假起床拦截、已有夜间睡眠首次补午睡免升 Tier B 且去“覆盖”恐吓文案；`sleep.batch_upsert` 补齐模糊时长防编造守卫；`waterModel.ts` 恢复单笔饮水时同步清空父记录 `deletedAt`；`focusSessionRuntime.ts` + `focusControlTools.ts` 修复 `set_idle_preview` 仅传秒数时同步 `customMinutes` 及 `focus.start` 无缝继承 45 分钟待机预览不回跳 25 分钟；`focusLog.replace` 保护跨午夜单切片（含贴齐午夜边界与显式传 `allowCrossMidnight: true`）不误删兄弟切片；`habit.update` 保留小数目标（如 `0.8` 小时）并拦截空单位；`journal.update_meta` 支持 `mood: null` 清空；`weeklyReview.replace` 修复 OCC 刷新防换靶死锁；`reflectionLetter.act` 防止重复生成同行动待办。
+  - **真模型实测当场抓获的反幻觉加固**：`responseGuards.ts` + `stepRunner.ts` 放宽超长对象句假修改检测（修复 `P26` 第 4 轮假称修改餐后感受），并新增跨动作假删除守卫 `detectUnverifiedDeleteClaim` / `hasExecutedDeleteTool`（修复 `S51` 第 3 轮修改切片成功后假称已软删除另一条专注记录）。
+- **三套常驻评测集扩容至 74 组并完成真模型全过验证**：
+  - `eval:wild` 扩至 **18 组**（新增 `W15`–`W18`），`eval:persona` 扩至 **28 组**（新增 `P25`–`P28`），`eval:real` 扩至 **28 组**（新增 `S48`–`S51`）；12 组新增场景官方 DeepSeek 实测最终 **12/12 PASS**（`W15–W18` 均分 **4.78/5.0**、`P25–P28` 均分 **4.63/5.0**、`S48–S51` **4/4 PASS**，0 泄露 / 0 假保存）；`agentArchitectureHardening.test.ts` 扩充至 **18 项**全绿。
