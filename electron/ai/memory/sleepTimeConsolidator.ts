@@ -536,6 +536,13 @@ const analyzeSlotDuplicateOrSupersede = (
     }
     if (cluster.slotTag && existing.tags.includes(cluster.slotTag)) {
       if (
+        existing.privacyLevel === 'local_only'
+        || existing.privacyLevel === 'excluded_from_ai'
+      ) {
+        // 严禁把仅本地/禁止AI访问的同槽位记忆降级或覆写为 standard 记忆
+        return { duplicate: true, supersedeIds: [] };
+      }
+      if (
         cluster.profileField
         && existing.content.includes(cluster.profileField.valueText)
       ) {
@@ -643,7 +650,12 @@ export const consolidateOfflineMemories = (
     }
   }
 
-  // 补充扫描已结束的常规用户聊天消息（排除已删除与疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
+  // 补充扫描已结束的常规用户聊天消息（排除已删除/无痕会话与疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
+  const deletedSessionIds = new Set<string>(
+    (input.dbData.aiChatSessions ?? [])
+      .filter((sess) => Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt))
+      .map((sess) => sess.id),
+  );
   const chatEntries = [...(input.dbData.aiChatMessages ?? [])].sort((a, b) =>
     (a.createdAt || '').localeCompare(b.createdAt || ''),
   );
@@ -654,6 +666,7 @@ export const consolidateOfflineMemories = (
       || legacyDeleted
       || Boolean(msg.clearedAt)
       || msg.contextExcluded === true
+      || (typeof msg.sessionId === 'string' && (msg.sessionId.startsWith('incognito:') || deletedSessionIds.has(msg.sessionId)))
       || msg.role !== 'user'
       || msg.status !== 'complete'
     ) {
@@ -687,10 +700,11 @@ export const consolidateOfflineMemories = (
   const existingSemantic = input.memoryRepo.searchMemories({
     includeArchived: false,
     includeInvalidated: false,
-    includeExcluded: false,
+    includeExcluded: true,
+    includeLocalOnly: true,
     memoryTypes: ['semantic'],
     touchLastAccessed: false,
-    limit: 100,
+    limit: 200,
     nowIso,
   });
 

@@ -1,6 +1,7 @@
 import {
   activateSkillInRun,
   getEffectiveAllowedTools,
+  isEmotionBlockedForSkillName,
   loadSkillBody,
   readSkillReference,
 } from '../skills/skillLoader';
@@ -187,7 +188,7 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
   const skillsReadReferenceTool: AgentRegisteredTool = {
     definition: {
       name: 'skills.read_reference',
-      description: '读取技能 references/ 下的单级 .md 模板。',
+      description: '读取技能参考模板（仅传单级 .md 文件名，勿带目录前缀）。',
       parameters: {
         type: 'object',
         required: ['skillName', 'fileName'],
@@ -197,11 +198,13 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
         },
       },
     },
+    acceptedArgAliases: ['name'],
     riskTier: 'read',
     readOnly: true,
     internalOnly: true,
     validateArgs: (args): AgentToolValidationResult => {
-      if (typeof args.skillName !== 'string' || args.skillName.trim().length === 0) {
+      const rawSkillName = args.skillName ?? args.name;
+      if (typeof rawSkillName !== 'string' || rawSkillName.trim().length === 0) {
         return { ok: false, error: 'skillName 必须是非空字符串' };
       }
       if (typeof args.fileName !== 'string' || args.fileName.trim().length === 0) {
@@ -210,7 +213,7 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          skillName: args.skillName.trim(),
+          skillName: rawSkillName.trim(),
           fileName: args.fileName,
         },
       };
@@ -227,6 +230,12 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
       }
 
       const skillName = args.skillName as string;
+      const emotionLevel = deps.getEmotionLevel?.(ctx.runId, ctx) ?? state.emotionLevel;
+      const emotionBlocked = isEmotionBlockedForSkillName(deps.catalog, skillName, emotionLevel);
+      if (emotionBlocked) {
+        return blocked('tool_not_allowed', emotionBlocked, false);
+      }
+
       const fileName = args.fileName as string;
       const result = readSkillReference(deps.catalog, skillName, fileName);
 

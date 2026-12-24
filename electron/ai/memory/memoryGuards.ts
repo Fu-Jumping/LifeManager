@@ -405,9 +405,23 @@ const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProf
     return left.fieldKey.localeCompare(right.fieldKey);
   });
 
+const CONTROL_TAG_BREAKOUT_PATTERN =
+  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文)\]/iu;
+
+export const containsControlTagBreakout = (text: string): boolean =>
+  typeof text === 'string' && CONTROL_TAG_BREAKOUT_PATTERN.test(text);
+
+const escapeMemoryPromptControlTags = (text: string): string =>
+  text
+    .replace(
+      /<(\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*)>/giu,
+      '[$1]',
+    )
+    .replace(/\[(系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文)\]/gu, '（$1）');
+
 const formatProfileLine = (field: UserProfileField): string => {
-  const label = field.label.trim() || field.fieldKey;
-  return `- [${field.authority}] ${label}: ${field.valueText.trim()}`;
+  const label = escapeMemoryPromptControlTags(field.label.trim() || field.fieldKey);
+  return `- [${field.authority}] ${label}: ${escapeMemoryPromptControlTags(field.valueText.trim())}`;
 };
 
 const buildProfileSection = (
@@ -452,7 +466,7 @@ const buildProfileSection = (
 const formatMemoryLine = (item: MemorySearchResult): string => {
   const datePart = formatLocalDateFromIso(item.validFrom) || item.validFrom.slice(0, 10);
   const pinnedPart = item.pinned ? ', pinned' : '';
-  return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${item.title.trim()}: ${item.content.trim()}`;
+  return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${escapeMemoryPromptControlTags(item.title.trim())}: ${escapeMemoryPromptControlTags(item.content.trim())}`;
 };
 
 const isEligibleMemoryForContext = (item: MemorySearchResult): boolean => {

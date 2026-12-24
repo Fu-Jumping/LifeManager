@@ -975,6 +975,22 @@ export const deserializeRunSkillState = (
   };
 };
 
+export const isEmotionBlockedForSkillName = (
+  catalog: SkillCatalog,
+  skillName: string,
+  emotionLevel: AgentEmotionLevel | undefined,
+): string | null => {
+  if (!emotionLevel) {
+    return null;
+  }
+  const normalized = typeof skillName === 'string' ? skillName.trim() : '';
+  const skill = normalized ? catalog.byName.get(normalized) : undefined;
+  if (!skill) {
+    return null;
+  }
+  return isEmotionBlockedForSkill(skill, emotionLevel);
+};
+
 const isEmotionBlockedForSkill = (
   skill: LoadedSkillRecord,
   emotionLevel: AgentEmotionLevel | undefined,
@@ -983,7 +999,7 @@ const isEmotionBlockedForSkill = (
     return null;
   }
 
-  if (skill.forbidWithEmotion.includes(emotionLevel)) {
+  if (Array.isArray(skill.forbidWithEmotion) && skill.forbidWithEmotion.includes(emotionLevel)) {
     return `你现在处于${EMOTION_LEVEL_LABELS[emotionLevel] ?? '比较疲惫'}状态，暂不开启「${formatSkillDisplayName(skill.summary.name)}」。`;
   }
 

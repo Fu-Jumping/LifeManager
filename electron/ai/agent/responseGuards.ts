@@ -184,7 +184,7 @@ export const hasExplicitWriteRequest = (userInput: string): boolean => {
 };
 
 const UNVERIFIED_WRITE_CLAIM_PATTERN =
-  /(?:已经?|已帮你|已为你|已替你|已给你)(?:直接|自动|顺手|立刻|马上|先|重新|一并|全部)?(?:记上|记下|记好|记入|记进|记到|补上|补好|补记|补录|补进|补到|补写|补完|录上|录好|录入|录进|写上|写好|写进|写入|追加|存上|存好|存下|存进|保存|排进|排到|排在|排好|安排好|设好|定好|定在|加入|加进|加好|添好|添上|列入|记录|落袋|创建|新建|添加|建好|建成|更新|修改|改好|改到|改回|调好|调到|顺延|推迟|挪到|挪好|删掉|删除|移除|清空|覆盖|替换|打卡|打好卡|标记完成|切到|切好|切换)|(?:已经?|已帮你|已为你|已替你|已给你)(?:直接|自动|顺手|立刻|马上)?(?:把|为|替|帮)?[^，。！？\n]{0,20}(?:顺延|推迟|挪到|挪好|改回|改好|改到|调到|调好|定在|定好|删掉|删除|存进|存好|记上|记好|记到|补上|补好|补记|补录|录好|录入|写进|写好|设好|排好|安排好|标成|标为|设为|打好卡|添上|稳妥记在|记在备忘里)|(?:先|直接|马上|立刻|顺手|我这边|这边|我这就|这就|现在)(?:帮你|为你|替你|给你)?把[^，。！？\n]{1,22}(?:补到|补进|补上|记到|记进|记上|写进|写入|存进|加到)|(?:已经?|已帮你|已为你|已替你|已给你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|发出|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片?|操作卡片?|审批卡片?|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片?|确认卡片?|操作卡片?|审批卡片?)(?:已|已经)(?:直接|顺手|为你|帮你|替你|给你)?(?:放到|放进|发起|发出|发给|推给|发好|生成|弹出|准备好|提交|在下方展示)|(?:我会|我将|下面|现在)(?:为你|帮你|替你|给你)(?:发起|提交|生成|弹出|放进)[^，。！？\n]{0,10}(?:确认卡|操作卡|审批卡)|(?:已经?|已帮你|已为你|已替你|已给你)(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上了|记好了|记下了|记下来了|补上了|补好了|补记了|补录了|补写了|录上了|录好了|写好了|写上了|写进去了|保存好了|建好了|建成了|创建好了|新建好了|更新好了|修改好了|改好了|设好了|定好了|调好了|调成了|排好了|安排好了|添好了|加好了|删掉了|归档好了|恢复好了|撤销好了|记进去了|已经记了|标好了|划掉了|打好卡了)|(?:(?:具体)?时间|日期|时段|优先级|状态|象限|标题|名称|目标)[^，。！？\n]{0,6}(?:定在|改到|调到|调成|改成|设为|排在)[^，。！？\n]{1,32}了|(?:改回[^，。！？\n]{0,12}了)|稳稳落袋/gu;
+  /(?:已经?|已帮你|已为你|已替你|已给你)(?:直接|自动|顺手|立刻|马上|先|重新|一并|全部)?(?:记上|记下|记好|记入|记进|记到|补上|补好|补记|补录|补进|补到|补写|补完|录上|录好|录入|录进|写上|写好|写进|写入|追加|存上|存好|存下|存进|保存|排进|排到|排在|排好|安排好|设好|定好|定在|加入|加进|加好|添好|添上|列入|记录|落袋|创建|新建|添加|建好|建成|更新|修改|改好|改到|改回|调好|调到|顺延|推迟|挪到|挪好|删掉|删除|软删除|移除|清空|覆盖|替换|打卡|打好卡|标记完成|切到|切好|切换)|(?:已经?|已帮你|已为你|已替你|已给你)(?:直接|自动|顺手|立刻|马上)?(?:把|将|为|替|帮)?[^，。！？\n]{0,44}(?:顺延|推迟|挪到|挪好|改回|改好|改到|改成|改成了|调到|调好|调成|调整为|调整成|更新为|更新成|替换成|替换为|定在|定好|删掉|删除|软删除|移入回收站|移到回收站|存进|存好|记上|记好|记到|补上|补好|补记|补录|录好|录入|写进|写好|设好|排好|安排好|标成|标为|设为|打好卡|添上|稳妥记在|记在备忘里)|(?:先|直接|马上|立刻|顺手|我这边|这边|我这就|这就|现在)(?:帮你|为你|替你|给你)?把[^，。！？\n]{1,22}(?:补到|补进|补上|记到|记进|记上|写进|写入|存进|加到)|(?:已经?|已帮你|已为你|已替你|已给你)(?:把[^，。！？\n]{0,18})?(?:放进|放入|发起|发出|提交|生成|弹出|准备好|列入)了?[^，。！？\n]{0,14}(?:确认卡片?|操作卡片?|审批卡片?|待确认)|(?:待(?:你)?(?:点击)?确认的?(?:操作)?卡片?|确认卡片?|操作卡片?|审批卡片?)(?:已|已经)(?:直接|顺手|为你|帮你|替你|给你)?(?:放到|放进|发起|发出|发给|推给|发好|生成|弹出|准备好|提交|在下方展示)|(?:我会|我将|下面|现在)(?:为你|帮你|替你|给你)(?:发起|提交|生成|弹出|放进)[^，。！？\n]{0,10}(?:确认卡|操作卡|审批卡)|(?:已经?|已帮你|已为你|已替你|已给你)(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上了|记好了|记下了|记下来了|补上了|补好了|补记了|补录了|补写了|录上了|录好了|写好了|写上了|写进去了|保存好了|建好了|建成了|创建好了|新建好了|更新好了|修改好了|改好了|设好了|定好了|调好了|调成了|排好了|安排好了|添好了|加好了|删掉了|软删除了|移到回收站了|移入回收站了|归档好了|恢复好了|撤销好了|记进去了|已经记了|标好了|划掉了|打好卡了)|(?:(?:具体)?时间|日期|时段|优先级|状态|象限|标题|名称|目标|感受)[^，。！？\n]{0,10}(?:定在|改到|调到|调成|改成|改成了|设为|排在)[^，。！？\n]{1,32}了|(?:改回[^，。！？\n]{0,12}了)|稳稳落袋/gu;
 const NEGATED_WRITE_PREFIX_PATTERN =
   /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我|如果|假如|要是|只要|等你|想让我|想要我|发给我|告诉我|后再|之后再|确认[^，。！？\n]{0,6}之?后|指定[^，。！？\n]{0,4}后|告诉我[^，。！？\n]{0,8}后|补充[^，。！？\n]{0,10}后再|点一下[^，。！？\n]{0,8}就能|状态[：:]?|进度[：:]?|目前|此前|原本|之前|历史|（|\()[^，。！？\n]{0,10}$/u;
 const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧）)]/u;
@@ -194,6 +194,71 @@ export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
     return false;
   }
   const regex = new RegExp(UNVERIFIED_WRITE_CLAIM_PATTERN.source, 'gu');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(replyText)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const prefix = replyText.slice(Math.max(0, start - 26), start);
+    const suffix = replyText.slice(end, Math.min(replyText.length, end + 6));
+    if (NEGATED_WRITE_PREFIX_PATTERN.test(prefix) || CONDITIONAL_WRITE_SUFFIX_PATTERN.test(suffix)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
+const DELETE_TOOL_NAME_PATTERN = /(?:soft_?delete|\.delete|\.archive|\.forget)/iu;
+
+export const hasExecutedDeleteTool = (
+  toolTrace: readonly AgentToolTraceItem[],
+): boolean => {
+  for (const item of toolTrace) {
+    if (item.status !== 'succeeded' && item.status !== 'awaiting_approval') {
+      continue;
+    }
+    if (!item.toolName) continue;
+    if (DELETE_TOOL_NAME_PATTERN.test(item.toolName)) {
+      return true;
+    }
+    if (
+      (item.toolName === 'taskOccurrence.upsert' || item.toolName === 'habit.update')
+      && typeof item.argumentSummary === 'string'
+      && /"deletedAt"|"archived":true/.test(item.argumentSummary)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasExplicitDeleteRequest = (userInput: string): boolean => {
+  if (typeof userInput !== 'string' || !userInput.trim()) {
+    return false;
+  }
+  const scrubbed = userInput.trim().replace(WRITE_NOUN_MODIFIER_SCRUB_PATTERN, ' ');
+  const positiveClauses = scrubbed
+    .split(/[，,。！？!?;；\n]+/u)
+    .map((c) => c.trim())
+    .filter(
+      (c) =>
+        c.length > 0
+        && !WRITE_CLAUSE_NEGATION_PATTERN.test(c)
+        && !CAPABILITY_OR_PERMISSION_QUESTION_PATTERN.test(c),
+    );
+  return positiveClauses.some((c) =>
+    /(?:删掉|删除|软删|移入回收站|移到回收站|归档|遗忘|忘掉|清空|(?:帮我|替我|给我|先|直接|把[^，。！？\n]{0,20})删了)/u.test(c),
+  );
+};
+
+const UNVERIFIED_DELETE_CLAIM_PATTERN =
+  /(?:已经?|已帮你|已为你|已替你|已给你)(?:一并|顺手|直接|先|全部)?(?:软删除|删除|删掉|移除|移入回收站|移到回收站|归档|清空)(?!的)|(?:软删除了|删掉了|已删掉|已软删除|已移入回收站|已移到回收站|移到回收站了|移入回收站了)(?!的)/gu;
+
+export const detectUnverifiedDeleteClaim = (replyText: string): boolean => {
+  if (typeof replyText !== 'string' || !replyText.trim()) {
+    return false;
+  }
+  const regex = new RegExp(UNVERIFIED_DELETE_CLAIM_PATTERN.source, 'gu');
   let match: RegExpExecArray | null;
   while ((match = regex.exec(replyText)) !== null) {
     const start = match.index;

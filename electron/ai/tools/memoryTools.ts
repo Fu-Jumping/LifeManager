@@ -10,7 +10,10 @@ import {
   listSoftCommitmentSummaries,
   MAX_ACTIVE_SOFT_COMMITMENTS,
 } from '../memory/softCommitments';
-import { containsSensitiveCredential } from '../memory/memoryGuards';
+import {
+  containsControlTagBreakout,
+  containsSensitiveCredential,
+} from '../memory/memoryGuards';
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
 import {
   consolidateOfflineMemories,
@@ -413,6 +416,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             };
           }
 
+          if (containsControlTagBreakout(`${titleRes.value}\n${contentRes.value}`)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似系统控制标签或提示词注入片段，出于安全红线禁止写入长期记忆。',
+                false,
+              ),
+            };
+          }
+
           return {
             ok: true,
             plan: {
@@ -539,6 +553,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             };
           }
 
+          if (containsControlTagBreakout(`${titleRes.value}\n${contentRes.value}`)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似系统控制标签或提示词注入片段，禁止写入软承诺。',
+                false,
+              ),
+            };
+          }
+
           const validToRes = parseOptionalDateOrIsoString(args.validTo, 'validTo');
           if (!validToRes.ok) {
             return { ok: false, outcome: blockedOutcome('validation_error', validToRes.error, true) };
@@ -562,14 +587,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             limit: 10,
             nowIso: ctx.nowIso,
           });
-          // 排除已过期约定，防止过期条目占死 3 条名额导致无法新建新约定。
+          // 排除已过期约定，防止过期条目占死 3 条名额导致无法新建新约定（纯日期按本地当日 23:59:59.999 截止）。
           const existingActive = rawActive.filter((item) => {
             if (!item.validTo) return true;
-            const endMs = Date.parse(item.validTo);
+            const trimmedValidTo = item.validTo.trim();
+            const endMs = /^\d{4}-\d{2}-\d{2}$/.test(trimmedValidTo)
+              ? Date.parse(`${trimmedValidTo}T23:59:59.999`)
+              : Date.parse(trimmedValidTo);
             if (Number.isFinite(endMs) && Number.isFinite(nowMs)) {
               return endMs >= nowMs;
             }
-            return item.validTo >= ctx.nowIso;
+            return trimmedValidTo >= ctx.nowIso;
           });
           if (existingActive.length >= MAX_ACTIVE_SOFT_COMMITMENTS) {
             return {
@@ -590,6 +618,9 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               draftArgs: args,
               expectedVersions: [],
               execute: async () => {
+                const normalizedValidTo = validToRes.value && /^\d{4}-\d{2}-\d{2}$/.test(validToRes.value)
+                  ? `${validToRes.value}T23:59:59.999`
+                  : (validToRes.value ?? null);
                 const saved = deps.memoryRepo!.addMemoryItem({
                   memoryType: 'procedural',
                   domain: SOFT_COMMITMENT_DOMAIN,
@@ -597,7 +628,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
                   content: contentRes.value,
                   tags: tagsRes.value,
                   validFrom: ctx.nowIso,
-                  validTo: validToRes.value ?? null,
+                  validTo: normalizedValidTo,
                   createdAt: ctx.nowIso,
                   lastConfirmedAt: ctx.nowIso,
                   importance: importanceRes.value,
@@ -863,7 +894,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         type: 'object',
         required: ['fieldKey', 'proposedValue', 'rationale'],
         properties: {
-          fieldKey: { type: 'string' },
+          fieldKey: {
+            type: 'string',
+            description: '画像槽位键，如 preferred_name/sleep_target/study_preference/diet_allergies/communication_style',
+          },
           proposedValue: { type: 'string' },
           rationale: { type: 'string' },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
@@ -952,7 +986,6 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           }
 
           const existingField = deps.memoryRepo!.getProfileField(fieldKeyRes.value);
-          const displayFieldLabel = formatProfileFieldLabel(fieldKeyRes.value, existingField?.label);
           if (
             existingField?.privacyLevel === 'excluded_from_ai'
             || existingField?.privacyLevel === 'local_only'
@@ -961,11 +994,12 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               ok: false,
               outcome: blockedOutcome(
                 'permission_denied',
-                `「${displayFieldLabel}」已设为不对助手公开或仅本机可见，暂不支持读取或提交修改。`,
+                '该画像项已设为不对助手公开或仅本机可见，暂不支持读取或提交修改。',
                 false,
               ),
             };
           }
+          const displayFieldLabel = formatProfileFieldLabel(fieldKeyRes.value, existingField?.label);
 
           return {
             ok: true,
@@ -1173,6 +1207,16 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
               ),
             };
           }
+          if (combinedText && containsControlTagBreakout(combinedText)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似系统控制标签或提示词注入片段，出于安全红线禁止写入长期记忆。',
+                false,
+              ),
+            };
+          }
 
           const existing = deps.memoryRepo!.getMemoryItem(memoryIdRes.value);
           if (!existing) {
@@ -1213,11 +1257,21 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             },
           ];
 
+          const changeNotes: string[] = [];
+          if (title !== undefined) changeNotes.push(`标题改为「${title}」`);
+          if (content !== undefined) changeNotes.push('更新内容');
+          if (pinned !== undefined) changeNotes.push(pinned ? '置顶' : '取消置顶');
+          if (privacyLevel !== undefined) changeNotes.push('调整隐私级别');
+          if (status !== undefined) {
+            changeNotes.push(status === 'archived' ? '归档' : status === 'invalidated' ? '标为失效' : '恢复有效');
+          }
+          if (tags !== undefined) changeNotes.push(`更新标签(${tags.length}个)`);
+
           return {
             ok: true,
             plan: {
               label: `更新记忆「${existing.title}」`,
-              summary: `修改长期记忆「${existing.title}」的属性或内容`,
+              summary: `修改长期记忆「${existing.title}」：${changeNotes.join('、') || '更新属性'}`,
               draftArgs,
               expectedVersions,
               execute: async () => {

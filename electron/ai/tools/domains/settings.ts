@@ -82,7 +82,7 @@ export const createSettingsWriteTools = (
       }
       return { ok: true, normalized: { patch: pickedPatch } };
     },
-    prepare: (args) => {
+    prepare: (args, snapshot) => {
       const rawPatch = args.patch as Record<string, unknown>;
       const sensitiveKey = findSensitiveSettingsField(rawPatch);
       if (sensitiveKey) {
@@ -533,6 +533,20 @@ export const createSettingsWriteTools = (
         }
         const dietErr = rejectUnknownSettingsKeys('diet', rawPatch.diet, new Set(['dailyWaterGoal']));
         if (dietErr) return { ok: false, outcome: dietErr };
+
+        if (
+          snapshot.settings?.ai?.allowWellnessWrites === false
+          && !(isPlainRecord(rawPatch.ai) && rawPatch.ai.allowWellnessWrites === true)
+        ) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'permission_denied',
+              '当前已关闭「允许助手自动记录睡眠、饮食、饮水等健康数据」权限开关，暂禁止通过应用设置修改饮水目标；如需开启，请先征得用户确认并修改 ai.allowWellnessWrites。',
+              false,
+            ),
+          };
+        }
 
         if (rawPatch.diet.dailyWaterGoal !== undefined) {
           if (typeof rawPatch.diet.dailyWaterGoal !== 'number' || !Number.isFinite(rawPatch.diet.dailyWaterGoal)) {

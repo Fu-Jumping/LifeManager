@@ -55,6 +55,7 @@ const PROTECTED_IDENTITY_ARG_KEYS = new Set<string>([
   'recordId',
   'habitId',
   'courseId',
+  'exceptionId',
   'semesterId',
   'countdownId',
   'letterId',
@@ -77,13 +78,15 @@ const DATE_KEYED_ENTITY_COLLECTIONS = new Set<string>([
   'weeklyReviews',
 ]);
 
-const DATE_KEYED_TOOL_PREFIXES = ['journal.', 'sleep.', 'water.', 'weeklyReview.'];
+const DATE_KEYED_TOOL_PREFIXES = ['journal.', 'sleep.', 'water.', 'weeklyReview.', 'reflectionLetter.'];
 
 const DATE_KEYED_ARG_KEYS = new Set<string>([
   'date',
   'weekStart',
+  'weekStartDate',
   'startDate',
   'weekEnd',
+  'weekEndDate',
   'endDate',
 ]);
 

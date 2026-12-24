@@ -21,10 +21,13 @@ import {
 } from './replyStylePolish';
 import {
   createProviderSafetyTagStreamFilter,
+  detectUnverifiedDeleteClaim,
   detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
   hasExecutedDataReadTool,
+  hasExecutedDeleteTool,
   hasExecutedWriteTool,
+  hasExplicitDeleteRequest,
   hasExplicitPersonalLookupRequest,
   hasExplicitWriteRequest,
   hasFreshLocalStoreLookupQuery,
@@ -561,14 +564,23 @@ export const executeAgentSteps = async (
 
       const executedDataRead = hasExecutedDataReadTool(state.toolTrace, deps.toolBus);
       const isReadOnlyVerification = executedDataRead && isReadOnlyVerificationQuery(state.userInput);
-      const isUnverifiedFakeSave =
+      const isUnverifiedFakeDelete =
         !state.incognito
         && !isReadOnlyVerification
         && state.emotionLevel !== 'crisis'
         && state.emotionLevel !== 'distressed'
-        && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
-        && hasExplicitWriteRequest(state.userInput)
-        && detectUnverifiedWriteClaim(sanitizedStepText);
+        && !hasExecutedDeleteTool(state.toolTrace)
+        && hasExplicitDeleteRequest(state.userInput)
+        && detectUnverifiedDeleteClaim(sanitizedStepText);
+      const isUnverifiedFakeSave =
+        (!state.incognito
+          && !isReadOnlyVerification
+          && state.emotionLevel !== 'crisis'
+          && state.emotionLevel !== 'distressed'
+          && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
+          && hasExplicitWriteRequest(state.userInput)
+          && detectUnverifiedWriteClaim(sanitizedStepText))
+        || isUnverifiedFakeDelete;
       if (isUnverifiedFakeSave && !isSoftLanding && state.fakeWriteRepairCount < 1) {
         state.fakeWriteRepairCount += 1;
         // 避免修复步撞上 isSoftLanding（toolChoice='none'）或 maxSteps=1 直接退出；
@@ -576,7 +588,10 @@ export const executeAgentSteps = async (
         if (effectiveMaxSteps <= step + 2) {
           effectiveMaxSteps = step + 3;
         }
-        state.messages = [...state.messages, { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION }];
+        const repairPrompt = isUnverifiedFakeDelete
+          ? '系统自检提醒：你的回复声称已经完成删除、软删除或移入回收站，但本轮尚未实际调用任何删除类工具。如果用户要求删除的记录还没处理，请现在立即调用对应的删除/软删除工具（需确认的直接发起工具调用以生成确认卡片）；如果并不打算删除，请如实说明尚未删除，绝不虚构已删除。'
+          : FAKE_WRITE_REPAIR_INSTRUCTION;
+        state.messages = [...state.messages, { role: 'user', content: repairPrompt }];
         state.streamedVisibleText = '';
         emitDelta('reset', '', step);
         continue;
