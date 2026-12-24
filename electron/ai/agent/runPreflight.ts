@@ -9,6 +9,7 @@ import type {
   AgentCircadianWindow,
   AgentEmotionLevel,
   AgentExpectedVersion,
+  AgentReasoningStep,
   AgentRunDiagnostics,
   AgentRunError,
   AgentRunInput,
@@ -203,6 +204,7 @@ export interface LoopExecutionState {
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
+  reasoningSteps: AgentReasoningStep[];
   streamedVisibleText: string;
 }
 
@@ -511,6 +513,7 @@ export const buildErrorRunResult = (params: {
   error: AgentRunError;
   replyText?: string;
   reasoning?: string;
+  reasoningSteps?: AgentReasoningStep[];
   surface?: AIValidationSurface;
   toolTrace?: AgentToolTraceItem[];
   usageSummary?: AgentUsageSummary;
@@ -528,6 +531,9 @@ export const buildErrorRunResult = (params: {
   ...(params.surface ? { surface: params.surface } : {}),
   replyText: params.replyText ?? '',
   ...(params.reasoning?.trim() ? { reasoning: params.reasoning.trim() } : {}),
+  ...(Array.isArray(params.reasoningSteps) && params.reasoningSteps.length > 0
+    ? { reasoningSteps: params.reasoningSteps }
+    : {}),
   toolTrace: params.toolTrace ?? [],
   usageSummary: params.usageSummary ?? createEmptyUsageSummary(),
   ...(params.diagnostics ? { diagnostics: params.diagnostics } : {}),
@@ -543,6 +549,7 @@ export const buildCancelledRunResult = (params: {
   circadianWindow: AgentCircadianWindow;
   surface?: AIValidationSurface;
   reasoning?: string;
+  reasoningSteps?: AgentReasoningStep[];
   toolTrace?: AgentToolTraceItem[];
   usageSummary?: AgentUsageSummary;
 }): AgentRunResult =>

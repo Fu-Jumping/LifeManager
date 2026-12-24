@@ -32,6 +32,7 @@ export interface AIChatRepository {
   readExecutions(sessionId: string): Promise<AIActionExecution[]>;
   readAllExecutions(): Promise<AIActionExecution[]>;
   saveSession(session: AIChatSession): Promise<AIChatSession[]>;
+  setSessionPinned(sessionId: string, pinned: boolean, pinnedAt?: string | null): Promise<AIChatSession[]>;
   archiveSession(sessionId: string, archivedAt: string): Promise<AIChatSession[]>;
   markContextCleared(sessionId: string, clearedAt: string): Promise<{
     sessions: AIChatSession[];
@@ -237,6 +238,27 @@ export const createAIChatRepository = (
       const result = applyChatCollectionMutation(
         { aiChatSessions: sessions },
         { type: 'saveSession', session },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatSessions;
+    },
+    setSessionPinned: async (sessionId, pinned, pinnedAt = null) => {
+      const resolvedPinnedAt = pinned ? (pinnedAt || new Date().toISOString()) : null;
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'setSessionPinned',
+          sessionId,
+          pinned,
+          pinnedAt: resolvedPinnedAt,
+        });
+        return ensureChatArray(result.collections.aiChatSessions);
+      }
+
+      const sessions = await readAllSessions();
+      const result = applyChatCollectionMutation(
+        { aiChatSessions: sessions },
+        { type: 'setSessionPinned', sessionId, pinned, pinnedAt: resolvedPinnedAt },
       );
       await writeChangedViaAppRepo(result.changedKeys, result.collections);
       return result.collections.aiChatSessions;

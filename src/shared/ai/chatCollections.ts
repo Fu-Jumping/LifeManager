@@ -51,6 +51,7 @@ export type ChatMessagePatch = Partial<Omit<AIChatMessage, 'id' | 'sessionId'>>;
 
 export type ChatCollectionMutation =
   | { type: 'saveSession'; session: AIChatSession }
+  | { type: 'setSessionPinned'; sessionId: string; pinned: boolean; pinnedAt: string | null }
   | { type: 'archiveSession'; sessionId: string; archivedAt: string }
   | { type: 'markContextCleared'; sessionId: string; clearedAt: string }
   | { type: 'clearSessionMessages'; sessionId: string; clearedAt: string }
@@ -156,6 +157,25 @@ export const compareChatSessionUpdatedDesc = (
   (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '')
   || (right.createdAt ?? '').localeCompare(left.createdAt ?? '');
 
+/** 活跃会话列表排序：置顶会话优先（按 pinnedAt 倒序），其余按 updatedAt 倒序。 */
+export const compareChatSessionOrder = (
+  left: Pick<AIChatSession, 'pinned' | 'pinnedAt' | 'updatedAt' | 'createdAt'>,
+  right: Pick<AIChatSession, 'pinned' | 'pinnedAt' | 'updatedAt' | 'createdAt'>,
+): number => {
+  const leftPinned = left.pinned === true;
+  const rightPinned = right.pinned === true;
+  if (leftPinned !== rightPinned) {
+    return leftPinned ? -1 : 1;
+  }
+  if (leftPinned && rightPinned) {
+    const pinnedDiff = (right.pinnedAt ?? '').localeCompare(left.pinnedAt ?? '');
+    if (pinnedDiff !== 0) {
+      return pinnedDiff;
+    }
+  }
+  return compareChatSessionUpdatedDesc(left, right);
+};
+
 const CHAT_ROLE_SORT_RANK: Record<string, number> = {
   user: 0,
   assistant: 1,
@@ -174,12 +194,16 @@ export const applyChatSessionRetention = (
   archivedAt: string,
 ): AIChatSession[] => {
   const deduped = dedupeChatItemsById(sessions);
-  const activeSessions = deduped
-    .filter((session) => !session.archivedAt)
+  const activeSessions = deduped.filter((session) => !session.archivedAt);
+  const pinnedActive = activeSessions.filter((session) => session.pinned === true);
+  const unpinnedActive = activeSessions
+    .filter((session) => session.pinned !== true)
     .sort(compareChatSessionUpdatedDesc);
-  const retainedActiveIds = new Set(
-    activeSessions.slice(0, MAX_ACTIVE_CHAT_SESSIONS).map((session) => session.id),
-  );
+  const remainingSlots = Math.max(0, MAX_ACTIVE_CHAT_SESSIONS - pinnedActive.length);
+  const retainedActiveIds = new Set([
+    ...pinnedActive.map((session) => session.id),
+    ...unpinnedActive.slice(0, remainingSlots).map((session) => session.id),
+  ]);
 
   return deduped.map((session) => {
     if (session.archivedAt || retainedActiveIds.has(session.id)) {
@@ -188,6 +212,8 @@ export const applyChatSessionRetention = (
 
     return {
       ...session,
+      pinned: false,
+      pinnedAt: null,
       archivedAt,
       updatedAt: archivedAt,
     };
@@ -341,7 +367,7 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
       return cloneChatValue(sessions) as ChatCollectionReadResult<T>;
     case 'activeSessions':
       return cloneChatValue(
-        sessions.filter((session) => !session.archivedAt).sort(compareChatSessionUpdatedDesc),
+        sessions.filter((session) => !session.archivedAt).sort(compareChatSessionOrder),
       ) as ChatCollectionReadResult<T>;
     case 'messages': {
       const sessionId = requireNonEmptyString(request.sessionId, 'sessionId');
@@ -391,6 +417,7 @@ export const getChatMutationReturnCollectionKeys = (
 ): readonly ChatCollectionKey[] => {
   switch (mutationType) {
     case 'saveSession':
+    case 'setSessionPinned':
     case 'archiveSession':
       return ['aiChatSessions'];
     case 'markContextCleared':
@@ -449,6 +476,28 @@ export const applyChatCollectionMutation = (
       break;
     }
 
+    case 'setSessionPinned': {
+      const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
+      const pinned = mutation.pinned === true;
+      const pinnedAt = pinned
+        ? (typeof mutation.pinnedAt === 'string' && mutation.pinnedAt.trim()
+            ? mutation.pinnedAt
+            : new Date().toISOString())
+        : null;
+      const dedupedSessions = dedupeChatItemsById(currentSessions);
+      // 置顶/取消置顶刻意保留原 updatedAt，确保取消置顶后回到原时间分组。
+      nextSessions = dedupedSessions.map((session) => (
+        session.id === sessionId
+          ? {
+              ...session,
+              pinned,
+              pinnedAt,
+            }
+          : session
+      ));
+      break;
+    }
+
     case 'archiveSession': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
       const archivedAt = requireNonEmptyString(mutation.archivedAt, 'archivedAt');
@@ -457,6 +506,8 @@ export const applyChatCollectionMutation = (
         session.id === sessionId
           ? {
               ...session,
+              pinned: false,
+              pinnedAt: null,
               archivedAt,
               updatedAt: archivedAt,
             }

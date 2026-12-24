@@ -71,6 +71,31 @@ interface SingleModelStepOutcome {
   stepStreamedVisibleText: string;
 }
 
+const upsertReasoningStep = (
+  steps: LoopExecutionState['reasoningSteps'],
+  step: number,
+  text: string,
+): void => {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  const idx = steps.findIndex((item) => item.step === step);
+  if (idx >= 0) {
+    steps[idx] = { step, text: trimmed };
+  } else {
+    steps.push({ step, text: trimmed });
+  }
+};
+
+const removeReasoningStep = (
+  steps: LoopExecutionState['reasoningSteps'],
+  step: number,
+): void => {
+  const idx = steps.findIndex((item) => item.step === step);
+  if (idx >= 0) {
+    steps.splice(idx, 1);
+  }
+};
+
 const cancelFromState = (
   state: LoopExecutionState,
   emitDelta: DeltaEmitter,
@@ -89,6 +114,7 @@ const cancelFromState = (
       circadianWindow: state.circadianWindow,
       surface,
       reasoning: state.lastReasoning,
+      reasoningSteps: state.reasoningSteps,
       toolTrace: state.toolTrace,
       usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
     }),
@@ -134,6 +160,7 @@ const errorFromCaughtStep = (
       circadianWindow: state.circadianWindow,
       surface: normalizedError.surface ?? state.lastSurface,
       reasoning: capturedReasoning,
+      reasoningSteps: state.reasoningSteps,
       toolTrace: state.toolTrace,
       usageSummary: finalizeUsageSummary(usageOverride ?? state.usageSummary, state.startedAtMs, state.baseDurationMs),
       status: normalizedError.code === 'cancelled' ? 'cancelled' : 'error',
@@ -357,7 +384,7 @@ export const executeFastPathStep = async (params: {
           circadianWindow: state.circadianWindow,
           surface: stepResult.surface,
           replyText: finalReplyText,
-          ...(reasoningText ? { reasoning: reasoningText } : {}),
+          ...(reasoningText ? { reasoning: reasoningText, reasoningSteps: [{ step: 0, text: reasoningText }] } : {}),
           toolTrace: [],
           usageSummary: finalizeUsageSummary(usageSummary, state.startedAtMs),
           diagnostics: {
@@ -401,6 +428,7 @@ const buildCompletedLoopResult = (
   surface: state.lastSurface,
   replyText,
   ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
+  ...(state.reasoningSteps.length > 0 ? { reasoningSteps: state.reasoningSteps } : {}),
   toolTrace: state.toolTrace,
   usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
   diagnostics: buildRunDiagnostics(state, fallbackReason),
@@ -454,6 +482,7 @@ export const executeAgentSteps = async (
           circadianWindow: state.circadianWindow,
           surface: state.lastSurface,
           reasoning: state.lastReasoning,
+          reasoningSteps: state.reasoningSteps,
           replyText: buildFallbackSummary(state.toolTrace, 'stopped_early'),
           toolTrace: state.toolTrace,
           usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
@@ -554,7 +583,10 @@ export const executeAgentSteps = async (
     if (stepResult.salvagedFromTextMarkup) state.salvagedTextToolCallSteps += 1;
     if (stepResult.finishReason) state.lastFinishReason = stepResult.finishReason;
     const currentStepReasoning = stepResult.reasoning?.trim() ?? '';
-    if (currentStepReasoning) state.lastReasoning = currentStepReasoning;
+    if (currentStepReasoning) {
+      state.lastReasoning = currentStepReasoning;
+      upsertReasoningStep(state.reasoningSteps, step, currentStepReasoning);
+    }
 
     if (stepResult.toolCalls.length === 0 || isSoftLanding) {
       const rawSanitizedStepText = stripProviderSafetyTags(stepResult.text);
@@ -593,6 +625,7 @@ export const executeAgentSteps = async (
           : FAKE_WRITE_REPAIR_INSTRUCTION;
         state.messages = [...state.messages, { role: 'user', content: repairPrompt }];
         state.streamedVisibleText = '';
+        removeReasoningStep(state.reasoningSteps, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -617,6 +650,7 @@ export const executeAgentSteps = async (
         }
         state.messages = [...state.messages, { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION }];
         state.streamedVisibleText = '';
+        removeReasoningStep(state.reasoningSteps, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -630,6 +664,7 @@ export const executeAgentSteps = async (
         state.messages = [...state.messages, { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION }];
         if (stepStreamedText || stepStreamedReasoning) {
           state.streamedVisibleText = '';
+          removeReasoningStep(state.reasoningSteps, step);
           emitDelta('reset', '', step);
         }
         continue;
@@ -716,6 +751,7 @@ export const executeAgentSteps = async (
             circadianWindow: state.circadianWindow,
             surface: state.lastSurface,
             reasoning: state.lastReasoning,
+            reasoningSteps: state.reasoningSteps,
             toolTrace: state.toolTrace,
             usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs, state.baseDurationMs),
             diagnostics: buildRunDiagnostics(state, null),
@@ -748,6 +784,7 @@ export const executeAgentSteps = async (
         surface: state.lastSurface,
         replyText,
         ...(state.lastReasoning ? { reasoning: state.lastReasoning } : {}),
+        ...(state.reasoningSteps.length > 0 ? { reasoningSteps: state.reasoningSteps } : {}),
         toolTrace: state.toolTrace,
         pendingActions: batchResult.pendingActions,
         usageSummary: checkpointState.usageSummary,

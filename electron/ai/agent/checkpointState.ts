@@ -1,5 +1,6 @@
 import type {
   AgentPendingActionDraft,
+  AgentReasoningStep,
   AgentUsageSummary,
 } from '../../../src/types/aiAgent';
 import type { AgentMessage } from '../agentToolTypes';
@@ -38,6 +39,7 @@ export interface AgentPendingCheckpointState {
   pendingActions: AgentPendingActionDraft[];
   step: number;
   toolTrace: LoopExecutionState['toolTrace'];
+  reasoningSteps?: AgentReasoningStep[];
   usageSummary: AgentUsageSummary;
   recentCallSignatures?: string[];
   consecutiveFailureCount?: number;
@@ -202,6 +204,7 @@ export const persistAwaitingApprovalCheckpoint = (params: {
     pendingActions,
     step,
     toolTrace: state.toolTrace,
+    ...(state.reasoningSteps.length > 0 ? { reasoningSteps: [...state.reasoningSteps] } : {}),
     usageSummary: finalizeUsageSummary(state.usageSummary, state.startedAtMs),
     ...(state.recentCallSignatures.length > 0 ? { recentCallSignatures: [...state.recentCallSignatures] } : {}),
     consecutiveFailureCount: state.consecutiveFailureCount,

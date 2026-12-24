@@ -445,4 +445,51 @@ describe('electron/storage/chatCollections', () => {
     expect(manager2.read({ target: 'executions', sessionId: 's-sql' })[0]?.id).toBe('e-sql');
     store2.close();
   });
+
+  it('pins and unpins sessions without mutating updatedAt, sorts pinned first, protects pinned from 100-session retention, and clears pin on archive', async () => {
+    const { store } = createMemoryStore({
+      aiChatSessions: [
+        createSession('s-old', { updatedAt: '2026-04-01T08:00:00.000Z' }),
+        createSession('s-new', { updatedAt: '2026-05-24T09:00:00.000Z' }),
+      ],
+    });
+
+    await mutateChatCollections(store, {
+      type: 'setSessionPinned',
+      sessionId: 's-old',
+      pinned: true,
+      pinnedAt: '2026-05-24T10:00:00.000Z',
+    });
+
+    const afterPin = readChatCollection(store, { target: 'activeSessions' });
+    expect(afterPin.map((s) => s.id)).toEqual(['s-old', 's-new']);
+    expect(afterPin[0]?.pinned).toBe(true);
+    expect(afterPin[0]?.pinnedAt).toBe('2026-05-24T10:00:00.000Z');
+    // 置顶不得覆盖原始 updatedAt，确保取消置顶后回到原时间分组
+    expect(afterPin[0]?.updatedAt).toBe('2026-04-01T08:00:00.000Z');
+
+    // 写入 105 条更新的未置顶会话触发保留上限：置顶会话必须保留不被自动归档
+    for (let i = 0; i < MAX_ACTIVE_CHAT_SESSIONS + 5; i += 1) {
+      const ts = new Date(Date.parse('2026-06-01T00:00:00.000Z') + i * 60_000).toISOString();
+      await mutateChatCollections(store, {
+        type: 'saveSession',
+        session: createSession(`s-burst-${i}`, { createdAt: ts, updatedAt: ts }),
+      });
+    }
+    const activeAfterBurst = readChatCollection(store, { target: 'activeSessions' });
+    expect(activeAfterBurst).toHaveLength(MAX_ACTIVE_CHAT_SESSIONS);
+    expect(activeAfterBurst[0]?.id).toBe('s-old');
+    expect(activeAfterBurst[0]?.pinned).toBe(true);
+
+    // 归档置顶会话时自动清空置顶标记
+    await mutateChatCollections(store, {
+      type: 'archiveSession',
+      sessionId: 's-old',
+      archivedAt: '2026-07-01T00:00:00.000Z',
+    });
+    const archivedRecord = readChatCollection(store, { target: 'sessions' }).find((s) => s.id === 's-old');
+    expect(archivedRecord?.archivedAt).toBe('2026-07-01T00:00:00.000Z');
+    expect(archivedRecord?.pinned).toBe(false);
+    expect(archivedRecord?.pinnedAt).toBeNull();
+  });
 });

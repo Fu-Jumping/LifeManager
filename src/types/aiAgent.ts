@@ -140,6 +140,11 @@ export interface AgentRunDiagnostics {
   lastFinishReason?: string;
 }
 
+export interface AgentReasoningStep {
+  step: number;
+  text: string;
+}
+
 export interface AgentRunResult {
   ok: boolean;
   status: AgentRunStatus;
@@ -152,6 +157,8 @@ export interface AgentRunResult {
   surface?: AIValidationSurface;
   replyText: string;
   reasoning?: string;
+  /** 按模型推理步序记录的各次思考正文，供前端时间线分步展开。 */
+  reasoningSteps?: AgentReasoningStep[];
   toolTrace: AgentToolTraceItem[];
   pendingActions?: AgentPendingActionDraft[];
   clarificationPrompt?: AgentClarificationPrompt;

@@ -4337,7 +4337,117 @@ describe('agentLoop', () => {
       expect(
         detectUnverifiedWriteClaim('确认卡已经发出，按你的要求把「高数错题整理」「英语听力精听」一并改到 2026-12-24，你批准后就会生效。'),
       ).toBe(true);
-      expect(detectUnverifiedWriteClaim('确认卡还没发出，等你选好哪几条我再发。')).toBe(false);
+      expect(
+        detectUnverifiedWriteClaim('确认卡还没发出，等你选好哪几条我再发。'),
+      ).toBe(false);
+    });
+
+    it('accumulates per-step reasoningSteps across multi-step tool calls and preserves them across HITL checkpoint resume', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const deleteTaskTool: AgentRegisteredTool = {
+        definition: {
+          name: 'task.softDelete',
+          description: '删除指定待办任务',
+          parameters: {
+            type: 'object',
+            properties: { taskId: { type: 'string' } },
+            required: ['taskId'],
+          },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async (args, ctx) => {
+          const taskId = String(args.taskId ?? 't-1');
+          if (!ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? '')) {
+            return {
+              kind: 'needs_approval',
+              draft: {
+                toolCallId: ctx.currentToolCallId ?? 'tc-del',
+                toolName: 'task.softDelete',
+                riskTier: 'tier_b',
+                label: '删除待办',
+                summary: `删除任务 ${taskId}`,
+                args: { taskId },
+                expectedVersions: [],
+                idempotencyKey: `del:${taskId}`,
+              },
+            };
+          }
+          return {
+            kind: 'ok',
+            summary: `已删除任务 ${taskId}`,
+            data: { deleted: taskId },
+            mutatedCollections: ['tasks'],
+          };
+        },
+      };
+
+      let callCount = 0;
+      const registry = createTestRegistry(async () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'step-0',
+            text: '',
+            reasoning: '第一步思考：先查看今天的待办任务列表。',
+            toolCalls: [{ id: 'tc-read-0', name: 'tasks.list', argumentsRaw: '{}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (callCount === 2) {
+          return {
+            surface: 'chat-completions',
+            message: 'step-1',
+            text: '我已准备好删除该待办的确认卡片，请你确认。',
+            reasoning: '第二步思考：查到了 t-1，需要向用户发起删除确认卡。',
+            toolCalls: [{ id: 'tc-del-1', name: 'task.softDelete', argumentsRaw: '{"taskId":"t-1"}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'step-2',
+          text: '已帮你把任务 t-1 删除完毕。',
+          reasoning: '第三步思考：用户已批准且删除成功，整理最终回复。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL, deleteTaskTool]);
+      const paused = await runAgentLoop(
+        createBaseInput({ runId: 'run-multi-think', input: '帮我查一下任务并删掉 t-1' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.reasoningSteps).toEqual([
+        { step: 0, text: '第一步思考：先查看今天的待办任务列表。' },
+        { step: 1, text: '第二步思考：查到了 t-1，需要向用户发起删除确认卡。' },
+      ]);
+
+      const resumed = await resumeAgentLoop(
+        {
+          runId: 'run-multi-think',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          approvedToolCallIds: ['tc-del-1'],
+          nowIso: '2026-12-11T09:35:00+08:00',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(resumed.status).toBe('completed');
+      expect(resumed.reasoningSteps).toEqual([
+        { step: 0, text: '第一步思考：先查看今天的待办任务列表。' },
+        { step: 1, text: '第二步思考：查到了 t-1，需要向用户发起删除确认卡。' },
+        { step: 2, text: '第三步思考：用户已批准且删除成功，整理最终回复。' },
+      ]);
+      expect(resumed.replyText).toContain('删除完毕');
+
+      db.close();
     });
   });
 });

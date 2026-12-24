@@ -237,6 +237,7 @@ export const runAgentLoop = async (
           salvagedTextToolCallSteps: 0,
           forceFinalAnswer: false,
           lastReasoning: '',
+          reasoningSteps: [],
           streamedVisibleText: '',
         };
 
@@ -331,6 +332,7 @@ export const runAgentLoop = async (
           ...(fastLastFinishReason ? { lastFinishReason: fastLastFinishReason } : {}),
           forceFinalAnswer: false,
           lastReasoning: '',
+          reasoningSteps: [],
           streamedVisibleText: '',
         },
         deps,

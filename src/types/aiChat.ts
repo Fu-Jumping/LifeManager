@@ -504,6 +504,8 @@ export interface AIChatSession {
   lastPendingCandidates?: AIChatPendingCandidateRef[];
   lastRouteId?: AIRouteId | null;
   contextClearedAt?: string | null;
+  pinned?: boolean;
+  pinnedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -525,6 +527,7 @@ export interface AIToolCallTrace {
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'blocked';
   startedAt: string;
   finishedAt?: string;
+  step?: number;
   argumentSummary?: string;
   resultSummary?: string;
   errorMessage?: string;
@@ -533,14 +536,14 @@ export interface AIToolCallTrace {
 
 export type AIChatBlock =
   | { kind: 'text'; text: string }
-  | { kind: 'thinking'; text: string }
+  | { kind: 'thinking'; text: string; step?: number }
   | { kind: 'analysis-summary'; title: string; summary: string }
   | { kind: 'citations'; citations: AIAssistantCitation[] }
   | { kind: 'candidate-set'; payload: AIAssistantParsePayload }
   | { kind: 'action-proposal'; proposalIds: string[] }
   | { kind: 'execution-status'; executionIds: string[] }
   | { kind: 'clarification'; questions: AIAssistantClarificationQuestion[] }
-  | { kind: 'tool-call'; toolCalls: AIToolCallTrace[] }
+  | { kind: 'tool-call'; toolCalls: AIToolCallTrace[]; step?: number }
   | { kind: 'reflection-letter'; letterId: string }
   | { kind: 'warning'; warnings: string[] };
 

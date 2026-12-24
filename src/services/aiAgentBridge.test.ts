@@ -197,6 +197,7 @@ describe('aiAgentBridge', () => {
             toolName: 'tasks.list',
             status: 'succeeded',
             startedAt: NOW,
+            step: 1,
             finishedAt: '2026-12-11T08:00:00.150Z',
             argumentSummary: '{"date":"2026-12-11"}',
             resultSummary: '共 2 条待办',
@@ -206,6 +207,7 @@ describe('aiAgentBridge', () => {
             toolName: 'web.search',
             status: 'failed',
             startedAt: NOW,
+            step: 1,
             finishedAt: '2026-12-11T08:00:00.500Z',
             argumentSummary: '{"query":"番茄钟"}',
             errorMessage: '网络超时',
@@ -216,6 +218,7 @@ describe('aiAgentBridge', () => {
             toolName: 'tasks.delete',
             status: 'blocked',
             startedAt: NOW,
+            step: 2,
             finishedAt: '2026-12-11T08:00:00.010Z',
             argumentSummary: '{"id":"t-1"}',
             errorMessage: '高风险操作被策略拦截',
@@ -225,6 +228,7 @@ describe('aiAgentBridge', () => {
             toolName: 'tasks.create',
             status: 'pending',
             startedAt: NOW,
+            step: 2,
             argumentSummary: '{"title":"提交周报"}',
           },
         ]);
@@ -233,6 +237,58 @@ describe('aiAgentBridge', () => {
       expect(mapped.assistantMessage.blocks[2]).toEqual({
         kind: 'text',
         text: '已完成任务查询与整理。',
+      });
+    });
+
+    it('interleaves multi-step reasoningSteps and toolTrace chronologically by step index', () => {
+      const result = createBaseRunResult({
+        reasoning: '第二步思考',
+        reasoningSteps: [
+          { step: 0, text: '第一步思考：先核对今天日程' },
+          { step: 1, text: '第二步思考：根据日程整理最终答复' },
+        ],
+        toolTrace: [
+          {
+            toolCallId: 'tc-step-0',
+            toolName: 'context.get_daily_snapshot',
+            step: 0,
+            riskTier: 'read',
+            status: 'succeeded',
+            argumentSummary: '{}',
+            resultSummary: '核对了当天的日程与状态',
+            durationMs: 25,
+          },
+        ],
+      });
+
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'u-interleaved',
+        assistantMessageId: 'a-interleaved',
+        userText: '看看我今天安排',
+        createdAt: NOW,
+        result,
+      });
+
+      expect(mapped.assistantMessage.blocks.map((b) => b.kind)).toEqual([
+        'thinking',
+        'tool-call',
+        'thinking',
+        'text',
+      ]);
+      expect(mapped.assistantMessage.blocks[0]).toEqual({
+        kind: 'thinking',
+        text: '第一步思考：先核对今天日程',
+        step: 0,
+      });
+      expect(mapped.assistantMessage.blocks[1]).toMatchObject({
+        kind: 'tool-call',
+        step: 0,
+      });
+      expect(mapped.assistantMessage.blocks[2]).toEqual({
+        kind: 'thinking',
+        text: '第二步思考：根据日程整理最终答复',
+        step: 1,
       });
     });
 
@@ -472,6 +528,7 @@ describe('aiAgentBridge', () => {
       const deltaKinds = onDelta.mock.calls.map(([evt]) => (evt as AIChatStreamEvent).kind);
       expect(deltaKinds).toEqual([
         'status',
+        'tool-call-start',
         'status',
         'reasoning-delta',
         'text-delta',
@@ -479,7 +536,7 @@ describe('aiAgentBridge', () => {
         'reset',
         'replace-final-reply',
       ]);
-      expect(onDelta.mock.calls[6]?.[0]).toEqual({
+      expect(onDelta.mock.calls[7]?.[0]).toEqual({
         runId: 'run-stream-1',
         kind: 'replace-final-reply',
         payload: '终态对账后的正文',
@@ -488,8 +545,8 @@ describe('aiAgentBridge', () => {
       });
       expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「排期规划与学业陪跑」…');
       expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('planning-and-study');
-      expect(onDelta.mock.calls[1]?.[0]?.payload).toBe('正在查看你的待办任务…');
-      expect(onDelta.mock.calls[1]?.[0]?.payload).not.toContain('tasks.list');
+      expect(onDelta.mock.calls[2]?.[0]?.payload).toBe('正在查看你的待办任务…');
+      expect(onDelta.mock.calls[2]?.[0]?.payload).not.toContain('tasks.list');
       expect(output.userMessage.id).toBe('user-stream-1');
       expect(output.assistantMessage.id).toBe('msg-stream-1');
     });
@@ -539,9 +596,10 @@ describe('aiAgentBridge', () => {
 
       expect(res.ok).toBe(true);
       expect(unsubscribe).toHaveBeenCalledTimes(1);
-      expect(onDelta).toHaveBeenCalledTimes(2);
-      expect(onDelta.mock.calls[0]?.[0]?.kind).toBe('status');
-      expect(onDelta.mock.calls[1]?.[0]).toMatchObject({
+      expect(onDelta).toHaveBeenCalledTimes(3);
+      expect(onDelta.mock.calls[0]?.[0]?.kind).toBe('tool-call-start');
+      expect(onDelta.mock.calls[1]?.[0]?.kind).toBe('status');
+      expect(onDelta.mock.calls[2]?.[0]).toMatchObject({
         kind: 'text-delta',
         payload: '审批后流式回复片段',
       });

@@ -210,20 +210,24 @@ const subscribeAgentRunStream = (
     }
     if (event.kind === 'tool-call-start') {
       const toolName = extractToolNameFromPayload(event.payload);
+      streamHandle?.onDelta?.(event);
       streamHandle?.onDelta?.({
         runId: event.runId || runId,
         kind: 'status',
         payload: formatToolProgressStatus(toolName),
         at: event.at,
+        ...(event.stepIndex !== undefined ? { stepIndex: event.stepIndex } : {}),
       });
       return;
     }
     if (event.kind === 'tool-call-result') {
+      streamHandle?.onDelta?.(event);
       streamHandle?.onDelta?.({
         runId: event.runId || runId,
         kind: 'status',
         payload: '正在整理结果…',
         at: event.at,
+        ...(event.stepIndex !== undefined ? { stepIndex: event.stepIndex } : {}),
       });
     }
   });
@@ -251,6 +255,7 @@ const mapToolTraceToChatTrace = (
       toolName: item.toolName,
       status,
       startedAt: createdAt,
+      ...(typeof item.step === 'number' && Number.isFinite(item.step) ? { step: item.step } : {}),
       ...(finishedAt ? { finishedAt } : {}),
       ...(item.argumentSummary ? { argumentSummary: item.argumentSummary } : {}),
       ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
@@ -260,6 +265,76 @@ const mapToolTraceToChatTrace = (
       ...(item.toolName === 'web.search' ? { externalDataUsed: true } : {}),
     };
   });
+
+const buildChronologicalProcessBlocks = (
+  result: AgentRunResult,
+  toolCalls: readonly AIToolCallTrace[],
+): AIChatBlock[] => {
+  const reasoningSteps = Array.isArray(result.reasoningSteps)
+    ? result.reasoningSteps
+        .filter(
+          (item) =>
+            item
+            && typeof item.step === 'number'
+            && Number.isFinite(item.step)
+            && typeof item.text === 'string'
+            && item.text.trim().length > 0,
+        )
+        .map((item) => ({ step: item.step, text: item.text.trim() }))
+    : [];
+
+  if (reasoningSteps.length === 0) {
+    const legacyBlocks: AIChatBlock[] = [];
+    if (typeof result.reasoning === 'string' && result.reasoning.trim().length > 0) {
+      legacyBlocks.push({ kind: 'thinking', text: result.reasoning.trim() });
+    }
+    if (toolCalls.length > 0) {
+      legacyBlocks.push({ kind: 'tool-call', toolCalls: [...toolCalls] });
+    }
+    return legacyBlocks;
+  }
+
+  const reasoningByStep = new Map<number, string>();
+  for (const item of reasoningSteps) {
+    const existing = reasoningByStep.get(item.step);
+    reasoningByStep.set(item.step, existing ? `${existing}\n\n${item.text}` : item.text);
+  }
+
+  const toolsByStep = new Map<number, AIToolCallTrace[]>();
+  const unsteppedTools: AIToolCallTrace[] = [];
+  for (const call of toolCalls) {
+    if (typeof call.step === 'number' && Number.isFinite(call.step)) {
+      const bucket = toolsByStep.get(call.step);
+      if (bucket) {
+        bucket.push(call);
+      } else {
+        toolsByStep.set(call.step, [call]);
+      }
+    } else {
+      unsteppedTools.push(call);
+    }
+  }
+
+  const allSteps = Array.from(
+    new Set([...reasoningByStep.keys(), ...toolsByStep.keys()]),
+  ).sort((a, b) => a - b);
+
+  const blocks: AIChatBlock[] = [];
+  for (const step of allSteps) {
+    const thinkingText = reasoningByStep.get(step);
+    if (thinkingText) {
+      blocks.push({ kind: 'thinking', text: thinkingText, step });
+    }
+    const stepTools = toolsByStep.get(step);
+    if (stepTools && stepTools.length > 0) {
+      blocks.push({ kind: 'tool-call', toolCalls: stepTools, step });
+    }
+  }
+  if (unsteppedTools.length > 0) {
+    blocks.push({ kind: 'tool-call', toolCalls: unsteppedTools });
+  }
+  return blocks;
+};
 
 const resolveAssistantReplyText = (result: AgentRunResult): string => {
   if (typeof result.replyText === 'string' && result.replyText.trim().length > 0) {
@@ -376,13 +451,7 @@ export const mapAgentRunResultToChatTurn = (
   const errorText = rawErrorText
     ? toUserFriendlyErrorMessage(rawErrorText, 'AI 助手暂时没能完成回复，请稍后重试。')
     : '';
-  const blocks: AIChatBlock[] = [];
-  if (typeof result.reasoning === 'string' && result.reasoning.trim().length > 0) {
-    blocks.push({ kind: 'thinking', text: result.reasoning.trim() });
-  }
-  if (toolCalls.length > 0) {
-    blocks.push({ kind: 'tool-call', toolCalls });
-  }
+  const blocks: AIChatBlock[] = buildChronologicalProcessBlocks(result, toolCalls);
   if (replyText.trim().length > 0 && !(result.status === 'error' && errorText && replyText.trim() === errorText.trim())) {
     blocks.push({ kind: 'text', text: replyText });
   }

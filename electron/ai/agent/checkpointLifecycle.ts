@@ -410,6 +410,21 @@ export const resumeAgentLoop = async (
         checkpoint.inputContext.maxSteps ?? (checkpoint.inputContext.complexMode ? 15 : 8),
       );
 
+      const restoredReasoningSteps = Array.isArray(checkpoint.reasoningSteps)
+        ? checkpoint.reasoningSteps.filter(
+            (entry) =>
+              entry
+              && typeof entry.step === 'number'
+              && Number.isFinite(entry.step)
+              && typeof entry.text === 'string'
+              && entry.text.trim().length > 0,
+          )
+        : [];
+      const restoredLastReasoning =
+        restoredReasoningSteps.length > 0
+          ? restoredReasoningSteps[restoredReasoningSteps.length - 1]!.text
+          : '';
+
       // 跨审批暂停永不恢复本地只读缓存，确保续跑读取到最新状态。
       const resumeLoopResult = await executeAgentSteps(
         {
@@ -461,7 +476,8 @@ export const resumeAgentLoop = async (
           salvagedTextToolCallSteps: checkpoint.salvagedTextToolCallSteps ?? 0,
           ...(checkpoint.lastFinishReason ? { lastFinishReason: checkpoint.lastFinishReason } : {}),
           forceFinalAnswer: false,
-          lastReasoning: '',
+          lastReasoning: restoredLastReasoning,
+          reasoningSteps: restoredReasoningSteps,
           streamedVisibleText: '',
         },
         deps,
