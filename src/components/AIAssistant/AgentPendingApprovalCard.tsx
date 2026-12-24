@@ -23,6 +23,8 @@ export type AgentPendingApprovalEditableFieldKey =
   | 'startDate'
   | 'endDate'
   | 'dueDate'
+  | 'targetDate'
+  | 'weekStart'
   | 'date'
   | 'startTime'
   | 'endTime'
@@ -111,6 +113,8 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'startDate', label: '开始日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'endDate', label: '结束日期', control: 'text', placeholder: '日期，如 2026-05-17' },
   { field: 'dueDate', label: '截止日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'targetDate', label: '目标日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'weekStart', label: '周起始日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'date', label: '日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'startTime', label: '开始时间', control: 'text', placeholder: '时间，如 09:00' },
   { field: 'endTime', label: '结束时间', control: 'text', placeholder: '时间，如 10:30' },
@@ -133,7 +137,10 @@ const isFieldIdentityLockedForTool = (toolName: string, field: EditableFieldKey)
   if (field === 'date' && DATE_KEYED_LOCKED_TOOLS.has(toolName)) {
     return true;
   }
-  if ((field === 'startDate' || field === 'endDate') && toolName.startsWith('weeklyReview.')) {
+  if (
+    (field === 'startDate' || field === 'endDate' || field === 'weekStart')
+    && toolName.startsWith('weeklyReview.')
+  ) {
     return true;
   }
   return false;
@@ -191,12 +198,63 @@ const extractEditableFields = (
   return fields;
 };
 
+const REQUIRED_NON_EMPTY_STRING_FIELDS = new Set<EditableFieldKey>(['title', 'name', 'content']);
+
+const STRICT_DATE_FIELDS = new Set<EditableFieldKey>([
+  'planDate',
+  'startDate',
+  'endDate',
+  'dueDate',
+  'targetDate',
+  'weekStart',
+  'date',
+]);
+
+const STRICT_TIME_FIELDS = new Set<EditableFieldKey>([
+  'startTime',
+  'endTime',
+  'bedTime',
+  'wakeTime',
+  'time',
+]);
+
+const MAX_NUMERIC_FIELD_VALUE = 1_000_000_000;
+
+const isValidStrictIsoDate = (value: string): boolean => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year
+    && parsed.getUTCMonth() === month - 1
+    && parsed.getUTCDate() === day
+  );
+};
+
+const isValidStrictTime = (value: string): boolean => {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+};
+
 const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): string | null => {
   if (spec.readOnly) {
     return null;
   }
+  const trimmed = rawValue.trim();
   if (spec.valueType === 'number') {
-    const trimmed = rawValue.trim();
     if (!trimmed) {
       return `请输入有效的${spec.label}`;
     }
@@ -204,6 +262,34 @@ const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): st
     if (!Number.isFinite(numeric) || numeric < 0) {
       return `${spec.label}必须是非负数字`;
     }
+    if (numeric > MAX_NUMERIC_FIELD_VALUE) {
+      return `${spec.label}不能超过 ${MAX_NUMERIC_FIELD_VALUE}`;
+    }
+    return null;
+  }
+  if (REQUIRED_NON_EMPTY_STRING_FIELDS.has(spec.field)) {
+    if (!trimmed) {
+      return `${spec.label}不能为空`;
+    }
+    return null;
+  }
+  if (STRICT_DATE_FIELDS.has(spec.field)) {
+    if (!trimmed && !spec.initialValue.trim()) {
+      return null;
+    }
+    if (!isValidStrictIsoDate(trimmed)) {
+      return `${spec.label}必须为有效日期（YYYY-MM-DD）`;
+    }
+    return null;
+  }
+  if (STRICT_TIME_FIELDS.has(spec.field)) {
+    if (!trimmed && !spec.initialValue.trim()) {
+      return null;
+    }
+    if (!isValidStrictTime(trimmed)) {
+      return `${spec.label}必须为有效时间（HH:mm，00:00-23:59）`;
+    }
+    return null;
   }
   return null;
 };
@@ -212,13 +298,19 @@ const serializeEditedFieldValue = (
   spec: EditableFieldSpec,
   rawValue: string,
 ): { ok: true; value: unknown } | { ok: false } => {
+  if (validateEditedFieldValue(spec, rawValue)) {
+    return { ok: false };
+  }
   if (spec.valueType === 'number') {
     const trimmed = rawValue.trim();
     const numeric = Number(trimmed);
-    if (!trimmed || !Number.isFinite(numeric) || numeric < 0) {
+    if (!trimmed || !Number.isFinite(numeric) || numeric < 0 || numeric > MAX_NUMERIC_FIELD_VALUE) {
       return { ok: false };
     }
     return { ok: true, value: numeric };
+  }
+  if (STRICT_DATE_FIELDS.has(spec.field) || STRICT_TIME_FIELDS.has(spec.field)) {
+    return { ok: true, value: rawValue.trim() };
   }
   return { ok: true, value: rawValue };
 };
@@ -431,16 +523,34 @@ export const AgentPendingApprovalCard = ({
           opacity: checked ? 1 : 0.58,
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: isInlineSummary ? 2 : 4, minWidth: 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: isInlineSummary ? 2 : 4,
+            minWidth: 0,
+            overflowWrap: 'anywhere',
+          }}
+        >
           <DSCheckbox
             checked={checked}
             disabled={busy}
             onChange={(nextChecked) => toggleActionSelection(draft.toolCallId, nextChecked)}
           >
-            <span style={{ fontWeight: 600 }}>{draft.label}</span>
+            <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+              {draft.label}
+            </span>
           </DSCheckbox>
           {showSummary ? (
-            <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingLeft: 24 }}>
+            <p
+              className="aiwb-card__subtitle"
+              style={{
+                whiteSpace: 'normal',
+                paddingLeft: 24,
+                minWidth: 0,
+                overflowWrap: 'anywhere',
+              }}
+            >
               {draft.summary}
             </p>
           ) : null}
@@ -560,6 +670,18 @@ export const AgentPendingApprovalCard = ({
         <div className="aiwb-card-stack">
           {pendingRun.pendingActions.map(renderDraftRow)}
         </div>
+
+        {isInlineSummary && validationErrorsByFieldKey.size > 0 ? (
+          <div
+            className="aiwb-candidate-alert aiwb-candidate-alert--error"
+            role="alert"
+            data-testid={`ai-agent-inline-validation-alert-${pendingRun.runId}`}
+          >
+            <div className="aiwb-candidate-alert__text">
+              工作台中有未修正的参数错误，请点击「在工作台细调」修改
+            </div>
+          </div>
+        ) : null}
 
         <div
           className="aiwb-card__actions aiwb-card__actions--footer"

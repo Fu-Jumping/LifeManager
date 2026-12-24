@@ -77,6 +77,16 @@ const EMPTY_HINTS: Record<VisibleInspectorTab, string> = {
 const NOOP_APPROVE_AGENT_RUN = (): void => {};
 const NOOP_REJECT_AGENT_RUN = (): void => {};
 
+const normalizeVisibleInspectorTab = (tab?: string | null): VisibleInspectorTab => {
+  if (tab === 'candidates' || tab === 'actions') {
+    return 'actions';
+  }
+  if (tab === 'evidence') {
+    return 'evidence';
+  }
+  return 'history';
+};
+
 /** 规格 AREA-16/17/18/19：右栏 = 头部水平页签轨 + 详情面板（支持折叠与展开）。 */
 export const InspectorPanel = memo(function InspectorPanel({
   open,
@@ -100,11 +110,7 @@ export const InspectorPanel = memo(function InspectorPanel({
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
-  const activeKey: VisibleInspectorTab = !selection?.tab
-    ? 'history'
-    : selection.tab === 'candidates'
-      ? 'actions'
-      : selection.tab;
+  const activeKey: VisibleInspectorTab = normalizeVisibleInspectorTab(selection?.tab);
 
   const selectedLetter = selection?.citationId
     ? (reflectionLetters ?? []).find((letter) => letter.id === selection.citationId)
@@ -142,27 +148,47 @@ export const InspectorPanel = memo(function InspectorPanel({
     <article
       className="aiwb-card aiwb-fieldcard--info"
       data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
+      style={{ minWidth: 0 }}
     >
-      <div className="aiwb-card__main">
+      <div className="aiwb-card__main" style={{ minWidth: 0 }}>
         <span className="aiwb-card__icon">
           <FileTextIcon size={16} strokeWidth={2.1} />
         </span>
-        <div className="aiwb-card__spacer">
-          <span className="aiwb-card__title">{selectedCitation.label}</span>
+        <div className="aiwb-card__spacer" style={{ minWidth: 0 }}>
+          <span
+            className="aiwb-card__title"
+            style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'normal' }}
+          >
+            {selectedCitation.label}
+          </span>
         </div>
       </div>
-      <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
+      <p
+        className="aiwb-card__subtitle"
+        style={{ whiteSpace: 'normal', paddingTop: 6, minWidth: 0, overflowWrap: 'anywhere' }}
+      >
         <span>来源类型：{EVIDENCE_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? '本地记录'}</span>
         {selectedCitation.date ? <span> · {selectedCitation.date}</span> : null}
       </p>
       {selectedCitation.excerpt ? (
-        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'pre-wrap', paddingTop: 6 }}>
+        <p
+          className="aiwb-card__subtitle"
+          style={{ whiteSpace: 'pre-wrap', paddingTop: 6, minWidth: 0, overflowWrap: 'anywhere' }}
+        >
           {selectedCitation.excerpt}
         </p>
       ) : null}
       {/^https?:\/\//u.test(selectedCitation.sourceId) ? (
-        <p className="aiwb-card__subtitle" style={{ paddingTop: 6 }}>
-          <a href={selectedCitation.sourceId} target="_blank" rel="noreferrer noopener">
+        <p
+          className="aiwb-card__subtitle"
+          style={{ whiteSpace: 'normal', paddingTop: 6, minWidth: 0, overflowWrap: 'anywhere' }}
+        >
+          <a
+            href={selectedCitation.sourceId}
+            target="_blank"
+            rel="noreferrer noopener"
+            style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}
+          >
             {selectedCitation.sourceId}
           </a>
         </p>

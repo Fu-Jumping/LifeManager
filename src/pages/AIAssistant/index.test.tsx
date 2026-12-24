@@ -3,6 +3,9 @@ import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import AIAssistantPage from './index';
+import { CompletedActionsCard } from '../../components/AIAssistant/CompletedActionsCard';
+import { MemoryCenterModal } from '../../components/AIAssistant/MemoryCenterModal';
+import { getCircadianWelcomeKey } from './utils/aiAssistantPageHelpers';
 import {
   applyChatCollectionMutation,
   readFromChatCollections,
@@ -1206,10 +1209,339 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'true');
     expect(document.activeElement).toBe(screen.getByTestId('ai-chat-sidebar-search'));
 
-    // 4. Ctrl+Shift+N 快速新建空白会话并切入动态启动页
+    // 4. 将焦点移回主输入框后，Ctrl+Shift+N 快速新建空白会话并切入动态启动页
+    screen.getByRole('textbox', { name: 'AI 输入' }).focus();
     await act(async () => {
       fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
     });
     expect(await screen.findByTestId('ai-chat-startup')).toBeInTheDocument();
+  });
+
+  it('guards Ctrl+K and Ctrl+Shift+N against IME, external modals, inline rename, and non-composer inputs, while collapsing popovers (#68 #3)', async () => {
+    const session = createSession({
+      id: 'sess-shortcut-guard',
+      title: '快捷键边界会话',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-sc-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:01.000Z',
+        text: '快捷键测试消息正文',
+        blocks: [{ kind: 'text', text: '快捷键测试消息正文' }],
+        status: 'complete',
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    renderPage();
+    expect(await screen.findByText('快捷键测试消息正文')).toBeInTheDocument();
+
+    const composer = screen.getByRole('textbox', { name: 'AI 输入' });
+
+    // 1. IME 组合态下不触发快捷键
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true, isComposing: true });
+      fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true, keyCode: 229 });
+    });
+    expect(screen.queryByTestId('ai-chat-startup')).not.toBeInTheDocument();
+
+    // 2. 外部 [role="dialog"] 弹窗打开时不触发快捷键
+    const externalDialog = document.createElement('div');
+    externalDialog.setAttribute('role', 'dialog');
+    externalDialog.textContent = '外部设置弹窗';
+    document.body.appendChild(externalDialog);
+    try {
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'N', ctrlKey: true, shiftKey: true });
+      });
+      expect(screen.queryByTestId('ai-chat-startup')).not.toBeInTheDocument();
+    } finally {
+      externalDialog.remove();
+    }
+
+    // 3. 侧栏原位重命名进行中，Ctrl+K / Ctrl+Shift+N 均不抢焦点或提前提交重命名
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-rename'));
+    const renameInput = screen.getByTestId('ai-chat-sidebar-rename-input');
+    fireEvent.change(renameInput, { target: { value: '编辑中未完成标题' } });
+    await act(async () => {
+      fireEvent.keyDown(renameInput, { key: 'k', ctrlKey: true });
+      fireEvent.keyDown(renameInput, { key: 'N', ctrlKey: true, shiftKey: true });
+    });
+    expect(screen.getByTestId('ai-chat-sidebar-rename-input')).toHaveValue('编辑中未完成标题');
+    expect(screen.queryByTestId('ai-chat-startup')).not.toBeInTheDocument();
+    fireEvent.keyDown(renameInput, { key: 'Escape' });
+
+    // 4. 在非主输入框（如侧栏搜索框）中按 Ctrl+Shift+N 不误清空当前会话
+    const searchInput = screen.getByTestId('ai-chat-sidebar-search');
+    searchInput.focus();
+    await act(async () => {
+      fireEvent.keyDown(searchInput, { key: 'N', ctrlKey: true, shiftKey: true });
+    });
+    expect(screen.queryByTestId('ai-chat-startup')).not.toBeInTheDocument();
+
+    // 5. 在主输入框中打开 `+` 菜单后按 Ctrl+K：先收起输入区弹层，再展开侧栏并聚焦搜索框
+    composer.focus();
+    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    expect(screen.getByTestId('ai-composer-tools-menu')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-toggle'));
+    composer.focus();
+    await act(async () => {
+      fireEvent.keyDown(composer, { key: 'k', ctrlKey: true });
+    });
+    expect(screen.queryByTestId('ai-composer-tools-menu')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-chat-sidebar')).toHaveAttribute('data-open', 'true');
+    expect(document.activeElement).toBe(screen.getByTestId('ai-chat-sidebar-search'));
+  });
+
+  it('always wires memory execution targets without page/settings callbacks and enforces capability + busy guards (#68 #10)', async () => {
+    const session = createSession({
+      id: 'sess-mem-nav',
+      title: '记忆跳转会话',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-mem-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:00:01.000Z',
+        text: '已记住你的学习偏好。',
+        blocks: [{ kind: 'text', text: '已记住你的学习偏好。' }],
+        status: 'complete',
+      },
+    ];
+    dbSnapshot.aiActionExecutions = [
+      {
+        id: 'exec-mem-1',
+        proposalId: 'agent-call:mem-1',
+        sessionId: session.id,
+        messageId: 'msg-mem-a',
+        executedAt: '2026-12-24T09:00:01.000Z',
+        executor: 'auto',
+        commandName: 'memory.save_fact',
+        resultSummary: '已保存长期记忆',
+        undoAvailable: true,
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    // 不传入 onNavigateToPage / onOpenSettings 时，memory.* 依然展示「去查看」并打开记忆中心弹窗
+    renderPage();
+    const openMemoryBtn = await screen.findByTestId('ai-completed-action-open-exec-mem-1');
+    fireEvent.click(openMemoryBtn);
+    expect(await screen.findByTestId('ai-memory-center-modal')).toBeInTheDocument();
+  });
+
+  it('CompletedActionsCard hides unsupported targets via canNavigateToTarget and disables page targets while busy (#68 #10)', () => {
+    const onNavigateToTarget = vi.fn();
+    const executions: AIActionExecution[] = [
+      {
+        id: 'exec-page-1',
+        proposalId: 'p-1',
+        executedAt: '2026-12-24T09:00:00.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建待办',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-mem-2',
+        proposalId: 'p-2',
+        executedAt: '2026-12-24T09:00:01.000Z',
+        executor: 'auto',
+        commandName: 'memory.save_fact',
+        resultSummary: '已保存记忆',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-set-3',
+        proposalId: 'p-3',
+        executedAt: '2026-12-24T09:00:02.000Z',
+        executor: 'auto',
+        commandName: 'settings.update_public',
+        resultSummary: '已更新设置',
+        undoAvailable: true,
+      },
+    ];
+
+    render(
+      <CompletedActionsCard
+        messageId="m-1"
+        executions={executions}
+        busy
+        onUndoExecution={vi.fn()}
+        onNavigateToTarget={onNavigateToTarget}
+        canNavigateToTarget={(target) => target.kind !== 'settings'}
+      />,
+    );
+
+    // settings 不受支持 -> 隐藏「去查看」
+    expect(screen.queryByTestId('ai-completed-action-open-exec-set-3')).not.toBeInTheDocument();
+    // page 在 busy 期间禁用
+    const pageOpenBtn = screen.getByTestId('ai-completed-action-open-exec-page-1');
+    expect(pageOpenBtn).toBeDisabled();
+    fireEvent.click(pageOpenBtn);
+    expect(onNavigateToTarget).not.toHaveBeenCalled();
+
+    // memory 弹窗不卸载页面，busy 期间仍可点击
+    const memOpenBtn = screen.getByTestId('ai-completed-action-open-exec-mem-2');
+    expect(memOpenBtn).toBeEnabled();
+    fireEvent.click(memOpenBtn);
+    expect(onNavigateToTarget).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates circadian welcome greeting live across time bands via 60s timer and visibilitychange (#68 #12)', async () => {
+    vi.useFakeTimers();
+    // 2026-12-23 周三 11:59:30（早上好）
+    vi.setSystemTime(new Date(2026, 11, 23, 11, 59, 30));
+
+    expect(getCircadianWelcomeKey(new Date(2026, 11, 23, 9, 0, 0))).toBe('2026-12-23-0-morning');
+    expect(getCircadianWelcomeKey(new Date(2026, 11, 23, 12, 0, 0))).toBe('2026-12-23-0-midday');
+    expect(getCircadianWelcomeKey(new Date(2026, 11, 23, 15, 0, 0))).toBe('2026-12-23-0-afternoon');
+    expect(getCircadianWelcomeKey(new Date(2026, 11, 23, 19, 0, 0))).toBe('2026-12-23-0-evening');
+    expect(getCircadianWelcomeKey(new Date(2026, 11, 26, 23, 0, 0))).toBe('2026-12-26-1-night');
+
+    const dbSnapshot = createEmptyDbSnapshot();
+    setupElectronApi(dbSnapshot);
+
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('早上好，今天想先推进哪件事？')).toBeInTheDocument();
+
+    // 推进 60s 跨过 12:00 边界 -> 问候实时刷新为「中午好」
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText('中午好，需要记录或整理一下吗？')).toBeInTheDocument();
+
+    // 直接跨入晚间并触发 visibilitychange -> 立即刷新为「晚上好」
+    vi.setSystemTime(new Date(2026, 11, 23, 19, 30, 0));
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByText('晚上好，来收尾今天还是聊聊想法？')).toBeInTheDocument();
+  });
+
+  it('renders ProfileAndMemoryPanel empty UI in MemoryCenterModal even when memorySnapshot is undefined and elevates stackLevel in drawer surface (#68 #18, #69 #15)', async () => {
+    const { unmount } = render(
+      <AntdApp>
+        <MemoryCenterModal
+          open
+          onClose={vi.fn()}
+          stackLevel={2}
+          memorySnapshot={undefined}
+          memoryLoading={false}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByTestId('ai-memory-center-modal');
+    expect(within(modal).getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
+    expect(within(modal).getByTestId('ai-memory-empty')).toBeInTheDocument();
+    expect(modal.closest('.paper-modal')).toHaveClass('paper-modal--stack-top');
+    unmount();
+
+    // 抽屉模式下点开「记忆与画像」同样采用 stackLevel=2（paper-modal--stack-top）
+    const dbSnapshot = createEmptyDbSnapshot();
+    setupElectronApi(dbSnapshot, { withAgentRuntime: false });
+    renderPage({ surfaceMode: 'drawer' });
+    const memoryBtn = await screen.findByTestId('ai-topbar-memory-btn');
+    fireEvent.click(memoryBtn);
+
+    const drawerModal = await screen.findByTestId('ai-memory-center-modal');
+    expect(within(drawerModal).getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
+    expect(drawerModal.closest('.paper-modal')).toHaveClass('paper-modal--stack-top');
+  });
+
+  it('preserves unsent composer draft on save-to-note and gates CompletedActionsCard navigation per target capability when onNavigateToPage is absent', async () => {
+    const session = createSession({
+      id: 'sess-glue-regression',
+      title: '联调回归会话',
+      updatedAt: '2026-12-24T09:30:00.000Z',
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-glue-u',
+        sessionId: session.id,
+        role: 'user',
+        createdAt: '2026-12-24T09:30:00.000Z',
+        text: '帮我记一下偏好并建个待办',
+        blocks: [{ kind: 'text', text: '帮我记一下偏好并建个待办' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-glue-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-24T09:30:02.000Z',
+        text: '这是值得整理存入笔记的总结正文。',
+        blocks: [{ kind: 'text', text: '这是值得整理存入笔记的总结正文。' }],
+        status: 'complete',
+      },
+    ];
+    dbSnapshot.aiActionExecutions = [
+      {
+        id: 'exec-glue-mem',
+        proposalId: 'agent-call:glue-mem',
+        sessionId: session.id,
+        messageId: 'msg-glue-a',
+        executedAt: '2026-12-24T09:30:02.000Z',
+        executor: 'auto',
+        commandName: 'memory.save_fact',
+        resultSummary: '已保存偏好记忆',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-glue-task',
+        proposalId: 'agent-call:glue-task',
+        sessionId: session.id,
+        messageId: 'msg-glue-a',
+        executedAt: '2026-12-24T09:30:02.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建待办「整理笔记」',
+        undoAvailable: true,
+      },
+    ];
+
+    const api = setupElectronApi(dbSnapshot, {
+      aiAgentRun: vi.fn(async (input) => createCompletedResult(input, {
+        replyText: '已为你准备笔记保存确认卡。',
+      })),
+    });
+
+    // 不传 onNavigateToPage：memory.* 保留「去查看」，task.create 隐藏「去查看」
+    renderPage();
+    expect(await screen.findByText('这是值得整理存入笔记的总结正文。')).toBeInTheDocument();
+
+    expect(screen.getByTestId('ai-completed-action-open-exec-glue-mem')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-completed-action-open-exec-glue-task')).not.toBeInTheDocument();
+
+    // 在输入框写一段未发送草稿，点击「存入笔记」后草稿完整保留
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '还没写完的下一条草稿' } });
+    });
+    expect(textbox).toHaveValue('还没写完的下一条草稿');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-msg-save-to-note'));
+    });
+
+    expect(await screen.findByText('已为你准备笔记保存确认卡。')).toBeInTheDocument();
+    expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('还没写完的下一条草稿');
   });
 });

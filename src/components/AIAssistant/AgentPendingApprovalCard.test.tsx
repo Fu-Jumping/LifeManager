@@ -526,4 +526,129 @@ describe('AgentPendingApprovalCard', () => {
       });
     });
   });
+
+  describe('strict field validation, inline error notice, and text wrapping (#68 #7/#8, #69 #16)', () => {
+    it('rejects blank required strings, invalid dates/times, and out-of-range numbers', () => {
+      const onApprove = vi.fn();
+      const validationRun = makePendingRun({
+        runId: 'run-validation-1',
+        pendingActions: [
+          {
+            toolCallId: 'tc-val-1',
+            toolName: 'task.update',
+            riskTier: 'tier_b',
+            label: '校验排期参数',
+            summary: '修改标题、日期、时间与时长',
+            args: {
+              title: '原任务标题',
+              planDate: '2026-05-10',
+              startTime: '09:00',
+              estimatedMinutes: 45,
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-val-1',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={validationRun}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const group = screen.getByRole('group', { name: '校验排期参数' });
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+
+      // 1. 必填标题仅空格 -> 报错禁用
+      fireEvent.change(within(group).getByLabelText('标题'), { target: { value: '   ' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-val-1-title')).toHaveTextContent('标题不能为空');
+      expect(approveBtn).toBeDisabled();
+      fireEvent.change(within(group).getByLabelText('标题'), { target: { value: '有效标题' } });
+      expect(approveBtn).toBeEnabled();
+
+      // 2. 日期字段拒绝自然语言、斜杠格式与不存在的日历日期（2026-02-30）
+      const dateInput = within(group).getByLabelText('计划日期');
+      for (const badDate of ['明天', '2026/05/10', '2026-02-30', '2026-02-29']) {
+        fireEvent.change(dateInput, { target: { value: badDate } });
+        expect(screen.getByTestId('ai-agent-field-error-tc-val-1-planDate')).toBeInTheDocument();
+        expect(approveBtn).toBeDisabled();
+      }
+      // 合法闰年日期通过
+      fireEvent.change(dateInput, { target: { value: '2024-02-29' } });
+      expect(screen.queryByTestId('ai-agent-field-error-tc-val-1-planDate')).not.toBeInTheDocument();
+      expect(approveBtn).toBeEnabled();
+
+      // 3. 时间字段拒绝非法小时/分钟与非 HH:mm 格式
+      const timeInput = within(group).getByLabelText('开始时间');
+      for (const badTime of ['99:99', '24:00', '9:00', '上午9点']) {
+        fireEvent.change(timeInput, { target: { value: badTime } });
+        expect(screen.getByTestId('ai-agent-field-error-tc-val-1-startTime')).toBeInTheDocument();
+        expect(approveBtn).toBeDisabled();
+      }
+      fireEvent.change(timeInput, { target: { value: '23:59' } });
+      expect(screen.queryByTestId('ai-agent-field-error-tc-val-1-startTime')).not.toBeInTheDocument();
+      expect(approveBtn).toBeEnabled();
+
+      // 4. 数值字段拒绝超出合理上限（> 1_000_000_000）与负数
+      const numInput = within(group).getByLabelText('预计时长（分钟）');
+      fireEvent.change(numInput, { target: { value: '1e308' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-val-1-estimatedMinutes')).toBeInTheDocument();
+      expect(approveBtn).toBeDisabled();
+
+      fireEvent.change(numInput, { target: { value: '1000000001' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-val-1-estimatedMinutes')).toBeInTheDocument();
+      expect(approveBtn).toBeDisabled();
+
+      fireEvent.change(numInput, { target: { value: '60' } });
+      expect(approveBtn).toBeEnabled();
+      fireEvent.click(approveBtn);
+      expect(onApprove).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders visible inline alert in inline-summary presentation when shared edits have validation errors', () => {
+      const pendingRun = makePendingRun({
+        runId: 'run-inline-err',
+        pendingActions: [
+          {
+            toolCallId: 'tc-err-1',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: 'https://example.com/very-long-unbroken-label-without-spaces',
+            summary: 'https://example.com/very-long-unbroken-summary-without-spaces',
+            args: { title: '任务', estimatedMinutes: 30 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-err-1',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={pendingRun}
+          presentation="inline-summary"
+          selectedToolCallIds={['tc-err-1']}
+          editedValuesByToolCallId={{ 'tc-err-1': { estimatedMinutes: '-5' } }}
+          onOpenInInspector={vi.fn()}
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+      const alert = screen.getByTestId('ai-agent-inline-validation-alert-run-inline-err');
+      expect(alert).toHaveAttribute('role', 'alert');
+      expect(alert).toHaveTextContent('工作台中有未修正的参数错误，请点击「在工作台细调」修改');
+
+      // 长串标题与摘要支持任意位置换行
+      const labelSpan = screen.getByText('https://example.com/very-long-unbroken-label-without-spaces');
+      const summaryP = screen.getByText('https://example.com/very-long-unbroken-summary-without-spaces');
+      expect(labelSpan.style.overflowWrap).toBe('anywhere');
+      expect(summaryP.style.overflowWrap).toBe('anywhere');
+      expect(summaryP.style.minWidth).toBe('0px');
+    });
+  });
 });

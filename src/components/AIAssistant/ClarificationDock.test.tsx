@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ClarificationDock } from './ClarificationDock';
@@ -137,9 +137,9 @@ describe('ClarificationDock', () => {
     expect(getSubmitButton()).toBeDisabled();
   });
 
-  it('prefers freeform text over selected options when both are provided', () => {
+  it('combines selected option(s) and supplemental freeform text when both are provided (#68 #11)', () => {
     const onAnswer = vi.fn();
-    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+    const { rerender } = render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
 
     fireEvent.click(getDockOption('使用当前日期'));
     fireEvent.change(getFreeformInput(), { target: { value: '改为周五' } });
@@ -148,7 +148,20 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
-      text: '改为周五',
+      text: '使用当前日期（补充：改为周五）',
+    });
+
+    // 多选 + 补充说明同样保留全部已选项
+    rerender(<ClarificationDock states={[multiState]} onAnswer={onAnswer} />);
+    fireEvent.click(getDockOption('任务'));
+    fireEvent.click(getDockOption('睡眠'));
+    fireEvent.change(getFreeformInput(), { target: { value: '重点看周末' } });
+    fireEvent.click(getSubmitButton());
+
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+    expect(onAnswer).toHaveBeenLastCalledWith({
+      questionId: 'question-multi',
+      text: '任务、睡眠（补充：重点看周末）',
     });
   });
 
@@ -229,6 +242,47 @@ describe('ClarificationDock', () => {
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'question-single',
       text: '补充说明',
+    });
+  });
+
+  it('locks sibling questions while an async submission is pending without wiping sibling drafts or deadlocking (#68 #11)', async () => {
+    let resolveFirst: (() => void) | null = null;
+    const onAnswer = vi.fn().mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+
+    render(<ClarificationDock states={[singleState, multiState]} onAnswer={onAnswer} />);
+
+    const freeforms = screen.getAllByTestId('ai-chat-dock-freeform') as HTMLInputElement[];
+    const submitButtons = screen.getAllByTestId('ai-chat-dock-submit');
+
+    fireEvent.change(freeforms[0], { target: { value: '回答1' } });
+    fireEvent.change(freeforms[1], { target: { value: '回答2草稿' } });
+
+    // 提交第 1 题（Promise 悬停、外部 busy 仍为 false）
+    fireEvent.click(submitButtons[0]);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(submitButtons[1]).toBeDisabled();
+
+    // 连点第 2 题不应重复触发回调，也不能清空第 2 题草稿
+    fireEvent.click(submitButtons[1]);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(freeforms[1].value).toBe('回答2草稿');
+
+    // 第 1 题 Promise 完成后（即使 busy 从未翻转），第 2 题恢复可提交、无死锁
+    await act(async () => {
+      resolveFirst?.();
+      await Promise.resolve();
+    });
+
+    expect(screen.getAllByTestId('ai-chat-dock-submit')[1]).toBeEnabled();
+    fireEvent.click(screen.getAllByTestId('ai-chat-dock-submit')[1]);
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+    expect(onAnswer).toHaveBeenLastCalledWith({
+      questionId: 'question-multi',
+      text: '回答2草稿',
     });
   });
 });

@@ -84,6 +84,80 @@ const toggleTool = (
 /** 输入框自适应高度上限（px），与 CSS max-height 保持一致。 */
 const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
+/** 仅单 token 的前导斜杠查询（不含空格或换行）自动唤出 `/` 菜单，避免粘贴路径/多词文本误劫持回车。 */
+const SINGLE_TOKEN_SLASH_PATTERN = /^\/[^\s]*$/;
+
+const isHiddenOverlayElement = (el: HTMLElement): boolean => {
+  if (
+    el.hasAttribute('hidden')
+    || el.getAttribute('aria-hidden') === 'true'
+    || el.hasAttribute('inert')
+    || el.style.display === 'none'
+    || el.style.visibility === 'hidden'
+  ) {
+    return true;
+  }
+  if (el.closest('[hidden], [aria-hidden="true"], [inert], .ant-drawer-content-wrapper-hidden')) {
+    return true;
+  }
+  const modalWrap = el.closest('.ant-modal-wrap') as HTMLElement | null;
+  if (modalWrap && modalWrap.style.display === 'none') {
+    return true;
+  }
+  const drawerRoot = el.closest('.ant-drawer') as HTMLElement | null;
+  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
+    return true;
+  }
+  return false;
+};
+
+const shouldDeferEscapeToHigherLayer = (
+  event: KeyboardEvent,
+  containerEl: HTMLElement | null,
+): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const focusTarget = (
+    event.target instanceof HTMLElement
+    && event.target !== document.body
+    && event.target !== document.documentElement
+      ? event.target
+      : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+  );
+  if (focusTarget?.closest('.aiwb-sidebar__rename-input')) {
+    return true;
+  }
+  const modalWraps = document.querySelectorAll('.ant-modal-wrap:not([style*="display: none"])');
+  for (const wrap of modalWraps) {
+    if (
+      wrap instanceof HTMLElement
+      && !isHiddenOverlayElement(wrap)
+      && !(containerEl && wrap.contains(containerEl))
+    ) {
+      return true;
+    }
+  }
+  const dialogs = document.querySelectorAll('[role="dialog"]');
+  for (const dialog of dialogs) {
+    if (!(dialog instanceof HTMLElement)) {
+      continue;
+    }
+    if (dialog.classList.contains('aiwb-model-menu')) {
+      continue;
+    }
+    if (containerEl && (containerEl.contains(dialog) || dialog.contains(containerEl))) {
+      continue;
+    }
+    if (!isHiddenOverlayElement(dialog)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * 输入区（极简单行工具栏 + 自适应输入框）：
  * - 次要开关（联网增强 / 无痕模式 / 快捷入口 / 清空上下文）收纳在 `+` 工具菜单；
@@ -138,8 +212,11 @@ export const ComposerBar = memo(function ComposerBar({
   const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draft, setDraft] = useState(value);
   const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | null>(null);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashOpenedByTyping, setSlashOpenedByTyping] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [modelOpen, setModelOpen] = useState(false);
+  const [localModelCloseSignal, setLocalModelCloseSignal] = useState(0);
 
   const draftRef = useRef(draft);
   const valueRef = useRef(value);
@@ -165,11 +242,15 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     setActiveMenu(null);
+    setSlashOpenedByTyping(false);
     setModelOpen(false);
   }, [collapsePopoversSignal]);
 
   useEffect(() => {
     setDraft((current) => (current === value ? current : value));
+    if (!value.startsWith('/')) {
+      setSlashDismissed((current) => (current ? false : current));
+    }
   }, [value]);
 
   useEffect(() => {
@@ -212,25 +293,51 @@ export const ComposerBar = memo(function ComposerBar({
     const handlePointerDown = (event: PointerEvent) => {
       if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
         setActiveMenu(null);
+        setSlashOpenedByTyping(false);
+      }
+    };
+    const handleFocusOut = (event: FocusEvent) => {
+      const nextTarget = event.relatedTarget;
+      if (
+        nextTarget instanceof Node
+        && composerRef.current
+        && !composerRef.current.contains(nextTarget)
+      ) {
+        setActiveMenu(null);
+        setSlashOpenedByTyping(false);
       }
     };
     const handleCaptureEsc = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeComposingEvent(event)) {
+      if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) {
+        return;
+      }
+      if (shouldDeferEscapeToHigherLayer(event, composerRef.current)) {
         return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (activeMenu === 'slash' && slashOpenedByTyping) {
+        setSlashDismissed(true);
+        setActiveMenu(null);
+        setSlashOpenedByTyping(false);
+        textareaRef.current?.focus();
+        return;
+      }
       const targetTrigger = activeMenu === 'tools' ? toolsTriggerRef.current : slashTriggerRef.current;
       setActiveMenu(null);
+      setSlashOpenedByTyping(false);
       targetTrigger?.focus();
     };
+    const composerNode = composerRef.current;
     document.addEventListener('pointerdown', handlePointerDown);
+    composerNode?.addEventListener('focusout', handleFocusOut);
     window.addEventListener('keydown', handleCaptureEsc, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
+      composerNode?.removeEventListener('focusout', handleFocusOut);
       window.removeEventListener('keydown', handleCaptureEsc, true);
     };
-  }, [activeMenu]);
+  }, [activeMenu, slashOpenedByTyping]);
 
   const commitDraft = (nextValue: string) => {
     draftRef.current = nextValue;
@@ -241,7 +348,7 @@ export const ComposerBar = memo(function ComposerBar({
 
   const canSubmit = !busy && (Boolean(draft.trim()) || Boolean(activeQuickMode?.allowEmptySend));
   const effectivePlaceholder = activeQuickMode?.placeholder ?? placeholder;
-  const slashQuery = draft.startsWith('/') ? draft : '';
+  const slashQuery = SINGLE_TOKEN_SLASH_PATTERN.test(draft) ? draft : '';
   const slashFilterKeyword = slashQuery.replace(/^\/+/, '').trim().toLowerCase();
   const filteredSlashModes = useMemo(
     () => (slashModes ? filterQuickTaskModes(slashQuery, slashModes) : []),
@@ -279,6 +386,8 @@ export const ComposerBar = memo(function ComposerBar({
     }
     const submittedText = draft;
     setActiveMenu(null);
+    setSlashOpenedByTyping(false);
+    setSlashDismissed(false);
     onSend(submittedText);
     commitDraft('');
   };
@@ -286,11 +395,28 @@ export const ComposerBar = memo(function ComposerBar({
   const handleDraftChange = (nextValue: string) => {
     draftRef.current = nextValue;
     setDraft(nextValue);
-    if (nextValue.startsWith('/') && (slashModes?.length || quickPhrases.length > 0)) {
-      setModelOpen(false);
+    if (!nextValue.startsWith('/')) {
+      if (slashDismissed) {
+        setSlashDismissed(false);
+      }
+      if (activeMenu === 'slash') {
+        setActiveMenu(null);
+        setSlashOpenedByTyping(false);
+      }
+      return;
+    }
+    const hasSlashItems = Boolean(slashModes?.length || quickPhrases.length > 0);
+    const isSingleTokenSlash = SINGLE_TOKEN_SLASH_PATTERN.test(nextValue);
+    if (isSingleTokenSlash && hasSlashItems && !slashDismissed) {
+      if (modelOpen) {
+        setModelOpen(false);
+        setLocalModelCloseSignal((current) => current + 1);
+      }
       setActiveMenu('slash');
-    } else if (activeMenu === 'slash' && !nextValue.startsWith('/')) {
+      setSlashOpenedByTyping(true);
+    } else if (activeMenu === 'slash' && slashOpenedByTyping && !isSingleTokenSlash) {
       setActiveMenu(null);
+      setSlashOpenedByTyping(false);
     }
   };
 
@@ -299,7 +425,9 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     setActiveMenu(null);
-    if (draft.trim().startsWith('/')) {
+    setSlashOpenedByTyping(false);
+    setSlashDismissed(false);
+    if (SINGLE_TOKEN_SLASH_PATTERN.test(draft.trim())) {
       commitDraft('');
     }
     if (onSelectQuickMode) {
@@ -320,7 +448,9 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     setActiveMenu(null);
-    if (draft.trim().startsWith('/')) {
+    setSlashOpenedByTyping(false);
+    setSlashDismissed(false);
+    if (SINGLE_TOKEN_SLASH_PATTERN.test(draft.trim())) {
       commitDraft('');
     }
     onQuickPhrase(phrase);
@@ -332,7 +462,9 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     setActiveMenu(null);
-    if (draft.trim().startsWith('/')) {
+    setSlashOpenedByTyping(false);
+    setSlashDismissed(false);
+    if (SINGLE_TOKEN_SLASH_PATTERN.test(draft.trim())) {
       commitDraft('');
     }
     onClearContext();
@@ -394,7 +526,8 @@ export const ComposerBar = memo(function ComposerBar({
       }
     }
     if (
-      event.key === 'Backspace'
+      !event.repeat
+      && event.key === 'Backspace'
       && !draft
       && activeQuickMode
       && onClearQuickMode
@@ -408,13 +541,11 @@ export const ComposerBar = memo(function ComposerBar({
     if (event.repeat || event.key !== 'Enter' || event.shiftKey) {
       return;
     }
-    if (
-      activeMenu === 'slash'
-      && slashItemCount > 0
-      && (draft.trim().startsWith('/') || !draft.trim())
-    ) {
+    if (activeMenu === 'slash') {
       event.preventDefault();
-      confirmActiveSlashItem();
+      if (slashItemCount > 0) {
+        confirmActiveSlashItem();
+      }
       return;
     }
     event.preventDefault();
@@ -504,7 +635,11 @@ export const ComposerBar = memo(function ComposerBar({
               aria-haspopup="menu"
               aria-expanded={activeMenu === 'tools'}
               onClick={() => {
-                setModelOpen(false);
+                if (modelOpen) {
+                  setModelOpen(false);
+                  setLocalModelCloseSignal((current) => current + 1);
+                }
+                setSlashOpenedByTyping(false);
                 setActiveMenu((current) => (current === 'tools' ? null : 'tools'));
               }}
             >
@@ -525,6 +660,9 @@ export const ComposerBar = memo(function ComposerBar({
                   aria-checked={toolState.webSearch}
                   aria-pressed={toolState.webSearch}
                   data-on={toolState.webSearch || undefined}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                  }}
                   onClick={() => onToolStateChange(toggleTool(toolState, 'webSearch'))}
                 >
                   <span className="aiwb-composer-menu__lead">
@@ -546,6 +684,9 @@ export const ComposerBar = memo(function ComposerBar({
                     data-on={incognito || undefined}
                     data-testid="ai-composer-incognito-toggle"
                     disabled={busy}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                    }}
                     onClick={onToggleIncognito}
                   >
                     <span className="aiwb-composer-menu__lead">
@@ -572,6 +713,9 @@ export const ComposerBar = memo(function ComposerBar({
                           data-mode-id={mode.id}
                           data-active={isModeActive || undefined}
                           disabled={busy}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
                           onClick={() => handleQuickModeSelect(mode)}
                         >
                           <span className="aiwb-composer-menu__lead">
@@ -594,6 +738,9 @@ export const ComposerBar = memo(function ComposerBar({
                         role="menuitem"
                         aria-label={phrase}
                         disabled={busy}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
                         onClick={() => handleQuickPhraseSelect(phrase)}
                       >
                         <span className="aiwb-composer-menu__lead">
@@ -611,6 +758,9 @@ export const ComposerBar = memo(function ComposerBar({
                   role="menuitem"
                   aria-label="清空上下文"
                   disabled={busy}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                  }}
                   onClick={handleClearContextSelect}
                 >
                   <span className="aiwb-composer-menu__lead">
@@ -631,9 +781,21 @@ export const ComposerBar = memo(function ComposerBar({
               title="快捷指令 (/)"
               aria-haspopup="menu"
               aria-expanded={activeMenu === 'slash'}
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
               onClick={() => {
-                setModelOpen(false);
-                setActiveMenu((current) => (current === 'slash' ? null : 'slash'));
+                if (modelOpen) {
+                  setModelOpen(false);
+                  setLocalModelCloseSignal((current) => current + 1);
+                }
+                const willOpen = activeMenu !== 'slash';
+                setSlashDismissed(false);
+                setSlashOpenedByTyping(false);
+                setActiveMenu(willOpen ? 'slash' : null);
+                if (willOpen) {
+                  textareaRef.current?.focus();
+                }
               }}
             >
               <span aria-hidden="true">/</span>
@@ -663,6 +825,9 @@ export const ComposerBar = memo(function ComposerBar({
                           data-active={isModeActive || undefined}
                           data-highlighted={idx === clampedSlashIndex ? 'true' : undefined}
                           disabled={busy}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
                           onMouseEnter={() => setSlashActiveIndex(idx)}
                           onClick={() => handleQuickModeSelect(mode)}
                         >
@@ -689,6 +854,9 @@ export const ComposerBar = memo(function ComposerBar({
                           role="menuitem"
                           data-highlighted={filteredSlashModes.length === clampedSlashIndex ? 'true' : undefined}
                           disabled={busy}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
                           onMouseEnter={() => setSlashActiveIndex(filteredSlashModes.length)}
                           onClick={handleClearContextSelect}
                         >
@@ -713,6 +881,9 @@ export const ComposerBar = memo(function ComposerBar({
                         role="menuitem"
                         data-highlighted={idx === clampedSlashIndex ? 'true' : undefined}
                         disabled={busy}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
                         onMouseEnter={() => setSlashActiveIndex(idx)}
                         onClick={() => handleQuickPhraseSelect(phrase)}
                       >
@@ -732,6 +903,9 @@ export const ComposerBar = memo(function ComposerBar({
                       role="menuitem"
                       data-highlighted={quickPhrases.length === clampedSlashIndex ? 'true' : undefined}
                       disabled={busy}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                      }}
                       onMouseEnter={() => setSlashActiveIndex(quickPhrases.length)}
                       onClick={handleClearContextSelect}
                     >
@@ -758,11 +932,12 @@ export const ComposerBar = memo(function ComposerBar({
             onReasoningEffortChange={onReasoningEffortChange}
             replyLength={replyLength}
             onReplyLengthChange={onReplyLengthChange}
-            closeSignal={collapsePopoversSignal}
+            closeSignal={(collapsePopoversSignal ?? 0) + localModelCloseSignal}
             onOpenChange={(open) => {
               setModelOpen(open);
               if (open) {
                 setActiveMenu(null);
+                setSlashOpenedByTyping(false);
               }
             }}
             onOpenSettings={onOpenSettings}
