@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  addAuthorizedMediaRoots,
   collectAuthorizedMediaRoots,
   getFixedMediaRoots,
   isAllowedLifemanagerMediaExtension,
   isPathAllowedByRoots,
+  isTrustedMediaSender,
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
 import { writeBase64ImageFile } from './saveImage';
@@ -128,5 +130,49 @@ describe('round3 Slice C: media access & saveImage hardening', () => {
     winFail.webContents.emit('did-fail-load', {}, -3, 'aborted', 'http://x', true);
     winFail.webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'http://x', true);
     await expect(failPromise).rejects.toThrow('ERR_NAME_NOT_RESOLVED');
+  });
+
+  it('NOTES-5: allows same-origin notes-export=1 window to authorize resized local image roots without HTTP 403', () => {
+    const tempDir = makeTempDir('lm-notes5-export-media-');
+    const rootsPath = path.join(tempDir, 'media-roots.json');
+    const resizedImgDir = path.join(tempDir, 'resized-assets');
+    fs.mkdirSync(resizedImgDir, { recursive: true });
+    const resizedImgPath = path.join(resizedImgDir, 'chart-resized.png');
+    fs.writeFileSync(resizedImgPath, 'png');
+
+    const appDir = path.join(tempDir, 'app');
+    const indexHtmlPath = path.join(appDir, 'dist', 'index.html');
+    const exportFileUrl = new URL(`file://${indexHtmlPath.startsWith('/') ? '' : '/'}${indexHtmlPath.replace(/\\/g, '/')}`);
+    exportFileUrl.searchParams.set('notes-export', '1');
+    exportFileUrl.searchParams.set('filePath', path.join(tempDir, 'note.md'));
+
+    // Trusted local notes-export=1 window passes sender check
+    expect(
+      isTrustedMediaSender(42, 1, {
+        allowNotesExport: true,
+        senderUrl: exportFileUrl.toString(),
+        appPath: appDir,
+        isPackaged: true,
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+
+    // Untrusted external URL with notes-export=1 is still rejected
+    expect(
+      isTrustedMediaSender(42, 1, {
+        allowNotesExport: true,
+        senderUrl: 'https://untrusted.example/dist/index.html?notes-export=1',
+        appPath: appDir,
+        isPackaged: true,
+        isMainFrame: true,
+      }),
+    ).toBe(false);
+
+    // Authorizing the resized image path allows subsequent lifemanager-file:// loading
+    const roots = addAuthorizedMediaRoots(
+      rootsPath,
+      collectAuthorizedMediaRoots({ filePaths: [resizedImgPath], baseDir: null }),
+    );
+    expect(isPathAllowedByRoots(resizedImgPath, roots)).toBe(true);
   });
 });

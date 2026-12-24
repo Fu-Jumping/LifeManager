@@ -91,10 +91,23 @@ vi.mock('electron', () => {
   };
 });
 
+const addAuthorizedMediaRootsMock = vi.fn((_rootsPath: string, roots: string[]) => roots);
+const storeState = new Map<string, unknown>();
+
+vi.mock('./mediaAccess', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./mediaAccess')>();
+  return {
+    ...actual,
+    addAuthorizedMediaRoots: (...args: [string, string[]]) => addAuthorizedMediaRootsMock(...args),
+  };
+});
+
 vi.mock('electron-store', () => ({
   default: class {
-    get = vi.fn(() => undefined);
-    set = vi.fn();
+    get = vi.fn((key: string) => storeState.get(key));
+    set = vi.fn((key: string, value: unknown) => {
+      storeState.set(key, value);
+    });
   },
 }));
 
@@ -109,6 +122,8 @@ describe('electron notes handlers', () => {
     handlers.clear();
     listeners.clear();
     browserWindowInstances.length = 0;
+    storeState.clear();
+    addAuthorizedMediaRootsMock.mockClear();
     ipcMainMock.handle.mockClear();
     ipcMainMock.removeHandler.mockClear();
     ipcMainMock.on.mockClear();
@@ -683,5 +698,171 @@ describe('electron notes handlers', () => {
     });
     expect(metaRes.success).toBe(true);
     expect(fsMock.readdir).not.toHaveBeenCalled();
+  });
+
+  it('NOTES-3: rejects stale notes:write-meta whose expectedRootPath does not match active root and drains previous root queue in notes:set-root', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    const rootA = 'C:\\Documents\\LifeManager\\Notes';
+    const rootB = 'D:\\WorkspaceB\\Notes';
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.mkdir.mockResolvedValue(undefined);
+    fsMock.readdir.mockResolvedValue([]);
+    fsMock.readFile.mockRejectedValue(new Error('ENOENT'));
+
+    const writeMeta = handlers.get('notes:write-meta')!;
+    const setRoot = handlers.get('notes:set-root')!;
+
+    // 1) Start a slow write-meta on RootA, then immediately call set-root(RootB).
+    let releaseRootAWrite!: () => void;
+    let writeCount = 0;
+    const writtenPaths: string[] = [];
+    fsMock.writeFile.mockImplementation(async (targetPath: string) => {
+      writtenPaths.push(String(targetPath));
+      writeCount += 1;
+      if (writeCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseRootAWrite = resolve;
+        });
+      }
+    });
+    fsMock.rename.mockResolvedValue(undefined);
+
+    const rootAWritePromise = writeMeta({}, {
+      version: 1,
+      docs: { 'a.md': { tags: ['A组'], starred: true } },
+      expectedRootPath: rootA,
+    });
+    await vi.waitFor(() => {
+      expect(writtenPaths.length).toBe(1);
+    });
+    expect(writtenPaths[0]).toContain(rootA);
+
+    // Calling set-root(RootB) must wait for RootA's queued write before switching notesRootPath.
+    const setRootPromise = setRoot({}, rootB);
+    await Promise.resolve();
+    expect(mod.getNotesRoot()).toBe(rootA);
+
+    releaseRootAWrite();
+    const [rootAWriteRes, setRootRes] = await Promise.all([rootAWritePromise, setRootPromise]);
+    expect(rootAWriteRes).toEqual({ success: true });
+    expect(setRootRes).toEqual({ success: true, rootPath: rootB });
+    expect(mod.getNotesRoot()).toBe(rootB);
+
+    // 2) Now that active root is RootB, any late write-meta with expectedRootPath = RootA (payload or 2nd arg) must be rejected without touching RootB.
+    fsMock.writeFile.mockClear();
+    const stalePayloadRes = await writeMeta({}, {
+      version: 1,
+      docs: { 'a.md': { tags: ['脏数据'], starred: true } },
+      expectedRootPath: rootA,
+    });
+    expect(stalePayloadRes).toMatchObject({
+      success: false,
+      code: 'STALE_NOTES_ROOT',
+    });
+    expect(fsMock.writeFile).not.toHaveBeenCalled();
+
+    const staleArgRes = await writeMeta(
+      {},
+      { version: 1, docs: { 'a.md': { tags: ['脏数据2'] } } },
+      rootA,
+    );
+    expect(staleArgRes).toMatchObject({
+      success: false,
+      code: 'STALE_NOTES_ROOT',
+    });
+    expect(fsMock.writeFile).not.toHaveBeenCalled();
+
+    // 3) Valid write-meta matching RootB succeeds and writes ONLY to RootB (without leaking expectedRootPath to disk).
+    let savedJson = '';
+    fsMock.writeFile.mockImplementationOnce(async (_target: string, content: string) => {
+      savedJson = content;
+    });
+    const validRootBRes = await writeMeta({}, {
+      version: 1,
+      docs: { 'b.md': { tags: ['B组'] } },
+      expectedRootPath: rootB,
+    });
+    expect(validRootBRes).toEqual({ success: true });
+    expect(JSON.parse(savedJson)).toEqual({
+      version: 1,
+      docs: { 'b.md': { tags: ['B组'] } },
+    });
+  });
+
+  it('NOTES-5: extracts HTML <img> src attributes in linear time and pre-authorizes resized local images before PDF export', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    const sampleMarkdown = [
+      '![md](C:\\Pics\\md-folder\\a.png)',
+      '<img src="C:\\Pics\\resized-double\\b.jpg" width="320" />',
+      "<IMG height='200' SRC='file:///D:/Pics/resized-single/c.webp'>",
+      '<img alt="a > b" data-src="C:\\Pics\\ignored\\no.png" src="lifemanager-file://E/Pics/custom-proto/d &amp; e.png" />',
+      '<img src=C:/Pics/unquoted/f.png width=240>',
+      // Unclosed attribute must not backtrack or hang
+      `<img src="${'a'.repeat(50_000)}`,
+    ].join('\n');
+
+    const startedAt = Date.now();
+    const htmlSources = mod.extractHtmlImgSources(sampleMarkdown);
+    const elapsedMs = Date.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(200);
+    expect(htmlSources).toEqual([
+      'C:\\Pics\\resized-double\\b.jpg',
+      'file:///D:/Pics/resized-single/c.webp',
+      'lifemanager-file://E/Pics/custom-proto/d & e.png',
+      'C:/Pics/unquoted/f.png',
+    ]);
+
+    const combined = mod.extractNoteImageSources(sampleMarkdown);
+    expect(combined).toContain('C:\\Pics\\md-folder\\a.png');
+    expect(combined).toContain('C:\\Pics\\resized-double\\b.jpg');
+
+    // End-to-end notes:export-pdf pre-authorization check
+    const sourceWindow = new BrowserWindowMock({ show: true });
+    BrowserWindowMock.fromWebContents.mockReturnValue(sourceWindow);
+    dialogMock.showSaveDialog.mockResolvedValue({
+      canceled: false,
+      filePath: 'C:\\exports\\resized.pdf',
+    });
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.mkdir.mockResolvedValue(undefined);
+    fsMock.writeFile.mockResolvedValue(undefined);
+    fsMock.rename.mockResolvedValue(undefined);
+    fsMock.readFile.mockResolvedValueOnce(
+      [
+        '# Resized Images',
+        '<img src="C:\\Users\\demo\\Pictures\\resized\\hero.png" width="420" />',
+        "<img width='280' src='lifemanager-file://D/Media/gallery/photo.webp' />",
+      ].join('\n'),
+    );
+
+    const exportPdfHandler = handlers.get('notes:export-pdf')!;
+    const exportPromise = exportPdfHandler(
+      { sender: sourceWindow.webContents },
+      { filePath: 'C:\\Documents\\LifeManager\\Notes\\with-images.md' },
+    );
+
+    await vi.waitFor(() => {
+      expect(browserWindowInstances.length).toBeGreaterThanOrEqual(2);
+    });
+    const exportWindow = browserWindowInstances.at(-1)!;
+    ipcMainMock.emit('notes:export-view-ready', { sender: exportWindow.webContents });
+
+    const exportRes = await exportPromise;
+    expect(exportRes).toEqual({
+      success: true,
+      filePath: 'C:\\exports\\resized.pdf',
+    });
+    expect(addAuthorizedMediaRootsMock).toHaveBeenCalledTimes(1);
+    const authorizedRoots = addAuthorizedMediaRootsMock.mock.calls[0]?.[1] ?? [];
+    expect(authorizedRoots).toEqual(
+      expect.arrayContaining([
+        'C:\\Users\\demo\\Pictures\\resized',
+        'D:\\Media\\gallery',
+      ]),
+    );
   });
 });

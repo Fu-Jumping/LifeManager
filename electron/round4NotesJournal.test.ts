@@ -142,4 +142,29 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
     expect(res2.success).toBe(true);
     expect(res2.content).toBe('');
   });
+
+  it('NOTES-3 & NOTES-5: rejects mismatched expectedRootPath on notes:write-meta and extracts both Markdown and HTML <img> sources', async () => {
+    const notesMod = await import('./notes');
+    notesMod.setupNotesHandlers();
+
+    const writeMeta = handlers.get('notes:write-meta')!;
+    const staleRes = await writeMeta({}, {
+      version: 1,
+      docs: { 'stale.md': { tags: ['旧工作区'] } },
+      expectedRootPath: 'Z:\\AnotherWorkspace\\Notes',
+    }) as { success: boolean; code?: string };
+
+    expect(staleRes.success).toBe(false);
+    expect(staleRes.code).toBe('STALE_NOTES_ROOT');
+    expect(fsMock.writeFile).not.toHaveBeenCalled();
+
+    const extracted = notesMod.extractNoteImageSources(
+      '![a](C:\\img\\one.png)\n<img width="200" src="C:\\img\\two.jpg" />\n<img src=\'D:\\img\\three.webp\'>',
+    );
+    expect(extracted).toEqual([
+      'C:\\img\\one.png',
+      'C:\\img\\two.jpg',
+      'D:\\img\\three.webp',
+    ]);
+  });
 });

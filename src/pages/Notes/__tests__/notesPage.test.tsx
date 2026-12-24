@@ -21,12 +21,15 @@ const hookState = {
   fileContent: '',
   isLoading: false,
   isSaving: false,
-  saveState: 'idle' as const,
+  saveState: 'idle' as 'idle' | 'dirty' | 'saving' | 'error',
+  missingTarget: null as { path: string; content: string } | null,
   loadTree: vi.fn(),
   openFile: vi.fn(),
   saveFile: vi.fn(),
   updateDraft: vi.fn(),
   flushPendingSave: vi.fn(async () => true),
+  recreateMissingTarget: vi.fn(async () => true),
+  discardMissingTarget: vi.fn(async () => true),
   createFile: vi.fn(),
   renameNode: vi.fn(),
   deleteNode: vi.fn(),
@@ -36,7 +39,7 @@ const hookState = {
   back: vi.fn(),
   forward: vi.fn(),
   setFileContent: vi.fn(),
-  setRoot: vi.fn(),
+  setRoot: vi.fn(async () => true),
 };
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
@@ -83,8 +86,13 @@ describe('NotesPage UI', () => {
     hookState.rootPath = 'C:\\notes';
     hookState.fileTree = [];
     hookState.activeFile = null;
+    hookState.saveState = 'idle';
+    hookState.missingTarget = null;
     hookState.openFile.mockClear();
     hookState.setRoot.mockClear();
+    hookState.setRoot.mockResolvedValue(true);
+    hookState.recreateMissingTarget.mockClear();
+    hookState.discardMissingTarget.mockClear();
     searchMock.mockReset();
     revealMock.mockClear();
     openPathMock.mockClear();
@@ -354,6 +362,7 @@ describe('NotesPage UI', () => {
       expect(writeMetaMock).toHaveBeenCalledWith({
         version: 1,
         docs: { 'active.md': { tags: ['学习'] } },
+        expectedRootPath: 'C:\\notes',
       });
     });
   });
@@ -442,6 +451,7 @@ describe('NotesPage UI', () => {
       expect(writeMetaMock).toHaveBeenCalledWith({
         version: 1,
         docs: { 'b.md': { tags: ['新标签'] } },
+        expectedRootPath: 'D:\\vault-b',
       });
     });
   });
@@ -561,6 +571,7 @@ describe('NotesPage UI', () => {
       expect(writeMetaMock).toHaveBeenCalledWith({
         version: 1,
         docs: { 'active.md': { tags: ['工作'] } },
+        expectedRootPath: 'C:\\notes',
       });
     });
 
@@ -592,6 +603,102 @@ describe('NotesPage UI', () => {
 
     await waitFor(() => {
       expect(hookState.createFile).toHaveBeenCalledWith('C:\\notes\\回车新建.md', 'file');
+    });
+  });
+
+  it('NOTES-1: renders missing-target recovery banner with recreate/discard actions and guards PDF export', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as any);
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\gone.md';
+    hookState.saveState = 'error';
+    hookState.missingTarget = { path: 'C:\\notes\\gone.md', content: 'unsaved draft' };
+    hookState.fileTree = [{ key: 'C:\\notes\\gone.md', title: 'gone.md', isLeaf: true, type: 'file' }];
+
+    render(<NotesPage />);
+
+    const banner = screen.getByTestId('notes-missing-target-banner');
+    expect(banner).toHaveTextContent('当前笔记文件已在外部被删除或移动');
+
+    // PDF export warns instead of failing cryptically on missing file
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('导出为 PDF'));
+    expect(exportPDFMock).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('重建并保存'));
+
+    fireEvent.click(within(banner).getByRole('button', { name: '重建并保存' }));
+    await waitFor(() => {
+      expect(hookState.recreateMissingTarget).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(within(banner).getByRole('button', { name: '放弃修改' }));
+    await waitFor(() => {
+      expect(hookState.discardMissingTarget).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('NOTES-3: drains pending metadata writes before switching root and blocks star toggles while switch is in flight', async () => {
+    hookState.rootPath = 'C:\\vault-a';
+    hookState.activeFile = 'C:\\vault-a\\a.md';
+    hookState.fileTree = [{ key: 'C:\\vault-a\\a.md', title: 'a.md', isLeaf: true, type: 'file' }];
+
+    let resolveMetaWrite!: (res: { success: boolean }) => void;
+    writeMetaMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveMetaWrite = resolve;
+      }),
+    );
+
+    let resolveSetRoot!: (ok: boolean) => void;
+    hookState.setRoot.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSetRoot = resolve;
+      }),
+    );
+
+    render(<NotesPage />);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalled();
+    });
+
+    // Queue a star write in Workspace A (in flight)
+    fireEvent.click(screen.getByRole('button', { name: '收藏此文档' }));
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledTimes(1);
+    });
+    expect(writeMetaMock).toHaveBeenCalledWith({
+      version: 1,
+      docs: { 'a.md': { tags: [], starred: true } },
+      expectedRootPath: 'C:\\vault-a',
+    });
+
+    // Trigger workspace root switch -> must wait for queued meta write to finish BEFORE calling setRoot!
+    fireEvent.click(screen.getByRole('button', { name: '主文件夹' }));
+    const workspaceDialog = screen.getByRole('dialog', { name: '笔记位置详情' });
+    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '更换笔记文件夹' }));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hookState.setRoot).not.toHaveBeenCalled();
+
+    // Clicking star while switching root must NOT queue a second stale writeMeta
+    fireEvent.click(screen.getByRole('button', { name: '取消收藏' }));
+    expect(writeMetaMock).toHaveBeenCalledTimes(1);
+
+    // Complete Workspace A meta write -> now setRoot(Workspace B) is invoked
+    await act(async () => {
+      resolveMetaWrite({ success: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(hookState.setRoot).toHaveBeenCalledWith('D:\\vault\\next-root');
+    });
+
+    await act(async () => {
+      resolveSetRoot(true);
+      await Promise.resolve();
     });
   });
 });

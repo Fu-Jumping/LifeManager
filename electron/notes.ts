@@ -104,6 +104,32 @@ const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
 
+const isBackupOperationInFlightSafe = (): boolean => {
+  try {
+    const fn = dbModule.isBackupOperationInFlight;
+    return typeof fn === 'function' ? Boolean(fn()) : false;
+  } catch {
+    return false;
+  }
+};
+
+const assertNoBackupInFlight = (): void => {
+  try {
+    const assertFn = dbModule.assertNoBackupInFlight;
+    if (typeof assertFn === 'function') {
+      assertFn();
+      return;
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('备份或恢复')) {
+      throw error;
+    }
+  }
+  if (isBackupOperationInFlightSafe()) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
+};
+
 let notesFtsInitialized = false;
 
 export const isNotesFtsInitialized = (): boolean => notesFtsInitialized;
@@ -159,7 +185,7 @@ const getNotesFtsRepo = () => {
   }
   try {
     const sqliteDb = getSqlite();
-    if (!sqliteDb) {
+    if (!sqliteDb || sqliteDb.open === false) {
       return null;
     }
     const repo = getSharedFtsIndexRepository(sqliteDb);
@@ -669,6 +695,124 @@ const normalizeNotesRootKey = (root: string): string => {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 };
 
+const isSameNotesRoot = (leftRoot: string, rightRoot: string): boolean =>
+  normalizeNotesRootKey(leftRoot) === normalizeNotesRootKey(rightRoot);
+
+const decodeBasicHtmlEntities = (value: string): string =>
+  value
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+
+/**
+ * 线性扫描 Markdown/HTML 中的 `<img ... src="...">` / `<img ... src='...'>` / 无引号 `src=...`，
+ * 覆盖 MDXEditor 拖拽缩放图片后生成的 HTML `<img>` 标签，避免嵌套正则回溯风险。
+ */
+export const extractHtmlImgSources = (markdown: string): string[] => {
+  if (!markdown) {
+    return [];
+  }
+
+  const sources: string[] = [];
+  const lower = markdown.toLowerCase();
+  const len = markdown.length;
+  let cursor = 0;
+
+  while (cursor < len) {
+    const imgStart = lower.indexOf('<img', cursor);
+    if (imgStart < 0) break;
+
+    const afterTagName = imgStart + 4;
+    if (afterTagName >= len) break;
+    const boundaryChar = markdown[afterTagName]!;
+    if (!/[\s/>]/.test(boundaryChar)) {
+      cursor = afterTagName;
+      continue;
+    }
+
+    let pos = afterTagName;
+    while (pos < len) {
+      while (pos < len && /\s/.test(markdown[pos]!)) {
+        pos += 1;
+      }
+      if (pos >= len) break;
+      const ch = markdown[pos]!;
+      if (ch === '>') {
+        pos += 1;
+        break;
+      }
+      if (ch === '/') {
+        pos += 1;
+        continue;
+      }
+
+      const nameStart = pos;
+      while (pos < len && !/[\s=/>]/.test(markdown[pos]!)) {
+        pos += 1;
+      }
+      const attrName = lower.slice(nameStart, pos);
+
+      while (pos < len && /\s/.test(markdown[pos]!)) {
+        pos += 1;
+      }
+
+      let attrValue: string | null = null;
+      if (pos < len && markdown[pos] === '=') {
+        pos += 1;
+        while (pos < len && /\s/.test(markdown[pos]!)) {
+          pos += 1;
+        }
+        if (pos < len) {
+          const quote = markdown[pos]!;
+          if (quote === '"' || quote === "'") {
+            pos += 1;
+            const valueStart = pos;
+            const closeQuote = markdown.indexOf(quote, valueStart);
+            if (closeQuote < 0) {
+              pos = len;
+              break;
+            }
+            attrValue = markdown.slice(valueStart, closeQuote);
+            pos = closeQuote + 1;
+          } else {
+            const valueStart = pos;
+            while (pos < len && !/[\s>]/.test(markdown[pos]!)) {
+              if (markdown[pos] === '/' && pos + 1 < len && markdown[pos + 1] === '>') {
+                break;
+              }
+              pos += 1;
+            }
+            attrValue = markdown.slice(valueStart, pos);
+          }
+        }
+      }
+
+      if (attrName === 'src' && attrValue !== null) {
+        const decoded = decodeBasicHtmlEntities(attrValue).trim();
+        if (decoded) {
+          sources.push(decoded);
+        }
+      }
+    }
+
+    cursor = Math.max(pos, afterTagName);
+  }
+
+  return sources;
+};
+
+export const extractNoteImageSources = (markdown: string): string[] => {
+  if (!markdown) {
+    return [];
+  }
+  return Array.from(new Set([
+    ...extractMarkdownImageSources(markdown),
+    ...extractHtmlImgSources(markdown),
+  ]));
+};
+
 const runInNotesRootQueue = <T>(root: string, task: () => Promise<T>): Promise<T> => {
   const key = normalizeNotesRootKey(root);
   const previous = notesRootQueues.get(key) ?? Promise.resolve();
@@ -681,6 +825,14 @@ const runInNotesRootQueue = <T>(root: string, task: () => Promise<T>): Promise<T
     }
   });
   return next;
+};
+
+export const drainNotesRootQueue = async (root: string = getNotesRoot()): Promise<void> => {
+  const key = normalizeNotesRootKey(root);
+  const pending = notesRootQueues.get(key);
+  if (pending) {
+    await pending.catch(() => undefined);
+  }
 };
 
 const RETRYABLE_FS_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
@@ -762,22 +914,56 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:write-meta', async (_event, meta: NotesLibraryMeta) => {
-    try {
-      assertNoExternalWriteLease('notes:write-meta');
-      const root = await ensureRootExists();
-      await runInNotesRootQueue(root, async () => {
-        const prevMeta = await readNotesMetaFromRoot(root).catch(() => null);
-        await writeNotesMetaToRoot(root, meta);
-        if (haveNoteTagsChanged(prevMeta, meta)) {
-          await syncAllNotesFtsBestEffort(root);
+  registerHandle(
+    'notes:write-meta',
+    async (
+      _event,
+      meta: NotesLibraryMeta & { expectedRootPath?: string },
+      expectedRootPathArg?: string,
+    ) => {
+      try {
+        assertNoExternalWriteLease('notes:write-meta');
+        assertNoBackupInFlight();
+        const rawExpectedRoot =
+          typeof expectedRootPathArg === 'string' && expectedRootPathArg.trim()
+            ? expectedRootPathArg.trim()
+            : typeof meta?.expectedRootPath === 'string' && meta.expectedRootPath.trim()
+              ? meta.expectedRootPath.trim()
+              : null;
+        const root = await ensureRootExists();
+        if (rawExpectedRoot && !isSameNotesRoot(root, rawExpectedRoot)) {
+          return {
+            success: false as const,
+            code: 'STALE_NOTES_ROOT',
+            error: '笔记工作区已切换，已取消过期元数据写入',
+          };
         }
-      });
-      return { success: true };
-    } catch (error) {
-      return toErrorResult(error, 'Failed to write notes metadata');
-    }
-  });
+        return await runInNotesRootQueue(root, async () => {
+          assertNoExternalWriteLease('notes:write-meta');
+          assertNoBackupInFlight();
+          const activeRoot = getNotesRoot();
+          if (
+            !isSameNotesRoot(activeRoot, root)
+            || (rawExpectedRoot && !isSameNotesRoot(activeRoot, rawExpectedRoot))
+          ) {
+            return {
+              success: false as const,
+              code: 'STALE_NOTES_ROOT',
+              error: '笔记工作区已切换，已取消过期元数据写入',
+            };
+          }
+          const prevMeta = await readNotesMetaFromRoot(root).catch(() => null);
+          await writeNotesMetaToRoot(root, meta);
+          if (haveNoteTagsChanged(prevMeta, meta)) {
+            await syncAllNotesFtsBestEffort(root);
+          }
+          return { success: true as const };
+        });
+      } catch (error) {
+        return toErrorResult(error, 'Failed to write notes metadata');
+      }
+    },
+  );
 
   registerHandle('notes:read-dir', async () => {
     try {
@@ -814,10 +1000,13 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:write-file', async (_event, filePath: string, content: string) => {
     try {
       assertNoExternalWriteLease('notes:write-file');
+      assertNoBackupInFlight();
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
       await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:write-file');
+        assertNoBackupInFlight();
         await assertWritableNoteTarget(safePath);
         await atomicWriteFileSafe(safePath, content);
         await syncSingleNoteFtsBestEffort(root, safePath, content);
@@ -831,10 +1020,13 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:create', async (_event, targetPath: string, type: 'file' | 'directory') => {
     try {
       assertNoExternalWriteLease('notes:create');
+      assertNoBackupInFlight();
       const root = await ensureRootExists();
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
 
       await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:create');
+        assertNoBackupInFlight();
         if (type === 'directory') {
           if (await pathExists(safeTargetPath)) {
             throw createNotesError('TARGET_ALREADY_EXISTS', '目标文件夹已存在');
@@ -858,11 +1050,14 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:rename', async (_event, oldPath: string, newPath: string) => {
     try {
       assertNoExternalWriteLease('notes:rename');
+      assertNoBackupInFlight();
       const root = await ensureRootExists();
       const safeOldPath = resolvePathInRoot(oldPath, root);
       assertNotRootOrInternalNotePath(safeOldPath, root);
       const safeNewPath = resolveAndValidateTargetPath(newPath, root);
       await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:rename');
+        assertNoBackupInFlight();
         await assertValidMoveTarget(safeOldPath, safeNewPath);
         await renameWithRetry(safeOldPath, safeNewPath);
         await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
@@ -883,6 +1078,7 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:delete', async (_event, filePath: string) => {
     try {
       assertNoExternalWriteLease('notes:delete');
+      assertNoBackupInFlight();
     } catch (error) {
       return toErrorResult(error, 'Failed to delete note');
     }
@@ -892,6 +1088,8 @@ export const setupNotesHandlers = () => {
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
       return await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:delete');
+        assertNoBackupInFlight();
         const deletingStat = await fs.stat(safePath).catch(() => null);
         const isDir = deletingStat?.isDirectory() ?? false;
         let trashed = false;
@@ -938,11 +1136,14 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:move', async (_event, sourcePath: string, targetPath: string) => {
     try {
       assertNoExternalWriteLease('notes:move');
+      assertNoBackupInFlight();
       const root = await ensureRootExists();
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
       assertNotRootOrInternalNotePath(safeSourcePath, root);
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
       await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:move');
+        assertNoBackupInFlight();
         await assertValidMoveTarget(safeSourcePath, safeTargetPath);
         await renameWithRetry(safeSourcePath, safeTargetPath);
         await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
@@ -1000,6 +1201,7 @@ export const setupNotesHandlers = () => {
     try {
       assertMainWindowSender(event, 'notes:import');
       assertNoExternalWriteLease('notes:import');
+      assertNoBackupInFlight();
       const root = await ensureRootExists();
       const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
       assertNotRootOrInternalNotePath(resolvedTargetDir, root, { allowRoot: true });
@@ -1020,6 +1222,8 @@ export const setupNotesHandlers = () => {
       const content = decodeMarkdownBuffer(rawContent);
 
       const destPath = await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:import');
+        assertNoBackupInFlight();
         await fs.mkdir(resolvedTargetDir, { recursive: true });
         let nextDestPath = path.join(resolvedTargetDir, baseName);
         if (await pathExists(nextDestPath)) {
@@ -1085,7 +1289,7 @@ export const setupNotesHandlers = () => {
         const markdown = await fs.readFile(safeFilePath, 'utf-8');
         const localFilePaths = Array.from(
           new Set(
-            extractMarkdownImageSources(markdown)
+            extractNoteImageSources(markdown)
               .map((src) => localMediaSourceToFilePath(src))
               .filter((p): p is string => Boolean(p)),
           ),
@@ -1118,12 +1322,19 @@ export const setupNotesHandlers = () => {
     try {
       assertMainWindowSender(event, 'notes:set-root');
       assertNoExternalWriteLease('notes:set-root');
+      assertNoBackupInFlight();
       if (!nextRootPath || typeof nextRootPath !== 'string') {
         throw createNotesError('INVALID_PATH', 'Invalid notes root path');
       }
 
+      const previousRoot = getNotesRoot();
       const resolvedRoot = path.resolve(nextRootPath);
+      if (!isSameNotesRoot(previousRoot, resolvedRoot)) {
+        await drainNotesRootQueue(previousRoot);
+      }
       await runInNotesRootQueue(resolvedRoot, async () => {
+        assertNoExternalWriteLease('notes:set-root');
+        assertNoBackupInFlight();
         await fs.mkdir(resolvedRoot, { recursive: true });
         getNotesConfigStore().set('notesRootPath', resolvedRoot);
         notesFtsInitialized = false;

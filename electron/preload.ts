@@ -168,6 +168,24 @@ if (isNotesExportPreload) {
   });
 } else {
 
+const beforeQuitFlushHandlers = new Set<() => Promise<void> | void>();
+let beforeQuitFlushIpcListenerAttached = false;
+
+const ensureBeforeQuitFlushIpcListener = () => {
+  if (beforeQuitFlushIpcListenerAttached) {
+    return;
+  }
+  beforeQuitFlushIpcListenerAttached = true;
+  ipcRenderer.on('app:before-quit-flush-request', (_event: unknown, requestId: string) => {
+    const handlers = Array.from(beforeQuitFlushHandlers);
+    void Promise.allSettled(
+      handlers.map((fn) => Promise.resolve().then(() => fn())),
+    ).finally(() => {
+      ipcRenderer.send('app:before-quit-flush-done', requestId);
+    });
+  });
+};
+
 const mainElectronAPI: ElectronAPI = {
   getStartupThemeSnapshot: (): StartupThemeSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
@@ -198,6 +216,20 @@ const mainElectronAPI: ElectronAPI = {
     const listener = () => callback();
     ipcRenderer.on('power:resume', listener);
     return () => ipcRenderer.removeListener('power:resume', listener);
+  },
+  onBeforeQuitFlush: (callback: () => Promise<void> | void) => {
+    ensureBeforeQuitFlushIpcListener();
+    const wasEmpty = beforeQuitFlushHandlers.size === 0;
+    beforeQuitFlushHandlers.add(callback);
+    if (wasEmpty) {
+      ipcRenderer.send('app:before-quit-flush-subscription', true);
+    }
+    return () => {
+      const removed = beforeQuitFlushHandlers.delete(callback);
+      if (removed && beforeQuitFlushHandlers.size === 0) {
+        ipcRenderer.send('app:before-quit-flush-subscription', false);
+      }
+    };
   },
   dbReplaceAll: (snapshot: Partial<DBData>) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
@@ -490,7 +522,7 @@ const mainNotesAPI: NotesAPI = {
   exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
-  writeMeta: (meta: unknown) => ipcRenderer.invoke('notes:write-meta', meta),
+  writeMeta: (meta: unknown, expectedRootPath?: string) => ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
   onChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('notes:changed', listener);

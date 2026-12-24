@@ -1,12 +1,129 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getNotesAPI } from '../../services/notes';
+import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import { getBasename } from './utils/path';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import { extractMarkdownImageSources } from '../../utils/markdownUtils';
+import { localMediaSourceToFilePath } from '../../utils/urlUtils';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
 
 const NotesExportRenderer = React.lazy(() => import('./NotesExportRenderer'));
-const exportRendererLoadingFallback = <div style={{ color: '#6b7280' }}>正在准备导出…</div>;
+const exportRendererLoadingFallback = (
+  <div data-export-loading-placeholder="true" style={{ color: '#6b7280' }}>
+    正在准备导出…
+  </div>
+);
+
+const EXPORT_MEDIA_PREAUTH_TIMEOUT_MS = 2_000;
+const EXPORT_CONTENT_PAINT_WAIT_MS = 2_000;
+
+const PAINTED_MEDIA_OR_BLOCK_SELECTOR = [
+  'img',
+  'hr',
+  'table',
+  'pre',
+  'code',
+  '[data-editor-block-type]',
+  '[class*="codeMirror"]',
+].join(', ');
+
+/**
+ * 轻量提取 Markdown 中可能引用本地图片的链接与 `<img src="...">` 路径，
+ * 避免在缺少笔记路径时提前引入 MDXEditor 依赖。
+ */
+const extractRawLocalImagePathsForPreauth = (markdown: string): string[] => {
+  if (!markdown) return [];
+  const candidates: string[] = [...extractMarkdownImageSources(markdown)];
+
+  // HTML / JSX <img ... src="...">（MDXEditor 缩放图片序列化产物）
+  const htmlImgRegex = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi;
+  let match: RegExpExecArray | null = htmlImgRegex.exec(markdown);
+  while (match !== null) {
+    const raw = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    if (raw) candidates.push(raw);
+    match = htmlImgRegex.exec(markdown);
+  }
+
+  const seen = new Set<string>();
+  const localPaths: string[] = [];
+  for (const candidate of candidates) {
+    const filePath = localMediaSourceToFilePath(candidate);
+    if (!filePath || seen.has(filePath)) continue;
+    seen.add(filePath);
+    localPaths.push(filePath);
+  }
+  return localPaths;
+};
+
+const hasPaintedExportContent = (container: HTMLElement | null): boolean => {
+  if (!container) return false;
+  if (container.querySelector('[data-export-loading-placeholder="true"]')) {
+    return false;
+  }
+  if ((container.textContent ?? '').trim().length > 0) {
+    return true;
+  }
+  return Boolean(container.querySelector(PAINTED_MEDIA_OR_BLOCK_SELECTOR));
+};
+
+interface ExportErrorBoundaryProps {
+  markdown: string;
+  onFallbackRendered: () => void;
+  children: React.ReactNode;
+}
+
+interface ExportErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ExportRenderErrorBoundary extends React.Component<
+  ExportErrorBoundaryProps,
+  ExportErrorBoundaryState
+> {
+  state: ExportErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ExportErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: ExportErrorBoundaryProps, prevState: ExportErrorBoundaryState) {
+    if (prevProps.markdown !== this.props.markdown && this.state.hasError) {
+      this.setState({ hasError: false });
+      return;
+    }
+    if (!prevState.hasError && this.state.hasError) {
+      this.props.onFallbackRendered();
+    }
+  }
+
+  componentDidMount() {
+    if (this.state.hasError) {
+      this.props.onFallbackRendered();
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <pre
+          data-testid="notes-export-error-boundary-fallback"
+          style={{
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            fontFamily: 'inherit',
+            fontSize: 15,
+            lineHeight: 1.8,
+            margin: 0,
+          }}
+        >
+          {this.props.markdown}
+        </pre>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const NotesExportApp: React.FC = () => {
   const filePath = useMemo(() => new URLSearchParams(window.location.search).get('filePath') || '', []);
@@ -14,6 +131,7 @@ const NotesExportApp: React.FC = () => {
   const [markdown, setMarkdown] = useState('');
   const [error, setError] = useState('');
   const [isRendererReady, setIsRendererReady] = useState(false);
+  const contentContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -34,6 +152,27 @@ const NotesExportApp: React.FC = () => {
           setStatus('error');
           setError(toAppUserFriendlyError(res.error, '加载笔记失败'));
           return;
+        }
+
+        // 在渲染前尽力完成导出窗口内本地图片（含 <img src="...">）路径授权，避免首屏请求返回 403。
+        const localPaths = extractRawLocalImagePathsForPreauth(res.content);
+        if (localPaths.length > 0 && window.electronAPI?.authorizeMediaPaths) {
+          let preauthTimer: ReturnType<typeof setTimeout> | null = null;
+          try {
+            await Promise.race([
+              ensureLocalMediaAuthorized(localPaths),
+              new Promise<void>((resolve) => {
+                preauthTimer = setTimeout(resolve, EXPORT_MEDIA_PREAUTH_TIMEOUT_MS);
+              }),
+            ]);
+          } catch {
+            // 授权失败时仍继续渲染，由图片加载链路兜底。
+          } finally {
+            if (preauthTimer !== null) {
+              clearTimeout(preauthTimer);
+            }
+          }
+          if (disposed) return;
         }
 
         setMarkdown(res.content);
@@ -98,22 +237,85 @@ const NotesExportApp: React.FC = () => {
     if (status === 'loading') return;
     if (status === 'ready' && !isRendererReady) return;
 
+    let cancelled = false;
     let frameA = 0;
     let frameB = 0;
-    frameA = window.requestAnimationFrame(() => {
-      frameB = window.requestAnimationFrame(() => {
-        if (status === 'error') {
-          window.notesExportInternal?.notifyError?.(error);
-          return;
-        }
-        window.notesExportInternal?.notifyReady();
-      });
-    });
+    let paintWaitTimer: ReturnType<typeof setTimeout> | null = null;
+    let observer: MutationObserver | null = null;
 
-    return () => {
-      if (frameA) window.cancelAnimationFrame(frameA);
-      if (frameB) window.cancelAnimationFrame(frameB);
+    const cleanup = () => {
+      cancelled = true;
+      if (frameA) {
+        window.cancelAnimationFrame(frameA);
+        frameA = 0;
+      }
+      if (frameB) {
+        window.cancelAnimationFrame(frameB);
+        frameB = 0;
+      }
+      if (paintWaitTimer !== null) {
+        clearTimeout(paintWaitTimer);
+        paintWaitTimer = null;
+      }
+      observer?.disconnect();
+      observer = null;
     };
+
+    const scheduleNotify = () => {
+      if (cancelled) return;
+      frameA = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        frameB = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          if (status === 'error') {
+            window.notesExportInternal?.notifyError?.(error);
+            return;
+          }
+          window.notesExportInternal?.notifyReady();
+        });
+      });
+    };
+
+    if (status === 'error' || markdown.trim().length === 0) {
+      scheduleNotify();
+      return cleanup;
+    }
+
+    // 确认非空笔记在页面中确实已绘制正文内容（MDX 或降级视图），杜绝静默导出空白 PDF。
+    if (hasPaintedExportContent(contentContainerRef.current)) {
+      scheduleNotify();
+      return cleanup;
+    }
+
+    const container = contentContainerRef.current;
+    if (container && typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => {
+        if (cancelled) return;
+        if (hasPaintedExportContent(container)) {
+          observer?.disconnect();
+          observer = null;
+          if (paintWaitTimer !== null) {
+            clearTimeout(paintWaitTimer);
+            paintWaitTimer = null;
+          }
+          scheduleNotify();
+        }
+      });
+      observer.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
+    }
+
+    paintWaitTimer = setTimeout(() => {
+      if (cancelled) return;
+      observer?.disconnect();
+      observer = null;
+      if (hasPaintedExportContent(contentContainerRef.current)) {
+        scheduleNotify();
+      } else {
+        window.notesExportInternal?.notifyError?.('笔记内容渲染为空，已取消导出空白 PDF');
+      }
+    }, EXPORT_CONTENT_PAINT_WAIT_MS);
+
+    return cleanup;
   }, [error, isRendererReady, markdown, status]);
 
   const handleRendererReady = useCallback(() => {
@@ -160,9 +362,13 @@ const NotesExportApp: React.FC = () => {
         )}
 
         {status === 'ready' && (
-          <Suspense fallback={exportRendererLoadingFallback}>
-            <NotesExportRenderer markdown={markdown} onRendered={handleRendererReady} />
-          </Suspense>
+          <div ref={contentContainerRef} data-testid="notes-export-content-host">
+            <ExportRenderErrorBoundary markdown={markdown} onFallbackRendered={handleRendererReady}>
+              <Suspense fallback={exportRendererLoadingFallback}>
+                <NotesExportRenderer markdown={markdown} onRendered={handleRendererReady} />
+              </Suspense>
+            </ExportRenderErrorBoundary>
+          </div>
         )}
       </div>
     </div>

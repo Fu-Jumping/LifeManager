@@ -502,6 +502,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           clearRendererDirty('daily-summary-journal');
         } else if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
           pendingJournalSaveRef.current.set(failedJournal.date, { journal: failedJournal });
+          markRendererDirty('daily-summary-journal', '今日记录');
         }
       }
     });
@@ -800,6 +801,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [data, viewingTask]);
 
   useEffect(() => {
+    const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
+      if (isExternalAgentWriteBlocked()) {
+        return;
+      }
+      await flushJournalSave().catch(() => undefined);
+    });
+    const handlePageHide = () => {
+      if (isExternalAgentWriteBlocked()) {
+        return;
+      }
+      if (pendingJournalSaveRef.current.size > 0 || journalSaveQueueRef.current.size > 0) {
+        void flushJournalSave().catch(() => undefined);
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    return () => {
+      unsubscribeBeforeQuit?.();
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [flushJournalSave]);
+
+  useEffect(() => {
     return () => {
       const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
       if (pendingEntries.length === 0) return;
@@ -859,6 +884,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
         if (!pendingJournalSaveRef.current.has(journal.date)) {
           pendingJournalSaveRef.current.set(journal.date, { journal: entry.journal });
+          markRendererDirty('daily-summary-journal', '今日记录');
         }
         console.error('Failed to update journals:', error);
         message.error('保存失败，请重试');

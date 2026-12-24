@@ -18,6 +18,7 @@ import {
   type AIAgentService,
 } from './ai/agentIpc';
 import {
+  resetSharedAIMemoryCache,
   setExternalWriteLeaseGuard as setAIMemoryExternalWriteLeaseGuard,
   setupAIMemory,
 } from './ai/memoryIpc';
@@ -25,10 +26,13 @@ import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIProviderValidation } from './ai/providerValidation';
 import { createBackupService } from './backup/backupService';
 import {
+  assertNoBackupInFlight,
   broadcastAllDBCollections,
   clearV2Tables,
   getMainDB,
+  getMainDBGeneration,
   getMainSqliteDatabase,
+  isBackupOperationInFlight,
   mutateMainDB,
   normalizeImportedDBSnapshot,
   replaceAllDBData,
@@ -41,6 +45,7 @@ import {
   updateMainDBUiZoomFactor,
 } from './db';
 import {
+  drainJournalMirrorQueue,
   getJournalRoot,
   reconcileJournalLibraryMirror,
   setExternalWriteLeaseGuard as setJournalExternalWriteLeaseGuard,
@@ -48,6 +53,7 @@ import {
   syncJournalMirror,
 } from './journalLibrary';
 import {
+  drainNotesRootQueue,
   getNotesRoot,
   resetNotesFtsInitialized,
   setExternalWriteLeaseGuard as setNotesExternalWriteLeaseGuard,
@@ -205,6 +211,9 @@ const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
+const BACKUP_QUIT_WAIT_TIMEOUT_MS = 30_000;
+const RENDERER_QUIT_FLUSH_TIMEOUT_MS = 2_000;
+const ZOOM_QUIT_FLUSH_TIMEOUT_MS = 3_000;
 
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
@@ -222,12 +231,26 @@ let focusSessionRuntime: FocusSessionRuntime | null = null;
 let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
 let agentService: AIAgentService | null = null;
 let bridgeAuthManager: BridgeAuthManager | null = null;
+let externalAuditStore: ReturnType<typeof createExternalAuditStore> | null = null;
 let focusDeferralTray: FocusDeferralTray | null = null;
 let leaseManager: ExternalAgentLeaseManager | null = null;
 let mcpHttpHandler: McpHttpHandler | null = null;
 let externalBridgeServer: ExternalBridgeServer | null = null;
 let headlessLifecycle: HeadlessBridgeLifecycle | null = null;
 let bridgeStartedAt: string | null = null;
+let activeBackupOpPromise: Promise<unknown> | null = null;
+let backupShutdownDrained = false;
+let backupShutdownDrainInFlight = false;
+let rendererShutdownFlushed = false;
+let rendererShutdownFlushInFlight = false;
+const rendererFlushSubscriberWebContents = new Set<electron.WebContents>();
+const pendingRendererFlushResolvers = new Map<
+  string,
+  { sender: electron.WebContents; resolve: () => void }
+>();
+let zoomShutdownFlushed = false;
+let zoomShutdownFlushInFlight = false;
+let activeZoomFlushPromise: Promise<void> | null = null;
 let focusQuitConfirmInFlight = false;
 let focusQuitConfirmed = false;
 let externalShutdownDrained = false;
@@ -483,7 +506,83 @@ function registerWindowIpc () {
     }
     return window.isFullScreen();
   });
+
+  ipcMain.on('app:before-quit-flush-subscription', (event, subscribed: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      return;
+    }
+    if (subscribed === true) {
+      rendererFlushSubscriberWebContents.add(event.sender);
+      rendererShutdownFlushed = false;
+    } else {
+      rendererFlushSubscriberWebContents.delete(event.sender);
+    }
+  });
+
+  ipcMain.on('app:before-quit-flush-done', (event, requestId: unknown) => {
+    if (typeof requestId !== 'string' || !requestId) {
+      return;
+    }
+    const pending = pendingRendererFlushResolvers.get(requestId);
+    if (!pending || pending.sender !== event.sender) {
+      return;
+    }
+    pendingRendererFlushResolvers.delete(requestId);
+    pending.resolve();
+  });
 }
+
+const flushRendererBeforeQuit = (
+  targetWin: ElectronBrowserWindow,
+  timeoutMs = RENDERER_QUIT_FLUSH_TIMEOUT_MS,
+): Promise<void> => {
+  if (targetWin.isDestroyed() || targetWin.webContents?.isDestroyed?.()) {
+    return Promise.resolve();
+  }
+  const targetWebContents = targetWin.webContents;
+  const requestId = randomUUID();
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      pendingRendererFlushResolvers.delete(requestId);
+      if (!targetWin.isDestroyed()) {
+        targetWin.removeListener?.('closed', finish);
+      }
+      if (!targetWebContents.isDestroyed?.()) {
+        targetWebContents.removeListener?.('destroyed', finish);
+        targetWebContents.removeListener?.('render-process-gone', finish);
+      }
+      resolve();
+    };
+
+    pendingRendererFlushResolvers.set(requestId, {
+      sender: targetWebContents,
+      resolve: finish,
+    });
+
+    targetWin.once?.('closed', finish);
+    targetWebContents.once?.('destroyed', finish);
+    targetWebContents.once?.('render-process-gone', finish);
+
+    timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+
+    try {
+      targetWebContents.send('app:before-quit-flush-request', requestId);
+    } catch {
+      finish();
+    }
+  });
+};
 
 const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
   const targets = [
@@ -583,15 +682,84 @@ const loadRendererWindowUrl = async (
   await targetWindow.loadFile('dist/index.html', { query: params });
 };
 
+const isBackupInFlightSafe = (): boolean =>
+  typeof isBackupOperationInFlight === 'function' ? Boolean(isBackupOperationInFlight()) : false;
+
+const getActiveSharedAgentService = (): AIAgentService | null =>
+  (typeof getSharedAIAgentService === 'function' ? getSharedAIAgentService() : null) ?? agentService;
+
+const resetDailyMemoryConsolidationGuard = () => {
+  try {
+    const deletableStore = store as unknown as {
+      delete?: (key: string) => void;
+      set: (key: string, value: unknown) => void;
+    };
+    if (typeof deletableStore.delete === 'function') {
+      deletableStore.delete(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
+    } else {
+      deletableStore.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, '');
+    }
+  } catch {
+    // Ignore store reset failure in test/mock environments.
+  }
+};
+
+const clearFocusDeferralTrayCompletely = async (): Promise<void> => {
+  focusDeferralTray?.clear();
+  const trayFilePath = path.join(app.getPath('userData'), 'focus-deferral-tray.json');
+  await fs.promises.rm(trayFilePath, { force: true }).catch(() => undefined);
+};
+
+const purgeExternalUndoHistoryCompletely = async (): Promise<void> => {
+  const undoRoot = path.join(app.getPath('userData'), 'bridge-undo');
+  await fs.promises.rm(undoRoot, { recursive: true, force: true }).catch(() => undefined);
+  await externalAuditStore?.clearAll();
+  emitExternalAgentHubUpdated();
+};
+
+const cancelAndDrainActiveAIRuns = async (timeoutMs = 2_000): Promise<void> => {
+  cancelAllAIRuns();
+  const sharedAgent = getActiveSharedAgentService();
+  if (!sharedAgent?.hasActiveRun()) {
+    return;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (sharedAgent.hasActiveRun() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (sharedAgent.hasActiveRun()) {
+    throw new Error('AI 助手仍有任务正在收尾，请稍等几秒后再执行此操作');
+  }
+};
+
+const resetStateAfterDatabaseChange = () => {
+  if (typeof resetNotesFtsInitialized === 'function') {
+    resetNotesFtsInitialized();
+  }
+  if (typeof resetSharedAIMemoryCache === 'function') {
+    resetSharedAIMemoryCache();
+  }
+  resetDailyMemoryConsolidationGuard();
+  getActiveSharedAgentService()?.resetAfterDatabaseChange();
+};
+
 const setupFocusSessionRuntime = () => {
   const focusCommands = createMainProcessFocusSessionCommands({
-    deferFocusPersistence: () => leaseManager?.isWriteLeaseActive() ?? false,
+    deferFocusPersistence: () =>
+      (leaseManager?.isWriteLeaseActive() ?? false) || isBackupInFlightSafe(),
     onDeferFocusSession: (log) => {
       focusDeferralTray?.enqueueFocusCompletion(log, log.tag || '专注完成');
     },
   });
   focusSessionRuntime = createFocusSessionRuntime({
     addFocusSession: focusCommands.addFocusSession,
+    onPersistFailed: (log) => {
+      if (!focusDeferralTray) {
+        return false;
+      }
+      focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
+      return true;
+    },
     emitSnapshot: broadcastFocusSessionSnapshot,
     onPhaseChanged: notifyFocusPhaseChanged,
   });
@@ -732,12 +900,48 @@ let pendingUiZoomFactor: number | null = null;
 
 const flushUiZoomFactorPersist = async (): Promise<void> => {
   if (pendingUiZoomFactor === null) return;
-  const factorToPersist = pendingUiZoomFactor;
-  pendingUiZoomFactor = null;
-  if (leaseManager?.isWriteLeaseActive()) {
+  if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
     return;
   }
+  const factorToPersist = pendingUiZoomFactor;
+  pendingUiZoomFactor = null;
   await updateMainDBUiZoomFactor(factorToPersist);
+};
+
+const flushPendingZoomSave = async (): Promise<void> => {
+  if (uiZoomPersistTimer) {
+    clearTimeout(uiZoomPersistTimer);
+    uiZoomPersistTimer = null;
+  }
+  if (activeZoomFlushPromise) {
+    await activeZoomFlushPromise.catch(() => undefined);
+  }
+  while (pendingUiZoomFactor !== null) {
+    if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
+      return;
+    }
+    const flushTask = flushUiZoomFactorPersist();
+    activeZoomFlushPromise = flushTask;
+    try {
+      await flushTask;
+    } finally {
+      if (activeZoomFlushPromise === flushTask) {
+        activeZoomFlushPromise = null;
+      }
+    }
+  }
+};
+
+const prepareForDestructiveDatabaseChange = async (): Promise<void> => {
+  await cancelAndDrainActiveAIRuns(2_000);
+  if (focusSessionRuntime) {
+    await focusSessionRuntime.abortForDatabaseChange();
+  }
+  if (uiZoomPersistTimer) {
+    clearTimeout(uiZoomPersistTimer);
+    uiZoomPersistTimer = null;
+  }
+  pendingUiZoomFactor = null;
 };
 
 const persistUiZoomFactor = async (
@@ -761,12 +965,13 @@ const persistUiZoomFactor = async (
   const debounceMs = options?.debounceMs ?? 0;
   if (debounceMs > 0) {
     pendingUiZoomFactor = normalized;
+    zoomShutdownFlushed = false;
     if (uiZoomPersistTimer) {
       clearTimeout(uiZoomPersistTimer);
     }
     uiZoomPersistTimer = setTimeout(() => {
       uiZoomPersistTimer = null;
-      void flushUiZoomFactorPersist().catch((error) => {
+      void flushPendingZoomSave().catch((error) => {
         console.error('Failed to persist debounced uiZoomFactor:', error);
       });
     }, debounceMs);
@@ -940,6 +1145,13 @@ function createWindow () {
   win.on('closed', () => {
     focusFloatingWindowManager?.setMainFullscreen(false);
     unregisterMainWindowSender(winWebContents);
+    rendererFlushSubscriberWebContents.delete(winWebContents);
+    for (const [reqId, pending] of Array.from(pendingRendererFlushResolvers.entries())) {
+      if (pending.sender === winWebContents) {
+        pendingRendererFlushResolvers.delete(reqId);
+        pending.resolve();
+      }
+    }
     cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
     for (const [eventName, listener] of autoUpdaterHandlers) {
@@ -1161,6 +1373,9 @@ function registerExternalAgentIpc () {
   registerExternalHandle(
     'external-agent:report-dirty-state',
     (_event, report: DirtyRendererStateReport) => {
+      if (report?.isDirty) {
+        rendererShutdownFlushed = false;
+      }
       leaseManager?.reportDirtyState(report);
     },
   );
@@ -1271,7 +1486,7 @@ function registerExternalAgentIpc () {
     if (!focusDeferralTray) {
       throw new Error('Focus deferral tray is not initialized');
     }
-    if (leaseManager?.isWriteLeaseActive()) {
+    if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
       return {
         flushedCount: 0,
         failedCount: 0,
@@ -1279,7 +1494,9 @@ function registerExternalAgentIpc () {
         errors: [
           {
             itemId: '',
-            error: '外部 AI 写租约尚未结束，请先完成或强制收回后再入库',
+            error: isBackupInFlightSafe()
+              ? '正在执行备份或恢复操作，请等待完成后再入库'
+              : '外部 AI 写租约尚未结束，请先完成或强制收回后再入库',
           },
         ],
       };
@@ -1329,25 +1546,26 @@ const setupExternalAgentRuntime = () => {
   const auditStore = createExternalAuditStore({
     getUserDataDir: () => app.getPath('userData'),
   });
+  externalAuditStore = auditStore;
 
   setDbLifecycleHooks({
+    prepareForDestructiveChange: async () => {
+      await prepareForDestructiveDatabaseChange();
+    },
     reconcileJournalMirror: async (journals) => {
       await reconcileJournalLibraryMirror(getJournalRoot(), journals || {});
     },
-    purgeExternalUndoHistory: async () => {
-      const undoRoot = path.join(app.getPath('userData'), 'bridge-undo');
-      await fs.promises.rm(undoRoot, { recursive: true, force: true }).catch(() => undefined);
-      await auditStore.clearAll();
-    },
+    purgeExternalUndoHistory: purgeExternalUndoHistoryCompletely,
+    clearFocusDeferralTray: clearFocusDeferralTrayCompletely,
     onSqliteSwapped: () => {
-      resetNotesFtsInitialized();
       cachedSqliteDb = null;
       cachedFtsRepo = null;
-      getSharedAIAgentService()?.resetAfterDatabaseChange();
+      resetStateAfterDatabaseChange();
     },
     onDatabaseCleared: () => {
-      resetNotesFtsInitialized();
-      getSharedAIAgentService()?.resetAfterDatabaseChange();
+      cachedSqliteDb = null;
+      cachedFtsRepo = null;
+      resetStateAfterDatabaseChange();
     },
   });
 
@@ -1391,6 +1609,13 @@ const setupExternalAgentRuntime = () => {
     snapshotService,
     batchUndoManager,
     focusDeferralTray,
+    assertNoBackupInFlight: () => {
+      if (typeof assertNoBackupInFlight === 'function') {
+        assertNoBackupInFlight();
+      } else if (isBackupInFlightSafe()) {
+        throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+      }
+    },
     executeToolCall: async (call, ctx) => {
       const toolBus = agentService?.getToolBus();
       if (!toolBus) {
@@ -1713,7 +1938,13 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle('media:authorize-paths', async (event, filePaths?: string[]) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
-    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
+    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
+      allowNotesExport: true,
+      senderUrl: typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '',
+      isMainFrame: !event.senderFrame?.parent,
+      appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
+      isPackaged: app.isPackaged === true,
+    })) {
       throw new Error('Unauthorized media authorization sender');
     }
 
@@ -1875,6 +2106,7 @@ if (acquiredSingleInstanceLock) {
               console.error('[Backup Restore] Failed to clear v2 tables:', clearError);
             }
           }
+          resetStateAfterDatabaseChange();
           broadcastAllDBCollections(null);
         });
       },
@@ -1898,22 +2130,47 @@ if (acquiredSingleInstanceLock) {
         }
         if (prefs.focusFloatingWindowDisplay !== undefined) {
           store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
+          focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
         }
       },
     });
 
     let backupOperationInFlight = false;
-    const runExclusiveBackupOp = async <T>(task: () => Promise<T>): Promise<T> => {
+    const runExclusiveBackupOp = async <T>(
+      task: () => Promise<T>,
+      options: { flushDeferredFocusOnFinish?: boolean } = { flushDeferredFocusOnFinish: true },
+    ): Promise<T> => {
       if (backupOperationInFlight) {
         throw new Error('已有备份或恢复任务正在进行，请稍候再试');
       }
       backupOperationInFlight = true;
+      backupShutdownDrained = false;
       setBackupOperationInFlight(true);
+      const opPromise = (async () => {
+        try {
+          return await task();
+        } finally {
+          backupOperationInFlight = false;
+          setBackupOperationInFlight(false);
+        }
+      })();
+      activeBackupOpPromise = opPromise;
       try {
-        return await task();
+        return await opPromise;
       } finally {
-        backupOperationInFlight = false;
-        setBackupOperationInFlight(false);
+        if (activeBackupOpPromise === opPromise) {
+          activeBackupOpPromise = null;
+        }
+        if (
+          options.flushDeferredFocusOnFinish !== false
+          && !isAppQuitting
+          && !leaseManager?.isWriteLeaseActive()
+          && (focusDeferralTray?.getPendingCount() ?? 0) > 0
+        ) {
+          void focusDeferralTray?.flushPendingFocusCompletions().catch((flushErr) => {
+            console.error('[Backup] Failed to flush deferred focus completions after backup:', flushErr);
+          });
+        }
       }
     };
 
@@ -1994,12 +2251,16 @@ if (acquiredSingleInstanceLock) {
         options?: { defaultDir?: string; rendererPrefs?: BackupRendererPrefs },
       ) => {
         assertMainWindowSender(event, 'backup:export-package');
+        if (backupOperationInFlight) {
+          throw new Error('已有备份或恢复任务正在进行，请稍候再试');
+        }
+        leaseManager?.assertCanHumanEdit('backup:export-package');
+        // STOR-4: 文件保存对话框打开期间不占用备份互斥锁，避免阻塞专注落库与常规写入。
+        const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'zip');
+        if (!targetPath) {
+          return { canceled: true, secretsExcluded: true as const };
+        }
         return runExclusiveBackupOp(async () => {
-          leaseManager?.assertCanHumanEdit('backup:export-package');
-          const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'zip');
-          if (!targetPath) {
-            return { canceled: true, secretsExcluded: true as const };
-          }
           leaseManager?.assertCanHumanEdit('backup:export-package');
           return backupService.exportBackupPackage({
             targetPath,
@@ -2013,12 +2274,15 @@ if (acquiredSingleInstanceLock) {
       'backup:export-json',
       async (event, options?: { defaultDir?: string }) => {
         assertMainWindowSender(event, 'backup:export-json');
+        if (backupOperationInFlight) {
+          throw new Error('已有备份或恢复任务正在进行，请稍候再试');
+        }
+        leaseManager?.assertCanHumanEdit('backup:export-json');
+        const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'json');
+        if (!targetPath) {
+          return { canceled: true, secretsExcluded: true as const };
+        }
         return runExclusiveBackupOp(async () => {
-          leaseManager?.assertCanHumanEdit('backup:export-json');
-          const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'json');
-          if (!targetPath) {
-            return { canceled: true, secretsExcluded: true as const };
-          }
           leaseManager?.assertCanHumanEdit('backup:export-json');
           return backupService.exportJsonSnapshot({ targetPath });
         });
@@ -2027,30 +2291,33 @@ if (acquiredSingleInstanceLock) {
 
     ipcMain.handle('backup:pick-and-inspect', async (event) => {
       assertMainWindowSender(event, 'backup:pick-and-inspect');
+      if (backupOperationInFlight) {
+        throw new Error('已有备份或恢复任务正在进行，请稍候再试');
+      }
+      const { canceled, filePaths } = await runExclusiveDialog(
+        event.sender,
+        (parent) =>
+          parent
+            ? dialog.showOpenDialog(parent, {
+                properties: ['openFile'],
+                filters: [
+                  { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              })
+            : dialog.showOpenDialog({
+                properties: ['openFile'],
+                filters: [
+                  { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              }),
+        { canceled: true, filePaths: [] as string[] },
+      );
+      if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+        return null;
+      }
       return runExclusiveBackupOp(async () => {
-        const { canceled, filePaths } = await runExclusiveDialog(
-          event.sender,
-          (parent) =>
-            parent
-              ? dialog.showOpenDialog(parent, {
-                  properties: ['openFile'],
-                  filters: [
-                    { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
-                    { name: '所有文件', extensions: ['*'] },
-                  ],
-                })
-              : dialog.showOpenDialog({
-                  properties: ['openFile'],
-                  filters: [
-                    { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
-                    { name: '所有文件', extensions: ['*'] },
-                  ],
-                }),
-          { canceled: true, filePaths: [] as string[] },
-        );
-        if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
-          return null;
-        }
         const inspected = await backupService.inspectBackupFile(filePaths[0]);
         if (inspected) {
           inspectedBackupPaths.add(normalizeBackupPathKey(filePaths[0]));
@@ -2063,30 +2330,31 @@ if (acquiredSingleInstanceLock) {
       'backup:restore-package',
       async (event, payload: { filePath: string }) => {
         assertMainWindowSender(event, 'backup:restore-package');
+        const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
+        if (!filePath) {
+          throw new Error('请选择有效的备份文件路径');
+        }
+        leaseManager?.assertCanHumanEdit('backup:restore-package');
+        const key = normalizeBackupPathKey(filePath);
+        if (!inspectedBackupPaths.has(key)) {
+          throw new Error('请先通过文件选择器检查并确认该备份包后再执行恢复');
+        }
         return runExclusiveBackupOp(async () => {
-          const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
-          if (!filePath) {
-            throw new Error('请选择有效的备份文件路径');
-          }
           leaseManager?.assertCanHumanEdit('backup:restore-package');
-          const key = normalizeBackupPathKey(filePath);
-          if (!inspectedBackupPaths.has(key)) {
-            throw new Error('请先通过文件选择器检查并确认该备份包后再执行恢复');
+          await prepareForDestructiveDatabaseChange();
+          if (typeof drainNotesRootQueue === 'function') {
+            await drainNotesRootQueue(getNotesRoot());
           }
-          // 切库恢复前先取消在途 AI 运行并短暂等待排空，避免旧 SQLite 句柄被关闭后触发异常。
-          const sharedAgent = getSharedAIAgentService();
-          if (sharedAgent?.hasActiveRun()) {
-            cancelAllAIRuns();
-            const deadline = Date.now() + 2_000;
-            while (sharedAgent.hasActiveRun() && Date.now() < deadline) {
-              await new Promise((resolve) => setTimeout(resolve, 50));
-            }
-            if (sharedAgent.hasActiveRun()) {
-              throw new Error('AI 助手仍有任务正在收尾，请稍等几秒后再执行备份恢复');
-            }
+          if (typeof drainJournalMirrorQueue === 'function') {
+            await drainJournalMirrorQueue();
           }
-          return backupService.restoreBackupFile(filePath);
-        });
+          const result = await backupService.restoreBackupFile(filePath);
+          await purgeExternalUndoHistoryCompletely();
+          await clearFocusDeferralTrayCompletely();
+          resetStateAfterDatabaseChange();
+          await broadcastAllRefresh();
+          return result;
+        }, { flushDeferredFocusOnFinish: false });
       },
     );
   }
@@ -2345,19 +2613,26 @@ if (acquiredSingleInstanceLock) {
       memoryConsolidationTimer = null;
       if (
         isAppQuitting
+        || isBackupInFlightSafe()
         || leaseManager?.isWriteLeaseActive()
         || agentService?.hasActiveRun()
       ) {
         return;
       }
       void runWithMainDBWriteLock(async () => {
-        if (isAppQuitting || leaseManager?.isWriteLeaseActive() || agentService?.hasActiveRun()) {
+        if (
+          isAppQuitting
+          || isBackupInFlightSafe()
+          || leaseManager?.isWriteLeaseActive()
+          || agentService?.hasActiveRun()
+        ) {
           return;
         }
         const sqliteDb = getMainSqliteDatabase();
         if (!sqliteDb || !sqliteDb.open) {
           return;
         }
+        const generationAtStart = typeof getMainDBGeneration === 'function' ? getMainDBGeneration() : 0;
         const snapshot = getMainDB().data;
         const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
         const nowIso = new Date().toISOString();
@@ -2366,13 +2641,27 @@ if (acquiredSingleInstanceLock) {
         if (typeof lastDate === 'string' && lastDate === logicalToday) {
           return;
         }
+        const shouldAbort = () =>
+          isAppQuitting
+          || isBackupInFlightSafe()
+          || Boolean(leaseManager?.isWriteLeaseActive())
+          || Boolean(agentService?.hasActiveRun())
+          || !sqliteDb.open
+          || getMainSqliteDatabase() !== sqliteDb
+          || (typeof getMainDBGeneration === 'function' && getMainDBGeneration() !== generationAtStart);
+        if (shouldAbort()) {
+          return;
+        }
         const memoryRepo = createAgentMemoryRepository(sqliteDb);
         consolidateOfflineMemories({
           dbData: snapshot,
           memoryRepo,
           nowIso,
+          shouldAbort,
         });
-        store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
+        if (!shouldAbort()) {
+          store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
+        }
       }).catch((err) => {
         console.warn('[MemoryConsolidation] Idle daily consolidation skipped:', err);
       });
@@ -2399,6 +2688,31 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
+  // SHELL-5: 正在执行备份或恢复时阻止提前强杀进程，等待备份/恢复（或自动回滚）完成后再退出。
+  if (activeBackupOpPromise && !backupShutdownDrained) {
+    event?.preventDefault?.();
+    if (backupShutdownDrainInFlight) return;
+    backupShutdownDrainInFlight = true;
+    const pendingBackup = activeBackupOpPromise;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(resolve, BACKUP_QUIT_WAIT_TIMEOUT_MS);
+      timeoutId.unref?.();
+    });
+    void Promise.race([
+      pendingBackup.then(() => undefined, () => undefined),
+      timeoutPromise,
+    ]).finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      backupShutdownDrained = true;
+      backupShutdownDrainInFlight = false;
+      app.quit();
+    });
+    return;
+  }
+
   const focusSnapshot = focusSessionRuntime?.getSnapshot();
   const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
 
@@ -2434,6 +2748,9 @@ app.on('before-quit', (event) => {
       noLink: true,
     }).then(async (result) => {
       if (result.response !== 0) {
+        backupShutdownDrained = false;
+        rendererShutdownFlushed = false;
+        zoomShutdownFlushed = false;
         trayManager?.cancelQuit();
         return;
       }
@@ -2453,6 +2770,9 @@ app.on('before-quit', (event) => {
           noLink: true,
         }).catch(() => ({ response: 1 }));
         if (retryResult.response !== 0) {
+          backupShutdownDrained = false;
+          rendererShutdownFlushed = false;
+          zoomShutdownFlushed = false;
           trayManager?.cancelQuit();
           return;
         }
@@ -2461,6 +2781,9 @@ app.on('before-quit', (event) => {
       app.quit();
     }).catch((error) => {
       console.error('[before-quit] Focus quit confirmation failed:', error);
+      backupShutdownDrained = false;
+      rendererShutdownFlushed = false;
+      zoomShutdownFlushed = false;
       trayManager?.cancelQuit();
     }).finally(() => {
       focusQuitConfirmInFlight = false;
@@ -2503,7 +2826,69 @@ app.on('before-quit', (event) => {
     return;
   }
 
+  // NOTES-2: 退出前给主窗口渲染层一次短超时（2s）刷盘握手，确保笔记、日记库与每日总结最后 320-400ms 防抖草稿完整落盘。
+  const mainWinForFlush =
+    mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents?.isDestroyed?.()
+      ? mainWindow
+      : null;
+  const hasPendingRendererFlush =
+    !rendererShutdownFlushed
+    && Boolean(mainWinForFlush)
+    && (
+      rendererFlushSubscriberWebContents.has(mainWinForFlush!.webContents)
+      || (leaseManager?.getLeaseState().dirtySourceIds?.length ?? 0) > 0
+    );
+  if (hasPendingRendererFlush && mainWinForFlush) {
+    event?.preventDefault?.();
+    if (rendererShutdownFlushInFlight) return;
+    rendererShutdownFlushInFlight = true;
+    void flushRendererBeforeQuit(mainWinForFlush, RENDERER_QUIT_FLUSH_TIMEOUT_MS)
+      .catch((error) => {
+        console.error('[before-quit] Failed to flush renderer edits before quitting:', error);
+      })
+      .finally(() => {
+        rendererShutdownFlushed = true;
+        rendererShutdownFlushInFlight = false;
+        app.quit();
+      });
+    return;
+  }
+
+  // SHELL-5: 退出前显式等待未落盘的防抖缩放持久化完成，避免退出丢失最近缩放调整。
+  const hasPendingZoomSave =
+    !zoomShutdownFlushed
+    && (uiZoomPersistTimer !== null || pendingUiZoomFactor !== null || activeZoomFlushPromise !== null);
+  if (hasPendingZoomSave) {
+    event?.preventDefault?.();
+    if (zoomShutdownFlushInFlight) return;
+    zoomShutdownFlushInFlight = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(resolve, ZOOM_QUIT_FLUSH_TIMEOUT_MS);
+      timeoutId.unref?.();
+    });
+    void Promise.race([
+      flushPendingZoomSave().catch((error) => {
+        console.error('Failed to flush pending uiZoomFactor on quit:', error);
+      }),
+      timeoutPromise,
+    ]).finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      zoomShutdownFlushed = true;
+      zoomShutdownFlushInFlight = false;
+      app.quit();
+    });
+    return;
+  }
+
   isAppQuitting = true;
+  rendererFlushSubscriberWebContents.clear();
+  for (const [reqId, pending] of Array.from(pendingRendererFlushResolvers.entries())) {
+    pendingRendererFlushResolvers.delete(reqId);
+    pending.resolve();
+  }
   if (memoryConsolidationTimer) {
     clearTimeout(memoryConsolidationTimer);
     memoryConsolidationTimer = null;
@@ -2513,7 +2898,7 @@ app.on('before-quit', (event) => {
     clearTimeout(uiZoomPersistTimer);
     uiZoomPersistTimer = null;
   }
-  void flushUiZoomFactorPersist().catch((error) => {
+  void flushPendingZoomSave().catch((error) => {
     console.error('Failed to flush pending uiZoomFactor on quit:', error);
   });
   setDBExternalWriteLeaseGuard(null);
@@ -2525,6 +2910,7 @@ app.on('before-quit', (event) => {
   headlessLifecycle = null;
   leaseManager?.dispose();
   leaseManager = null;
+  externalAuditStore = null;
   focusDeferralTray = null;
   mcpHttpHandler?.close();
   mcpHttpHandler = null;

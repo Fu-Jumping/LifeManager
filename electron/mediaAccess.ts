@@ -67,13 +67,173 @@ export const getFixedMediaRoots = (paths: { userData: string }, platform: NodeJS
   return normalizeRootList([path.join(paths.userData, 'media')], platform);
 };
 
+export interface TrustedMediaSenderOptions {
+  /** 允许本地受信任的 `notes-export=1` 导出窗口调用媒体路径授权。 */
+  allowNotesExport?: boolean;
+  /** IPC 发送方顶层页面地址（例如 `event.sender.getURL()`）。 */
+  senderUrl?: string | null;
+  /** 是否来自顶层框架（传入 `false` 时拒绝子框架调用）。 */
+  isMainFrame?: boolean;
+  /** 可选显式允许的本地开发服务器 origin 列表。 */
+  allowedOrigins?: readonly string[];
+  /** 可选显式允许的本地打包入口文件绝对路径列表（如 `dist/index.html`）。 */
+  allowedFilePaths?: readonly string[];
+  /** 可选开发服务器地址覆写（默认非打包态读取 `process.env.VITE_DEV_SERVER_URL`）。 */
+  devServerUrl?: string | null;
+  /** 可选应用根目录（例如 `app.getAppPath()`），用于解析 `dist/index.html`。 */
+  appPath?: string | null;
+  /** 是否处于打包态（例如 `app.isPackaged`）。 */
+  isPackaged?: boolean;
+  /** 可选平台覆写（用于跨平台路径单元测试）。 */
+  platform?: NodeJS.Platform;
+}
+
+const normalizeFilePathForCompare = (
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const resolved = normalizeFsPath(filePath, platform);
+  return platform === 'win32' || platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+};
+
+export const isTrustedNotesExportSenderUrl = (
+  rawUrl: string | null | undefined,
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+): boolean => {
+  if (typeof rawUrl !== 'string') {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  if (parsed.searchParams.get('notes-export') !== '1') {
+    return false;
+  }
+
+  const platform = options.platform ?? process.platform;
+  const pathImpl = getPathImpl(platform);
+
+  if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+    const allowedOrigins = new Set<string>();
+    for (const origin of options.allowedOrigins ?? []) {
+      try {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:') {
+          allowedOrigins.add(parsedOrigin.origin);
+        }
+      } catch {
+        // 忽略无效的 origin 配置
+      }
+    }
+
+    const devServerUrl =
+      options.devServerUrl !== undefined
+        ? options.devServerUrl
+        : options.isPackaged === true
+          ? undefined
+          : process.env.VITE_DEV_SERVER_URL;
+    if (typeof devServerUrl === 'string' && devServerUrl.trim().length > 0) {
+      try {
+        const parsedDev = new URL(devServerUrl);
+        if (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') {
+          allowedOrigins.add(parsedDev.origin);
+        }
+      } catch {
+        // 忽略无效的开发服务器地址
+      }
+    }
+
+    return allowedOrigins.has(parsed.origin);
+  }
+
+  if (parsed.protocol === 'file:') {
+    // 阻止 file://attacker/C:/.../dist/index.html 这类带主机名的 UNC 绕过。
+    if (parsed.hostname) {
+      return false;
+    }
+
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(parsed.pathname);
+    } catch {
+      return false;
+    }
+    if (!decodedPath || decodedPath.includes('\0')) {
+      return false;
+    }
+
+    if (platform === 'win32' && /^\/[A-Za-z]:/.test(decodedPath)) {
+      decodedPath = decodedPath.slice(1);
+    }
+
+    const candidateFilePaths: string[] = [];
+    if (options.allowedFilePaths !== undefined) {
+      candidateFilePaths.push(...options.allowedFilePaths);
+    } else {
+      if (typeof options.appPath === 'string' && options.appPath.trim().length > 0) {
+        candidateFilePaths.push(pathImpl.resolve(options.appPath, 'dist', 'index.html'));
+      }
+      if (options.isPackaged !== true && platform === process.platform) {
+        candidateFilePaths.push(pathImpl.resolve('dist', 'index.html'));
+      }
+    }
+
+    if (candidateFilePaths.length === 0) {
+      return false;
+    }
+
+    const allowedFilePaths = new Set(
+      candidateFilePaths
+        .filter((filePath) => typeof filePath === 'string' && filePath.trim().length > 0)
+        .map((filePath) => normalizeFilePathForCompare(filePath, platform)),
+    );
+    return allowedFilePaths.has(normalizeFilePathForCompare(decodedPath, platform));
+  }
+
+  return false;
+};
+
 export const isTrustedMediaSender = (
   senderWindowId: number | null | undefined,
   mainWindowId: number | null | undefined,
-) => {
-  return typeof senderWindowId === 'number'
+  options?: TrustedMediaSenderOptions,
+): boolean => {
+  if (options?.isMainFrame === false) {
+    return false;
+  }
+
+  if (
+    typeof senderWindowId === 'number'
     && typeof mainWindowId === 'number'
-    && senderWindowId === mainWindowId;
+    && senderWindowId === mainWindowId
+  ) {
+    return true;
+  }
+
+  const allowNotesExport =
+    options?.allowNotesExport === true
+    || (options?.allowNotesExport !== false && typeof options?.senderUrl === 'string' && options.senderUrl.trim().length > 0);
+
+  if (!allowNotesExport || typeof senderWindowId !== 'number') {
+    return false;
+  }
+
+  return isTrustedNotesExportSenderUrl(options?.senderUrl, options);
 };
 
 export const clampThumbnailSize = (size: number | null | undefined, fallback = 128) => {

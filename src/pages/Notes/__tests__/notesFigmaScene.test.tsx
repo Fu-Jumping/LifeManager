@@ -271,6 +271,7 @@ describe('Notes prototype workbench scene', () => {
         docs: {
           '本周工作安排\\春季计划.md': { tags: ['重要'], starred: true },
         },
+        expectedRootPath: 'G:\\LifeManager\\Notes',
       });
     });
 

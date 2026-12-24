@@ -204,9 +204,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     draftContent,
     isLoading,
     saveState,
+    missingTarget,
     openFile,
     updateDraft,
     flushPendingSave,
+    recreateMissingTarget,
+    discardMissingTarget,
     createFile,
     renameNode,
     deleteNode,
@@ -259,6 +262,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const isCreatingRef = useRef(false);
   const isRenamingTitleRef = useRef(false);
   const selectingRootRef = useRef(false);
+  const isSwitchingRootRef = useRef(false);
+  const isRecoveringMissingTargetRef = useRef(false);
+  const [isRecoveringMissingTarget, setIsRecoveringMissingTarget] = useState(false);
   const deleteConfirmOpenRef = useRef(false);
   const pendingPathOpsRef = useRef<Set<string>>(new Set());
   const importQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -331,6 +337,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     ) => {
       const prevTagsSnapshot = previousTags ?? noteTagsRef.current;
       const prevStarredSnapshot = previousStarred ?? starredPathsRef.current;
+      if (isSwitchingRootRef.current) return;
       const mutationSeq = ++metaReadSeqRef.current;
       noteTagsRef.current = nextTags;
       starredPathsRef.current = nextStarred;
@@ -411,7 +418,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             setStarredPaths(mergedStarred);
           }
           const docs = buildDocs(mergedTags, mergedStarred);
-          const res = await notesAPI.writeMeta!({ version: 1, docs });
+          const res = await notesAPI.writeMeta!({
+            version: 1,
+            docs,
+            expectedRootPath: capturedRootPath,
+          });
+          if (res && typeof res === 'object' && 'code' in res && res.code === 'STALE_NOTES_ROOT') {
+            return;
+          }
           if (res && typeof res === 'object' && 'success' in res && !res.success) {
             throw new Error((res as { error?: string }).error || '保存笔记元数据失败');
           }
@@ -519,6 +533,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   useEffect(() => {
     safeLocalStorageSetItem(NOTES_SHOW_TAGS_KEY, String(showTags));
   }, [showTags]);
+
+  useEffect(() => {
+    const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
+      await metaQueueRef.current.catch(() => undefined);
+    });
+    return () => {
+      unsubscribeBeforeQuit?.();
+    };
+  }, []);
 
   useEffect(() => () => {
     deleteConfirmRef.current?.destroy();
@@ -1087,6 +1110,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   };
 
+  const switchNotesRoot = async (selectedRoot: string): Promise<boolean> => {
+    isSwitchingRootRef.current = true;
+    try {
+      await metaQueueRef.current.catch(() => undefined);
+      return await setRoot(selectedRoot);
+    } finally {
+      isSwitchingRootRef.current = false;
+    }
+  };
+
   const handleSwitchWorkspace = async () => {
     if (selectingRootRef.current) return;
     const selectDir = window.electronAPI?.selectDirectory;
@@ -1104,7 +1137,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
       if (picked.canceled || !selectedRoot) return;
 
-      const changed = await setRoot(selectedRoot);
+      const changed = await switchNotesRoot(selectedRoot);
       if (!changed) return;
       setIsWorkspacePanelOpen(false);
       messageApi.success('笔记主文件夹已更新');
@@ -1221,7 +1254,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
         if (picked.canceled || !selectedRoot) return;
 
-        const changed = await setRoot(selectedRoot);
+        const changed = await switchNotesRoot(selectedRoot);
         if (!changed) return;
         messageApi.success('笔记主文件夹已更新');
       } catch (error) {
@@ -1233,6 +1266,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     if (key === 'export-pdf') {
       if (!activeFile || isExportingPdfRef.current) return;
+      if (missingTarget && isSamePath(missingTarget.path, activeFile)) {
+        messageApi.warning('当前笔记文件已在外部删除或移动，请先点击「重建并保存」后再导出');
+        return;
+      }
       isExportingPdfRef.current = true;
       const hideLoading = messageApi.loading('正在导出 PDF…', 0);
       try {
@@ -1510,6 +1547,34 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
               minute: '2-digit',
             })
           : '已自动保存';
+  const showMissingTargetBanner = Boolean(
+    missingTarget && activeFile && isSamePath(missingTarget.path, activeFile),
+  );
+
+  const handleRecreateMissingTarget = async () => {
+    if (isRecoveringMissingTargetRef.current) return;
+    isRecoveringMissingTargetRef.current = true;
+    setIsRecoveringMissingTarget(true);
+    try {
+      await recreateMissingTarget?.();
+    } finally {
+      isRecoveringMissingTargetRef.current = false;
+      setIsRecoveringMissingTarget(false);
+    }
+  };
+
+  const handleDiscardMissingTarget = async () => {
+    if (isRecoveringMissingTargetRef.current) return;
+    isRecoveringMissingTargetRef.current = true;
+    setIsRecoveringMissingTarget(true);
+    try {
+      await discardMissingTarget?.();
+    } finally {
+      isRecoveringMissingTargetRef.current = false;
+      setIsRecoveringMissingTarget(false);
+    }
+  };
+
   const showOutlineRail = Boolean(activeFile && isOutlineOpen);
   const showNarrowBackdrop = isNarrowStage && (!isSidebarCollapsed || showOutlineRail);
 
@@ -1901,6 +1966,47 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   </Dropdown>
                 </div>
               </header>
+
+              {showMissingTargetBanner ? (
+                <div
+                  role="alert"
+                  data-testid="notes-missing-target-banner"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '8px 16px',
+                    borderBottom: '1px solid var(--lm-paper-line-strong)',
+                    background: 'var(--lm-paper-surface-subtle)',
+                    color: 'var(--lm-paper-text)',
+                    fontSize: 13,
+                    flexShrink: 0,
+                  }}
+                >
+                  <span>当前笔记文件已在外部被删除或移动，未保存内容暂留在编辑器中。</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <DSButton
+                      htmlType="button"
+                      mode="primary"
+                      size="sm"
+                      disabled={isRecoveringMissingTarget}
+                      onClick={() => { void handleRecreateMissingTarget(); }}
+                    >
+                      重建并保存
+                    </DSButton>
+                    <DSButton
+                      htmlType="button"
+                      mode="secondary"
+                      size="sm"
+                      disabled={isRecoveringMissingTarget}
+                      onClick={() => { void handleDiscardMissingTarget(); }}
+                    >
+                      放弃修改
+                    </DSButton>
+                  </div>
+                </div>
+              ) : null}
 
               <Suspense fallback={notesEditorLoadingFallback}>
                 <MdxEditorWrapper

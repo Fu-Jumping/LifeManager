@@ -13,6 +13,7 @@ import {
   isSupportedMediaFilePath,
   isPathAllowedByRoots,
   isTrustedMediaSender,
+  isTrustedNotesExportSenderUrl,
   listMediaFilesRecursive,
   parseHttpByteRange,
   readAuthorizedMediaRoots,
@@ -105,6 +106,137 @@ describe('media access helpers', () => {
     expect(isTrustedMediaSender(3, 3)).toBe(true);
     expect(isTrustedMediaSender(4, 3)).toBe(false);
     expect(isTrustedMediaSender(null, 3)).toBe(false);
+    expect(isTrustedMediaSender(3, 3, { isMainFrame: false })).toBe(false);
+  });
+
+  it('NOTES-5: trusts same-origin local notes-export=1 windows while rejecting external origins, subframes, and non-export views', () => {
+    // Dev server origin match
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=1&filePath=C%3A%5Cnotes%5Cdemo.md',
+        devServerUrl: 'http://localhost:5173',
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+
+    // Packaged Windows dist/index.html match
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'file:///C:/Program%20Files/LifeManager/resources/app.asar/dist/index.html?notes-export=1&filePath=a.md',
+        appPath: 'C:\\Program Files\\LifeManager\\resources\\app.asar',
+        isPackaged: true,
+        platform: 'win32',
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+
+    // Packaged POSIX dist/index.html match
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'file:///Applications/LifeManager.app/Contents/Resources/app.asar/dist/index.html?notes-export=1',
+        appPath: '/Applications/LifeManager.app/Contents/Resources/app.asar',
+        isPackaged: true,
+        platform: 'darwin',
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+
+    // Untrusted external origins / mismatched ports / embedded credentials
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'https://evil.example/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:9999/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://127.0.0.1:5173/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://user:pass@localhost:5173/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+
+    // Non-export query params, subframes, missing window id, or explicit opt-out
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?focusFloating=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=0',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+        isMainFrame: false,
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(null, 3, {
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(9, 3, {
+        allowNotesExport: false,
+        senderUrl: 'http://localhost:5173/?notes-export=1',
+        devServerUrl: 'http://localhost:5173',
+      }),
+    ).toBe(false);
+
+    // File URL bypass attempts (UNC hostname, wrong directory, traversal, NUL byte)
+    expect(
+      isTrustedNotesExportSenderUrl(
+        'file://attacker/C:/App/dist/index.html?notes-export=1',
+        { appPath: 'C:\\App', isPackaged: true, platform: 'win32' },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedNotesExportSenderUrl(
+        'file:///C:/App/dist/../evil/index.html?notes-export=1',
+        { appPath: 'C:\\App', isPackaged: true, platform: 'win32' },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedNotesExportSenderUrl(
+        'file:///C:/Other/dist/index.html?notes-export=1',
+        { appPath: 'C:\\App', isPackaged: true, platform: 'win32' },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedNotesExportSenderUrl(
+        'file:///C:/App/dist/index.html%00?notes-export=1',
+        { appPath: 'C:\\App', isPackaged: true, platform: 'win32' },
+      ),
+    ).toBe(false);
   });
 
   it('clamps thumbnail sizes and changes cache keys when file metadata changes', () => {

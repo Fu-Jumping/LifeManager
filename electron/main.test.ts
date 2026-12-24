@@ -13,6 +13,10 @@ let currentUserDataDir = '';
 let capturedDbWriteGuard: ((channel: string) => void) | null = null;
 let capturedNotesWriteGuard: ((channel: string) => void) | null = null;
 let capturedJournalWriteGuard: ((channel: string) => void) | null = null;
+let capturedDbLifecycleHooks: Record<string, (...args: any[]) => any> = {};
+let mockBackupOperationInFlight = false;
+let mockMainDBGeneration = 0;
+const mockStoreData = new Map<string, unknown>();
 
 const trayManagerInstance = {
   attachWindow: vi.fn(),
@@ -216,8 +220,13 @@ vi.mock('electron-updater', () => ({
 
 vi.mock('electron-store', () => ({
   default: class {
-    get = vi.fn(() => undefined);
-    set = vi.fn();
+    get = vi.fn((key: string) => mockStoreData.get(key));
+    set = vi.fn((key: string, value: unknown) => {
+      mockStoreData.set(key, value);
+    });
+    delete = vi.fn((key: string) => {
+      mockStoreData.delete(key);
+    });
   },
 }));
 
@@ -229,12 +238,19 @@ const {
   setupAIStreamBridgeMock,
   setupAIWebSearchMock,
   setupAIAgentMock,
+  getSharedAIAgentServiceMock,
   setupAIMemoryMock,
+  resetSharedAIMemoryCacheMock,
 } = vi.hoisted(() => ({
   setupAIStreamBridgeMock: vi.fn(),
   setupAIWebSearchMock: vi.fn(),
   setupAIAgentMock: vi.fn(),
+  getSharedAIAgentServiceMock: vi.fn<() => {
+    hasActiveRun: () => boolean;
+    resetAfterDatabaseChange: () => void;
+  } | null>(() => null),
   setupAIMemoryMock: vi.fn(),
+  resetSharedAIMemoryCacheMock: vi.fn(),
 }));
 
 vi.mock('./ai/streamBridge', () => ({
@@ -255,11 +271,13 @@ vi.mock('./ai/providerValidation', () => ({
 
 vi.mock('./ai/agentIpc', () => ({
   setupAIAgent: setupAIAgentMock,
+  getSharedAIAgentService: getSharedAIAgentServiceMock,
   setExternalWriteLeaseGuard: vi.fn(),
 }));
 
 vi.mock('./ai/memoryIpc', () => ({
   setupAIMemory: setupAIMemoryMock,
+  resetSharedAIMemoryCache: resetSharedAIMemoryCacheMock,
   setExternalWriteLeaseGuard: vi.fn(),
 }));
 
@@ -304,6 +322,9 @@ const broadcastDBUpdatedMock = vi.fn();
 const mutateMainDBMock = vi.fn(async <T>(
   mutator: (draft: typeof defaultMainDb.data) => { changedKeys: Array<keyof typeof defaultMainDb.data>; result: T },
 ): Promise<T> => {
+  if (mockBackupOperationInFlight) {
+    throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+  }
   const draft = structuredClone(defaultMainDb.data);
   const { result } = mutator(draft);
   defaultMainDb.data = draft;
@@ -314,24 +335,38 @@ const mutateMainDBMock = vi.fn(async <T>(
 vi.mock('./db', () => ({
   getMainDB: vi.fn(() => defaultMainDb),
   getMainSqliteDatabase: vi.fn(() => null),
+  getMainDBGeneration: vi.fn(() => mockMainDBGeneration),
   mutateMainDB: mutateMainDBMock,
   runWithMainDBWriteLock: vi.fn(async <T>(task: () => Promise<T>) => task()),
   clearV2Tables: vi.fn(),
-  setDbLifecycleHooks: vi.fn(),
+  setDbLifecycleHooks: vi.fn((hooks: Record<string, (...args: any[]) => any>) => {
+    capturedDbLifecycleHooks = hooks;
+  }),
   broadcastDBUpdated: broadcastDBUpdatedMock,
   broadcastAllDBCollections: broadcastAllDBCollectionsMock,
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
     capturedDbWriteGuard = guard;
   }),
-  setBackupOperationInFlight: vi.fn(),
+  setBackupOperationInFlight: vi.fn((active: boolean) => {
+    mockBackupOperationInFlight = active;
+  }),
+  isBackupOperationInFlight: vi.fn(() => mockBackupOperationInFlight),
+  assertNoBackupInFlight: vi.fn(() => {
+    if (mockBackupOperationInFlight) {
+      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+    }
+  }),
   normalizeImportedDBSnapshot: vi.fn((raw: unknown) => raw),
   normalizeStoredDBSnapshot: vi.fn((raw: unknown) => raw),
   replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => {
     defaultMainDb.data = snapshot as typeof defaultMainDb.data;
+    mockMainDBGeneration += 1;
     return snapshot;
   }),
   setupDB: vi.fn(async () => {}),
-  swapMainSqliteFile: vi.fn(async () => {}),
+  swapMainSqliteFile: vi.fn(async () => {
+    mockMainDBGeneration += 1;
+  }),
   updateMainDBUiZoomFactor: vi.fn(async () => null),
 }));
 
@@ -339,6 +374,7 @@ vi.mock('./journalLibrary', () => ({
   getJournalRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Journals') : 'C:\\Documents\\LifeManager\\Journals')),
   reconcileJournalLibraryMirror: vi.fn(async () => ({ removedFiles: 0, writtenFiles: 0 })),
   syncJournalMirror: vi.fn(async () => ''),
+  drainJournalMirrorQueue: vi.fn(async () => {}),
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
     capturedJournalWriteGuard = guard;
   }),
@@ -351,6 +387,7 @@ vi.mock('./notes', () => ({
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
   resetNotesFtsInitialized: vi.fn(),
   syncAllNotesFtsBestEffort: vi.fn(async () => {}),
+  drainNotesRootQueue: vi.fn(async () => {}),
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
     capturedNotesWriteGuard = guard;
   }),
@@ -474,6 +511,11 @@ describe('main window bootstrap', () => {
     capturedDbWriteGuard = null;
     capturedNotesWriteGuard = null;
     capturedJournalWriteGuard = null;
+    capturedDbLifecycleHooks = {};
+    mockBackupOperationInFlight = false;
+    mockMainDBGeneration = 0;
+    mockStoreData.clear();
+    getSharedAIAgentServiceMock.mockReturnValue(null);
     defaultMainDb.data = createDefaultMainDbData();
     currentUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-main-test-'));
     process.argv = [...originalArgv];
@@ -1852,5 +1894,489 @@ describe('main window bootstrap', () => {
       | ((event: { preventDefault: () => void }) => void)
       | undefined;
     beforeQuitListener?.({ preventDefault: vi.fn() });
+  });
+
+  it('STOR-4: does not hold backup lock during OS save/open dialogs and defers+flushes focus completions during actual backup IO', async () => {
+    const dbMod = await import('./db');
+    const runWithLockMock = vi.mocked(dbMod.runWithMainDBWriteLock);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>)
+      | undefined;
+    const pickInspectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:pick-and-inspect')?.[1] as
+      | ((event: { sender: unknown }) => Promise<unknown>)
+      | undefined;
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
+      | ((_e: unknown, opts: unknown) => Promise<unknown>)
+      | undefined;
+
+    // 1) Save dialog open: backup lock MUST remain false so focus completion persists immediately
+    let resolveSaveDialog!: (res: { canceled: boolean; filePath: string }) => void;
+    dialogMock.showSaveDialog.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSaveDialog = resolve;
+      }),
+    );
+
+    const exportDuringDialog = exportPkgHandler!({ sender: mainWin.webContents }, {});
+    await Promise.resolve();
+    expect(mockBackupOperationInFlight).toBe(false);
+
+    await startHandler!({}, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '弹窗期间专注' },
+      soundsEnabled: false,
+    });
+    await stopHandler!({}, { save: true, completed: true });
+    expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+
+    resolveSaveDialog({ canceled: true, filePath: '' });
+    await expect(exportDuringDialog).resolves.toMatchObject({ canceled: true });
+    expect(mockBackupOperationInFlight).toBe(false);
+
+    // 2) Open dialog during pick-and-inspect: backup lock MUST remain false
+    let resolveOpenDialog!: (res: { canceled: boolean; filePaths: string[] }) => void;
+    dialogMock.showOpenDialog.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveOpenDialog = resolve;
+      }),
+    );
+    const pickDuringDialog = pickInspectHandler!({ sender: mainWin.webContents });
+    await Promise.resolve();
+    expect(mockBackupOperationInFlight).toBe(false);
+    resolveOpenDialog({ canceled: true, filePaths: [] });
+    await expect(pickDuringDialog).resolves.toBeNull();
+
+    // 3) Actual export IO: lock IS held, and a focus completion is deferred to tray and flushed upon completion
+    let releaseBackupIo!: () => void;
+    runWithLockMock.mockImplementationOnce(async (task) => {
+      await new Promise<void>((resolve) => {
+        releaseBackupIo = resolve;
+      });
+      return task();
+    });
+
+    const exportDir = path.join(currentUserDataDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    const exportIoPromise = exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    await vi.waitFor(() => {
+      expect(mockBackupOperationInFlight).toBe(true);
+    });
+
+    await startHandler!({}, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '备份IO期间专注' },
+      soundsEnabled: false,
+    });
+    await stopHandler!({}, { save: true, completed: true });
+    // Deferred instead of failing or dropping
+    expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+
+    releaseBackupIo();
+    await exportIoPromise;
+    expect(mockBackupOperationInFlight).toBe(false);
+    await vi.waitFor(() => {
+      expect(defaultMainDb.data.focusLogs).toHaveLength(2);
+    });
+  });
+
+  it('STOR-5: blocks external bridge write lease acquisition while backupOperationInFlight is true', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    mockBackupOperationInFlight = true;
+    const blockedRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'codex',
+      },
+      body: JSON.stringify({ summary: '备份期间外部写入尝试' }),
+    });
+    const blockedJson = (await blockedRes.json()) as { ok: boolean; error?: string; errorMessage?: string };
+    expect(blockedJson.ok).toBe(false);
+    expect(String(blockedJson.errorMessage ?? blockedJson.error ?? '')).toContain('备份或恢复');
+
+    mockBackupOperationInFlight = false;
+    const allowedRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'codex',
+      },
+      body: JSON.stringify({ summary: '备份结束后外部写入' }),
+    });
+    const allowedJson = (await allowedRes.json()) as { ok: boolean; batchId: string };
+    expect(allowedJson.ok).toBe(true);
+  });
+
+  it('STOR-8/AIBE-4/STOR-5: backup:restore-package drains AI runs, stops active focus timer, purges undo/tray, resets caches/daily guard, and reloads floating display settings', async () => {
+    const notesMod = await import('./notes');
+    const resetNotesFtsMock = vi.mocked(notesMod.resetNotesFtsInitialized);
+
+    // Seed restored floating display settings in store before exporting backup package
+    mockStoreData.set('focusFloatingWindow.display', {
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<{ filePath: string }>)
+      | undefined;
+    const pickInspectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:pick-and-inspect')?.[1] as
+      | ((event: { sender: unknown }) => Promise<{ valid: boolean }>)
+      | undefined;
+    const restorePkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:restore-package')?.[1] as
+      | ((event: { sender: unknown }, payload: { filePath: string }) => Promise<{ ok: boolean }>)
+      | undefined;
+    const startFocusHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const getFocusSnapshotHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:get-snapshot')?.[1] as
+      | (() => { status: string; selection: unknown })
+      | undefined;
+    const updateFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:update-display-settings')?.[1] as
+      | ((_e: unknown, patch: unknown) => unknown)
+      | undefined;
+    const getFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:get-display-settings')?.[1] as
+      | (() => unknown)
+      | undefined;
+
+    const exportDir = path.join(currentUserDataDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    const exported = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    expect(fs.existsSync(exported.filePath)).toBe(true);
+
+    // Mutate runtime state AFTER backup: change floating settings, seed undo/tray files, daily guard, active focus, active AI run
+    updateFloatingHandler!({}, { layoutPreset: 'standard', showTargetName: true, width: 260, height: 128 });
+    expect(getFloatingHandler!()).toEqual({
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+    mockStoreData.set('ai.lastMemoryConsolidatedDate', '2026-12-24');
+
+    const undoDir = path.join(currentUserDataDir, 'bridge-undo', 'stale-batch');
+    fs.mkdirSync(undoDir, { recursive: true });
+    fs.writeFileSync(path.join(undoDir, 'meta.json'), '{}', 'utf-8');
+    const trayFile = path.join(currentUserDataDir, 'focus-deferral-tray.json');
+    fs.writeFileSync(trayFile, JSON.stringify([{ id: 'stale', enqueuedAt: '2026-12-24T00:00:00Z', focusLog: {} }]), 'utf-8');
+
+    await startFocusHandler!({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'task', taskId: 'pre-restore-task', label: '旧任务专注' },
+      soundsEnabled: false,
+    });
+    expect(getFocusSnapshotHandler!().status).toBe('running');
+
+    let aiActive = true;
+    const resetAfterDatabaseChangeMock = vi.fn();
+    getSharedAIAgentServiceMock.mockReturnValue({
+      hasActiveRun: () => {
+        const current = aiActive;
+        aiActive = false;
+        return current;
+      },
+      resetAfterDatabaseChange: resetAfterDatabaseChangeMock,
+    });
+
+    // Pick & inspect, then restore
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exported.filePath] });
+    const inspected = await pickInspectHandler!({ sender: mainWin.webContents });
+    expect(inspected.valid).toBe(true);
+
+    resetNotesFtsMock.mockClear();
+    resetSharedAIMemoryCacheMock.mockClear();
+
+    const restored = await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: exported.filePath });
+    expect(restored.ok).toBe(true);
+
+    // Verify all STOR-5 / STOR-8 / AIBE-4 / AIBE-5 invariants
+    expect(getFocusSnapshotHandler!().status).toBe('idle');
+    expect(getFocusSnapshotHandler!().selection).toBeNull();
+    expect(fs.existsSync(path.join(currentUserDataDir, 'bridge-undo'))).toBe(false);
+    expect(fs.existsSync(trayFile)).toBe(false);
+    expect(mockStoreData.get('ai.lastMemoryConsolidatedDate')).toBeUndefined();
+    expect(resetNotesFtsMock).toHaveBeenCalled();
+    expect(resetSharedAIMemoryCacheMock).toHaveBeenCalled();
+    expect(resetAfterDatabaseChangeMock).toHaveBeenCalled();
+    expect(getFloatingHandler!()).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+
+    // Also verify dbLifecycleHooks wired for db:clear-all / db:replace-all
+    expect(typeof capturedDbLifecycleHooks.prepareForDestructiveChange).toBe('function');
+    expect(typeof capturedDbLifecycleHooks.clearFocusDeferralTray).toBe('function');
+    expect(typeof capturedDbLifecycleHooks.purgeExternalUndoHistory).toBe('function');
+  });
+
+  it('SHELL-5: before-quit prevents premature exit and awaits in-flight backup operation before calling app.quit()', async () => {
+    const dbMod = await import('./db');
+    const runWithLockMock = vi.mocked(dbMod.runWithMainDBWriteLock);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>)
+      | undefined;
+
+    let releaseBackup!: () => void;
+    runWithLockMock.mockImplementationOnce(async (task) => {
+      await new Promise<void>((resolve) => {
+        releaseBackup = resolve;
+      });
+      return task();
+    });
+
+    const exportDir = path.join(currentUserDataDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    const exportPromise = exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    await vi.waitFor(() => {
+      expect(mockBackupOperationInFlight).toBe(true);
+    });
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    appMock.quit.mockClear();
+    const preventDefault = vi.fn();
+    beforeQuitListener!({ preventDefault });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(appMock.quit).not.toHaveBeenCalled();
+
+    releaseBackup();
+    await exportPromise;
+    await vi.waitFor(() => {
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('SHELL-5: before-quit prevents premature exit and awaits pending debounced zoom save before calling app.quit()', async () => {
+    const dbMod = await import('./db');
+    const zoomMod = await import('./zoom');
+    const updateZoomMock = vi.mocked(dbMod.updateMainDBUiZoomFactor);
+    const getZoomActionMock = vi.mocked(zoomMod.getZoomAction);
+    const nextZoomFactorMock = vi.mocked(zoomMod.nextZoomFactor);
+
+    let resolveZoomSave!: () => void;
+    updateZoomMock.mockImplementationOnce(
+      () => new Promise<null>((resolve) => {
+        resolveZoomSave = () => resolve(null);
+      }),
+    );
+    getZoomActionMock.mockReturnValueOnce('in');
+    nextZoomFactorMock.mockReturnValueOnce(1.2);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const beforeInputListener = mainWin.webContents.on.mock.calls.find(
+      ([eventName]) => eventName === 'before-input-event',
+    )?.[1] as ((event: { preventDefault: () => void }, input: Record<string, unknown>) => void) | undefined;
+    expect(beforeInputListener).toBeTypeOf('function');
+
+    beforeInputListener!({ preventDefault: vi.fn() }, {
+      type: 'keyDown',
+      key: '=',
+      code: 'Equal',
+      control: true,
+      meta: false,
+      shift: false,
+      isAutoRepeat: false,
+    });
+    await Promise.resolve();
+
+    // Immediately fire before-quit while 300ms debounce timer has not fired yet
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    appMock.quit.mockClear();
+    const preventDefault = vi.fn();
+    beforeQuitListener!({ preventDefault });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(updateZoomMock).toHaveBeenCalledWith(1.2);
+    expect(appMock.quit).not.toHaveBeenCalled();
+
+    resolveZoomSave();
+    await vi.waitFor(() => {
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('NOTES-2: before-quit runs main-to-renderer flush handshake when renderer subscribed and exits after ack', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const subListener = ipcMainMock.on.mock.calls.find(
+      ([channel]) => channel === 'app:before-quit-flush-subscription',
+    )?.[1] as ((event: { sender: unknown }, subscribed: boolean) => void) | undefined;
+    const doneListener = ipcMainMock.on.mock.calls.find(
+      ([channel]) => channel === 'app:before-quit-flush-done',
+    )?.[1] as ((event: { sender: unknown }, requestId: string) => void) | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+
+    expect(subListener).toBeTypeOf('function');
+    expect(doneListener).toBeTypeOf('function');
+
+    // Register main window renderer flush subscriber
+    subListener!({ sender: mainWin.webContents }, true);
+
+    appMock.quit.mockClear();
+    mainWin.webContents.send.mockClear();
+    const preventDefault = vi.fn();
+    beforeQuitListener!({ preventDefault });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(appMock.quit).not.toHaveBeenCalled();
+
+    const flushReqCall = mainWin.webContents.send.mock.calls.find(
+      ([channel]) => channel === 'app:before-quit-flush-request',
+    );
+    expect(flushReqCall).toBeTruthy();
+    const requestId = flushReqCall?.[1] as string;
+    expect(typeof requestId).toBe('string');
+
+    // Wrong requestId or wrong sender must be ignored
+    doneListener!({ sender: mainWin.webContents }, 'wrong-request-id');
+    doneListener!({ sender: {} }, requestId);
+    await Promise.resolve();
+    expect(appMock.quit).not.toHaveBeenCalled();
+
+    // Matching ack resolves handshake and triggers app.quit()
+    doneListener!({ sender: mainWin.webContents }, requestId);
+    await vi.waitFor(() => {
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('NOTES-2: before-quit triggers renderer flush on dirty state and bounds wait with timeout if renderer hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const reportDirtyHandler = ipcMainMock.handle.mock.calls.find(
+        ([channel]) => channel === 'external-agent:report-dirty-state',
+      )?.[1] as ((event: { sender: unknown }, report: unknown) => void) | undefined;
+      const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+
+      reportDirtyHandler!({ sender: mainWin.webContents }, {
+        dirtySourceIds: ['notes-editor'],
+        isDirty: true,
+        updatedAt: '2026-12-24T12:00:00.000Z',
+      });
+
+      appMock.quit.mockClear();
+      mainWin.webContents.send.mockClear();
+      const preventDefault = vi.fn();
+      beforeQuitListener!({ preventDefault });
+
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(mainWin.webContents.send).toHaveBeenCalledWith(
+        'app:before-quit-flush-request',
+        expect.any(String),
+      );
+      expect(appMock.quit).not.toHaveBeenCalled();
+
+      // Advance past the 2s bounded timeout without renderer ack -> app.quit() still fires cleanly
+      await vi.advanceTimersByTimeAsync(2_050);
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('NOTES-5: media:authorize-paths passes allowNotesExport sender metadata to isTrustedMediaSender while dialog/media pickers remain main-window-only', async () => {
+    const mediaMod = await import('./mediaAccess');
+    const isTrustedMock = vi.mocked(mediaMod.isTrustedMediaSender);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportWin = new BrowserWindowMock({ show: false });
+    exportWin.webContents.getURL.mockReturnValue('http://localhost:5173/?notes-export=1&filePath=a.md');
+    BrowserWindowMock.fromWebContents.mockReturnValue(exportWin);
+
+    const authorizeHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'media:authorize-paths',
+    )?.[1] as ((event: { sender: unknown; senderFrame?: { parent?: unknown } }, paths?: string[]) => Promise<unknown>) | undefined;
+    const selectDirHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'dialog:select-directory',
+    )?.[1] as ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>) | undefined;
+
+    isTrustedMock.mockClear();
+    await authorizeHandler!(
+      { sender: exportWin.webContents, senderFrame: { parent: null } },
+      ['C:\\Pics\\resized\\a.png'],
+    );
+    expect(isTrustedMock).toHaveBeenCalledWith(
+      exportWin.id,
+      mainWin.id,
+      expect.objectContaining({
+        allowNotesExport: true,
+        senderUrl: 'http://localhost:5173/?notes-export=1&filePath=a.md',
+        isMainFrame: true,
+        isPackaged: false,
+      }),
+    );
+
+    isTrustedMock.mockClear();
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    await selectDirHandler!({ sender: exportWin.webContents }, {});
+    expect(isTrustedMock).toHaveBeenCalledWith(exportWin.id, mainWin.id);
   });
 });

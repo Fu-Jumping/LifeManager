@@ -1105,6 +1105,25 @@ export const useJournalLibrary = () => {
   }, [syncTreeState]);
 
   useEffect(() => {
+    const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
+      await flushPendingSave('before-quit');
+      await Promise.allSettled(Array.from(metaQueueByDateRef.current.values()));
+    });
+    const handlePageHide = () => {
+      if (pendingSaveRef.current.size > 0 || saveTimerRef.current !== null) {
+        void flushPendingSave('pagehide');
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    return () => {
+      unsubscribeBeforeQuit?.();
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [flushPendingSave]);
+
+  useEffect(() => {
     return () => {
       clearSaveTimer();
       clearRendererDirty('journal-library-editor');

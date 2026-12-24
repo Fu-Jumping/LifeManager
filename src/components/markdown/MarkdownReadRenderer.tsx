@@ -1,9 +1,15 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import './MarkdownReadRenderer.css';
 import { useTheme } from '../../context/ThemeContext';
-import { isSafeExternalLinkUrl, isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../../utils/urlUtils';
+import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
+import {
+  isSafeExternalLinkUrl,
+  isSafeImageSrc,
+  localMediaSourceToFilePath,
+  resolveLocalMediaDisplayUrl,
+} from '../../utils/urlUtils';
 import { createMarkdownReadPlugins } from './markdownRendererPlugins';
 
 export type MarkdownReadDisplayMode = 'narrow' | 'wide';
@@ -20,6 +26,38 @@ interface MarkdownReadRendererProps {
   onRendered?: () => void;
 }
 
+interface FallbackState {
+  markdown: string;
+  error: string;
+}
+
+const EXPORT_IMAGE_TIMEOUT_MS = 5_000;
+const EXPORT_DOM_SETTLE_MS = 80;
+const EXPORT_MAX_WAIT_MS = 5_000;
+const EMPTY_PROSE_FALLBACK_DELAY_MS = 120;
+
+const PENDING_IMAGE_PLACEHOLDER_SELECTOR = [
+  '[class*="imagePlaceholder"]',
+  '[data-md-image-pending="true"]',
+  '[data-image-placeholder="true"]',
+].join(', ');
+
+const MEANINGFUL_CONTENT_SELECTOR = [
+  'img',
+  'hr',
+  'table',
+  'pre',
+  'code',
+  '[data-editor-block-type]',
+  '[data-lexical-decorator="true"]',
+  '[class*="codeMirror"]',
+  '[class*="imagePlaceholder"]',
+  '[data-md-image-pending="true"]',
+  '[data-image-placeholder="true"]',
+].join(', ');
+
+const MDX_BROKEN_IMAGE_MARKER = 'imgLoadError';
+
 const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
   const trimmed = rawValue.trim();
   if (!trimmed) return null;
@@ -32,6 +70,961 @@ const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
 };
 
 const isSafeLinkHref = (rawValue: string): boolean => isSafeExternalLinkUrl(rawValue);
+
+const isMdxBrokenImageDataUri = (rawSrc: string): boolean => {
+  const trimmed = rawSrc.trim();
+  return trimmed.startsWith('data:image/svg+xml') && trimmed.includes(MDX_BROKEN_IMAGE_MARKER);
+};
+
+const isWhitespaceChar = (ch: string): boolean => (
+  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v'
+);
+
+interface ScannedBracketTarget {
+  end: number;
+  label: string;
+  target: string;
+  title?: string;
+}
+
+/**
+ * 线性 O(N) 扫描 `[label](target)` 或 `![alt](target)`，支持 `<url>` 与单层平衡括号，无回溯风险。
+ */
+const scanMarkdownBracketTarget = (
+  text: string,
+  openBracketIndex: number,
+): ScannedBracketTarget | null => {
+  const len = text.length;
+  if (text[openBracketIndex] !== '[') {
+    return null;
+  }
+
+  let closeBracket = -1;
+  let bracketDepth = 0;
+  for (let i = openBracketIndex + 1; i < len; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < len) {
+      i += 1;
+      continue;
+    }
+    if (ch === '\n') {
+      return null;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === ']') {
+      if (bracketDepth === 0) {
+        closeBracket = i;
+        break;
+      }
+      bracketDepth -= 1;
+    }
+  }
+
+  if (closeBracket < 0 || closeBracket + 1 >= len || text[closeBracket + 1] !== '(') {
+    return null;
+  }
+
+  const label = text.slice(openBracketIndex + 1, closeBracket);
+  let pos = closeBracket + 2;
+  while (pos < len && isWhitespaceChar(text[pos]!)) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+
+  if (text[pos] === '<') {
+    const closeAngle = text.indexOf('>', pos + 1);
+    if (closeAngle < 0) {
+      return null;
+    }
+    const target = text.slice(pos + 1, closeAngle).trim();
+    let tail = closeAngle + 1;
+    while (tail < len && isWhitespaceChar(text[tail]!)) {
+      tail += 1;
+    }
+    let title: string | undefined;
+    if (tail < len && (text[tail] === '"' || text[tail] === "'")) {
+      const quote = text[tail]!;
+      let titleEnd = tail + 1;
+      while (titleEnd < len && text[titleEnd] !== quote) {
+        if (text[titleEnd] === '\\' && titleEnd + 1 < len) {
+          titleEnd += 2;
+          continue;
+        }
+        titleEnd += 1;
+      }
+      if (titleEnd < len && text[titleEnd] === quote) {
+        title = text.slice(tail + 1, titleEnd);
+        tail = titleEnd + 1;
+        while (tail < len && isWhitespaceChar(text[tail]!)) {
+          tail += 1;
+        }
+      }
+    }
+    if (tail < len && text[tail] === ')') {
+      return { end: tail + 1, label, target, title };
+    }
+    return null;
+  }
+
+  let parenDepth = 0;
+  let endPos = pos;
+  let targetEnd = -1;
+  let title: string | undefined;
+  while (endPos < len) {
+    const ch = text[endPos]!;
+    if (ch === '\n') {
+      return null;
+    }
+    if (ch === '\\' && endPos + 1 < len) {
+      endPos += 2;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      endPos += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth === 0) {
+        const target = text.slice(pos, targetEnd >= 0 ? targetEnd : endPos).trim();
+        return { end: endPos + 1, label, target, title };
+      }
+      parenDepth -= 1;
+      endPos += 1;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && endPos > pos && isWhitespaceChar(text[endPos - 1]!)) {
+      targetEnd = endPos;
+      const quote = ch;
+      let titleEnd = endPos + 1;
+      while (titleEnd < len && text[titleEnd] !== quote) {
+        if (text[titleEnd] === '\\' && titleEnd + 1 < len) {
+          titleEnd += 2;
+          continue;
+        }
+        if (text[titleEnd] === '\n') {
+          return null;
+        }
+        titleEnd += 1;
+      }
+      if (titleEnd >= len) {
+        return null;
+      }
+      title = text.slice(endPos + 1, titleEnd);
+      endPos = titleEnd + 1;
+      while (endPos < len && isWhitespaceChar(text[endPos]!)) {
+        endPos += 1;
+      }
+      if (endPos < len && text[endPos] === ')') {
+        const target = text.slice(pos, targetEnd).trim();
+        return { end: endPos + 1, label, target, title };
+      }
+      return null;
+    }
+    endPos += 1;
+  }
+
+  return null;
+};
+
+interface ParsedHtmlImgTag {
+  end: number;
+  src: string;
+  alt: string;
+  title?: string;
+  width?: number;
+  height?: number;
+}
+
+const parseSafeHtmlImgTagAt = (text: string, startIndex: number): ParsedHtmlImgTag | null => {
+  if (
+    text[startIndex] !== '<'
+    || text.slice(startIndex + 1, startIndex + 4).toLowerCase() !== 'img'
+  ) {
+    return null;
+  }
+  const afterTagName = text[startIndex + 4];
+  if (!afterTagName || (!isWhitespaceChar(afterTagName) && afterTagName !== '/' && afterTagName !== '>')) {
+    return null;
+  }
+
+  let quote: string | null = null;
+  let closeIndex = -1;
+  for (let i = startIndex + 4; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\n') {
+      return null;
+    }
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '>') {
+      closeIndex = i;
+      break;
+    }
+  }
+
+  if (closeIndex < 0) {
+    return null;
+  }
+
+  const tagBody = text.slice(startIndex + 4, closeIndex);
+  const attrs = new Map<string, string>();
+  const attrPattern = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let match: RegExpExecArray | null = attrPattern.exec(tagBody);
+  while (match !== null) {
+    const name = match[1]!.toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs.set(name, value);
+    match = attrPattern.exec(tagBody);
+  }
+
+  const src = (attrs.get('src') ?? '').trim();
+  if (!src) {
+    return null;
+  }
+
+  const parseDim = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined;
+    const numeric = Number.parseInt(raw.trim(), 10);
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : undefined;
+  };
+
+  return {
+    end: closeIndex + 1,
+    src,
+    alt: attrs.get('alt') ?? '',
+    title: attrs.get('title') || undefined,
+    width: parseDim(attrs.get('width')),
+    height: parseDim(attrs.get('height')),
+  };
+};
+
+const stripCodeFencesAndInlineCode = (markdown: string): { text: string; refDefs: Map<string, string> } => {
+  const normalized = markdown.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const keptLines: string[] = [];
+  const refDefs = new Map<string, string>();
+
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLen = 0;
+
+  for (const line of lines) {
+    const trimmedStart = line.trimStart();
+    if (!activeFenceChar) {
+      const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmedStart);
+      if (fenceMatch) {
+        activeFenceChar = fenceMatch[1]![0] as '`' | '~';
+        activeFenceLen = fenceMatch[1]!.length;
+        continue;
+      }
+
+      const refMatch = /^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?/.exec(line);
+      if (refMatch) {
+        const key = refMatch[1]!.trim().toLowerCase();
+        const url = refMatch[2]!.trim();
+        if (key && url) {
+          refDefs.set(key, url);
+        }
+        continue;
+      }
+
+      keptLines.push(line);
+    } else {
+      const closeFenceMatch = new RegExp(`^${activeFenceChar}{${activeFenceLen},}\\s*$`).exec(trimmedStart);
+      if (closeFenceMatch) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+    }
+  }
+
+  // 清除行内代码 `...`（支持多反引号定界符），避免把示例代码里的图片语法当成真实图片。
+  const joined = keptLines.join('\n');
+  let out = '';
+  let i = 0;
+  while (i < joined.length) {
+    if (joined[i] === '`') {
+      let ticks = 1;
+      while (i + ticks < joined.length && joined[i + ticks] === '`') {
+        ticks += 1;
+      }
+      const delimiter = '`'.repeat(ticks);
+      const closeIdx = joined.indexOf(delimiter, i + ticks);
+      if (closeIdx >= 0) {
+        out += ' ';
+        i = closeIdx + ticks;
+        continue;
+      }
+    }
+    out += joined[i]!;
+    i += 1;
+  }
+
+  return { text: out, refDefs };
+};
+
+/**
+ * 提取 Markdown 中预期渲染的安全图片地址列表（包含 `![alt](src)`、引用式图片与 HTML `<img src="...">`，
+ * 自动排除围栏代码块、行内代码以及未通过安全校验的地址）。
+ */
+const extractExpectedSafeImageSources = (markdown: string): string[] => {
+  if (!markdown || !markdown.trim()) {
+    return [];
+  }
+
+  const { text, refDefs } = stripCodeFencesAndInlineCode(markdown);
+  const rawSources: string[] = [];
+
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+
+    if (ch === '!' && i + 1 < text.length && text[i + 1] === '[') {
+      const scanned = scanMarkdownBracketTarget(text, i + 1);
+      if (scanned) {
+        if (scanned.target) {
+          rawSources.push(scanned.target);
+        }
+        i = scanned.end;
+        continue;
+      }
+
+      // 引用式图片：![alt][ref] 或 ![alt][]
+      const closeAlt = text.indexOf(']', i + 2);
+      if (closeAlt > i + 1 && text[closeAlt + 1] === '[') {
+        const closeRef = text.indexOf(']', closeAlt + 2);
+        if (closeRef > closeAlt + 1) {
+          const refKey = (text.slice(closeAlt + 2, closeRef).trim() || text.slice(i + 2, closeAlt).trim()).toLowerCase();
+          const target = refDefs.get(refKey);
+          if (target) {
+            rawSources.push(target);
+          }
+          i = closeRef + 1;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '<') {
+      const imgTag = parseSafeHtmlImgTagAt(text, i);
+      if (imgTag) {
+        rawSources.push(imgTag.src);
+        i = imgTag.end;
+        continue;
+      }
+    }
+
+    i += 1;
+  }
+
+  const safeSources: string[] = [];
+  for (const rawSrc of rawSources) {
+    const resolved = resolveLocalMediaDisplayUrl(rawSrc);
+    if (isSafeImageSrc(resolved)) {
+      safeSources.push(resolved);
+    }
+  }
+  return safeSources;
+};
+
+interface FallbackMarkdownImageProps {
+  src: string;
+  alt: string;
+  title?: string;
+  width?: number;
+  height?: number;
+  isExportMode: boolean;
+}
+
+const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
+  src,
+  alt,
+  title,
+  width,
+  height,
+  isExportMode,
+}) => {
+  const resolvedSrc = useMemo(() => resolveLocalMediaDisplayUrl(src), [src]);
+  const safe = useMemo(() => isSafeImageSrc(resolvedSrc), [resolvedSrc]);
+  const localFilePath = useMemo(() => localMediaSourceToFilePath(src), [src]);
+  const needsAuth = Boolean(safe && localFilePath && typeof window !== 'undefined' && window.electronAPI?.authorizeMediaPaths);
+  const [authorized, setAuthorized] = useState(!needsAuth);
+
+  useEffect(() => {
+    if (!needsAuth) {
+      setAuthorized(true);
+      return;
+    }
+
+    let disposed = false;
+    setAuthorized(false);
+    void ensureLocalMediaAuthorized([src])
+      .catch(() => {
+        // 授权失败时仍放行渲染，避免无限阻塞。
+      })
+      .finally(() => {
+        if (!disposed) {
+          setAuthorized(true);
+        }
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [needsAuth, src]);
+
+  if (!safe) {
+    return <span>{alt || src}</span>;
+  }
+
+  if (!authorized) {
+    return (
+      <span
+        data-md-image-pending="true"
+        aria-label={alt || '正在加载图片'}
+        style={{
+          display: 'inline-block',
+          minWidth: 48,
+          minHeight: 24,
+          color: 'var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7))',
+        }}
+      >
+        {alt || '正在加载图片…'}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt}
+      title={title}
+      width={width}
+      height={height}
+      loading={isExportMode ? 'eager' : 'lazy'}
+      referrerPolicy="no-referrer"
+    />
+  );
+};
+
+const renderSafeInlineNodes = (
+  text: string,
+  keyPrefix: string,
+  isExportMode: boolean,
+  depth = 0,
+): React.ReactNode[] => {
+  if (!text) return [];
+
+  const nodes: React.ReactNode[] = [];
+  let plainBuffer = '';
+  let tokenIndex = 0;
+
+  const flushPlain = () => {
+    if (plainBuffer.length > 0) {
+      nodes.push(plainBuffer);
+      plainBuffer = '';
+    }
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+
+    // 反斜杠转义标点
+    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!<>~|]/.test(text[i + 1]!)) {
+      plainBuffer += text[i + 1]!;
+      i += 2;
+      continue;
+    }
+
+    // 行内代码 `...`
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < text.length && text[i + ticks] === '`') {
+        ticks += 1;
+      }
+      const delimiter = '`'.repeat(ticks);
+      const closeIdx = text.indexOf(delimiter, i + ticks);
+      if (closeIdx >= 0) {
+        flushPlain();
+        const codeContent = text.slice(i + ticks, closeIdx);
+        nodes.push(<code key={`${keyPrefix}-code-${tokenIndex++}`}>{codeContent}</code>);
+        i = closeIdx + ticks;
+        continue;
+      }
+    }
+
+    // Markdown 图片 ![alt](url)
+    if (ch === '!' && i + 1 < text.length && text[i + 1] === '[') {
+      const scanned = scanMarkdownBracketTarget(text, i + 1);
+      if (scanned && scanned.target) {
+        flushPlain();
+        nodes.push(
+          <FallbackMarkdownImage
+            key={`${keyPrefix}-img-${tokenIndex++}`}
+            src={scanned.target}
+            alt={scanned.label}
+            title={scanned.title}
+            isExportMode={isExportMode}
+          />,
+        );
+        i = scanned.end;
+        continue;
+      }
+    }
+
+    // 安全 HTML <img ...> 标签（仅白名单属性；其余尖括号标签如 <姓名> / <div> 原样保留为安全文本）
+    if (ch === '<') {
+      const imgTag = parseSafeHtmlImgTagAt(text, i);
+      if (imgTag) {
+        const resolved = resolveLocalMediaDisplayUrl(imgTag.src);
+        if (isSafeImageSrc(resolved)) {
+          flushPlain();
+          nodes.push(
+            <FallbackMarkdownImage
+              key={`${keyPrefix}-himg-${tokenIndex++}`}
+              src={imgTag.src}
+              alt={imgTag.alt}
+              title={imgTag.title}
+              width={imgTag.width}
+              height={imgTag.height}
+              isExportMode={isExportMode}
+            />,
+          );
+          i = imgTag.end;
+          continue;
+        }
+      }
+    }
+
+    // Markdown 链接 [label](url)
+    if (ch === '[') {
+      const scanned = scanMarkdownBracketTarget(text, i);
+      if (scanned && scanned.label.length > 0 && scanned.target.length > 0) {
+        flushPlain();
+        const labelNodes = depth < 2
+          ? renderSafeInlineNodes(scanned.label, `${keyPrefix}-lnk-${tokenIndex}`, isExportMode, depth + 1)
+          : [scanned.label];
+        if (isSafeLinkHref(scanned.target)) {
+          const parsed = parseMarkdownResourceUrl(scanned.target);
+          const isHttp = parsed?.protocol === 'http:' || parsed?.protocol === 'https:';
+          nodes.push(
+            <a
+              key={`${keyPrefix}-a-${tokenIndex++}`}
+              href={scanned.target}
+              title={scanned.title}
+              target={isHttp ? '_blank' : undefined}
+              rel={isHttp ? 'noopener noreferrer' : undefined}
+            >
+              {labelNodes}
+            </a>,
+          );
+        } else {
+          nodes.push(<span key={`${keyPrefix}-span-${tokenIndex++}`}>{labelNodes}</span>);
+        }
+        i = scanned.end;
+        continue;
+      }
+    }
+
+    // 粗体 **...**
+    if (depth < 2 && ch === '*' && text[i + 1] === '*' && text[i + 2] && !isWhitespaceChar(text[i + 2]!)) {
+      const closeIdx = text.indexOf('**', i + 2);
+      if (closeIdx > i + 2 && !isWhitespaceChar(text[closeIdx - 1]!)) {
+        flushPlain();
+        nodes.push(
+          <strong key={`${keyPrefix}-b-${tokenIndex++}`}>
+            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-b-${tokenIndex}`, isExportMode, depth + 1)}
+          </strong>,
+        );
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    // 删除线 ~~...~~
+    if (depth < 2 && ch === '~' && text[i + 1] === '~' && text[i + 2] && !isWhitespaceChar(text[i + 2]!)) {
+      const closeIdx = text.indexOf('~~', i + 2);
+      if (closeIdx > i + 2 && !isWhitespaceChar(text[closeIdx - 1]!)) {
+        flushPlain();
+        nodes.push(
+          <del key={`${keyPrefix}-del-${tokenIndex++}`}>
+            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-del-${tokenIndex}`, isExportMode, depth + 1)}
+          </del>,
+        );
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    // 斜体 *...*
+    if (depth < 2 && ch === '*' && text[i + 1] !== '*' && text[i + 1] && !isWhitespaceChar(text[i + 1]!)) {
+      const closeIdx = text.indexOf('*', i + 1);
+      if (closeIdx > i + 1 && text[closeIdx - 1] !== '*' && !isWhitespaceChar(text[closeIdx - 1]!)) {
+        flushPlain();
+        nodes.push(
+          <em key={`${keyPrefix}-em-${tokenIndex++}`}>
+            {renderSafeInlineNodes(text.slice(i + 1, closeIdx), `${keyPrefix}-em-${tokenIndex}`, isExportMode, depth + 1)}
+          </em>,
+        );
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    plainBuffer += ch;
+    i += 1;
+  }
+
+  flushPlain();
+  return nodes;
+};
+
+const isHorizontalRuleLine = (line: string): boolean => {
+  const compact = line.trim().replace(/\s+/g, '');
+  if (compact.length < 3) return false;
+  const first = compact[0]!;
+  if (first !== '-' && first !== '*' && first !== '_') return false;
+  for (let i = 1; i < compact.length; i += 1) {
+    if (compact[i] !== first) return false;
+  }
+  return true;
+};
+
+const splitTableRowCells = (line: string): string[] => {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  return trimmed.split('|').map((cell) => cell.trim());
+};
+
+const isTableSeparatorLine = (line: string): boolean => {
+  if (!line.includes('|') && !line.includes('-')) return false;
+  const cells = splitTableRowCells(line);
+  if (cells.length === 0) return false;
+  return cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+};
+
+const isBlockBoundaryLine = (line: string, nextLine?: string): boolean => {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (/^(`{3,}|~{3,})/.test(trimmed)) return true;
+  if (/^#{1,6}\s+/.test(trimmed)) return true;
+  if (isHorizontalRuleLine(line)) return true;
+  if (/^\s*>\s?/.test(line)) return true;
+  if (/^\s*[-*+]\s+/.test(line)) return true;
+  if (/^\s*\d+[.)]\s+/.test(line)) return true;
+  if (line.includes('|') && typeof nextLine === 'string' && isTableSeparatorLine(nextLine)) return true;
+  return false;
+};
+
+const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): React.ReactNode[] => {
+  const normalized = markdown.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let lineIndex = 0;
+  let blockKey = 0;
+
+  while (lineIndex < lines.length) {
+    const line = lines[lineIndex]!;
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      lineIndex += 1;
+      continue;
+    }
+
+    // 围栏代码块
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (fenceMatch) {
+      const fenceChar = fenceMatch[1]![0]!;
+      const fenceLen = fenceMatch[1]!.length;
+      const codeLines: string[] = [];
+      lineIndex += 1;
+      const closeFenceRegex = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      while (lineIndex < lines.length && !closeFenceRegex.test(lines[lineIndex]!.trim())) {
+        codeLines.push(lines[lineIndex]!);
+        lineIndex += 1;
+      }
+      if (lineIndex < lines.length) {
+        lineIndex += 1;
+      }
+      blocks.push(
+        <pre key={`fb-pre-${blockKey++}`} style={{ padding: '12px 16px', margin: '12px 0' }}>
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      );
+      continue;
+    }
+
+    // 标题
+    const headingMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const content = renderSafeInlineNodes(headingMatch[2]!, `fb-h-${blockKey}`, isExportMode);
+      const key = `fb-h-${blockKey++}`;
+      if (level === 1) blocks.push(<h1 key={key}>{content}</h1>);
+      else if (level === 2) blocks.push(<h2 key={key}>{content}</h2>);
+      else if (level === 3) blocks.push(<h3 key={key}>{content}</h3>);
+      else if (level === 4) blocks.push(<h4 key={key}>{content}</h4>);
+      else if (level === 5) blocks.push(<h5 key={key}>{content}</h5>);
+      else blocks.push(<h6 key={key}>{content}</h6>);
+      lineIndex += 1;
+      continue;
+    }
+
+    // 分割线
+    if (isHorizontalRuleLine(line)) {
+      blocks.push(<hr key={`fb-hr-${blockKey++}`} />);
+      lineIndex += 1;
+      continue;
+    }
+
+    // 引用块
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines: string[] = [];
+      while (lineIndex < lines.length && /^\s*>\s?/.test(lines[lineIndex]!)) {
+        quoteLines.push(lines[lineIndex]!.replace(/^\s*>\s?/, ''));
+        lineIndex += 1;
+      }
+      const quoteKey = `fb-bq-${blockKey++}`;
+      blocks.push(
+        <blockquote key={quoteKey}>
+          {quoteLines.map((qLine, idx) => (
+            <p key={`${quoteKey}-p-${idx}`} style={{ margin: idx === 0 ? '0 0 0.35em' : '0.35em 0' }}>
+              {renderSafeInlineNodes(qLine, `${quoteKey}-ln-${idx}`, isExportMode)}
+            </p>
+          ))}
+        </blockquote>,
+      );
+      continue;
+    }
+
+    // GFM 表格
+    if (line.includes('|') && lineIndex + 1 < lines.length && isTableSeparatorLine(lines[lineIndex + 1]!)) {
+      const headers = splitTableRowCells(line);
+      lineIndex += 2;
+      const rows: string[][] = [];
+      while (lineIndex < lines.length && lines[lineIndex]!.trim() && lines[lineIndex]!.includes('|')) {
+        rows.push(splitTableRowCells(lines[lineIndex]!));
+        lineIndex += 1;
+      }
+      const tableKey = `fb-tbl-${blockKey++}`;
+      blocks.push(
+        <table key={tableKey}>
+          <thead>
+            <tr>
+              {headers.map((header, cellIdx) => (
+                <th key={`${tableKey}-th-${cellIdx}`}>
+                  {renderSafeInlineNodes(header, `${tableKey}-th-${cellIdx}`, isExportMode)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, rowIdx) => (
+              <tr key={`${tableKey}-tr-${rowIdx}`}>
+                {headers.map((_, cellIdx) => (
+                  <td key={`${tableKey}-td-${rowIdx}-${cellIdx}`}>
+                    {renderSafeInlineNodes(row[cellIdx] ?? '', `${tableKey}-td-${rowIdx}-${cellIdx}`, isExportMode)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>,
+      );
+      continue;
+    }
+
+    // 无序 / 任务列表
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: { text: string; taskChecked: boolean | null }[] = [];
+      let hasTaskItem = false;
+      while (lineIndex < lines.length && /^\s*[-*+]\s+/.test(lines[lineIndex]!)) {
+        const rawItem = lines[lineIndex]!.replace(/^\s*[-*+]\s+/, '');
+        const taskMatch = /^\[([ xX])\]\s+(.*)$/.exec(rawItem);
+        if (taskMatch) {
+          hasTaskItem = true;
+          items.push({
+            text: taskMatch[2]!,
+            taskChecked: taskMatch[1]!.toLowerCase() === 'x',
+          });
+        } else {
+          items.push({ text: rawItem, taskChecked: null });
+        }
+        lineIndex += 1;
+      }
+      const listKey = `fb-ul-${blockKey++}`;
+      blocks.push(
+        <ul key={listKey} className={hasTaskItem ? 'contains-task-list' : undefined}>
+          {items.map((item, idx) => (
+            <li key={`${listKey}-li-${idx}`} className={item.taskChecked !== null ? 'task-list-item' : undefined}>
+              {item.taskChecked !== null ? (
+                <input
+                  type="checkbox"
+                  checked={item.taskChecked}
+                  readOnly
+                  disabled
+                  style={{ marginRight: 8 }}
+                />
+              ) : null}
+              {renderSafeInlineNodes(item.text, `${listKey}-li-${idx}`, isExportMode)}
+            </li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // 有序列表
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items: string[] = [];
+      while (lineIndex < lines.length && /^\s*\d+[.)]\s+/.test(lines[lineIndex]!)) {
+        items.push(lines[lineIndex]!.replace(/^\s*\d+[.)]\s+/, ''));
+        lineIndex += 1;
+      }
+      const listKey = `fb-ol-${blockKey++}`;
+      blocks.push(
+        <ol key={listKey}>
+          {items.map((item, idx) => (
+            <li key={`${listKey}-li-${idx}`}>
+              {renderSafeInlineNodes(item, `${listKey}-li-${idx}`, isExportMode)}
+            </li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // 普通段落
+    const paragraphLines: string[] = [line];
+    lineIndex += 1;
+    while (lineIndex < lines.length && !isBlockBoundaryLine(lines[lineIndex]!, lines[lineIndex + 1])) {
+      paragraphLines.push(lines[lineIndex]!);
+      lineIndex += 1;
+    }
+    const paraKey = `fb-p-${blockKey++}`;
+    blocks.push(
+      <p key={paraKey}>
+        {paragraphLines.map((pLine, idx) => (
+          <React.Fragment key={`${paraKey}-ln-${idx}`}>
+            {idx > 0 ? <br /> : null}
+            {renderSafeInlineNodes(pLine, `${paraKey}-ln-${idx}`, isExportMode)}
+          </React.Fragment>
+        ))}
+      </p>,
+    );
+  }
+
+  return blocks;
+};
+
+interface SafeMarkdownFallbackProps {
+  markdown: string;
+  displayMode: MarkdownReadDisplayMode;
+  variant: MarkdownReadVariant;
+  isExportMode: boolean;
+}
+
+const SafeMarkdownFallback: React.FC<SafeMarkdownFallbackProps> = ({
+  markdown,
+  displayMode,
+  variant,
+  isExportMode,
+}) => {
+  const renderedBlocks = useMemo(
+    () => renderSafeMarkdownBlocks(markdown, isExportMode),
+    [isExportMode, markdown],
+  );
+
+  return (
+    <div
+      className={`markdown-read-prose markdown-read-prose--${displayMode}`}
+      data-testid="markdown-read-fallback"
+      style={{
+        height: variant === 'export' ? 'auto' : '100%',
+        overflowY: variant === 'export' ? 'visible' : 'auto',
+      }}
+    >
+      {variant !== 'export' ? (
+        <div
+          role="status"
+          style={{
+            marginBottom: 14,
+            padding: '8px 12px',
+            borderRadius: 8,
+            border: '1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1))',
+            background: 'var(--lm-paper-surface-subtle, #F6F3EE)',
+            color: 'var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7))',
+            fontSize: 13,
+            lineHeight: 1.5,
+          }}
+        >
+          内容包含未闭合尖括号或特殊标签，已自动以兼容阅读视图展示全文。
+        </div>
+      ) : null}
+      {renderedBlocks.length > 0 ? (
+        renderedBlocks
+      ) : (
+        <pre style={{ whiteSpace: 'pre-wrap', padding: '12px 16px', margin: 0 }}>
+          {markdown}
+        </pre>
+      )}
+    </div>
+  );
+};
+
+const findMdxProseElement = (root: HTMLElement): HTMLElement | null => (
+  root.querySelector<HTMLElement>('.mdxeditor-root-contenteditable .markdown-read-prose')
+  ?? root.querySelector<HTMLElement>('[contenteditable]')
+);
+
+const isMdxProseEffectivelyEmpty = (root: HTMLElement): boolean => {
+  const prose = findMdxProseElement(root);
+  if (!prose) {
+    return false;
+  }
+  const hasText = (prose.textContent ?? '').trim().length > 0;
+  if (hasText) {
+    return false;
+  }
+  return !prose.querySelector(MEANINGFUL_CONTENT_SELECTOR);
+};
+
+const hasPendingImagePlaceholders = (root: HTMLElement): boolean => (
+  Boolean(root.querySelector(PENDING_IMAGE_PLACEHOLDER_SELECTOR))
+);
+
+const countSettledImagesInRoot = (
+  root: HTMLElement,
+  settledImages: WeakSet<HTMLImageElement>,
+): number => {
+  let count = 0;
+  root.querySelectorAll<HTMLImageElement>('img').forEach((image) => {
+    if (settledImages.has(image) || image.getAttribute('data-lm-image-broken') === 'true') {
+      count += 1;
+    }
+  });
+  return count;
+};
 
 const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   markdown,
@@ -47,6 +1040,18 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   const rootRef = useRef<HTMLElement | null>(null);
   const mdxEditorRef = useRef<MDXEditorMethods | null>(null);
   const lastSyncedMarkdownRef = useRef(markdown);
+  const committedMarkdownRef = useRef<string | null>(null);
+  const unmountedRef = useRef(false);
+  const mdxErrorRef = useRef<FallbackState | null>(null);
+  const [fallbackState, setFallbackState] = useState<FallbackState | null>(null);
+
+  const isFallbackActive = fallbackState !== null && fallbackState.markdown === markdown;
+  const expectedSafeImageCount = useMemo(
+    () => extractExpectedSafeImageSources(markdown).length,
+    [markdown],
+  );
+  const hasNonEmptyMarkdown = markdown.trim().length > 0;
+
   const { isDarkMode } = useTheme();
   const isExportMode = variant === 'export' || disableLazyImages;
   const useDarkTheme = variant !== 'export' && isDarkMode;
@@ -65,12 +1070,63 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     .filter(Boolean)
     .join(' ');
 
+  const triggerFallback = useCallback((targetMarkdown: string, errorMessage: string) => {
+    const nextFallback: FallbackState = {
+      markdown: targetMarkdown,
+      error: errorMessage || 'Markdown 解析失败',
+    };
+    mdxErrorRef.current = nextFallback;
+
+    // 若本次 markdown 渲染尚未提交（例如 MDXEditor RealmWithPlugins.useMemo 渲染期同步报错），
+    // 交给紧随其后的 useLayoutEffect 提交状态，避免渲染期触发父组件 setState 告警。
+    if (committedMarkdownRef.current !== targetMarkdown) {
+      return;
+    }
+
+    if (unmountedRef.current) {
+      return;
+    }
+    setFallbackState((prev) => (
+      prev && prev.markdown === targetMarkdown ? prev : nextFallback
+    ));
+  }, []);
+
+  const handleMdxError = useCallback(
+    (payload: { error: string; source: string }) => {
+      triggerFallback(markdown, payload?.error || 'Markdown 解析失败');
+    },
+    [markdown, triggerFallback],
+  );
+
   useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    committedMarkdownRef.current = markdown;
+    if (mdxErrorRef.current && mdxErrorRef.current.markdown === markdown && !isFallbackActive) {
+      setFallbackState(mdxErrorRef.current);
+    }
+  }, [isFallbackActive, markdown]);
+
+  useEffect(() => {
+    if (mdxErrorRef.current && mdxErrorRef.current.markdown !== markdown) {
+      mdxErrorRef.current = null;
+    }
+
+    if (isFallbackActive) {
+      lastSyncedMarkdownRef.current = markdown;
+      return;
+    }
+
     if (markdown !== lastSyncedMarkdownRef.current) {
       mdxEditorRef.current?.setMarkdown?.(markdown);
       lastSyncedMarkdownRef.current = markdown;
     }
-  }, [markdown]);
+  }, [isFallbackActive, markdown]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -78,9 +1134,6 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     let cancelled = false;
     let notifiedRendered = false;
-    const EXPORT_IMAGE_TIMEOUT_MS = 6_000;
-    const EXPORT_DOM_SETTLE_MS = 80;
-    const EXPORT_MAX_WAIT_MS = 8_000;
 
     const sanitizeDom = (): HTMLImageElement[] => {
       root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
@@ -102,6 +1155,11 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       const images: HTMLImageElement[] = [];
       root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
         const rawSrc = image.getAttribute('src') || '';
+        if (isMdxBrokenImageDataUri(rawSrc)) {
+          image.removeAttribute('src');
+          image.setAttribute('data-lm-image-broken', 'true');
+          return;
+        }
         const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
         if (!isSafeImageSrc(resolvedSrc)) {
           image.removeAttribute('src');
@@ -140,18 +1198,58 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     const validImages = sanitizeDom();
 
     if (!isExportMode) {
+      let emptyProseTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const checkEmptyProse = () => {
+        if (cancelled || isFallbackActive || !hasNonEmptyMarkdown) return;
+        if (mdxErrorRef.current?.markdown === markdown) {
+          triggerFallback(markdown, mdxErrorRef.current.error);
+          return;
+        }
+        if (isMdxProseEffectivelyEmpty(root)) {
+          if (emptyProseTimer !== null) {
+            clearTimeout(emptyProseTimer);
+          }
+          emptyProseTimer = setTimeout(() => {
+            if (!cancelled && !isFallbackActive && isMdxProseEffectivelyEmpty(root)) {
+              triggerFallback(markdown, 'MDX 渲染结果为空');
+            }
+          }, EMPTY_PROSE_FALLBACK_DELAY_MS);
+        } else if (emptyProseTimer !== null) {
+          clearTimeout(emptyProseTimer);
+          emptyProseTimer = null;
+        }
+      };
+
       const observer = typeof MutationObserver !== 'undefined'
         ? new MutationObserver(() => {
           if (!cancelled) {
             sanitizeDom();
+            checkEmptyProse();
           }
         })
         : null;
       observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
-      onRendered?.();
+
+      checkEmptyProse();
+      const waitingForFallback = !isFallbackActive && mdxErrorRef.current?.markdown === markdown;
+      if (!waitingForFallback) {
+        onRendered?.();
+      }
       return () => {
         cancelled = true;
+        if (emptyProseTimer !== null) {
+          clearTimeout(emptyProseTimer);
+        }
         observer?.disconnect();
+        root.removeEventListener('click', handleClick, true);
+      };
+    }
+
+    // Export mode: 绝不在 MDX 解析报错待降级或空页时提前回调 onRendered。
+    if (!isFallbackActive && mdxErrorRef.current?.markdown === markdown) {
+      return () => {
+        cancelled = true;
         root.removeEventListener('click', handleClick, true);
       };
     }
@@ -160,9 +1258,17 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     const settledImages = new WeakSet<HTMLImageElement>();
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+    let emptyProseTimer: ReturnType<typeof setTimeout> | null = null;
 
     const notifyRenderedOnce = () => {
       if (cancelled || notifiedRendered) return;
+      if (!isFallbackActive && mdxErrorRef.current?.markdown === markdown) {
+        return;
+      }
+      if (!isFallbackActive && hasNonEmptyMarkdown && isMdxProseEffectivelyEmpty(root)) {
+        triggerFallback(markdown, 'MDX 导出渲染为空');
+        return;
+      }
       notifiedRendered = true;
       if (settleTimer !== null) {
         clearTimeout(settleTimer);
@@ -172,20 +1278,65 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
         clearTimeout(maxWaitTimer);
         maxWaitTimer = null;
       }
+      if (emptyProseTimer !== null) {
+        clearTimeout(emptyProseTimer);
+        emptyProseTimer = null;
+      }
       onRendered?.();
+    };
+
+    const scheduleEmptyProseCheck = () => {
+      if (cancelled || notifiedRendered || isFallbackActive || !hasNonEmptyMarkdown) return;
+      if (isMdxProseEffectivelyEmpty(root)) {
+        if (emptyProseTimer === null) {
+          emptyProseTimer = setTimeout(() => {
+            emptyProseTimer = null;
+            if (!cancelled && !notifiedRendered && !isFallbackActive && isMdxProseEffectivelyEmpty(root)) {
+              triggerFallback(markdown, 'MDX 导出渲染为空');
+            }
+          }, EMPTY_PROSE_FALLBACK_DELAY_MS);
+        }
+      } else if (emptyProseTimer !== null) {
+        clearTimeout(emptyProseTimer);
+        emptyProseTimer = null;
+      }
+    };
+
+    const isReadyToSettle = (): boolean => {
+      if (!isFallbackActive && mdxErrorRef.current?.markdown === markdown) {
+        return false;
+      }
+      if (pendingImages.size > 0) {
+        return false;
+      }
+      if (hasPendingImagePlaceholders(root)) {
+        return false;
+      }
+      if (expectedSafeImageCount > 0) {
+        const settledCount = countSettledImagesInRoot(root, settledImages);
+        if (settledCount < expectedSafeImageCount) {
+          return false;
+        }
+      }
+      return true;
     };
 
     const scheduleSettleCheck = () => {
       if (cancelled || notifiedRendered) return;
       if (settleTimer !== null) {
         clearTimeout(settleTimer);
-      }
-      if (pendingImages.size > 0) {
         settleTimer = null;
+      }
+      if (!isReadyToSettle()) {
         return;
       }
       settleTimer = setTimeout(() => {
-        if (!cancelled && pendingImages.size === 0) {
+        if (cancelled || notifiedRendered) return;
+        if (!isFallbackActive && hasNonEmptyMarkdown && isMdxProseEffectivelyEmpty(root)) {
+          triggerFallback(markdown, 'MDX 导出渲染为空');
+          return;
+        }
+        if (isReadyToSettle()) {
           notifyRenderedOnce();
         }
       }, EXPORT_DOM_SETTLE_MS);
@@ -194,10 +1345,6 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     const trackImages = (images: HTMLImageElement[]) => {
       images.forEach((image) => {
         if (settledImages.has(image) || pendingImages.has(image)) return;
-        if (image.complete) {
-          settledImages.add(image);
-          return;
-        }
 
         let imageTimer: ReturnType<typeof setTimeout> | null = null;
         const finishImage = () => {
@@ -218,6 +1365,17 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
           image.removeEventListener('error', finishImage);
         };
 
+        if (image.complete) {
+          if (image.naturalWidth > 0 && typeof image.decode === 'function') {
+            pendingImages.set(image, cleanupImage);
+            imageTimer = setTimeout(finishImage, EXPORT_IMAGE_TIMEOUT_MS);
+            image.decode().then(finishImage, finishImage);
+          } else {
+            settledImages.add(image);
+          }
+          return;
+        }
+
         pendingImages.set(image, cleanupImage);
         image.addEventListener('load', finishImage, { once: true });
         image.addEventListener('error', finishImage, { once: true });
@@ -229,23 +1387,35 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
               finishImage();
             }
           });
-        } else if (image.complete) {
-          finishImage();
         }
       });
     };
 
     trackImages(validImages);
+    scheduleEmptyProseCheck();
     const observer = typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => {
         if (cancelled) return;
         trackImages(sanitizeDom());
+        scheduleEmptyProseCheck();
         scheduleSettleCheck();
       })
       : null;
-    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+    observer?.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['href', 'src', 'class', 'data-md-image-pending', 'data-image-placeholder'],
+    });
 
-    maxWaitTimer = setTimeout(notifyRenderedOnce, EXPORT_MAX_WAIT_MS);
+    maxWaitTimer = setTimeout(() => {
+      if (cancelled || notifiedRendered) return;
+      if (!isFallbackActive && hasNonEmptyMarkdown && isMdxProseEffectivelyEmpty(root)) {
+        triggerFallback(markdown, 'MDX 导出渲染为空');
+        return;
+      }
+      notifyRenderedOnce();
+    }, EXPORT_MAX_WAIT_MS);
     scheduleSettleCheck();
 
     return () => {
@@ -258,21 +1428,48 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       if (maxWaitTimer !== null) {
         clearTimeout(maxWaitTimer);
       }
+      if (emptyProseTimer !== null) {
+        clearTimeout(emptyProseTimer);
+      }
       pendingImages.forEach((cleanupFn) => cleanupFn());
       pendingImages.clear();
     };
-  }, [isExportMode, markdown, onRendered]);
+  }, [
+    expectedSafeImageCount,
+    hasNonEmptyMarkdown,
+    isExportMode,
+    isFallbackActive,
+    markdown,
+    onRendered,
+    triggerFallback,
+  ]);
 
   return (
-    <section ref={rootRef} className={rootClassName} aria-label={ariaLabel} data-testid={testId}>
-      <MDXEditor
-        ref={mdxEditorRef}
-        markdown={markdown}
-        readOnly
-        className={mdxClassName}
-        contentEditableClassName={`markdown-read-prose markdown-read-prose--${displayMode}`}
-        plugins={plugins}
-      />
+    <section
+      ref={rootRef}
+      className={rootClassName}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      data-render-mode={isFallbackActive ? 'fallback' : 'mdx'}
+    >
+      {isFallbackActive ? (
+        <SafeMarkdownFallback
+          markdown={markdown}
+          displayMode={displayMode}
+          variant={variant}
+          isExportMode={isExportMode}
+        />
+      ) : (
+        <MDXEditor
+          ref={mdxEditorRef}
+          markdown={markdown}
+          readOnly
+          onError={handleMdxError}
+          className={mdxClassName}
+          contentEditableClassName={`markdown-read-prose markdown-read-prose--${displayMode}`}
+          plugins={plugins}
+        />
+      )}
     </section>
   );
 };

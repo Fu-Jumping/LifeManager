@@ -572,4 +572,267 @@ describe('useFileSystem', () => {
     expect(writeFileMock).toHaveBeenNthCalledWith(1, 'C:\\notes\\a.md', 'B');
     expect(writeFileMock).toHaveBeenNthCalledWith(2, 'C:\\notes\\a.md', 'A');
   });
+
+  it('NOTES-1 Path A: does not deadlock workspace on NOTE_TARGET_MISSING and supports recreate, discard, and switching files/root', async () => {
+    vi.useRealTimers();
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+        { key: 'C:\\notes\\b.md', title: 'b.md', isLeaf: true, type: 'file' },
+      ],
+    });
+    readFileMock.mockImplementation(async (path: string) => ({
+      success: true,
+      content: path.endsWith('b.md') ? 'B-body' : 'A-body',
+    }));
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'NOTE_TARGET_MISSING',
+      error: 'Note target does not exist',
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'unsaved-after-external-delete');
+    });
+
+    await act(async () => {
+      const ok = await result.current.flushPendingSave('debounce');
+      expect(ok).toBe(false);
+    });
+
+    // Missing target state is set and further edits keep updating missingTarget without re-queueing doomed writes
+    expect(result.current.saveState).toBe('error');
+    expect(result.current.missingTarget).toEqual({
+      path: 'C:\\notes\\a.md',
+      content: 'unsaved-after-external-delete',
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'unsaved-v2');
+    });
+    expect(result.current.missingTarget).toEqual({
+      path: 'C:\\notes\\a.md',
+      content: 'unsaved-v2',
+    });
+
+    // 1) Recreating the missing target creates and writes the latest draft cleanly
+    writeFileMock.mockResolvedValueOnce({ success: true });
+    await act(async () => {
+      const recreated = await result.current.recreateMissingTarget();
+      expect(recreated).toBe(true);
+    });
+    expect(createMock).toHaveBeenCalledWith('C:\\notes\\a.md', 'file');
+    expect(writeFileMock).toHaveBeenLastCalledWith('C:\\notes\\a.md', 'unsaved-v2');
+    expect(result.current.missingTarget).toBeNull();
+    expect(result.current.saveState).toBe('idle');
+
+    // 2) Trigger NOTE_TARGET_MISSING again, then verify openFile(b.md) and setRoot are NOT deadlocked!
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'NOTE_TARGET_MISSING',
+      error: 'Note target does not exist',
+    });
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'unsaved-v3');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('debounce');
+    });
+    expect(result.current.missingTarget?.path).toBe('C:\\notes\\a.md');
+
+    await act(async () => {
+      const openedB = await result.current.openFile('C:\\notes\\b.md');
+      expect(openedB).toBe(true);
+    });
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+    expect(result.current.missingTarget).toBeNull();
+
+    // 3) Trigger NOTE_TARGET_MISSING on b.md, then discardMissingTarget clears active file and reloads tree
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'NOTE_TARGET_MISSING',
+      error: 'Note target does not exist',
+    });
+    act(() => {
+      result.current.updateDraft('C:\\notes\\b.md', 'b-draft');
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('debounce');
+    });
+    expect(result.current.missingTarget?.path).toBe('C:\\notes\\b.md');
+
+    await act(async () => {
+      const discarded = await result.current.discardMissingTarget();
+      expect(discarded).toBe(true);
+    });
+    expect(result.current.missingTarget).toBeNull();
+    expect(result.current.activeFile).toBeNull();
+    expect(result.current.saveState).toBe('idle');
+  });
+
+  it('NOTES-1 Path B: retries in-flight write against relocated path when folder rename resolves during typing', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: 'init' });
+
+    let resolveRename!: (res: { success: boolean }) => void;
+    renameMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveRename = resolve;
+      }),
+    );
+
+    let resolveOldPathWrite!: (res: { success: boolean; code?: string; error?: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveOldPathWrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ success: true });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\FolderA\\sub\\doc.md');
+    });
+
+    // Start folder rename (takes longer than debounce because of FTS rebuild)
+    let renamePromise!: Promise<boolean>;
+    act(() => {
+      renamePromise = result.current.renameNode('C:\\notes\\FolderA', 'C:\\notes\\FolderB');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // While rename IPC is in flight, user types in doc.md and debounce triggers writeFile(oldPath)
+    act(() => {
+      result.current.updateDraft('C:\\notes\\FolderA\\sub\\doc.md', 'typed-during-rename');
+    });
+
+    let flushPromise!: Promise<boolean>;
+    act(() => {
+      flushPromise = result.current.flushPendingSave('debounce');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(writeFileMock).toHaveBeenNthCalledWith(1, 'C:\\notes\\FolderA\\sub\\doc.md', 'typed-during-rename');
+
+    // Rename completes first and rewrites tracked paths (including currentWriteRef)
+    await act(async () => {
+      resolveRename({ success: true });
+      await renamePromise;
+    });
+    expect(result.current.activeFile).toBe('C:\\notes\\FolderB\\sub\\doc.md');
+
+    // Now the stale in-flight writeFile(oldPath) fails with NOTE_TARGET_MISSING -> must automatically retry on FolderB!
+    await act(async () => {
+      resolveOldPathWrite({
+        success: false,
+        code: 'NOTE_TARGET_MISSING',
+        error: 'Note target does not exist',
+      });
+      const flushed = await flushPromise;
+      expect(flushed).toBe(true);
+    });
+
+    expect(writeFileMock).toHaveBeenCalledTimes(2);
+    expect(writeFileMock).toHaveBeenNthCalledWith(2, 'C:\\notes\\FolderB\\sub\\doc.md', 'typed-during-rename');
+    expect(result.current.missingTarget).toBeNull();
+    expect(result.current.saveState).toBe('idle');
+    expect(result.current.persistedContent).toBe('typed-during-rename');
+  });
+
+  it('NOTES-2: flushes pending debounced edits immediately when onBeforeQuitFlush fires', async () => {
+    readFileMock.mockResolvedValue({ success: true, content: 'initial' });
+    let capturedQuitFlush: (() => Promise<void> | void) | null = null;
+    const prevElectronAPI = (window as { electronAPI?: unknown }).electronAPI;
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onBeforeQuitFlush: vi.fn((cb: () => Promise<void> | void) => {
+        capturedQuitFlush = cb;
+        return () => {
+          if (capturedQuitFlush === cb) capturedQuitFlush = null;
+        };
+      }),
+    };
+
+    try {
+      const { result, unmount } = renderHook(() => useFileSystem());
+
+      await act(async () => {
+        await result.current.openFile('C:\\notes\\a.md');
+      });
+
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'last-100ms-edit');
+      });
+
+      // Debounce timer (320ms) has NOT fired yet
+      expect(writeFileMock).not.toHaveBeenCalled();
+      expect(capturedQuitFlush).toBeTypeOf('function');
+
+      // Trigger before-quit flush handshake immediately
+      await act(async () => {
+        await capturedQuitFlush!();
+      });
+
+      expect(writeFileMock).toHaveBeenCalledTimes(1);
+      expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\a.md', 'last-100ms-edit');
+
+      unmount();
+      expect(capturedQuitFlush).toBeNull();
+    } finally {
+      (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
+    }
+  });
+
+  it('NOTES-3: ignores outgoing editor drafts while setRoot is in flight', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: 'root-a-body' });
+
+    let resolveSetRoot!: (res: { success: boolean; rootPath: string }) => void;
+    setRootMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSetRoot = resolve;
+      }),
+    );
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    let switchPromise!: Promise<boolean>;
+    act(() => {
+      switchPromise = result.current.setRoot('D:\\vault-b');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Edits emitted while setRoot is switching workspaces must not enqueue writes against old root
+    writeFileMock.mockClear();
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'stale-during-switch');
+    });
+
+    await act(async () => {
+      resolveSetRoot({ success: true, rootPath: 'D:\\vault-b' });
+      const switched = await switchPromise;
+      expect(switched).toBe(true);
+    });
+
+    expect(writeFileMock).not.toHaveBeenCalled();
+    expect(result.current.activeFile).toBeNull();
+  });
 });

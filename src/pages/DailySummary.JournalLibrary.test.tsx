@@ -427,4 +427,48 @@ describe('DailySummary journal library integration', () => {
     expect(screen.queryByTestId('daily-summary-ai-entry')).not.toBeInTheDocument();
   });
 
+  it('NOTES-2: flushes unsaved debounced journal edits immediately on before-quit flush handshake', async () => {
+    let capturedQuitFlush: (() => Promise<void> | void) | null = null;
+    const prevElectronAPI = (window as { electronAPI?: unknown }).electronAPI;
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onBeforeQuitFlush: vi.fn((cb: () => Promise<void> | void) => {
+        capturedQuitFlush = cb;
+        return () => {
+          if (capturedQuitFlush === cb) capturedQuitFlush = null;
+        };
+      }),
+    };
+
+    try {
+      const { unmount } = render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      const editor = await getPrimaryEditor();
+      upsertEntryMock.mockClear();
+
+      // Type a new edit; 400ms debounce has not fired yet
+      fireEvent.change(editor, { target: { value: '关窗前 100ms 刚刚写下的内容' } });
+      expect(upsertEntryMock).not.toHaveBeenCalled();
+      expect(capturedQuitFlush).toBeTypeOf('function');
+
+      // Main process triggers before-quit flush -> must persist immediately
+      await act(async () => {
+        await capturedQuitFlush!();
+      });
+
+      expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '关窗前 100ms 刚刚写下的内容',
+      });
+
+      unmount();
+      expect(capturedQuitFlush).toBeNull();
+    } finally {
+      (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
+    }
+  });
 });

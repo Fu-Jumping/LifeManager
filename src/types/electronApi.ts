@@ -108,6 +108,7 @@ export interface NoteMetaEntry {
 export interface NotesLibraryMeta {
   version: 1;
   docs: Record<string, NoteMetaEntry>;
+  expectedRootPath?: string;
 }
 
 export interface NotesAPI {
@@ -126,7 +127,7 @@ export interface NotesAPI {
   exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; error?: string; code?: string }>;
-  writeMeta: (meta: NotesLibraryMeta) => Promise<{ success: boolean; error?: string; code?: string }>;
+  writeMeta: (meta: NotesLibraryMeta, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   onChanged?: (callback: () => void) => (() => void);
 }
 
@@ -232,6 +233,7 @@ export interface ElectronAPI {
     callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
   ) => (() => void);
   onPowerResume?: (callback: () => void) => (() => void);
+  onBeforeQuitFlush?: (callback: () => Promise<void> | void) => (() => void);
   dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
   dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
   backupExportPackage?: (options?: {
