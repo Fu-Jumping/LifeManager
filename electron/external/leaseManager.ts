@@ -1272,33 +1272,35 @@ export const createExternalAgentLeaseManager = (
       };
     }
 
-    try {
-      assertScopeAllowsExecution(riskLevel, request.context.scope);
-    } catch (error) {
-      const riskErr = error instanceof ExternalRiskError ? error : null;
-      const errorCode = riskErr?.code ?? 'SCOPE_INSUFFICIENT';
-      const errorMessage = riskErr?.message ?? (error instanceof Error ? error.message : String(error));
-      await recordAuditSafe({
-        id: createId(),
-        timestamp: now(),
-        clientId: request.context.clientId,
-        toolName: request.toolName,
-        riskLevel,
-        scope: request.context.scope,
-        batchId: request.context.batchId ?? null,
-        outcome: 'blocked',
-        summary: errorMessage,
-        durationMs: Math.max(0, nowMs() - startMs),
-        errorCode,
-      });
-      return {
-        ok: false,
-        toolName: request.toolName,
-        riskLevel,
-        undoAvailable: false,
-        errorCode,
-        errorMessage,
-      };
+    if (riskLevel === 'R3' || request.context.dryRun !== true) {
+      try {
+        assertScopeAllowsExecution(riskLevel, request.context.scope);
+      } catch (error) {
+        const riskErr = error instanceof ExternalRiskError ? error : null;
+        const errorCode = riskErr?.code ?? 'SCOPE_INSUFFICIENT';
+        const errorMessage = riskErr?.message ?? (error instanceof Error ? error.message : String(error));
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: request.context.batchId ?? null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, nowMs() - startMs),
+          errorCode,
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode,
+          errorMessage,
+        };
+      }
     }
 
     if (request.context.dryRun === true) {
@@ -1363,8 +1365,31 @@ export const createExternalAgentLeaseManager = (
       };
     }
 
-    // R0 只读调用：无锁直通，不阻断 UI 也不触发 Clean-Slate
+    // R0 只读调用：常规无锁直通；但回退还原快照期间拒绝并发读，避免命中主库切换或笔记目录重建窗口。
     if (riskLevel === 'R0') {
+      if (leaseState.mode === 'rolling_back') {
+        const errorMessage = '当前正在执行快照回退还原，请稍后重试只读查询';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, nowMs() - startMs),
+          errorCode: 'LEASE_BUSY',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'LEASE_BUSY',
+          errorMessage,
+        };
+      }
       leaseState = {
         ...leaseState,
         readCountActive: leaseState.readCountActive + 1,
@@ -1567,12 +1592,17 @@ export const createExternalAgentLeaseManager = (
       };
       emitLeaseChanged();
 
-      const affectedPaths =
-        typeof request.args.path === 'string'
-          ? [request.args.path]
-          : typeof request.args.relativePath === 'string'
-            ? [request.args.relativePath]
-            : undefined;
+      const collectedPaths = [
+        request.args.path,
+        request.args.relativePath,
+        request.args.sourcePath,
+        request.args.targetPath,
+        request.args.oldPath,
+        request.args.newPath,
+      ]
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        .map((value) => value.trim());
+      const affectedPaths = collectedPaths.length > 0 ? Array.from(new Set(collectedPaths)) : undefined;
 
       await deps.batchUndoManager.recordMutation(targetBatchId, {
         toolName: request.toolName,

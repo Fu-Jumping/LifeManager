@@ -151,5 +151,19 @@ describe('external riskEngine', () => {
         expect((error as ExternalRiskError).code).toBe('SCOPE_INSUFFICIENT');
       }
     });
+
+    it('EXT-2: classifies 1-item sleep.batch_upsert as R2 so write_r1 blocks overwrites while write_r2_trusted_snapshot allows it', () => {
+      const riskLevel = classifyExternalRisk({
+        toolName: 'sleep.batch_upsert',
+        args: {
+          records: [
+            { date: '2026-12-20', bedTime: '23:00', wakeTime: '07:00' },
+          ],
+        },
+      });
+      expect(riskLevel).toBe('R2');
+      expect(() => assertScopeAllowsExecution(riskLevel, 'write_r1')).toThrow(ExternalRiskError);
+      expect(() => assertScopeAllowsExecution(riskLevel, 'write_r2_trusted_snapshot')).not.toThrow();
+    });
   });
 });

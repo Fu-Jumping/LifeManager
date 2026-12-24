@@ -26,6 +26,8 @@ export interface FocusSessionRuntimeDeps {
   onPersistError?: (error: unknown, snapshot: FocusSessionSnapshot) => void;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
   onPhaseChanged?: (snapshot: FocusSessionSnapshot) => void;
+  /** 可选初始状态快照（供 Dry-Run 沙箱同步真实运行/暂停态）。 */
+  initialSnapshot?: FocusSessionSnapshot | null;
   now?: () => number;
   monotonicNow?: () => number;
   setInterval?: typeof setInterval;
@@ -219,6 +221,7 @@ export const createFocusSessionRuntime = ({
   onPersistError,
   emitSnapshot,
   onPhaseChanged,
+  initialSnapshot,
   now,
   monotonicNow,
   setInterval: scheduleInterval = setInterval,
@@ -231,12 +234,21 @@ export const createFocusSessionRuntime = ({
   let suspendedAtMonoMs: number | null = null;
   const monoNow = () => rawMonoNow() + monoSleepOffsetMs;
 
-  let snapshot = createIdleSnapshot();
+  let snapshot = initialSnapshot ? structuredClone(initialSnapshot) : createIdleSnapshot();
   let cycleConfig: PomodoroSettings | null = null;
   let focusSecondsForCycle = 0;
-  let runningSinceMonoMs: number | null = null;
-  let elapsedMsSnapshot = 0;
-  let cumulativeFocusMs = 0;
+  let runningSinceMonoMs: number | null = snapshot.status === 'running' ? monoNow() : null;
+  let elapsedMsSnapshot = Math.max(0, Number.isFinite(snapshot.elapsedMs) ? snapshot.elapsedMs : 0);
+  const initialCumulative = Math.max(
+    0,
+    typeof snapshot.cumulativeFocusMs === 'number' && Number.isFinite(snapshot.cumulativeFocusMs)
+      ? snapshot.cumulativeFocusMs
+      : 0,
+  );
+  let cumulativeFocusMs =
+    !snapshot.cycle || snapshot.cycle.phase === 'focus'
+      ? Math.max(0, initialCumulative - elapsedMsSnapshot)
+      : initialCumulative;
   let activeSegmentStartWallMs: number | null = null;
   let activeSegmentStartMonoMs: number | null = null;
   let activeSegmentRemainingMs = Number.POSITIVE_INFINITY;

@@ -148,7 +148,12 @@ export function createHeadlessBridgeLifecycle(
       return { action: 'kept_headless', mode };
     }
 
-    // GUI mode never downgrades to headless; awaken/reveal existing GUI window.
+    // GUI mode never downgrades to headless; background --headless-bridge launches
+    // must stay silent without popping a tray-minimized GUI window or stealing focus.
+    if (secondInstanceIsHeadless) {
+      return { action: 'ignored', mode: 'gui' };
+    }
+
     await deps.onRevealGui?.();
     return { action: 'revealed_gui', mode: 'gui' };
   };

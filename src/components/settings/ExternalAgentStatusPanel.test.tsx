@@ -331,11 +331,13 @@ describe('ExternalAgentStatusPanel', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Z Code' }));
     await waitFor(() => {
       expect(screen.getByText('已停用')).toBeInTheDocument();
+      expect(generateMock).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'zcode' }));
     });
     expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
 
+    const zcodeCopyBtn = await screen.findByRole('button', { name: '复制配置' });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '复制配置' }));
+      fireEvent.click(zcodeCopyBtn);
     });
     expect(screen.queryByRole('button', { name: /已复制/ })).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toBeInTheDocument();

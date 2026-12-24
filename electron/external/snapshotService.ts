@@ -41,6 +41,7 @@ export interface ExternalSnapshotServiceDeps {
   syncFtsRecords?: (snapshot: DBData) => void;
   withDBLock?: <T>(task: () => Promise<T>) => Promise<T>;
   maxSnapshots?: number;
+  onSnapshotsPruned?: (batchIds: string[]) => Promise<void> | void;
   now?: () => string;
 }
 
@@ -649,8 +650,13 @@ export const createExternalSnapshotService = (
       .slice(maxSnapshots)
       .filter((item) => item.name !== keepBatchId);
 
+    const removedBatchIds: string[] = [];
     for (const item of toRemove) {
       await fs.rm(item.dirPath, { recursive: true, force: true });
+      removedBatchIds.push(item.name);
+    }
+    if (removedBatchIds.length > 0) {
+      await deps.onSnapshotsPruned?.(removedBatchIds);
     }
   };
 
@@ -937,51 +943,94 @@ export const createExternalSnapshotService = (
       preParsedDb = dbRes.value;
     }
 
-    let validatedNotesPairs: Array<{ src: string; dest: string }> | null = null;
+    let validatedNotesPairs: Array<{ src: string; dest: string; relPosix: string }> | null = null;
     let resolvedNotesRoot: string | null = null;
     let notesManifest: NotesManifest | null = null;
     const notesBackupDir = path.join(snapshotDir, 'notes');
     if (manifest.hasNotesSnapshot && deps.getNotesRoot) {
       resolvedNotesRoot = path.resolve(await deps.getNotesRoot());
       const notesManifestPath = path.join(snapshotDir, NOTES_MANIFEST_FILE);
-      if (await pathExists(notesManifestPath)) {
-        const notesManifestRes = await readJsonObjectSafe<NotesManifest>(notesManifestPath, '快照笔记清单');
-        if (!notesManifestRes.ok) {
-          return {
-            ok: false,
-            batchId: safeBatchId,
-            restoredDb: false,
-            restoredNotes: false,
-            reconciledJournals: false,
-            syncedFts: false,
-            errorMessage: notesManifestRes.errorMessage,
-          };
-        }
-        notesManifest = notesManifestRes.value;
-        const manifestFiles = Array.isArray(notesManifest.files)
-          ? notesManifest.files
-          : [];
-        const pairs: Array<{ src: string; dest: string }> = [];
-        try {
-          for (const relPosix of manifestFiles) {
-            pairs.push({
-              src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
-              dest: resolveSafeSnapshotNotePath(resolvedNotesRoot, relPosix),
-            });
-          }
-        } catch (error) {
-          return {
-            ok: false,
-            batchId: safeBatchId,
-            restoredDb: false,
-            restoredNotes: false,
-            reconciledJournals: false,
-            syncedFts: false,
-            errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
-          };
-        }
-        validatedNotesPairs = pairs;
+      if (!(await pathExists(notesManifestPath))) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: `快照笔记清单缺失（${NOTES_MANIFEST_FILE}），已中止恢复以保护现有笔记`,
+        };
       }
+      const notesManifestRes = await readJsonObjectSafe<NotesManifest>(notesManifestPath, '快照笔记清单');
+      if (!notesManifestRes.ok) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: notesManifestRes.errorMessage,
+        };
+      }
+      notesManifest = notesManifestRes.value;
+      const manifestFiles = Array.isArray(notesManifest.files)
+        ? notesManifest.files
+        : [];
+      const pairs: Array<{ src: string; dest: string; relPosix: string }> = [];
+      try {
+        for (const relPosix of manifestFiles) {
+          pairs.push({
+            relPosix,
+            src: resolveSafeSnapshotNotePath(notesBackupDir, relPosix),
+            dest: resolveSafeSnapshotNotePath(resolvedNotesRoot, relPosix),
+          });
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          errorCode: 'SNAPSHOT_CORRUPTED',
+          batchId: safeBatchId,
+          restoredDb: false,
+          restoredNotes: false,
+          reconciledJournals: false,
+          syncedFts: false,
+          errorMessage: error instanceof Error ? error.message : '快照笔记清单校验失败',
+        };
+      }
+      // 在触碰主库或清空现有笔记前，预检所有快照笔记与元数据备份文件完整存在。
+      for (const pair of pairs) {
+        if (!(await pathExists(pair.src))) {
+          return {
+            ok: false,
+            errorCode: 'SNAPSHOT_CORRUPTED',
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: `快照笔记备份文件缺失（${pair.relPosix}），已中止恢复以保护现有笔记`,
+          };
+        }
+      }
+      if (notesManifest.hasNoteMeta) {
+        const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
+        if (!(await pathExists(metaSrc))) {
+          return {
+            ok: false,
+            errorCode: 'SNAPSHOT_CORRUPTED',
+            batchId: safeBatchId,
+            restoredDb: false,
+            restoredNotes: false,
+            reconciledJournals: false,
+            syncedFts: false,
+            errorMessage: `快照笔记元数据文件缺失（${NOTES_META_DIR}/${NOTES_META_FILE}），已中止恢复以保护现有笔记`,
+          };
+        }
+      }
+      validatedNotesPairs = pairs;
     }
 
     let restoredDb = false;
@@ -1087,20 +1136,22 @@ export const createExternalSnapshotService = (
           await fs.mkdir(notesRoot, { recursive: true });
           await cleanNotesDirectory(notesRoot);
 
-          for (const { src, dest } of validatedPairs) {
-            if (await pathExists(src)) {
-              const content = await fs.readFile(src);
-              await atomicWriteFile(dest, content);
+          for (const { src, dest, relPosix } of validatedPairs) {
+            if (!(await pathExists(src))) {
+              throw new Error(`恢复过程中快照笔记文件缺失：${relPosix}`);
             }
+            const content = await fs.readFile(src);
+            await atomicWriteFile(dest, content);
           }
 
           if (notesManifest?.hasNoteMeta) {
             const metaSrc = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
             const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-            if (await pathExists(metaSrc)) {
-              const metaContent = await fs.readFile(metaSrc);
-              await atomicWriteFile(metaDest, metaContent);
+            if (!(await pathExists(metaSrc))) {
+              throw new Error(`恢复过程中快照笔记元数据文件缺失：${NOTES_META_DIR}/${NOTES_META_FILE}`);
             }
+            const metaContent = await fs.readFile(metaSrc);
+            await atomicWriteFile(metaDest, metaContent);
           }
           restoredNotes = true;
         } catch (noteErr) {

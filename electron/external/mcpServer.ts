@@ -54,6 +54,8 @@ interface McpSessionRecord {
   clientId: ExternalClientId | string;
   /** 创建会话时的已鉴权主体标识，防止跨客户端劫持会话。 */
   principalClientId: string;
+  /** 会话初始化时请求的作用域上限，防止后续请求省略 X-LM-Scope 导致静默提权。 */
+  requestedScope: BridgeScope;
   scope: BridgeScope;
   initialized: boolean;
   createdAt: string;
@@ -555,8 +557,24 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       clientId: string;
       scope: BridgeScope;
       allowedGroups?: readonly McpToolDomainGroup[];
+      requestId?: string;
     },
   ): Promise<{ response: unknown | null; newSessionId?: string }> => {
+    const resolveClientPolicyAccess = (
+      targetClientId: string,
+    ): { allowed: true; policy?: BridgeClientPolicy } | { allowed: false; message: string } => {
+      if (
+        typeof deps.resolveClientPolicy === 'function'
+        && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(targetClientId)
+      ) {
+        const policy = deps.resolveClientPolicy(targetClientId as ExternalClientId);
+        if (policy && !policy.enabled) {
+          return { allowed: false, message: `客户端 ${targetClientId} 已被禁用` };
+        }
+        return { allowed: true, policy };
+      }
+      return { allowed: true };
+    };
     const hasId = msg.id !== undefined && msg.id !== null;
     const rpcId = hasId ? (msg.id as string | number) : null;
 
@@ -590,26 +608,23 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const clientInfo = isPlainRecord(params.clientInfo) ? params.clientInfo : {};
         const resolvedClientId = normalizeClientId(clientInfo.name, context.clientId);
         const effectiveClientId = context.clientId === 'master' ? resolvedClientId : context.clientId;
-        let sessionScope = context.scope;
-        if (
-          typeof deps.resolveClientPolicy === 'function'
-          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(effectiveClientId)
-        ) {
-          const policy = deps.resolveClientPolicy(effectiveClientId as ExternalClientId);
-          if (policy && !policy.enabled) {
-            return {
-              response: jsonRpcError(rpcId, -32003, `客户端 ${effectiveClientId} 已被禁用`),
-            };
-          }
-          if (policy) {
-            sessionScope = intersectBridgeScope(sessionScope, policy.scope);
-          }
+        const requestedScope = context.scope;
+        let sessionScope = requestedScope;
+        const policyAccess = resolveClientPolicyAccess(effectiveClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
+        if (policyAccess.policy) {
+          sessionScope = intersectBridgeScope(sessionScope, policyAccess.policy.scope);
         }
         const session: McpSessionRecord = {
           sessionId,
           group: context.queryGroup,
           clientId: effectiveClientId,
           principalClientId: context.clientId,
+          requestedScope,
           scope: sessionScope,
           initialized: false,
           createdAt: now(),
@@ -643,22 +658,17 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       case 'tools/list': {
         const activeClientId = context.session?.clientId ?? context.clientId;
         let effectiveAllowedGroups = context.allowedGroups;
-        if (
-          typeof deps.resolveClientPolicy === 'function'
-          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(activeClientId)
-        ) {
-          const policy = deps.resolveClientPolicy(activeClientId as ExternalClientId);
-          if (policy && !policy.enabled) {
-            return {
-              response: jsonRpcError(rpcId, -32003, `客户端 ${activeClientId} 已被禁用`),
-            };
-          }
-          if (policy) {
-            effectiveAllowedGroups = intersectAllowedGroups(
-              effectiveAllowedGroups,
-              policy.allowedGroups,
-            );
-          }
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
+        if (policyAccess.policy) {
+          effectiveAllowedGroups = intersectAllowedGroups(
+            effectiveAllowedGroups,
+            policyAccess.policy.allowedGroups,
+          );
         }
 
         const fallbackGroup = context.hasExplicitQueryGroup
@@ -724,38 +734,36 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const args = (rawArgs ?? {}) as Record<string, unknown>;
         const meta = isPlainRecord(params._meta) ? params._meta : {};
         const activeClientId = context.session?.clientId ?? context.clientId;
-        // 每次 tools/call 实时复核客户端启停、策略作用域交集与权限组交集，避免协同中心降权/禁用后活跃会话继续放行。
-        let activeScope = context.scope;
+        // 每次 tools/call 先与会话初始化请求作用域求交集，再实时复核客户端启停、策略作用域交集与权限组交集，
+        // 避免省略 X-LM-Scope 静默提权，以及协同中心降权/禁用后活跃会话继续放行。
+        let activeScope = context.session
+          ? intersectBridgeScope(context.scope, context.session.requestedScope)
+          : context.scope;
         let effectiveAllowedGroups = context.allowedGroups;
-        if (
-          typeof deps.resolveClientPolicy === 'function'
-          && (EXTERNAL_CLIENT_IDS as readonly string[]).includes(activeClientId)
-        ) {
-          const policy = deps.resolveClientPolicy(activeClientId as ExternalClientId);
-          if (policy && !policy.enabled) {
-            const disabledPayload = {
-              ok: false,
-              toolName: rawToolName,
-              mcpToolName: rawToolName,
-              undoAvailable: false,
-              errorCode: 'CLIENT_DISABLED',
-              errorMessage: `客户端「${activeClientId}」已被禁用`,
-            };
-            return {
-              response: jsonRpcSuccess(rpcId, {
-                content: [{ type: 'text', text: JSON.stringify(disabledPayload, null, 2) }],
-                structuredContent: disabledPayload,
-                isError: true,
-              }),
-            };
-          }
-          if (policy) {
-            activeScope = intersectBridgeScope(activeScope, policy.scope);
-            effectiveAllowedGroups = intersectAllowedGroups(
-              effectiveAllowedGroups,
-              policy.allowedGroups,
-            );
-          }
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          const disabledPayload = {
+            ok: false,
+            toolName: rawToolName,
+            mcpToolName: rawToolName,
+            undoAvailable: false,
+            errorCode: 'CLIENT_DISABLED',
+            errorMessage: `客户端「${activeClientId}」已被禁用`,
+          };
+          return {
+            response: jsonRpcSuccess(rpcId, {
+              content: [{ type: 'text', text: JSON.stringify(disabledPayload, null, 2) }],
+              structuredContent: disabledPayload,
+              isError: true,
+            }),
+          };
+        }
+        if (policyAccess.policy) {
+          activeScope = intersectBridgeScope(activeScope, policyAccess.policy.scope);
+          effectiveAllowedGroups = intersectAllowedGroups(
+            effectiveAllowedGroups,
+            policyAccess.policy.allowedGroups,
+          );
         }
         if (context.session) {
           context.session.scope = activeScope;
@@ -1019,6 +1027,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
                 : {}),
               dryRun,
               ...(activeBatchId ? { batchId: activeBatchId } : {}),
+              ...(context.requestId ? { requestId: context.requestId } : {}),
               bypassHitlWithSnapshot: !dryRun && (riskLevel === 'R1' || riskLevel === 'R2'),
               nowIso: now(),
             },
@@ -1094,7 +1103,14 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         };
       }
 
-      case 'resources/list':
+      case 'resources/list': {
+        const activeClientId = context.session?.clientId ?? context.clientId;
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
         return {
           response: jsonRpcSuccess(rpcId, {
             resources: [
@@ -1113,8 +1129,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             ],
           }),
         };
+      }
 
       case 'resources/read': {
+        const activeClientId = context.session?.clientId ?? context.clientId;
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
         const uri = typeof params.uri === 'string' ? params.uri.trim() : '';
         if (uri === 'lifemanager://schema/invariants') {
           return {
@@ -1148,7 +1172,14 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         };
       }
 
-      case 'prompts/list':
+      case 'prompts/list': {
+        const activeClientId = context.session?.clientId ?? context.clientId;
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
         return {
           response: jsonRpcSuccess(rpcId, {
             prompts: [
@@ -1172,8 +1203,16 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             ],
           }),
         };
+      }
 
       case 'prompts/get': {
+        const activeClientId = context.session?.clientId ?? context.clientId;
+        const policyAccess = resolveClientPolicyAccess(activeClientId);
+        if (!policyAccess.allowed) {
+          return {
+            response: jsonRpcError(rpcId, -32003, policyAccess.message),
+          };
+        }
         const promptName = typeof params.name === 'string' ? params.name.trim() : '';
         const promptArgs = isPlainRecord(params.arguments) ? params.arguments : {};
         const payload = buildPromptPayload(promptName, promptArgs);
@@ -1210,6 +1249,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
     }
 
     const sessionIdHeader = getHeaderString(req, 'mcp-session-id')?.trim();
+    const requestIdHeader = getHeaderString(req, 'x-lm-request-id')?.trim() || undefined;
     const clientId = normalizeClientId(
       overrides.clientId ?? getHeaderString(req, 'x-lm-client-id'),
       defaultClientId,
@@ -1381,6 +1421,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           clientId,
           scope,
           allowedGroups: overrides.allowedGroups,
+          ...(requestIdHeader ? { requestId: requestIdHeader } : {}),
         },
       );
       if (

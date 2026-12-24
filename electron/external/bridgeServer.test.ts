@@ -1219,4 +1219,183 @@ describe('createHeadlessBridgeLifecycle', () => {
       await server.stop();
     }
   });
+
+  it('EXT-6: allows non-R3 dryRun previews under read/write_r1 scopes while keeping R3 and group restrictions blocked', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const { token: readToken } = authManager.issueClientToken('claude', {
+      scope: 'read',
+      allowedGroups: ['core'],
+    });
+
+    const executeTool = vi.fn(async (req: BridgeExecuteToolRequest) => ({
+      ok: true,
+      toolName: req.toolName,
+      riskLevel: 'R2' as ExternalRiskLevel,
+      undoAvailable: false,
+      dryRunSummary: {
+        dryRun: true as const,
+        toolName: req.toolName,
+        riskLevel: 'R2' as ExternalRiskLevel,
+        willRequireLease: true,
+        affectedCollections: ['tasks'],
+        affectedPaths: [],
+        summary: '【预演·未落盘】预计更新任务',
+        diffs: [],
+      },
+    }));
+
+    const server = createExternalBridgeServer({
+      userDataDir,
+      authManager,
+      executor: createStubExecutor({ executeTool }),
+    });
+    const started = await server.start();
+    try {
+      // Non-R3 write tool with dryRun: true under read scope -> allowed
+      const dryRunRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${readToken}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'claude',
+        },
+        body: JSON.stringify({
+          toolName: 'task.create',
+          args: { title: '干跑预览任务', planDate: '2026-12-20' },
+          context: { dryRun: true },
+        }),
+      });
+      expect(dryRunRes.statusCode).toBe(200);
+      expect(executeTool).toHaveBeenCalledTimes(1);
+
+      // R3 tool even with dryRun: true -> still 403 R3_FORBIDDEN
+      const r3DryRunRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${readToken}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'claude',
+        },
+        body: JSON.stringify({
+          toolName: 'task.create',
+          args: { title: 'x', hardDelete: true },
+          context: { dryRun: true },
+        }),
+      });
+      expect(r3DryRunRes.statusCode).toBe(403);
+      expect(JSON.parse(r3DryRunRes.body)).toMatchObject({ errorCode: 'R3_FORBIDDEN' });
+
+      // Disallowed group even with dryRun: true -> still 403 GROUP_FORBIDDEN
+      const groupDryRunRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${readToken}`,
+          'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'claude',
+        },
+        body: JSON.stringify({
+          toolName: 'notes.append_to_note',
+          args: { path: 'a.md', content: 'hi' },
+          context: { dryRun: true },
+        }),
+      });
+      expect(groupDryRunRes.statusCode).toBe(403);
+      expect(JSON.parse(groupDryRunRes.body)).toMatchObject({ errorCode: 'GROUP_FORBIDDEN' });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('EXT-10 & EXT-19: maps LEASE_BUSY/BATCH_*/runtime errors to non-200 HTTP statuses and exposes MCP-Protocol-Version CORS headers', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const { token } = authManager.issueClientToken('antigravity', {
+      scope: 'write_r2_trusted_snapshot',
+    });
+
+    const cases: Array<{ code: string; expectedStatus: number }> = [
+      { code: 'LEASE_BUSY', expectedStatus: 409 },
+      { code: 'LEASE_NOT_ACTIVE', expectedStatus: 409 },
+      { code: 'BATCH_ALREADY_EXISTS', expectedStatus: 409 },
+      { code: 'BATCH_NOT_OPEN', expectedStatus: 409 },
+      { code: 'BATCH_ALREADY_UNDONE', expectedStatus: 409 },
+      { code: 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED', expectedStatus: 409 },
+      { code: 'BATCH_NOT_FOUND', expectedStatus: 404 },
+      { code: 'INVALID_ARGS', expectedStatus: 400 },
+      { code: 'TOOL_EXCEPTION', expectedStatus: 500 },
+      { code: 'COMMIT_FAILED', expectedStatus: 500 },
+      { code: 'ROLLBACK_FAILED', expectedStatus: 500 },
+      { code: 'UNDO_FAILED', expectedStatus: 500 },
+      { code: 'DRY_RUN_FAILED', expectedStatus: 500 },
+      { code: 'SNAPSHOT_CORRUPTED', expectedStatus: 500 },
+      { code: 'UNKNOWN_UNMAPPED_FAILURE', expectedStatus: 500 },
+    ];
+
+    let currentCode = 'LEASE_BUSY';
+    const executor = createStubExecutor({
+      executeTool: vi.fn(async (req: BridgeExecuteToolRequest) => ({
+        ok: false,
+        toolName: req.toolName,
+        riskLevel: 'R1' as ExternalRiskLevel,
+        undoAvailable: false,
+        errorCode: currentCode,
+        errorMessage: `err: ${currentCode}`,
+      })),
+    });
+
+    const server = createExternalBridgeServer({
+      userDataDir,
+      authManager,
+      executor,
+    });
+    const started = await server.start();
+    try {
+      for (const item of cases) {
+        currentCode = item.code;
+        const res = await sendRawHttpRequest({
+          port: started.port,
+          method: 'POST',
+          path: '/v1/tools/call',
+          headers: {
+            Host: `127.0.0.1:${started.port}`,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'X-LM-Client-Id': 'antigravity',
+          },
+          body: JSON.stringify({
+            toolName: 'focusLog.create',
+            args: { date: '2026-12-11', startTime: '09:00', endTime: '10:00' },
+          }),
+        });
+        expect(res.statusCode, `expected ${item.expectedStatus} for ${item.code}`).toBe(item.expectedStatus);
+      }
+
+      // EXT-19: trusted loopback origin gets MCP-Protocol-Version in Allow-Headers and Expose-Headers
+      const preflightRes = await sendRawHttpRequest({
+        port: started.port,
+        method: 'OPTIONS',
+        path: '/mcp',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Origin: 'http://localhost:5173',
+        },
+      });
+      expect(preflightRes.statusCode).toBe(204);
+      expect(String(preflightRes.headers['access-control-allow-headers'] ?? '')).toContain('MCP-Protocol-Version');
+      expect(String(preflightRes.headers['access-control-expose-headers'] ?? '')).toContain('Mcp-Session-Id');
+      expect(String(preflightRes.headers['access-control-expose-headers'] ?? '')).toContain('MCP-Protocol-Version');
+    } finally {
+      await server.stop();
+    }
+  });
 });

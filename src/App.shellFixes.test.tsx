@@ -890,4 +890,102 @@ describe('App shell bug fixes', () => {
     });
     expect(document.querySelectorAll('.ant-message-info').length).toBe(0);
   });
+
+  it('EXT-4: App + SpectatorModeBanner handles POST_BATCH_CONFLICT on recent receipt undo via PaperModal confirmation and { force: true } retry', async () => {
+    let leaseCallback: ((state: ExternalAgentLeaseState) => void) | undefined;
+    const undoBatchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        batchId: 'batch-app-conflict',
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+        errorMessage: '检测到后续修改，如确认覆盖，请传入 force: true 重试。',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        batchId: 'batch-app-conflict',
+      });
+
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(async () => ({
+        mode: 'active_write_lease',
+        leaseId: 'lease-ext4',
+        batchId: 'batch-app-conflict',
+        clientId: 'codex',
+        clientDisplayName: 'OpenAI Codex',
+        currentActionSummary: '更新任务',
+        startedAt: '2026-12-24T10:00:00.000Z',
+        lastHeartbeatAt: '2026-12-24T10:00:00.000Z',
+        expiresAt: '2026-12-24T10:05:00.000Z',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      })),
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+        leaseCallback = cb;
+        return () => undefined;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+      externalAgentListAuditBatches: vi.fn(async () => [
+        {
+          batchId: 'batch-app-conflict',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'committed',
+          startedAt: '2026-12-24T10:00:00.000Z',
+          committedAt: '2026-12-24T10:00:02.000Z',
+          summary: '更新任务',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ]),
+      externalAgentUndoBatch: undoBatchMock,
+    };
+
+    render(<App />);
+    await screen.findByTestId('spectator-mode-banner');
+
+    // Lease transitions to idle -> receipt banner appears
+    await act(async () => {
+      leaseCallback?.({
+        mode: 'idle',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        clientDisplayName: null,
+        currentActionSummary: null,
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+    });
+
+    const undoBtn = await screen.findByTestId('spectator-banner-undo-receipt');
+    fireEvent.click(undoBtn);
+
+    const confirmModal = await screen.findByTestId('spectator-banner-force-undo-modal');
+    expect(confirmModal).toHaveTextContent('检测到后续新修改');
+    expect(document.body.textContent).not.toContain('force: true');
+    expect(undoBatchMock).toHaveBeenCalledWith('batch-app-conflict');
+
+    fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledWith('batch-app-conflict', { force: true });
+      expect(screen.queryByTestId('spectator-banner-force-undo-modal')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('spectator-mode-banner')).not.toBeInTheDocument();
+    });
+  });
 });

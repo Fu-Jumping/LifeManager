@@ -111,7 +111,7 @@ describe('single instance guard', () => {
     expect(onPromoteToGui).toHaveBeenCalledTimes(1);
     expect(headlessLifecycle.getMode()).toBe('gui');
 
-    // GUI mode receiving --headless-bridge only awakens/reveals and never downgrades
+    // GUI mode receiving --headless-bridge stays silent without downgrading or stealing focus
     const guiListenerRef: { current: SingleInstanceListener | null } = { current: null };
     const guiApp = {
       requestSingleInstanceLock: vi.fn(() => true),
@@ -137,6 +137,13 @@ describe('single instance guard', () => {
     });
 
     guiListenerRef.current?.({}, ['LifeManager.exe', '--headless-bridge'], 'D:\\work');
+    await Promise.resolve();
+    expect(guiLifecycle.getMode()).toBe('gui');
+    expect(guiPromote).not.toHaveBeenCalled();
+    expect(guiReveal).not.toHaveBeenCalled();
+
+    // Normal GUI second-instance launch still reveals existing GUI window
+    guiListenerRef.current?.({}, ['LifeManager.exe'], 'D:\\work');
     await Promise.resolve();
     expect(guiLifecycle.getMode()).toBe('gui');
     expect(guiPromote).not.toHaveBeenCalled();

@@ -1551,11 +1551,17 @@ function registerExternalAgentIpc () {
 
   registerExternalHandle(
     'external-agent:undo-batch',
-    async (_event, batchId: string) => {
+    async (_event, batchId: string, options?: { force?: boolean }) => {
       if (!leaseManager) {
         throw new Error('External agent bridge is not initialized');
       }
-      return leaseManager.undoBatch(batchId);
+      const sanitizedOptions =
+        options && typeof options === 'object' && options.force === true
+          ? { force: true }
+          : undefined;
+      return sanitizedOptions
+        ? leaseManager.undoBatch(batchId, sanitizedOptions)
+        : leaseManager.undoBatch(batchId);
     },
   );
 
@@ -1625,6 +1631,11 @@ const setupExternalAgentRuntime = () => {
     return cachedFtsRepo;
   };
 
+  const auditStore = createExternalAuditStore({
+    getUserDataDir: () => app.getPath('userData'),
+  });
+  externalAuditStore = auditStore;
+
   const snapshotService = createExternalSnapshotService({
     getUserDataDir: () => app.getPath('userData'),
     getSqliteDatabase: getMainSqliteDatabase,
@@ -1641,12 +1652,27 @@ const setupExternalAgentRuntime = () => {
     getJournalRoot,
     reconcileJournalMirror: reconcileJournalLibraryMirror,
     getFtsRepo: getLiveFtsRepo,
+    onSnapshotsPruned: async (prunedBatchIds) => {
+      for (const prunedBatchId of prunedBatchIds) {
+        const record = await auditStore.getBatchRecord(prunedBatchId);
+        if (
+          !record
+          || !record.hasFullSnapshot
+          || record.status === 'undone'
+          || record.status === 'rolled_back'
+        ) {
+          continue;
+        }
+        const nextUndoAvailable =
+          record.entries.length > 0 && record.entries.every((entry) => Boolean(entry.undoToken));
+        await auditStore.upsertBatchRecord({
+          ...record,
+          hasFullSnapshot: false,
+          undoAvailable: nextUndoAvailable,
+        });
+      }
+    },
   });
-
-  const auditStore = createExternalAuditStore({
-    getUserDataDir: () => app.getPath('userData'),
-  });
-  externalAuditStore = auditStore;
 
   setDbLifecycleHooks({
     prepareForDestructiveChange: async () => {

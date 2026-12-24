@@ -94,6 +94,10 @@ const COLLECTION_LABELS: Record<string, string> = {
   notes: '笔记',
   memory: '记忆',
   memory_items: '记忆',
+  memoryItems: '记忆',
+  userProfileFields: '个人画像',
+  profileRevisionProposals: '画像建议',
+  focusSession: '实时专注',
 };
 
 const LEASE_MODE_META: Record<
@@ -137,6 +141,10 @@ const formatDomains = (collections: string[], affectedPaths: string[]): string =
   return labels.length > 0 ? labels.join(' · ') : '暂无影响范围';
 };
 
+const isPostBatchConflict = (
+  result: { ok?: boolean; conflict?: boolean; errorCode?: string } | null | undefined,
+): boolean => Boolean(result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'));
+
 const buildDefaultPolicy = (clientId: ExternalClientId): BridgeClientPolicy => ({
   clientId,
   enabled: true,
@@ -161,6 +169,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const [loadingHub, setLoadingHub] = useState(false);
   const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [pendingForceUndoBatch, setPendingForceUndoBatch] = useState<BatchUndoRecord | null>(null);
   const busyActionsRef = useRef<Set<string>>(new Set());
   const generateSeqRef = useRef(0);
   const loadingHubRef = useRef(false);
@@ -272,6 +281,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (!open) {
       setFeedback(null);
       setGeneratedSnippet(null);
+      setPendingForceUndoBatch(null);
       let cleared = false;
       for (const key of Array.from(busyActionsRef.current)) {
         if (key.startsWith('config:')) {
@@ -578,15 +588,39 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     }
   };
 
-  const handleUndoBatch = async (batchId: string) => {
+  const executeUndoBatch = async (batchId: string, force = false) => {
     const undoKey = `undo:${batchId}`;
     if (busyActionsRef.current.size > 0 || busyActionsRef.current.has(undoKey)) return;
     const api = window.electronAPI;
     if (!api?.externalAgentUndoBatch) return;
     setBusyFlag(undoKey, true);
     try {
-      const result = await api.externalAgentUndoBatch(batchId);
+      const result = force
+        ? await api.externalAgentUndoBatch(batchId, { force: true })
+        : await api.externalAgentUndoBatch(batchId);
       if (!mountedRef.current || !openRef.current) return;
+      if (!force && isPostBatchConflict(result)) {
+        const matchedBatch = batches.find((item) => item.batchId === batchId) ?? null;
+        setPendingForceUndoBatch(
+          matchedBatch ?? {
+            batchId,
+            clientId: 'external',
+            scope: 'write_r2_trusted_snapshot',
+            status: 'committed',
+            startedAt: '',
+            summary: '',
+            hasFullSnapshot: true,
+            entries: [],
+            affectedCollections: [],
+            affectedPaths: [],
+            undoAvailable: true,
+          },
+        );
+        return;
+      }
+      if (force) {
+        setPendingForceUndoBatch(null);
+      }
       if (result.ok && result.record) {
         setBatches((prev) =>
           prev.map((item) => (item.batchId === batchId ? result.record! : item)),
@@ -595,11 +629,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       setFeedback({
         type: result.ok ? 'info' : 'error',
         text: result.ok
-          ? '已完成整批撤销还原'
-          : toAppUserFriendlyError(result.errorMessage, '整批撤销失败'),
+          ? (force ? '已完成强制整批撤销还原' : '已完成整批撤销还原')
+          : isPostBatchConflict(result)
+            ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试'
+            : toAppUserFriendlyError(result.errorMessage, '整批撤销失败'),
       });
     } catch (error) {
       if (!mountedRef.current || !openRef.current) return;
+      if (force) {
+        setPendingForceUndoBatch(null);
+      }
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '整批撤销失败'),
@@ -607,6 +646,15 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     } finally {
       setBusyFlag(undoKey, false);
     }
+  };
+
+  const handleUndoBatch = async (batchId: string) => {
+    await executeUndoBatch(batchId, false);
+  };
+
+  const handleConfirmForceUndo = async () => {
+    if (!pendingForceUndoBatch) return;
+    await executeUndoBatch(pendingForceUndoBatch.batchId, true);
   };
 
   const leaseState = status?.leaseState;
@@ -642,7 +690,12 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     [],
   );
 
+  const isForceUndoing = Boolean(
+    pendingForceUndoBatch && busyActions.has(`undo:${pendingForceUndoBatch.batchId}`),
+  );
+
   return (
+    <>
     <PaperModal
       open={open}
       onClose={onClose}
@@ -971,6 +1024,59 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         ) : null}
       </div>
     </PaperModal>
+
+    {pendingForceUndoBatch ? (
+      <PaperModal
+        open
+        onClose={() => {
+          if (!isForceUndoing) {
+            setPendingForceUndoBatch(null);
+          }
+        }}
+        closeDisabled={isForceUndoing}
+        kind="detail"
+        size="compact"
+        width={460}
+        stackLevel={2}
+        zIndex={1320}
+        fixedFooter
+        title="检测到后续新修改"
+        dataTestId="external-agent-force-undo-modal"
+        footer={(
+          <div className="external-agent-hub__footer">
+            <div />
+            <div className="external-agent-hub__footer-right">
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                disabled={isForceUndoing}
+                onClick={() => setPendingForceUndoBatch(null)}
+              >
+                取消
+              </DSButton>
+              <DSButton
+                intent="danger"
+                mode="primary"
+                icon="undo"
+                loading={isForceUndoing}
+                disabled={isForceUndoing}
+                onClick={() => void handleConfirmForceUndo()}
+                data-testid="external-agent-force-undo-confirm"
+              >
+                覆盖并强制撤销
+              </DSButton>
+            </div>
+          </div>
+        )}
+      >
+        <div className="external-agent-hub__list">
+          <div className="external-agent-hub__batch-summary">
+            该批次提交之后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+          </div>
+        </div>
+      </PaperModal>
+    ) : null}
+    </>
   );
 };
 

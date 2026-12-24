@@ -16,6 +16,7 @@ import { generateAllClientConfigs, generateClientConfig } from './clientConfigs'
 import { resolveCliEntryPath } from './cliPaths';
 import {
   ensureBridgeOnline,
+  formatUrlHost,
   runMcpStdioProxy,
   type BridgeConnectionOptions,
   type McpStdioProxyOptions,
@@ -66,6 +67,7 @@ const VALID_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
 const BOOLEAN_FLAGS = new Set([
   'json',
   'dry-run',
+  'force',
   'help',
   'h',
   'all',
@@ -243,6 +245,7 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
     normalized === 'DIRTY_RENDERER_STATE'
     || normalized === 'LEASE_BUSY'
     || normalized === 'LEASE_CONFLICT'
+    || normalized === 'POST_BATCH_CONFLICT'
     || normalized === 'VERSION_CONFLICT'
     || normalized === 'SQLITE_BUSY'
     || normalized === 'SQLITE_LOCKED'
@@ -262,12 +265,12 @@ const renderHelpText = (): string =>
     '用法:',
     '  lm status [--json]',
     '  lm snapshot [--date YYYY-MM-DD] [--json]',
-    '  lm query [--collection tasks] [--date-start YYYY-MM-DD] [--date-end YYYY-MM-DD] [--search 词] [--limit 20] [--json]',
+    '  lm query [--collection tasks] [--date-start YYYY-MM-DD] [--date-end YYYY-MM-DD] [--search 词] [--keyword 词] [--limit 20] [--json]',
     '  lm tool <toolName> [--args \'<json>\' | --args-file <path> | --args-base64 <b64>] [--dry-run] [--batch <batchId>] [--group <group>] [--json]',
     '  lm batch begin [--summary <文本>] [--scope <scope>] [--json]',
     '  lm batch commit <batchId> [--json]',
-    '  lm batch undo <batchId> [--json]',
-    '  lm --undo <batchId> [--json]',
+    '  lm batch undo <batchId> [--force] [--json]',
+    '  lm --undo <batchId> [--force] [--json]',
     '  lm tasks list [--status todo] [--date YYYY-MM-DD] [--limit 50] [--json]',
     '  lm tasks create --title <标题> [--plan-date YYYY-MM-DD] [--quadrant q1..someday] [--scene study] [--dry-run] [--json]',
     '  lm tasks reschedule --ids <id1,id2> --plan-date YYYY-MM-DD [--start-time HH:MM] [--end-time HH:MM] [--dry-run] [--json]',
@@ -299,7 +302,7 @@ const callBridgeJson = async <T>(
     scope?: BridgeScope;
   },
 ): Promise<{ status: number; data: T }> => {
-  const host = bridge.host || '127.0.0.1';
+  const host = formatUrlHost(bridge.host || '127.0.0.1');
   const url = `http://${host}:${bridge.port}${pathname}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${bridge.token}`,
@@ -425,9 +428,10 @@ export const runCli = async (
     }
     try {
       const bridge = await ensureOnline(connectionOptions);
+      const force = hasBoolFlag(flags, 'force');
       const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/undo', {
         method: 'POST',
-        body: { batchId: targetBatchId },
+        body: { batchId: targetBatchId, ...(force ? { force: true } : {}) },
         fetchFn,
         clientId,
         scope,
@@ -436,7 +440,11 @@ export const runCli = async (
         return emitError(
           res.data.errorMessage ?? '整批撤销失败',
           mapErrorToExitCode(res.data.errorCode, res.status),
-          { errorCode: res.data.errorCode, batchId: targetBatchId },
+          {
+            errorCode: res.data.errorCode,
+            batchId: targetBatchId,
+            ...(res.data.conflict ? { conflict: true } : {}),
+          },
         );
       }
       if (jsonMode) {
@@ -667,12 +675,12 @@ export const runCli = async (
     const collection = getStringFlag(flags, 'collection') ?? (parsedArgs.value.collection as string | undefined) ?? 'tasks';
     const dateStart = getStringFlag(flags, 'date-start');
     const dateEnd = getStringFlag(flags, 'date-end');
-    const search = getStringFlag(flags, 'search');
+    const keyword = getStringFlag(flags, 'keyword') ?? getStringFlag(flags, 'search');
     const limitRaw = getStringFlag(flags, 'limit');
     const args: Record<string, unknown> = {
       ...parsedArgs.value,
       collection,
-      ...(search ? { search } : {}),
+      ...(keyword ? { keyword } : {}),
       ...(dateStart || dateEnd
         ? {
             dateRange: {
@@ -744,9 +752,10 @@ export const runCli = async (
           });
         }
         const endpoint = sub === 'commit' ? '/v1/batch/commit' : '/v1/batch/undo';
+        const force = sub === 'undo' && hasBoolFlag(flags, 'force');
         const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, endpoint, {
           method: 'POST',
-          body: { batchId: targetBatchId },
+          body: { batchId: targetBatchId, ...(force ? { force: true } : {}) },
           fetchFn,
           clientId,
           scope,
@@ -755,7 +764,11 @@ export const runCli = async (
           return emitError(
             res.data.errorMessage ?? `批次 ${sub} 失败`,
             mapErrorToExitCode(res.data.errorCode, res.status),
-            { errorCode: res.data.errorCode, batchId: targetBatchId },
+            {
+              errorCode: res.data.errorCode,
+              batchId: targetBatchId,
+              ...(res.data.conflict ? { conflict: true } : {}),
+            },
           );
         }
         if (jsonMode) {

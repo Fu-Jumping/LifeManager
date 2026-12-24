@@ -196,6 +196,7 @@ export interface ExternalAgentBatchOperationResult {
   ok: boolean;
   batchId: string;
   record?: BatchUndoRecord;
+  conflict?: boolean;
   errorCode?: string;
   errorMessage?: string;
 }
@@ -368,7 +369,10 @@ export interface ElectronAPI {
     options: ExternalAgentClientConfigOptions,
   ) => Promise<GeneratedClientConfigSnippet>;
   externalAgentListAuditBatches?: (limit?: number) => Promise<BatchUndoRecord[]>;
-  externalAgentUndoBatch?: (batchId: string) => Promise<ExternalAgentBatchOperationResult>;
+  externalAgentUndoBatch?: (
+    batchId: string,
+    options?: { force?: boolean },
+  ) => Promise<ExternalAgentBatchOperationResult>;
   externalAgentUpdateClientPolicy?: (
     clientId: ExternalClientId,
     patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,

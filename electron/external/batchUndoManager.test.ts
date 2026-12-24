@@ -1161,4 +1161,184 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
       store.close();
     }
   });
+
+  it('EXT-8: aborts restoreSnapshot with SNAPSHOT_CORRUPTED without wiping live notes or mutating DB when a snapshot note file or note-meta is missing', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\n初始版本\n', 'utf-8');
+      await writeNotesMetaToRoot(notesRoot, {
+        version: 1,
+        docs: {
+          'work.md': { tags: ['work'], starred: true },
+        },
+      });
+
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        setDBData: async (next) => {
+          store.data = next;
+          await store.write();
+        },
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+      });
+
+      const snap1 = await snapshotService.captureSnapshot({
+        batchId: 'corrupt-note-batch',
+        clientId: 'codex',
+        capturedAt: '2026-12-18T10:00:00.000Z',
+      });
+
+      // Mutate live DB and live Notes after snapshot
+      store.data.tasks.push({
+        id: 't-live-keep',
+        title: '现存任务不应被破坏',
+        status: 'todo',
+        quadrant: 'q1',
+        dateMode: 'single',
+        planDate: '2026-12-18',
+        startDate: '2026-12-18',
+        isDailyPlan: true,
+        timeSpent: 0,
+        createdAt: '2026-12-18T10:05:00.000Z',
+        updatedAt: '2026-12-18T10:05:00.000Z',
+      });
+      await store.write();
+      await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\n用户现存重要笔记\n', 'utf-8');
+
+      // Delete a backed-up note file inside the snapshot directory
+      await fs.rm(path.join(snap1.snapshotDir, 'notes', 'work.md'));
+
+      const corruptedRes = await snapshotService.restoreSnapshot('corrupt-note-batch');
+      expect(corruptedRes).toMatchObject({
+        ok: false,
+        errorCode: 'SNAPSHOT_CORRUPTED',
+        restoredDb: false,
+        restoredNotes: false,
+      });
+      // Both live note AND live DB must remain 100% untouched!
+      expect(await fs.readFile(path.join(notesRoot, 'work.md'), 'utf-8')).toBe(
+        '# Work\n用户现存重要笔记\n',
+      );
+      expect(store.data.tasks.some((t) => t.id === 't-live-keep')).toBe(true);
+
+      // Also verify missing note-meta.json triggers SNAPSHOT_CORRUPTED without wiping notes
+      const snap2 = await snapshotService.captureSnapshot({
+        batchId: 'corrupt-meta-batch',
+        clientId: 'codex',
+        capturedAt: '2026-12-18T10:06:00.000Z',
+      });
+      await fs.rm(path.join(snap2.snapshotDir, 'notes', '.lifemanager', 'note-meta.json'));
+
+      const corruptedMetaRes = await snapshotService.restoreSnapshot('corrupt-meta-batch');
+      expect(corruptedMetaRes).toMatchObject({
+        ok: false,
+        errorCode: 'SNAPSHOT_CORRUPTED',
+        restoredDb: false,
+        restoredNotes: false,
+      });
+      expect(await fs.readFile(path.join(notesRoot, 'work.md'), 'utf-8')).toBe(
+        '# Work\n用户现存重要笔记\n',
+      );
+    } finally {
+      store.close();
+    }
+  });
+
+  it('EXT-20: reconciles hasFullSnapshot and undoAvailable when expired snapshots are pruned', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      const prunedIds: string[] = [];
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const snapshotService = createExternalSnapshotService({
+        getUserDataDir: () => userDataDir,
+        getSqliteDatabase: () => store.getDatabase(),
+        getDBData: () => store.data,
+        getNotesRoot: () => notesRoot,
+        getJournalRoot: () => journalRoot,
+        maxSnapshots: 2,
+        onSnapshotsPruned: (ids) => {
+          prunedIds.push(...ids);
+        },
+      });
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        snapshotService,
+      });
+
+      // Batch 1: contains a non-token tool -> once snapshot pruned, undoAvailable MUST become false
+      await batchUndoManager.beginBatch({
+        batchId: 'prune-b1',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '含无令牌操作',
+        startedAt: '2026-12-18T08:00:00.000Z',
+      });
+      await batchUndoManager.recordMutation('prune-b1', {
+        toolName: 'profile.propose_update',
+        riskLevel: 'R1',
+        summary: '更新画像建议',
+      });
+      await batchUndoManager.commitBatch('prune-b1');
+
+      // Batch 2: every entry has an undoToken -> once snapshot pruned, hasFullSnapshot=false but undoAvailable stays true
+      await batchUndoManager.beginBatch({
+        batchId: 'prune-b2',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '全含令牌操作',
+        startedAt: '2026-12-18T09:00:00.000Z',
+      });
+      await batchUndoManager.recordMutation('prune-b2', {
+        toolName: 'task.create',
+        riskLevel: 'R1',
+        summary: '新增任务',
+        undoToken: JSON.stringify({ kind: 'v1', domain: 'tasks' }),
+      });
+      await batchUndoManager.commitBatch('prune-b2');
+
+      // Batch 3 & 4 trigger pruning of prune-b1 and prune-b2 (maxSnapshots = 2)
+      await batchUndoManager.beginBatch({
+        batchId: 'prune-b3',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '批次 3',
+        startedAt: '2026-12-18T10:00:00.000Z',
+      });
+      await batchUndoManager.commitBatch('prune-b3');
+      await batchUndoManager.beginBatch({
+        batchId: 'prune-b4',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '批次 4',
+        startedAt: '2026-12-18T11:00:00.000Z',
+      });
+      await batchUndoManager.commitBatch('prune-b4');
+
+      expect(prunedIds).toEqual(expect.arrayContaining(['prune-b1', 'prune-b2']));
+
+      const listed = await batchUndoManager.listBatches(10);
+      const b1 = listed.find((item) => item.batchId === 'prune-b1');
+      const b2 = listed.find((item) => item.batchId === 'prune-b2');
+      const b4 = listed.find((item) => item.batchId === 'prune-b4');
+
+      expect(b1).toMatchObject({ hasFullSnapshot: false, undoAvailable: false });
+      expect(b2).toMatchObject({ hasFullSnapshot: false, undoAvailable: true });
+      expect(b4).toMatchObject({ hasFullSnapshot: true, undoAvailable: true });
+    } finally {
+      store.close();
+    }
+  });
 });

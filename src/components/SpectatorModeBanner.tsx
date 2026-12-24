@@ -12,7 +12,9 @@ import {
 } from '../services/externalAgentLeaseState';
 import { showGlobalToast } from '../services/globalToast';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
+import type { ExternalAgentBatchOperationResult } from '../types/electronApi';
 import { DSButton, DSTag, FigmaIcon } from './design-system';
+import { PaperModal } from './paper';
 import './SpectatorModeBanner.css';
 
 export interface SpectatorModeBannerProps {
@@ -23,11 +25,26 @@ export interface SpectatorModeBannerProps {
   approving?: boolean;
   onForceAbort?: () => void | Promise<void>;
   onApproveDeferred?: (approve: boolean) => void | Promise<void>;
-  onUndoRecentReceipt?: (batchId: string) => void | Promise<void>;
+  onUndoRecentReceipt?: (
+    batchId: string,
+    options?: { force?: boolean },
+  ) => void | Promise<void | ExternalAgentBatchOperationResult>;
   onDismissRecentReceipt?: () => void;
   onFlushDeferredFocus?: () => void | Promise<void>;
   className?: string;
 }
+
+const isPostBatchConflict = (result: unknown): boolean =>
+  Boolean(
+    result
+    && typeof result === 'object'
+    && 'ok' in result
+    && (result as ExternalAgentBatchOperationResult).ok === false
+    && (
+      (result as ExternalAgentBatchOperationResult).conflict === true
+      || (result as ExternalAgentBatchOperationResult).errorCode === 'POST_BATCH_CONFLICT'
+    ),
+  );
 
 const resolveClientLabelFromIdentity = (
   clientId: ExternalClientId | string | null | undefined,
@@ -79,9 +96,16 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   const [busyAction, setBusyAction] = useState<
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
   >(null);
+  const [pendingForceUndoBatchId, setPendingForceUndoBatchId] = useState<string | null>(null);
   const busyActionRef = useRef<
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
   >(null);
+
+  useEffect(() => {
+    if (!recentReceipt?.batchId) {
+      setPendingForceUndoBatchId(null);
+    }
+  }, [recentReceipt?.batchId]);
 
   useEffect(() => {
     if (controlledLeaseState !== undefined) {
@@ -227,27 +251,50 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
         : 0;
     const isUndoingReceipt = busyAction === 'undo-receipt';
 
-    const handleUndoReceipt = async () => {
-      if (busyActionRef.current === 'undo-receipt' || !recentReceipt.batchId) {
+    const executeUndoReceipt = async (batchId: string, force = false) => {
+      if (busyActionRef.current === 'undo-receipt' || !batchId) {
         return;
       }
       busyActionRef.current = 'undo-receipt';
       setBusyAction('undo-receipt');
       try {
         if (onUndoRecentReceipt) {
-          await onUndoRecentReceipt(recentReceipt.batchId);
+          const result = force
+            ? await onUndoRecentReceipt(batchId, { force: true })
+            : await onUndoRecentReceipt(batchId);
+          if (!force && isPostBatchConflict(result)) {
+            setPendingForceUndoBatchId(batchId);
+            return;
+          }
+          if (force) {
+            setPendingForceUndoBatchId(null);
+          }
         } else {
-          const result = await window.electronAPI?.externalAgentUndoBatch?.(recentReceipt.batchId);
+          const result = force
+            ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
+            : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+          if (!force && isPostBatchConflict(result)) {
+            setPendingForceUndoBatchId(batchId);
+            return;
+          }
+          if (force) {
+            setPendingForceUndoBatchId(null);
+          }
           if (result && !result.ok) {
             showGlobalToast({
               type: 'error',
-              content: toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
+              content: isPostBatchConflict(result)
+                ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试。'
+                : toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
             });
           } else if (result?.ok) {
             onDismissRecentReceipt?.();
           }
         }
       } catch (error) {
+        if (force) {
+          setPendingForceUndoBatchId(null);
+        }
         if (!onUndoRecentReceipt) {
           showGlobalToast({
             type: 'error',
@@ -258,6 +305,10 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
         busyActionRef.current = null;
         setBusyAction(null);
       }
+    };
+
+    const handleUndoReceipt = async () => {
+      await executeUndoReceipt(recentReceipt.batchId, false);
     };
 
     return (
@@ -345,6 +396,52 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
             </DSButton>
           </div>
         </div>
+        {pendingForceUndoBatchId ? (
+          <PaperModal
+            open
+            onClose={() => {
+              if (!isUndoingReceipt) {
+                setPendingForceUndoBatchId(null);
+              }
+            }}
+            closeDisabled={isUndoingReceipt}
+            kind="detail"
+            size="compact"
+            width={460}
+            stackLevel={2}
+            zIndex={1350}
+            fixedFooter
+            title="检测到后续新修改"
+            dataTestId="spectator-banner-force-undo-modal"
+            footer={(
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  disabled={isUndoingReceipt}
+                  onClick={() => setPendingForceUndoBatchId(null)}
+                >
+                  取消
+                </DSButton>
+                <DSButton
+                  intent="danger"
+                  mode="primary"
+                  icon="undo"
+                  loading={isUndoingReceipt}
+                  disabled={isUndoingReceipt}
+                  onClick={() => void executeUndoReceipt(pendingForceUndoBatchId, true)}
+                  data-testid="spectator-banner-force-undo-confirm"
+                >
+                  覆盖并强制撤销
+                </DSButton>
+              </div>
+            )}
+          >
+            <div style={{ lineHeight: 1.6 }}>
+              该批次完成后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+            </div>
+          </PaperModal>
+        ) : null}
       </div>
     );
   }

@@ -839,17 +839,24 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
       copiedNewFile = true;
       nextStore = SqliteStore.open(sqlitePath);
       const normalized = normalizeSnapshot(nextStore.data, false, { deduplicateAllEntityIds: true });
-      if (JSON.stringify(normalized) !== JSON.stringify(nextStore.data)) {
+      const needsNormalizedWrite = JSON.stringify(normalized) !== JSON.stringify(nextStore.data);
+      if (needsNormalizedWrite) {
         nextStore.data = normalized;
+      }
+      // 在任何 await 让出事件循环前先挂回 db 引用，彻底消除并发读撞见 db === null 的异步空窗。
+      db = nextStore;
+      if (needsNormalizedWrite) {
         await nextStore.write();
       }
       // Commit point: new store is open, normalized, and persisted.
       // Post-commit cleanup (.swap-prev) and hooks run outside this try/catch
       // so transient Windows locks never trigger a split-brain rollback.
-      db = nextStore;
       nextStore = null;
       mainDBGeneration += 1;
     } catch (error) {
+      if (nextStore && db === nextStore) {
+        db = null;
+      }
       try {
         nextStore?.close();
       } catch {

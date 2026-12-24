@@ -513,4 +513,56 @@ describe('SQLite error classification, busy retry, and external write lease guar
     expect(fs.readFileSync(sqlitePath)).toEqual(originalBytes);
     expect(fs.existsSync(jsonPath)).toBe(true);
   });
+
+  it('EXT-7: swapMainSqliteFile keeps getMainDB() initialized during async normalized nextStore.write()', async () => {
+    const dir = makeTempDir('lm-ext7-swap-window-');
+    currentUserData = dir;
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const backupPath = path.join(dir, 'backup-needs-norm.db');
+
+    const currentSeed = SqliteStore.open(sqlitePath);
+    currentSeed.data.tasks = [];
+    await currentSeed.write();
+    currentSeed.close();
+
+    // Seed a backup without settings so normalizeSnapshot populates default settings and triggers `await nextStore.write()`
+    const backupSeed = SqliteStore.open(backupPath);
+    backupSeed.data.tasks = [
+      {
+        id: 'norm-task-1',
+        title: '待规范化任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-20T08:00:00.000Z',
+        updatedAt: '2026-12-20T08:00:00.000Z',
+      },
+    ];
+    backupSeed.data.settings = undefined;
+    await backupSeed.write();
+    backupSeed.close();
+
+    const mod = await import('./db');
+    const { SqliteStore: FreshSqliteStore } = await import('./storage/sqliteStore');
+    await mod.setupDB();
+
+    let observedDbDuringWrite: boolean | null = null;
+    const origWrite = FreshSqliteStore.prototype.write;
+    const writeSpy = vi.spyOn(FreshSqliteStore.prototype, 'write').mockImplementation(async function (this: SqliteStore) {
+      await Promise.resolve();
+      // During the async write window, getMainDB() must NOT throw "Database has not been initialized"
+      observedDbDuringWrite = Boolean(mod.getMainDB()?.data);
+      return origWrite.call(this);
+    });
+
+    try {
+      await mod.swapMainSqliteFile(backupPath);
+      expect(observedDbDuringWrite).toBe(true);
+      expect(mod.getMainDB().data.tasks).toHaveLength(1);
+    } finally {
+      writeSpy.mockRestore();
+      const candidate = mod.getMainDB() as unknown as { close?: () => void };
+      candidate.close?.();
+    }
+  });
 });

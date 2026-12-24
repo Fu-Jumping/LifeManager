@@ -763,4 +763,95 @@ describe('ExternalAgentHubModal', () => {
     await screen.findByText('Google Antigravity');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  it('EXT-4 & EXT-16: opens PaperModal force-undo confirmation without raw force: true text on POST_BATCH_CONFLICT and renders Chinese labels for memoryItems/focusSession/profile collections', async () => {
+    const extBatch: BatchUndoRecord = {
+      batchId: 'batch-ext4-16',
+      clientId: 'codex',
+      scope: 'write_r2_trusted_snapshot',
+      status: 'committed',
+      startedAt: '2026-12-20T09:00:00.000Z',
+      committedAt: '2026-12-20T09:00:10.000Z',
+      undoneAt: null,
+      summary: '记忆与专注同步',
+      hasFullSnapshot: true,
+      entries: [
+        {
+          seq: 1,
+          toolName: 'memory.save_fact',
+          riskLevel: 'R1',
+          summary: '保存记忆',
+          executedAt: '2026-12-20T09:00:05.000Z',
+        },
+      ],
+      affectedCollections: ['memoryItems', 'userProfileFields', 'profileRevisionProposals', 'focusSession'],
+      affectedPaths: ['Notes/a.md', 'Notes/b.md'],
+      undoAvailable: true,
+    };
+
+    const undoBatchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        batchId: 'batch-ext4-16',
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+        errorMessage: '检测到后续修改，如确认覆盖，请传入 force: true 重试。',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        batchId: 'batch-ext4-16',
+        record: {
+          ...extBatch,
+          status: 'undone' as const,
+          undoAvailable: false,
+          undoneAt: '2026-12-20T09:05:00.000Z',
+        },
+      });
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(async () => createStatus({ recentBatches: [extBatch] })),
+        externalAgentListAuditBatches: vi.fn(async () => [extBatch]),
+        externalAgentUndoBatch: undoBatchMock,
+      },
+    });
+
+    render(
+      <ExternalAgentHubModal
+        open
+        onClose={vi.fn()}
+        initialTab="audit"
+        initialStatus={createStatus({ recentBatches: [extBatch] })}
+        initialBatches={[extBatch]}
+      />,
+    );
+
+    const panel = screen.getByRole('tabpanel');
+    // EXT-16: Chinese labels for memoryItems, userProfileFields, profileRevisionProposals, focusSession
+    expect(panel).toHaveTextContent('记忆');
+    expect(panel).toHaveTextContent('个人画像');
+    expect(panel).toHaveTextContent('画像建议');
+    expect(panel).toHaveTextContent('实时专注');
+    expect(panel).not.toHaveTextContent('memoryItems');
+    expect(panel).not.toHaveTextContent('focusSession');
+    expect(panel).not.toHaveTextContent('userProfileFields');
+    expect(panel).not.toHaveTextContent('profileRevisionProposals');
+
+    // EXT-4: first undo hits POST_BATCH_CONFLICT -> PaperModal opens, no raw `force: true` text shown
+    fireEvent.click(screen.getByRole('button', { name: '一键整批撤销' }));
+    const confirmModal = await screen.findByTestId('external-agent-force-undo-modal');
+    expect(confirmModal).toHaveTextContent('检测到后续新修改');
+    expect(document.body.textContent).not.toContain('force: true');
+    expect(undoBatchMock).toHaveBeenCalledWith('batch-ext4-16');
+
+    // Confirm triggers force: true retry and updates batch to undone
+    fireEvent.click(screen.getByTestId('external-agent-force-undo-confirm'));
+    await waitFor(() => {
+      expect(undoBatchMock).toHaveBeenCalledWith('batch-ext4-16', { force: true });
+      expect(screen.queryByTestId('external-agent-force-undo-modal')).not.toBeInTheDocument();
+      expect(panel).toHaveTextContent('已撤销');
+    });
+  });
 });

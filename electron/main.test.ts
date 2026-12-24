@@ -2719,4 +2719,81 @@ describe('main window bootstrap', () => {
     secondListener?.();
     expect(initialWin.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
   });
+
+  it('EXT-4: external-agent:undo-batch IPC accepts optional { force: true } to resolve POST_BATCH_CONFLICT', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const discoveryPath = path.join(currentUserDataDir, 'bridge-discovery.json');
+    await vi.waitFor(() => {
+      expect(fs.existsSync(discoveryPath)).toBe(true);
+    });
+    const discovery = JSON.parse(fs.readFileSync(discoveryPath, 'utf-8')) as {
+      port: number;
+      token: string;
+    };
+
+    const undoHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:undo-batch')?.[1] as
+      | ((
+          _event: unknown,
+          batchId: string,
+          options?: { force?: boolean },
+        ) => Promise<{ ok: boolean; conflict?: boolean; errorCode?: string; batchId: string }>)
+      | undefined;
+    expect(undoHandler).toBeTypeOf('function');
+
+    // Begin & commit a batch via bridge HTTP
+    const beginRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/begin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'codex',
+      },
+      body: JSON.stringify({ summary: 'EXT-4 IPC 强制撤销测试' }),
+    });
+    const beginJson = (await beginRes.json()) as { ok: boolean; batchId: string };
+    expect(beginJson.ok).toBe(true);
+
+    const commitRes = await fetch(`http://127.0.0.1:${discovery.port}/v1/batch/commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${discovery.token}`,
+        'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'codex',
+      },
+      body: JSON.stringify({ batchId: beginJson.batchId }),
+    });
+    expect((await commitRes.json()).ok).toBe(true);
+
+    // Mutate DB after commit so post-batch watermark drifts
+    const { mutateMainDB } = await import('./db');
+    await mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'ext4-manual-after-commit',
+        title: '批后手动编辑',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-24T10:00:00.000Z',
+        updatedAt: '2026-12-24T10:00:00.000Z',
+      });
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const senderEvent = { sender: browserWindowInstances[0]!.webContents };
+
+    // First call without force returns POST_BATCH_CONFLICT
+    const conflictRes = await undoHandler!(senderEvent, beginJson.batchId);
+    expect(conflictRes).toMatchObject({
+      ok: false,
+      conflict: true,
+      errorCode: 'POST_BATCH_CONFLICT',
+    });
+
+    // Retry with { force: true } succeeds
+    const forcedRes = await undoHandler!(senderEvent, beginJson.batchId, { force: true });
+    expect(forcedRes.ok).toBe(true);
+  });
 });

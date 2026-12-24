@@ -722,5 +722,53 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         expect(onFlushDeferredFocus).toHaveBeenCalledTimes(1);
       });
     });
+
+    it('EXT-4: opens PaperModal confirmation on POST_BATCH_CONFLICT without leaking force: true and retries with { force: true } on confirm', async () => {
+      const undoBatchSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          batchId: 'b-conflict',
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: '检测到后续修改，如确认覆盖，请传入 force: true 重试。',
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          batchId: 'b-conflict',
+        });
+      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+        externalAgentUndoBatch: undoBatchSpy,
+      };
+      const dismissSpy = vi.fn();
+
+      render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle' })}
+          recentReceipt={{
+            batchId: 'b-conflict',
+            clientId: 'codex',
+            clientDisplayName: 'OpenAI Codex',
+            actionSummary: '更新任务',
+            mutatedCount: 1,
+            completedAt: '2026-12-20T05:00:00.000Z',
+          }}
+          onDismissRecentReceipt={dismissSpy}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      const modal = await screen.findByTestId('spectator-banner-force-undo-modal');
+      expect(modal).toHaveTextContent('检测到后续新修改');
+      expect(document.body.textContent).not.toContain('force: true');
+      expect(toastHandler).not.toHaveBeenCalled();
+      expect(dismissSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
+      await waitFor(() => {
+        expect(undoBatchSpy).toHaveBeenCalledWith('b-conflict', { force: true });
+        expect(dismissSpy).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

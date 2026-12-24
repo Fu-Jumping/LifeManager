@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -13,6 +14,8 @@ import type {
 
 import { atomicWriteFileSafe } from './atomicFile';
 import { resolvePackageRoot, resolvePackagedAppExecutable } from './cliPaths';
+import { classifyExternalRisk } from './riskEngine';
+import { isMcpBatchMetaToolName, resolveInternalToolName } from './toolNaming';
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_POLL_INTERVAL_MS = 150;
@@ -29,6 +32,137 @@ const LAUNCH_COOLDOWN_FILE = 'bridge-launch-cooldown.json';
 
 const isValidLoopbackHost = (host: unknown): host is string =>
   typeof host === 'string' && ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
+
+export const formatUrlHost = (host: string): string => {
+  const trimmed = host.trim() || '127.0.0.1';
+  return trimmed.includes(':') && !trimmed.startsWith('[') ? `[${trimmed}]` : trimmed;
+};
+
+const PRE_CONNECT_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOENT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
+
+const READ_ONLY_SAFE_RPC_METHODS = new Set([
+  'initialize',
+  'ping',
+  'tools/list',
+  'resources/list',
+  'resources/read',
+  'prompts/list',
+  'prompts/get',
+  'notifications/initialized',
+  'initialized',
+]);
+
+const isAbortError = (error: unknown, depth = 0): boolean => {
+  if (!error || typeof error !== 'object' || depth > 4) {
+    return false;
+  }
+  if ('name' in error && (error as { name?: unknown }).name === 'AbortError') {
+    return true;
+  }
+  if ('cause' in error && (error as { cause?: unknown }).cause !== error) {
+    return isAbortError((error as { cause?: unknown }).cause, depth + 1);
+  }
+  return false;
+};
+
+const extractErrorCodes = (error: unknown, depth = 0): string[] => {
+  if (!error || typeof error !== 'object' || depth > 4) {
+    return [];
+  }
+  const codes: string[] = [];
+  if ('code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    codes.push((error as { code: string }).code.toUpperCase());
+  }
+  if ('message' in error && typeof (error as { message?: unknown }).message === 'string') {
+    const msg = (error as { message: string }).message;
+    for (const code of PRE_CONNECT_ERROR_CODES) {
+      if (msg.includes(code)) {
+        codes.push(code);
+      }
+    }
+  }
+  if ('errors' in error && Array.isArray((error as { errors?: unknown }).errors)) {
+    for (const sub of (error as { errors: unknown[] }).errors) {
+      codes.push(...extractErrorCodes(sub, depth + 1));
+    }
+  }
+  if ('cause' in error && (error as { cause?: unknown }).cause !== error) {
+    codes.push(...extractErrorCodes((error as { cause?: unknown }).cause, depth + 1));
+  }
+  return codes;
+};
+
+const isPreConnectNetworkError = (error: unknown): boolean => {
+  if (isAbortError(error)) {
+    return false;
+  }
+  return extractErrorCodes(error).some((code) => PRE_CONNECT_ERROR_CODES.has(code));
+};
+
+const isSafeToReplayJsonRpcItem = (item: unknown): boolean => {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return false;
+  }
+  const method =
+    'method' in item && typeof (item as { method?: unknown }).method === 'string'
+      ? (item as { method: string }).method.trim()
+      : '';
+  if (!method) {
+    return false;
+  }
+  if (READ_ONLY_SAFE_RPC_METHODS.has(method)) {
+    return true;
+  }
+  if (method === 'tools/call') {
+    const params =
+      'params' in item
+      && item.params
+      && typeof item.params === 'object'
+      && !Array.isArray(item.params)
+        ? (item.params as Record<string, unknown>)
+        : {};
+    const args =
+      params.arguments
+      && typeof params.arguments === 'object'
+      && !Array.isArray(params.arguments)
+        ? (params.arguments as Record<string, unknown>)
+        : {};
+    const meta =
+      params._meta
+      && typeof params._meta === 'object'
+      && !Array.isArray(params._meta)
+        ? (params._meta as Record<string, unknown>)
+        : {};
+    if (params.dryRun === true || meta.dryRun === true || args._dryRun === true) {
+      return true;
+    }
+    const rawName = typeof params.name === 'string' ? params.name.trim() : '';
+    if (!rawName || isMcpBatchMetaToolName(rawName)) {
+      return false;
+    }
+    return classifyExternalRisk({ toolName: resolveInternalToolName(rawName), args }) === 'R0';
+  }
+  return false;
+};
+
+const isSafeToReplayPayload = (payload: unknown): boolean =>
+  Array.isArray(payload)
+    ? payload.length > 0 && payload.every((item) => isSafeToReplayJsonRpcItem(item))
+    : isSafeToReplayJsonRpcItem(payload);
+
+const drainAndDiscardResponseBody = async (response: Response | null | undefined): Promise<void> => {
+  if (!response) return;
+  try {
+    await response.body?.cancel?.();
+  } catch {
+    // Ignore body cancellation failures on discarded responses
+  }
+};
 
 const readResponseTextBounded = async (
   response: Response,
@@ -173,7 +307,7 @@ export const probeBridgeHealth = async (
   if (record.pid > 0 && !isProcessAlive(record.pid)) {
     return false;
   }
-  const host = record.host || '127.0.0.1';
+  const host = formatUrlHost(record.host || '127.0.0.1');
   const url = `http://${host}:${record.port}/health`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
@@ -518,7 +652,7 @@ export const ensureBridgeOnline = async (
     };
     delete childEnv.ELECTRON_RUN_AS_NODE;
     delete childEnv.VITE_DEV_SERVER_URL;
-    if (options.userDataDir?.trim() && !childEnv.LM_USER_DATA_DIR) {
+    if (options.userDataDir?.trim()) {
       childEnv.LM_USER_DATA_DIR = options.userDataDir.trim();
     }
 
@@ -593,7 +727,7 @@ const buildMcpTargetUrl = (
   bridge: BridgeDiscoveryRecord,
   group?: McpToolDomainGroup,
 ): URL => {
-  const host = bridge.host || '127.0.0.1';
+  const host = formatUrlHost(bridge.host || '127.0.0.1');
   const targetUrl = new URL(`http://${host}:${bridge.port}/mcp`);
   if (group && group !== 'all') {
     targetUrl.searchParams.set('group', group);
@@ -617,6 +751,8 @@ export const runMcpStdioProxy = async (
   let targetUrl = buildMcpTargetUrl(currentBridge, options.group);
   let mcpSessionId: string | null = null;
   let lastInitializePayload: unknown = null;
+  const proxyInstanceId = randomUUID();
+  let requestSeq = 0;
 
   const writeLine = (jsonText: string): void => {
     outputStream.write(`${jsonText}\n`);
@@ -625,6 +761,7 @@ export const runMcpStdioProxy = async (
   const buildRequestHeaders = (
     bridge: BridgeDiscoveryRecord,
     sessionId: string | null,
+    requestId?: string,
   ): Record<string, string> => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -633,6 +770,9 @@ export const runMcpStdioProxy = async (
     };
     if (sessionId) {
       headers['Mcp-Session-Id'] = sessionId;
+    }
+    if (requestId) {
+      headers['X-LM-Request-Id'] = requestId;
     }
     if (options.clientId) {
       headers['X-LM-Client-Id'] = String(options.clientId);
@@ -665,13 +805,14 @@ export const runMcpStdioProxy = async (
     bridge: BridgeDiscoveryRecord,
     url: URL,
     sessionId: string | null,
+    requestId?: string,
   ): Promise<Response> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MCP_REQUEST_TIMEOUT_MS);
     try {
       return await fetchFn(url.toString(), {
         method: 'POST',
-        headers: buildRequestHeaders(bridge, sessionId),
+        headers: buildRequestHeaders(bridge, sessionId, requestId),
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -700,12 +841,13 @@ export const runMcpStdioProxy = async (
       if (!initRes.ok) {
         throw new Error(`重连初始化失败（HTTP ${initRes.status}）`);
       }
-      await postJsonRpcOnce(
+      const notifRes = await postJsonRpcOnce(
         { jsonrpc: '2.0', method: 'notifications/initialized' },
         currentBridge,
         targetUrl,
         mcpSessionId,
       ).catch(() => undefined);
+      await drainAndDiscardResponseBody(notifRes);
     }
   };
 
@@ -733,26 +875,50 @@ export const runMcpStdioProxy = async (
       lastInitializePayload = parsed;
     }
 
+    requestSeq += 1;
+    const rpcIdPart =
+      parsed && typeof parsed === 'object' && 'id' in parsed && parsed.id !== undefined && parsed.id !== null
+        ? String(parsed.id)
+        : `seq-${requestSeq}`;
+    const deterministicRequestId = `mcp-${proxyInstanceId}-${requestSeq}-${rpcIdPart}`;
+    const safeToReplay = isSafeToReplayPayload(parsed);
+
     try {
       let response: Response | null = null;
       let shouldReconnect = false;
       let initialError: unknown = null;
 
       try {
-        response = await postJsonRpcOnce(parsed, currentBridge, targetUrl, mcpSessionId);
+        response = await postJsonRpcOnce(
+          parsed,
+          currentBridge,
+          targetUrl,
+          mcpSessionId,
+          deterministicRequestId,
+        );
         if (response.status === 401 || (response.status === 404 && mcpSessionId !== null)) {
+          await drainAndDiscardResponseBody(response);
           shouldReconnect = true;
         }
       } catch (err) {
         initialError = err;
-        shouldReconnect = true;
+        // 严禁在 AbortError 超时或可能已送达服务端的断连上重放写请求，防止非幂等工具重复写入。
+        if (!isAbortError(err) && isPreConnectNetworkError(err)) {
+          shouldReconnect = safeToReplay || Boolean(deterministicRequestId);
+        }
       }
 
       if (shouldReconnect) {
         await reconnectAndReplaySession(isInitializeRequest).catch((reconnectErr) => {
           throw initialError ?? reconnectErr;
         });
-        response = await postJsonRpcOnce(parsed, currentBridge, targetUrl, mcpSessionId);
+        response = await postJsonRpcOnce(
+          parsed,
+          currentBridge,
+          targetUrl,
+          mcpSessionId,
+          deterministicRequestId,
+        );
       }
 
       if (!response) {
@@ -767,6 +933,7 @@ export const runMcpStdioProxy = async (
       }
 
       if (response.status === 202 || response.status === 204) {
+        await drainAndDiscardResponseBody(response);
         return;
       }
 

@@ -1681,4 +1681,133 @@ describe('external leaseManager', () => {
       store.close();
     }
   });
+
+  it('EXT-2, EXT-6, EXT-7, EXT-16: blocks 1-item sleep.batch_upsert under write_r1, allows read dry-run, rejects R0 reads during rolling_back, and records sourcePath/targetPath', async () => {
+    const {
+      leaseManager,
+      batchUndoManager,
+      snapshotService,
+      store,
+    } = await createLeaseHarness();
+
+    const dryRunSpy = vi.fn(async (request: { toolName: string }) => ({
+      dryRun: true as const,
+      toolName: request.toolName,
+      riskLevel: 'R2' as const,
+      willRequireLease: true,
+      affectedCollections: ['tasks'],
+      affectedPaths: [],
+      summary: '【预演·未落盘】预演成功',
+      diffs: [],
+    }));
+    const customExecuteToolCall = vi.fn(
+      async (call: { id: string; name: string; args: Record<string, unknown> }): Promise<AgentToolExecutionOutcome> => ({
+        kind: 'ok',
+        data: { tool: call.name },
+        summary: `执行 ${call.name}`,
+        mutatedCollections: call.name.startsWith('sleep.') ? ['sleepRecords'] : [],
+      }),
+    );
+
+    const customLeaseManager = createExternalAgentLeaseManager({
+      auditStore: createExternalAuditStore({ getUserDataDir: () => path.dirname(snapshotService.getSnapshotsRootDir()) }),
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray: createFocusDeferralTray({ persistFocusSession: async () => undefined }),
+      executeToolCall: customExecuteToolCall,
+      executeDryRun: dryRunSpy,
+      now: () => '2026-12-18T11:00:00.000Z',
+    });
+
+    try {
+      // EXT-2: 1-item sleep.batch_upsert blocked under write_r1, allowed under write_r2_trusted_snapshot
+      const sleepR1Res = await customLeaseManager.executeTool({
+        toolName: 'sleep.batch_upsert',
+        args: { records: [{ date: '2026-12-20', bedTime: '23:00', wakeTime: '07:00' }] },
+        context: { clientId: 'codex', scope: 'write_r1' },
+      });
+      expect(sleepR1Res.ok).toBe(false);
+      expect(sleepR1Res.riskLevel).toBe('R2');
+      expect(sleepR1Res.errorCode).toBe('SCOPE_INSUFFICIENT');
+
+      const sleepR2Res = await customLeaseManager.executeTool({
+        toolName: 'sleep.batch_upsert',
+        args: { records: [{ date: '2026-12-20', bedTime: '23:00', wakeTime: '07:00' }] },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(sleepR2Res.ok).toBe(true);
+      expect(sleepR2Res.riskLevel).toBe('R2');
+
+      // EXT-6: dryRun under read scope succeeds for R1/R2 while R3 remains blocked
+      const readDryRunRes = await customLeaseManager.executeTool({
+        toolName: 'journal.replaceDay',
+        args: { date: '2026-12-18', lifeLog: 'preview' },
+        context: { clientId: 'claude', scope: 'read', dryRun: true },
+      });
+      expect(readDryRunRes.ok).toBe(true);
+      expect(readDryRunRes.dryRunSummary?.dryRun).toBe(true);
+      expect(dryRunSpy).toHaveBeenCalledTimes(1);
+
+      const r3DryRunRes = await customLeaseManager.executeTool({
+        toolName: 'task.create',
+        args: { title: 'x', hardDelete: true },
+        context: { clientId: 'claude', scope: 'read', dryRun: true },
+      });
+      expect(r3DryRunRes.ok).toBe(false);
+      expect(r3DryRunRes.errorCode).toBe('R3_FORBIDDEN');
+
+      // EXT-16: notes.rename / notes.move records sourcePath and targetPath into affectedPaths
+      const renameRes = await customLeaseManager.executeTool({
+        toolName: 'notes.rename',
+        args: { sourcePath: 'inbox/old.md', targetPath: 'archive/new.md' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot' },
+      });
+      expect(renameRes.ok).toBe(true);
+      const renameBatch = await batchUndoManager.getBatch(renameRes.batchId!);
+      expect(renameBatch?.affectedPaths).toEqual(['inbox/old.md', 'archive/new.md']);
+
+      // EXT-7: concurrent R0 read during rolling_back is rejected with LEASE_BUSY instead of running mid-restore
+      let releaseUndo!: () => void;
+      const undoStarted = new Promise<void>((resolve) => {
+        const origUndo = batchUndoManager.undoBatch;
+        vi.spyOn(batchUndoManager, 'undoBatch').mockImplementationOnce(async (batchId, opts) => {
+          resolve();
+          await new Promise<void>((r) => {
+            releaseUndo = r;
+          });
+          return origUndo(batchId, opts);
+        });
+      });
+
+      const undoPromise = customLeaseManager.undoBatch(renameRes.batchId!);
+      await undoStarted;
+      expect(customLeaseManager.getLeaseState().mode).toBe('rolling_back');
+
+      const callsBeforeR0 = customExecuteToolCall.mock.calls.length;
+      const concurrentR0 = await customLeaseManager.executeTool({
+        toolName: 'records.query',
+        args: { collection: 'tasks' },
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      expect(concurrentR0.ok).toBe(false);
+      expect(concurrentR0.errorCode).toBe('LEASE_BUSY');
+      expect(customExecuteToolCall.mock.calls.length).toBe(callsBeforeR0);
+
+      releaseUndo();
+      const undoDone = await undoPromise;
+      expect(undoDone.ok).toBe(true);
+
+      // Once back to idle, R0 read succeeds again
+      const afterUndoR0 = await customLeaseManager.executeTool({
+        toolName: 'records.query',
+        args: { collection: 'tasks' },
+        context: { clientId: 'claude', scope: 'read' },
+      });
+      expect(afterUndoR0.ok).toBe(true);
+    } finally {
+      customLeaseManager.dispose();
+      leaseManager.dispose();
+      store.close();
+    }
+  });
 });

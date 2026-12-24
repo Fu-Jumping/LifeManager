@@ -167,12 +167,41 @@ const mergeUniqueStrings = (
   return [...set];
 };
 
+const computeBatchUndoAvailable = (
+  hasFullSnapshot: boolean,
+  entries: readonly BatchMutationEntry[],
+): boolean =>
+  hasFullSnapshot || (entries.length > 0 && entries.every((entry) => Boolean(entry.undoToken)));
+
 export const createBatchUndoManager = (
   deps: BatchUndoManagerDeps,
 ): BatchUndoManager => {
   const now = deps.now ?? (() => new Date().toISOString());
   const resolveFtsRepo = createFtsRepoResolver(deps);
   const resolveMemoryRepo = createMemoryRepoResolver(deps);
+
+  const reconcileBatchSnapshotState = async (
+    record: BatchUndoRecord,
+  ): Promise<BatchUndoRecord> => {
+    if (
+      !deps.snapshotService
+      || !record.hasFullSnapshot
+      || record.status === 'undone'
+      || record.status === 'rolled_back'
+    ) {
+      return record;
+    }
+    const snapshotExists = await deps.snapshotService.hasSnapshot(record.batchId);
+    if (snapshotExists) {
+      return record;
+    }
+    const nextUndoAvailable = computeBatchUndoAvailable(false, record.entries);
+    return deps.auditStore.upsertBatchRecord({
+      ...record,
+      hasFullSnapshot: false,
+      undoAvailable: nextUndoAvailable,
+    });
+  };
 
   const beginBatch = async (
     input: BeginBatchInput,
@@ -264,8 +293,7 @@ export const createBatchUndoManager = (
       input.mutatedCollections,
     );
     const nextPaths = mergeUniqueStrings(record.affectedPaths, input.affectedPaths);
-    const undoAvailable =
-      record.hasFullSnapshot || nextEntries.some((entry) => Boolean(entry.undoToken));
+    const undoAvailable = computeBatchUndoAvailable(record.hasFullSnapshot, nextEntries);
 
     const updated = await deps.auditStore.upsertBatchRecord({
       ...record,
@@ -319,8 +347,7 @@ export const createBatchUndoManager = (
     }
 
     const committedAt = options?.committedAt ?? now();
-    const undoAvailable =
-      record.hasFullSnapshot || record.entries.some((entry) => Boolean(entry.undoToken));
+    const undoAvailable = computeBatchUndoAvailable(record.hasFullSnapshot, record.entries);
 
     const updated = await deps.auditStore.markBatchStatus(batchId, 'committed', {
       committedAt,
@@ -596,8 +623,19 @@ export const createBatchUndoManager = (
     revertBatch(batchId, 'undo', options);
   const rollbackBatch = (batchId: string) => revertBatch(batchId, 'rollback');
 
-  const getBatch = (batchId: string) => deps.auditStore.getBatchRecord(batchId);
-  const listBatches = (limit?: number) => deps.auditStore.listBatchRecords(limit);
+  const getBatch = async (batchId: string): Promise<BatchUndoRecord | null> => {
+    const record = await deps.auditStore.getBatchRecord(batchId);
+    if (!record) return null;
+    return reconcileBatchSnapshotState(record);
+  };
+  const listBatches = async (limit?: number): Promise<BatchUndoRecord[]> => {
+    const records = await deps.auditStore.listBatchRecords(limit);
+    const reconciled: BatchUndoRecord[] = [];
+    for (const record of records) {
+      reconciled.push(await reconcileBatchSnapshotState(record));
+    }
+    return reconciled;
+  };
 
   return {
     beginBatch,

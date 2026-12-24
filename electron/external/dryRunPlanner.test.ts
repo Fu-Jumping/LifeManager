@@ -458,4 +458,105 @@ describe('dryRunPlanner', () => {
       store.close();
     }
   });
+
+  it('EXT-13: hydrates sandboxFocusRuntime from live running/paused focus snapshot for pause/resume/stop/start dry-run', async () => {
+    const liveDb = createSeedDb();
+    const runningSnapshot = {
+      status: 'running' as const,
+      mode: 'pomodoro' as const,
+      customMinutes: 25,
+      selection: { type: 'custom' as const, label: '写设计文档' },
+      hasStarted: true,
+      isActive: true,
+      timeSeconds: 1200,
+      initialTimeSeconds: 1500,
+      elapsedMs: 300_000,
+      startedAtMs: Date.parse('2026-12-18T09:55:00.000Z'),
+      startedDate: '2026-12-18',
+      startedTime: '09:55',
+      displayTime: '20:00',
+      statusLabel: '专注中' as const,
+      modeStatusLabel: '番茄钟 · 专注中',
+      progressPercent: 20,
+      completedAtMs: null,
+      lastEvent: 'started' as const,
+      cycle: null,
+      cumulativeFocusMs: 300_000,
+    };
+
+    // 1. focus.pause during live running succeeds and reports focusSession diff
+    const pauseRes = await runDryRunPreview({
+      toolName: 'focus.pause',
+      args: {},
+      getSnapshot: () => liveDb,
+      getLiveFocusSnapshot: () => runningSnapshot,
+      nowIso: NOW_ISO,
+    });
+    expect(pauseRes.ok).toBe(true);
+    expect(pauseRes.dryRunSummary?.affectedCollections).toContain('focusSession');
+    expect(pauseRes.dryRunSummary?.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'focusSession',
+          before: expect.objectContaining({ status: 'running' }),
+          after: expect.objectContaining({ status: 'paused' }),
+        }),
+      ]),
+    );
+    // Live snapshot object was NOT mutated
+    expect(runningSnapshot.status).toBe('running');
+
+    // 2. focus.start during live running is blocked with conflict instead of falsely succeeding
+    const startConflictRes = await runDryRunPreview({
+      toolName: 'focus.start',
+      args: { mode: 'pomodoro', customMinutes: 25, selection: { type: 'custom', label: '新任务' } },
+      getSnapshot: () => liveDb,
+      getLiveFocusSnapshot: () => runningSnapshot,
+      nowIso: NOW_ISO,
+    });
+    expect(startConflictRes.ok).toBe(false);
+    expect(startConflictRes.errorCode).toBe('conflict');
+
+    // 3. focus.stop (save: true) during live running succeeds and diffs both focusSession and focusLogs
+    const stopRes = await runDryRunPreview({
+      toolName: 'focus.stop',
+      args: { save: true },
+      getSnapshot: () => liveDb,
+      getLiveFocusSnapshot: () => runningSnapshot,
+      nowIso: NOW_ISO,
+    });
+    expect(stopRes.ok).toBe(true);
+    expect(stopRes.dryRunSummary?.affectedCollections).toEqual(
+      expect.arrayContaining(['focusLogs', 'focusSession']),
+    );
+    expect(liveDb.focusLogs).toHaveLength(0);
+
+    // 4. focus.resume during live paused succeeds and transitions paused -> running
+    const pausedSnapshot = {
+      ...runningSnapshot,
+      status: 'paused' as const,
+      isActive: false,
+      statusLabel: '暂停中' as const,
+      modeStatusLabel: '番茄钟 · 暂停中',
+      lastEvent: 'paused' as const,
+    };
+    const resumeRes = await runDryRunPreview({
+      toolName: 'focus.resume',
+      args: {},
+      getSnapshot: () => liveDb,
+      getLiveFocusSnapshot: () => pausedSnapshot,
+      nowIso: NOW_ISO,
+    });
+    expect(resumeRes.ok).toBe(true);
+    expect(resumeRes.dryRunSummary?.affectedCollections).toContain('focusSession');
+    expect(resumeRes.dryRunSummary?.diffs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          collection: 'focusSession',
+          before: expect.objectContaining({ status: 'paused' }),
+          after: expect.objectContaining({ status: 'running' }),
+        }),
+      ]),
+    );
+  });
 });

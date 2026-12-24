@@ -446,14 +446,20 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('external-agent:generate-client-config', options),
   externalAgentListAuditBatches: (limit?: number): Promise<BatchUndoRecord[]> =>
     ipcRenderer.invoke('external-agent:list-audit-batches', limit),
-  externalAgentUndoBatch: (batchId: string): Promise<{
+  externalAgentUndoBatch: (
+    batchId: string,
+    options?: { force?: boolean },
+  ): Promise<{
     ok: boolean;
     batchId: string;
     record?: BatchUndoRecord;
+    conflict?: boolean;
     errorCode?: string;
     errorMessage?: string;
   }> =>
-    ipcRenderer.invoke('external-agent:undo-batch', batchId),
+    options !== undefined
+      ? ipcRenderer.invoke('external-agent:undo-batch', batchId, options)
+      : ipcRenderer.invoke('external-agent:undo-batch', batchId),
   externalAgentUpdateClientPolicy: (
     clientId: ExternalClientId,
     patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,

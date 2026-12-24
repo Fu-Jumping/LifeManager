@@ -76,6 +76,7 @@ export const inferExternalTargetCount = (
 
 const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
   'sleep.upsert',
+  'sleep.batch_upsert',
   'course.upsert',
   'reflectionLetter.generate_or_save',
 ]);

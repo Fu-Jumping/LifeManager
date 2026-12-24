@@ -178,7 +178,11 @@ function applyTrustedCorsHeaders(
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, Mcp-Session-Id',
+      'Authorization, Content-Type, X-Lifemanager-Client, X-LM-Client-Id, X-LM-Scope, X-LM-Request-Id, Mcp-Session-Id, MCP-Protocol-Version',
+    );
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'Mcp-Session-Id, MCP-Protocol-Version',
     );
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   }
@@ -234,19 +238,42 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'permission_denied':
       return 403;
     case 'DIRTY_RENDERER_STATE':
+    case 'LEASE_BUSY':
     case 'LEASE_CONFLICT':
+    case 'LEASE_NOT_ACTIVE':
+    case 'BATCH_ALREADY_EXISTS':
+    case 'BATCH_NOT_OPEN':
+    case 'BATCH_ALREADY_UNDONE':
+    case 'DEFERRED_FOCUS_CONFIRMATION_REQUIRED':
+    case 'DEFERRED_WRITE_CANCELLED':
+    case 'DEFERRED_WRITE_EXPIRED':
+    case 'NO_DEFERRED_WRITE_PENDING':
     case 'POST_BATCH_CONFLICT':
     case 'version_conflict':
     case 'conflict':
     case 'duplicate_idempotency':
       return 409;
+    case 'INVALID_ARGS':
     case 'invalid_args':
     case 'validation_error':
       return 400;
+    case 'BATCH_NOT_FOUND':
     case 'not_found':
       return 404;
+    case 'TOOL_EXCEPTION':
+    case 'COMMIT_FAILED':
+    case 'ROLLBACK_FAILED':
+    case 'UNDO_FAILED':
+    case 'DRY_RUN_FAILED':
+    case 'DRY_RUN_UNAVAILABLE':
+    case 'SNAPSHOT_CORRUPTED':
+    case 'SNAPSHOT_RESTORE_FAILED':
+    case 'TOKEN_UNDO_FAILED':
+    case 'UNDO_UNAVAILABLE':
+    case 'TOOL_FAILED':
+      return 500;
     default:
-      return 200;
+      return 500;
   }
 }
 
@@ -454,17 +481,27 @@ export function createExternalBridgeServer(
       }
 
       const riskLevel = classifyRisk(toolName, args);
-      if (!isAllowedByBridgeScope(riskLevel, effectiveScope)) {
+      const isDryRun = bodyContext?.dryRun === true;
+      if (riskLevel === 'R3') {
         sendJson(res, 403, {
           ok: false,
           toolName,
           riskLevel,
           undoAvailable: false,
-          errorCode: riskLevel === 'R3' ? 'R3_FORBIDDEN' : 'SCOPE_FORBIDDEN',
-          errorMessage:
-            riskLevel === 'R3'
-              ? `Tool "${toolName}" is permanently blocked by R3 policy.`
-              : `Scope "${effectiveScope}" does not permit ${riskLevel} tool "${toolName}".`,
+          errorCode: 'R3_FORBIDDEN',
+          errorMessage: `Tool "${toolName}" is permanently blocked by R3 policy.`,
+        });
+        return;
+      }
+
+      if (!isDryRun && !isAllowedByBridgeScope(riskLevel, effectiveScope)) {
+        sendJson(res, 403, {
+          ok: false,
+          toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'SCOPE_FORBIDDEN',
+          errorMessage: `Scope "${effectiveScope}" does not permit ${riskLevel} tool "${toolName}".`,
         });
         return;
       }

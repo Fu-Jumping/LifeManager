@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -31,7 +32,13 @@ import { createExternalAgentLeaseManager } from './leaseManager';
 import { createExternalSnapshotService } from './snapshotService';
 import { CLI_EXIT_CODES, runCli } from './lmCli';
 import { createMcpHttpHandler } from './mcpServer';
-import { runMcpStdioProxy, ensureBridgeOnline, type SpawnFn } from './mcpStdioProxy';
+import {
+  ensureBridgeOnline,
+  formatUrlHost,
+  probeBridgeHealth,
+  runMcpStdioProxy,
+  type SpawnFn,
+} from './mcpStdioProxy';
 import { resolvePackageRoot } from './cliPaths';
 
 const NOW_ISO = '2026-12-18T10:00:00.000Z';
@@ -2052,5 +2059,627 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       mcpHandler.close();
       await bridgeServer.stop();
     }
+  });
+
+  it('EXT-1: ships ESM lm-cli.mjs and runs packaged app.asar.unpacked/bin/lm.mjs --help from typeless tmpdir with zero stderr warnings', async () => {
+    const repoRoot = resolvePackageRoot(import.meta.url);
+    const pkgRaw = await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8');
+    const pkg = JSON.parse(pkgRaw) as { build?: { asarUnpack?: string[] } };
+    expect(pkg.build?.asarUnpack).toContain('dist-electron/lm-cli.mjs');
+    expect(pkg.build?.asarUnpack).not.toContain('dist-electron/lm-cli.js');
+
+    const buildScriptSrc = await fs.readFile(path.join(repoRoot, 'scripts', 'build-cli.mjs'), 'utf8');
+    const binSrc = await fs.readFile(path.join(repoRoot, 'bin', 'lm.mjs'), 'utf8');
+    expect(buildScriptSrc).toContain('lm-cli.mjs');
+    expect(binSrc).toContain('lm-cli.mjs');
+
+    const builtBundlePath = path.join(repoRoot, 'dist-electron', 'lm-cli.mjs');
+    const hasBundle = await fs
+      .access(builtBundlePath)
+      .then(() => true)
+      .catch(() => false);
+    if (!hasBundle) {
+      const buildRes = spawnSync(process.execPath, [path.join(repoRoot, 'scripts', 'build-cli.mjs')], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      });
+      expect(buildRes.status).toBe(0);
+    }
+
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext1-pkg-'));
+    tempDirs.push(tmpRoot);
+    const unpackedDir = path.join(tmpRoot, 'app.asar.unpacked');
+    await fs.mkdir(path.join(unpackedDir, 'bin'), { recursive: true });
+    await fs.mkdir(path.join(unpackedDir, 'dist-electron'), { recursive: true });
+    await fs.copyFile(path.join(repoRoot, 'bin', 'lm.mjs'), path.join(unpackedDir, 'bin', 'lm.mjs'));
+    await fs.copyFile(builtBundlePath, path.join(unpackedDir, 'dist-electron', 'lm-cli.mjs'));
+
+    const runRes = spawnSync(
+      process.execPath,
+      [path.join(unpackedDir, 'bin', 'lm.mjs'), '--help'],
+      { cwd: tmpRoot, encoding: 'utf8' },
+    );
+    expect(runRes.status).toBe(0);
+    expect(runRes.stderr.trim()).toBe('');
+    expect(runRes.stdout).toContain('LifeManager 外部桌面协同 CLI');
+    expect(runRes.stdout).toContain('--force');
+  });
+
+  it('EXT-3: lm query --search and --keyword map to records.query keyword against real createReadTools + toolRegistry', async () => {
+    const seedDb = createSeedDb();
+    seedDb.tasks.push({
+      id: 't-2',
+      title: '购买牛奶与水果',
+      status: 'todo',
+      scene: 'life',
+      quadrant: 'q3',
+      planDate: '2026-12-18',
+      startDate: '2026-12-18',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+    });
+
+    const registry = createAgentToolRegistry([
+      ...createReadTools({ getSnapshot: () => seedDb }),
+    ]);
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext3-query-'));
+    tempDirs.push(tmpDir);
+    const bridgeServer = createExternalBridgeServer({
+      userDataDir: tmpDir,
+      masterToken: 'ext3-tok',
+      executor: {
+        executeTool: async (req) => {
+          const outcome = await registry.executeToolCall(
+            { id: 'c1', name: req.toolName, args: req.args },
+            { runId: 'r1', sessionId: 's1', nowIso: NOW_ISO, userInput: req.toolName },
+          );
+          if (outcome.kind !== 'ok') {
+            return {
+              ok: false,
+              toolName: req.toolName,
+              riskLevel: 'R0',
+              outcome,
+              undoAvailable: false,
+              errorCode: outcome.kind === 'blocked' ? outcome.code : 'TOOL_FAILED',
+              errorMessage: outcome.kind === 'blocked' ? outcome.message : 'failed',
+            };
+          }
+          return {
+            ok: true,
+            toolName: req.toolName,
+            riskLevel: 'R0',
+            outcome,
+            undoAvailable: false,
+          };
+        },
+        beginBatch: async () => ({ ok: true, batchId: 'b1' }),
+        commitBatch: async (batchId) => ({ ok: true, batchId }),
+        undoBatch: async (batchId) => ({ ok: true, batchId }),
+        getStatus: async () => ({
+          running: true,
+          mode: 'gui',
+          host: '127.0.0.1',
+          port: 0,
+          protocolVersion: '2025-11-25',
+          startedAt: NOW_ISO,
+          idleTimeoutMs: 300_000,
+          leaseState: {
+            mode: 'idle',
+            leaseId: null,
+            batchId: null,
+            clientId: null,
+            readCountActive: 0,
+            deferredFocusCount: 0,
+          },
+          clientPolicies: {} as ExternalBridgeStatusSnapshot['clientPolicies'],
+          recentBatches: [],
+        }),
+      },
+    });
+    const started = await bridgeServer.start();
+    try {
+      const out1: string[] = [];
+      const err1: string[] = [];
+      const code1 = await runCli(
+        ['query', '--collection', 'tasks', '--search', '汇报', '--json'],
+        {
+          ensureBridgeOnline: async () => ({
+            pid: process.pid,
+            port: started.port,
+            host: '127.0.0.1',
+            mode: 'gui',
+            token: started.token,
+            protocolVersion: '2025-11-25',
+            startedAt: NOW_ISO,
+          }),
+          stdout: (t) => out1.push(t),
+          stderr: (t) => err1.push(t),
+        },
+      );
+      expect(code1, err1.join('')).toBe(CLI_EXIT_CODES.SUCCESS);
+      const parsed1 = JSON.parse(out1.join('')) as {
+        ok: boolean;
+        outcome?: { kind: string; data?: { items?: Array<{ title: string }> } };
+      };
+      expect(parsed1.ok).toBe(true);
+      expect(parsed1.outcome?.data?.items?.map((t) => t.title)).toEqual(['准备周会汇报']);
+
+      const out2: string[] = [];
+      const code2 = await runCli(
+        ['query', '--collection', 'tasks', '--keyword', '牛奶', '--json'],
+        {
+          ensureBridgeOnline: async () => ({
+            pid: process.pid,
+            port: started.port,
+            host: '127.0.0.1',
+            mode: 'gui',
+            token: started.token,
+            protocolVersion: '2025-11-25',
+            startedAt: NOW_ISO,
+          }),
+          stdout: (t) => out2.push(t),
+          stderr: () => undefined,
+        },
+      );
+      expect(code2).toBe(CLI_EXIT_CODES.SUCCESS);
+      const parsed2 = JSON.parse(out2.join('')) as {
+        ok: boolean;
+        outcome?: { data?: { items?: Array<{ title: string }> } };
+      };
+      expect(parsed2.outcome?.data?.items?.map((t) => t.title)).toEqual(['购买牛奶与水果']);
+    } finally {
+      await bridgeServer.stop();
+    }
+  });
+
+  it('EXT-4: lm batch undo and lm --undo support --force (in any position) and return CONFLICT_OR_LOCKED on POST_BATCH_CONFLICT', async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const fakeBridge: BridgeDiscoveryRecord = {
+      pid: process.pid,
+      port: 47777,
+      host: '127.0.0.1',
+      mode: 'gui',
+      token: 'tok-ext4',
+      protocolVersion: '2025-11-25',
+      startedAt: NOW_ISO,
+    };
+    const fetchSpy = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      seenBodies.push(body);
+      if (body.force === true) {
+        return new Response(JSON.stringify({ ok: true, batchId: body.batchId }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          conflict: true,
+          batchId: body.batchId,
+          errorCode: 'POST_BATCH_CONFLICT',
+          errorMessage: '检测到后续修改，请传入 force: true 重试。',
+        }),
+        { status: 409 },
+      );
+    });
+
+    const outConflict: string[] = [];
+    const conflictCode = await runCli(['batch', 'undo', 'batch-ext4', '--json'], {
+      ensureBridgeOnline: async () => fakeBridge,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      stdout: (t) => outConflict.push(t),
+      stderr: () => undefined,
+    });
+    expect(conflictCode).toBe(CLI_EXIT_CODES.CONFLICT_OR_LOCKED);
+    expect(JSON.parse(outConflict.join(''))).toMatchObject({
+      ok: false,
+      conflict: true,
+      errorCode: 'POST_BATCH_CONFLICT',
+    });
+
+    // `lm batch undo --force batch-ext4` must treat --force as boolean flag (not consume batchId!)
+    const codeBatchForce = await runCli(['batch', 'undo', '--force', 'batch-ext4', '--json'], {
+      ensureBridgeOnline: async () => fakeBridge,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      stdout: () => undefined,
+      stderr: () => undefined,
+    });
+    expect(codeBatchForce).toBe(CLI_EXIT_CODES.SUCCESS);
+
+    // `lm --undo batch-ext4 --force`
+    const codeShorthandForce = await runCli(['--undo', 'batch-ext4', '--force', '--json'], {
+      ensureBridgeOnline: async () => fakeBridge,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      stdout: () => undefined,
+      stderr: () => undefined,
+    });
+    expect(codeShorthandForce).toBe(CLI_EXIT_CODES.SUCCESS);
+
+    expect(seenBodies).toEqual([
+      { batchId: 'batch-ext4' },
+      { batchId: 'batch-ext4', force: true },
+      { batchId: 'batch-ext4', force: true },
+    ]);
+  });
+
+  it('EXT-5: mcpStdioProxy never replays mutating tools/call on AbortError or ECONNRESET and cancels discarded 401/404 response bodies', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext5-proxy-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(
+      discoveryPath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 46201,
+        host: '127.0.0.1',
+        mode: 'gui',
+        token: 'tok-ext5',
+        protocolVersion: '2025-11-25',
+        startedAt: NOW_ISO,
+      }),
+      'utf8',
+    );
+
+    let abortToolCalls = 0;
+    let resetToolCalls = 0;
+    let cancelled401Body = false;
+    let firstPing401 = true;
+
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        return new Response('', { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        id?: number;
+        method: string;
+        params?: { name?: string };
+      };
+      if (body.method === 'initialize') {
+        return new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-11-25' } }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 's-ext5' } },
+        );
+      }
+      if (body.method === 'notifications/initialized') {
+        return new Response('', { status: 202 });
+      }
+      if (body.method === 'ping' && firstPing401) {
+        firstPing401 = false;
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('unauthorized'));
+          },
+          cancel() {
+            cancelled401Body = true;
+          },
+        });
+        return new Response(stream, { status: 401 });
+      }
+      if (body.method === 'tools/call' && body.params?.name === 'task_create') {
+        abortToolCalls += 1;
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      if (body.method === 'tools/call' && body.params?.name === 'diet_create') {
+        resetToolCalls += 1;
+        const resetErr = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+        throw resetErr;
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { pong: true } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const chunks: string[] = [];
+    stdout.on('data', (c) => chunks.push(c.toString('utf8')));
+
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      spawnFn: vi.fn() as unknown as SpawnFn,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: new PassThrough(),
+    });
+
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`);
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' })}\n`);
+    stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'task_create', arguments: { title: 't1' } } })}\n`,
+    );
+    stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'diet_create', arguments: { food: 'apple' } } })}\n`,
+    );
+    stdin.end();
+    await proxyPromise;
+
+    const outputs = chunks
+      .join('')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { id: number; result?: unknown; error?: { code: number } });
+    expect(cancelled401Body).toBe(true);
+    expect(outputs.find((o) => o.id === 2)?.result).toEqual({ pong: true });
+    expect(abortToolCalls).toBe(1);
+    expect(resetToolCalls).toBe(1);
+    expect(outputs.find((o) => o.id === 3)?.error).toBeDefined();
+    expect(outputs.find((o) => o.id === 4)?.error).toBeDefined();
+  });
+
+  it('EXT-6 & EXT-9: MCP dry-run works under read scope, session requestedScope prevents escalation, and disabled clients are blocked on resources/prompts', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext9-mcp-'));
+    tempDirs.push(tmpDir);
+    const seedDb = createSeedDb();
+    const registry = createAgentToolRegistry([
+      ...createReadTools({ getSnapshot: () => seedDb }),
+      ...createWriteTools({
+        getSnapshot: () => seedDb,
+        mutateDB: async (mutator) => mutator(seedDb).result,
+      }),
+    ]);
+
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => tmpDir });
+    const snapshotService = createExternalSnapshotService({ getUserDataDir: () => tmpDir });
+    const batchUndoManager = createBatchUndoManager({ auditStore, snapshotService });
+    const focusDeferralTray = createFocusDeferralTray({ persistFocusSession: async () => undefined });
+    const leaseManager = createExternalAgentLeaseManager({
+      auditStore,
+      snapshotService,
+      batchUndoManager,
+      focusDeferralTray,
+      executeToolCall: (call, ctx) => registry.executeToolCall(call, ctx),
+      getToolMeta: (toolName) => {
+        const t = registry.getTool(toolName);
+        return t ? { readOnly: t.readOnly || t.riskTier === 'read', riskTier: t.riskTier } : undefined;
+      },
+      executeDryRun: async (req) => ({
+        dryRun: true,
+        toolName: req.toolName,
+        riskLevel: 'R1',
+        willRequireLease: true,
+        affectedCollections: ['tasks'],
+        affectedPaths: [],
+        summary: '【预演·未落盘】将创建任务',
+        diffs: [],
+      }),
+    });
+
+    let claudeEnabled = true;
+    const mcpHandler = createMcpHttpHandler({
+      executor: leaseManager,
+      toolBus: registry,
+      defaultClientId: 'master',
+      defaultScope: 'write_r2_trusted_snapshot',
+      resolveClientPolicy: (clientId) => ({
+        clientId,
+        enabled: clientId === 'claude' ? claudeEnabled : true,
+        scope: 'write_r2_trusted_snapshot',
+        updatedAt: NOW_ISO,
+      }),
+    });
+
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const mcpUrl = `http://127.0.0.1:${port}/mcp`;
+
+    try {
+      // 1. Initialize session with X-LM-Scope: read
+      const initRes = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-LM-Scope': 'read',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-11-25', clientInfo: { name: 'Claude', version: '1.0' } },
+        }),
+      });
+      expect(initRes.status).toBe(200);
+      const sid = initRes.headers.get('mcp-session-id')!;
+      expect(sid).toBeTruthy();
+
+      // 2. EXT-9: subsequent tools/call omitting X-LM-Scope MUST NOT escalate above session's initial `read` scope
+      const escalateRes = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Mcp-Session-Id': sid,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'task_create', arguments: { title: '试图越权写入', planDate: '2026-12-18' } },
+        }),
+      });
+      const escalateJson = (await escalateRes.json()) as {
+        result: { isError?: boolean; structuredContent?: { errorCode?: string } };
+      };
+      expect(escalateJson.result.isError).toBe(true);
+      expect(escalateJson.result.structuredContent?.errorCode).toBe('SCOPE_DENIED');
+
+      // 3. EXT-6: dry-run (`_dryRun: true`) under `read` scope succeeds end-to-end across mcpServer + leaseManager
+      const dryRunRes = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Mcp-Session-Id': sid,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'task_create',
+            arguments: { title: '只读会话干跑预览', planDate: '2026-12-18', _dryRun: true },
+          },
+        }),
+      });
+      const dryRunJson = (await dryRunRes.json()) as {
+        result: { isError?: boolean; structuredContent?: { ok?: boolean; dryRunSummary?: { dryRun: boolean } } };
+      };
+      expect(dryRunJson.result.isError).not.toBe(true);
+      expect(dryRunJson.result.structuredContent?.ok).toBe(true);
+      expect(dryRunJson.result.structuredContent?.dryRunSummary?.dryRun).toBe(true);
+
+      // 4. EXT-9: disable `claude` -> resources/list, resources/read, prompts/list, prompts/get MUST all reject (-32003)
+      claudeEnabled = false;
+      for (const reqBody of [
+        { jsonrpc: '2.0', id: 4, method: 'resources/list', params: {} },
+        { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'lifemanager://status/bridge' } },
+        { jsonrpc: '2.0', id: 6, method: 'prompts/list', params: {} },
+        { jsonrpc: '2.0', id: 7, method: 'prompts/get', params: { name: 'daily_planning', arguments: {} } },
+      ]) {
+        const res = await fetch(mcpUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Mcp-Session-Id': sid,
+          },
+          body: JSON.stringify(reqBody),
+        });
+        const json = (await res.json()) as { error?: { code: number } };
+        expect(json.error?.code, `method ${reqBody.method} must reject disabled client`).toBe(-32003);
+      }
+    } finally {
+      mcpHandler.close();
+      leaseManager.dispose();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('EXT-12: ensureBridgeOnline overrides inherited LM_USER_DATA_DIR with explicit options.userDataDir', async () => {
+    const dirA = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext12-a-'));
+    const dirB = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext12-b-'));
+    tempDirs.push(dirA, dirB);
+
+    let spawnedEnv: Record<string, string | undefined> | undefined;
+    const spawnSpy = vi.fn((_cmd: string, _args: string[], opts: { env?: Record<string, string | undefined> }) => {
+      spawnedEnv = opts.env;
+      const targetDiscovery = path.join(opts.env?.LM_USER_DATA_DIR ?? '', 'bridge-discovery.json');
+      void fs.writeFile(
+        targetDiscovery,
+        JSON.stringify({
+          pid: process.pid,
+          port: 46312,
+          host: '127.0.0.1',
+          mode: 'headless',
+          token: 'ext12-tok',
+          protocolVersion: '2025-11-25',
+          startedAt: NOW_ISO,
+        }),
+        'utf8',
+      );
+      return {
+        pid: 99999,
+        on: vi.fn(),
+        unref: vi.fn(),
+        kill: vi.fn(),
+      };
+    });
+
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const rec = await ensureBridgeOnline({
+      userDataDir: dirB,
+      env: { LM_USER_DATA_DIR: dirA },
+      electronExecutable: 'electron-mock.exe',
+      spawnFn: spawnSpy as unknown as SpawnFn,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      readyTimeoutMs: 2_000,
+      pollIntervalMs: 10,
+    });
+
+    expect(spawnedEnv?.LM_USER_DATA_DIR).toBe(dirB);
+    expect(rec.token).toBe('ext12-tok');
+  });
+
+  it('EXT-17: brackets bare IPv6 ::1 host in probeBridgeHealth, runMcpStdioProxy, and runCli without throwing Invalid URL', async () => {
+    expect(formatUrlHost('::1')).toBe('[::1]');
+    expect(formatUrlHost('[::1]')).toBe('[::1]');
+    expect(formatUrlHost('127.0.0.1')).toBe('127.0.0.1');
+
+    const seenUrls: string[] = [];
+    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith('/v1/status')) {
+        return new Response(JSON.stringify({ running: true, mode: 'gui' }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        return new Response('', { status: 200 });
+      }
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { pong: true } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const ipv6Record: BridgeDiscoveryRecord = {
+      pid: process.pid,
+      port: 46401,
+      host: '::1',
+      mode: 'gui',
+      token: 'tok-ipv6',
+      protocolVersion: '2025-11-25',
+      startedAt: NOW_ISO,
+    };
+
+    const healthy = await probeBridgeHealth(ipv6Record, fetchSpy as unknown as typeof fetch);
+    expect(healthy).toBe(true);
+
+    const cliOut: string[] = [];
+    const cliCode = await runCli(['status', '--json'], {
+      ensureBridgeOnline: async () => ipv6Record,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      stdout: (t) => cliOut.push(t),
+      stderr: () => undefined,
+    });
+    expect(cliCode).toBe(CLI_EXIT_CODES.SUCCESS);
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-ext17-ipv6-'));
+    tempDirs.push(tmpDir);
+    const discoveryPath = path.join(tmpDir, 'bridge-discovery.json');
+    await fs.writeFile(discoveryPath, JSON.stringify(ipv6Record), 'utf8');
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const proxyPromise = runMcpStdioProxy({
+      discoveryPath,
+      fetchFn: fetchSpy as unknown as typeof fetch,
+      inputStream: stdin,
+      outputStream: stdout,
+      errorStream: new PassThrough(),
+    });
+    stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
+    stdin.end();
+    await proxyPromise;
+
+    expect(seenUrls).toEqual(
+      expect.arrayContaining([
+        'http://[::1]:46401/health',
+        'http://[::1]:46401/v1/status',
+        'http://[::1]:46401/mcp',
+      ]),
+    );
   });
 });

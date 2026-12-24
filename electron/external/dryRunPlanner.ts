@@ -702,6 +702,7 @@ export const runDryRunPreview = async (
     };
 
     let sandboxMemoryRepo: AgentMemoryRepository | null = null;
+    let beforeFocusSnapshot: FocusSessionSnapshot | null = null;
     if (!input.createToolBus) {
       sandboxMemoryDb = createSandboxMemoryDb(input.getSqliteDatabase?.() ?? null);
       sandboxMemoryRepo = createAgentMemoryRepository(sandboxMemoryDb);
@@ -709,7 +710,9 @@ export const runDryRunPreview = async (
 
       const parsedNowMs = Date.parse(nowIso);
       const fixedNowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+      const liveFocusBefore = input.getLiveFocusSnapshot?.() ?? null;
       sandboxFocusRuntime = createFocusSessionRuntime({
+        initialSnapshot: liveFocusBefore,
         addFocusSession: async (log) => {
           await mutateSandboxDb((draft) => {
             draft.focusLogs = [
@@ -730,6 +733,7 @@ export const runDryRunPreview = async (
         setInterval: (() => 0) as unknown as typeof setInterval,
         clearInterval: (() => undefined) as unknown as typeof clearInterval,
       });
+      beforeFocusSnapshot = structuredClone(sandboxFocusRuntime.getSnapshot());
     }
 
     const resolvedNotesRoot = sandboxNotesRoot ?? path.join(os.tmpdir(), 'lm-dry-run-unused');
@@ -740,8 +744,9 @@ export const runDryRunPreview = async (
       memoryRepo: sandboxMemoryRepo,
       focusRuntime: sandboxFocusRuntime,
       getLiveFocusSnapshot:
-        input.getLiveFocusSnapshot
-        ?? (sandboxFocusRuntime ? () => sandboxFocusRuntime!.getSnapshot() : undefined),
+        sandboxFocusRuntime
+          ? () => sandboxFocusRuntime!.getSnapshot()
+          : input.getLiveFocusSnapshot,
       now: () => nowIso,
       createId,
     };
@@ -818,16 +823,44 @@ export const runDryRunPreview = async (
       await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, afterFiles, afterDirs);
     }
     const notesDiff = diffNotesFiles(beforeFiles, afterFiles, beforeDirs, afterDirs);
+    const focusDiffs: DryRunFieldDiff[] = [];
+    if (sandboxFocusRuntime && beforeFocusSnapshot) {
+      const afterFocusSnapshot = sandboxFocusRuntime.getSnapshot();
+      const beforeView = {
+        status: beforeFocusSnapshot.status,
+        mode: beforeFocusSnapshot.mode,
+        customMinutes: beforeFocusSnapshot.customMinutes,
+        initialTimeSeconds: beforeFocusSnapshot.initialTimeSeconds,
+        selection: beforeFocusSnapshot.selection,
+      };
+      const afterView = {
+        status: afterFocusSnapshot.status,
+        mode: afterFocusSnapshot.mode,
+        customMinutes: afterFocusSnapshot.customMinutes,
+        initialTimeSeconds: afterFocusSnapshot.initialTimeSeconds,
+        selection: afterFocusSnapshot.selection,
+      };
+      if (JSON.stringify(beforeView) !== JSON.stringify(afterView)) {
+        focusDiffs.push({
+          target: 'focusSession',
+          collection: 'focusSession',
+          changeType: 'modified',
+          before: beforeView,
+          after: afterView,
+        });
+      }
+    }
 
     const affectedCollections = Array.from(
       new Set([
         ...dbDiff.affectedCollections,
         ...memoryDiff.affectedCollections,
+        ...(focusDiffs.length > 0 ? ['focusSession'] : []),
         ...(notesDiff.affectedPaths.length > 0 ? ['notes'] : []),
       ]),
     ).sort();
 
-    const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...notesDiff.diffs];
+    const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
     const dryRunSummary: DryRunDiffSummary = {
       dryRun: true,
       toolName: input.toolName,

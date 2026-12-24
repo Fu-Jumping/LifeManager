@@ -1480,24 +1480,38 @@ const AppInner: React.FC = () => {
     setRecentExternalReceipt(null);
   }, []);
 
-  const handleUndoRecentExternalReceipt = useCallback(async (batchId: string) => {
+  const handleUndoRecentExternalReceipt = useCallback(async (
+    batchId: string,
+    options?: { force?: boolean },
+  ) => {
     if (receiptTimerRef.current) {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
     try {
-      const result = await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      const result = options?.force
+        ? await window.electronAPI?.externalAgentUndoBatch?.(batchId, { force: true })
+        : await window.electronAPI?.externalAgentUndoBatch?.(batchId);
+      const isConflict = Boolean(
+        result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'),
+      );
+      if (isConflict && !options?.force) {
+        return result;
+      }
       if (result && !result.ok) {
         receiptTimerRef.current = setTimeout(() => {
           handleDismissRecentExternalReceipt();
         }, 5_000);
         void messageApi.error(
-          toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
+          isConflict
+            ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试。'
+            : toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
         );
-        return;
+        return result;
       }
       handleDismissRecentExternalReceipt();
       void messageApi.success('已整批撤销刚完成的外部协同修改。');
+      return result;
     } catch (error) {
       receiptTimerRef.current = setTimeout(() => {
         handleDismissRecentExternalReceipt();
@@ -1505,6 +1519,7 @@ const AppInner: React.FC = () => {
       void messageApi.error(
         toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
       );
+      return undefined;
     }
   }, [handleDismissRecentExternalReceipt, messageApi]);
 

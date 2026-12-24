@@ -94,7 +94,7 @@
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**",
       "bin/**/*",
-      "dist-electron/lm-cli.js"
+      "dist-electron/lm-cli.mjs"
     ],
     "extraResources": [
       {
